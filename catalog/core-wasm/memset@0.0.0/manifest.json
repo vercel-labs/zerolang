@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/memset",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c56f6a5d28c255d709ba53478b8f72e8c92d84e188480d95615e3bb46d26fb5b",
+    "intent.md": "sha256:fe5534428ba37ddd984af893aefa320d4e4ede3505c73878e88e1266b219d1b5",
+    "src/wasm32/memset.hex": "sha256:7fca88931d19d0ff2171ec933bb3a2c051b5a39dd0d62160c4f610df7d4eff8c",
+    "tests/public.json": "sha256:eb5fbdd5e83a5e9d43042564788147445f8f05e10b1e3af428744df9676b9d53",
+    "wasm32/convention.md": "sha256:995ebe76f3ab7fcd0402c16d45bf2726dd25818be974f25d6c7119293cc04778",
+    "wasm32/proof-card.md": "sha256:dce3eba3b1cefef62f1ba1f68d7231ff21cd541b077a4b0fe7791ec8bc8ae44e"
+  },
+  "bundle_digest": "sha256:6fdb06d968efc6d5887d2564d7aff44edb8f8542bf866f263c35de6b9a695d6b",
+  "tests_digest": "sha256:86e51c97785e4a8853b9abed10f50fe875b37219b5b6748b536e15af6fcf9ecc"
+}

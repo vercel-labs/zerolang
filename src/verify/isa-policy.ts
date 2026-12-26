@@ -165,11 +165,31 @@ function x64BaseDominates(callerBase: string, calleeBase: string): boolean {
   return x64ProfileRank(callerBase) >= x64ProfileRank(calleeBase);
 }
 
-/** Returns the rank of an AArch64 base profile in the base capability hierarchy, or -1 if unknown. */
+/** Returns the rank of an AArch64 base profile in the linear v1 chain, or -1 if unknown/branched. */
 function arm64ProfileRank(profileId: string): number {
   if (profileId === "zerolang-leaf-arm64-v1") return 1;
   if (profileId === "zerolang-neon-arm64-v1") return 2;
   return -1;
+}
+
+function isKnownArm64Base(profileId: string): boolean {
+  return profileId === "zerolang-func-arm64-v2" || arm64ProfileRank(profileId) > 0;
+}
+
+/**
+ * Base-profile lattice order on AArch64. `zerolang-func-arm64-v2` branches above
+ * `zerolang-leaf-arm64-v1` (adding carry arithmetic `adc`/`adcs`/`sbc`/`sbcs`/`ngc`/`ngcs`)
+ * without altering any frozen v1 profile (`zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1`
+ * do NOT admit `zerolang-func-arm64-v2`, and `zerolang-func-arm64-v2` does NOT admit NEON).
+ */
+function arm64BaseDominates(callerBase: string, calleeBase: string): boolean {
+  if (callerBase === "zerolang-func-arm64-v2") {
+    return calleeBase === "zerolang-func-arm64-v2" || calleeBase === "zerolang-leaf-arm64-v1";
+  }
+  if (calleeBase === "zerolang-func-arm64-v2") {
+    return false;
+  }
+  return arm64ProfileRank(callerBase) >= arm64ProfileRank(calleeBase);
 }
 
 function isKnownX64Feature(name: string): name is X64ProfileFeatureId {
@@ -193,7 +213,7 @@ export function parseProfileSpec(profileId: string): ParsedProfile | null {
   if (base.length === 0) return null;
 
   const isX64 = isKnownX64Base(base);
-  const isArm64 = !isX64 && arm64ProfileRank(base) > 0;
+  const isArm64 = !isX64 && isKnownArm64Base(base);
   if (!isX64 && !isArm64) return null;
 
   const arch: "linux-x86_64" | "linux-aarch64" = isX64 ? "linux-x86_64" : "linux-aarch64";
@@ -237,7 +257,7 @@ export function profileAdmits(callerProfileId: string, calleeProfileId: string):
   const baseOk =
     caller.arch === "linux-x86_64"
       ? x64BaseDominates(caller.base, callee.base)
-      : arm64ProfileRank(caller.base) >= arm64ProfileRank(callee.base);
+      : arm64BaseDominates(caller.base, callee.base);
   if (!baseOk) return false;
 
   for (let i = 0; i < callee.features.length; i++) {
@@ -833,14 +853,18 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
-  addForms(m, "base", ["bswap"], ["mem"], alwaysRefusedV1);
-  addForms(m, "base", ["bswap"], ["reg"], {
+  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
+  // indexes `base + floor(sext(r) / 8)` outside ModRM width.
+  addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
+  const funcV3Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
     proveExact: true,
     ctEligible: true,
-  });
+  };
+  addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
+  addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
   // Locked RMW forms live in the closed policy table rather than a hardcoded profile branch.
   // They remain refused (`verifyProfileMin: null`) until atomic memory/alignment rules ship.
@@ -853,7 +877,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addLockedForms(
     m,
-    ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
+    ["add", "or", "adc", "sbb", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
     lockedRefusedV1,
   );
   addForms(m, "evex", ["vpgatherdd"], ["mem"], {
@@ -977,9 +1001,19 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
     "fcvtps", "fcvtpu", "fcvtms", "fcvtmu",
   ], ["reg", "mem", "lit"], neonArm64);
 
-  // Decoded but currently refused in both AArch64 profiles (same as main today)
+  const funcArm64V2: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-arm64-v2",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: true,
+  };
+  // Carry arithmetic admitted in zerolang-func-arm64-v2 (branches above leaf-arm64-v1 without altering v1 profiles)
+  addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg"], funcArm64V2);
+
+  // Decoded but currently refused in all AArch64 profiles (same as main today)
   addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
-  addForms(m, "base", ["adr", "adrp", "mrs", "adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg", "mem"], refusedArm64);
+  addForms(m, "base", ["adr", "adrp", "mrs"], ["reg", "mem"], refusedArm64);
+  addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["mem"], refusedArm64);
 
   return m;
 }
@@ -1007,7 +1041,11 @@ export function maxCpuLevel(a: CpuLevel, b: CpuLevel): CpuLevel {
 export function minCpuLevelForProfile(profileId: string): CpuLevel {
   const parsed = parseProfileSpec(profileId);
   const base = parsed !== null ? parsed.base : profileId;
-  if (base === "zerolang-leaf-arm64-v1" || base === "zerolang-neon-arm64-v1") {
+  if (
+    base === "zerolang-leaf-arm64-v1" ||
+    base === "zerolang-func-arm64-v2" ||
+    base === "zerolang-neon-arm64-v1"
+  ) {
     return "armv8-a";
   }
   if (base === "zerolang-sse4-v1") return "x86-64-v2";

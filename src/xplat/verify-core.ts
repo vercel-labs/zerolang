@@ -942,6 +942,87 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
   // Pass 2: Per-function CFG, constant stack depth, alignment, callee-saved, and post-call clobber verification.
   const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
+
+  // Precompute which internal functions may write caller-reachable memory (directly via a `ptr_w`
+  // host slot, via any non-SP memory store, or transitively through another internal wrapper).
+  const fnMayWriteCallerMemory = new Set<number>();
+  const fnCalleeEdges = new Map<number, Set<number>>();
+  const spName = isa === "x86_64" ? "rsp" : "sp";
+  for (let fi = 0; fi < entryOffsets.length; fi++) {
+    const entryOff = entryOffsets[fi]!;
+    const startIdx = indexByOffset.get(entryOff);
+    if (startIdx === undefined) continue;
+    const seen = new Set<number>([startIdx]);
+    const q: number[] = [startIdx];
+    const callees = new Set<number>();
+    fnCalleeEdges.set(entryOff, callees);
+    for (let qi = 0; qi < q.length; qi++) {
+      const idx = q[qi]!;
+      const insn = insns[idx]!;
+      for (let mi = 0; mi < insn.memAccess.length; mi++) {
+        const ma = insn.memAccess[mi]!;
+        if ((ma.kind === "write" || ma.kind === "readwrite") && ma.base !== spName) {
+          fnMayWriteCallerMemory.add(entryOff);
+        }
+      }
+      if (isRetInsn(insn)) continue;
+      if (insn.branchKind === "call") {
+        const target = insn.branchTarget as number;
+        if (target < 0) {
+          const spec = allowedSlotByIndex.get(slotIndexFromOffset(target));
+          if (spec !== undefined) {
+            for (let ai = 0; ai < spec.args.length; ai++) {
+              if (spec.args[ai]!.kind === "ptr_w") {
+                fnMayWriteCallerMemory.add(entryOff);
+                break;
+              }
+            }
+            if (spec.noreturn) continue;
+          }
+        } else {
+          callees.add(target);
+        }
+        if (idx + 1 < insns.length && !seen.has(idx + 1)) {
+          seen.add(idx + 1);
+          q.push(idx + 1);
+        }
+      } else if (insn.branchKind === "jmp") {
+        const tIdx = indexByOffset.get(insn.branchTarget as number);
+        if (tIdx !== undefined && !seen.has(tIdx)) {
+          seen.add(tIdx);
+          q.push(tIdx);
+        }
+      } else if (insn.branchKind === "jcc") {
+        const tIdx = indexByOffset.get(insn.branchTarget as number);
+        if (tIdx !== undefined && !seen.has(tIdx)) {
+          seen.add(tIdx);
+          q.push(tIdx);
+        }
+        if (idx + 1 < insns.length && !seen.has(idx + 1)) {
+          seen.add(idx + 1);
+          q.push(idx + 1);
+        }
+      } else if (idx + 1 < insns.length && !seen.has(idx + 1)) {
+        seen.add(idx + 1);
+        q.push(idx + 1);
+      }
+    }
+  }
+  let propChanged = true;
+  while (propChanged) {
+    propChanged = false;
+    for (const [caller, callees] of fnCalleeEdges) {
+      if (fnMayWriteCallerMemory.has(caller)) continue;
+      for (const callee of callees) {
+        if (fnMayWriteCallerMemory.has(callee)) {
+          fnMayWriteCallerMemory.add(caller);
+          propChanged = true;
+          break;
+        }
+      }
+    }
+  }
+
   const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
 
   for (let fi = 0; fi < entryOffsets.length; fi++) {
@@ -1171,6 +1252,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
               }
             }
           }
+        } else if (fnMayWriteCallerMemory.has(target)) {
+          mayWriteCallerMemory = true;
         }
         applyPostCallClobbers(isa, nextDefined, isNoReturn);
         if (isa === "aarch64") {

@@ -248,6 +248,47 @@ test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => 
   const r9b = verifyWin32X64AbiSeam(indCall);
   assert.equal(r9b.ok, false);
 
+  // 9c. Direct store to saved caller rbp (`mov qword [rbp], 0`) and return address (`mov qword [rbp+8], 0`)
+  //     and aliased store (`mov rax, rbp; mov qword [rax], 0`) MUST fail closed with win32-abi-seam-frame-clobber!
+  const clobberRbp: Win32X64ShimChunk[] = [
+    {
+      name: "bad_rbp_save",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 c7 45 00 00 00 00 00  48 89 ec 5d c3",
+    },
+  ];
+  const r9c = verifyWin32X64AbiSeam(clobberRbp);
+  assert.equal(r9c.ok, false);
+  if (!r9c.ok) assert.equal(r9c.code, "win32-abi-seam-frame-clobber");
+
+  const clobberRetAddr: Win32X64ShimChunk[] = [
+    {
+      name: "bad_ret_addr_save",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 c7 45 08 00 00 00 00  48 89 ec 5d c3",
+    },
+  ];
+  const r9d = verifyWin32X64AbiSeam(clobberRetAddr);
+  assert.equal(r9d.ok, false);
+  if (!r9d.ok) assert.equal(r9d.code, "win32-abi-seam-frame-clobber");
+
+  const clobberRbpAlias: Win32X64ShimChunk[] = [
+    {
+      name: "bad_rbp_alias",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 89 e8  48 c7 00 00 00 00 00  48 89 ec 5d c3",
+    },
+  ];
+  const r9e = verifyWin32X64AbiSeam(clobberRbpAlias);
+  assert.equal(r9e.ok, false);
+  if (!r9e.ok) assert.equal(r9e.code, "win32-abi-seam-frame-clobber");
+
   // 10. `self_verified` chunk invoking an OS IAT call must fail closed!
   const badSvIat: Win32X64ShimChunk[] = [
     {
