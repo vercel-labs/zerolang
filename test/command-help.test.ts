@@ -201,6 +201,19 @@ test("subcommand --help never mutates disk, unknown commands stay exit 2, and te
     assert.equal(argvHelp.status, 2, argvHelp.stderr);
     assert.ok((argvHelp.stdout + argvHelp.stderr).includes("no-project"), argvHelp.stdout + argvHelp.stderr);
     assert.equal(maybeRunCommandHelp(["node", "zero", "run-elf", "--elf", "x", "--argv", "--help"]), null);
+
+    // `--fuzz-argv` takes no value, so the `--help` after it is still a help request.
+    const fuzzHelp = runCli(["fuzz", "--fuzz-argv", "--help"]);
+    assert.equal(fuzzHelp.status, 0, fuzzHelp.stderr);
+    assert.ok(fuzzHelp.stdout.includes("Flags:"), fuzzHelp.stdout);
+    assert.ok(maybeRunCommandHelp(["node", "zero", "fuzz", "--fuzz-argv", "--help"]) !== null);
+    const fuzzShortHelp = runCli(["fuzz", "--fuzz-argv", "-h"]);
+    assert.equal(fuzzShortHelp.status, 0, fuzzShortHelp.stderr);
+    assert.ok(fuzzShortHelp.stdout.includes("Flags:"), fuzzShortHelp.stdout);
+
+    // The value-taking `--argv` keeps hiding a following `-h` from help detection.
+    const fuzzArgv = runCli(["fuzz", "--elf", "examples/wc/src/x86_64/wc.hex", "--argv", "-h"]);
+    assert.equal(fuzzArgv.stdout.includes("Flags:"), false, "fuzz --argv -h must not print zero's help");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
