@@ -481,6 +481,54 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     if (!rBadPoll.ok) assert.equal(rBadPoll.code, "win32-arm64-call-may-clobber-frame");
   }
 
+  // 10h. Security regression (PR #1015, count-mutation across helper call): a supplied
+  //      `slot_32_poll_wait` (frame-fp-64-ehandler) obtains a count-coupled proof with
+  //      count=0 at `[sp, #0x18]`, holds the proof in untouched `x10` (not written by
+  //      `copy_poll_event_out`), calls `copy_poll_event_out` which may mutate `[sp, #0x18]`,
+  //      then reloads `w1` from `[sp, #0x18]` and passes `x2 = x10` to `copy_poll_events_out`.
+  //      The helper call MUST clear `regCheckedCountSlot` so `copy_poll_events_out` fails closed.
+  {
+    // slot_32_poll_wait at 0x35a0 (frame-fp-64-ehandler):
+    //   +0x00: stp x29,x30,[sp,#-0x40]! (fd 7b bc a9)
+    //   +0x04: mov x29, sp              (fd 03 00 91)
+    //   +0x08: str x1, [sp, #0x10]      (e1 0b 00 f9) -> spill caller-arg x1 at 0x10
+    //   +0x0c: str wzr, [sp, #0x18]     (ff 1b 00 b9) -> count = 0 at [sp, #0x18]
+    //   +0x10: ldr x1, [sp, #0x10]      (e1 0b 40 f9) -> regSpillSlot["x1"] = 0x10
+    //   +0x14: ldr w2, [sp, #0x18]      (e2 1b 40 b9) -> x2CountSlot = 0x18
+    //   +0x18: lsl x2, x2, #4           (42 ec 7c d3) -> x2ScaledCountSlot = 0x18
+    //   +0x1c: bl check_out_buf (0x1740)
+    //   +0x20: cbnz x0, +0x24 -> +0x44  (20 01 00 b5) -> spilledCheckedCountSlot[0x10] = 0x18
+    //   +0x24: ldr x10, [sp, #0x10]     (ea 0b 40 f9) -> regCheckedCountSlot["x10"] = 0x18!
+    //   +0x28: ldr x1, [sp, #0x10]      (e1 0b 40 f9) -> caller-arg x1 for copy_poll_event_out
+    //   +0x2c: bl copy_poll_event_out (0x3bc0) -> may overwrite [sp, #0x18] while leaving x10 untouched!
+    //   +0x30: movz w0, #1              (20 00 80 52)
+    //   +0x34: ldr w1, [sp, #0x18]      (e1 1b 40 b9) -> w1CountSlot = 0x18 (now mutated!)
+    //   +0x38: mov x2, x10              (e2 03 0a aa) -> x2 from x10 (MUST NOT carry stale countSlot!)
+    //   +0x3c: bl copy_poll_events_out (0x3b50) -> MUST fail closed!
+    //   +0x40: nop                      (1f 20 03 d5)
+    //   +0x44: mov sp, x29; ldp x29,x30,[sp],#0x40; ret
+    const countMutHex =
+      `fd 7b bc a9 fd 03 00 91 e1 0b 00 f9 ff 1b 00 b9 e1 0b 40 f9 e2 1b 40 b9 ` +
+      `42 ec 7c d3 ${makeBl(0x35bc, 0x1740)} 20 01 00 b5 ea 0b 40 f9 e1 0b 40 f9 ` +
+      `${makeBl(0x35cc, 0x3bc0)} 20 00 80 52 e1 1b 40 b9 e2 03 0a aa ${makeBl(0x35dc, 0x3b50)} ` +
+      `1f 20 03 d5 bf 03 00 91 fd 7b c4 a8 c0 03 5f d6`;
+    const chunksCountMut: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_32_poll_wait"
+        ? { ...c, unwind: "frame-fp-64-ehandler", hex: countMutHex }
+        : c,
+    );
+    const rCountMut = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit", "host_poll_wait"],
+      chunks: chunksCountMut,
+    });
+    assert.equal(
+      rCountMut.ok,
+      false,
+      "register-held count-coupled proof in x10 must be cleared across output-helper call",
+    );
+    if (!rCountMut.ok) assert.equal(rCountMut.code, "win32-arm64-call-may-clobber-frame");
+  }
+
   // 10e. Security Review regression (PR #1015): supplied framed chunks MUST NOT pass a pointer into
   //      their own saved FP/LR (`stack-saved`), local stack (`stack-local-safe`), or `unknown`
   //      register to canonical output-writing helpers (`copy_poll_event_out`, `copy_stat_out`,

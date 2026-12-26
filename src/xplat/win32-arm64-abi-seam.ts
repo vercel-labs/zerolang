@@ -1545,18 +1545,17 @@ export function verifyWin32Arm64AbiSeam(
         next.flagsCmpX2X3 = false;
         next.checkedOutPtrReg = null;
         next.checkedOutLenReg = null;
+        next.regSpillSlot.clear();
+        next.regCheckedMinLen.clear();
+        next.regCheckedCountSlot.clear();
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
-          next.regSpillSlot.delete(CALLER_SAVED_GPRS[r]!);
-          next.regCheckedMinLen.delete(CALLER_SAVED_GPRS[r]!);
-          next.regCheckedCountSlot.delete(CALLER_SAVED_GPRS[r]!);
           next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
         }
         if (iatCallMayWriteLocalStack(impName, curState)) {
           next.spilledOrigins.clear();
           next.spilledCheckedMinLen.clear();
           next.spilledCheckedCountSlot.clear();
-          next.regSpillSlot.clear();
         }
         propagate(curNode.idx + 1, curNode.frame, next);
         continue;
@@ -1777,14 +1776,17 @@ export function verifyWin32Arm64AbiSeam(
         next.w1CountSlot = null;
         next.x3IsMaxInt32 = false;
         next.flagsCmpX2X3 = false;
+        // Clear all register-held spill/count/checked-length proofs unconditionally on every
+        // direct call (including callee-saved GPRs like x19/x20) so no register-cached proof can
+        // outlive a call that mutates its backing stack slot or count slot.
+        next.regSpillSlot.clear();
+        next.regCheckedMinLen.clear();
+        next.regCheckedCountSlot.clear();
         const calleeWritten = directWritesByRva.get(targetRva);
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           const gr = CALLER_SAVED_GPRS[r]!;
           if (calleeWritten === undefined || calleeWritten.has(gr)) {
             next.regOrigins.delete(gr);
-            next.regSpillSlot.delete(gr);
-            next.regCheckedMinLen.delete(gr);
-            next.regCheckedCountSlot.delete(gr);
             next.smallBoundedRegs.delete(gr);
           }
         }
@@ -2145,6 +2147,7 @@ export function verifyWin32Arm64AbiSeam(
               next.spilledCheckedMinLen.clear();
               next.spilledCheckedCountSlot.clear();
               next.regSpillSlot.clear();
+              next.regCheckedMinLen.clear();
               next.regCheckedCountSlot.clear();
               next.x2CountSlot = null;
               next.x2ScaledCountSlot = null;
