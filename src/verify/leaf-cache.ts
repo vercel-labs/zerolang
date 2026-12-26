@@ -50,6 +50,23 @@ function sha256Text(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** Length-prefixed canonical string encoding so embedded separators (`,`, `|`, `:`, `\0`) can never collide. */
+function encodeStr(s: string): string {
+  return String(s.length) + ":" + s;
+}
+
+function encodeStrList(items: readonly string[]): string {
+  const encoded: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    encoded.push(encodeStr(items[i] as string));
+  }
+  return String(items.length) + "[" + encoded.join(",") + "]";
+}
+
+function encodeIntList(items: readonly number[]): string {
+  return String(items.length) + "[" + items.join(",") + "]";
+}
+
 function sha256RegionSlice(region: RoDataRegion, startIdx: number, len: number): string {
   const buf = Buffer.allocUnsafe(len);
   for (let i = 0; i < len; i++) {
@@ -65,26 +82,26 @@ function sha256RegionSlice(region: RoDataRegion, startIdx: number, len: number):
  */
 export function computeLeafProfileDigest(profile: LeafProfile): string {
   const parts: string[] = [
-    "id:" + profile.id,
-    "target:" + profile.target,
-    "abi:" + profile.abi,
-    "maxLeafBytes:" + String(profile.maxLeafBytes),
-    "maxInputBytes:" + String(profile.maxInputBytes),
-    "maxStackBytes:" + String(profile.maxStackBytes),
-    "maxFrameBytes:" + String(profile.maxFrameBytes),
-    "maxLocalBytes:" + String(profile.maxLocalBytes),
-    "redZoneBytes:" + String(profile.redZoneBytes),
-    "widenCap:" + String(profile.widenCap),
-    "allowedSideEffects:" + profile.allowedSideEffects.join(","),
-    "trapByte:" + String(profile.trapByte),
-    "stackReg:" + profile.stackReg,
-    "inputPointerReg:" + profile.inputPointerReg,
-    "inputLengthReg:" + profile.inputLengthReg,
-    "resultReg:" + profile.resultReg,
-    "calleeSaved:" + profile.calleeSaved.join(","),
-    "callerSaved:" + profile.callerSaved.join(","),
+    "id=" + encodeStr(profile.id),
+    "target=" + encodeStr(profile.target),
+    "abi=" + encodeStr(profile.abi),
+    "maxLeafBytes=" + String(profile.maxLeafBytes),
+    "maxInputBytes=" + String(profile.maxInputBytes),
+    "maxStackBytes=" + String(profile.maxStackBytes),
+    "maxFrameBytes=" + String(profile.maxFrameBytes),
+    "maxLocalBytes=" + String(profile.maxLocalBytes),
+    "redZoneBytes=" + String(profile.redZoneBytes),
+    "widenCap=" + String(profile.widenCap),
+    "allowedSideEffects=" + encodeStrList(profile.allowedSideEffects),
+    "trapByte=" + String(profile.trapByte),
+    "stackReg=" + encodeStr(profile.stackReg),
+    "inputPointerReg=" + encodeStr(profile.inputPointerReg),
+    "inputLengthReg=" + encodeStr(profile.inputLengthReg),
+    "resultReg=" + encodeStr(profile.resultReg),
+    "calleeSaved=" + encodeStrList(profile.calleeSaved),
+    "callerSaved=" + encodeStrList(profile.callerSaved),
   ];
-  return sha256Text(parts.join("\0"));
+  return sha256Text(parts.join(";"));
 }
 
 /**
@@ -151,55 +168,53 @@ export function serializeAllowedSyscalls(allowed: AllowedRangeSyscalls | null): 
   for (let i = 0; i < nameOffsets.length; i++) {
     const off = nameOffsets[i] as number;
     const name = allowed.namesByOffset.get(off) ?? "";
-    namePairs.push(String(off) + "=" + name);
+    namePairs.push(String(off) + "=" + encodeStr(name));
   }
   return (
-    "syscalls:off=[" +
-    offsets.join(",") +
-    "];term=[" +
-    termOffsets.join(",") +
-    "];names=[" +
-    namePairs.join(",") +
-    "]"
+    "syscalls:off=" +
+    encodeIntList(offsets) +
+    ";term=" +
+    encodeIntList(termOffsets) +
+    ";names=" +
+    encodeStrList(namePairs)
   );
 }
 
-/** Tagged canonical serialization of `CallContext` (callerVa, callerRangeId, ordered targets + callees). */
+/** Tagged canonical serialization of `CallContext` (length-prefixed so commas/delimiters never collide). */
 export function serializeCallContext(callCtx: CallContext | null): string {
   if (callCtx === null) return "none";
   const targetParts: string[] = [];
   for (let i = 0; i < callCtx.targets.length; i++) {
     const t = callCtx.targets[i] as CallTarget;
-    const offs = t.allowedOffsets.join(",");
-    const callees = t.callees.join(",");
     const cStr = sha256Text(JSON.stringify(t.contract));
     targetParts.push(
-      t.rangeId +
-        "@" +
+      "id=" +
+        encodeStr(t.rangeId) +
+        ";va=" +
         String(t.entryVa) +
-        ":offs=[" +
-        offs +
-        "]:callees=[" +
-        callees +
-        "]:c=" +
+        ";offs=" +
+        encodeIntList(t.allowedOffsets) +
+        ";callees=" +
+        encodeStrList(t.callees) +
+        ";c=" +
         cStr,
     );
   }
   return (
     "calls:va=" +
     String(callCtx.callerVa) +
-    ":range=" +
-    callCtx.callerRangeId +
-    ":t=[" +
-    targetParts.join("|") +
-    "]"
+    ";range=" +
+    encodeStr(callCtx.callerRangeId) +
+    ";t=" +
+    encodeStrList(targetParts)
   );
 }
 
 /**
- * Extracts exact non-overlapping read-only slices from `jumpTableCtx.roRegions` that do not
- * cover the routine's own executable range `[codeVa, codeVa + byteLength)`. Returns `null`
- * if RO regions exceed the slice budget (caller falls back to uncached live verification).
+ * Extracts exact read-only slices from `jumpTableCtx.roRegions`.
+ * Returns `null` (skipping the cache fail-closed) if ANY RO region overlaps the routine's
+ * code range `[codeVa, codeVa + byteLength)` (so outside-leaf bytes in an overlapping RO
+ * region can never be silently dropped) or if RO regions exceed the slice budget.
  */
 export function collectRoSlicePins(
   jumpTableCtx: JumpTableContext | null,
@@ -215,9 +230,9 @@ export function collectRoSlicePins(
     const region = jumpTableCtx.roRegions[i] as RoDataRegion;
     const rStart = region.va;
     const rEnd = region.va + region.bytes.length;
-    // Skip any region overlapping the routine's own executable code range (never pin RX code).
+    // Fail closed (skip cache) if any RO region overlaps the routine's code span.
     if (rStart < codeEnd && rEnd > codeStart) {
-      continue;
+      return null;
     }
     if (region.bytes.length === 0) continue;
     totalBytes += region.bytes.length;

@@ -6,12 +6,15 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { createVerifyCacheCapability } from "../src/verify/cache.ts";
+import { serializeCallContext } from "../src/verify/leaf-cache.ts";
 import { VERIFY_CACHE_FILENAME } from "../src/verify/safe-cache-io.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf, type LeafProfile } from "../src/verify/index.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf, type CallContext, type LeafProfile } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import type { JumpTableContext } from "../src/verify/jump-tables.ts";
 import type { AllowedRangeSyscalls } from "../src/verify/syscalls.ts";
+import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
 import { ROOT, cli } from "./harness.ts";
 
 function runZero(args: readonly string[], extraEnv: Record<string, string>): { status: number; stdout: string; stderr: string } {
@@ -401,5 +404,121 @@ test("leaf-v1 CLI equivalence: verify-leaf and verify --project with cache ON ma
     });
     assert.equal(onProjWarm.status, 0, onProjWarm.stdout + onProjWarm.stderr);
     assert.equal(onProjWarm.stdout, offProj.stdout, "verify --project with leaf-v1 cache ON must match cache OFF byte-for-byte");
+  });
+});
+
+test("leaf-v1 security regressions: call-context delimiter collision and overlapping RO region skip cache fail-closed", () => {
+  withTempDir("zl-leaf-sec-", (root) => {
+    const cacheDir = join(root, "cache");
+    const keyPath = join(root, "cache-key");
+    const fp = "sha256:test-leaf-sec-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+
+    // 1. Comma-containing callee ID (`["caller,other"]`) must NOT collide with multi-element list (`["caller", "other"]`).
+    const loadedHelper = resolveSealedRoutinePaths(join(ROOT, "catalog", "core", "strlen@0.0.0"));
+    assert.equal(loadedHelper.ok, true);
+    const pureContract: RoutineContract = loadedHelper.contract;
+
+    const acyclicCtx: CallContext = {
+      callerRangeId: "caller",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "helper",
+          entryVa: 0x1100,
+          allowedOffsets: [0],
+          contract: pureContract,
+          callees: ["caller,other"],
+        },
+      ],
+    };
+    const cyclicCtx: CallContext = {
+      callerRangeId: "caller",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "helper",
+          entryVa: 0x1100,
+          allowedOffsets: [0],
+          contract: pureContract,
+          callees: ["caller", "other"],
+        },
+      ],
+    };
+    assert.notEqual(
+      serializeCallContext(acyclicCtx),
+      serializeCallContext(cyclicCtx),
+      "length-prefixed call-context key must distinguish comma-in-id from multi-element callee list",
+    );
+
+    // `call +0xfb` (0x1000 + 5 + 0xfb = 0x1100); `ret`
+    const callBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];
+    const capAcyclic = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capAcyclic !== null);
+    const resAcyclic = verifyLeaf(callBytes, FUNC_V2_PROFILE, acyclicCtx, null, null, "bytes", null, null, null, null, null, capAcyclic);
+    assert.equal(resAcyclic.ok, true, resAcyclic.message);
+    assert.equal(capAcyclic.flush(), true);
+
+    // Re-verifying with cyclicCtx MUST miss (0 hits) and be refused by live call-graph cycle check!
+    const capCyclic = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capCyclic !== null);
+    const resCyclic = verifyLeaf(callBytes, FUNC_V2_PROFILE, cyclicCtx, null, null, "bytes", null, null, null, null, null, capCyclic);
+    assert.equal(resCyclic.ok, false, "cyclic callee graph must never reuse acyclic cached PASS");
+    assert.equal(capCyclic.stats.hits, 0);
+
+    // 2. Overlapping RO region: an RO region overlapping `[codeVa, codeVa + bytes.length)` and extending
+    //    past the leaf must skip the cache fail-closed (0 hits, 0 writes) so outside-leaf bytes are never dropped.
+    const roBytes = [0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc3]; // mov eax, [rip + 0]; ret (reads at 0x1006..0x100a)
+    const overlappingJt1: JumpTableContext = {
+      codeVa: 0x1000,
+      roRegions: [{ va: 0x1000, bytes: [...roBytes, 1, 2, 3, 4, 5, 6, 7, 8] }],
+      isPie: true,
+    };
+    const capOverlap1 = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capOverlap1 !== null);
+    const rOv1 = verifyLeaf(roBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, overlappingJt1, null, null, null, capOverlap1);
+    assert.equal(rOv1.ok, true, rOv1.message);
+    assert.equal(capOverlap1.stats.hits, 0);
+    assert.equal(capOverlap1.stats.writes, 0, "overlapping RO region must skip cache rather than dropping outside-leaf bytes");
+
+    // Shrinking the overlapping RO region so the load is now out-of-bounds must be refused live!
+    const overlappingJtShrunk: JumpTableContext = {
+      codeVa: 0x1000,
+      roRegions: [{ va: 0x1000, bytes: [...roBytes] }],
+      isPie: true,
+    };
+    const capOverlap2 = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capOverlap2 !== null);
+    const rOv2 = verifyLeaf(roBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, overlappingJtShrunk, null, null, null, capOverlap2);
+    assert.equal(rOv2.ok, false, "shrunk overlapping RO region must be refused live");
+    assert.equal(capOverlap2.stats.hits, 0);
   });
 });
