@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/flash_attn_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:17dbfe266c966c77122d8308db97d805011558930af668aa27addead5654b5b8",
+    "intent.md": "sha256:9aed8586fa9fcc9252dddb3a3fc459cc861403d35dd04a220f952a2d5946bf80",
+    "src/wasm32/flash_attn_f32.hex": "sha256:5bbc5756bd693d033c0fa9ee0df02153b65e894b90ebe4ab402ad26d8bebcb14",
+    "tests/public.json": "sha256:97711e7955d0d3adb57d27dc4908f83fb2a284dd80cb1e1de13ba1d0c7b92ecd",
+    "wasm32/convention.md": "sha256:4edcf67bdf203a4f800cd8793c1a81ad7cfd960cf21c458b6842ffae4020f330",
+    "wasm32/proof-card.md": "sha256:26139b7eabc45a4e024ceb7ae3270ff878fc2d4c4f6b5a36848937f367b4e69c"
+  },
+  "bundle_digest": "sha256:3e9479d9a3490551bb0a29b83389f5dd55e60dfe534e6ce05e908ccca70dd299",
+  "tests_digest": "sha256:61b26827bb274b6ebdf12279aa9ad45e3d80c8c1db4da8f83bbe032d6aec68c8"
+}

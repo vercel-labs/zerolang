@@ -1,0 +1,145 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 0d                                                                                        ; type section, 13 bytes
+000a: 01 60 08 7f 7f 7f 7f 7f 7f 7f 7f 01 7f                                                       ; 1 type: (q, k, v, mask, out, seq_len, head_dim, scale_bits) -> (status)
+0017: 03 02                                                                                        ; function section, 2 bytes
+0019: 01 00                                                                                        ; 1 function, type 0
+001b: 05 04                                                                                        ; memory section, 4 bytes
+001d: 01 01 01 01                                                                                  ; 1 memory, min 1, max 1
+0021: 07 1b                                                                                        ; export section, 27 bytes
+0023: 02 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" -> mem 0
+002d: 0e 66 6c 61 73 68 5f 61 74 74 6e 5f 66 33 32 00 00                                           ; export "flash_attn_f32" -> func 0
+003e: 0a ff 09                                                                                     ; code section, 1279 bytes
+0041: 01 fc 09                                                                                     ; 1 body, 1276 bytes
+0044: 03 0d 7f 09 7d 03 7b                                                                         ; locals: 8..20 i32 (db,kvb,mb,d4,t,d,qp,kp,vp,mp,op,rs,oe), 21..29 f32 (m,l,sc,mk,s,mn,al,be,tmp), 30..32 v128 (vacc,val,vbe)
+004b: 20 06 45 04 40 41 00 0f 0b                                                                   ; if head_dim == 0 return 0
+0054: 20 05 41 80 01 4b 04 40 41 01 0f 0b                                                          ; if seq_len >u 128 return 1
+0060: 20 06 41 80 01 4b 04 40 41 01 0f 0b                                                          ; if head_dim >u 128 return 1
+006c: 20 07 45 04 40 41 01 0f 0b                                                                   ; if scale_bits == 0 return 1
+0075: 20 07 41 00 48 04 40 41 01 0f 0b                                                             ; if scale_bits <s 0 return 1
+0080: 20 07 41 80 80 80 fc 07 71 41 80 80 80 fc 07 46 04 40 41 01 0f 0b                            ; if (scale_bits & 0x7f800000) == 0x7f800000 return 1
+0096: 20 05 20 06 6c 41 80 20 4b 04 40 41 01 0f 0b                                                 ; if seq_len*head_dim >u 4096 return 1
+00a5: 20 06 41 02 74 22 08 21 13                                                                   ; db = rs = head_dim * 4 (<= 512)
+00ae: 20 05 20 08 6c 21 09                                                                         ; kvb = seq_len * head_dim * 4 (<= 16384)
+00b5: 20 05 41 02 74 21 0a                                                                         ; mb = seq_len * 4 (<= 512)
+00bc: 20 00 41 80 80 04 20 08 6b 4b 04 40 41 01 0f 0b                                              ; if q >u 65536 - db return 1
+00cc: 20 01 41 80 80 04 20 09 6b 4b 04 40 41 01 0f 0b                                              ; if k >u 65536 - kvb return 1
+00dc: 20 02 41 80 80 04 20 09 6b 4b 04 40 41 01 0f 0b                                              ; if v >u 65536 - kvb return 1
+00ec: 20 03 41 80 80 04 20 0a 6b 4b 04 40 41 01 0f 0b                                              ; if mask >u 65536 - mb return 1
+00fc: 20 04 41 80 80 04 20 08 6b 4b 04 40 41 01 0f 0b                                              ; if out >u 65536 - db return 1
+010c: 20 04 20 08 6a 21 14                                                                         ; oe = out + db
+0113: 20 04 20 00 20 08 6a 49 20 00 20 14 49 71 04 40 41 01 0f 0b                                  ; reject overlap(out, q)
+0127: 20 04 20 01 20 09 6a 49 20 01 20 14 49 71 04 40 41 01 0f 0b                                  ; reject overlap(out, k)
+013b: 20 04 20 02 20 09 6a 49 20 02 20 14 49 71 04 40 41 01 0f 0b                                  ; reject overlap(out, v)
+014f: 20 04 20 03 20 0a 6a 49 20 03 20 14 49 71 04 40 41 01 0f 0b                                  ; reject overlap(out, mask)
+0163: 20 06 41 7c 71 21 0b                                                                         ; d4 = head_dim & ~3
+016a: 20 04 21 12 41 00 21 0d                                                                      ; op = out, d = 0 (zero-init out)
+0172: 03 40                                                                                        ; loop zero out[0..head_dim-1]
+0174: 20 12 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if op >u 65532 return 1
+0181: 20 12 43 00 00 00 00 38 02 00                                                                ; f32.store(op, 0.0)
+018b: 20 12 41 04 6a 21 12                                                                         ; op += 4
+0192: 20 0d 41 01 6a 22 0d 20 06 49 0d 00 0b                                                       ; d += 1; br_if (d <u head_dim); end
+019f: 20 05 45 04 40 41 00 0f 0b                                                                   ; if seq_len == 0 return 0
+01a8: 43 00 00 80 ff 21 15                                                                         ; m = -Inf
+01af: 20 07 be 21 17                                                                               ; sc = f32.reinterpret_i32(scale_bits)
+01b4: 20 03 21 11                                                                                  ; mp = mask
+01b8: 03 40                                                                                        ; outer loop t = 0 .. seq_len - 1
+01ba: 20 11 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if mp >u 65532 return 1
+01c7: 20 11 2a 02 00 22 18                                                                         ; mk = f32.load(mp)
+01ce: bc 41 80 80 80 fc 7f 47 04 40                                                                ; if mk != -Inf (skip masked keys cleanly!)
+01d8: 20 00 21 0e                                                                                  ; qp = q
+01dc: 20 01 20 0c 20 13 6c 6a 21 0f                                                                ; kp = k + t * rs
+01e6: 41 00 21 0d                                                                                  ; d = 0
+01ea: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 1e                                  ; vacc = 0
+01fe: 20 0b 04 40                                                                                  ; if d4 != 0 (SIMD dot(q, k[t]))
+0202: 03 40                                                                                        ; loop
+0204: 20 0e 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if qp >u 65520 return 1
+0211: 20 0f 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if kp >u 65520 return 1
+021e: 20 0e fd 00 00 00 20 0f fd 00 00 00 fd e6 01 20 1e fd e4 01 21 1e                            ; vacc += load(qp) * load(kp)
+0234: 20 0e 41 10 6a 21 0e                                                                         ; qp += 16
+023b: 20 0f 41 10 6a 21 0f                                                                         ; kp += 16
+0242: 20 0d 41 04 6a 22 0d 20 0b 49 0d 00 0b                                                       ; d += 4; br_if (d <u d4); end
+024f: 0b                                                                                           ; end if
+0250: 20 1e fd 1f 00 20 1e fd 1f 01 92 20 1e fd 1f 02 92 20 1e fd 1f 03 92 21 19                   ; s = hsum(vacc)
+0269: 20 0d 20 06 49 04 40                                                                         ; if d <u head_dim (dot scalar tail)
+0270: 03 40                                                                                        ; loop
+0272: 20 0e 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if qp >u 65532 return 1
+027f: 20 0f 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if kp >u 65532 return 1
+028c: 20 0e 2a 02 00 20 0f 2a 02 00 94 20 19 92 21 19                                              ; s += load(qp) * load(kp)
+029c: 20 0e 41 04 6a 21 0e                                                                         ; qp += 4
+02a3: 20 0f 41 04 6a 21 0f                                                                         ; kp += 4
+02aa: 20 0d 41 01 6a 22 0d 20 06 49 0d 00 0b                                                       ; d += 1; br_if (d <u head_dim); end
+02b7: 0b                                                                                           ; end if
+02b8: 20 19 20 17 94 20 18 92 21 19                                                                ; s = s * scale + mk
+02c2: 20 16 43 00 00 00 00 5b 04 40                                                                ; if l == 0.0 (first valid key -> no NaN!)
+02cc: 20 19 21 15 43 00 00 80 3f 21 16                                                             ; m = s, l = 1.0
+02d7: 43 00 00 00 00 21 1b 43 00 00 80 3f 21 1c                                                    ; alpha = 0.0, beta = 1.0
+02e5: 05                                                                                           ; else (online softmax update)
+02e6: 20 15 20 19 97 21 1a                                                                         ; mn = max(m, s)
+02ed: 20 15 20 1a 93 43 3b aa b8 3f 94 22 1d                                                       ; tmp = (m - mn) * log2e
+02fa: 43 00 00 fc c2 5f 04 40 43 00 00 00 00 21 1b                                                 ; if tmp <= -126.0 alpha = 0.0
+0309: 05                                                                                           ; else alpha = exp2_minimax(tmp)
+030a: 20 1d 8e 21 1b                                                                               ; k_al (in f27) = floor(tmp)
+030f: 20 1d 20 1b 93 21 1d                                                                         ; f = tmp - k_al
+0316: 20 1b fc 00 41 ff 00 6a 41 17 74 be 21 1b                                                    ; pow2k
+0324: 43 98 fb 5b 3c 20 1d 94 43 34 fc 55 3d 92                                                    ; p = c4*f + c3
+0332: 20 1d 94 43 28 12 77 3e 92                                                                   ; p = p*f + c2
+033b: 20 1d 94 43 63 6b 31 3f 92                                                                   ; p = p*f + c1
+0344: 20 1d 94 43 00 00 80 3f 92 20 1b 94 21 1b                                                    ; alpha = (p*f + 1.0) * pow2k
+0352: 0b                                                                                           ; end if
+0353: 20 19 20 1a 93 43 3b aa b8 3f 94 22 1d                                                       ; tmp = (s - mn) * log2e
+0360: 43 00 00 fc c2 5f 04 40 43 00 00 00 00 21 1c                                                 ; if tmp <= -126.0 beta = 0.0
+036f: 05                                                                                           ; else beta = exp2_minimax(tmp)
+0370: 20 1d 8e 21 1c                                                                               ; k_be = floor(tmp)
+0375: 20 1d 20 1c 93 21 1d                                                                         ; f = tmp - k_be
+037c: 20 1c fc 00 41 ff 00 6a 41 17 74 be 21 1c                                                    ; pow2k
+038a: 43 98 fb 5b 3c 20 1d 94 43 34 fc 55 3d 92                                                    ; p = c4*f + c3
+0398: 20 1d 94 43 28 12 77 3e 92                                                                   ; p = p*f + c2
+03a1: 20 1d 94 43 63 6b 31 3f 92                                                                   ; p = p*f + c1
+03aa: 20 1d 94 43 00 00 80 3f 92 20 1c 94 21 1c                                                    ; beta = (p*f + 1.0) * pow2k
+03b8: 0b                                                                                           ; end if
+03b9: 20 16 20 1b 94 20 1c 92 21 16                                                                ; l = l * alpha + beta
+03c3: 20 1a 21 15                                                                                  ; m = mn
+03c7: 0b                                                                                           ; end if (l == 0)
+03c8: 20 1b fd 13 21 1f 20 1c fd 13 21 20                                                          ; val = splat(alpha), vbe = splat(beta)
+03d4: 20 02 20 0c 20 13 6c 6a 21 10 20 04 21 12 41 00 21 0d                                        ; vp = v + t*rs, op = out, d = 0
+03e6: 20 0b 04 40                                                                                  ; if d4 != 0 (SIMD out = out*alpha + v[t]*beta)
+03ea: 03 40                                                                                        ; loop
+03ec: 20 10 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if vp >u 65520 return 1
+03f9: 20 12 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if op >u 65520 return 1
+0406: 20 12 20 12 fd 00 00 00 20 1f fd e6 01 20 10 fd 00 00 00 20 20 fd e6 01 fd e4 01 fd 0b 00 00 ; v128.store(op, out*alpha + v*beta)
+0425: 20 10 41 10 6a 21 10                                                                         ; vp += 16
+042c: 20 12 41 10 6a 21 12                                                                         ; op += 16
+0433: 20 0d 41 04 6a 22 0d 20 0b 49 0d 00 0b                                                       ; d += 4; br_if (d <u d4); end
+0440: 0b                                                                                           ; end if
+0441: 20 0d 20 06 49 04 40                                                                         ; if d <u head_dim (scalar tail)
+0448: 03 40                                                                                        ; loop
+044a: 20 10 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if vp >u 65532 return 1
+0457: 20 12 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if op >u 65532 return 1
+0464: 20 12 20 12 2a 02 00 20 1b 94 20 10 2a 02 00 20 1c 94 92 38 02 00                            ; f32.store(op, out*alpha + v*beta)
+047a: 20 10 41 04 6a 21 10                                                                         ; vp += 4
+0481: 20 12 41 04 6a 21 12                                                                         ; op += 4
+0488: 20 0d 41 01 6a 22 0d 20 06 49 0d 00 0b                                                       ; d += 1; br_if (d <u head_dim); end
+0495: 0b                                                                                           ; end if
+0496: 0b                                                                                           ; end if (mk != -Inf)
+0497: 20 11 41 04 6a 21 11                                                                         ; mp += 4
+049e: 20 0c 41 01 6a 22 0c 20 05 49 0d 00 0b                                                       ; t += 1; br_if (t <u seq_len); end
+04ab: 20 16 43 00 00 00 00 5e 04 40                                                                ; if l > 0.0 (normalize out /= l)
+04b5: 43 00 00 80 3f 20 16 95 22 1d fd 13 21 1f                                                    ; tmp = 1.0/l, val = splat(1.0/l)
+04c3: 20 04 21 12 41 00 21 0d                                                                      ; op = out, d = 0
+04cb: 20 0b 04 40                                                                                  ; if d4 != 0 (SIMD scale)
+04cf: 03 40                                                                                        ; loop
+04d1: 20 12 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if op >u 65520 return 1
+04de: 20 12 20 12 fd 00 00 00 20 1f fd e6 01 fd 0b 00 00                                           ; v128.store(op, load(op) * inv_l)
+04ef: 20 12 41 10 6a 21 12                                                                         ; op += 16
+04f6: 20 0d 41 04 6a 22 0d 20 0b 49 0d 00 0b                                                       ; d += 4; br_if (d <u d4); end
+0503: 0b                                                                                           ; end if
+0504: 20 0d 20 06 49 04 40                                                                         ; if d <u head_dim (scalar tail)
+050b: 03 40                                                                                        ; loop
+050d: 20 12 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if op >u 65532 return 1
+051a: 20 12 20 12 2a 02 00 20 1d 94 38 02 00                                                       ; f32.store(op, load(op) * inv_l)
+0527: 20 12 41 04 6a 21 12                                                                         ; op += 4
+052e: 20 0d 41 01 6a 22 0d 20 06 49 0d 00 0b                                                       ; d += 1; br_if (d <u head_dim); end
+053b: 0b                                                                                           ; end if
+053c: 0b                                                                                           ; end if (l > 0.0)
+053d: 41 00 0b                                                                                     ; return 0, end
