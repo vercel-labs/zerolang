@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "x": {
+          "bytes": "00000000"
+        }
+      },
+      "coverage": true
+    },
+    {
+      "name": "negative_one",
+      "buffers": {},
+      "params": {
+        "x": {
+          "bytes": "000080bf"
+        }
+      },
+      "coverage": true
+    }
+  ]
+}

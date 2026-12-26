@@ -1,0 +1,68 @@
+; math/log_f32@0.0.0 — IEEE-754 single-precision natural logarithm ln(x)
+; ABI: (xmm0=x) -> xmm0=ln(x)
+; Pure register-only SSE2 (zerolang-simd-v1), 0 stack, 0 rodata.
+; Clamps x < 2^-126 (1.17549435e-38) to 2^-126 so output is always finite.
+; Mantissa reduction to [sqrt(0.5), sqrt(2)] + degree-9 atanh polynomial:
+; t = (m - 1) / (m + 1), ln(m) = 2*t*(1 + t^2*(1/3 + t^2*(1/5 + t^2*(1/7 + t^2/9))))
+; ln(x) = e*LN2_HI + (e*LN2_LO + ln(m))
+0000: b8 00 00 80 00    ; mov eax, 0x00800000 ; 2^-126 (smallest normal f32)
+0005: 66 0f 6e c8       ; movd xmm1, eax
+0009: f3 0f 5f c1       ; maxss xmm0, xmm1 ; clamp x >= 2^-126
+; extract exponent e and mantissa m in [1.0, 2.0)
+000d: 66 0f 7e c0       ; movd eax, xmm0 ; raw bits
+0011: 89 c1             ; mov ecx, eax
+0013: c1 e9 17          ; shr ecx, 23 ; biased exp in [1, 254]
+0016: 81 e1 ff 00 00 00 ; and ecx, 0xff
+001c: 83 e9 7f          ; sub ecx, 127 ; e in [-126, 127]
+001f: 25 ff ff 7f 00    ; and eax, 0x007fffff ; mantissa bits
+0024: 0d 00 00 80 3f    ; or eax, 0x3f800000 ; m in [1.0, 2.0)
+0029: 66 0f 6e c0       ; movd xmm0, eax ; m
+; if m >= sqrt(2): m *= 0.5, e += 1 -> m in [sqrt(0.5), sqrt(2)]
+002d: ba f3 04 b5 3f    ; mov edx, 0x3fb504f3 ; sqrt(2)
+0032: 66 0f 6e ca       ; movd xmm1, edx
+0036: 0f 2e c1          ; ucomiss xmm0, xmm1
+0039: 72 0f             ; jb m_ready
+003b: ba 00 00 00 3f    ; mov edx, 0x3f000000 ; 0.5
+0040: 66 0f 6e ca       ; movd xmm1, edx
+0044: f3 0f 59 c1       ; mulss xmm0, xmm1 ; m *= 0.5
+0048: ff c1             ; inc ecx ; e += 1
+; t = (m - 1) / (m + 1) in [-0.1716, +0.1716]
+004a: ba 00 00 80 3f    ; m_ready: mov edx, 0x3f800000 ; 1.0
+004f: 66 0f 6e ca       ; movd xmm1, edx ; 1.0
+0053: 0f 28 d0          ; movaps xmm2, xmm0 ; m
+0056: f3 0f 5c d1       ; subss xmm2, xmm1 ; m - 1
+005a: f3 0f 58 c1       ; addss xmm0, xmm1 ; m + 1
+005e: f3 0f 5e d0       ; divss xmm2, xmm0 ; t = (m - 1) / (m + 1)
+0062: 0f 28 c2          ; movaps xmm0, xmm2
+0065: f3 0f 59 c0       ; mulss xmm0, xmm0 ; t2 = t * t (<= 0.0295)
+; p = (((1/9 * t2 + 1/7) * t2 + 1/5) * t2 + 1/3) * t2 + 1.0
+0069: ba 39 8e e3 3d    ; mov edx, 0x3de38e39 ; 1/9
+006e: 66 0f 6e da       ; movd xmm3, edx
+0072: f3 0f 59 d8       ; mulss xmm3, xmm0
+0076: ba 25 49 12 3e    ; mov edx, 0x3e124925 ; 1/7
+007b: 66 0f 6e e2       ; movd xmm4, edx
+007f: f3 0f 58 dc       ; addss xmm3, xmm4
+0083: f3 0f 59 d8       ; mulss xmm3, xmm0
+0087: ba cd cc 4c 3e    ; mov edx, 0x3e4ccccd ; 1/5
+008c: 66 0f 6e e2       ; movd xmm4, edx
+0090: f3 0f 58 dc       ; addss xmm3, xmm4
+0094: f3 0f 59 d8       ; mulss xmm3, xmm0
+0098: ba ab aa aa 3e    ; mov edx, 0x3eaaaaab ; 1/3
+009d: 66 0f 6e e2       ; movd xmm4, edx
+00a1: f3 0f 58 dc       ; addss xmm3, xmm4
+00a5: f3 0f 59 d8       ; mulss xmm3, xmm0
+00a9: f3 0f 58 d9       ; addss xmm3, xmm1 ; + 1.0
+; ln(m) = 2.0 * t * p
+00ad: f3 0f 58 d2       ; addss xmm2, xmm2 ; 2*t
+00b1: f3 0f 59 d3       ; mulss xmm2, xmm3 ; ln(m)
+; result = e * LN2_HI + (e * LN2_LO + ln(m))
+00b5: f3 0f 2a c1       ; cvtsi2ss xmm0, ecx ; float(e)
+00b9: ba 8e be bf 35    ; mov edx, 0x35bfbe8e ; LN2_LO
+00be: 66 0f 6e ca       ; movd xmm1, edx
+00c2: f3 0f 59 c8       ; mulss xmm1, xmm0 ; e * LN2_LO
+00c6: f3 0f 58 d1       ; addss xmm2, xmm1 ; ln(m) + e * LN2_LO
+00ca: ba 00 72 31 3f    ; mov edx, 0x3f317200 ; LN2_HI
+00cf: 66 0f 6e ca       ; movd xmm1, edx
+00d3: f3 0f 59 c1       ; mulss xmm0, xmm1 ; e * LN2_HI
+00d7: f3 0f 58 c2       ; addss xmm0, xmm2 ; ln(x)
+00db: c3                ; ret

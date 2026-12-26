@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "origin",
+      "buffers": {},
+      "params": {
+        "p": {
+          "bytes": "00000000000000000000000000000000"
+        },
+        "seed": 42
+      },
+      "coverage": true
+    },
+    {
+      "name": "negative_point",
+      "buffers": {},
+      "params": {
+        "p": {
+          "bytes": "9a9959c00000e8400000000000000000"
+        },
+        "seed": 7
+      },
+      "coverage": true
+    }
+  ]
+}

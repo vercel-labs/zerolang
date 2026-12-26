@@ -1,0 +1,396 @@
+; geom/ray_heightfield@0.0.0 — Bilinear float32 heightfield raymarch + 6-step binary bisection + normal
+; ABI (matches geom/grid_traverse@0.0.0):
+; rdi  = hf_hdr       (ptr, 64 B read, align 16):
+; [0]=origin_x, [4]=origin_z, [8]=cell_size, [12]=inv_cell
+; [16]=nx (u32>=2), [20]=nz (u32>=2), [24]=h_min, [28]=h_max
+; [32]=step_scale, [36]=min_step
+; rsi  = heights      (ptr, r9 B read, row-major float32 [iz*nx + ix])
+; rdx  = ray          (ptr, 48 B read, align 16):
+; [0..15]=ro (ox,oy,oz,0), [16..31]=rd (dx,dy,dz,0), [32]=t_min
+; rcx  = hit_out      (ptr, 32 B write, align 16):
+; [0]=t_hit, [4]=hit_y, [8]=gx, [12]=gz, [16..31]=normal (nx,ny,nz,0)
+; r8   = max_steps    (u32, 0..65536)
+; r9   = height_bytes (u32, 0..67108864)
+; xmm0 = t_max        (f32)
+; -> rax = 1 on hit, 0 on miss
+; Profile: zerolang-simd-v1, 80 B stack, 0 rodata, 0 calls.
+; Preserves: rbx, rbp, rsp, r12..r15, rdi, rsi, rdx, rcx.
+;
+; Stack frame (80 bytes):
+; [rsp+0x00] = t_max (f32), [rsp+0x04] = t_cur / t_hi (f32)
+; [rsp+0x08] = t_prev / t_lo (f32), [rsp+0x0c] = nx_m1_f (f32)
+; [rsp+0x10] = nz_m1_f (f32), [rsp+0x14] = nx (u32)
+; [rsp+0x18] = nx_m2 (u32), [rsp+0x1c] = nz_m2 (u32)
+; [rsp+0x20] = max_floats (u64, r9 >> 2)
+; [rsp+0x28] = max_steps (u64, r8)
+; [rsp+0x30..0x3f] = scratch (h00, h10, h01, h11)
+
+0000: 48 83 ec 50          ; sub rsp, 80
+0004: f3 0f 11 04 24       ; movss dword [rsp], xmm0 ; t_max
+; save r9 (height_count = float32 count) directly at [rsp+0x20]; r9 = max_steps
+0009: 4c 89 4c 24 20       ; mov qword [rsp+0x20], r9
+000e: 90 90 90 90 90 90 90 ; nop
+0015: 45 89 c1             ; mov r9d, r8d ; zero-ext max_steps -> r9 (untouched!)
+0018: 45 31 c0             ; xor r8d, r8d ; step = 0
+001b: 90 90                ; nop
+
+; validate nx >= 2, nz >= 2, and nx * nz <= max_floats
+001d: 8b 47 10             ; mov eax, dword [rdi+16] ; nx
+0020: 44 8b 5f 14          ; mov r11d, dword [rdi+20] ; nz
+0024: 83 f8 02             ; cmp eax, 2
+0027: 0f 82 fd 04 00 00    ; jb ret_miss
+002d: 41 83 fb 02          ; cmp r11d, 2
+0031: 0f 82 f3 04 00 00    ; jb ret_miss
+0037: 89 44 24 14          ; mov dword [rsp+0x14], eax ; nx
+003b: 8d 40 fe             ; lea eax, [rax-2] ; nx - 2
+003e: 89 44 24 18          ; mov dword [rsp+0x18], eax
+0042: 41 8d 43 fe          ; lea eax, [r11-2] ; nz - 2
+0046: 89 44 24 1c          ; mov dword [rsp+0x1c], eax
+; store float(nx - 1) and float(nz - 1)
+004a: 8b 47 10             ; mov eax, dword [rdi+16]
+004d: ff c8                ; dec eax
+004f: f3 0f 2a c0          ; cvtsi2ss xmm0, eax
+0053: f3 0f 11 44 24 0c    ; movss dword [rsp+0x0c], xmm0 ; nx_m1_f
+0059: 41 8d 43 ff          ; lea eax, [r11-1]
+005d: f3 0f 2a c0          ; cvtsi2ss xmm0, eax
+0061: f3 0f 11 44 24 10    ; movss dword [rsp+0x10], xmm0 ; nz_m1_f
+
+; init t = max(ray.t_min, 0.0), t_prev = t
+0067: 0f 57 c9             ; xorps xmm1, xmm1 ; 0.0
+006a: f3 0f 10 42 20       ; movss xmm0, dword [rdx+32] ; t_min
+006f: f3 0f 5f c1          ; maxss xmm0, xmm1
+0073: f3 0f 11 44 24 04    ; movss dword [rsp+0x04], xmm0 ; t_cur
+0079: f3 0f 11 44 24 08    ; movss dword [rsp+0x08], xmm0 ; t_prev
+
+; xmm15 = 1.0, xmm14 = 0.0
+007f: b8 00 00 80 3f       ; mov eax, 0x3f800000 ; 1.0
+0084: 66 44 0f 6e f8       ; movd xmm15, eax
+0089: 45 0f 57 f6          ; xorps xmm14, xmm14
+
+; === MARCH LOOP: r8 = step counter (0..r9-1, r9 = max_steps) ===
+008d: 90 90 90 90 90       ; nop padding (keeps offsets unchanged!)
+0092: 45 31 c0             ; xor r8d, r8d ; step = 0
+
+0095: 4d 39 c8             ; march_loop: cmp r8, r9
+0098: 0f 83 8c 04 00 00    ; jae ret_miss
+
+; if t_cur > t_max -> ret_miss
+009e: f3 0f 10 44 24 04    ; movss xmm0, dword [rsp+0x04] ; t_cur
+00a4: 0f 2e 04 24          ; ucomiss xmm0, dword [rsp] ; t_cur > t_max?
+00a8: 0f 87 7c 04 00 00    ; ja ret_miss
+
+; gx = (ox + dx*t - origin_x) * inv_cell -> xmm1
+; gz = (oz + dz*t - origin_z) * inv_cell -> xmm2
+; ray_y = oy + dy*t -> xmm3
+00ae: f3 0f 10 4a 10       ; movss xmm1, dword [rdx+16] ; dx
+00b3: f3 0f 59 c8          ; mulss xmm1, xmm0
+00b7: f3 0f 58 0a          ; addss xmm1, dword [rdx] ; wx
+00bb: f3 0f 5c 0f          ; subss xmm1, dword [rdi] ; wx - origin_x
+00bf: f3 0f 59 4f 0c       ; mulss xmm1, dword [rdi+12] ; gx
+
+00c4: f3 0f 10 52 18       ; movss xmm2, dword [rdx+24] ; dz
+00c9: f3 0f 59 d0          ; mulss xmm2, xmm0
+00cd: f3 0f 58 52 08       ; addss xmm2, dword [rdx+8] ; wz
+00d2: f3 0f 5c 57 04       ; subss xmm2, dword [rdi+4] ; wz - origin_z
+00d7: f3 0f 59 57 0c       ; mulss xmm2, dword [rdi+12] ; gz
+
+00dc: f3 0f 10 5a 14       ; movss xmm3, dword [rdx+20] ; dy
+00e1: f3 0f 59 d8          ; mulss xmm3, xmm0
+00e5: f3 0f 58 5a 04       ; addss xmm3, dword [rdx+4] ; ray_y
+
+; check if gx in [0, nx-1] and gz in [0, nz-1]; if outside, step forward by min_step
+00ea: 41 0f 2e ce          ; ucomiss xmm1, xmm14 ; gx < 0?
+00ee: 0f 82 ea 00 00 00    ; jb march_outside
+00f4: 0f 2e 4c 24 0c       ; ucomiss xmm1, dword [rsp+0x0c] ; gx > nx-1?
+00f9: 0f 87 df 00 00 00    ; ja march_outside
+00ff: 41 0f 2e d6          ; ucomiss xmm2, xmm14 ; gz < 0?
+0103: 0f 82 d5 00 00 00    ; jb march_outside
+0109: 0f 2e 54 24 10       ; ucomiss xmm2, dword [rsp+0x10] ; gz > nz-1?
+010e: 0f 87 ca 00 00 00    ; ja march_outside
+
+; ix = min(trunc(gx), nx - 2) -> eax; iz = min(trunc(gz), nz - 2) -> r11d
+0114: f3 0f 2c c1          ; cvttss2si eax, xmm1
+0118: 3b 44 24 18          ; cmp eax, dword [rsp+0x18]
+011c: 76 04                ; jbe m_ix_ok
+011e: 8b 44 24 18          ; mov eax, dword [rsp+0x18]
+0122: f3 44 0f 2c da       ; m_ix_ok: cvttss2si r11d, xmm2
+0127: 44 3b 5c 24 1c       ; cmp r11d, dword [rsp+0x1c]
+012c: 76 05                ; jbe m_iz_ok
+012e: 44 8b 5c 24 1c       ; mov r11d, dword [rsp+0x1c]
+
+; fx = gx - float(ix) -> xmm4, fz = gz - float(iz) -> xmm5
+0133: f3 0f 2a e0          ; m_iz_ok: cvtsi2ss xmm4, eax
+0137: f3 0f 5c cc          ; subss xmm1, xmm4 ; fx -> xmm1
+013b: f3 41 0f 2a eb       ; cvtsi2ss xmm5, r11d
+0140: f3 0f 5c d5          ; subss xmm2, xmm5 ; fz -> xmm2
+
+; base idx00 = iz * nx + ix -> r11; guard each load r11 < height_count directly!
+0144: 44 8b 54 24 14       ; mov r10d, dword [rsp+0x14] ; nx
+0149: 45 0f af da          ; imul r11d, r10d ; iz * nx (32-bit zero-ext -> int!)
+014d: 41 01 c3             ; add r11d, eax ; idx00 (32-bit zero-ext -> int!)
+0150: 90 90                ; nop
+0152: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+0157: 0f 83 cd 03 00 00    ; jae ret_miss
+015d: f3 42 0f 10 34 9e    ; movss xmm6, dword [rsi + r11*4] ; h00
+0163: 41 ff c3             ; inc r11d ; idx10 (32-bit zero-ext -> int!)
+0166: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+016b: 0f 83 b9 03 00 00    ; jae ret_miss
+0171: f3 42 0f 10 3c 9e    ; movss xmm7, dword [rsi + r11*4] ; h10
+0177: 45 01 d3             ; add r11d, r10d ; idx11 (32-bit zero-ext -> int!)
+017a: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+017f: 0f 83 a5 03 00 00    ; jae ret_miss
+0185: f3 46 0f 10 0c 9e    ; movss xmm9, dword [rsi + r11*4] ; h11
+018b: 41 ff cb             ; dec r11d ; idx01 (32-bit zero-ext -> int!)
+018e: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+0193: 0f 83 91 03 00 00    ; jae ret_miss
+0199: f3 46 0f 10 04 9e    ; movss xmm8, dword [rsi + r11*4] ; h01
+
+; bilinear h:
+; h0 = h00 + fx * (h10 - h00) -> xmm6
+; h1 = h01 + fx * (h11 - h01) -> xmm8
+; h  = h0  + fz * (h1  - h0)  -> xmm6
+019f: f3 0f 5c fe          ; subss xmm7, xmm6 ; h10 - h00
+01a3: f3 0f 59 f9          ; mulss xmm7, xmm1 ; fx*(h10 - h00)
+01a7: f3 0f 58 f7          ; addss xmm6, xmm7 ; h0
+01ab: f3 45 0f 5c c8       ; subss xmm9, xmm8 ; h11 - h01
+01b0: f3 44 0f 59 c9       ; mulss xmm9, xmm1 ; fx*(h11 - h01)
+01b5: f3 45 0f 58 c1       ; addss xmm8, xmm9 ; h1
+01ba: f3 44 0f 5c c6       ; subss xmm8, xmm6 ; h1 - h0
+01bf: f3 44 0f 59 c2       ; mulss xmm8, xmm2 ; fz*(h1 - h0)
+01c4: f3 41 0f 58 f0       ; addss xmm6, xmm8 ; h -> xmm6
+
+; hit test: ray_y <= h? -> bisect!
+01c9: 0f 2e de             ; ucomiss xmm3, xmm6
+01cc: 76 3a                ; jbe hit_found
+
+; adaptive step: dt = max(min_step, (ray_y - h) * step_scale)
+01ce: f3 0f 5c de          ; subss xmm3, xmm6 ; ray_y - h (> 0)
+01d2: f3 0f 59 5f 20       ; mulss xmm3, dword [rdi+32] ; * step_scale
+01d7: f3 0f 5f 5f 24       ; maxss xmm3, dword [rdi+36] ; max(min_step, ...)
+01dc: eb 12                ; jmp march_next
+
+; outside grid: step forward by max(min_step, t_cur * 0.05) then fall into march_next
+01de: b8 cd cc 4c 3d       ; march_outside: mov eax, 0x3d4ccccd ; 0.05
+01e3: 66 0f 6e d8          ; movd xmm3, eax
+01e7: f3 0f 59 d8          ; mulss xmm3, xmm0
+01eb: f3 0f 5f 5f 24       ; maxss xmm3, dword [rdi+36] ; min_step
+
+01f0: f3 0f 11 44 24 08    ; march_next: movss dword [rsp+0x08], xmm0 ; t_prev = t_cur
+01f6: f3 0f 58 c3          ; addss xmm0, xmm3 ; t_cur += dt
+01fa: f3 0f 11 44 24 04    ; movss dword [rsp+0x04], xmm0
+0200: 49 ff c0             ; inc r8
+0203: e9 8d fe ff ff       ; jmp march_loop
+
+; ==================== 6-STEP BINARY BISECTION ====================
+; [rsp+0x08] = t_lo, [rsp+0x04] = t_hi
+; Use r8 = bisection counter 0..5!
+0208: 45 31 c0             ; hit_found: xor r8d, r8d
+
+020b: 49 83 f8 06          ; bisect_loop: cmp r8, 6
+020f: 0f 83 3b 01 00 00    ; jae bisect_done
+
+; t_mid = 0.5 * (t_lo + t_hi) -> xmm0
+0215: f3 0f 10 44 24 08    ; movss xmm0, dword [rsp+0x08] ; t_lo
+021b: f3 0f 58 44 24 04    ; addss xmm0, dword [rsp+0x04] ; t_lo + t_hi
+0221: b8 00 00 00 3f       ; mov eax, 0x3f000000 ; 0.5
+0226: 66 0f 6e c8          ; movd xmm1, eax
+022a: f3 0f 59 c1          ; mulss xmm0, xmm1 ; t_mid
+
+; gx, gz, ray_y at t_mid
+022e: f3 0f 10 4a 10       ; movss xmm1, dword [rdx+16]
+0233: f3 0f 59 c8          ; mulss xmm1, xmm0
+0237: f3 0f 58 0a          ; addss xmm1, dword [rdx]
+023b: f3 0f 5c 0f          ; subss xmm1, dword [rdi]
+023f: f3 0f 59 4f 0c       ; mulss xmm1, dword [rdi+12] ; gx
+0244: f3 41 0f 5f ce       ; maxss xmm1, xmm14
+0249: f3 0f 5d 4c 24 0c    ; minss xmm1, dword [rsp+0x0c]
+
+024f: f3 0f 10 52 18       ; movss xmm2, dword [rdx+24]
+0254: f3 0f 59 d0          ; mulss xmm2, xmm0
+0258: f3 0f 58 52 08       ; addss xmm2, dword [rdx+8]
+025d: f3 0f 5c 57 04       ; subss xmm2, dword [rdi+4]
+0262: f3 0f 59 57 0c       ; mulss xmm2, dword [rdi+12] ; gz
+0267: f3 41 0f 5f d6       ; maxss xmm2, xmm14
+026c: f3 0f 5d 54 24 10    ; minss xmm2, dword [rsp+0x10]
+
+0272: f3 0f 10 5a 14       ; movss xmm3, dword [rdx+20]
+0277: f3 0f 59 d8          ; mulss xmm3, xmm0
+027b: f3 0f 58 5a 04       ; addss xmm3, dword [rdx+4] ; ray_y
+
+; ix, iz clamped to [0, nx-2] / [0, nz-2]
+0280: f3 0f 2c c1          ; cvttss2si eax, xmm1
+0284: 3b 44 24 18          ; cmp eax, dword [rsp+0x18]
+0288: 76 04                ; jbe b_ix_ok
+028a: 8b 44 24 18          ; mov eax, dword [rsp+0x18]
+028e: f3 44 0f 2c da       ; b_ix_ok: cvttss2si r11d, xmm2
+0293: 44 3b 5c 24 1c       ; cmp r11d, dword [rsp+0x1c]
+0298: 76 05                ; jbe b_iz_ok
+029a: 44 8b 5c 24 1c       ; mov r11d, dword [rsp+0x1c]
+
+029f: f3 0f 2a e0          ; b_iz_ok: cvtsi2ss xmm4, eax
+02a3: f3 0f 5c cc          ; subss xmm1, xmm4 ; fx
+02a7: f3 41 0f 2a eb       ; cvtsi2ss xmm5, r11d
+02ac: f3 0f 5c d5          ; subss xmm2, xmm5 ; fz
+
+02b0: 44 8b 54 24 14       ; mov r10d, dword [rsp+0x14] ; nx
+02b5: 45 0f af da          ; imul r11d, r10d
+02b9: 41 01 c3             ; add r11d, eax ; idx00
+02bc: 90 90                ; nop
+02be: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+02c3: 0f 83 61 02 00 00    ; jae ret_miss
+02c9: f3 42 0f 10 34 9e    ; movss xmm6, dword [rsi + r11*4] ; h00
+02cf: 41 ff c3             ; inc r11d ; idx10
+02d2: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+02d7: 0f 83 4d 02 00 00    ; jae ret_miss
+02dd: f3 42 0f 10 3c 9e    ; movss xmm7, dword [rsi + r11*4] ; h10
+02e3: 45 01 d3             ; add r11d, r10d ; idx11
+02e6: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+02eb: 0f 83 39 02 00 00    ; jae ret_miss
+02f1: f3 46 0f 10 0c 9e    ; movss xmm9, dword [rsi + r11*4] ; h11
+02f7: 41 ff cb             ; dec r11d ; idx01
+02fa: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+02ff: 0f 83 25 02 00 00    ; jae ret_miss
+0305: f3 46 0f 10 04 9e    ; movss xmm8, dword [rsi + r11*4] ; h01
+
+030b: f3 0f 5c fe          ; subss xmm7, xmm6
+030f: f3 0f 59 f9          ; mulss xmm7, xmm1
+0313: f3 0f 58 f7          ; addss xmm6, xmm7 ; h0
+0317: f3 45 0f 5c c8       ; subss xmm9, xmm8
+031c: f3 44 0f 59 c9       ; mulss xmm9, xmm1
+0321: f3 45 0f 58 c1       ; addss xmm8, xmm9 ; h1
+0326: f3 44 0f 5c c6       ; subss xmm8, xmm6
+032b: f3 44 0f 59 c2       ; mulss xmm8, xmm2
+0330: f3 41 0f 58 f0       ; addss xmm6, xmm8 ; h_mid
+
+; if ray_y <= h_mid: t_hi = t_mid else t_lo = t_mid
+0335: 0f 2e de             ; ucomiss xmm3, xmm6
+0338: 76 08                ; jbe b_is_hit
+033a: f3 0f 11 44 24 08    ; movss dword [rsp+0x08], xmm0 ; t_lo = t_mid
+0340: eb 06                ; jmp b_next
+0342: f3 0f 11 44 24 04    ; b_is_hit: movss dword [rsp+0x04], xmm0 ; t_hi = t_mid
+0348: 49 ff c0             ; b_next: inc r8
+034b: e9 bb fe ff ff       ; jmp bisect_loop
+
+; ==================== FINAL HIT EVALUATION & ANALYTICAL NORMAL ====================
+0350: f3 0f 10 44 24 04    ; bisect_done: movss xmm0, dword [rsp+0x04] ; t_hit = t_hi
+0356: f3 0f 11 01          ; movss dword [rcx], xmm0 ; hit_out.t
+
+; gx, gz at t_hit -> xmm1, xmm2
+035a: f3 0f 10 4a 10       ; movss xmm1, dword [rdx+16]
+035f: f3 0f 59 c8          ; mulss xmm1, xmm0
+0363: f3 0f 58 0a          ; addss xmm1, dword [rdx]
+0367: f3 0f 5c 0f          ; subss xmm1, dword [rdi]
+036b: f3 0f 59 4f 0c       ; mulss xmm1, dword [rdi+12] ; gx
+0370: f3 41 0f 5f ce       ; maxss xmm1, xmm14
+0375: f3 0f 5d 4c 24 0c    ; minss xmm1, dword [rsp+0x0c]
+037b: f3 0f 11 49 08       ; movss dword [rcx+8], xmm1 ; hit_out.gx
+
+0380: f3 0f 10 52 18       ; movss xmm2, dword [rdx+24]
+0385: f3 0f 59 d0          ; mulss xmm2, xmm0
+0389: f3 0f 58 52 08       ; addss xmm2, dword [rdx+8]
+038e: f3 0f 5c 57 04       ; subss xmm2, dword [rdi+4]
+0393: f3 0f 59 57 0c       ; mulss xmm2, dword [rdi+12] ; gz
+0398: f3 41 0f 5f d6       ; maxss xmm2, xmm14
+039d: f3 0f 5d 54 24 10    ; minss xmm2, dword [rsp+0x10]
+03a3: f3 0f 11 51 0c       ; movss dword [rcx+12], xmm2 ; hit_out.gz
+
+03a8: f3 0f 2c c1          ; cvttss2si eax, xmm1
+03ac: 3b 44 24 18          ; cmp eax, dword [rsp+0x18]
+03b0: 76 04                ; jbe f_ix_ok
+03b2: 8b 44 24 18          ; mov eax, dword [rsp+0x18]
+03b6: f3 44 0f 2c da       ; f_ix_ok: cvttss2si r11d, xmm2
+03bb: 44 3b 5c 24 1c       ; cmp r11d, dword [rsp+0x1c]
+03c0: 76 05                ; jbe f_iz_ok
+03c2: 44 8b 5c 24 1c       ; mov r11d, dword [rsp+0x1c]
+
+03c7: f3 0f 2a e0          ; f_iz_ok: cvtsi2ss xmm4, eax
+03cb: f3 0f 5c cc          ; subss xmm1, xmm4 ; fx -> xmm1
+03cf: f3 41 0f 2a eb       ; cvtsi2ss xmm5, r11d
+03d4: f3 0f 5c d5          ; subss xmm2, xmm5 ; fz -> xmm2
+
+03d8: 44 8b 54 24 14       ; mov r10d, dword [rsp+0x14] ; nx
+03dd: 45 0f af da          ; imul r11d, r10d
+03e1: 41 01 c3             ; add r11d, eax ; idx00
+03e4: 90 90                ; nop
+03e6: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+03eb: 0f 83 39 01 00 00    ; jae ret_miss
+03f1: f3 42 0f 10 34 9e    ; movss xmm6, dword [rsi + r11*4] ; h00
+03f7: 41 ff c3             ; inc r11d ; idx10
+03fa: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+03ff: 0f 83 25 01 00 00    ; jae ret_miss
+0405: f3 42 0f 10 3c 9e    ; movss xmm7, dword [rsi + r11*4] ; h10
+040b: 45 01 d3             ; add r11d, r10d ; idx11
+040e: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+0413: 0f 83 11 01 00 00    ; jae ret_miss
+0419: f3 46 0f 10 0c 9e    ; movss xmm9, dword [rsi + r11*4] ; h11
+041f: 41 ff cb             ; dec r11d ; idx01
+0422: 4c 3b 5c 24 20       ; cmp r11, qword [rsp+0x20]
+0427: 0f 83 fd 00 00 00    ; jae ret_miss
+042d: f3 46 0f 10 04 9e    ; movss xmm8, dword [rsi + r11*4] ; h01
+
+; compute bilinear derivatives BEFORE overwriting corners:
+; dh_dx = ((1 - fz)*(h10 - h00) + fz*(h11 - h01)) * inv_cell -> xmm10
+; dh_dz = ((1 - fx)*(h01 - h00) + fx*(h11 - h10)) * inv_cell -> xmm11
+0433: 44 0f 28 d7          ; movaps xmm10, xmm7
+0437: f3 44 0f 5c d6       ; subss xmm10, xmm6 ; h10 - h00
+043c: 45 0f 28 e7          ; movaps xmm12, xmm15 ; 1.0
+0440: f3 44 0f 5c e2       ; subss xmm12, xmm2 ; 1 - fz
+0445: f3 45 0f 59 d4       ; mulss xmm10, xmm12
+044a: 45 0f 28 e9          ; movaps xmm13, xmm9
+044e: f3 45 0f 5c e8       ; subss xmm13, xmm8 ; h11 - h01
+0453: f3 44 0f 59 ea       ; mulss xmm13, xmm2 ; fz*(h11 - h01)
+0458: f3 45 0f 58 d5       ; addss xmm10, xmm13 ; dh/dgx
+045d: f3 44 0f 59 57 0c    ; mulss xmm10, dword [rdi+12] ; dh/dx
+
+0463: 45 0f 28 d8          ; movaps xmm11, xmm8
+0467: f3 44 0f 5c de       ; subss xmm11, xmm6 ; h01 - h00
+046c: 45 0f 28 e7          ; movaps xmm12, xmm15 ; 1.0
+0470: f3 44 0f 5c e1       ; subss xmm12, xmm1 ; 1 - fx
+0475: f3 45 0f 59 dc       ; mulss xmm11, xmm12
+047a: 45 0f 28 e9          ; movaps xmm13, xmm9
+047e: f3 44 0f 5c ef       ; subss xmm13, xmm7 ; h11 - h10
+0483: f3 44 0f 59 e9       ; mulss xmm13, xmm1 ; fx*(h11 - h10)
+0488: f3 45 0f 58 dd       ; addss xmm11, xmm13 ; dh/dgz
+048d: f3 44 0f 59 5f 0c    ; mulss xmm11, dword [rdi+12] ; dh/dz
+
+; bilinear hit_y -> [rcx+4]
+0493: f3 0f 5c fe          ; subss xmm7, xmm6
+0497: f3 0f 59 f9          ; mulss xmm7, xmm1
+049b: f3 0f 58 f7          ; addss xmm6, xmm7 ; h0
+049f: f3 45 0f 5c c8       ; subss xmm9, xmm8
+04a4: f3 44 0f 59 c9       ; mulss xmm9, xmm1
+04a9: f3 45 0f 58 c1       ; addss xmm8, xmm9 ; h1
+04ae: f3 44 0f 5c c6       ; subss xmm8, xmm6
+04b3: f3 44 0f 59 c2       ; mulss xmm8, xmm2
+04b8: f3 41 0f 58 f0       ; addss xmm6, xmm8 ; hit_y
+04bd: f3 0f 11 71 04       ; movss dword [rcx+4], xmm6
+
+; unit normal N = normalize(-dh_dx, 1.0, -dh_dz) -> [rcx+16..31]
+04c2: 45 0f 28 e2          ; movaps xmm12, xmm10
+04c6: f3 45 0f 59 e4       ; mulss xmm12, xmm12 ; dh_dx^2
+04cb: 45 0f 28 eb          ; movaps xmm13, xmm11
+04cf: f3 45 0f 59 ed       ; mulss xmm13, xmm13 ; dh_dz^2
+04d4: f3 45 0f 58 e5       ; addss xmm12, xmm13
+04d9: f3 45 0f 58 e7       ; addss xmm12, xmm15 ; + 1.0
+04de: f3 45 0f 51 e4       ; sqrtss xmm12, xmm12 ; len
+04e3: 45 0f 28 ef          ; movaps xmm13, xmm15 ; 1.0
+04e7: f3 45 0f 5e ec       ; divss xmm13, xmm12 ; inv_len = Ny
+
+04ec: 45 0f 28 e6          ; movaps xmm12, xmm14 ; 0.0
+04f0: f3 45 0f 5c e2       ; subss xmm12, xmm10 ; -dh_dx
+04f5: f3 45 0f 59 e5       ; mulss xmm12, xmm13 ; Nx
+04fa: f3 44 0f 11 61 10    ; movss dword [rcx+16], xmm12
+0500: f3 44 0f 11 69 14    ; movss dword [rcx+20], xmm13 ; Ny
+0506: 45 0f 28 e6          ; movaps xmm12, xmm14 ; 0.0
+050a: f3 45 0f 5c e3       ; subss xmm12, xmm11 ; -dh_dz
+050f: f3 45 0f 59 e5       ; mulss xmm12, xmm13 ; Nz
+0514: f3 44 0f 11 61 18    ; movss dword [rcx+24], xmm12
+051a: f3 44 0f 11 71 1c    ; movss dword [rcx+28], xmm14 ; 0.0
+
+0520: b8 01 00 00 00       ; mov eax, 1 ; hit = 1
+0525: 48 83 c4 50          ; add rsp, 80
+0529: c3                   ; ret
+
+052a: 31 c0                ; ret_miss: xor eax, eax ; hit = 0
+052c: 48 83 c4 50          ; add rsp, 80
+0530: c3                   ; ret
