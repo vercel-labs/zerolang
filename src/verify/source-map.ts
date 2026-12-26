@@ -26,6 +26,7 @@
  * prints the annotation as `authorComment`, separate from anything a decoder says.
  */
 import {
+  packHexFast,
   parseHexSource,
   type ParseError,
   type ParsedHexLine,
@@ -369,47 +370,13 @@ export function parseHexWithGaps(
 
 /**
  * Parses a hex source once, validates its rulers and cumulative gap bound, and writes the
- * exact image bytes (with skipped ruler offsets filled with `0x00`) into a `Buffer`.
+ * exact image bytes (with skipped ruler offsets filled with `0x00`) directly into a `Buffer`.
  */
 export function packHexWithGaps(
   text: string,
   maxTotalBytes: number = MAX_GAP_FILL,
 ): PackHexResult {
-  const parsed = parseHexSource(text);
-  if (parsed.ok === false) {
-    return { ok: false, error: parsed.error };
-  }
-  const src = parsed.source;
-  const measured = measureParsedGaps(src.parsedLines, maxTotalBytes);
-  if (measured.ok === false) {
-    return { ok: false, error: measured.error };
-  }
-
-  const buffer = Buffer.alloc(measured.totalBytes);
-  const srcBytes = src.bytes;
-  if (measured.totalGap === 0) {
-    for (let i = 0; i < srcBytes.length; i++) {
-      buffer[i] = srcBytes[i] as number;
-    }
-    return { ok: true, buffer, gaps: 0 };
-  }
-
-  let cursor = 0;
-  let flat = 0;
-  for (let i = 0; i < src.parsedLines.length; i++) {
-    const entry = src.parsedLines[i] as ParsedHexLine;
-    if (entry.rulerOffset !== null && entry.rulerOffset > cursor) {
-      cursor = entry.rulerOffset;
-    }
-    const width = entry.byteCount;
-    for (let b = 0; b < width; b++) {
-      buffer[cursor + b] = srcBytes[flat + b] as number;
-    }
-    cursor += width;
-    flat += width;
-  }
-
-  return { ok: true, buffer, gaps: measured.totalGap };
+  return packHexFast(text, maxTotalBytes, MAX_GAP_FILL);
 }
 
 /**

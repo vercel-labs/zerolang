@@ -409,3 +409,60 @@ test("corpus gate: parseHexSource and packHexWithGaps match frozen reference acr
     assert.deepEqual(packHexWithGaps(text), frozenPackHexWithGaps(text), `packHexWithGaps mismatch on ${file}`);
   }
 });
+
+test("packHexWithGaps fast-path edge cases and error precedence match frozen reference byte-for-byte", () => {
+  const cases: readonly { readonly doc: string; readonly maxBytes: number }[] = [
+    // Late le32 after bytes-valid lines (both valid and bad-word under le32)
+    { doc: "0000: 112233\n# word-order: le32\n", maxBytes: 4096 },
+    { doc: "0000: 123\n# word-order: le32\n", maxBytes: 4096 },
+    { doc: "0000: 11223344 55\n0008: 66778899\n# word-order: le32\n", maxBytes: 4096 },
+    // Late bad-word-order overrides earlier syntax, ruler, and gap errors
+    { doc: "0000: zz\n# word-order: bogus\n", maxBytes: 4096 },
+    { doc: "0xzz: 90\n# word-order: bogus\n", maxBytes: 4096 },
+    { doc: "0000: 123\n# word-order: bogus\n", maxBytes: 4096 },
+    { doc: "0008: 90\n0004: c3\n# word-order: bogus\n", maxBytes: 4096 },
+    { doc: "# word-order: bytes\n0000: 123\n# word-order: le32\n", maxBytes: 4096 },
+    { doc: "; word-order-extra: ignored\n0000: 31 c0 c3\n", maxBytes: 4096 },
+    { doc: ";   WORD-ORDER  :  LE32  \n0000: 01020304\n", maxBytes: 4096 },
+    // Syntax errors after ruler-backwards / ruler-gap take precedence over gap errors
+    { doc: "0008: 90\n0004: c3\n0010: zz\n", maxBytes: 4096 },
+    { doc: "0008: 90\n0004: c3\n0010: 123\n", maxBytes: 4096 },
+    { doc: "0000: 90\n2000: c3\n2004: zz\n", maxBytes: 128 },
+    // Multi-token line crossing maxTotalBytes reports full-line cumulative size
+    { doc: "0000: 01 02 03 04 05\n", maxBytes: 3 },
+    { doc: "0000: 010203 0405\n", maxBytes: 4 },
+    { doc: "# word-order: le32\n0000: 11223344 55 66778899\n", maxBytes: 6 },
+    // Trailing ruler-only line advances length with zero-fill
+    { doc: "0000: 90\n0010:\n", maxBytes: 4096 },
+    { doc: "0000: 90\n0200:\n", maxBytes: 4096 },
+    { doc: "0010:\n", maxBytes: 4096 },
+    // Huge comment with tiny binary output (exercises over-allocation trim path)
+    { doc: "0000: 31 c0 c3 ; " + "x".repeat(300_000) + "\n", maxBytes: 4096 },
+    // Large multi-doubling buffer growth (> 64 KiB output with gaps)
+    {
+      doc: Array.from({ length: 5000 }, (_, i) => {
+        const off = i * 16 + (i >= 2500 ? 64 : 0);
+        return `${off.toString(16).padStart(6, "0")}: 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff ; ln ${String(i)}`;
+      }).join("\n") + "\n",
+      maxBytes: MAX_GAP_FILL,
+    },
+  ];
+
+  for (let i = 0; i < cases.length; i++) {
+    const tc = cases[i]!;
+    const got = packHexWithGaps(tc.doc, tc.maxBytes);
+    const ref = frozenPackHexWithGaps(tc.doc, tc.maxBytes);
+    assert.deepEqual(got, ref, `packHexWithGaps edge case ${String(i)} mismatch`);
+  }
+
+  // Tight-bound fuzz sweep across 5,000 generated documents with varying maxTotalBytes bounds
+  const next = makeRng(0x9e3779b9);
+  const bounds: readonly number[] = [0, 1, 4, 16, 64, 256, 4096];
+  for (let i = 0; i < 5_000; i++) {
+    const doc = generateFuzzDoc(next);
+    const bound = bounds[i % bounds.length]!;
+    const got = packHexWithGaps(doc, bound);
+    const ref = frozenPackHexWithGaps(doc, bound);
+    assert.deepEqual(got, ref, `tight-bound fuzz mismatch case ${String(i)} (bound=${String(bound)})`);
+  }
+});
