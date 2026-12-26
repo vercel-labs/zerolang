@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 195,
-    "bundles_catalog_verify_ok": 194,
+    "bundles_total": 197,
+    "bundles_catalog_verify_ok": 196,
     "bundles_catalog_verify_refused": 1,
     "examples_total": 28
   },
@@ -1616,6 +1616,88 @@
           "ok": false,
           "code": "illegal-memory-access",
           "offset": 308
+        }
+      }
+    },
+    {
+      "path": "catalog/geom-arm64/mesh_tangents_accum@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "fmt_check": {
+          "status": 0,
+          "ok": true,
+          "code": "format-ok"
+        },
+        "lint_offsets": {
+          "status": 0,
+          "ok": true,
+          "code": "offsets-ok"
+        },
+        "lint": {
+          "status": 0,
+          "ok": true,
+          "code": "lint-clean"
+        },
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 100
+        }
+      }
+    },
+    {
+      "path": "catalog/geom-arm64/mesh_tangents_ortho@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "fmt_check": {
+          "status": 0,
+          "ok": true,
+          "code": "format-ok"
+        },
+        "lint_offsets": {
+          "status": 0,
+          "ok": true,
+          "code": "offsets-ok"
+        },
+        "lint": {
+          "status": 0,
+          "ok": true,
+          "code": "lint-clean"
+        },
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 376
         }
       }
     },
