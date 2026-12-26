@@ -836,3 +836,180 @@ test("security regressions (round 2, findings 1-7): push/pop, 8/16-bit mov, bt/b
     if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
   }
 });
+
+test("security regressions (round 3, findings 1-4 + self-audit): nested call preserving RAX, 67h LEA, memory-source PUSH, RBP aliasing/non-frame reload, XCHG spill, and caller-saved UAF/OOB", () => {
+  // 1. Nested call preserving RAX: wrapper calls `nop_callee` (`ret`), then derefs `[rax + 0x2000]` -> escape!
+  {
+    const nopVa = 0x402800;
+    const wrapVa = 0x402900;
+    const nopCode = hex("c3");
+    const wrapCode = [0xe8, ...rel32(wrapVa, 5, nopVa), ...hex("8b80 00200000 c3")];
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, wrapVa));
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "nop_callee", kind: "authored", vaddr: nopVa, file_offset: 0x2800, bytes: nopCode },
+        { span_id: "wrap_callee", kind: "authored", vaddr: wrapVa, file_offset: 0x2900, bytes: wrapCode },
+        { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 2a. `67 48 8d 03` (`lea rax, [ebx]` — 32-bit address-size override) taints rax -> `[rax]` fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c3 67488d03 8b08")); // mov rbx, rax; lea rax, [ebx]; mov ecx, [rax]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // 2b. `67 48 8b 03` (`mov rax, [ebx]` — 32-bit address-size override load) fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c3 67488b03")); // mov rbx, rax; mov rax, [ebx]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.code === "alloc-ambiguous-base" || res.code === "alloc-decode-failed", `unexpected code: ${res.code}`);
+    }
+  }
+
+  // 3. Memory-source `push qword [rbp - 8]` (`ff 75 f8`) of a spilled allocation pointer fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("488945f8 ff75f8 59 8b81 00200000")); // mov [rbp-8], rax; push [rbp-8]; pop rcx; mov eax, [rcx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 4a. Aliasing `rbp` to a mapping (`mov rbp, rax`) and storing an allocation at `[rbp]` fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c5 4889c3 48895d00")); // mov rbp, rax; mov rbx, rax; mov [rbp + 0], rbx
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 4b. Non-frame alias reload (`lea r12, [rbp - 8]; mov rcx, [r12]`) while a pointer is spilled taints rcx!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("488945f8 4c8d65f8 498b0c24 8b81 00200000")); // mov [rbp-8], rax; lea r12, [rbp-8]; mov rcx, [r12]; mov eax, [rcx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // Self-audit A: `xchg [rbp - 8], rbx` (`readwrite` spill reload with `dstReg === null`) taints rbx!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("488945f8 31db 48875df8 8b83 00200000")); // mov [rbp-8], rax; xor ebx, ebx; xchg [rbp-8], rbx; mov eax, [rbx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // Self-audit B: caller-saved `r10` preserved across `pure_helper` keeps its tag (OOB refused),
+  //               and caller-saved `rdi` after `munmap(rdi, 4096)` keeps its dead tag (UAF refused)!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4989c2 31c0")); // mov r10, rax; xor eax, eax
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, PURE_HELPER_VA));
+    code.push(...hex("418b82 00200000")); // mov eax, [r10 + 0x2000] -> MUST fail closed!
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-out-of-bounds");
+  }
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...emitMunmapCall(MAIN_VA + code.length, "rax", 4096));
+    code.push(...hex("8b07")); // mov eax, [rdi] -> rdi still holds unmapped pointer!
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-use-after-free");
+  }
+});
