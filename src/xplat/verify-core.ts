@@ -35,6 +35,17 @@ export type VerifyCoreOptions = {
   readonly allowedHostSlots: readonly string[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
+  /**
+   * Leaf-mode entry pointer parameter registers declared disjoint from the callee's stack
+   * frame by a verified catalog contract (`regions` excludes `"stack"`). Ignored unless
+   * `entryMode === "leaf"`.
+   */
+  readonly nonStackPtrRegs?: readonly string[];
+  /**
+   * Leaf-mode entry integer parameter registers declared non-pointers by a verified catalog
+   * contract. Ignored unless `entryMode === "leaf"`.
+   */
+  readonly nonStackIntRegs?: readonly string[];
 };
 
 export type VerifyCoreSuccess = {
@@ -543,23 +554,96 @@ function isSelfZeroingIdiom(isa: IsaId, insn: DecodedInsn): boolean {
   return false;
 }
 
-function addX64VectorWrite(defined: Set<string>, reg: string, insn: DecodedInsn): void {
+const X64_SS_OVERWRITE_OPS: ReadonlySet<string> = new Set([
+  "sqrtss", "rsqrtss", "rcpss", "roundss", "cvtsi2ss", "cvtsd2ss",
+]);
+
+const X64_SD_OVERWRITE_OPS: ReadonlySet<string> = new Set([
+  "sqrtsd", "roundsd", "cvtsi2sd", "cvtss2sd",
+]);
+
+const X64_SS_RMW_OR_READ_OPS: ReadonlySet<string> = new Set([
+  "addss", "subss", "mulss", "divss", "minss", "maxss", "cmpss",
+  "ucomiss", "comiss", "cvtss2si", "cvttss2si",
+]);
+
+const X64_SD_RMW_OR_READ_OPS: ReadonlySet<string> = new Set([
+  "addsd", "subsd", "mulsd", "divsd", "minsd", "maxsd", "cmpsd",
+  "ucomisd", "comisd", "cvtsd2si", "cvttsd2si",
+]);
+
+const X64_XMM_REG_COPY_OPS: ReadonlySet<string> = new Set([
+  "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu",
+]);
+
+function addX64XmmFull(defined: Set<string>, idx: string): void {
+  defined.add("xmm" + idx + ":s0");
+  defined.add("xmm" + idx + ":d0");
+  defined.add("xmm" + idx);
+}
+
+function addX64VectorWrite(
+  defined: Set<string>,
+  reg: string,
+  insn: DecodedInsn,
+  prevDefined?: ReadonlySet<string>,
+): void {
   if (reg.startsWith("zmm")) {
     const idx = reg.slice(3);
-    defined.add("xmm" + idx);
+    addX64XmmFull(defined, idx);
     defined.add("ymm" + idx);
     defined.add("zmm" + idx);
     return;
   }
   if (reg.startsWith("ymm")) {
     const idx = reg.slice(3);
-    defined.add("xmm" + idx);
+    addX64XmmFull(defined, idx);
     defined.add("ymm" + idx);
     return;
   }
   if (reg.startsWith("xmm")) {
     const idx = reg.slice(3);
-    defined.add("xmm" + idx);
+    const op = insn.opName;
+    // Register-to-register XMM copy (`movaps xmm9, xmm10`, etc.) propagates exact lane definedness.
+    if (
+      X64_XMM_REG_COPY_OPS.has(op) &&
+      insn.memAccess.length === 0 &&
+      insn.srcReg !== null &&
+      insn.srcReg.startsWith("xmm") &&
+      prevDefined !== undefined
+    ) {
+      const src = insn.srcReg;
+      const hasS0 = prevDefined.has(src + ":s0");
+      const hasD0 = prevDefined.has(src + ":d0");
+      const hasFull = prevDefined.has(src);
+      if (hasS0) defined.add("xmm" + idx + ":s0");
+      else defined.delete("xmm" + idx + ":s0");
+      if (hasD0) defined.add("xmm" + idx + ":d0");
+      else defined.delete("xmm" + idx + ":d0");
+      if (hasFull) defined.add("xmm" + idx);
+      else defined.delete("xmm" + idx);
+      return;
+    }
+    if (
+      X64_SS_OVERWRITE_OPS.has(op) ||
+      X64_SS_RMW_OR_READ_OPS.has(op) ||
+      (op === "movss" && insn.memAccess.length === 0)
+    ) {
+      // Legacy SSE scalar-single reg-to-reg updates lane 0 [31:0] without initializing [127:32].
+      defined.add("xmm" + idx + ":s0");
+      return;
+    }
+    if (
+      X64_SD_OVERWRITE_OPS.has(op) ||
+      X64_SD_RMW_OR_READ_OPS.has(op) ||
+      (op === "movsd" && insn.memAccess.length === 0)
+    ) {
+      // Legacy SSE scalar-double reg-to-reg updates [63:0] without initializing [127:64].
+      defined.add("xmm" + idx + ":s0");
+      defined.add("xmm" + idx + ":d0");
+      return;
+    }
+    addX64XmmFull(defined, idx);
     // VEX/EVEX 128-bit writes zero-extend upper bits of ymm/zmm.
     if (insn.opClass.startsWith("avx") || insn.opClass.startsWith("evex")) {
       defined.add("ymm" + idx);
@@ -578,6 +662,8 @@ function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boole
     }
     for (let i = 0; i < 32; i++) {
       const s = String(i);
+      defined.delete("xmm" + s + ":s0");
+      defined.delete("xmm" + s + ":d0");
       defined.delete("xmm" + s);
       defined.delete("ymm" + s);
       defined.delete("zmm" + s);
@@ -616,7 +702,7 @@ function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
     addX64GprFull(s, "rdi");
     if (!isMain) {
       for (let i = 1; i < X64_ARG_REGS.length; i++) addX64GprFull(s, X64_ARG_REGS[i]!);
-      for (let i = 0; i < 8; i++) s.add("xmm" + String(i));
+      for (let i = 0; i < 8; i++) addX64XmmFull(s, String(i));
     }
     for (let i = 0; i < X64_CALLEE_SAVED.length; i++) addX64GprFull(s, X64_CALLEE_SAVED[i]!);
   } else {
@@ -683,7 +769,44 @@ function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
     const raw = insn.readsRegs[i]!;
     if (isa === "x86_64") {
       if (raw === "rip" || raw === "rsp") continue;
-      if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
+      if (raw.startsWith("xmm")) {
+        const op = insn.opName;
+        const isDst = insn.dstReg === raw;
+        if (
+          isDst &&
+          (X64_SS_OVERWRITE_OPS.has(op) ||
+            X64_SD_OVERWRITE_OPS.has(op) ||
+            ((op === "movss" || op === "movsd") && insn.memAccess.length === 0))
+        ) {
+          // Scalar lane overwrite (`sqrtss`/`cvtsi2ss`/`movss reg, reg`) replaces lane 0 without
+          // reading `dst`'s value into lane 0; upper lanes remain undefined unless previously defined.
+          continue;
+        }
+        if (
+          X64_XMM_REG_COPY_OPS.has(op) &&
+          insn.memAccess.length === 0 &&
+          !isDst
+        ) {
+          // Reg-to-reg XMM copy requires at least lane 0 defined; exact lanes are copied on write.
+          keys.push(raw + ":s0");
+        } else if (
+          X64_SS_RMW_OR_READ_OPS.has(op) ||
+          (op === "movss" && !isDst) ||
+          (op === "movd" && !isDst) ||
+          ((op === "sqrtss" || op === "rsqrtss" || op === "rcpss" || op === "roundss" || op === "cvtss2sd") && !isDst)
+        ) {
+          keys.push(raw + ":s0");
+        } else if (
+          X64_SD_RMW_OR_READ_OPS.has(op) ||
+          (op === "movsd" && !isDst) ||
+          (op === "movq" && !isDst) ||
+          ((op === "sqrtsd" || op === "roundsd" || op === "cvtsd2ss") && !isDst)
+        ) {
+          keys.push(raw + ":d0");
+        } else {
+          keys.push(raw);
+        }
+      } else if (raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
         keys.push(raw);
       } else {
         const gpr = normalizeX64Reg(raw);
@@ -741,7 +864,192 @@ type FlowState = {
   defined: Set<string>;
   preserved: Set<string>;
   savedSlots: Map<number, string>;
+  nonStackPtrs: Set<string>;
+  nonStackInts: Set<string>;
 };
+
+const X64_PURE_INT_ALU_OPS: ReadonlySet<string> = new Set([
+  "add", "sub", "imul", "shl", "shr", "sar", "rol", "ror", "and", "or", "xor",
+  "inc", "dec", "neg", "not", "movzx", "movsx", "movsxd", "cdqe", "bswap", "tzcnt", "lzcnt", "popcnt", "bsf", "bsr",
+]);
+
+const X64_INT_FROM_VEC_OPS: ReadonlySet<string> = new Set([
+  "cvttss2si", "cvtss2si", "cvttsd2si", "cvtsd2si", "movd", "movmskps", "movmskpd", "pmovmskb",
+]);
+
+function updateNonStackProvenance(
+  isa: IsaId,
+  insn: DecodedInsn,
+  state: FlowState,
+  nextPtrs: Set<string>,
+  nextInts: Set<string>,
+): void {
+  if (isa !== "x86_64" || (state.nonStackPtrs.size === 0 && state.nonStackInts.size === 0)) {
+    return;
+  }
+  const hasMemRead =
+    insn.opName !== "lea" &&
+    insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+  const normWrites: string[] = [];
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const raw = insn.writesRegs[i]!;
+    if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) continue;
+    const g = normalizeX64Reg(raw);
+    if (g !== "rsp") normWrites.push(g);
+  }
+  if (normWrites.length === 0) return;
+
+  // Integer divide/multiply (`div`/`idiv`/`mul`/`cdq`/`cqo`) over non-stack ints yields non-stack ints.
+  if (
+    !hasMemRead &&
+    (insn.opName === "div" || insn.opName === "idiv" || insn.opName === "mul" || insn.opName === "cdq" || insn.opName === "cqo")
+  ) {
+    const allInts = insn.readsRegs.every((r) => {
+      const g = normalizeX64Reg(r);
+      return g !== "rsp" && state.nonStackInts.has(g);
+    });
+    for (let i = 0; i < normWrites.length; i++) {
+      const w = normWrites[i]!;
+      nextPtrs.delete(w);
+      if (allInts) nextInts.add(w);
+      else nextInts.delete(w);
+    }
+    return;
+  }
+
+  if (normWrites.length !== 1) {
+    for (let i = 0; i < normWrites.length; i++) {
+      nextPtrs.delete(normWrites[i]!);
+      nextInts.delete(normWrites[i]!);
+    }
+    return;
+  }
+  const dst = normWrites[0]!;
+
+  // 8/16/32-bit loads (`mov eax, [mem]`, `movzx eax, byte ptr [mem]`) and FP-to-int conversions
+  // produce 32-bit integers (cannot hold a 64-bit stack pointer). 64-bit memory loads fail closed!
+  if (hasMemRead) {
+    nextPtrs.delete(dst);
+    if (insn.opWidth > 0 && insn.opWidth <= 32) {
+      nextInts.add(dst);
+    } else {
+      nextInts.delete(dst);
+    }
+    return;
+  }
+
+  if (X64_INT_FROM_VEC_OPS.has(insn.opName) || insn.opClass === "setcc") {
+    nextPtrs.delete(dst);
+    nextInts.add(dst);
+    return;
+  }
+
+  if (insn.opClass === "cmovcc" && insn.srcReg !== null) {
+    const src = normalizeX64Reg(insn.srcReg);
+    if (state.nonStackPtrs.has(dst) && state.nonStackPtrs.has(src)) {
+      nextPtrs.add(dst);
+      nextInts.delete(dst);
+    } else if (state.nonStackInts.has(dst) && state.nonStackInts.has(src)) {
+      nextPtrs.delete(dst);
+      nextInts.add(dst);
+    } else {
+      nextPtrs.delete(dst);
+      nextInts.delete(dst);
+    }
+    return;
+  }
+
+  if (isSelfZeroingIdiom(isa, insn)) {
+    nextPtrs.delete(dst);
+    nextInts.add(dst);
+    return;
+  }
+
+  // Pure immediate load (`mov dst, imm`): integer, never stack-derived.
+  if (insn.opName === "mov" && insn.srcReg === null && insn.immediate !== null && insn.memAccess.length === 0) {
+    nextPtrs.delete(dst);
+    nextInts.add(dst);
+    return;
+  }
+
+  // Pure register move (`mov dst, src`): copy provenance from src.
+  if (
+    (insn.opName === "mov" || insn.opName === "movzx" || insn.opName === "movsx" || insn.opName === "movsxd") &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 0
+  ) {
+    const src = normalizeX64Reg(insn.srcReg);
+    if (src === "rsp") {
+      nextPtrs.delete(dst);
+      nextInts.delete(dst);
+    } else if (state.nonStackPtrs.has(src)) {
+      nextPtrs.add(dst);
+      nextInts.delete(dst);
+    } else if (state.nonStackInts.has(src)) {
+      nextPtrs.delete(dst);
+      nextInts.add(dst);
+    } else {
+      nextPtrs.delete(dst);
+      nextInts.delete(dst);
+    }
+    return;
+  }
+
+  // Address arithmetic (`lea dst, [base + index*scale + disp]`): never reads memory.
+  if (insn.opName === "lea" && insn.memAccess.length === 1) {
+    const ma = insn.memAccess[0]!;
+    const base = ma.base !== null ? normalizeX64Reg(ma.base) : null;
+    const idx = ma.index !== null ? normalizeX64Reg(ma.index) : null;
+    if (base === "rsp" || idx === "rsp") {
+      nextPtrs.delete(dst);
+      nextInts.delete(dst);
+    } else if (base !== null && state.nonStackPtrs.has(base) && (idx === null || state.nonStackInts.has(idx))) {
+      nextPtrs.add(dst);
+      nextInts.delete(dst);
+    } else if ((base === null || state.nonStackInts.has(base)) && (idx === null || state.nonStackInts.has(idx))) {
+      nextPtrs.delete(dst);
+      nextInts.add(dst);
+    } else {
+      nextPtrs.delete(dst);
+      nextInts.delete(dst);
+    }
+    return;
+  }
+
+  // Pure integer ALU (e.g., `add r10, 0x10`, `add ptr, idx`, `imul idx, ...`, `shl rax, 4`, `inc r15d`).
+  if (X64_PURE_INT_ALU_OPS.has(insn.opName) && insn.memAccess.length === 0) {
+    const reads: string[] = [];
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      const g = normalizeX64Reg(insn.readsRegs[i]!);
+      if (g === "rsp") {
+        nextPtrs.delete(dst);
+        nextInts.delete(dst);
+        return;
+      }
+      reads.push(g);
+    }
+    const allInts = reads.every((r) => state.nonStackInts.has(r));
+    if (allInts) {
+      nextPtrs.delete(dst);
+      nextInts.add(dst);
+      return;
+    }
+    // Pointer + integer offset (`add ptr, imm/int` or `sub ptr, imm/int`) preserves nonStackPtr.
+    if (
+      (insn.opName === "add" || insn.opName === "sub") &&
+      state.nonStackPtrs.has(dst) &&
+      reads.every((r) => r === dst || state.nonStackInts.has(r))
+    ) {
+      nextPtrs.add(dst);
+      nextInts.delete(dst);
+      return;
+    }
+  }
+
+  // Anything else: fail closed.
+  nextPtrs.delete(dst);
+  nextInts.delete(dst);
+}
 
 /**
  * Verifies a portable core (`arch-x86_64` or `arch-aarch64`) against Phase 2 `verify-core`
@@ -1222,10 +1530,28 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
     const inState = new Map<number, FlowState>();
     const isMain = entryOff === 0 && opts.entryMode !== "leaf";
+    const initNonStackPtrs = new Set<string>();
+    const initNonStackInts = new Set<string>();
+    if (opts.entryMode === "leaf" && entryOff === 0 && isa === "x86_64") {
+      if (opts.nonStackPtrRegs !== undefined) {
+        for (let pi = 0; pi < opts.nonStackPtrRegs.length; pi++) {
+          const r = normalizeX64Reg(opts.nonStackPtrRegs[pi]!);
+          if (r !== "rsp") initNonStackPtrs.add(r);
+        }
+      }
+      if (opts.nonStackIntRegs !== undefined) {
+        for (let pi = 0; pi < opts.nonStackIntRegs.length; pi++) {
+          const r = normalizeX64Reg(opts.nonStackIntRegs[pi]!);
+          if (r !== "rsp" && !initNonStackPtrs.has(r)) initNonStackInts.add(r);
+        }
+      }
+    }
     inState.set(entryIdx, {
       defined: initialDefinedRegs(isa, isMain),
       preserved: initialPreservedCalleeSaved(isa),
       savedSlots: new Map<number, string>(),
+      nonStackPtrs: initNonStackPtrs,
+      nonStackInts: initNonStackInts,
     });
 
     const worklist: number[] = [entryIdx];
@@ -1290,6 +1616,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       const nextDefined = new Set<string>(state.defined);
       const nextPreserved = new Set<string>(state.preserved);
       const nextSlots = new Map<number, string>(state.savedSlots);
+      const nextPtrs = new Set<string>(state.nonStackPtrs);
+      const nextInts = new Set<string>(state.nonStackInts);
 
       if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
@@ -1310,6 +1638,12 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           mayWriteCallerMemory = true;
         }
         applyPostCallClobbers(isa, nextDefined, isNoReturn);
+        if (isa === "x86_64") {
+          for (let ci = 0; ci < X64_CALLER_SAVED_GPRS.length; ci++) {
+            nextPtrs.delete(X64_CALLER_SAVED_GPRS[ci]!);
+            nextInts.delete(X64_CALLER_SAVED_GPRS[ci]!);
+          }
+        }
         if (isa === "aarch64") {
           nextPreserved.delete("x30");
         }
@@ -1318,7 +1652,15 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         if (mayWriteCallerMemory) {
           nextSlots.clear();
         }
-        return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
+        return {
+          next: {
+            defined: nextDefined,
+            preserved: nextPreserved,
+            savedSlots: nextSlots,
+            nonStackPtrs: nextPtrs,
+            nonStackInts: nextInts,
+          },
+        };
       }
 
       // Track stack-slot saves and restores of entry callee-saved registers.
@@ -1448,8 +1790,20 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
                 }
               }
             } else {
-              // Unknown base store might alias stack slots in Phase 2 (before Phase 3 write-safety region tracking).
-              nextSlots.clear();
+              // Preserve saved stack slots ONLY when the store base is a verified leaf-contract
+              // non-stack pointer (never derived from `rsp` or loaded from memory) and any index
+              // register is a proven non-stack integer; otherwise fail closed.
+              const normBase = isa === "x86_64" && ma.base !== null ? normalizeX64Reg(ma.base) : null;
+              const normIdx = isa === "x86_64" && ma.index !== null ? normalizeX64Reg(ma.index) : null;
+              const provablyNonStack =
+                isa === "x86_64" &&
+                opts.entryMode === "leaf" &&
+                normBase !== null &&
+                state.nonStackPtrs.has(normBase) &&
+                (normIdx === null || state.nonStackInts.has(normIdx));
+              if (!provablyNonStack) {
+                nextSlots.clear();
+              }
             }
           }
         }
@@ -1479,7 +1833,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         const raw = insn.writesRegs[wi]!;
         if (isa === "x86_64") {
           if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
-            addX64VectorWrite(nextDefined, raw, insn);
+            addX64VectorWrite(nextDefined, raw, insn, state.defined);
           } else {
             const gpr = normalizeX64Reg(raw);
             let sub: SubRegKind | null = x64SubRegForRawName(raw);
@@ -1501,8 +1855,17 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
 
       applyFlagWrites(isa, insn, nextDefined);
+      updateNonStackProvenance(isa, insn, state, nextPtrs, nextInts);
 
-      return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
+      return {
+        next: {
+          defined: nextDefined,
+          preserved: nextPreserved,
+          savedSlots: nextSlots,
+          nonStackPtrs: nextPtrs,
+          nonStackInts: nextInts,
+        },
+      };
     };
 
     let wlHead = 0;
@@ -1536,6 +1899,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             defined: new Set<string>(outState.defined),
             preserved: new Set<string>(outState.preserved),
             savedSlots: new Map<number, string>(outState.savedSlots),
+            nonStackPtrs: new Set<string>(outState.nonStackPtrs),
+            nonStackInts: new Set<string>(outState.nonStackInts),
           });
           if (!inQueue.has(sIdx)) {
             worklist.push(sIdx);
@@ -1545,15 +1910,21 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           const mergedDef = intersectStrings(prevIn.defined, outState.defined);
           const mergedPres = intersectStrings(prevIn.preserved, outState.preserved);
           const mergedSlots = intersectSlotMap(prevIn.savedSlots, outState.savedSlots);
+          const mergedPtrs = intersectStrings(prevIn.nonStackPtrs, outState.nonStackPtrs);
+          const mergedInts = intersectStrings(prevIn.nonStackInts, outState.nonStackInts);
           if (
             !sameStringSet(mergedDef, prevIn.defined) ||
             !sameStringSet(mergedPres, prevIn.preserved) ||
-            !sameSlotMap(mergedSlots, prevIn.savedSlots)
+            !sameSlotMap(mergedSlots, prevIn.savedSlots) ||
+            !sameStringSet(mergedPtrs, prevIn.nonStackPtrs) ||
+            !sameStringSet(mergedInts, prevIn.nonStackInts)
           ) {
             inState.set(sIdx, {
               defined: mergedDef,
               preserved: mergedPres,
               savedSlots: mergedSlots,
+              nonStackPtrs: mergedPtrs,
+              nonStackInts: mergedInts,
             });
             if (!inQueue.has(sIdx)) {
               worklist.push(sIdx);

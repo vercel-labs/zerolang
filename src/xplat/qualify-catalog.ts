@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 import { computeHostAbiSummaryDigest } from "./host-abi.ts";
@@ -92,20 +93,8 @@ type ParsedContract = {
   readonly verification_mode: string;
   readonly code_sha256: string;
   readonly rodata: ParsedRodataSpec | null;
-};
-
-type RawRodataJson = {
-  readonly sha256?: string;
-  readonly bytes?: number;
-};
-
-type RawContractJson = {
-  readonly id?: string;
-  readonly version?: string;
-  readonly target?: string;
-  readonly verification_mode?: string;
-  readonly code_sha256?: string;
-  readonly rodata?: RawRodataJson | null;
+  readonly nonStackPtrRegs: readonly string[];
+  readonly nonStackIntRegs: readonly string[];
 };
 
 type RawManifestJson = {
@@ -213,25 +202,56 @@ function readConfinedUtf8(
 function readContract(path: string, rootPath: string, rootReal: string): ParsedContract | null {
   const file = readConfinedUtf8(path, rootPath, rootReal);
   if (!file.ok) return null;
-  try {
-    const raw = JSON.parse(file.text) as RawContractJson;
-    const id = typeof raw.id === "string" ? raw.id : "";
-    const version = typeof raw.version === "string" ? raw.version : "";
-    const target = typeof raw.target === "string" ? raw.target : "";
-    const verification_mode =
-      typeof raw.verification_mode === "string" ? raw.verification_mode : "";
-    const code_sha256 = typeof raw.code_sha256 === "string" ? raw.code_sha256 : "";
-    if (id.length === 0 || target.length === 0) return null;
-    let rodata: ParsedRodataSpec | null = null;
-    if (raw.rodata !== undefined && raw.rodata !== null && typeof raw.rodata === "object") {
-      const rSha = typeof raw.rodata.sha256 === "string" ? raw.rodata.sha256 : "";
-      const rBytes = typeof raw.rodata.bytes === "number" ? raw.rodata.bytes : -1;
-      rodata = { sha256: rSha, bytes: rBytes };
-    }
-    return { id, version, target, verification_mode, code_sha256, rodata };
-  } catch {
-    return null;
+  const parsed = parseJson(file.text);
+  if (!parsed.ok) return null;
+  const raw = asObj(parsed.value);
+  if (raw === null) return null;
+  const id = asString(objGet(raw, "id")) ?? "";
+  const version = asString(objGet(raw, "version")) ?? "";
+  const target = asString(objGet(raw, "target")) ?? "";
+  const verification_mode = asString(objGet(raw, "verification_mode")) ?? "";
+  const code_sha256 = asString(objGet(raw, "code_sha256")) ?? "";
+  if (id.length === 0 || target.length === 0) return null;
+
+  let rodata: ParsedRodataSpec | null = null;
+  const rawRodata = asObj(objGet(raw, "rodata"));
+  if (rawRodata !== null) {
+    const rSha = asString(objGet(rawRodata, "sha256")) ?? "";
+    const rBytes = asSafeInt(objGet(rawRodata, "bytes")) ?? -1;
+    rodata = { sha256: rSha, bytes: rBytes };
   }
+
+  const nonStackPtrRegs: string[] = [];
+  const nonStackIntRegs: string[] = [];
+  const rawAbi = asObj(objGet(raw, "abi"));
+  const abiParams = rawAbi !== null ? asArr(objGet(rawAbi, "params")) : null;
+  if (abiParams !== null) {
+    for (let i = 0; i < abiParams.length; i++) {
+      const pObj = asObj(abiParams[i]!);
+      if (pObj === null) continue;
+      const reg = asString(objGet(pObj, "reg")) ?? "";
+      const kind = asString(objGet(pObj, "kind")) ?? "";
+      if (reg.length === 0) continue;
+      const regions = asArr(objGet(pObj, "regions"));
+      if ((kind === "ptr" || kind === "struct_ptr") && regions !== null && regions.length > 0) {
+        // Entry pointer parameters belong to the caller (disjoint from this leaf's own local
+        // stack frame below entry RSP, even when the caller passes a pointer on the caller's stack).
+        nonStackPtrRegs.push(reg);
+      } else if (kind === "int") {
+        nonStackIntRegs.push(reg);
+      }
+    }
+  }
+  return {
+    id,
+    version,
+    target,
+    verification_mode,
+    code_sha256,
+    rodata,
+    nonStackPtrRegs,
+    nonStackIntRegs,
+  };
 }
 
 function findHexRelativePath(bundleDir: string, isa: IsaId, rootPath: string, rootReal: string): string | null {
@@ -636,6 +656,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     bytes,
     allowedHostSlots: [],
     entryMode: "leaf",
+    nonStackPtrRegs: contract.nonStackPtrRegs,
+    nonStackIntRegs: contract.nonStackIntRegs,
   });
   if (!coreRes.ok) {
     return {
@@ -741,7 +763,7 @@ export function qualifyCatalog(catalogDir: string): CatalogQualificationReport {
 
   return {
     schema: QUALIFY_CATALOG_SCHEMA,
-    ok: entries.length > 0,
+    ok: entries.length > 0 && unqualified === 0,
     catalog_dir: catalogDir,
     total: entries.length,
     eligible,

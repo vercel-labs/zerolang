@@ -875,3 +875,142 @@ test("read-only Phase 2 audit covers all 27 existing Linux x86-64 examples with 
   assert.ok(pingpong.retCount > 0); // helper leaves use ret
   assert.ok(pingpong.postSyscallClobberHazards > 0);
 });
+
+test("verifyCore x86-64 scalar XMM lane tracking accepts scalar-only consumers and refuses packed reads of uninitialized upper lanes", () => {
+  // Positive: `sqrtss xmm9, xmm0; movaps xmm10, xmm9; mulss xmm0, xmm10; ret` only reads lane 0 (:s0).
+  const scalarOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9
+      0xf3, 0x41, 0x0f, 0x59, 0xc2, // mulss xmm0, xmm10
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(scalarOk.ok, true, scalarOk.ok ? "" : scalarOk.message);
+
+  // Positive: `cvtsi2ss xmm11, edi; addss xmm0, xmm11; ret`.
+  const cvtOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x2a, 0xdf, // cvtsi2ss xmm11, edi
+      0xf3, 0x41, 0x0f, 0x58, 0xc3, // addss xmm0, xmm11
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cvtOk.ok, true, cvtOk.ok ? "" : cvtOk.message);
+
+  // Negative 1: packed `addps xmm0, xmm9` after `sqrtss xmm9, xmm0` reads undefined upper 96 bits -> MUST refuse.
+  const packedBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x41, 0x0f, 0x58, 0xc1,       // addps xmm0, xmm9 (reads full 128-bit xmm9!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(packedBad.ok, false);
+  if (!packedBad.ok) assert.equal(packedBad.code, "core-clobbered-reg-read");
+
+  // Negative 2: `movaps xmm10, xmm9` preserves scalar-only definedness, so `addps xmm0, xmm10` MUST refuse.
+  const copyPackedBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9
+      0x41, 0x0f, 0x58, 0xc2,       // addps xmm0, xmm10 (reads undefined upper lanes!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(copyPackedBad.ok, false);
+  if (!copyPackedBad.ok) assert.equal(copyPackedBad.code, "core-clobbered-reg-read");
+
+  // Negative 3: `movaps xmm10, xmm9` when xmm9 has NO defined lanes MUST refuse.
+  const copyUndefBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9 (xmm9 completely undefined!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(copyUndefBad.ok, false);
+  if (!copyUndefBad.ok) assert.equal(copyUndefBad.code, "core-clobbered-reg-read");
+});
+
+test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer stores and refuses stack-aliased or memory-loaded bases", () => {
+  // Positive: `push rbx; mov rbx, rdi; mov dword ptr [rbx], 1; pop rbx; ret` with `nonStackPtrRegs: ["rdi"]`.
+  const nonStackOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                     // push rbx
+      0x48, 0x89, 0xfb,                         // mov rbx, rdi
+      0xc7, 0x03, 0x01, 0x00, 0x00, 0x00,       // mov dword ptr [rbx], 1
+      0x5b,                                     // pop rbx
+      0xc3,                                     // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(nonStackOk.ok, true, nonStackOk.ok ? "" : nonStackOk.message);
+
+  // Negative 1: without `nonStackPtrRegs`, same store MUST clear saved slots fail-closed.
+  const noHintBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0x53,                                     // push rbx
+      0x48, 0x89, 0xfb,                         // mov rbx, rdi
+      0xc7, 0x03, 0x01, 0x00, 0x00, 0x00,       // mov dword ptr [rbx], 1
+      0x5b,                                     // pop rbx
+      0xc3,                                     // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(noHintBad.ok, false);
+  if (!noHintBad.ok) assert.equal(noHintBad.code, "core-callee-saved-clobbered");
+
+  // Negative 2: `mov rbx, rsp; mov qword ptr [rbx], 0` MUST clear saved slots even with `nonStackPtrRegs: ["rdi"]`.
+  const rspAliasBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xe3,                               // mov rbx, rsp
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(rspAliasBad.ok, false);
+  if (!rspAliasBad.ok) assert.equal(rspAliasBad.code, "core-callee-saved-clobbered");
+
+  // Negative 3: 64-bit pointer loaded from memory (`mov rbx, [rdi]; mov qword ptr [rbx], 0`) MUST fail closed.
+  const memLoadPtrBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x8b, 0x1f,                               // mov rbx, qword ptr [rdi]
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(memLoadPtrBad.ok, false);
+  if (!memLoadPtrBad.ok) assert.equal(memLoadPtrBad.code, "core-callee-saved-clobbered");
+});
