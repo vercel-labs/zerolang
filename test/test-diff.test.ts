@@ -404,6 +404,23 @@ test("test --diff security: --input-file bounds reads (no symlink, >1 MiB, or /d
     ]);
     assert.equal(numExpPos.status, 0, `numeric export "1" pointing to verified func 0 must pass: ${numExpPos.stdout}${numExpPos.stderr}`);
     assert.equal((JSON.parse(numExpPos.stdout) as { ok: boolean }).ok, true);
+
+    // 6. Review regression (`discussion_r5059431291`): stdin exceeding wasm linear memory (1 page = 65536 B)
+    //    must fail closed with `execution-error` (never skip copy and false-match on unchanged memory).
+    const bigStdinFile = join(dir, "stdin-65537.bin");
+    writeFileSync(bigStdinFile, Buffer.alloc(65537, 0x42));
+    const memOverflowRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${wasmA}:add`,
+      "--b", `wasm:${wasmA}:add`,
+      "--input-file", bigStdinFile,
+    ]);
+    assert.equal(memOverflowRes.status, 1, `stdin > wasm linear memory must fail closed: ${memOverflowRes.stdout}${memOverflowRes.stderr}`);
+    const memOverflowRep = JSON.parse(memOverflowRes.stdout) as { ok: boolean; code: string; matched: number; mismatched: number };
+    assert.equal(memOverflowRep.ok, false);
+    assert.equal(memOverflowRep.code, "execution-error");
+    assert.equal(memOverflowRep.matched, 0);
+    assert.equal(memOverflowRep.mismatched, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

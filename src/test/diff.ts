@@ -269,6 +269,7 @@ function isExecutionErrorStatus(status: string): boolean {
     status === "spawn-error" ||
     status === "decode-error" ||
     status === "instantiate-error" ||
+    status === "input-error" ||
     status === "missing-export" ||
     status === "call-error"
   );
@@ -761,10 +762,23 @@ function runPreparedCase(
     if (ft !== undefined) {
       if (tc.args.length === 0 && stdinBytes.length > 0 && ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
         // Leaf `(ptr, len)` convention: copy stdinBytes into linear memory at offset 0.
+        // Fail closed when linear memory 0 is missing or too small so we never silently run
+        // on unchanged zero-filled memory and report a false match.
         const mem0 = inst.instance.memories[0];
-        if (mem0 !== undefined && stdinBytes.length <= mem0.bytes.length) {
-          mem0.bytes.set(stdinBytes, 0);
+        if (mem0 === undefined || stdinBytes.length > mem0.bytes.length) {
+          return {
+            ok: false,
+            status: "input-error",
+            exitCode: null,
+            resultDec: null,
+            stdoutHex: "",
+            detail:
+              mem0 === undefined
+                ? "wasm operand has no linear memory 0 for stdin input"
+                : "stdin input (" + String(stdinBytes.length) + " bytes) exceeds wasm linear memory (" + String(mem0.bytes.length) + " bytes)",
+          };
         }
+        mem0.bytes.set(stdinBytes, 0);
         callArgs.push(i32Val(0));
         callArgs.push(i32Val(stdinBytes.length));
       } else {
