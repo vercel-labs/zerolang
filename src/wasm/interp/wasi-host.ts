@@ -221,6 +221,7 @@ type SnapshotFileNode = {
   readonly kind: "file";
   readonly ino: number;
   bytes: Uint8Array;
+  backing?: Uint8Array;
   openFds: number;
   unlinked: boolean;
   readonly atimeNs: bigint;
@@ -869,8 +870,81 @@ export class WasiPreview1Host {
         if (this.outputTotalBytes < 0) this.outputTotalBytes = 0;
         node.bytes = new Uint8Array(0);
       }
+      node.backing = undefined;
       if (this.outputInodes > 0) this.outputInodes -= 1;
     }
+  }
+
+  /**
+   * Resizes a writable `/output` file node to `targetLen` using amortized doubling (capped at
+   * the remaining output byte quota) and charges fuel proportional to allocated/copied/zeroed
+   * bytes BEFORE performing any buffer allocation or copy.
+   */
+  private resizeOutputFileNode(
+    node: SnapshotFileNode,
+    targetLen: number,
+    chargeFuel: HostCallMeter | undefined,
+    opName: string,
+  ): { readonly ok: true } | { readonly ok: false; readonly res: HostFuncResult } {
+    const oldLen = node.bytes.length;
+    if (targetLen === oldLen) return { ok: true };
+    if (targetLen > oldLen) {
+      const growth = targetLen - oldLen;
+      if (this.outputTotalBytes + growth > MAX_OUTPUT_TOTAL_BYTES) {
+        return { ok: false, res: okErrno(WASI_EFBIG) };
+      }
+      const curBacking = node.backing;
+      if (curBacking !== undefined && targetLen <= curBacking.length) {
+        // Fits within existing amortized capacity: charge only the newly exposed bytes.
+        const stop = chargeOrStop(chargeFuel, growth, opName);
+        if (stop !== null) return { ok: false, res: stop };
+        curBacking.fill(0, oldLen, targetLen);
+        node.bytes = curBacking.subarray(0, targetLen);
+        this.outputTotalBytes += growth;
+        return { ok: true };
+      }
+      // Amortized doubling capped at the remaining byte quota.
+      const maxAllowedCap = oldLen + (MAX_OUTPUT_TOTAL_BYTES - this.outputTotalBytes);
+      let newCap = curBacking !== undefined ? curBacking.length : oldLen;
+      if (newCap < 4096) newCap = 4096;
+      while (newCap < targetLen) {
+        newCap *= 2;
+      }
+      if (newCap > maxAllowedCap) newCap = maxAllowedCap;
+      if (newCap < targetLen) newCap = targetLen;
+      // Charge fuel for full allocation + copy BEFORE allocating or copying!
+      const stop = chargeOrStop(chargeFuel, newCap + oldLen, opName);
+      if (stop !== null) return { ok: false, res: stop };
+      const resized = new Uint8Array(newCap);
+      if (oldLen > 0) resized.set(node.bytes, 0);
+      node.backing = resized;
+      node.bytes = resized.subarray(0, targetLen);
+      this.outputTotalBytes += growth;
+      return { ok: true };
+    }
+    // Shrinking (`targetLen < oldLen`): zero/release reclaimed bytes without copying `[0, targetLen)`.
+    const shrink = oldLen - targetLen;
+    const stop = chargeOrStop(chargeFuel, shrink, opName);
+    if (stop !== null) return { ok: false, res: stop };
+    if (targetLen === 0) {
+      node.backing = undefined;
+      node.bytes = new Uint8Array(0);
+    } else if (node.backing !== undefined && targetLen * 4 <= node.backing.length && node.backing.length > 65536) {
+      // Compact oversized backing buffer once logical size drops below 25%; charge the copy first!
+      const copyStop = chargeOrStop(chargeFuel, targetLen, opName);
+      if (copyStop !== null) return { ok: false, res: copyStop };
+      const shrunk = new Uint8Array(targetLen);
+      shrunk.set(node.bytes.subarray(0, targetLen), 0);
+      node.backing = shrunk;
+      node.bytes = shrunk;
+    } else if (node.backing !== undefined) {
+      node.backing.fill(0, targetLen, oldLen);
+      node.bytes = node.backing.subarray(0, targetLen);
+    } else {
+      node.bytes = node.bytes.subarray(0, targetLen);
+    }
+    this.outputTotalBytes = this.outputTotalBytes >= shrink ? this.outputTotalBytes - shrink : 0;
+    return { ok: true };
   }
 
   private reclaimDirNodeIfFinal(node: SnapshotDirNode): void {
@@ -1329,15 +1403,9 @@ export class WasiPreview1Host {
             const node = entry.node;
             const writePos = entry.append ? node.bytes.length : entry.pos;
             const endPos = writePos + totalWant;
-            const growth = endPos > node.bytes.length ? endPos - node.bytes.length : 0;
-            if (this.outputTotalBytes + growth > MAX_OUTPUT_TOTAL_BYTES) {
-              return okErrno(WASI_EFBIG);
-            }
             if (endPos > node.bytes.length) {
-              const resized = new Uint8Array(endPos);
-              resized.set(node.bytes, 0);
-              node.bytes = resized;
-              this.outputTotalBytes += growth;
+              const resized = this.resizeOutputFileNode(node, endPos, chargeFuel, "fd_write");
+              if (!resized.ok) return resized.res;
             }
             let cur = writePos;
             for (let i = 0; i < spans.length; i++) {
@@ -1598,8 +1666,8 @@ export class WasiPreview1Host {
               if (existing.kind === "dir") return okErrno(WASI_EISDIR);
               if (existing.kind === "symlink") return okErrno(WASI_EACCES);
               if ((oflags & OFLAG_TRUNC) !== 0) {
-                this.outputTotalBytes -= existing.bytes.length;
-                existing.bytes = new Uint8Array(0);
+                const shrunk = this.resizeOutputFileNode(existing, 0, chargeFuel, "path_open");
+                if (!shrunk.ok) return shrunk.res;
               }
               existing.openFds += 1;
               const fd = this.nextFd++;
@@ -1671,7 +1739,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I64],
         results: [VAL_I32],
-        call: (args: WasmValue[], _mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const baseStop = chargeOrStop(chargeFuel, 0, "fd_filestat_set_size");
+          if (baseStop !== null) return baseStop;
           const fd = args[0]!.a | 0;
           const sizeLo = args[1]!.a >>> 0;
           const sizeHi = args[1]!.b >>> 0;
@@ -1679,19 +1749,8 @@ export class WasiPreview1Host {
           if (entry === undefined || entry.kind !== "file") return okErrno(WASI_EBADF);
           if (!entry.writable) return okErrno(WASI_EROFS);
           if (sizeHi !== 0 || sizeLo > MAX_OUTPUT_TOTAL_BYTES) return okErrno(WASI_EFBIG);
-          const newLen = sizeLo;
-          const oldLen = entry.node.bytes.length;
-          if (newLen > oldLen) {
-            const growth = newLen - oldLen;
-            if (this.outputTotalBytes + growth > MAX_OUTPUT_TOTAL_BYTES) return okErrno(WASI_EFBIG);
-            const resized = new Uint8Array(newLen);
-            resized.set(entry.node.bytes, 0);
-            entry.node.bytes = resized;
-            this.outputTotalBytes += growth;
-          } else if (newLen < oldLen) {
-            entry.node.bytes = entry.node.bytes.slice(0, newLen);
-            this.outputTotalBytes -= oldLen - newLen;
-          }
+          const resized = this.resizeOutputFileNode(entry.node, sizeLo, chargeFuel, "fd_filestat_set_size");
+          if (!resized.ok) return resized.res;
           return okErrno(WASI_ESUCCESS);
         },
       };
@@ -1701,7 +1760,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], _mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, name);
+          if (stop !== null) return stop;
           const fd = args[0]!.a | 0;
           const entry = this.fds.get(fd);
           if (entry === undefined) return okErrno(WASI_EBADF);
@@ -1718,11 +1779,13 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const pathLen = args[2]!.a >>> 0;
+          const stop = chargeOrStop(chargeFuel, pathLen > 4096 ? 4096 : pathLen, "path_create_directory");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const dirfd = args[0]!.a | 0;
           const pathPtr = args[1]!.a >>> 0;
-          const pathLen = args[2]!.a >>> 0;
           if (pathLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, pathPtr, pathLen)) return okErrno(WASI_EFAULT);
           const rel = new TextDecoder().decode(mem0.subarray(pathPtr, pathPtr + pathLen));
@@ -1742,11 +1805,13 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const pathLen = args[2]!.a >>> 0;
+          const stop = chargeOrStop(chargeFuel, pathLen > 4096 ? 4096 : pathLen, "path_unlink_file");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const dirfd = args[0]!.a | 0;
           const pathPtr = args[1]!.a >>> 0;
-          const pathLen = args[2]!.a >>> 0;
           if (pathLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, pathPtr, pathLen)) return okErrno(WASI_EFAULT);
           const rel = new TextDecoder().decode(mem0.subarray(pathPtr, pathPtr + pathLen));
@@ -1772,11 +1837,13 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const pathLen = args[2]!.a >>> 0;
+          const stop = chargeOrStop(chargeFuel, pathLen > 4096 ? 4096 : pathLen, "path_remove_directory");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const dirfd = args[0]!.a | 0;
           const pathPtr = args[1]!.a >>> 0;
-          const pathLen = args[2]!.a >>> 0;
           if (pathLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, pathPtr, pathLen)) return okErrno(WASI_EFAULT);
           const rel = new TextDecoder().decode(mem0.subarray(pathPtr, pathPtr + pathLen));
@@ -1799,14 +1866,20 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const oldLen = args[2]!.a >>> 0;
+          const newLen = args[5]!.a >>> 0;
+          const stop = chargeOrStop(
+            chargeFuel,
+            (oldLen > 4096 ? 4096 : oldLen) + (newLen > 4096 ? 4096 : newLen),
+            "path_rename",
+          );
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const oldFd = args[0]!.a | 0;
           const oldPtr = args[1]!.a >>> 0;
-          const oldLen = args[2]!.a >>> 0;
           const newFd = args[3]!.a | 0;
           const newPtr = args[4]!.a >>> 0;
-          const newLen = args[5]!.a >>> 0;
           if (oldLen > 4096 || newLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, oldPtr, oldLen) || !checkRange(mem0, newPtr, newLen)) {
             return okErrno(WASI_EFAULT);
@@ -1854,11 +1927,14 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const nsubs = args[2]!.a >>> 0;
+          const pollCharge = (nsubs > MAX_POLL_SUBSCRIPTIONS ? MAX_POLL_SUBSCRIPTIONS : nsubs) * 48;
+          const stop = chargeOrStop(chargeFuel, pollCharge, "poll_oneoff");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const inPtr = args[0]!.a >>> 0;
           const outPtr = args[1]!.a >>> 0;
-          const nsubs = args[2]!.a >>> 0;
           const neventsPtr = args[3]!.a >>> 0;
           if (nsubs === 0 || nsubs > MAX_POLL_SUBSCRIPTIONS) return okErrno(WASI_EINVAL);
           if (

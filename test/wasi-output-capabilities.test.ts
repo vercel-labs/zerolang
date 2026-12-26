@@ -540,6 +540,79 @@ test("review regressions: root-relative output depth, removed open-dir inode/mut
   }
 });
 
+test("security regression: small fuel budget stops repeated near-quota writable-file grow/shrink cycles before large allocations", () => {
+  const host = new WasiPreview1Host({ grants: ["fs-write"] });
+  const mem = new Uint8Array(65536);
+  const dv = new DataView(mem.buffer);
+  let remainingFuel = 200_000;
+  const meter = (units: number, opName: string) => {
+    const cost = 1 + (units > 0 ? units : 0);
+    if (remainingFuel < cost) {
+      return { ok: false as const, reason: "out-of-fuel" as const, detail: `${opName} exhausted fuel` };
+    }
+    remainingFuel -= cost;
+    return { ok: true as const };
+  };
+  const putStr = (off: number, s: string): number => {
+    const b = Buffer.from(s, "utf8");
+    mem.set(b, off);
+    return b.length;
+  };
+
+  try {
+    const nameLen = putStr(0, "churn.bin");
+    const openFn = host.makeHostFunc("path_open")!;
+    const openRes = openFn.call(
+      [i32Val(WASI_OUTPUT_FD), i32Val(0), i32Val(0), i32Val(nameLen), i32Val(1 | 8), i64Val(0x42, 0), i64Val(0, 0), i32Val(0), i32Val(64)],
+      mem,
+      meter,
+    );
+    assert.equal(openRes.ok, true);
+    const fd = dv.getUint32(64, true);
+
+    const setSizeFn = host.makeHostFunc("fd_filestat_set_size")!;
+    // 1. Attempting a 16 MiB grow on a 200k fuel budget MUST stop with fuel exhaustion BEFORE allocating!
+    const hugeGrow = setSizeFn.call([i32Val(fd), i64Val(16 * 1024 * 1024, 0)], mem, meter);
+    assert.equal(hugeGrow.ok, false);
+    if (!hugeGrow.ok) assert.equal(hugeGrow.stop, "out-of-fuel");
+    assert.equal(host.summary().outputBytesWritten, 0, "failed fuel-metered grow must not allocate or mutate file size");
+
+    // 2. Repeated 32 KiB grow/shrink cycles exhaust the 200k fuel budget after just a few iterations!
+    let stoppedByFuel = false;
+    let cycles = 0;
+    for (; cycles < 100; cycles++) {
+      const g = setSizeFn.call([i32Val(fd), i64Val(32 * 1024, 0)], mem, meter);
+      if (!g.ok) {
+        assert.equal(g.stop, "out-of-fuel");
+        stoppedByFuel = true;
+        break;
+      }
+      const s = setSizeFn.call([i32Val(fd), i64Val(0, 0)], mem, meter);
+      if (!s.ok) {
+        assert.equal(s.stop, "out-of-fuel");
+        stoppedByFuel = true;
+        break;
+      }
+    }
+    assert.equal(stoppedByFuel, true, "small fuel budget must stop repeated grow/shrink cycles");
+    assert.ok(cycles < 10, `expected fuel stop in <10 cycles, ran ${String(cycles)}`);
+
+    // 3. Sparse seek + 1-byte write past EOF charges fuel for the backing allocation BEFORE allocating!
+    remainingFuel = 10_000;
+    const seekFn = host.makeHostFunc("fd_seek")!;
+    assert.equal(seekFn.call([i32Val(fd), i64Val(1024 * 1024, 0), i32Val(0), i32Val(128)], mem, meter).ok, true);
+    mem[256] = 0x41;
+    dv.setUint32(300, 256, true);
+    dv.setUint32(304, 1, true);
+    const writeFn = host.makeHostFunc("fd_write")!;
+    const sparseWrite = writeFn.call([i32Val(fd), i32Val(300), i32Val(1), i32Val(320)], mem, meter);
+    assert.equal(sparseWrite.ok, false);
+    if (!sparseWrite.ok) assert.equal(sparseWrite.stop, "out-of-fuel");
+  } finally {
+    host.closeAll();
+  }
+});
+
 test("CLI zero trace --wasm --wasi-grant fs-write --output-dir exports /output safely and refuses symlinks or collisions", () => {
   if (process.platform !== "linux") return;
   const scratch = mkdtempSync(join(tmpdir(), "zero-wasi-pr6b-cli-"));
