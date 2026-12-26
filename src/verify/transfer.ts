@@ -1840,6 +1840,22 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "adc" || op === "sbb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
+  if (insn.opClass === "bittest") {
+    if (op !== "bt" && insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
   // Only the two- and three-operand forms name a destination. The one-operand form
   // writes rax and rdx implicitly, which this branch cannot model, so it falls through
   // to the clearing at the end of the transfer instead of leaving those facts in place.

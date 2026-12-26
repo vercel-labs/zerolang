@@ -11,6 +11,7 @@
 import {
   WASM_PAGE_BYTES,
   valTypeFromCode,
+  type WasmFeatureSet,
   type WasmImportKind,
   type WasmProfile,
 } from "../types.ts";
@@ -180,6 +181,8 @@ export type CallEvent = {
   byteOffset: number;
   isHost: boolean;
   stepIndex: number;
+  /** Emitted only on tail transfers (`return_call` / `return_call_indirect`). */
+  tail?: true;
 };
 
 export type ReturnEvent = {
@@ -275,14 +278,21 @@ export function limitsFromProfile(
   };
 }
 
+export type HostMeterResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "out-of-fuel" | "timeout"; readonly detail: string };
+
+export type HostCallMeter = (units: number, opName: string) => HostMeterResult;
+
 export type HostFuncResult =
   | { ok: true; values: WasmValue[] }
-  | { ok: false; trap: TrapKind; detail: string };
+  | { ok: false; trap: TrapKind; stop?: undefined; detail: string }
+  | { ok: false; stop: "out-of-fuel" | "timeout"; trap?: undefined; detail: string };
 
 export type HostFunc = {
   params: number[];
   results: number[];
-  call: (args: WasmValue[], mem0: Uint8Array | null) => HostFuncResult;
+  call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter) => HostFuncResult;
 };
 
 export type HostMemory = {
@@ -354,6 +364,8 @@ export type InstantiateOptions = {
   imports: ImportEntry[] | null;
   hooks: DebugHooks | null;
   interference?: InterferenceOptions | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** When true, do not synchronously execute `mod.startFunc` inside `instantiateModule` (used by `WasmScheduler`). */
   deferStart?: boolean;
 };
