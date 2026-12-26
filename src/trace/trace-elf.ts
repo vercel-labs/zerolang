@@ -2,15 +2,13 @@
  * `zero trace-elf` driver (`P3.3`): symbol-aware ELF64 debugging, predictions (`--predict`),
  * and compact delta-encoded step traces built on `src/host/guest-debug.ts`.
  *
- * Pure statically typed TypeScript (zero `JSON.parse`, zero `BigInt`) for exact Node 24 /
- * `scriptc --strict` parity.
+ * Pure statically typed TypeScript (zero `JSON.parse`, zero `BigInt`, zero `src/foreign/`
+ * imports so the foreign-isolation boundary remains intact) for exact Node 24 / `scriptc --strict`
+ * parity.
  */
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
-import {
-  parseForeignElf,
-  readForeignElfFileBounded,
-  type ParsedForeignElf,
-} from "../foreign/elf-symbols.ts";
 import {
   MAX_DEBUG_PEEK_BYTES,
   runGuestDebug,
@@ -27,6 +25,30 @@ import {
 import type { Watchpoint } from "../host/guest-exec.ts";
 import { loadProject } from "../project/project.ts";
 
+const MAX_TRACE_ELF_BYTES = 16 * 1024 * 1024;
+const O_NOFOLLOW_FLAG: number = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
+const O_NONBLOCK_FLAG: number = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+
+export type TraceElfSymbol = {
+  readonly name: string;
+  readonly vaddr: number;
+  readonly size: number;
+};
+
+export type TraceElfLoadSeg = {
+  readonly fileOffset: number;
+  readonly vaddr: number;
+  readonly fileSize: number;
+  readonly memSize: number;
+};
+
+export type TraceElfMeta = {
+  readonly isPie: boolean;
+  readonly arch: "linux-x86_64" | "linux-aarch64" | null;
+  readonly loadSegments: readonly TraceElfLoadSeg[];
+  readonly symbols: readonly TraceElfSymbol[];
+};
+
 export type PredictionKind = "exit" | "outcome" | "reg" | "hit" | "syscall" | "stdout-hex";
 
 export type TracePredictionSpec = {
@@ -34,6 +56,8 @@ export type TracePredictionSpec = {
   readonly kind: PredictionKind;
   readonly key: string;
   readonly expected: string;
+  /** True when `hit:sym:<name>` holds an unrelocated symbol address that must add PIE `loadBias`. */
+  readonly relocateByLoadBias?: boolean;
 };
 
 export type TracePredictionResult = {
@@ -100,16 +124,157 @@ export type TraceElfReport =
       readonly code: string;
       readonly message: string;
       readonly usage?: boolean;
+      readonly elf?: string;
+      readonly arch?: string;
+      readonly backend?: "guest-debug" | "arm64-emu";
       readonly outcome?: GuestDebugReply["outcome"];
       readonly exitCode?: number;
       readonly signal?: number;
       readonly seccompSyscall?: number | null;
       readonly seccompSyscallName?: string | null;
+      readonly loadBias?: string;
+      readonly entry?: string;
+      readonly pc?: string | null;
+      readonly sp?: string | null;
+      readonly regs?: Record<string, string> | null;
       readonly events?: readonly GuestDebugEvent[];
+      readonly peeks?: readonly GuestDebugPeekResult[];
+      readonly stackWords?: readonly string[];
+      readonly stepEncoding?: "delta" | "full";
+      readonly stepCount?: number;
+      readonly deltaSteps?: readonly GuestDebugDeltaStep[];
+      readonly steps?: readonly GuestDebugFullStep[];
       readonly backtrace?: BacktraceResult;
+      readonly stdoutHex?: string;
+      readonly stderrHex?: string;
       readonly predictions?: readonly TracePredictionResult[];
       readonly predictionsPassed?: boolean;
     };
+
+function readU16Le(buf: Uint8Array, off: number): number {
+  return (buf[off]! | (buf[off + 1]! << 8)) >>> 0;
+}
+
+function readU32Le(buf: Uint8Array, off: number): number {
+  return (buf[off]! | (buf[off + 1]! << 8) | (buf[off + 2]! << 16) | (buf[off + 3]! << 24)) >>> 0;
+}
+
+function readU64LeSafe(buf: Uint8Array, off: number): number {
+  return readU32Le(buf, off + 4) * 4294967296 + readU32Le(buf, off);
+}
+
+function readTraceElfFileBounded(
+  path: string,
+):
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  let fd = -1;
+  try {
+    fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG);
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "elf-unreadable", message: `${path} is not a regular file` };
+    }
+    if (st.size > MAX_TRACE_ELF_BYTES) {
+      return {
+        ok: false,
+        code: "elf-too-large",
+        message: `ELF image is ${String(st.size)} bytes, past the ${String(MAX_TRACE_ELF_BYTES)}-byte cap`,
+      };
+    }
+    const out = new Uint8Array(st.size);
+    let got = 0;
+    while (got < st.size) {
+      const n = readSync(fd, out, got, st.size - got, null);
+      if (n <= 0) break;
+      got += n;
+    }
+    return { ok: true, bytes: got === st.size ? out : out.subarray(0, got) };
+  } catch (error) {
+    return { ok: false, code: "elf-unreadable", message: `cannot read ${path}: ${(error as Error).message}` };
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function readCStringBounded(buf: Uint8Array, start: number, end: number, maxLen: number = 256): string {
+  if (start < 0 || start >= end || end > buf.length) return "";
+  let pos = start;
+  const limit = start + maxLen < end ? start + maxLen : end;
+  while (pos < limit && buf[pos] !== 0) pos += 1;
+  const dec = new TextDecoder("utf-8", { fatal: false });
+  return dec.decode(buf.subarray(start, pos));
+}
+
+/** Parses ELF64 `PT_LOAD` segments and `.symtab`/`.dynsym` function symbols with strict bounds. */
+export function parseTraceElfMeta(bytes: Uint8Array): TraceElfMeta {
+  if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+    return { isPie: false, arch: null, loadSegments: [], symbols: [] };
+  }
+  if (bytes[4] !== 2 || bytes[5] !== 1) {
+    return { isPie: false, arch: null, loadSegments: [], symbols: [] };
+  }
+  const eType = readU16Le(bytes, 16);
+  const eMachine = readU16Le(bytes, 18);
+  const arch: "linux-x86_64" | "linux-aarch64" | null =
+    eMachine === 183 ? "linux-aarch64" : eMachine === 62 ? "linux-x86_64" : null;
+  const isPie = eType === 3;
+
+  const loadSegments: TraceElfLoadSeg[] = [];
+  const phoff = readU64LeSafe(bytes, 32);
+  const phentsize = readU16Le(bytes, 54);
+  const phnum = readU16Le(bytes, 56);
+  if (phentsize === 56 && phnum > 0 && phnum <= 64 && phoff + phnum * phentsize <= bytes.length) {
+    for (let i = 0; i < phnum; i++) {
+      const off = phoff + i * 56;
+      if (readU32Le(bytes, off) !== 1) continue; // PT_LOAD
+      loadSegments.push({
+        fileOffset: readU64LeSafe(bytes, off + 8),
+        vaddr: readU64LeSafe(bytes, off + 16),
+        fileSize: readU64LeSafe(bytes, off + 32),
+        memSize: readU64LeSafe(bytes, off + 40),
+      });
+    }
+  }
+
+  const symbols: TraceElfSymbol[] = [];
+  const shoff = readU64LeSafe(bytes, 40);
+  const shentsize = readU16Le(bytes, 58);
+  const shnum = readU16Le(bytes, 60);
+  if (shentsize === 64 && shnum > 0 && shnum <= 256 && shoff + shnum * shentsize <= bytes.length) {
+    for (let s = 0; s < shnum; s++) {
+      const sh = shoff + s * 64;
+      const shType = readU32Le(bytes, sh + 4);
+      if (shType !== 2 && shType !== 11) continue; // SHT_SYMTAB (2) or SHT_DYNSYM (11)
+      const symOff = readU64LeSafe(bytes, sh + 24);
+      const symSize = readU64LeSafe(bytes, sh + 32);
+      const strIdx = readU32Le(bytes, sh + 40);
+      const entsize = readU64LeSafe(bytes, sh + 56);
+      if (entsize !== 24 || symSize === 0 || symOff + symSize > bytes.length || strIdx >= shnum) continue;
+      const strSh = shoff + strIdx * 64;
+      const strOff = readU64LeSafe(bytes, strSh + 24);
+      const strSize = readU64LeSafe(bytes, strSh + 32);
+      if (strOff + strSize > bytes.length) continue;
+      const count = Math.min(Math.floor(symSize / 24), 16384);
+      for (let i = 0; i < count; i++) {
+        const entry = symOff + i * 24;
+        const stName = readU32Le(bytes, entry);
+        const stShndx = readU16Le(bytes, entry + 6);
+        const stValue = readU64LeSafe(bytes, entry + 8);
+        const stSize = readU64LeSafe(bytes, entry + 16);
+        if (stName === 0 || stShndx === 0 || stValue === 0) continue;
+        const name = readCStringBounded(bytes, strOff + stName, strOff + strSize);
+        if (name.length > 0) {
+          symbols.push({ name, vaddr: stValue, size: stSize });
+        }
+      }
+    }
+  }
+
+  return { isPie, arch, loadSegments, symbols };
+}
 
 function parseUintString(raw: string): number | null {
   const s = raw.trim();
@@ -142,16 +307,15 @@ function normalizeHexValue(raw: string): string | null {
 }
 
 function lookupSymbolInElf(
-  parsedElf: ParsedForeignElf | null,
+  meta: TraceElfMeta,
   name: string,
 ): { readonly vaddr: number; readonly fileOffset: number } | null {
-  if (parsedElf === null) return null;
-  for (let i = 0; i < parsedElf.symbols.length; i++) {
-    const sym = parsedElf.symbols[i]!;
+  for (let i = 0; i < meta.symbols.length; i++) {
+    const sym = meta.symbols[i]!;
     if (sym.name === name) {
       let fileOffset = -1;
-      for (let j = 0; j < parsedElf.loadSegments.length; j++) {
-        const seg = parsedElf.loadSegments[j]!;
+      for (let j = 0; j < meta.loadSegments.length; j++) {
+        const seg = meta.loadSegments[j]!;
         if (sym.vaddr >= seg.vaddr && sym.vaddr < seg.vaddr + seg.fileSize) {
           fileOffset = seg.fileOffset + (sym.vaddr - seg.vaddr);
           break;
@@ -170,8 +334,7 @@ function lookupSymbolInElf(
  */
 export function parseTraceTargetSpec(
   raw: string,
-  parsedElf: ParsedForeignElf | null,
-  isPie: boolean,
+  meta: TraceElfMeta,
 ):
   | { readonly ok: true; readonly bp: GuestDebugBreakpoint; readonly resolvedVa: number | null }
   | { readonly ok: false; readonly code: string; readonly message: string; readonly usage: boolean } {
@@ -198,7 +361,7 @@ export function parseTraceTargetSpec(
     if (symName.length === 0) {
       return { ok: false, code: "usage", message: `missing symbol name in "${raw}"`, usage: true };
     }
-    const found = lookupSymbolInElf(parsedElf, symName);
+    const found = lookupSymbolInElf(meta, symName);
     if (found === null) {
       return {
         ok: false,
@@ -207,7 +370,7 @@ export function parseTraceTargetSpec(
         usage: false,
       };
     }
-    if (isPie && found.fileOffset >= 0) {
+    if (meta.isPie && found.fileOffset >= 0) {
       return { ok: true, bp: { kind: "offset", addr: found.fileOffset, hit }, resolvedVa: found.vaddr };
     }
     return { ok: true, bp: { kind: "va", addr: found.vaddr, hit }, resolvedVa: found.vaddr };
@@ -275,7 +438,7 @@ export function parseTracePeekSpec(
 
 export function parsePredictionSpec(
   raw: string,
-  parsedElf: ParsedForeignElf | null,
+  meta: TraceElfMeta,
 ):
   | { readonly ok: true; readonly spec: TracePredictionSpec }
   | { readonly ok: false; readonly code: string; readonly message: string; readonly usage: boolean } {
@@ -304,7 +467,7 @@ export function parsePredictionSpec(
     const target = s.slice(4);
     if (target.startsWith("sym:")) {
       const symName = target.slice(4);
-      const found = lookupSymbolInElf(parsedElf, symName);
+      const found = lookupSymbolInElf(meta, symName);
       if (found === null) {
         return {
           ok: false,
@@ -313,7 +476,16 @@ export function parsePredictionSpec(
           usage: false,
         };
       }
-      return { ok: true, spec: { raw: s, kind: "hit", key: symName, expected: "0x" + found.vaddr.toString(16) } };
+      return {
+        ok: true,
+        spec: {
+          raw: s,
+          kind: "hit",
+          key: symName,
+          expected: "0x" + found.vaddr.toString(16),
+          relocateByLoadBias: meta.isPie,
+        },
+      };
     }
     const norm = normalizeHexValue(target);
     if (norm === null) return { ok: false, code: "usage", message: `invalid hit target in "${raw}"`, usage: true };
@@ -343,31 +515,39 @@ export function evaluatePredictions(
   specs: readonly TracePredictionSpec[],
   reply: GuestDebugReply,
 ): { readonly passed: boolean; readonly results: TracePredictionResult[] } {
+  const loadBias = parseUintString(reply.loadBias) ?? 0;
   const results: TracePredictionResult[] = [];
   let passed = true;
   for (let i = 0; i < specs.length; i++) {
     const sp = specs[i]!;
+    let expected = sp.expected;
     let actual = "";
     let matched = false;
     if (sp.kind === "exit") {
       actual = String(reply.exitCode);
-      matched = actual === sp.expected;
+      matched = actual === expected;
     } else if (sp.kind === "outcome") {
       actual = reply.outcome;
-      matched = actual === sp.expected;
+      matched = actual === expected;
     } else if (sp.kind === "reg") {
       const rawActual = reply.regs !== null ? (reply.regs[sp.key] ?? null) : null;
       const normActual = rawActual !== null ? normalizeHexValue(rawActual) : null;
       actual = normActual ?? "<unavailable>";
-      matched = normActual !== null && normActual === sp.expected;
+      matched = normActual !== null && normActual === expected;
     } else if (sp.kind === "hit") {
+      if (sp.relocateByLoadBias === true && loadBias > 0) {
+        const baseSym = parseUintString(sp.expected);
+        if (baseSym !== null && Number.isSafeInteger(baseSym + loadBias)) {
+          expected = "0x" + (baseSym + loadBias).toString(16);
+        }
+      }
       const hitPcs: string[] = [];
       for (let e = 0; e < reply.events.length; e++) {
         const ev = reply.events[e]!;
         if (ev.kind === "breakpoint" || ev.kind === "watchpoint") {
           const normPc = normalizeHexValue(ev.pc) ?? ev.pc;
           hitPcs.push(normPc);
-          if (normPc === sp.expected) matched = true;
+          if (normPc === expected) matched = true;
         }
       }
       actual = hitPcs.length > 0 ? hitPcs.join(",") : "<none>";
@@ -378,38 +558,24 @@ export function evaluatePredictions(
         if (ev.kind === "syscall") {
           const name = ev.syscallName ?? String(ev.syscall ?? "");
           seen.push(name);
-          if (name === sp.expected || String(ev.syscall ?? "") === sp.expected) matched = true;
+          if (name === expected || String(ev.syscall ?? "") === expected) matched = true;
         }
       }
       actual = seen.length > 0 ? seen.join(",") : "<none>";
     } else if (sp.kind === "stdout-hex") {
       actual = reply.stdoutHex.toLowerCase();
-      matched = actual === sp.expected;
+      matched = actual === expected;
     }
     if (!matched) passed = false;
     results.push({
       expr: sp.raw,
       kind: sp.kind,
-      expected: sp.expected,
+      expected,
       actual,
       matched,
     });
   }
   return { passed, results };
-}
-
-function detectElfArchAndPie(bytes: Uint8Array): {
-  readonly arch: "linux-x86_64" | "linux-aarch64" | null;
-  readonly isPie: boolean;
-} {
-  if (bytes.length < 20 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
-    return { arch: null, isPie: false };
-  }
-  const eType = (bytes[16]! | (bytes[17]! << 8)) >>> 0;
-  const eMachine = (bytes[18]! | (bytes[19]! << 8)) >>> 0;
-  const arch: "linux-x86_64" | "linux-aarch64" | null =
-    eMachine === 183 ? "linux-aarch64" : eMachine === 62 ? "linux-x86_64" : null;
-  return { arch, isPie: eType === 3 };
 }
 
 export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
@@ -423,30 +589,19 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     };
   }
 
-  const readRes = readForeignElfFileBounded(opts.elfPath);
+  const readRes = readTraceElfFileBounded(opts.elfPath);
   if (readRes.ok === false) {
-    return {
-      ok: false,
-      code: readRes.kind === "too-large" ? "elf-too-large" : "elf-unreadable",
-      message:
-        readRes.kind === "too-large"
-          ? `ELF image is ${String(readRes.size)} bytes, past the file size cap`
-          : `cannot read ${opts.elfPath}: ${readRes.detail}`,
-      usage: true,
-    };
+    return { ok: false, code: readRes.code, message: readRes.message, usage: true };
   }
   const elfBytes = readRes.bytes;
-  const detected = detectElfArchAndPie(elfBytes);
+  const meta = parseTraceElfMeta(elfBytes);
   const targetArch: "linux-x86_64" | "linux-aarch64" =
-    opts.targetArch ?? detected.arch ?? (DEFAULT_ARCH.id as "linux-x86_64" | "linux-aarch64");
-
-  const parsedElfRes = parseForeignElf(elfBytes);
-  const parsedElf: ParsedForeignElf | null = parsedElfRes.ok ? parsedElfRes.elf : null;
+    opts.targetArch ?? meta.arch ?? (DEFAULT_ARCH.id as "linux-x86_64" | "linux-aarch64");
 
   const breakpoints: GuestDebugBreakpoint[] = [];
   if (opts.breaks !== undefined) {
     for (let i = 0; i < opts.breaks.length; i++) {
-      const r = parseTraceTargetSpec(opts.breaks[i]!, parsedElf, detected.isPie);
+      const r = parseTraceTargetSpec(opts.breaks[i]!, meta);
       if (r.ok === false) {
         return { ok: false, code: r.code, message: r.message, usage: r.usage };
       }
@@ -456,7 +611,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
 
   let stepFromBp: GuestDebugBreakpoint | null = null;
   if (opts.stepFrom !== undefined && opts.stepFrom !== null && opts.stepFrom.length > 0) {
-    const r = parseTraceTargetSpec(opts.stepFrom, parsedElf, detected.isPie);
+    const r = parseTraceTargetSpec(opts.stepFrom, meta);
     if (r.ok === false) {
       return { ok: false, code: r.code, message: r.message, usage: r.usage };
     }
@@ -484,7 +639,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
   const predSpecs: TracePredictionSpec[] = [];
   if (opts.predictions !== undefined) {
     for (let i = 0; i < opts.predictions.length; i++) {
-      const r = parsePredictionSpec(opts.predictions[i]!, parsedElf);
+      const r = parsePredictionSpec(opts.predictions[i]!, meta);
       if (r.ok === false) return { ok: false, code: r.code, message: r.message, usage: r.usage };
       predSpecs.push(r.spec);
     }
@@ -505,17 +660,13 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
       const rg = loaded.project.file.ranges[i]!;
       if (rg.kind === "data") continue;
       let vaStart = rg.file_offset;
-      if (parsedElf !== null) {
-        for (let s = 0; s < parsedElf.loadSegments.length; s++) {
-          const seg = parsedElf.loadSegments[s]!;
-          if (rg.file_offset >= seg.fileOffset && rg.file_offset < seg.fileOffset + seg.fileSize) {
-            vaStart = seg.vaddr + (rg.file_offset - seg.fileOffset);
-            break;
-          }
+      for (let s = 0; s < meta.loadSegments.length; s++) {
+        const seg = meta.loadSegments[s]!;
+        if (rg.file_offset >= seg.fileOffset && rg.file_offset < seg.fileOffset + seg.fileSize) {
+          vaStart = seg.vaddr + (rg.file_offset - seg.fileOffset);
+          break;
         }
       }
-      // Without per-PC frame-slot proof attached, conservatively mark verifiedReturnSlotOffset: null
-      // so Astra R2-2 unwinding fails closed (`unverified_frame`, `partial: true`) rather than guessing.
       vr.push({
         rangeId: rg.range_id,
         vaStart,
@@ -565,13 +716,28 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
       ok: false,
       code: reply.outcome === "seccomp" ? "trace-seccomp" : reply.outcome === "timeout" ? "trace-timeout" : "trace-fault",
       message: `guest ended with outcome=${reply.outcome} (signal=${String(reply.signal)})`,
+      elf: opts.elfPath,
+      arch: reply.arch,
+      backend: reply.backend,
       outcome: reply.outcome,
       exitCode: reply.exitCode,
       signal: reply.signal,
       seccompSyscall: reply.seccompSyscall,
       seccompSyscallName: reply.seccompSyscallName,
+      loadBias: reply.loadBias,
+      entry: reply.entry,
+      pc: reply.pc,
+      sp: reply.sp,
+      regs: reply.regs,
       events: reply.events,
+      peeks: reply.peeks,
+      stackWords: reply.stackWords,
+      stepEncoding: fullSteps ? "full" : "delta",
+      stepCount: reply.steps.length,
+      ...(fullSteps ? { steps: reply.steps } : { deltaSteps: reply.deltaSteps }),
       backtrace: reply.backtrace,
+      stdoutHex: reply.stdoutHex,
+      stderrHex: reply.stderrHex,
       predictions: evaluated.results,
       predictionsPassed: evaluated.passed,
     };

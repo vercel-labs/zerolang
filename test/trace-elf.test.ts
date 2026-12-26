@@ -223,6 +223,70 @@ test("P3.3 zero trace-elf: sym:<name>[@hitN], --predict pass/fail, delta step co
     ]);
     assert.equal(bigPeek.status, 1);
     assert.equal(JSON.parse(bigPeek.stdout).code, "peek-too-large");
+
+    // 7. Review regression (discussion_r5060910616): fault/seccomp preserves steps, regs, peeks, and output!
+    const secCode = [
+      0x40, 0x05, 0x80, 0xd2, // 0x401000: mov x0, #42
+      0x88, 0x15, 0x80, 0xd2, // 0x401004: mov x8, #172 (getpid - disallowed)
+      0x01, 0x00, 0x00, 0xd4, // 0x401008: svc #0
+    ];
+    const secElfPath = join(dir, "sec.elf");
+    writeFileSync(
+      secElfPath,
+      buildArm64ElfWithSymbols(secCode, [{ name: "_start", vaddr: 0x401000, size: 12 }]),
+    );
+    const secRes = runZero([
+      "trace-elf",
+      "--elf", secElfPath,
+      "--unverified",
+      "--allow-syscalls", "exit_group",
+      "--break", "sym:_start",
+      "--step-from", "sym:_start",
+      "--max-steps", "4",
+      "--peek", "0x401000:4",
+    ]);
+    assert.equal(secRes.status, 1);
+    const secJson = JSON.parse(secRes.stdout) as {
+      ok: boolean;
+      code: string;
+      outcome: string;
+      regs: Record<string, string> | null;
+      stepCount: number;
+      deltaSteps: { pc: string; delta: Record<string, string> }[];
+      peeks: { bytesHex: string }[];
+    };
+    assert.equal(secJson.ok, false);
+    assert.equal(secJson.code, "trace-seccomp");
+    assert.equal(secJson.outcome, "seccomp");
+    assert.equal(secJson.regs?.["x0"], "0x2a", "regs must be preserved on seccomp/fault");
+    assert.ok(secJson.stepCount >= 2 && secJson.deltaSteps.length >= 2, "steps must be preserved on seccomp/fault");
+    assert.equal(secJson.peeks[0]?.bytesHex, "400580d2", "peeks must be preserved on seccomp/fault");
+
+    // 8. Review regression (discussion_r5060910619): ET_DYN PIE hit:sym:<name> relocates by loadBias!
+    const pieElf = buildArm64ElfWithSymbols(arm64Loop, [
+      { name: "_start", vaddr: 0x1000, size: 24 },
+      { name: "loop_body", vaddr: 0x1004, size: 12 },
+    ]);
+    // Patch ELF header e_type=3 (ET_DYN), e_entry=0x1000, PT_LOAD vaddr/paddr=0x0
+    pieElf[16] = 3; pieElf[17] = 0;
+    pieElf[24] = 0x00; pieElf[25] = 0x10; pieElf[26] = 0x00; pieElf[27] = 0x00;
+    for (let k = 0; k < 16; k++) pieElf[64 + 16 + k] = 0; // p_vaddr=0, p_paddr=0
+    const pieElfPath = join(dir, "pie.elf");
+    writeFileSync(pieElfPath, pieElf);
+    const pieRes = runZero([
+      "trace-elf",
+      "--elf", pieElfPath,
+      "--unverified",
+      "--allow-syscalls", "exit_group",
+      "--break", "sym:loop_body@hit2",
+      "--predict", "exit=4",
+      "--predict", "hit:sym:loop_body",
+    ]);
+    assert.equal(pieRes.status, 0, pieRes.stdout + pieRes.stderr);
+    const pieJson = JSON.parse(pieRes.stdout) as { ok: boolean; loadBias: string; predictionsPassed: boolean };
+    assert.equal(pieJson.ok, true);
+    assert.notEqual(pieJson.loadBias, "0x0");
+    assert.equal(pieJson.predictionsPassed, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
