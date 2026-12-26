@@ -57,19 +57,3 @@ zero run-leaf --target linux-aarch64 \
   --code-hex e30300aa000080d2e10000b4020080d2646862380000048b420400915f0001eb83ffff54c0035fd6 \
   --stdin-hex 616263
 ```
-
-## AArch64 hot-loop notes
-
-### PRFM prefetching across page boundaries
-
-Hardware stream prefetchers stop at virtual page boundaries (`4 KiB` on standard Linux `aarch64`, `16 KiB` on macOS Apple Silicon) because physical pages are not guaranteed contiguous. In 2D or strided kernels whose row stride exceeds one page, the hardware stream resets on every row.
-
-- Prefetch **N rows ahead** (`2`–`8` rows depending on per-row work and memory latency). For multi-row offsets past `32,760` bytes or runtime-variable strides, use register-offset `prfm pldl1keep, [base, xoff]` (`f8a06800 | (rm << 16) | (rn << 5)` with `xoff = N * stride` computed once before the loop) or advance a rolling prefetch pointer `pf += stride` and issue `prfm pldl1keep, [pf]` (`f9800000 | (rn << 5)`). The unsigned-immediate form `prfm pldl1keep, [base, #imm]` (`f9800000 | (((imm >> 3) & 0xfff) << 10) | (rn << 5)`) only encodes 8-byte-aligned constants in `0..32,760` bytes (`imm12 * 8`). Keep `N` small enough not to evict lines the current row still uses.
-- **Measured example (Apple M1, 16 KiB pages, 128 MiB buffer, 15 paired trials with cache flush):** reading 32 B per row with a `20,544 B` stride (crossing a 16 KiB page every row) dropped from `15.00 ns/row` without prefetch to `13.32 ns/row` with `prfm pldl1keep` 4 rows ahead (`1.13× faster`) and `12.55 ns/row` at 8 rows ahead (`1.20× faster`). At a `4,160 B` stride (past 4 KiB), 8 rows ahead moved `8.00 ns/row` to `7.00 ns/row` (`1.14× faster`). Gains depend on the target CPU, page size, and compute-to-memory ratio; measure `N = 0, 2, 4, 8` on the target host.
-- **Verifier status:** `zero verify-leaf` does not yet admit `prfm` under `zerolang-leaf-arm64-v1` or `zerolang-neon-arm64-v1`. Use `prfm` in raw `zero pack` / host-loaded AArch64 routines, or omit it when targeting `verify-leaf`.
-
-### Code alignment sensitivity
-
-- Pad before hot loop heads with `nop` (`1f 20 03 d5`, LE32 `d503201f`) so loop headers land on a 16-byte (or 32/64-byte) boundary and stay fixed when cold code above changes. `zero lint --target linux-aarch64` flags backward branch targets off 16-byte boundaries with a `loop-alignment` advisory.
-- Sensitivity varies by microarchitecture and bottleneck. On an Apple M1 (8-wide decoupled front-end), shifting a 6-instruction ALU loop across offsets `+0, +16, +24, +44, +52, +60` (mod 64, 60M iters, 15-trial medians) stayed within `0.313`–`0.317 ns/iter` (~1%), while narrower or fetch-bound AArch64 cores can swing noticeably when an unrelated edit shifts a loop across a fetch line.
-- Pin loop-head alignment and measure paired runs across builds (including an A/A control) before attributing a small delta to an algorithmic change.
