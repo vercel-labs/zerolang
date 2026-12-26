@@ -14,7 +14,7 @@
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
-import { assertNever, ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
+import { assertNever, ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal, type SIntVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
@@ -167,6 +167,28 @@ function valueText(value: RegVal): string {
   }
 }
 
+const UINT32_MOD = 0x1_0000_0000;
+const UINT32_MAX = 0xffff_ffff;
+
+/**
+ * Full 64-bit register interval for a signed integer value.
+ * On x86-64 and AArch64, 32-bit register writes zero-extend to 64 bits, so a negative `sint(32)`
+ * holds a positive 64-bit value in `[0, 0xffffffff]` rather than a negative 64-bit integer.
+ */
+function fullWidthSintBounds(value: SIntVal): { lo: number; hi: number } {
+  if (value.width === 64) {
+    return { lo: value.lo, hi: value.hi };
+  }
+  if (value.lo >= 0) {
+    return { lo: value.lo, hi: value.hi };
+  }
+  if (value.hi < 0) {
+    return { lo: value.lo + UINT32_MOD, hi: value.hi + UINT32_MOD };
+  }
+  // Straddles zero: `[0, hi] U [lo + 2^32, 2^32 - 1]`, whose sound convex hull is `[0, 2^32 - 1]`.
+  return { lo: 0, hi: UINT32_MAX };
+}
+
 /** What the verifier proved in one state, in the shape both readers print. */
 export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): FlowSummary {
   const registers: FlowRegister[] = [];
@@ -193,17 +215,19 @@ export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_
           },
         });
         continue;
-      case "sint":
+      case "sint": {
+        const bounds = fullWidthSintBounds(value);
         registers.push({
           name: archRegName64(arch, index),
           value: {
             kind: "int",
-            lo: value.lo,
-            hi: value.hi,
+            lo: bounds.lo,
+            hi: bounds.hi,
             max_minus_len: null,
           },
         });
         continue;
+      }
       case "ptr": {
         const ptr: PtrVal = value;
         registers.push({
