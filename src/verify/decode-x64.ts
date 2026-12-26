@@ -1154,6 +1154,12 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", opClass: "evex_gather", layout: "gather_dd", encoding: "evex", ll: 0 },
+  // AVX-512 VNNI & FP32/FP16 kernel forms (EVEX-encoded).
+  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", opClass: "evex_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x13, pp: 1, w: 0, mnemonic: "vcvtph2ps", opClass: "evex_cvt", layout: "pmovzxwd", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
 ];
 
 /** The legacy or vector register named by a VEX or EVEX ModRM field. */
@@ -1573,6 +1579,7 @@ function decodeVectorLayout(
   const allowsMask =
     name !== "vpsrldq" &&
     (layout === "vec3" ||
+      layout === "vec3_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
@@ -1591,6 +1598,7 @@ function decodeVectorLayout(
   const allowsZeroing =
     name !== "vpsrldq" &&
     (layout === "vec3" ||
+      layout === "vec3_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
@@ -1625,7 +1633,7 @@ function decodeVectorLayout(
     return readableInsn(offset, cur, opClass, { opName: name, opWidth: ll, writesRegs: zeroed });
   }
 
-  if (layout === "vec3") {
+  if (layout === "vec3" || layout === "vec3_acc") {
     const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
@@ -1633,9 +1641,12 @@ function decodeVectorLayout(
     const src1 = vecReg(st.vvvv, ll);
     const src2 = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
     const reads: string[] = [src1];
+    if (layout === "vec3_acc") {
+      reads.push(dst);
+    }
     if (st.evex && st.aaa !== 0) {
       reads.push(maskName(st.aaa));
-      if (!st.zeroing) reads.push(dst);
+      if (!st.zeroing && layout !== "vec3_acc") reads.push(dst);
     }
     if (src2 !== null) reads.push(src2);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));

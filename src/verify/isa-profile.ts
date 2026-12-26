@@ -19,7 +19,9 @@ import {
 } from "../arch/descriptor.ts";
 import type { DecodedInsn, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
 import {
+  deriveX64FormKeyFromDecoded,
   formAdmittedByProfile,
+  isFormDeniedByProfile,
   lookupX64FormPolicy,
   parseProfileSpec,
   requiredProfileSpecForForm,
@@ -293,6 +295,27 @@ export const AVX512_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const KERNEL_AVX512_PROFILE: LeafProfile = {
+  id: "zerolang-kernel-avx512-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-kernel-avx512-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 /**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
@@ -395,6 +418,9 @@ function baseX64ProfileById(baseId: string): LeafProfile | null {
   if (baseId === AVX512_PROFILE.id) {
     return AVX512_PROFILE;
   }
+  if (baseId === KERNEL_AVX512_PROFILE.id) {
+    return KERNEL_AVX512_PROFILE;
+  }
   return null;
 }
 
@@ -443,6 +469,15 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
     }
   }
   const allowlistLabel = isLeafV1 && parsed.features.length === 0 ? "v1 leaf" : profileId;
+  const formKey = insn.formKey ?? deriveX64FormKeyFromDecoded(insn);
+  if (isFormDeniedByProfile(profileId, formKey)) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is denied by ${profileId}`,
+      requiredProfile: null,
+    };
+  }
   const entry = lookupX64FormPolicy(insn);
   if (entry === null || entry.verifyProfileMin === null) {
     const message =
@@ -458,7 +493,7 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
       requiredProfile: null,
     };
   }
-  if (!formAdmittedByProfile(profileId, entry)) {
+  if (!formAdmittedByProfile(profileId, entry, formKey)) {
     const reqSpec = requiredProfileSpecForForm(entry);
     const message =
       insn.lockPrefix === true

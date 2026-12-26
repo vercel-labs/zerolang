@@ -394,7 +394,7 @@ export function validateArm64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
-function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
+export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
   if (expr.op === "flag") {
     if (target === "linux-x86_64" && !isValidX64Flag(expr.name)) {
       return `flag '${expr.name}' is not a valid linux-x86_64 flag (expected cf, zf, sf, of)`;
@@ -409,10 +409,11 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
   }
   if (expr.op === "vec_broadcast_eq" || expr.op === "vec_eq" || expr.op === "vec_lane" || expr.op === "vec_lane_sum") {
     if (target === "linux-x86_64") {
-      const m = /^(xmm|ymm)(\d+)$/.exec(expr.reg);
+      const m = /^(xmm|ymm|zmm)(\d+)$/.exec(expr.reg);
       const n = m !== null ? Number.parseInt(m[2] as string, 10) : -1;
-      if (m === null || n < 0 || n > 15) {
-        return `vector register '${expr.reg}' is not a valid x86-64 xmm0..xmm15 or ymm0..ymm15 register`;
+      const maxIdx = m !== null && m[1] === "zmm" ? 31 : 15;
+      if (m === null || n < 0 || n > maxIdx) {
+        return `vector register '${expr.reg}' is not a valid x86-64 xmm0..xmm15, ymm0..ymm15, or zmm0..zmm31 register`;
       }
       if (expr.op === "vec_eq") {
         if (expr.reg.startsWith("xmm") && expr.hex.length !== 32) {
@@ -420,6 +421,16 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
         }
         if (expr.reg.startsWith("ymm") && expr.hex.length !== 64) {
           return `vec_eq on '${expr.reg}' requires 64 hex chars (256 bits)`;
+        }
+        if (expr.reg.startsWith("zmm") && expr.hex.length !== 128) {
+          return `vec_eq on '${expr.reg}' requires 128 hex chars (512 bits)`;
+        }
+      }
+      if (expr.op === "vec_lane") {
+        const totalBits = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
+        const maxLanes = totalBits / expr.laneBits;
+        if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) {
+          return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
         }
       }
     } else if (target === "linux-aarch64") {
