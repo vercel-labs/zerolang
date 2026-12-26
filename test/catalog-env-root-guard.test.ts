@@ -38,18 +38,32 @@ test("resolveCatalogRoot refuses symlinked, group/world-writable, or MCP-workspa
       chmodSync(wwDir, 0o700);
     }
 
-    // Negative 3: ZERO_CATALOG_DIR inside ZEROLANG_MCP_WORKSPACE_DIR MUST fail closed.
-    const wsDir = join(work, "mcp-workspace");
-    const wsCat = join(wsDir, "planted-catalog");
-    mkdirSync(wsCat, { recursive: true, mode: 0o700 });
-    chmodSync(wsDir, 0o700);
-    chmodSync(wsCat, 0o700);
-    process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = wsDir;
-    assert.throws(
-      () => resolveCatalogRoot({ envDir: wsCat }),
-      /workspace|untrusted/i,
-      "ZERO_CATALOG_DIR inside ZEROLANG_MCP_WORKSPACE_DIR must be refused",
-    );
+    // Negative 3: ZERO_CATALOG_DIR inside ZERO_MCP_WORKSPACE_DIR or ZEROLANG_MCP_WORKSPACE_DIR MUST fail closed.
+    const prevZeroMcpWs = process.env["ZERO_MCP_WORKSPACE_DIR"];
+    try {
+      const wsDir = join(work, "mcp-workspace");
+      const wsCat = join(wsDir, "planted-catalog");
+      mkdirSync(wsCat, { recursive: true, mode: 0o700 });
+      chmodSync(wsDir, 0o700);
+      chmodSync(wsCat, 0o700);
+      delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
+      process.env["ZERO_MCP_WORKSPACE_DIR"] = wsDir;
+      assert.throws(
+        () => resolveCatalogRoot({ envDir: wsCat }),
+        /workspace|untrusted/i,
+        "ZERO_CATALOG_DIR inside ZERO_MCP_WORKSPACE_DIR must be refused",
+      );
+      delete process.env["ZERO_MCP_WORKSPACE_DIR"];
+      process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = wsDir;
+      assert.throws(
+        () => resolveCatalogRoot({ envDir: wsCat }),
+        /workspace|untrusted/i,
+        "ZERO_CATALOG_DIR inside ZEROLANG_MCP_WORKSPACE_DIR must be refused",
+      );
+    } finally {
+      if (prevZeroMcpWs === undefined) delete process.env["ZERO_MCP_WORKSPACE_DIR"];
+      else process.env["ZERO_MCP_WORKSPACE_DIR"] = prevZeroMcpWs;
+    }
   } finally {
     if (prevMcpWs === undefined) delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
     else process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = prevMcpWs;

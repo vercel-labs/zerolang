@@ -512,20 +512,23 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
       : (process.env["ZERO_CATALOG_DIR"] ?? null);
   if (envDir !== null && envDir.trim().length > 0) {
     const abs = resolve(envDir.trim());
-    const mcpWsRaw = process.env["ZEROLANG_MCP_WORKSPACE_DIR"] ?? null;
-    if (mcpWsRaw !== null && mcpWsRaw.trim().length > 0) {
-      const wsAbs = resolve(mcpWsRaw.trim());
-      const wsReal = canonicalRealPathKey(wsAbs);
-      const absReal = canonicalRealPathKey(abs);
-      if (
-        abs === wsAbs ||
-        abs.startsWith(wsAbs + sep) ||
-        absReal === wsReal ||
-        absReal.startsWith(wsReal + sep)
-      ) {
-        throw new Error(
-          `refusing untrusted ZERO_CATALOG_DIR inside workspace directory: ${abs}`,
-        );
+    const wsEnvVars = ["ZERO_MCP_WORKSPACE_DIR", "ZEROLANG_MCP_WORKSPACE_DIR"];
+    for (let wi = 0; wi < wsEnvVars.length; wi++) {
+      const mcpWsRaw = process.env[wsEnvVars[wi] as string] ?? null;
+      if (mcpWsRaw !== null && mcpWsRaw.trim().length > 0) {
+        const wsAbs = resolve(mcpWsRaw.trim());
+        const wsReal = canonicalRealPathKey(wsAbs);
+        const absReal = canonicalRealPathKey(abs);
+        if (
+          abs === wsAbs ||
+          abs.startsWith(wsAbs + sep) ||
+          absReal === wsReal ||
+          absReal.startsWith(wsReal + sep)
+        ) {
+          throw new Error(
+            `refusing untrusted ZERO_CATALOG_DIR inside workspace directory: ${abs}`,
+          );
+        }
       }
     }
     try {
