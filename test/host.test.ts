@@ -359,7 +359,10 @@ test("a disallowed syscall stops under ptrace without triggering a core dump", (
   assert.equal(traced.ok, false);
   assert.equal(traced.outcome, "seccomp");
   assert.equal(traced.signalName, "SIGSYS");
-  const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
+  const helper: string =
+    readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8") +
+    "\n" +
+    readFileSync(join(ROOT, "native", "guest-seccomp-guards.h"), "utf8");
   assert.equal(helper.includes("SECCOMP_RET_TRAP"), true, "the filter traps to ptrace with SIGSYS");
   assert.equal(helper.includes("SECCOMP_RET_KILL_PROCESS"), false, "no direct seccomp kill that enters do_coredump");
   assert.equal(helper.includes("SECCOMP_RET_KILL_THREAD"), false, "no direct seccomp kill that enters do_coredump");

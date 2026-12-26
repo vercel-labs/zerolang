@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_len_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:0", "i32:0", "i32:0"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "exact_known_answer_mean_2_var_1_eps_3",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f000040400000803f00004040" },
+        { "offset": 64, "hex": "00000040000000400000004000000040" },
+        { "offset": 128, "hex": "0000a0400000a0400000a0400000a040" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:192", "i32:4", "i32:1077936128"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 192, "hex": "000080400000c040000080400000c040" }
+      ]
+    },
+    {
+      "name": "rejects_bad_eps_and_oversized_n_without_writing",
+      "mem_writes": [
+        { "offset": 192, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:192", "i32:4", "i32:0"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:192", "i32:8193", "i32:925353388"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:192", "i32:1073741825", "i32:925353388"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 192, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

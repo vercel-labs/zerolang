@@ -17,6 +17,7 @@
  * computed import has no build to point at.
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
+import { CLOBBERS_FEATURE } from "./clobbers/index.ts";
 import { PROVE_FEATURE } from "./prove/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
@@ -100,6 +101,7 @@ export type ExperimentalFeature = {
  */
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
   PROVE_FEATURE,
+  CLOBBERS_FEATURE,
 ];
 
 function usageLine(message: string): string {

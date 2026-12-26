@@ -1,0 +1,23 @@
+0000: e3 03 22 2a ; mvn w3, w2
+0004: 07 64 90 52 ; movz w7, #0x8320
+0008: 07 b7 bd 72 ; movk w7, #0xedb8, lsl #16
+000c: 04 00 80 d2 ; movz x4, #0
+0010: 9f 00 01 eb ; outer: cmp x4, x1
+0014: e2 01 00 54 ; b.hs done
+0018: 05 68 64 38 ; ldrb w5, [x0, x4]
+001c: 63 00 05 4a ; eor w3, w3, w5
+0020: 06 00 80 52 ; movz w6, #0
+0024: df 20 00 71 ; inner: cmp w6, #8
+0028: 02 01 00 54 ; b.hs next_byte
+002c: 83 00 00 36 ; tbz w3, #0, shift_only
+0030: 63 7c 01 53 ; lsr w3, w3, #1
+0034: 63 00 07 4a ; eor w3, w3, w7
+0038: 02 00 00 14 ; b inner_step
+003c: 63 7c 01 53 ; shift_only: lsr w3, w3, #1
+0040: c6 04 00 11 ; inner_step: add w6, w6, #1
+0044: f8 ff ff 17 ; b inner
+0048: 84 04 00 91 ; next_byte: add x4, x4, #1
+004c: f1 ff ff 17 ; b outer
+0050: 06 00 80 12 ; done: movn w6, #0
+0054: 60 00 06 4a ; eor w0, w3, w6
+0058: c0 03 5f d6 ; ret

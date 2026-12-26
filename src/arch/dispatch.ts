@@ -32,12 +32,12 @@ import type { DecodeResult, DecodedInsn, OracleDecodeResult } from "./insn.ts";
 // Primary decoder, second decoder, and cross-check
 // ---------------------------------------------------------------------------
 
-export function decodeForArch(arch: ArchDescriptor, bytes: readonly number[]): DecodeResult {
+export function decodeForArch(arch: ArchDescriptor, bytes: readonly number[], maxInsns?: number): DecodeResult {
   if (arch.id === "linux-x86_64") {
-    return decodeLeaf(bytes);
+    return decodeLeaf(bytes, maxInsns);
   }
   if (arch.id === "linux-aarch64") {
-    return decodeArm64Leaf(bytes);
+    return decodeArm64Leaf(bytes, maxInsns);
   }
   return {
     ok: false,
