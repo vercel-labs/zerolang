@@ -1724,6 +1724,7 @@ function checkArm64CallClobbers(
   const flat: Arm64FlatInsn[] = [];
   const offsetToFlatIdx = new Map<number, number>();
   const blTargets = new Set<number>();
+  const allBranchTargets = new Set<number>();
 
   for (let si = 0; si < spans.length; si++) {
     const { span, insns } = spans[si] as Arm64SpanInsns;
@@ -1739,8 +1740,11 @@ function checkArm64CallClobbers(
       const lineNum = record !== null ? record.line : (lineOfSpanOffset(span, insn.offset) ?? 1);
       const authorComment = record !== null && record.startByte === absolute ? record.comment : "";
       const absBranchTarget = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
-      if (insn.branchKind === "call" && absBranchTarget !== null) {
-        blTargets.add(absBranchTarget);
+      if (absBranchTarget !== null) {
+        allBranchTargets.add(absBranchTarget);
+        if (insn.branchKind === "call") {
+          blTargets.add(absBranchTarget);
+        }
       }
       offsetToFlatIdx.set(absolute, flat.length);
       flat.push({
@@ -1950,6 +1954,8 @@ function checkArm64CallClobbers(
         }
       } else if (!rec.insn.terminates && !(
         rec.insn.opName === "svc" &&
+        !allBranchTargets.has(rec.absolute) &&
+        !entryFlatToRoutine.has(flatIdx) &&
         flatIdx > 0 &&
         (flat[flatIdx - 1] as Arm64FlatInsn).spanIdx === rec.spanIdx &&
         (flat[flatIdx - 1] as Arm64FlatInsn).insn.opName === "movz" &&

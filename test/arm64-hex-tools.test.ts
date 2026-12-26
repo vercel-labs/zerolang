@@ -1381,4 +1381,34 @@ test("zero lint --target linux-aarch64 preserves callee-saved stp/ldp across nor
   assert.equal(brRes.status, 1, brRes.stdout + brRes.stderr);
   assert.equal(parseJsonOut(brRes.stdout).code, "call-clobbered-reg");
   assert.match(String(parseJsonOut(brRes.stdout).message), /bl tail_br_callee clobbers callee-saved x19/);
+
+  // Negative: branching directly to `svc #0` bypasses the preceding `movz x8, #93`, so the syscall can return and clobbers must be reported.
+  const bypassedMovzSvc = writeTemp(
+    dir,
+    "bypassed-movz-svc.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl sneaky_svc",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; sneaky_svc:",
+      "0020: 33 01 80 d2 ; movz x19, #9",
+      "0024: 08 08 80 d2 ; movz x8, #64",
+      "0028: 02 00 00 14 ; b do_svc",
+      "002c: a8 0b 80 d2 ; movz x8, #93",
+      "; do_svc:",
+      "0030: 01 00 00 d4 ; svc #0",
+      "0034: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const bypassRes = runCli(["lint", "--target", "linux-aarch64", "--file", bypassedMovzSvc]);
+  assert.equal(bypassRes.status, 1, bypassRes.stdout + bypassRes.stderr);
+  assert.equal(parseJsonOut(bypassRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(bypassRes.stdout).message), /bl sneaky_svc clobbers callee-saved x19/);
 });
