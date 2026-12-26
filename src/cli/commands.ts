@@ -41,6 +41,7 @@ import {
 import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
+import { aggregateHotIps, runGuestProf } from "../host/guest-prof.ts";
 import {
   defaultDiffTimeoutMs,
   diffProjectRevisionRuns,
@@ -4821,6 +4822,140 @@ function schedProfileCommand(args: Args): number {
   return EXIT_OK;
 }
 
+function elfProfileCommand(args: Args): number {
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("profile --elf needs a path to an ELF64 executable");
+  }
+  let elfBytes: Uint8Array;
+  try {
+    elfBytes = readFileSync(elfPath);
+  } catch (error) {
+    return usageError("cannot read " + elfPath + ": " + (error as Error).message);
+  }
+  const targetRaw = flagValue(args, "target");
+  let targetArch: "linux-x86_64" | "linux-aarch64" = DEFAULT_ARCH.id as "linux-x86_64" | "linux-aarch64";
+  if (targetRaw !== null) {
+    if (targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") {
+      targetArch = targetRaw;
+    } else {
+      return usageError("profile --elf supports --target linux-x86_64 or linux-aarch64");
+    }
+  } else if (elfBytes.length >= 20) {
+    const machine = (elfBytes[18]! | (elfBytes[19]! << 8)) >>> 0;
+    if (machine === 183) targetArch = "linux-aarch64";
+    else if (machine === 62) targetArch = "linux-x86_64";
+  }
+
+  let sampleHz = 1000;
+  const hzText = flagValue(args, "sample-hz");
+  if (hzText !== null) {
+    const n = /^[0-9]+$/.test(hzText) ? Number(hzText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --sample-hz value: " + hzText);
+    sampleHz = n;
+  }
+  let sampleEvery = 16;
+  const everyText = flagValue(args, "sample-every");
+  if (everyText !== null) {
+    const n = /^[0-9]+$/.test(everyText) ? Number(everyText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --sample-every value: " + everyText);
+    sampleEvery = n;
+  }
+  let maxSamples = 16384;
+  const maxSText = flagValue(args, "max-samples");
+  if (maxSText !== null) {
+    const n = /^[0-9]+$/.test(maxSText) ? Number(maxSText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --max-samples value: " + maxSText);
+    maxSamples = n;
+  }
+  let top = PROFILE_TOP;
+  const topText = flagValue(args, "top");
+  if (topText !== null) {
+    const n = /^[0-9]+$/.test(topText) ? Number(topText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --top value: " + topText);
+    top = n;
+  }
+  let timeoutMs = 5000;
+  const toText = flagValue(args, "timeout-ms");
+  if (toText !== null) {
+    const n = /^[0-9]+$/.test(toText) ? Number(toText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --timeout-ms value: " + toText);
+    timeoutMs = n;
+  }
+
+  const allowSyscalls = flagValue(args, "allow-syscalls") ?? "elf-static";
+  const argvVals = flagValues(args, "arg");
+  const res = runGuestProf({
+    elf: elfBytes,
+    argv: argvVals,
+    targetArch,
+    allowSyscalls,
+    limits: { timeoutMs },
+    sampleHz,
+    sampleEvery,
+    maxSamples,
+  });
+
+  if (res.error.length > 0) {
+    emit(JSON.stringify({ ok: false, code: res.error, message: res.detail, backend: res.backend }, null, 2));
+    return res.error === "usage" ? EXIT_USAGE : EXIT_REJECTED;
+  }
+
+  const hexFile = flagValue(args, "file");
+  let mapped: ReturnType<typeof profileWithMap> | null = null;
+  if (hexFile !== null) {
+    let hexText: string;
+    try {
+      hexText = readFileSync(hexFile, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + hexFile + ": " + (error as Error).message);
+    }
+    const framed = parseHexWithMap(hexText, hexFile);
+    if (framed.ok === false) {
+      emit(JSON.stringify({
+        ok: false,
+        code: framed.error.code,
+        message: framed.error.message,
+        line: framed.error.line,
+      }, null, 2));
+      return EXIT_REJECTED;
+    }
+    let loadVa = 0;
+    const loadVaText = flagValue(args, "load-va");
+    if (loadVaText !== null) {
+      const parsedVa = parseHexValue(loadVaText);
+      if (parsedVa === null) return usageError("invalid --load-va value: " + loadVaText);
+      loadVa = parsedVa;
+    } else {
+      const parsedEntry = parseHexValue(res.entry);
+      if (parsedEntry !== null) loadVa = parsedEntry;
+    }
+    mapped = profileWithMap(framed.map, res.samples, loadVa, top);
+  }
+
+  emit(JSON.stringify({
+    ok: res.ok,
+    code: res.ok ? "elf-profiled" : "elf-profile-failed",
+    elf: elfPath,
+    arch: res.arch,
+    backend: res.backend,
+    pmuMode: res.pmuMode,
+    outcome: res.outcome,
+    exitCode: res.exitCode,
+    signal: res.signal,
+    seccompSyscall: res.seccompSyscall,
+    seccompSyscallName: res.seccompSyscallName,
+    elapsedNs: res.elapsedNs,
+    counters: res.counters,
+    loadBias: res.loadBias,
+    entry: res.entry,
+    sampleCount: res.samples.length,
+    hotIps: aggregateHotIps(res.samples, top),
+    ...(mapped !== null ? { mapped } : {}),
+  }, null, 2));
+  return res.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function profileCommand(args: Args): number {
   if (hasFlag(args, "layout-check")) {
     return layoutCheckProfileCommand(args);
@@ -4830,6 +4965,9 @@ function profileCommand(args: Args): number {
   }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
+  }
+  if (flagValue(args, "elf") !== null) {
+    return elfProfileCommand(args);
   }
   const file = flagValue(args, "file");
   const perfPath = flagValue(args, "perf-input");

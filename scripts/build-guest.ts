@@ -34,6 +34,17 @@ export const GUEST_DEBUG_CLANG_ARGS: readonly string[] = [
   "native/guest-debug.c",
 ];
 
+export const GUEST_PROF_CLANG_ARGS: readonly string[] = [
+  "-std=c11",
+  "-O2",
+  "-Wall",
+  "-Wextra",
+  "-Werror",
+  "-o",
+  "dist/guest-prof",
+  "native/guest-prof.c",
+];
+
 export type BuildGuestPlan =
   | { action: "build"; command: string; args: readonly string[] }
   | { action: "skip"; note: string };
@@ -84,7 +95,18 @@ export function runBuildGuest(
     process.stderr.write(`build:guest: failed to run ${plan.command} for guest-debug: ${dbgResult.error.message}\n`);
     return 1;
   }
-  return dbgResult.status === null ? 1 : dbgResult.status;
+  if (dbgResult.status !== 0) {
+    return dbgResult.status === null ? 1 : dbgResult.status;
+  }
+  const profResult = spawnSync(plan.command, GUEST_PROF_CLANG_ARGS, {
+    cwd: root,
+    stdio: "inherit",
+  });
+  if (profResult.error !== undefined) {
+    process.stderr.write(`build:guest: failed to run ${plan.command} for guest-prof: ${profResult.error.message}\n`);
+    return 1;
+  }
+  return profResult.status === null ? 1 : profResult.status;
 }
 
 function parsePlatformArg(argv: readonly string[]): string {
