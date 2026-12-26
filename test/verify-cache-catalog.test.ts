@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,7 +12,9 @@ import {
   createCatalogSnapshotRegistry,
   resolveBundle,
 } from "../src/catalog/place.ts";
-import { validateBundleDir } from "../src/catalog/validate.ts";
+import { computeBundleDigest, resolveSealedRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
+import { verifyContractBytes } from "../src/catalog/verify.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { createVerifyCacheCapability } from "../src/verify/cache.ts";
 import { VERIFY_CACHE_FILENAME } from "../src/verify/safe-cache-io.ts";
 import { ROOT, cli } from "./harness.ts";
@@ -270,5 +273,118 @@ test("catalog-v1 CLI equivalence & allowlist: cache ON matches cache OFF byte-fo
     assert.equal(onElfWarm.status, 0, onElfWarm.stdout + onElfWarm.stderr);
     assert.equal(onElfWarm.stdout, offElf.stdout, "warm verify-elf with cache ON must match cache OFF byte-for-byte");
     assert.equal(statSync(join(cacheDir, VERIFY_CACHE_FILENAME)).mtimeMs, mtime2, "warm verify-elf must do 0 cache writes");
+  });
+});
+
+function sha256Prefixed(data: Buffer | string): string {
+  return "sha256:" + createHash("sha256").update(data).digest("hex");
+}
+
+test("catalog-v1 TOCTOU regression: swapping a rejected bundle with a valid bundle on disk never caches PASS under the rejected bundle key", () => {
+  withTempDir("zl-cat-toctou-", (root) => {
+    const fakeCatalog = join(root, "catalog");
+    const goodDir = join(root, "good-strlen");
+    const badDir = join(root, "bad-strlen");
+    const activeDir = join(fakeCatalog, "core", "strlen@0.0.0");
+
+    // Prepare a valid bundle copy (`goodDir`) and a manifest-valid but verifier-refused bundle (`badDir`)
+    // whose code contains a disallowed raw `syscall; ret` (`0f 05 c3`) under `self_verified` mode.
+    cpSync(join(catalogRoot(), "core", "strlen@0.0.0"), goodDir, { recursive: true });
+    cpSync(goodDir, badDir, { recursive: true });
+
+    const badHex = "0000: 0f 05 ; syscall\n0002: c3 ; ret\n";
+    const badBytes = Buffer.from([0x0f, 0x05, 0xc3]);
+    writeFileSync(join(badDir, "x86_64", "code.hex"), badHex, "utf8");
+    const badContractPath = join(badDir, "contract.json");
+    const badContract = JSON.parse(readFileSync(badContractPath, "utf8")) as Record<string, unknown>;
+    badContract.code_bytes = badBytes.length;
+    badContract.code_sha256 = sha256Prefixed(badBytes);
+    writeFileSync(badContractPath, JSON.stringify(badContract, null, 2) + "\n", "utf8");
+
+    const badManifestPath = join(badDir, "manifest.json");
+    const badManifest = JSON.parse(readFileSync(badManifestPath, "utf8")) as {
+      files: Record<string, string>;
+      bundle_digest: string;
+    };
+    const fileEntries: { path: string; sha256: string }[] = [];
+    for (const rel of Object.keys(badManifest.files)) {
+      if (rel === "x86_64/code.bin") {
+        writeFileSync(join(badDir, rel), badBytes);
+      }
+      const digest = sha256Prefixed(readFileSync(join(badDir, rel)));
+      badManifest.files[rel] = digest;
+      fileEntries.push({ path: rel, sha256: digest });
+    }
+    badManifest.bundle_digest = computeBundleDigest(fileEntries);
+    writeFileSync(badManifestPath, JSON.stringify(badManifest, null, 2) + "\n", "utf8");
+
+    const badVal = validateBundleDir(badDir);
+    assert.equal(badVal.ok, true, "bad bundle must pass manifest validation so only static verification rejects it");
+    const badDigest = badVal.bundleDigest as string;
+    const badRecord = { id: "core/strlen", version: "0.0.0", bundle_digest: badDigest };
+
+    // 1. Direct snapshot isolation: resolve `badDir` into memory, swap `activeDir` on disk
+    //    to `goodDir`, and verify the in-memory snapshot — `verifyContractBytes` must NEVER re-read
+    //    `goodDir` from disk and must reject the in-memory bad bytes.
+    cpSync(badDir, activeDir, { recursive: true });
+    const badSnap = resolveSealedRoutinePaths(activeDir);
+    assert.equal(badSnap.ok, true);
+    const parsedBad = parseHexInput(badSnap.codeHexData.toString("utf8"));
+    assert.equal(parsedBad.ok, true);
+    const stashDir = join(root, "stash");
+    renameSync(activeDir, stashDir);
+    cpSync(goodDir, activeDir, { recursive: true });
+    const snapVer = verifyContractBytes(badSnap.contract, parsedBad.bytes, null, badSnap.sealedFiles, badSnap.rootReal);
+    assert.equal(snapVer.ok, false, "snapshot verification must verify exact in-memory bytes, never re-reading swapped disk dir");
+    rmSync(activeDir, { recursive: true, force: true });
+    renameSync(stashDir, activeDir);
+
+    // 2. Swapping `activeDir` between `badDir` and `goodDir` with cache ON must never cache PASS
+    //    under `badDigest`, and restoring `badDir` afterwards must still refuse with 0 cache hits.
+    const cacheDir = join(root, "cache");
+    const keyPath = join(root, "cache-key");
+    const fp = "sha256:test-toctou-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+
+    const cap1 = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(cap1 !== null);
+    const regBad = createCatalogSnapshotRegistry(fakeCatalog, cap1);
+    const resBad = resolveBundle(badRecord, regBad);
+    assert.equal(resBad.ok, false, "bad bundle must be refused");
+    assert.equal(cap1.stats.writes, 0, "refused bundle must never write a cache entry");
+
+    // Swap activeDir to goodDir, warm cache for goodDir's own digest, then restore badDir.
+    rmSync(activeDir, { recursive: true, force: true });
+    cpSync(goodDir, activeDir, { recursive: true });
+    const goodVal = validateBundleDir(activeDir);
+    assert.equal(goodVal.ok, true);
+    const goodRecord = { id: "core/strlen", version: "0.0.0", bundle_digest: goodVal.bundleDigest as string };
+    const regGood = createCatalogSnapshotRegistry(fakeCatalog, cap1);
+    assert.equal(resolveBundle(goodRecord, regGood).ok, true);
+    assert.equal(cap1.flush(), true);
+
+    // Restore badDir and re-verify under the warmed cache: must still refuse with 0 cache hits.
+    rmSync(activeDir, { recursive: true, force: true });
+    cpSync(badDir, activeDir, { recursive: true });
+    const cap2 = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(cap2 !== null);
+    const regBadAfter = createCatalogSnapshotRegistry(fakeCatalog, cap2);
+    const resBadAfter = resolveBundle(badRecord, regBadAfter);
+    assert.equal(resBadAfter.ok, false, "restored bad bundle must still be refused after good bundle warmed cache");
+    assert.equal(cap2.stats.hits, 0, "bad bundle key must have 0 cache hits");
   });
 });

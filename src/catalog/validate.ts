@@ -689,6 +689,7 @@ export type SealedRoutineResolution =
   | {
       ok: true;
       rootReal: string;
+      bundleDigest: string | null;
       contract: RoutineContract;
       contractRelPath: string;
       contractSha256: string;
@@ -804,6 +805,18 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   if (cLoaded.ok === false) {
     return { ok: false, code: "contract-violation", message: cLoaded.message };
   }
+  const contractFileIdx = filesVal.keys.indexOf(contractRelPath);
+  const contractFileVal = contractFileIdx >= 0 ? filesVal.values[contractFileIdx] : undefined;
+  const expectedContractFileSha =
+    contractFileVal !== undefined && contractFileVal.kind === "str" ? contractFileVal.value : null;
+  const contractSha256 = sha256Buffer(cLoaded.data);
+  if (expectedContractFileSha === null || contractSha256 !== expectedContractFileSha) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `${contractRelPath} digest disagrees with manifest.files`,
+    };
+  }
   const contractParsed = parseJson(cLoaded.data.toString("utf8"));
   if (contractParsed.ok === false) {
     return { ok: false, code: "contract-violation", message: contractParsed.message };
@@ -861,7 +874,6 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     intentSummary = summaryRes.summary;
   }
 
-  const contractSha256 = sha256Buffer(cLoaded.data);
   const codeHexSha256 = expectedCodeFileSha;
 
   // Bind any sealed rodata file digests in sorted path order (or "none" when absent).
@@ -898,9 +910,14 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     rodataSha256 = sha256Buffer(Buffer.from(roParts.join("\0"), "utf8"));
   }
 
+  const digestIdx = mObj.keys.indexOf("bundle_digest");
+  const digestVal = digestIdx >= 0 ? mObj.values[digestIdx] : undefined;
+  const manifestBundleDigest = digestVal !== undefined && digestVal.kind === "str" ? digestVal.value : null;
+
   return {
     ok: true,
     rootReal,
+    bundleDigest: manifestBundleDigest,
     contract,
     contractRelPath,
     contractSha256,

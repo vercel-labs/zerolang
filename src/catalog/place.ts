@@ -30,7 +30,7 @@ import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
-import { verifyCatalogBundle } from "./verify.ts";
+import { verifyContractBytes } from "./verify.ts";
 
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
 const LEAF_INPUT_REGION = "buf";
@@ -139,6 +139,22 @@ function readBundleDir(
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };
   }
+  // Fail closed if the bundle directory was concurrently swapped between validateBundleDir
+  // and resolveSealedRoutinePaths so the snapshot digest and verified bytes always match.
+  if (resolved.bundleDigest !== validated.bundleDigest) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `bundle ${dir} changed during read (expected ${validated.bundleDigest}, saw ${resolved.bundleDigest ?? "null"})`,
+    };
+  }
+  if (validated.codeSha256 !== null && validated.codeSha256 !== contract.code_sha256) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `bundle ${dir} code_sha256 changed during read`,
+    };
+  }
 
   let verifiedFromCache = false;
   let cacheKey: string | null = null;
@@ -185,7 +201,15 @@ function readBundleDir(
   }
 
   if (!verifiedFromCache) {
-    const verified = verifyCatalogBundle(dir, runCases);
+    // Verify strictly the exact in-memory `(contract, bytes)` snapshot that produced `cacheKey`
+    // (zero directory re-read when `runCases === false`), eliminating bundle-swap TOCTOU.
+    const verified = verifyContractBytes(
+      contract,
+      bytes,
+      runCases ? dir : null,
+      resolved.sealedFiles,
+      resolved.rootReal,
+    );
     if (verified.ok === false) {
       return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
     }
