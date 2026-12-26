@@ -236,10 +236,21 @@ export type ResolveCatalogRootOptions = {
   readonly quiet?: boolean;
 };
 
+type CatalogCandidateKind = "env" | "exec-adjacent" | "build-root" | "home";
+
 type TaggedCatalogCandidate = {
   readonly path: string;
-  readonly execAdjacent: boolean;
+  readonly kind: CatalogCandidateKind;
 };
+
+function canonicalRealPathKey(dirPath: string): string {
+  const abs = resolve(dirPath);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
 
 function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCatalogCandidate[] {
   const envDir =
@@ -247,7 +258,7 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
       ? opts.envDir
       : (process.env["ZERO_CATALOG_DIR"] ?? null);
   if (envDir !== null && envDir.trim().length > 0) {
-    return [{ path: resolve(envDir.trim()), execAdjacent: false }];
+    return [{ path: resolve(envDir.trim()), kind: "env" }];
   }
 
   const raw: TaggedCatalogCandidate[] = [];
@@ -255,25 +266,25 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
   if (execPath.length > 0) {
     const binDir = dirname(execPath);
     const parentDir = dirname(binDir);
-    raw.push({ path: join(binDir, "catalog"), execAdjacent: true });
-    raw.push({ path: join(parentDir, "catalog"), execAdjacent: true });
-    raw.push({ path: join(parentDir, "share", "zerolang", "catalog"), execAdjacent: true });
+    raw.push({ path: join(binDir, "catalog"), kind: "exec-adjacent" });
+    raw.push({ path: join(parentDir, "catalog"), kind: "exec-adjacent" });
+    raw.push({ path: join(parentDir, "share", "zerolang", "catalog"), kind: "exec-adjacent" });
     const realBin = realDirOf(execPath);
     if (realBin !== null && realBin !== binDir) {
       const realParent = dirname(realBin);
-      raw.push({ path: join(realBin, "catalog"), execAdjacent: true });
-      raw.push({ path: join(realParent, "catalog"), execAdjacent: true });
-      raw.push({ path: join(realParent, "share", "zerolang", "catalog"), execAdjacent: true });
+      raw.push({ path: join(realBin, "catalog"), kind: "exec-adjacent" });
+      raw.push({ path: join(realParent, "catalog"), kind: "exec-adjacent" });
+      raw.push({ path: join(realParent, "share", "zerolang", "catalog"), kind: "exec-adjacent" });
     }
   }
 
   const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
   const root = catalogBuildRoot(modUrl);
   if (root !== null) {
-    raw.push({ path: join(root, "catalog"), execAdjacent: false });
+    raw.push({ path: join(root, "catalog"), kind: "build-root" });
   }
 
-  raw.push({ path: join(homedir(), ".zerolang", "catalog"), execAdjacent: false });
+  raw.push({ path: join(homedir(), ".zerolang", "catalog"), kind: "home" });
 
   const unique: TaggedCatalogCandidate[] = [];
   const seen = new Set<string>();
@@ -282,7 +293,7 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
     const p = resolve(entry.path);
     if (!seen.has(p)) {
       seen.add(p);
-      unique.push({ path: p, execAdjacent: entry.execAdjacent });
+      unique.push({ path: p, kind: entry.kind });
     }
   }
   return unique;
@@ -296,8 +307,8 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
  *      `<binDir>/../share/zerolang/catalog`), plus realpath equivalents when invoked via symlink
  *      (on POSIX, trusted only if the directory and all ancestor directories are owned by the
  *      current user or root and are not group- or world-writable)
- *   3. Source-checkout path derived from `import.meta.url`
- *   4. Default install prefix (`~/.zerolang/catalog`)
+ *   3. Source-checkout path derived from `import.meta.url` (subject to the same POSIX trust check)
+ *   4. Default install prefix (`~/.zerolang/catalog`, subject to the same POSIX trust check)
  */
 export function catalogDirCandidates(opts?: ResolveCatalogRootOptions): string[] {
   const tagged = taggedCatalogDirCandidates(opts);
@@ -312,6 +323,9 @@ export function catalogDirCandidates(opts?: ResolveCatalogRootOptions): string[]
  * Locates the routine catalog root directory when `--catalog-dir` is not explicitly given.
  * Honors `ZERO_CATALOG_DIR` exclusively (fail-closed) when set; otherwise picks the first
  * trusted anchored candidate holding catalog bundles without ever consulting `process.cwd()`.
+ * Any directory rejected as untrusted on POSIX is remembered by resolved and real path so
+ * no later candidate or fallback can ever return it; if every discovered catalog was rejected
+ * and nothing trusted remains, throws an error with a clear message.
  */
 export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
   const envDir =
@@ -322,32 +336,81 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
     return resolve(envDir.trim());
   }
 
+  const emitWarning = (msg: string): void => {
+    if (opts !== undefined && opts.onWarning !== undefined) {
+      opts.onWarning(msg);
+    } else if (opts === undefined || opts.quiet !== true) {
+      process.stderr.write(msg + "\n");
+    }
+  };
+
+  const rejectedKeys = new Set<string>();
+  const rejectedSummaries: string[] = [];
+  const isRejected = (p: string): boolean => {
+    const abs = resolve(p);
+    return rejectedKeys.has(abs) || rejectedKeys.has(canonicalRealPathKey(abs));
+  };
+  const markRejected = (p: string, kindLabel: string, badPath: string, reason: string): void => {
+    const abs = resolve(p);
+    const real = canonicalRealPathKey(abs);
+    if (!rejectedKeys.has(abs) && !rejectedKeys.has(real)) {
+      const msg =
+        `warning: ignoring untrusted ${kindLabel} catalog "${abs}" ` +
+        `(${badPath} ${reason}); pass --catalog-dir or ZERO_CATALOG_DIR to select a catalog explicitly`;
+      emitWarning(msg);
+      rejectedSummaries.push(`${abs}: ${badPath} ${reason}`);
+    }
+    rejectedKeys.add(abs);
+    rejectedKeys.add(real);
+  };
+
   const tagged = taggedCatalogDirCandidates(opts);
   for (let i = 0; i < tagged.length; i++) {
     const candidate = tagged[i]!;
+    if (isRejected(candidate.path)) continue;
     if (!isCatalogRootDir(candidate.path)) continue;
-    if (candidate.execAdjacent) {
-      const trust = checkTrustedPosixCatalogDir(candidate.path);
-      if (trust.ok === false) {
-        const msg =
-          `warning: ignoring untrusted executable-adjacent catalog "${candidate.path}" ` +
-          `(${trust.path} ${trust.reason}); pass --catalog-dir or ZERO_CATALOG_DIR to select a catalog explicitly`;
-        if (opts !== undefined && opts.onWarning !== undefined) {
-          opts.onWarning(msg);
-        } else if (opts === undefined || opts.quiet !== true) {
-          process.stderr.write(msg + "\n");
-        }
-        continue;
-      }
+    const trust = checkTrustedPosixCatalogDir(candidate.path);
+    if (trust.ok === false) {
+      const label =
+        candidate.kind === "exec-adjacent"
+          ? "executable-adjacent"
+          : candidate.kind === "build-root"
+            ? "build-root"
+            : "default";
+      markRejected(candidate.path, label, trust.path, trust.reason);
+      continue;
     }
     return candidate.path;
   }
 
+  // Fallback when no existing trusted catalog was found: never return any rejected realpath,
+  // and verify POSIX trust on the build-root fallback as well.
   const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
   const root = catalogBuildRoot(modUrl);
   if (root !== null) {
-    return resolve(join(root, "catalog"));
+    const buildCat = resolve(join(root, "catalog"));
+    if (!isRejected(buildCat)) {
+      if (existsSync(buildCat)) {
+        const trust = checkTrustedPosixCatalogDir(buildCat);
+        if (trust.ok === false) {
+          markRejected(buildCat, "build-root", trust.path, trust.reason);
+        } else {
+          return buildCat;
+        }
+      } else if (rejectedKeys.size === 0) {
+        return buildCat;
+      }
+    }
   }
+
+  if (rejectedKeys.size > 0) {
+    throw new Error(
+      "no trusted routine catalog found: all discovered catalog directories were rejected as untrusted on POSIX (" +
+        rejectedSummaries.join("; ") +
+        "); pass --catalog-dir or ZERO_CATALOG_DIR to select a catalog explicitly",
+    );
+  }
+
   return resolve(join(homedir(), ".zerolang", "catalog"));
 }
 

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { checkTrustedPosixCatalogDir, resolveCatalogRoot } from "../src/catalog/place.ts";
 
@@ -101,25 +102,68 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
     assert.notEqual(fallback, resolve(join(emptyDir, "catalog")));
 
     // 5. Security regression (POSIX): executable-adjacent catalogs under shared/world-writable dirs
-    //    (e.g. /tmp or a group/world-writable directory) MUST be ignored with a clear warning!
+    //    (e.g. /tmp or a group/world-writable directory) MUST be ignored with a clear warning,
+    //    AND when the executable-adjacent dir and the baked-in build root are the SAME untrusted
+    //    directory (including via symlink), the build-root fallback must never return it and must
+    //    fail with a clear error when nothing trusted remains!
     if (process.platform !== "win32") {
       const plantedTmpCat = join(sharedTmpRoot, "catalog");
       mkdirSync(plantedTmpCat, { recursive: true, mode: 0o755 });
       writeFileSync(join(plantedTmpCat, "exceptions.json"), "{}", "utf8");
       const tmpWarnings: string[] = [];
-      const tmpResolved = resolveCatalogRoot({
-        moduleUrl: fakeModuleUrl,
-        execPath: join(sharedTmpRoot, "zero"),
-        envDir: null,
-        onWarning: (msg) => tmpWarnings.push(msg),
-      });
-      assert.notEqual(tmpResolved, resolve(plantedTmpCat), "catalog under shared /tmp must never be auto-trusted");
+      assert.throws(
+        () =>
+          resolveCatalogRoot({
+            moduleUrl: fakeModuleUrl,
+            execPath: join(sharedTmpRoot, "zero"),
+            envDir: null,
+            onWarning: (msg) => tmpWarnings.push(msg),
+          }),
+        /no trusted routine catalog found.*pass --catalog-dir or ZERO_CATALOG_DIR/,
+        "when only an untrusted /tmp executable-adjacent catalog exists, must fail closed with clear message",
+      );
       assert.ok(
         tmpWarnings.some((w) => w.includes("ignoring untrusted executable-adjacent catalog") && w.includes("writable")),
         `expected clear untrusted-catalog warning, got: ${JSON.stringify(tmpWarnings)}`,
       );
 
-      // Group-writable catalog dir inside an otherwise trusted prefix must also be ignored
+      // Same untrusted directory as BOTH executable-adjacent (`<sharedTmpRoot>/dist/zero`)
+      // AND baked-in build root (`file://<sharedTmpRoot>/src/catalog/place.ts`) — plus symlink alias!
+      const sameBuildUrl = pathToFileURL(join(sharedTmpRoot, "src", "catalog", "place.ts")).href;
+      const sameWarnings: string[] = [];
+      assert.throws(
+        () =>
+          resolveCatalogRoot({
+            moduleUrl: sameBuildUrl,
+            execPath: join(sharedTmpRoot, "dist", "zero"),
+            envDir: null,
+            onWarning: (msg) => sameWarnings.push(msg),
+          }),
+        /no trusted routine catalog found/,
+        "build-root fallback must never return the same untrusted catalog directory rejected as executable-adjacent",
+      );
+      assert.ok(
+        sameWarnings.some((w) => w.includes("ignoring untrusted") && w.includes("writable")),
+        `expected clear warning when adjacent == build root, got: ${JSON.stringify(sameWarnings)}`,
+      );
+
+      // Symlink alias to the same untrusted build root must also be rejected via realpath comparison
+      const aliasRoot = join(sharedTmpRoot, "alias-root");
+      symlinkSync(sharedTmpRoot, aliasRoot);
+      const aliasBuildUrl = pathToFileURL(join(aliasRoot, "src", "catalog", "place.ts")).href;
+      assert.throws(
+        () =>
+          resolveCatalogRoot({
+            moduleUrl: aliasBuildUrl,
+            execPath: join(sharedTmpRoot, "dist", "zero"),
+            envDir: null,
+            quiet: true,
+          }),
+        /no trusted routine catalog found/,
+        "realpath-equivalent build-root fallback must never return an untrusted rejected directory",
+      );
+
+      // Group-writable catalog dir inside an otherwise trusted prefix must be ignored and fall through to trusted shareCat
       chmodSync(prefixCat, 0o775);
       const grpWarnings: string[] = [];
       const grpResolved = resolveCatalogRoot({
@@ -129,6 +173,7 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
         onWarning: (msg) => grpWarnings.push(msg),
       });
       assert.notEqual(grpResolved, resolve(prefixCat), "group-writable executable-adjacent catalog must be ignored");
+      assert.equal(grpResolved, resolve(shareCat), "should fall through to trusted share/zerolang/catalog");
       assert.ok(
         grpWarnings.some((w) => w.includes("ignoring untrusted executable-adjacent catalog") && w.includes("0775")),
         `expected clear group-writable warning, got: ${JSON.stringify(grpWarnings)}`,
