@@ -1073,6 +1073,8 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: templateDigest,

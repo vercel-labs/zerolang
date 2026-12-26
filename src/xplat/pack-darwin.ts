@@ -637,6 +637,8 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "macos-non-admin",
     template_digest: templateDigest,

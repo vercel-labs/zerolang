@@ -531,6 +531,9 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     verifier_version: XPLAT_VERIFIER_VERSION,
   });
 
+  const loadSafetyStatus = "unchecked";
+  const memorySpatialScope = writeSafetyStatus === "proved-in-bounds" ? "stores-only" : "none";
+
   if (wantsCompact(p.parsed)) {
     return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
       ok: true,
@@ -538,6 +541,8 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       entry_mode: entryMode,
       core_bytes: coreParsed.bytes.length,
       write_safety: writeSafetyStatus,
+      load_safety: loadSafetyStatus,
+      memory_spatial: memorySpatialScope,
       core_sha256: coreSha,
       verified_subject_digest: subjectDigest,
     }));
@@ -553,6 +558,8 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     max_stack_bytes: coreRes.maxStackBytes,
     called_host_slots: coreRes.calledHostSlots,
     write_safety: writeSafetyStatus,
+    load_safety: loadSafetyStatus,
+    memory_spatial: memorySpatialScope,
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     verified_subject_digest: subjectDigest,

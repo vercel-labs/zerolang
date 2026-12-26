@@ -42,7 +42,7 @@ import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts"
 import { verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const XPLAT_VERIFIER_VERSION = "0.18.2-xplat-p3";
+export const XPLAT_VERIFIER_VERSION = "0.18.1-xplat-p3";
 
 export type PackLinuxPortableOptions = {
   readonly coreBytes: readonly number[];
@@ -264,6 +264,8 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: computeLinuxX64TemplateDigest(),
