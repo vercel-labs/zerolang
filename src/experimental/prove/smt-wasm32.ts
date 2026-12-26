@@ -30,6 +30,7 @@ import type { ProofPathArm } from "./attestation.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
+import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -591,12 +592,13 @@ function packLanes(lanes: readonly string[]): string {
   return acc;
 }
 
-function loadLanes16(
+function loadLanesN(
   mem: string,
   base: string,
   immOffLo: number,
-  immOffHi: number = 0,
-  isMemory64: boolean = false,
+  immOffHi: number,
+  count: number,
+  isMemory64: boolean,
 ): string[] {
   const out: string[] = [];
   if (!isMemory64) {
@@ -604,7 +606,7 @@ function loadLanes16(
     // matches spec `(bvadd base qv_j)` directly in Z3 E-matching.
     const pageBase = (immOffLo & ~0x3f) >>> 0;
     const subOff = immOffLo & 0x3f;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < count; i++) {
       const delta = (subOff + i) >>> 0;
       const idx = delta === 0 ? base : "(bvadd " + base + " " + bv32(delta) + ")";
       const a = pageBase === 0 ? idx : "(bvadd " + bv32(pageBase) + " " + idx + ")";
@@ -615,7 +617,7 @@ function loadLanes16(
   if ((immOffHi >>> 0) === 0) {
     const pageBase = (immOffLo & ~0x3f) >>> 0;
     const subOff = immOffLo & 0x3f;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < count; i++) {
       const delta = (subOff + i) >>> 0;
       const idx = delta === 0 ? base : "(bvadd " + base + " " + bv64Int(delta) + ")";
       const a = pageBase === 0 ? idx : "(bvadd " + bv64Int(pageBase) + " " + idx + ")";
@@ -624,11 +626,40 @@ function loadLanes16(
     return out;
   }
   const baseWithOff = "(bvadd " + base + " " + bv64Hex(immOffLo, immOffHi) + ")";
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < count; i++) {
     const a = i === 0 ? baseWithOff : "(bvadd " + baseWithOff + " " + bv64Int(i) + ")";
     out.push("(select " + mem + " " + a + ")");
   }
   return out;
+}
+
+function storeLanesN(
+  mem: string,
+  base: string,
+  immOffLo: number,
+  immOffHi: number,
+  byteExprs: readonly string[],
+  isMemory64: boolean,
+): string {
+  const addr = isMemory64
+    ? (immOffLo === 0 && immOffHi === 0 ? base : "(bvadd " + base + " " + bv64Hex(immOffLo, immOffHi) + ")")
+    : (immOffLo === 0 ? base : "(bvadd " + base + " " + bv32(immOffLo) + ")");
+  let cur = mem;
+  for (let i = 0; i < byteExprs.length; i++) {
+    const a = i === 0 ? addr : "(bvadd " + addr + " " + (isMemory64 ? bv64Int(i) : bv32(i)) + ")";
+    cur = "(store " + cur + " " + a + " " + (byteExprs[i] as string) + ")";
+  }
+  return cur;
+}
+
+function loadLanes16(
+  mem: string,
+  base: string,
+  immOffLo: number,
+  immOffHi: number = 0,
+  isMemory64: boolean = false,
+): string[] {
+  return loadLanesN(mem, base, immOffLo, immOffHi, 16, isMemory64);
 }
 
 function makeV128FromLanes(lanes: string[], boolLanes?: string[]): StackVal {
@@ -1446,7 +1477,7 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
-  // SIMD128 (0xfd) core byte-scan primitives (exact 16x8-bit lane representation, zero 128-bit concat/extract!)
+  // SIMD128 (0xfd) core byte-scan primitives (exact 16x8-bit / 8x16-bit / 4x32-bit lane fast-paths!)
   if (m === "i8x16.splat") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.splat underflow" };
     const b = a.expr === "#x00000000" ? "#x00" : "((_ extract 7 0) " + a.expr + ")";
@@ -1562,26 +1593,6 @@ function stepWasmInsn(
     const laneDisj: string[] = [];
     for (let i = 0; i < 16; i++) laneDisj.push("(not (= " + (la[i] as string) + " #x00))");
     s.stack.push({ type: "i32", expr: "(ite (or " + laneDisj.join(" ") + ") #x00000001 #x00000000)" });
-    return { ok: true, next: [s] };
-  }
-  if (m === "i8x16.all_true") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.all_true underflow" };
-    if (a.boolLanes !== undefined) {
-      s.stack.push({ type: "i32", expr: "(ite (and " + a.boolLanes.join(" ") + ") #x00000001 #x00000000)" });
-      return { ok: true, next: [s] };
-    }
-    const la = lanesOf(a);
-    const parts: string[] = [];
-    for (let i = 0; i < 16; i++) parts.push("(not (= " + (la[i] as string) + " #x00))");
-    s.stack.push({ type: "i32", expr: "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)" });
-    return { ok: true, next: [s] };
-  }
-  if (m === "i8x16.bitmask") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.bitmask underflow" };
-    const la = lanesOf(a);
-    let acc = "((_ extract 7 7) " + (la[15] as string) + ")";
-    for (let i = 14; i >= 0; i--) acc = "(concat " + acc + " ((_ extract 7 7) " + (la[i] as string) + "))";
-    s.stack.push({ type: "i32", expr: "((_ zero_extend 16) " + acc + ")" });
     return { ok: true, next: [s] };
   }
 
@@ -2042,6 +2053,39 @@ function stepWasmInsn(
     }
     s.stack.push(makeV128FromLanes32(out32));
     return { ok: true, next: [s] };
+  }
+
+  // Remaining Fixed-Width SIMD128 (0xfd) integer, bitwise, lane, shuffle/swizzle, and memory ops (completing all 178/236 non-FP ops)
+  if (ins.opcode === 0xfd) {
+    const simdRes = stepWasmSimd128IntegerInsn(ins, {
+      stack: s.stack,
+      mem: s.mem,
+      setMem(nextMem: string): void {
+        s.mem = nextMem;
+      },
+      pushTrapCheck(cond: string): void {
+        s.trapChecks.push(cond);
+      },
+      interferenceHavoc,
+      havocMem(): boolean {
+        return havocMem(s, prefix, isMemory64) !== null;
+      },
+      boundsCheck(baseExpr: string, offset: number, offsetHi: number, width: number): string {
+        return isMemory64
+          ? boundsCheck66(baseExpr, offset, offsetHi, width, memBytes)
+          : boundsCheck33(baseExpr, offset, width, memBytes);
+      },
+      loadBytes(baseExpr: string, offset: number, offsetHi: number, count: number): string[] {
+        return loadLanesN(s.mem, baseExpr, offset, offsetHi, count, isMemory64);
+      },
+      storeBytes(baseExpr: string, offset: number, offsetHi: number, byteExprs: readonly string[]): string {
+        return storeLanesN(s.mem, baseExpr, offset, offsetHi, byteExprs, isMemory64);
+      },
+    });
+    if (simdRes.handled) {
+      if (simdRes.ok === false) return { ok: false, code: simdRes.code, message: simdRes.message };
+      return { ok: true, next: [s] };
+    }
   }
 
   // Opt-in opaque-FP bit-vector mode (`--fp-model opaque-bv`):
