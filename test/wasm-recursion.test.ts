@@ -1425,3 +1425,68 @@ test("security review regression: repeated constant-slot call_indirect with dead
   assert.equal(res.code, "wasm-verify-budget", `expected wasm-verify-budget, got ${res.code}: ${res.message}`);
   assert.ok(elapsedMs < 2000, `indirect recursion budget refusal took too long (${String(elapsedMs)}ms)`);
 });
+
+test("security review regression: high-arity direct and indirect calls inside recursion analyses charge params+results to shared budget", () => {
+  // Valid Wasm helper signature with 100 params -> 100 results (within maxStackDepth = 128 so preflight
+  // passes, while chaining 400 calls across 4 cyclic functions creates 4 * 400 * 200 = 320,000 > 250,000
+  // abstract-stack param/result operations in recursion analyses).
+  const arity = 100;
+  const wideTypes: number[] = [];
+  for (let i = 0; i < arity; i++) wideTypes.push(I32);
+
+  // Helper body (type 1: 100 x i32 -> 100 x i32): pushes its 100 params straight back as results.
+  const wideHelperBody: number[] = [];
+  for (let i = 0; i < arity; i++) wideHelperBody.push(0x20, ...uleb(i));
+
+  // Direct-call case: 4 cyclic functions each push 100 zeros, chain 400 direct `call 0` instructions,
+  // drop the 100 results, and end with a guarded self-call.
+  const buildChainBody = (selfIdx: number, indirect: boolean): number[] => {
+    const body: number[] = [
+      // Entry guard: if (param0 > 8) return 0; if (param0 == 0) return 0;
+      0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+      0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    ];
+    for (let i = 0; i < arity; i++) body.push(0x41, 0x00);
+    for (let c = 0; c < 400; c++) {
+      if (indirect) {
+        body.push(0x41, 0x00, 0x11, 0x01, 0x00); // i32.const 0; call_indirect type=1 table=0
+      } else {
+        body.push(0x10, 0x00); // call 0 (wideHelper)
+      }
+    }
+    for (let i = 0; i < arity; i++) body.push(0x1a); // drop 100 results
+    body.push(0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx)); // call self(n - 1)
+    return body;
+  };
+
+  for (const [label, indirect] of [
+    ["high-arity direct calls", false],
+    ["high-arity indirect calls", true],
+  ] as const) {
+    const funcs: FnDef[] = [{ typeIdx: 1, body: wideHelperBody }];
+    for (let f = 0; f < 4; f++) {
+      funcs.push({
+        typeIdx: 0,
+        exportName: `rec_${String(f)}`,
+        body: buildChainBody(f + 1, indirect),
+      });
+    }
+    const wasm = buildWasm({
+      types: [
+        { params: [I32], results: [I32] },
+        { params: wideTypes, results: wideTypes },
+      ],
+      tableFuncs: indirect ? [0] : undefined,
+      funcs,
+    });
+    const t0 = Date.now();
+    const res = verifyWasmModuleLeaf(wasm, {
+      profile: WASM32_WASI_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 8 },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.equal(res.ok, false, `${label}: MUST fail closed on shared work budget`);
+    assert.equal(res.code, "wasm-verify-budget", `${label}: expected wasm-verify-budget, got ${res.code}: ${res.message}`);
+    assert.ok(elapsedMs < 2000, `${label}: budget refusal took too long (${String(elapsedMs)}ms)`);
+  }
+});

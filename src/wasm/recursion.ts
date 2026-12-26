@@ -170,10 +170,26 @@ function checkLinearMultiplicity(
   fnIdx: number,
   insns: WasmInsn[],
   sccSet: Set<number>,
+  allFuncTypes: WasmFuncType[],
+  modTypes: WasmFuncType[],
   resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[],
   sccIndirectHitMemo: Map<string, boolean>,
   workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
+  const chargeMultBudget = (units: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
+    if (workBudget === null) return null;
+    workBudget.remaining -= units;
+    if (workBudget.remaining < 0) {
+      return failRec(
+        "wasm-verify-budget",
+        `module verification work budget exceeded during multiplicity analysis of function ${String(fnIdx)}`,
+        fnIdx,
+        insn,
+        "capacity",
+      );
+    }
+    return null;
+  };
   type Frame = {
     kind: "func" | "block" | "loop" | "if";
     curCalls: number;
@@ -226,6 +242,8 @@ function checkLinearMultiplicity(
         "linear-recursion",
       );
     }
+    const stackErr = chargeMultBudget(stack.length + 1, insn);
+    if (stackErr !== null) return stackErr;
     let total = 0;
     for (let si = 0; si < stack.length; si++) {
       total += stack[si]!.curCalls;
@@ -242,11 +260,13 @@ function checkLinearMultiplicity(
     return null;
   };
 
-  const recordJumpToLabel = (depth: number, insn: WasmInsn): void => {
+  const recordJumpToLabel = (depth: number, insn: WasmInsn): WasmCallGraphCheckResult | null => {
     const targetIdx = stack.length - 1 - depth;
-    if (targetIdx <= 0 || targetIdx >= stack.length) return;
+    if (targetIdx <= 0 || targetIdx >= stack.length) return null;
     const target = stack[targetIdx]!;
-    if (target.kind === "loop") return;
+    if (target.kind === "loop") return null;
+    const jumpErr = chargeMultBudget(stack.length - targetIdx + 1, insn);
+    if (jumpErr !== null) return jumpErr;
     let callsInside = 0;
     for (let si = targetIdx; si < stack.length; si++) {
       callsInside += stack[si]!.curCalls;
@@ -258,10 +278,13 @@ function checkLinearMultiplicity(
     if (callsInside > 0 && target.firstRecInsn === null) {
       target.firstRecInsn = insn;
     }
+    return null;
   };
 
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
+    const stepErr = chargeMultBudget(1, insn);
+    if (stepErr !== null) return stepErr;
     const top = stack[stack.length - 1]!;
     const op = insn.opcode;
 
@@ -333,6 +356,8 @@ function checkLinearMultiplicity(
       } else if (!parent.unreachable && maxOut > 0) {
         parent.curCalls += maxOut;
         if (parent.firstRecInsn === null) parent.firstRecInsn = fin.firstRecInsn ?? insn;
+        const endStackErr = chargeMultBudget(stack.length + 1, insn);
+        if (endStackErr !== null) return endStackErr;
         let total = 0;
         for (let si = 0; si < stack.length; si++) total += stack[si]!.curCalls;
         if (total > 1) {
@@ -354,41 +379,39 @@ function checkLinearMultiplicity(
       continue;
     }
     if (op === 0x0c && insn.imm.kind === "u32") {
-      recordJumpToLabel(insn.imm.value, insn);
+      const jErr = recordJumpToLabel(insn.imm.value, insn);
+      if (jErr !== null) return jErr;
       top.unreachable = true;
       continue;
     }
     if (op === 0x0d && insn.imm.kind === "u32") {
-      recordJumpToLabel(insn.imm.value, insn);
+      const jErr = recordJumpToLabel(insn.imm.value, insn);
+      if (jErr !== null) return jErr;
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
-      if (workBudget !== null) {
-        workBudget.remaining -= insn.imm.targets.length + 1;
-        if (workBudget.remaining < 0) {
-          return failRec(
-            "wasm-verify-budget",
-            `module verification work budget exceeded during br_table multiplicity check in function ${String(fnIdx)}`,
-            fnIdx,
-            insn,
-            "capacity",
-          );
-        }
-      }
+      const btErr = chargeMultBudget(insn.imm.targets.length + 1, insn);
+      if (btErr !== null) return btErr;
       const seenTargets = new Set<number>();
       for (let ti = 0; ti < insn.imm.targets.length; ti++) {
         const d = insn.imm.targets[ti] as number;
         if (seenTargets.has(d)) continue;
         seenTargets.add(d);
-        recordJumpToLabel(d, insn);
+        const jErr = recordJumpToLabel(d, insn);
+        if (jErr !== null) return jErr;
       }
       if (!seenTargets.has(insn.imm.defaultTarget)) {
-        recordJumpToLabel(insn.imm.defaultTarget, insn);
+        const jErr = recordJumpToLabel(insn.imm.defaultTarget, insn);
+        if (jErr !== null) return jErr;
       }
       top.unreachable = true;
       continue;
     }
     if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
+      const calleeFt = allFuncTypes[insn.imm.value];
+      const callArity = calleeFt !== undefined ? calleeFt.params.length + calleeFt.results.length : 0;
+      const callErr = chargeMultBudget(callArity + 1, insn);
+      if (callErr !== null) return callErr;
       if (sccSet.has(insn.imm.value)) {
         const err = recordRecCall(insn);
         if (err !== null) return err;
@@ -399,35 +422,18 @@ function checkLinearMultiplicity(
       continue;
     }
     if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
+      const sigFt = modTypes[insn.imm.typeIndex];
+      const sigArity = sigFt !== undefined ? sigFt.params.length + sigFt.results.length : 0;
+      const sigErr = chargeMultBudget(sigArity + 1, insn);
+      if (sigErr !== null) return sigErr;
       const slotKey = String(insn.imm.typeIndex) + ":" + String(insn.imm.tableIndex);
       let hitsScc = sccIndirectHitMemo.get(slotKey);
       if (hitsScc === undefined) {
         const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
-        if (workBudget !== null) {
-          workBudget.remaining -= targets.length + 1;
-          if (workBudget.remaining < 0) {
-            return failRec(
-              "wasm-verify-budget",
-              `module verification work budget exceeded expanding call_indirect targets in function ${String(fnIdx)}`,
-              fnIdx,
-              insn,
-              "capacity",
-            );
-          }
-        }
+        const expErr = chargeMultBudget(targets.length + 1, insn);
+        if (expErr !== null) return expErr;
         hitsScc = isTargetInList(targets, sccSet);
         sccIndirectHitMemo.set(slotKey, hitsScc);
-      } else if (workBudget !== null) {
-        workBudget.remaining -= 1;
-        if (workBudget.remaining < 0) {
-          return failRec(
-            "wasm-verify-budget",
-            `module verification work budget exceeded during call_indirect multiplicity check in function ${String(fnIdx)}`,
-            fnIdx,
-            insn,
-            "capacity",
-          );
-        }
       }
       if (hitsScc) {
         const err = recordRecCall(insn);
@@ -765,7 +771,7 @@ function verifySccMemberMeasure(
     }
     return null;
   };
-  const initBudgetErr = chargeBudget(totalLocals + 1, null);
+  const initBudgetErr = chargeBudget(totalLocals + body.insns.length + 1, null);
   if (initBudgetErr !== null) return initBudgetErr;
 
   let measureParamMutated = false;
@@ -937,6 +943,8 @@ function verifySccMemberMeasure(
   const insns = body.insns;
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
+    const stepErr = chargeBudget(1, insn);
+    if (stepErr !== null) return stepErr;
     const op = insn.opcode;
     const top = ctrl[ctrl.length - 1]!;
 
@@ -953,6 +961,8 @@ function verifySccMemberMeasure(
           "capacity",
         );
       }
+      const snapErr = chargeBudget(paramCount + resCount + locals.length + 1, insn);
+      if (snapErr !== null) return snapErr;
       let cond: MeasVal = TOP_MEAS;
       if (op === 0x04) {
         cond = top.dead ? TOP_MEAS : popFrameStack(vstack, top.baseHeight);
@@ -1002,8 +1012,6 @@ function verifySccMemberMeasure(
           "capacity",
         );
       }
-      const snapErr = chargeBudget(locals.length + 1, insn);
-      if (snapErr !== null) return snapErr;
       ctrl.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
         baseHeight,
@@ -1037,7 +1045,7 @@ function verifySccMemberMeasure(
 
     if (op === 0x05) {
       if (top.kind === "if") {
-        const elseSnapErr = chargeBudget(locals.length + 1, insn);
+        const elseSnapErr = chargeBudget(top.entryParams.length + top.resultCount + locals.length + 1, insn);
         if (elseSnapErr !== null) return elseSnapErr;
         top.thenLocals = locals.slice();
         top.thenResults = !top.dead ? sliceStackResults(vstack, top.baseHeight, top.resultCount) : null;
@@ -1064,6 +1072,8 @@ function verifySccMemberMeasure(
     if (op === 0x0b) {
       if (ctrl.length <= 1) break;
       const fin = ctrl.pop()!;
+      const endErr = chargeBudget(fin.resultCount + locals.length + 1, insn);
+      if (endErr !== null) return endErr;
       const parent = ctrl[ctrl.length - 1]!;
 
       let haveArm = false;
@@ -1186,9 +1196,9 @@ function verifySccMemberMeasure(
         targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
           ? ctrl[targetIdx]!.resultCount
           : 0;
-      const brVals = sliceStackResults(vstack, top.baseHeight, resCount);
       const brCostErr = chargeBudget(1 + resCount + locals.length, insn);
       if (brCostErr !== null) return brCostErr;
+      const brVals = sliceStackResults(vstack, top.baseHeight, resCount);
       mergeJumpIntoLabel(depth, curMin, getCurMax(), curSignedNonNeg, locals, brVals);
       top.dead = true;
       continue;
@@ -1364,6 +1374,9 @@ function verifySccMemberMeasure(
       const targetFn = insn.imm.value;
       const calleeFt = allFuncTypes[targetFn];
       const nArgs = calleeFt !== undefined ? calleeFt.params.length : 0;
+      const nRes = calleeFt !== undefined ? calleeFt.results.length : 0;
+      const callErr = chargeBudget(nArgs + nRes + 1, insn);
+      if (callErr !== null) return callErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
@@ -1374,7 +1387,6 @@ function verifySccMemberMeasure(
       if (op === 0x12) {
         top.dead = true;
       } else {
-        const nRes = calleeFt !== undefined ? calleeFt.results.length : 0;
         for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       }
       continue;
@@ -1395,9 +1407,10 @@ function verifySccMemberMeasure(
         sccTargets = filtered;
         sccIndirectTargetsMemo.set(slotKey, sccTargets);
       }
-      const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
-      const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
-      const visitErr = chargeBudget(sccTargets.length + nArgs + 1, insn);
+      const sigFt = modTypes[insn.imm.typeIndex] ?? (targets.length > 0 ? allFuncTypes[targets[0]!] : undefined);
+      const nArgs = sigFt !== undefined ? sigFt.params.length : 0;
+      const nRes = sigFt !== undefined ? sigFt.results.length : 0;
+      const visitErr = chargeBudget(sccTargets.length + nArgs + nRes + 1, insn);
       if (visitErr !== null) return visitErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
@@ -1409,7 +1422,6 @@ function verifySccMemberMeasure(
       if (op === 0x13) {
         top.dead = true;
       } else {
-        const nRes = firstFt !== undefined ? firstFt.results.length : 0;
         for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       }
       continue;
@@ -1550,6 +1562,8 @@ function verifyCrossSccCallerBounds(
   const insns = body.insns;
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
+    const stepErr = chargeExtBudget(1, insn);
+    if (stepErr !== null) return stepErr;
     const op = insn.opcode;
     const top = ctrl[ctrl.length - 1]!;
 
@@ -1566,6 +1580,8 @@ function verifyCrossSccCallerBounds(
           "capacity",
         );
       }
+      const blkErr = chargeExtBudget(paramCount + resCount + 1, insn);
+      if (blkErr !== null) return blkErr;
       if (ctrl.length >= maxControlDepth) {
         return failRec(
           "nesting-depth",
@@ -1608,6 +1624,8 @@ function verifyCrossSccCallerBounds(
 
     if (op === 0x05) {
       if (top.kind === "if") {
+        const elseErr = chargeExtBudget(top.entryParams.length + top.resultCount + 1, insn);
+        if (elseErr !== null) return elseErr;
         top.thenDead = top.dead;
         top.thenResults = !top.dead ? sliceStackResults(vstack, top.baseHeight, top.resultCount) : null;
         top.hasElse = true;
@@ -1623,6 +1641,8 @@ function verifyCrossSccCallerBounds(
     if (op === 0x0b) {
       if (ctrl.length <= 1) break;
       const fin = ctrl.pop()!;
+      const endErr = chargeExtBudget(fin.resultCount + 1, insn);
+      if (endErr !== null) return endErr;
       const parent = ctrl[ctrl.length - 1]!;
       let haveArm = false;
       let joined: MeasVal[] = [];
@@ -1776,6 +1796,9 @@ function verifyCrossSccCallerBounds(
       const targetFn = insn.imm.value;
       const ft = allFuncTypes[targetFn];
       const nArgs = ft !== undefined ? ft.params.length : 0;
+      const nRes = ft !== undefined ? ft.results.length : 0;
+      const callErr = chargeExtBudget(nArgs + nRes + 1, insn);
+      if (callErr !== null) return callErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
@@ -1784,7 +1807,6 @@ function verifyCrossSccCallerBounds(
       if (op === 0x12) {
         top.dead = true;
       } else {
-        const nRes = ft !== undefined ? ft.results.length : 0;
         for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       }
       continue;
@@ -1805,9 +1827,10 @@ function verifyCrossSccCallerBounds(
         cyclicTargets = filtered;
         cyclicIndirectTargetsMemo.set(slotKey, cyclicTargets);
       }
-      const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
-      const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
-      const visitErr = chargeExtBudget(cyclicTargets.length + nArgs + 1, insn);
+      const sigFt = modTypes[insn.imm.typeIndex] ?? (targets.length > 0 ? allFuncTypes[targets[0]!] : undefined);
+      const nArgs = sigFt !== undefined ? sigFt.params.length : 0;
+      const nRes = sigFt !== undefined ? sigFt.results.length : 0;
+      const visitErr = chargeExtBudget(cyclicTargets.length + nArgs + nRes + 1, insn);
       if (visitErr !== null) return visitErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
@@ -1819,7 +1842,6 @@ function verifyCrossSccCallerBounds(
       if (op === 0x13) {
         top.dead = true;
       } else {
-        const nRes = firstFt !== undefined ? firstFt.results.length : 0;
         for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       }
       continue;
@@ -1853,6 +1875,21 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   const maxSlotBytes = input.maxSlotBytes !== undefined ? input.maxSlotBytes : 16_384;
   const maxControlDepth = input.maxControlDepth !== undefined ? input.maxControlDepth : 128;
   const codes = mod.codes;
+
+  const chargeGraphBudget = (units: number, fn: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
+    if (workBudget === null) return null;
+    workBudget.remaining -= units;
+    if (workBudget.remaining < 0) {
+      return failRec(
+        "wasm-verify-budget",
+        `module verification work budget exceeded during call-graph analysis of function ${String(fn)}`,
+        fn,
+        insn,
+        "capacity",
+      );
+    }
+    return null;
+  };
 
   const indirectTargetsMemo = new Map<string, readonly number[]>();
   const memoizedResolveIndirectTargets = (typeIndex: number, tableIndex: number): readonly number[] => {
@@ -1970,6 +2007,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const codeIdx = fn - importedFuncs;
       if (codeIdx < 0 || codeIdx >= codes.length) continue;
       const body = codes[codeIdx]!;
+      const bodyPreflightErr = chargeGraphBudget(body.locals.length + body.insns.length + 1, fn, null);
+      if (bodyPreflightErr !== null) return bodyPreflightErr;
       if (body.bodySize > maxSlotBytes) {
         return failRec(
           "capacity-overflow",
@@ -2186,6 +2225,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const fn = scc[mi]!;
       const edges = adjacency.get(fn);
       if (edges === undefined) continue;
+      const dpErr = chargeGraphBudget(edges.length + 1, fn, null);
+      if (dpErr !== null) return dpErr;
       for (let ei = 0; ei < edges.length; ei++) {
         const nextFn = edges[ei] as number;
         const nextScc = sccIdOf.get(nextFn);
@@ -2221,6 +2262,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const cur = q[qi] as number;
       const edges = adjacency.get(cur);
       if (edges !== undefined) {
+        const edgeErr = chargeGraphBudget(edges.length + 1, cur, null);
+        if (edgeErr !== null) return edgeErr;
         for (let ei = 0; ei < edges.length; ei++) {
           const nxt = edges[ei] as number;
           if (!reachableFromCyclic.has(nxt)) {
@@ -2232,6 +2275,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const ci = cur - importedFuncs;
       if (ci < 0 || ci >= codes.length) continue;
       const body = codes[ci]!;
+      const growScanErr = chargeGraphBudget(body.insns.length + 1, cur, null);
+      if (growScanErr !== null) return growScanErr;
       for (let ii = 0; ii < body.insns.length; ii++) {
         const insn = body.insns[ii]!;
         if (insn.opcode === 0x40) {
@@ -2253,40 +2298,50 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   // through an exported table, an exported mutable global, or the return value of an exported
   // function cannot bypass the recursion entry bound.
   const escapedFuncRefs = new Set<number>();
-  for (let i = 0; i < mod.elements.length; i++) {
-    const el = mod.elements[i]!;
-    if (el.funcIndices !== null) {
-      for (let j = 0; j < el.funcIndices.length; j++) {
-        escapedFuncRefs.add(el.funcIndices[j] as number);
+  if (cyclicSccCount > 0) {
+    for (let i = 0; i < mod.elements.length; i++) {
+      const el = mod.elements[i]!;
+      if (el.funcIndices !== null) {
+        const elErr = chargeGraphBudget(el.funcIndices.length + 1, importedFuncs, null);
+        if (elErr !== null) return elErr;
+        for (let j = 0; j < el.funcIndices.length; j++) {
+          escapedFuncRefs.add(el.funcIndices[j] as number);
+        }
       }
-    }
-    if (el.initExprs !== null) {
-      for (let j = 0; j < el.initExprs.length; j++) {
-        const expr = el.initExprs[j]!;
-        for (let k = 0; k < expr.length; k++) {
-          const ins = expr[k]!;
-          if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-            escapedFuncRefs.add(ins.imm.value);
+      if (el.initExprs !== null) {
+        for (let j = 0; j < el.initExprs.length; j++) {
+          const expr = el.initExprs[j]!;
+          const exprErr = chargeGraphBudget(expr.length + 1, importedFuncs, null);
+          if (exprErr !== null) return exprErr;
+          for (let k = 0; k < expr.length; k++) {
+            const ins = expr[k]!;
+            if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+              escapedFuncRefs.add(ins.imm.value);
+            }
           }
         }
       }
     }
-  }
-  for (let i = 0; i < mod.globals.length; i++) {
-    const g = mod.globals[i]!;
-    for (let k = 0; k < g.init.length; k++) {
-      const ins = g.init[k]!;
-      if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-        escapedFuncRefs.add(ins.imm.value);
+    for (let i = 0; i < mod.globals.length; i++) {
+      const g = mod.globals[i]!;
+      const gErr = chargeGraphBudget(g.init.length + 1, importedFuncs, null);
+      if (gErr !== null) return gErr;
+      for (let k = 0; k < g.init.length; k++) {
+        const ins = g.init[k]!;
+        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+          escapedFuncRefs.add(ins.imm.value);
+        }
       }
     }
-  }
-  for (let i = 0; i < codes.length; i++) {
-    const body = codes[i]!;
-    for (let k = 0; k < body.insns.length; k++) {
-      const ins = body.insns[k]!;
-      if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-        escapedFuncRefs.add(ins.imm.value);
+    for (let i = 0; i < codes.length; i++) {
+      const body = codes[i]!;
+      const cErr = chargeGraphBudget(body.insns.length + 1, importedFuncs + i, null);
+      if (cErr !== null) return cErr;
+      for (let k = 0; k < body.insns.length; k++) {
+        const ins = body.insns[k]!;
+        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+          escapedFuncRefs.add(ins.imm.value);
+        }
       }
     }
   }
@@ -2323,6 +2378,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         fn,
         body.insns,
         sccSet,
+        allFuncTypes,
+        mod.types,
         memoizedResolveIndirectTargets,
         sccIndirectHitMemo,
         workBudget,
@@ -2384,6 +2441,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         if (codeIdx < 0 || codeIdx >= codes.length) continue;
         const edges = adjacency.get(fn);
         if (edges === undefined) continue;
+        const scanEdgeErr = chargeGraphBudget(edges.length + 1, fn, null);
+        if (scanEdgeErr !== null) return scanEdgeErr;
         let callsOtherCyclicScc = false;
         for (let ei = 0; ei < edges.length; ei++) {
           const targetFn = edges[ei] as number;
