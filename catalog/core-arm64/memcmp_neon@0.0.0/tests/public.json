@@ -276,6 +276,90 @@
       "returns": {
         "diff": -1
       }
+    },
+    {
+      "name": "neon_even_lane0_low_nibble_diff",
+      "buffers": {
+        "a": "00000000000000000000000000000000",
+        "b": "01000000000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0
+        },
+        "len": 16
+      },
+      "returns": {
+        "diff": -1
+      }
+    },
+    {
+      "name": "neon_even_lane14_low_nibble_diff",
+      "buffers": {
+        "a": "61616161616161616161616161616261",
+        "b": "61616161616161616161616161616161"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0
+        },
+        "len": 16
+      },
+      "returns": {
+        "diff": 1
+      }
+    },
+    {
+      "name": "neon_odd_lane1_high_nibble_diff",
+      "buffers": {
+        "a": "00100000000000000000000000000000",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0
+        },
+        "len": 16
+      },
+      "returns": {
+        "diff": 16
+      }
+    },
+    {
+      "name": "neon_odd_lane15_high_nibble_diff",
+      "buffers": {
+        "a": "00000000000000000000000000000000",
+        "b": "00000000000000000000000000000080"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0
+        },
+        "len": 16
+      },
+      "returns": {
+        "diff": -128
+      }
     }
   ]
 }

@@ -8,7 +8,7 @@ import { ROOT, runCli } from "./harness.ts";
 
 const P5A_NEON = [
   { id: "core-arm64/memchr_neon", dir: "catalog/core-arm64/memchr_neon@0.0.0", hex: "src/aarch64/memchr_neon.hex", minCases: 10 },
-  { id: "core-arm64/memcmp_neon", dir: "catalog/core-arm64/memcmp_neon@0.0.0", hex: "src/aarch64/memcmp_neon.hex", minCases: 12 },
+  { id: "core-arm64/memcmp_neon", dir: "catalog/core-arm64/memcmp_neon@0.0.0", hex: "src/aarch64/memcmp_neon.hex", minCases: 16 },
   { id: "core-arm64/strnlen_neon", dir: "catalog/core-arm64/strnlen_neon@0.0.0", hex: "src/aarch64/strnlen_neon.hex", minCases: 10 },
   { id: "core-arm64/memeq_neon", dir: "catalog/core-arm64/memeq_neon@0.0.0", hex: "src/aarch64/memeq_neon.hex", minCases: 10 },
   { id: "core-arm64/count_byte_neon", dir: "catalog/core-arm64/count_byte_neon@0.0.0", hex: "src/aarch64/count_byte_neon.hex", minCases: 10 },

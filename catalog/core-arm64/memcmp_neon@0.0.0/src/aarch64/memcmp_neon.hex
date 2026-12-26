@@ -5,9 +5,9 @@
 0010: 00 68 e3 3c ; ldr q0, [x0, x3]
 0014: 21 68 e3 3c ; ldr q1, [x1, x3]
 0018: 02 1c 21 6e ; eor v2.16b, v0.16b, v1.16b
-001c: 42 84 0c 0f ; shrn v2.8b, v2.8h, #4
-0020: 45 00 66 9e ; fmov x5, d2
-0024: e5 01 00 b5 ; cbnz x5, vdiff
+001c: 42 a8 30 6e ; umaxv b2, v2.16b
+0020: 45 3c 01 0e ; umov w5, v2.b[0]
+0024: e5 01 00 35 ; cbnz w5, vdiff
 0028: 63 40 00 91 ; add x3, x3, #16
 002c: f7 ff ff 17 ; b vloop
 0030: 7f 00 02 eb ; sloop: cmp x3, x2
