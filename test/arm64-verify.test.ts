@@ -370,7 +370,12 @@ test("verify-leaf --target linux-aarch64 refuses CFG violations, unguarded loads
 
   const unguarded = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", UNGUARDED_LOAD_LEAF]);
   assert.equal(unguarded.status, 1);
-  assert.equal(parseJsonOut(unguarded.stdout).code, "illegal-memory-access");
+  const unguardedBody = parseJsonOut(unguarded.stdout);
+  assert.equal(unguardedBody.code, "illegal-memory-access");
+  // The out-of-bounds report names the offending offset and the region's declared span so an
+  // agent knows which guard is missing, instead of a generic "not proven" line.
+  assert.equal(unguardedBody.offset, 0);
+  assert.match(unguardedBody.message as string, /reaches byte 1 \(offset 0\+1\) of region/);
 
   const offByOne = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", OFF_BY_ONE_HALF_LEAF]);
   assert.equal(offByOne.status, 1);

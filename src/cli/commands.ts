@@ -3956,7 +3956,7 @@ function testCommand(args: Args): number {
       recorded_cases: recorded,
       executed: false,
       cases: [],
-      message: "every range verifies; the project has no public cases to run",
+      message: "0 cases ran: every range verifies, but the project has no public cases to run",
     }, null, 2));
     return EXIT_OK;
   }
@@ -4865,6 +4865,13 @@ function traceElfCommand(args: Args): number {
     if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --rss-bytes value: " + rssText);
     rssBytes = n;
   }
+  let cpuMs: number | undefined = undefined;
+  const cpuText = flagValue(args, "cpu-ms");
+  if (cpuText !== null) {
+    const n = /^[0-9]+$/.test(cpuText) ? Number(cpuText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --cpu-ms value: " + cpuText);
+    cpuMs = n;
+  }
   let stdinBytes: Uint8Array | undefined = undefined;
   const stdinFile = flagValue(args, "stdin");
   const stdinHex = flagValue(args, "stdin-hex");
@@ -4905,6 +4912,7 @@ function traceElfCommand(args: Args): number {
     peeks: flagValues(args, "peek"),
     stackWords,
     timeoutMs,
+    cpuMs,
     rssBytes,
     fullSteps: hasFlag(args, "full-steps"),
     predictions: flagValues(args, "predict"),

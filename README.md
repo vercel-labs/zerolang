@@ -103,7 +103,9 @@ absent), `zero` runs `linux-aarch64` leaves and static ELF64 images on its built
 with the same JSON contract.
 
 - `zero run-leaf` verifies a leaf (`linux-x86_64` or `linux-aarch64`) and executes it against
-  `--stdin` or `--stdin-hex`.
+  `--stdin` or `--stdin-hex`. Under the leaf ABIs the input is read-only and capped at
+  `0..4096` bytes: on `linux-x86_64` `rsi` holds the length, and on `linux-aarch64` `x1`
+  holds it (`zerolang-leaf-arm64-v1`); the same cap applies on the built-in AArch64 emulator.
 - `zero trace-leaf` records registers before every instruction and compares `--predict` traces to
   report the first divergent step or register.
 - `--break-offset` and `--watch-addr` arm up to four hardware breakpoint and watchpoint slots on
