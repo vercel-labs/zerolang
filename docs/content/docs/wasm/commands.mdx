@@ -152,7 +152,7 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--patch-mode] [--allow-import <module.name>]... [--struct-bounds <json> | --struct-bounds-file <path>] [--calls <path>]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
@@ -179,7 +179,11 @@ ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mo
 | `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
 | `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |
-| `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
+| `--calls <path>` | none | Body mode or `--patch-mode`: a JSON call table of callee signatures (cross-checked against module types in `--patch-mode`) |
+| `--patch-mode` | off | Module mode (`--wasm` + `--func`): verify only the selected function inside a third-party module without verifying untouched host functions; records all assumptions in `assumptions` |
+| `--allow-import <module.name>` | none | Repeatable with `--patch-mode`: allow exact foreign host import `<module>.<name>` (wildcards disallowed) |
+| `--struct-bounds <json>` | none | Inline JSON declaring assumed parameter struct byte spans, access (`read` or `read_write`), nested `pointerFields`, and bounded `intFields`; recorded in `assumptions` |
+| `--struct-bounds-file <path>` | none | Regular JSON file (non-symlink) with the same schema as `--struct-bounds` |
 
 `--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
 and have no header, sections, or exports, which is how a leaf written before any module around it is
