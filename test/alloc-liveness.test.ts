@@ -1433,5 +1433,67 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
       assert.equal(res.ok, false, "ARM64 `sub x0, x0, #16` must NOT be treated as self-zeroing");
       if (!res.ok) assert.ok(res.code === "alloc-out-of-bounds" || res.code === "alloc-ambiguous-base");
     }
+
+    // 6c. Shifted/extended AArch64 `eor`/`sub` (`eor x0, x0, x0, lsl #1`, `sub x0, x0, x0, lsl #1`,
+    //     `sub x0, x0, w0, uxtw`) MUST NOT be treated as self-zeroing!
+    for (const variant of [
+      { label: "eor x0, x0, x0, lsl #1", word: 0xca000400 },
+      { label: "sub x0, x0, x0, lsl #1", word: 0xcb000400 },
+      { label: "sub x0, x0, w0, uxtw", word: 0xcb204000 },
+    ]) {
+      const code: number[] = [];
+      code.push(...emitArm64MmapSetup(MAIN_VA));
+      const tbnzOff = code.length;
+      code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+      code.push(...u32le(variant.word));
+      code.push(...u32le(0xf9400002)); // ldr x2, [x0, #0] -> must fail closed as ambiguous base!
+      patchTbnz(code, tbnzOff, code.length);
+      code.push(...u32le(0xd2800000));
+      code.push(...u32le(0xd65f03c0));
+      const res = verifyAllocLiveness(
+        [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+        ARM64,
+      );
+      assert.equal(res.ok, false, `ARM64 ${variant.label} must NOT zero tracked allocation provenance`);
+      if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base", variant.label);
+    }
+
+    // 6d. AArch64 RET returning a live allocation pointer in a non-return register (`x19`) while `x0` is 0!
+    {
+      const code: number[] = [];
+      code.push(...emitArm64MmapSetup(MAIN_VA));
+      const tbnzOff = code.length;
+      code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+      code.push(...u32le(0xaa0003f3)); // mov x19, x0 (live alloc_ptr in non-return reg x19!)
+      code.push(...u32le(0xd2800000)); // movz x0, #0 (clear return reg x0)
+      code.push(...u32le(0xd65f03c0)); // ret -> MUST refuse escaping live alloc_ptr in x19!
+      patchTbnz(code, tbnzOff, code.length);
+      code.push(...u32le(0xd2800000));
+      code.push(...u32le(0xd65f03c0));
+      const res = verifyAllocLiveness(
+        [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+        ARM64,
+      );
+      assert.equal(res.ok, false, "AArch64 RET with live allocation pointer in x19 must be refused");
+      if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+    }
+  }
+
+  // 1c. x86-64 RET returning a live allocation pointer in a non-return register (`rbx`) while `rax` is 0!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0")); // test rax, rax
+    code.push(...hex("7806"));   // js err (+6: 3+2+1)
+    code.push(...hex("4889c3")); // mov rbx, rax (live alloc_ptr in non-return reg rbx!)
+    code.push(...hex("31c0"));   // xor eax, eax (clear return reg rax)
+    code.push(...hex("c3"));     // ret -> MUST refuse escaping live alloc_ptr in rbx!
+    code.push(...hex("c3"));     // err: ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "x86-64 RET with live allocation pointer in rbx must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
   }
 });

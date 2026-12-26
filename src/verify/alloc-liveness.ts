@@ -1944,10 +1944,15 @@ export function verifyAllocLiveness(
           blockTerminated = true;
           break;
         }
-        const isRetInsn = insn.branchKind === "ret" || insn.opClass === "ret" || insn.opName === "ret";
+        const isRetInsn =
+          insn.branchKind === "ret" ||
+          insn.opClass === "ret" ||
+          insn.opName === "ret" ||
+          insn.opName === "retf" ||
+          insn.opName.startsWith("ret");
         if (isRetInsn || insn.terminates) {
-          // Refuse returning a tracked allocation pointer (in return register OR live/unchecked in
-          // any register/spill) to an unverified caller on BOTH x86-64 and AArch64.
+          // Refuse returning a tracked allocation pointer (in return register OR live/unchecked/tainted
+          // in ANY register or stack spill) to an unverified caller on BOTH x86-64 and AArch64.
           if (isRetInsn) {
             const rv = state.regs.get(retReg);
             if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
@@ -1960,7 +1965,10 @@ export function verifyAllocLiveness(
               };
             }
             for (const [reg, val] of state.regs.entries()) {
-              if (val.kind === "alloc_result" || (val.kind === "alloc_ptr" && state.live.has(val.siteId))) {
+              if (
+                val.kind === "alloc_result" ||
+                (val.kind === "alloc_ptr" && (state.live.has(val.siteId) || val.siteId === "<tainted>"))
+              ) {
                 return {
                   ok: false,
                   code: "alloc-pointer-escape",
@@ -1968,6 +1976,20 @@ export function verifyAllocLiveness(
                     "returning from span with live or unchecked allocation pointer in " +
                     reg +
                     " escapes liveness tracking",
+                  offset: absOff,
+                  bytesHex: insn.bytesHex,
+                };
+              }
+            }
+            for (const sp of state.spills.values()) {
+              if (
+                sp.val.kind === "alloc_result" ||
+                (sp.val.kind === "alloc_ptr" && (state.live.has(sp.val.siteId) || sp.val.siteId === "<tainted>"))
+              ) {
+                return {
+                  ok: false,
+                  code: "alloc-pointer-escape",
+                  message: "returning from span with live or unchecked spilled allocation pointer escapes liveness tracking",
                   offset: absOff,
                   bytesHex: insn.bytesHex,
                 };
@@ -2088,10 +2110,14 @@ export function verifyAllocLiveness(
           continue;
         }
 
-        // Self-zeroing: ONLY genuine same-register reg-reg subtraction / XOR (zero immediate!):
+        // Self-zeroing: ONLY genuine unshifted, unextended same-register reg-reg subtraction / XOR:
         // - x86-64: 2-operand `xor reg, reg` / `sub reg, reg` (`srcReg2 === null`, `srcReg === dstReg`)
-        // - AArch64: 3-operand `eor xD, xS, xS` / `sub xD, xS, xS` (`srcReg2 !== null`, `srcReg === srcReg2`)
-        // Never treat AArch64 `sub xN, xN, #imm` or `sub xN, xN, xM` as zeroing!
+        // - AArch64: 3-operand `eor xD, xS, xS` / `sub xD, xS, xS` (`srcReg2 !== null`, `srcReg === srcReg2`,
+        //   `!operandModifier`, and no `src2Modifier` shift/extend!)
+        // Never treat shifted/extended forms (`eor x0, x0, x0, lsl #1`, `sub x0, x0, w0, uxtw`) or
+        // AArch64 `sub xN, xN, #imm` / `sub xN, xN, xM` as zeroing!
+        const hasNoShiftOrExtend =
+          !insn.operandModifier && (insn.src2Modifier === undefined || insn.src2Modifier === null);
         const isSelfZeroingOp =
           (insn.opName === "xor" || insn.opName === "eor" || insn.opName === "sub") &&
           dstNorm !== null &&
@@ -2099,10 +2125,11 @@ export function verifyAllocLiveness(
           insn.immediate === null &&
           insn.immediateU32 === null &&
           insn.memAccess.length === 0 &&
+          hasNoShiftOrExtend &&
           (insn.opWidth === 32 || insn.opWidth === 64) &&
           (arch.id === "linux-aarch64"
-            ? insn.srcReg2 !== null && normReg(arch, insn.srcReg) === normReg(arch, insn.srcReg2)
-            : insn.srcReg2 === null && normReg(arch, insn.srcReg) === dstNorm);
+            ? insn.srcReg2 !== null && insn.srcReg === insn.srcReg2
+            : insn.srcReg2 === null && insn.srcReg === insn.dstReg);
         if (isSelfZeroingOp) {
           state.regs.set(dstNorm, { kind: "const", value: 0 });
           continue;
