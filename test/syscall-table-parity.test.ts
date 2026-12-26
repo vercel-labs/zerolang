@@ -271,11 +271,25 @@ test("resolveExecutionPolicy enforces separate ceilings, pre-grant ISA exclusion
     assert.equal(tlsBlocked.syscall, "arch_prctl");
   }
 
-  // 4. Unsupported required syscall fails closed even when other proved sites are supported.
-  const unavailNet = resolveExecutionPolicy({
+  // 4. T5 networking (`socket`) succeeds on `guest-exec` with `net` grant, and fails closed
+  //    on `arm64-emu` (unsupported runner) even when other proved sites are supported.
+  const okGuestNet = resolveExecutionPolicy({
     command: "run-elf",
     runner: "guest-exec",
     arch: "linux-x86_64",
+    provedSyscalls: ["write", "socket", "exit_group"],
+    operatorGrants: ["net"],
+  });
+  assert.equal(okGuestNet.ok, true);
+  if (okGuestNet.ok) {
+    assert.deepEqual(okGuestNet.effectiveSyscalls, ["write", "socket", "exit_group", "rt_sigreturn"]);
+    assert.deepEqual(okGuestNet.requiredGrants, ["net"]);
+  }
+
+  const unavailNet = resolveExecutionPolicy({
+    command: "run-elf",
+    runner: "arm64-emu",
+    arch: "linux-aarch64",
     provedSyscalls: ["write", "socket", "exit_group"],
     operatorGrants: ["net"],
   });

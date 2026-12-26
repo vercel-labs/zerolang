@@ -1,0 +1,20 @@
+0000: 62 02 00 b4 ; cbz x2, done
+0004: 1f 00 01 eb ; cmp x0, x1
+0008: 20 02 00 54 ; b.eq done
+000c: 08 01 00 54 ; b.hi backward
+0010: 03 00 80 d2 ; movz x3, #0
+0014: 7f 00 02 eb ; fwd: cmp x3, x2
+0018: a2 01 00 54 ; b.hs done
+001c: 24 68 63 38 ; ldrb w4, [x1, x3]
+0020: 04 68 23 38 ; strb w4, [x0, x3]
+0024: 63 04 00 91 ; add x3, x3, #1
+0028: fb ff ff 17 ; b fwd
+002c: e3 03 02 aa ; backward: mov x3, x2
+0030: e3 00 00 b4 ; bwd: cbz x3, done
+0034: 63 04 00 d1 ; sub x3, x3, #1
+0038: 7f 00 02 eb ; cmp x3, x2
+003c: 82 00 00 54 ; b.hs done
+0040: 24 68 63 38 ; ldrb w4, [x1, x3]
+0044: 04 68 23 38 ; strb w4, [x0, x3]
+0048: fa ff ff 17 ; b bwd
+004c: c0 03 5f d6 ; done: ret

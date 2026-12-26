@@ -17,14 +17,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { runBuildGuest } from "../scripts/build-guest.ts";
 import {
+  buildGuest,
   DEFAULT_LIMITS,
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
+  guestBinaryPath,
   runElf,
 } from "../src/host/guest-exec.ts";
+
+function ensureGuestBuilt(): void {
+  if (guestBinaryPath() === "") {
+    const built = buildGuest();
+    assert.equal(built.error, "", `buildGuest failed: ${built.detail}`);
+  }
+}
 
 const IS_LINUX_X64 = process.platform === "linux" && process.arch === "x64";
 
@@ -108,7 +116,7 @@ function runGuarded(code: readonly number[], allowSyscalls: string) {
 
 test("64-bit seccomp-BPF argument guards allow safe args and trap forbidden args + upper-32-bit spoofs with SIGSYS", () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   // 1. fcntl (nr 72): F_GETFD (1) allowed; F_SETOWN (8) trapped; upper-32-bit spoofed (1n<<32n)|1n trapped!
   {
@@ -206,18 +214,19 @@ test("64-bit seccomp-BPF argument guards allow safe args and trap forbidden args
     assert.equal(badWr.run.exit, 30, "openat(O_WRONLY) without --output-dir must be rejected by BPF with EROFS (30)");
   }
 
-  // 7. T5 networking (`socket`) and T2 FS-mutation (`unlink`) stay unavailable in PR 2!
+  // 7. T5 networking (`socket`) requires --net (net-grant-required), and T2 FS-mutation (`unlink`)
+  //    without --output-dir is refused fail-closed with `output-dir-required`!
   {
     const noSocket = runGuarded(emitSyscallThenExit0(231n, 0n, 0n, 0n), "socket,exit_group");
-    assert.equal(noSocket.error, "unknown-syscall");
-    const noUnlink = runGuarded(emitSyscallThenExit0(231n, 0n, 0n, 0n), "unlink,exit_group");
-    assert.equal(noUnlink.error, "unknown-syscall");
+    assert.equal(noSocket.error, "net-grant-required");
+    const badUnlink = runGuarded(emitSyscallThenExit0(87n, 0n, 0n, 0n), "unlink,exit_group");
+    assert.equal(badUnlink.error, "output-dir-required");
   }
 });
 
 test("CLI zero run-elf enforces --grant validation and refuses permanently forbidden syscalls", () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr2-cli-"));
   const elfPath = join(scratch, "tiny.elf");

@@ -1362,7 +1362,12 @@ function executePortableCoreOnce(opts: {
       // A helper that refuses a syscall the packed contract allows did not run the program:
       // report it as a fail-closed refusal with the helper's own code rather than as an error.
       const helperError = typeof parsed.error === "string" ? parsed.error : undefined;
-      const refusedByHelper = helperError === "unknown-syscall" || helperError === "seccomp";
+      const refusedByHelper =
+        helperError === "unknown-syscall" ||
+        helperError === "seccomp" ||
+        helperError === "output-dir-required" ||
+        helperError === "net-grant-required" ||
+        helperError === "net-requires-namespaces";
       const reportedOutcome = refusedByHelper ? "refused" : outcome;
       const okFlag = parsed.ok === true && reportedOutcome === "exited" && isolated;
       return {
