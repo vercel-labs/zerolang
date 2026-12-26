@@ -1287,6 +1287,35 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
     assert.equal(bitTestStoreBad.ok, false, `${label} [rbx], rax with negative bit offset must invalidate savedSlots`);
     if (!bitTestStoreBad.ok) assert.equal(bitTestStoreBad.code, "core-callee-saved-clobbered");
   }
+
+  // Negative 15: 8-bit and 16-bit partial-register writes leave upper bits of `rax` untouched,
+  // so a negative 64-bit offset (`mov rax, -8`) survives `mov al, 0` / `mov ax, 0` / `mov al, [rdi]` /
+  // `sete al` / `movzx ax, [rdi]` -> MUST drop provenance and invalidate savedSlots.
+  for (const [label, partialInsn] of [
+    ["mov al, 0", [0xb0, 0x00]],
+    ["mov ax, 0", [0x66, 0xb8, 0x00, 0x00]],
+    ["mov al, [rdi]", [0x8a, 0x07]],
+    ["cmp+sete al", [0x39, 0xff, 0x0f, 0x94, 0xc0]],
+    ["movzx ax, [rdi]", [0x66, 0x0f, 0xb6, 0x07]],
+  ] as const) {
+    const partialWriteBad = verifyCore({
+      isa: "x86_64",
+      entryMode: "leaf",
+      nonStackPtrRegs: ["rdi"],
+      bytes: [
+        0x53,                                           // push rbx
+        0x48, 0x89, 0xfb,                               // mov rbx, rdi
+        0x48, 0xc7, 0xc0, 0xf8, 0xff, 0xff, 0xff,       // mov rax, -8 (upper bits all 1s!)
+        ...partialInsn,                                 // partial 8/16-bit write leaves upper bits negative!
+        0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+        0x5b,                                           // pop rbx
+        0xc3,                                           // ret
+      ],
+      allowedHostSlots: [],
+    });
+    assert.equal(partialWriteBad.ok, false, `${label} after mov rax,-8 must drop provenance and invalidate savedSlots`);
+    if (!partialWriteBad.ok) assert.equal(partialWriteBad.code, "core-callee-saved-clobbered");
+  }
 });
 
 test("verifyCore enforces closed per-instruction CPU level and feature allowlists across x86-64 and AArch64", () => {

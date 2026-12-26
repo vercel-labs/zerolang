@@ -1009,9 +1009,26 @@ function updateNonStackProvenance(
   }
   if (normWrites.length === 0) return;
 
-  // Unsigned `div` / `mul` over bounded non-negative ints; drop on any overflow past MAX_NONNEG_OFFSET.
+  // On x86-64, ONLY 32-bit writes (`opWidth === 32`) hardware-zero-extend bits [63:32] and
+  // 64-bit writes (`opWidth === 64`) replace all 64 bits. Any 8-bit or 16-bit partial-register
+  // write (`mov al, 0`, `mov ax, 0`, `mov al, [mem]`, `setcc al`, `movzx ax, ...`, `xor al, al`,
+  // `div bl`, etc.) leaves upper bits unchanged (which could be negative!), so drop provenance.
+  const isPartialSubWrite =
+    (insn.opWidth !== 32 && insn.opWidth !== 64) ||
+    insn.dstSubReg === "low8" ||
+    insn.dstSubReg === "high8" ||
+    insn.dstSubReg === "low16";
+  if (isPartialSubWrite) {
+    for (let i = 0; i < normWrites.length; i++) {
+      const w = normWrites[i]!;
+      nextPtrs.delete(w);
+      nextInts.delete(w);
+    }
+    return;
+  }
+
+  // Unsigned 32-bit `div` / `mul` over bounded non-negative ints zero-extends to [0, 2^32 - 1].
   if (!hasMemRead && (insn.opName === "div" || insn.opName === "mul")) {
-    let maxRead = 0;
     let allInts = true;
     for (let i = 0; i < insn.readsRegs.length; i++) {
       const g = normalizeX64Reg(insn.readsRegs[i]!);
@@ -1020,21 +1037,12 @@ function updateNonStackProvenance(
         allInts = false;
         break;
       }
-      if (hi > maxRead) maxRead = hi;
     }
     for (let i = 0; i < normWrites.length; i++) {
       const w = normWrites[i]!;
       nextPtrs.delete(w);
-      if (allInts && insn.opName === "div") {
-        // Unsigned quotient/remainder never exceeds the dividend's upper bound when rdx == 0;
-        // fail closed unless 32-bit zero-extended!
-        if (insn.opWidth > 0 && insn.opWidth <= 32) {
-          nextInts.set(w, zeroExtWidthMax(insn.opWidth));
-        } else {
-          nextInts.delete(w);
-        }
-      } else if (allInts && insn.opName === "mul" && insn.opWidth > 0 && insn.opWidth <= 32) {
-        nextInts.set(w, zeroExtWidthMax(insn.opWidth));
+      if (allInts && insn.opWidth === 32) {
+        nextInts.set(w, 0xffffffff);
       } else {
         nextInts.delete(w);
       }
@@ -1051,16 +1059,16 @@ function updateNonStackProvenance(
   }
   const dst = normWrites[0]!;
 
-  // Zero-extending loads (`mov r32, [mem]`, `movzx`) produce hardware-clamped [0, 2^width - 1].
+  // Zero-extending 32-bit loads (`mov r32, [mem]`) and 32/64-bit `movzx` produce [0, 2^srcWidth - 1].
   // 64-bit loads and sign-extending loads (`movsx`/`movsxd`) fail closed!
   if (hasMemRead) {
     nextPtrs.delete(dst);
     const isZeroExtLoad =
       insn.opName !== "movsx" &&
       insn.opName !== "movsxd" &&
-      (insn.opName === "movzx" || (insn.opWidth > 0 && insn.opWidth <= 32));
+      (insn.opName === "movzx" || insn.opWidth === 32);
     if (isZeroExtLoad) {
-      const loadWidth = insn.opName === "movzx" && insn.srcWidth > 0 ? insn.srcWidth : insn.opWidth;
+      const loadWidth = insn.opName === "movzx" && insn.srcWidth > 0 ? insn.srcWidth : 32;
       nextInts.set(dst, zeroExtWidthMax(loadWidth));
     } else {
       nextInts.delete(dst);
@@ -1068,16 +1076,10 @@ function updateNonStackProvenance(
     return;
   }
 
-  if (insn.opClass === "setcc") {
-    nextPtrs.delete(dst);
-    nextInts.set(dst, 1);
-    return;
-  }
-
   if (X64_INT_FROM_VEC_OPS.has(insn.opName)) {
     nextPtrs.delete(dst);
-    if (insn.opWidth > 0 && insn.opWidth <= 32) {
-      nextInts.set(dst, zeroExtWidthMax(insn.opWidth));
+    if (insn.opWidth === 32) {
+      nextInts.set(dst, 0xffffffff);
     } else {
       nextInts.delete(dst);
     }
@@ -1112,10 +1114,10 @@ function updateNonStackProvenance(
     return;
   }
 
-  // Pure immediate load (`mov dst, imm`): exact constant bound.
+  // Pure immediate load (`mov dst, imm`): exact constant bound (32-bit zero-extends; 64-bit must be >= 0).
   if (insn.opName === "mov" && insn.srcReg === null && insn.immediate !== null && insn.memAccess.length === 0) {
     nextPtrs.delete(dst);
-    if (insn.opWidth > 0 && insn.opWidth <= 32) {
+    if (insn.opWidth === 32) {
       const u32 = insn.immediate >>> 0;
       nextInts.set(dst, u32);
     } else {
