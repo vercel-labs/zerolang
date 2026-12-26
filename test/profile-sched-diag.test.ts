@@ -82,6 +82,8 @@ test("sched-diag: pinned multi-core workers on separate cores report zero collis
 
   const report = analyzeSchedEvents(parsed.events, parsed.format);
   assert.equal(report.has_same_core_collision, false);
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.truncation_reasons, []);
   assert.equal(report.core_collisions.length, 0);
   assert.equal(report.warnings.length, 0);
   assert.equal(report.cores.length, 2);
@@ -290,5 +292,8 @@ test("sched-diag security: bounded waiter-overlap work prevents O(N*W) blowup un
   if (!parsed.ok) return;
   const rep = analyzeSchedEvents(parsed.events, parsed.format);
   assert.equal(rep.has_same_core_collision, true);
+  assert.equal(rep.truncated, true, "exceeding 64 queued waiters must flag truncated: true");
+  assert.ok(rep.truncation_reasons.includes("max-runnable-waiters-per-core"));
+  assert.ok(rep.warnings.some((w) => w.code === "analysis-truncated"));
   assert.ok(rep.core_collisions.length <= 4096);
 });

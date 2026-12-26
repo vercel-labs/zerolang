@@ -111,7 +111,7 @@ export type CoreCollision = {
 
 export type SchedWarning = {
   readonly severity: "high" | "medium" | "low";
-  readonly code: "two-workers-same-core" | "runqueue-stall" | "excessive-migrations";
+  readonly code: "two-workers-same-core" | "runqueue-stall" | "excessive-migrations" | "analysis-truncated";
   readonly message: string;
   readonly core?: number;
   readonly tids: number[];
@@ -128,6 +128,8 @@ export type SchedProfileReport = {
   readonly core_count: number;
   readonly stall_threshold_us: number;
   readonly has_same_core_collision: boolean;
+  readonly truncated: boolean;
+  readonly truncation_reasons: string[];
   readonly workers: WorkerSchedSummary[];
   readonly cores: CoreSchedSummary[];
   readonly core_collisions: CoreCollision[];
@@ -559,6 +561,7 @@ export function analyzeSchedEvents(
   const workers = new Map<number, WorkerAcc>();
   const cores = new Map<number, CoreAcc>();
   const collisions = new Map<string, CollisionAcc>();
+  const truncationReasons = new Set<string>();
 
   const matchesFilter = (pid: number, comm: string): boolean => {
     if (isSwapper(pid, comm)) return false;
@@ -569,7 +572,10 @@ export function analyzeSchedEvents(
   const getCore = (cpu: number): CoreAcc | null => {
     let c = cores.get(cpu);
     if (c === undefined) {
-      if (cores.size >= MAX_SCHED_CORES) return null;
+      if (cores.size >= MAX_SCHED_CORES) {
+        truncationReasons.add("max-cores");
+        return null;
+      }
       c = {
         core: cpu,
         totalRunNs: 0,
@@ -589,7 +595,10 @@ export function analyzeSchedEvents(
     if (!matchesFilter(pid, comm)) return null;
     let w = workers.get(pid);
     if (w === undefined) {
-      if (workers.size >= MAX_SCHED_WORKERS) return null;
+      if (workers.size >= MAX_SCHED_WORKERS) {
+        truncationReasons.add("max-workers");
+        return null;
+      }
       w = {
         tid: pid,
         comm,
@@ -623,7 +632,10 @@ export function analyzeSchedEvents(
     const key = `${String(core)}:${String(aTid)}:${String(bTid)}`;
     let acc = collisions.get(key);
     if (acc === undefined) {
-      if (collisions.size >= MAX_SCHED_COLLISIONS) return;
+      if (collisions.size >= MAX_SCHED_COLLISIONS) {
+        truncationReasons.add("max-collisions");
+        return;
+      }
       acc = { core, aTid, bTid, collisions: 0, preemptions: 0, contentionNs: 0 };
       collisions.set(key, acc);
     }
@@ -645,8 +657,12 @@ export function analyzeSchedEvents(
     w.waitCpu = newCpu;
     if (newCpu !== null) {
       const newC = getCore(newCpu);
-      if (newC !== null && (newC.runnableWaiters.has(w.tid) || newC.runnableWaiters.size < MAX_RUNNABLE_WAITERS_PER_CORE)) {
-        newC.runnableWaiters.add(w.tid);
+      if (newC !== null) {
+        if (newC.runnableWaiters.has(w.tid) || newC.runnableWaiters.size < MAX_RUNNABLE_WAITERS_PER_CORE) {
+          newC.runnableWaiters.add(w.tid);
+        } else {
+          truncationReasons.add("max-runnable-waiters-per-core");
+        }
       }
     }
   };
@@ -720,7 +736,10 @@ export function analyzeSchedEvents(
         if (overlapChecks < MAX_OVERLAP_CHECKS) {
           for (const waitTid of coreAcc.runnableWaiters) {
             overlapChecks++;
-            if (overlapChecks > MAX_OVERLAP_CHECKS) break;
+            if (overlapChecks > MAX_OVERLAP_CHECKS) {
+              truncationReasons.add("max-overlap-checks");
+              break;
+            }
             if (waitTid === prevW.tid) continue;
             const ww = workers.get(waitTid);
             if (ww === undefined || ww.state !== "runnable") continue;
@@ -732,6 +751,8 @@ export function analyzeSchedEvents(
               recordCollision(ev.cpu, prevW.tid, waitTid, overlapNs, isPreempt);
             }
           }
+        } else if (coreAcc.runnableWaiters.size > 0) {
+          truncationReasons.add("max-overlap-checks");
         }
         coreAcc.workerTids.add(prevW.tid);
         prevW.lastCpu = ev.cpu;
@@ -897,9 +918,16 @@ export function analyzeSchedEvents(
   );
 
   const warnings: SchedWarning[] = [];
-  for (let i = 0; i < coreCollisions.length && warnings.length < MAX_SCHED_WARNINGS; i++) {
+  const pushWarning = (w: SchedWarning): void => {
+    if (warnings.length < MAX_SCHED_WARNINGS) {
+      warnings.push(w);
+    } else {
+      truncationReasons.add("max-warnings");
+    }
+  };
+  for (let i = 0; i < coreCollisions.length; i++) {
     const c = coreCollisions[i] as CoreCollision;
-    warnings.push({
+    pushWarning({
       severity: "high",
       code: "two-workers-same-core",
       core: c.core,
@@ -907,23 +935,38 @@ export function analyzeSchedEvents(
       message: `workers ${c.worker_a_comm} (${String(c.worker_a_tid)}) and ${c.worker_b_comm} (${String(c.worker_b_tid)}) contended on core ${String(c.core)} (${String(c.collisions)} collisions, ${String(c.preemptions)} preemptions, ${String(c.contention_ns)} ns wait)`,
     });
   }
-  for (let i = 0; i < workerSummaries.length && warnings.length < MAX_SCHED_WARNINGS; i++) {
+  for (let i = 0; i < workerSummaries.length; i++) {
     const w = workerSummaries[i] as WorkerSchedSummary;
-    if (w.stall_count > 0 && warnings.length < MAX_SCHED_WARNINGS) {
-      warnings.push({
+    if (w.stall_count > 0) {
+      pushWarning({
         severity: "medium",
         code: "runqueue-stall",
         tids: [w.tid],
         message: `worker ${w.comm} (${String(w.tid)}) had ${String(w.stall_count)} runqueue stall(s) >= ${String(stallThresholdUs)} us (max ${String(w.max_wait_ns)} ns)`,
       });
     }
-    if (w.migrations >= 4 && warnings.length < MAX_SCHED_WARNINGS) {
-      warnings.push({
+    if (w.migrations >= 4) {
+      pushWarning({
         severity: "low",
         code: "excessive-migrations",
         tids: [w.tid],
         message: `worker ${w.comm} (${String(w.tid)}) migrated cores ${String(w.migrations)} times across ${String(w.cores_used.length)} core(s)`,
       });
+    }
+  }
+
+  const truncationList = Array.from(truncationReasons.values()).sort();
+  if (truncationList.length > 0) {
+    const truncWarn: SchedWarning = {
+      severity: "medium",
+      code: "analysis-truncated",
+      tids: [],
+      message: `scheduling analysis reached safety cap(s): ${truncationList.join(", ")}; collision and/or warning results are partial`,
+    };
+    if (warnings.length < MAX_SCHED_WARNINGS) {
+      warnings.push(truncWarn);
+    } else {
+      warnings[warnings.length - 1] = truncWarn;
     }
   }
 
@@ -938,6 +981,8 @@ export function analyzeSchedEvents(
     core_count: coreSummaries.length,
     stall_threshold_us: stallThresholdUs,
     has_same_core_collision: coreCollisions.length > 0,
+    truncated: truncationList.length > 0,
+    truncation_reasons: truncationList,
     workers: workerSummaries,
     cores: coreSummaries,
     core_collisions: coreCollisions,
