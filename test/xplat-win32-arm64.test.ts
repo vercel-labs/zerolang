@@ -373,6 +373,76 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     if (!rCallerArgSpill.ok) assert.equal(rCallerArgSpill.code, "win32-arm64-call-may-clobber-frame");
   }
 
+  // 10e. Security regression (PR #1015, Finding 1): in a 64-byte frame (`check_out_buf` only
+  //      excludes [sp, sp + 0x20), NOT [sp + 0x20, sp + 0x40)!), a checked `caller-arg` output
+  //      write via `copy_poll_event_out` MUST invalidate a `non-stack` pointer spilled at
+  //      `[sp, #0x20]` so reloading it cannot bypass `read_file_checked`'s frame guard.
+  {
+    // slot_1_read at 0x1480 (64-byte frame):
+    //   +0x00: stp x29,x30,[sp,#-0x40]! (fd 7b bc a9)
+    //   +0x04: mov x29,sp               (fd 03 00 91)
+    //   +0x08: str x1, [sp, #0x10]      (e1 0b 00 f9) -> caller-arg spill at 0x10
+    //   +0x0c: adrp x8, +0x24000        (28 01 00 90) -> non-stack
+    //   +0x10: str x8, [sp, #0x20]      (e8 13 00 f9) -> non-stack spill at 0x20 (>= 0x20!)
+    //   +0x14: ldr x1, [sp, #0x10]      (e1 0b 40 f9) -> caller-arg with regSpillSlot=0x10
+    //   +0x18: movz x2, #16             (02 02 80 d2)
+    //   +0x1c: bl check_out_buf (0x1740)
+    //   +0x20: cbnz x0, +0x20 -> +0x40  (00 01 00 b5) -> marks spill[0x10] = caller-checked-disjoint
+    //   +0x24: ldr x1, [sp, #0x10]      (e1 0b 40 f9) -> caller-checked-disjoint!
+    //   +0x28: bl copy_poll_event_out (0x3bc0) -> may overwrite [sp, #0x20] in 64 B frame!
+    //   +0x2c: ldr x1, [sp, #0x20]      (e1 13 40 f9) -> MUST be unknown, NOT stale non-stack!
+    //   +0x30: movz x2, #16             (02 02 80 d2)
+    //   +0x34: bl read_file_checked (0x2520) -> MUST fail closed!
+    //   +0x38: nop                      (1f 20 03 d5)
+    //   +0x3c: nop                      (1f 20 03 d5)
+    //   +0x40: mov sp, x29; ldp x29,x30,[sp],#0x40; ret
+    const staleSpill64Hex =
+      `fd 7b bc a9 fd 03 00 91 e1 0b 00 f9 28 01 00 90 e8 13 00 f9 e1 0b 40 f9 02 02 80 d2 ` +
+      `${makeBl(0x149c, 0x1740)} 00 01 00 b5 e1 0b 40 f9 ${makeBl(0x14a8, 0x3bc0)} e1 13 40 f9 ` +
+      `02 02 80 d2 ${makeBl(0x14b4, 0x2520)} 1f 20 03 d5 1f 20 03 d5 bf 03 00 91 fd 7b c4 a8 c0 03 5f d6`;
+    const chunks64: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_1_read" ? { ...c, unwind: "frame-fp-64-ehandler", hex: staleSpill64Hex } : c,
+    );
+    const rStale64 = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit", "host_read", "host_poll_wait"],
+      chunks: chunks64,
+    });
+    assert.equal(rStale64.ok, false, "64-byte frame helper write through checked ptr must invalidate non-stack spill at [sp+0x20]");
+    if (!rStale64.ok) assert.equal(rStale64.code, "win32-arm64-call-may-clobber-frame");
+  }
+
+  // 10f. Security regression (PR #1015, Finding 2): zero-length (and undersized) `check_out_buf`
+  //      checks MUST NOT authorize calling `copy_poll_event_out` (16 B write), and a `stack-saved`
+  //      pointer (`sp` / saved FP/LR) is NEVER a valid output target.
+  for (const [label, x1Setup, x2ImmHex] of [
+    ["saved-frame sp with len=0", "e1 03 00 91", "02 00 80 d2"],        // mov x1, sp; movz x2, #0
+    ["saved-frame sp with len=16", "e1 03 00 91", "02 02 80 d2"],       // mov x1, sp; movz x2, #16
+    ["local stack ptr with len=0", "e1 43 00 91", "02 00 80 d2"],       // add x1, sp, #0x10; movz x2, #0
+    ["local stack ptr with len=8 (<16)", "e1 43 00 91", "02 01 80 d2"], // add x1, sp, #0x10; movz x2, #8
+  ] as const) {
+    // slot_1_read at 0x1480 (32-byte frame):
+    //   +0x00: stp x29,x30,[sp,#-0x20]!
+    //   +0x04: mov x29, sp
+    //   +0x08: <x1Setup>
+    //   +0x0c: <x2ImmHex>
+    //   +0x10: bl check_out_buf (0x1740)
+    //   +0x14: cbnz x0, +0x08 -> +0x1c (.done)  (40 00 00 b5)
+    //   +0x18: bl copy_poll_event_out (0x3bc0) -> MUST fail closed!
+    //   +0x1c: mov sp, x29; ldp x29,x30,[sp],#0x20; ret
+    const emptyCheckHex =
+      `fd 7b be a9 fd 03 00 91 ${x1Setup} ${x2ImmHex} ${makeBl(0x1490, 0x1740)} 40 00 00 b5 ` +
+      `${makeBl(0x1498, 0x3bc0)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`;
+    const chunksEmpty: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_1_read" ? { ...c, unwind: "frame-fp-32-ehandler", hex: emptyCheckHex } : c,
+    );
+    const rEmpty = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit", "host_read", "host_poll_wait"],
+      chunks: chunksEmpty,
+    });
+    assert.equal(rEmpty.ok, false, `copy_poll_event_out after ${label} check_out_buf must fail closed`);
+    if (!rEmpty.ok) assert.equal(rEmpty.code, "win32-arm64-call-may-clobber-frame");
+  }
+
   // 10e. Security Review regression (PR #1015): supplied framed chunks MUST NOT pass a pointer into
   //      their own saved FP/LR (`stack-saved`), local stack (`stack-local-safe`), or `unknown`
   //      register to canonical output-writing helpers (`copy_poll_event_out`, `copy_stat_out`,

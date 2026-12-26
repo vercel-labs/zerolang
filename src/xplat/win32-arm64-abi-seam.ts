@@ -628,6 +628,18 @@ const HELPER_OUTPUT_PTR_REG: Readonly<Record<string, string>> = {
   copy_poll_events_out: "x2",
 };
 
+/**
+ * Minimum proven non-zero byte length required from `check_out_buf` when a framed chunk relies
+ * on `checkedOutPtrReg` as disjointness proof for an output-writing helper (a zero-length
+ * `check_out_buf(ptr, 0)` short-circuits `cbz x2, .ok` without validating `ptr` at all).
+ */
+const HELPER_MIN_OUTPUT_BYTES: Readonly<Record<string, number>> = {
+  copy_stat_out: 64,
+  copy_poll_event_out: 16,
+  copy_poll_events_out: 16,
+  emit_utf16_out: 1,
+};
+
 function checkHelperCallFrameSafety(
   verifiedCalleeName: string,
   state: CfgState,
@@ -637,6 +649,12 @@ function checkHelperCallFrameSafety(
   if (!isFramed) return { ok: true };
   if (verifiedCalleeName === "read_file_checked" || verifiedCalleeName === "read_sock_checked") {
     const x1Origin: RegOrigin = state.regOrigins.get("x1") ?? "unknown";
+    if (x1Origin === "stack-saved") {
+      return {
+        ok: false,
+        message: `${verifiedCalleeName} output buffer x1 targets saved frame slots [0..${String(savedEnd)})`,
+      };
+    }
     const x1Checked = state.checkedOutPtrReg === "x1" && state.checkedOutLenReg === "x2";
     if (!x1Checked && x1Origin !== "non-stack") {
       return {
@@ -649,7 +667,15 @@ function checkHelperCallFrameSafety(
   const outReg = HELPER_OUTPUT_PTR_REG[verifiedCalleeName];
   if (outReg === undefined) return { ok: true };
   const origin: RegOrigin = state.regOrigins.get(outReg) ?? "unknown";
-  const isChecked = state.checkedOutPtrReg === outReg;
+  if (origin === "stack-saved") {
+    return {
+      ok: false,
+      message: `Call to output-writing helper '${verifiedCalleeName}' passes ${outReg} targeting saved frame slots [0..${String(savedEnd)})`,
+    };
+  }
+  const minBytes = HELPER_MIN_OUTPUT_BYTES[verifiedCalleeName] ?? 1;
+  const isChecked =
+    state.checkedOutPtrReg === outReg && state.outBufCheckedMinLen >= minBytes;
   if (
     origin === "non-stack" ||
     origin === "caller-checked-disjoint" ||
@@ -661,7 +687,8 @@ function checkHelperCallFrameSafety(
   return {
     ok: false,
     message:
-      `Call to output-writing helper '${verifiedCalleeName}' passes ${outReg} with origin '${origin}', ` +
+      `Call to output-writing helper '${verifiedCalleeName}' passes ${outReg} with origin '${origin}' ` +
+      `(checkedMinLen=${String(state.outBufCheckedMinLen)} < ${String(minBytes)}), ` +
       `which is not proved disjoint from the calling chunk's saved frame slots [0..${String(savedEnd)})`,
   };
 }
@@ -1570,10 +1597,14 @@ export function verifyWin32Arm64AbiSeam(
         const helperOutReg = HELPER_OUTPUT_PTR_REG[verifiedCalleeName];
         if (helperOutReg !== undefined) {
           const outOrigin = curState.regOrigins.get(helperOutReg) ?? "unknown";
+          const minBytes = HELPER_MIN_OUTPUT_BYTES[verifiedCalleeName] ?? 1;
           const passedDisjoint =
             outOrigin === "non-stack" ||
             outOrigin === "caller-checked-disjoint" ||
-            (ch.slotIndex >= 0 && curState.checkedOutPtrReg === helperOutReg);
+            (ch.slotIndex >= 0 &&
+              outOrigin !== "stack-saved" &&
+              curState.checkedOutPtrReg === helperOutReg &&
+              curState.outBufCheckedMinLen >= minBytes);
           const prevInfo = callerCheckedOutArgByRva.get(targetRva);
           if (prevInfo === undefined) {
             callerCheckedOutArgByRva.set(targetRva, {
@@ -1617,17 +1648,41 @@ export function verifyWin32Arm64AbiSeam(
           }
         }
         // Direct calls to output-writing canonical helpers (keyed strictly by verifiedCalleeName)
-        // or core_main conservatively invalidate all tracked local stack spill origins UNLESS
-        // the helper's output buffer pointer is statically proved disjoint from the entire local
-        // frame (`non-stack` or `caller-checked-disjoint`).
+        // or core_main conservatively invalidate local stack spill origins:
+        //  - When `outOrigin === "non-stack"`, the write cannot alias any stack slot.
+        //  - Otherwise (including `caller-checked-disjoint`, since `check_out_buf` only excludes
+        //    `[sp, sp + 0x20)` and NOT `[sp + 0x20, sp + expectedFrameBytes)` in larger frames!),
+        //    ALWAYS drop every non-caller-checked spill (including all `non-stack` spills!).
+        //    Only a `"caller-checked-disjoint"` spill at `off < 0x20` inside a callee whose
+        //    caller proved the output pointer strictly disjoint from the callee's frame is kept.
         if (verifiedCalleeName === "core_main") {
           next.spilledOrigins.clear();
           next.regSpillSlot.clear();
         } else if (helperOutReg !== undefined) {
           const outOrigin = curState.regOrigins.get(helperOutReg) ?? "unknown";
-          if (outOrigin !== "non-stack" && outOrigin !== "caller-checked-disjoint") {
-            next.spilledOrigins.clear();
-            next.regSpillSlot.clear();
+          if (outOrigin !== "non-stack") {
+            const callerInfo = ch.slotIndex < 0 ? callerCheckedOutArgByRva.get(ch.rva) : undefined;
+            const callerProvedDisjoint =
+              outOrigin === "caller-checked-disjoint" &&
+              callerInfo !== undefined &&
+              callerInfo.count > 0 &&
+              callerInfo.allChecked;
+            for (const [off, spOrig] of Array.from(next.spilledOrigins.entries())) {
+              if (!(callerProvedDisjoint && spOrig === "caller-checked-disjoint" && off < 0x20)) {
+                next.spilledOrigins.delete(off);
+              }
+            }
+            for (const [r, off] of Array.from(next.regSpillSlot.entries())) {
+              if (
+                !(
+                  callerProvedDisjoint &&
+                  next.spilledOrigins.get(off) === "caller-checked-disjoint" &&
+                  off < 0x20
+                )
+              ) {
+                next.regSpillSlot.delete(r);
+              }
+            }
           }
         } else {
           for (let a = 0; a < 8; a++) {
