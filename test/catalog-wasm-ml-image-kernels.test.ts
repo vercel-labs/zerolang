@@ -63,7 +63,7 @@ function resealTempBundle(dir: string): void {
 
 test("layernorm_f32, im2col_tile_f32, and gemm_tile_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: LN_DIR, hex: join(LN_DIR, "src/wasm32/layernorm_f32.hex"), bytes: 939, loops: 6, cases: 3 },
+    { dir: LN_DIR, hex: join(LN_DIR, "src/wasm32/layernorm_f32.hex"), bytes: 1012, loops: 6, cases: 3 },
     { dir: IM2COL_DIR, hex: join(IM2COL_DIR, "src/wasm32/im2col_tile_f32.hex"), bytes: 525, loops: 4, cases: 3 },
     { dir: GEMM_DIR, hex: join(GEMM_DIR, "src/wasm32/gemm_tile_f32.hex"), bytes: 551, loops: 4, cases: 3 },
   ];
@@ -180,6 +180,32 @@ test("layernorm_f32 matches f64 oracle within 1e-5 across odd length, in-place a
   assert.equal(v8Fn(srcPtr, gPtr, bPtr, srcPtr, n, epsBits), 0);
   for (let i = 0; i < n; i++) {
     assert.equal(v8View.getUint32(srcPtr + i * 4, true), v8View.getUint32(dstPtr + i * 4, true));
+  }
+
+  // Review regression: 4,096 copies of f32(100.1) must yield exact 0.0 (no f32 mean accumulation drift)
+  const longN = 4096;
+  const lSrc = 0;
+  const lG = 16384;
+  const lB = 32768;
+  const lDst = 49152;
+  const cVal = Math.fround(100.1);
+  for (let i = 0; i < longN; i++) {
+    v8View.setFloat32(lSrc + i * 4, cVal, true);
+    v8View.setFloat32(lG + i * 4, 1.0, true);
+    v8View.setFloat32(lB + i * 4, 0.0, true);
+    zView.setFloat32(lSrc + i * 4, cVal, true);
+    zView.setFloat32(lG + i * 4, 1.0, true);
+    zView.setFloat32(lB + i * 4, 0.0, true);
+  }
+  assert.equal(v8Fn(lSrc, lG, lB, lDst, longN, epsBits), 0);
+  const zrLong = callExport(zInst, "layernorm_f32", [
+    i32Val(lSrc), i32Val(lG), i32Val(lB), i32Val(lDst), i32Val(longN), i32Val(epsBits),
+  ]);
+  assert.equal(zrLong.status, "returned");
+  assert.equal((zrLong.values[0] as { a: number }).a, 0);
+  for (let i = 0; i < longN; i++) {
+    assert.equal(v8View.getFloat32(lDst + i * 4, true), 0.0, `V8 long const[${i}]`);
+    assert.equal(zView.getFloat32(lDst + i * 4, true), 0.0, `interp long const[${i}]`);
   }
 });
 
