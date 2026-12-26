@@ -7738,6 +7738,34 @@ export function verifyWasmModuleLeaf(
     }
   }
 
+  // Build each certified cyclic SCC's membership Set once and share it across all members of
+  // that SCC, charging SCC setup to `workBudget` so large cyclic SCCs stay strictly O(N).
+  const sharedCyclicSccByFunc = new Map<number, ReadonlySet<number>>();
+  if (cyclicSccByFunc.size > 0) {
+    const builtSccSets = new Map<readonly number[], ReadonlySet<number>>();
+    for (const [memberFn, sccMembers] of cyclicSccByFunc.entries()) {
+      let sharedSet = builtSccSets.get(sccMembers);
+      if (sharedSet === undefined) {
+        workBudget.remaining -= sccMembers.length + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
+        const fresh = new Set<number>();
+        for (let sm = 0; sm < sccMembers.length; sm++) {
+          const mFn = sccMembers[sm] as number;
+          fresh.add(mFn);
+          if (!verifiedCalleeMap.has(mFn)) {
+            const spec = calleesByIndex.get(mFn);
+            if (spec !== undefined) verifiedCalleeMap.set(mFn, spec);
+          }
+        }
+        sharedSet = fresh;
+        builtSccSets.set(sccMembers, sharedSet);
+      }
+      sharedCyclicSccByFunc.set(memberFn, sharedSet);
+    }
+  }
+
   for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
     const ci = orderedCodeIndices[ti] as number;
     const body = mod.codes[ci]!;
@@ -7786,19 +7814,7 @@ export function verifyWasmModuleLeaf(
                 ? fnIdx === selectedFuncIndex
                 : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
             : !internallyCalled.has(fnIdx);
-    const sccMembers = cyclicSccByFunc.get(fnIdx);
-    let certifiedCyclicScc: Set<number> | undefined;
-    if (sccMembers !== undefined) {
-      certifiedCyclicScc = new Set<number>();
-      for (let sm = 0; sm < sccMembers.length; sm++) {
-        const mFn = sccMembers[sm] as number;
-        certifiedCyclicScc.add(mFn);
-        if (!verifiedCalleeMap.has(mFn)) {
-          const spec = calleesByIndex.get(mFn);
-          if (spec !== undefined) verifiedCalleeMap.set(mFn, spec);
-        }
-      }
-    }
+    const certifiedCyclicScc = sharedCyclicSccByFunc.get(fnIdx);
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,

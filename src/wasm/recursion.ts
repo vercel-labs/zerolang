@@ -2179,6 +2179,18 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   for (let si = 0; si < sccs.length; si++) {
     if ((sccOwnDepth[si] as number) === 0) continue;
     const scc = sccs[si]!;
+    if (workBudget !== null) {
+      workBudget.remaining -= scc.length + 1;
+      if (workBudget.remaining < 0) {
+        return failRec(
+          "wasm-verify-budget",
+          "module verification work budget exceeded during cyclic SCC setup",
+          scc[0]!,
+          null,
+          "capacity",
+        );
+      }
+    }
     const sccSet = new Set<number>();
     for (let mi = 0; mi < scc.length; mi++) sccSet.add(scc[mi]!);
 

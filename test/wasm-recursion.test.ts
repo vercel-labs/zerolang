@@ -1310,3 +1310,33 @@ test("security review rescan regressions (2 medium findings): block-arity / br_t
   assert.equal(rByIdx.ok, false, "selecting unexported recursive func by index without entry bound MUST fail closed");
   assert.equal(rByIdx.code, "recursion-entry-unbounded");
 });
+
+test("security review regression: large dead-call cyclic SCC builds and shares SCC membership Set once in O(N) time within budget", () => {
+  const sccSize = 400;
+  const funcs: FnDef[] = [];
+  for (let i = 0; i < sccSize; i++) {
+    const nextIdx = (i + 1) % sccSize;
+    funcs.push({
+      typeIdx: 0,
+      exportName: i === 0 ? "big_scc_entry" : undefined,
+      // Immediately returns 0; the cyclic call to `(i + 1) % sccSize` is dead code so all 400 functions
+      // form a single cyclic SCC without needing live measure proofs.
+      body: [
+        0x41, 0x00, 0x0f,                 // i32.const 0; return
+        0x20, 0x00, 0x10, ...uleb(nextIdx), // dead call to next SCC member
+      ],
+    });
+  }
+  const bigSccWasm = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs,
+  });
+  const t0 = Date.now();
+  const res = verifyWasmModuleLeaf(bigSccWasm, {
+    profile: WASM32_WASI_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.ok, true, `400-node dead-call SCC must verify cleanly: ${res.code}: ${res.message}`);
+  assert.ok(elapsedMs < 2000, `400-node SCC verification took too long (${String(elapsedMs)}ms)`);
+});
