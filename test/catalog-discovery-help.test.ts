@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import {
   auditedSyscallPrimitives,
+  catalogDirCandidates,
   checkTrustedPosixCatalogDir,
   checkTrustedPosixCatalogTree,
   createCatalogSnapshotRegistry,
@@ -349,6 +350,44 @@ test("recursive catalog loading rejects world-writable (0777) bundle dirs, writa
     } finally {
       rmSync(realCatalogLink, { force: true });
     }
+
+    // Security regression (Windows): executable-adjacent and ambient catalog auto-discovery
+    // must fail closed on `win32` because POSIX ownership/permission checks are unavailable;
+    // explicit `ZERO_CATALOG_DIR` still succeeds.
+    const winTrust = checkTrustedPosixCatalogDir(catRoot, "win32");
+    assert.equal(winTrust.ok, false, "checkTrustedPosixCatalogDir must fail closed on win32");
+    const winCands = catalogDirCandidates({
+      platform: "win32",
+      execPath: join(catRoot, "zero.exe"),
+      moduleUrl: "file:///nonexistent/src/catalog/place.ts",
+      envDir: null,
+    });
+    assert.equal(
+      winCands.includes(resolve(join(catRoot, "catalog"))),
+      false,
+      "win32 catalogDirCandidates must not emit executable-adjacent catalog paths",
+    );
+    assert.throws(
+      () =>
+        resolveCatalogRoot({
+          platform: "win32",
+          execPath: join(catRoot, "zero.exe"),
+          moduleUrl: "file:///nonexistent/src/catalog/place.ts",
+          envDir: null,
+        }),
+      /automatic catalog discovery is disabled on Windows.*--catalog-dir.*ZERO_CATALOG_DIR/,
+      "win32 resolveCatalogRoot without ZERO_CATALOG_DIR must fail closed",
+    );
+    assert.equal(
+      resolveCatalogRoot({
+        platform: "win32",
+        execPath: join(catRoot, "zero.exe"),
+        moduleUrl: "file:///nonexistent/src/catalog/place.ts",
+        envDir: catRoot,
+      }),
+      resolve(catRoot),
+      "explicit ZERO_CATALOG_DIR must still be honored on win32",
+    );
   } finally {
     rmSync(catRoot, { recursive: true, force: true });
     rmSync(outsideTmp, { recursive: true, force: true });

@@ -149,11 +149,8 @@ const MAX_POSIX_TREE_ENTRIES = 2048;
 export function checkTrustedPosixEntry(
   entryPath: string,
   expectedKind: "dir" | "file",
+  platform: string = process.platform,
 ): PosixCatalogTrustResult {
-  if (process.platform === "win32" || typeof process.getuid !== "function") {
-    return { ok: true };
-  }
-  const myUid = process.getuid();
   let lst: ReturnType<typeof lstatSync>;
   try {
     lst = lstatSync(entryPath);
@@ -170,6 +167,10 @@ export function checkTrustedPosixEntry(
   if (expectedKind === "file" && !lst.isFile()) {
     return { ok: false, path: entryPath, reason: "is not a regular file" };
   }
+  if (platform === "win32" || typeof process.getuid !== "function") {
+    return { ok: true };
+  }
+  const myUid = process.getuid();
   if (lst.uid !== myUid && lst.uid !== 0) {
     return {
       ok: false,
@@ -188,34 +189,34 @@ export function checkTrustedPosixEntry(
 }
 
 /**
- * On POSIX, recursively verifies every directory between `rootDir` (if provided) and `bundleDir`
- * plus every subdirectory and regular file inside `bundleDir` via `lstatSync` (no symlinks,
- * owned by current user or root, neither group- nor world-writable).
+ * Recursively verifies every directory between `rootDir` (if provided) and `bundleDir`
+ * plus every subdirectory and regular file inside `bundleDir` via `lstatSync` (no symlinks;
+ * on POSIX also owned by current user or root and neither group- nor world-writable).
  */
 export function checkTrustedPosixCatalogTree(
   bundleDir: string,
   rootDir?: string,
+  platform: string = process.platform,
 ): PosixCatalogTrustResult {
-  if (process.platform === "win32" || typeof process.getuid !== "function") {
-    return { ok: true };
-  }
   const absBundle = resolve(bundleDir);
   if (rootDir !== undefined) {
     const absRoot = resolve(rootDir);
     let cur = absBundle;
     for (let up = 0; up < MAX_POSIX_TREE_DEPTH; up++) {
       if (cur === absRoot) break;
-      const res = checkTrustedPosixEntry(cur, "dir");
+      const res = checkTrustedPosixEntry(cur, "dir", platform);
       if (res.ok === false) return res;
       const parent = dirname(cur);
       if (parent === cur) break;
       cur = parent;
     }
   } else {
-    const selfRes = checkTrustedPosixEntry(absBundle, "dir");
+    const selfRes = checkTrustedPosixEntry(absBundle, "dir", platform);
     if (selfRes.ok === false) return selfRes;
   }
 
+  const checkPosixPerms = platform !== "win32" && typeof process.getuid === "function";
+  const myUid = platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : -1;
   let visited = 0;
   const stack: { readonly dir: string; readonly depth: number }[] = [{ dir: absBundle, depth: 0 }];
   while (stack.length > 0) {
@@ -246,20 +247,21 @@ export function checkTrustedPosixCatalogTree(
       if (lst.isSymbolicLink()) {
         return { ok: false, path: child, reason: "is a symbolic link (refused inside catalog)" };
       }
-      const myUid = process.getuid();
-      if (lst.uid !== myUid && lst.uid !== 0) {
-        return {
-          ok: false,
-          path: child,
-          reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
-        };
-      }
-      if ((lst.mode & 0o022) !== 0) {
-        return {
-          ok: false,
-          path: child,
-          reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
-        };
+      if (checkPosixPerms) {
+        if (lst.uid !== myUid && lst.uid !== 0) {
+          return {
+            ok: false,
+            path: child,
+            reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
+          };
+        }
+        if ((lst.mode & 0o022) !== 0) {
+          return {
+            ok: false,
+            path: child,
+            reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
+          };
+        }
       }
       if (lst.isDirectory()) {
         stack.push({ dir: child, depth: frame.depth + 1 });
@@ -276,10 +278,20 @@ export function checkTrustedPosixCatalogTree(
  * verifying that EVERY directory and EVERY intermediate symlink hop (and every ancestor
  * traversed by every symlink target) is owned by the current user or root (uid 0) and that
  * every traversed directory is neither group- nor world-writable (`mode & 0o022 === 0`).
+ * On Windows (`win32`) or platforms without `process.getuid`, fails closed so unverified
+ * executable-adjacent or ambient catalogs are never auto-trusted.
  */
-export function checkTrustedPosixCatalogDir(dirPath: string): PosixCatalogTrustResult {
-  if (process.platform === "win32" || typeof process.getuid !== "function") {
-    return { ok: true };
+export function checkTrustedPosixCatalogDir(
+  dirPath: string,
+  platform: string = process.platform,
+): PosixCatalogTrustResult {
+  if (platform === "win32" || typeof process.getuid !== "function") {
+    return {
+      ok: false,
+      path: dirPath,
+      reason:
+        "automatic catalog ownership/permission verification is unsupported on Windows; pass --catalog-dir or set ZERO_CATALOG_DIR explicitly",
+    };
   }
   const myUid = process.getuid();
 
@@ -385,6 +397,8 @@ export type ResolveCatalogRootOptions = {
   readonly execPath?: string;
   readonly moduleUrl?: string;
   readonly envDir?: string | null;
+  /** Optional platform override (defaults to `process.platform`), used to enforce Windows fail-closed rules in tests. */
+  readonly platform?: string;
   /** Optional callback receiving clear warning messages when an untrusted executable-adjacent catalog is ignored. */
   readonly onWarning?: (message: string) => void;
   /** Suppress default stderr warnings for ignored untrusted executable-adjacent candidates. */
@@ -416,9 +430,12 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
     return [{ path: resolve(envDir.trim()), kind: "env" }];
   }
 
+  const platform = opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
   const raw: TaggedCatalogCandidate[] = [];
+  // On Windows, do not auto-discover executable-adjacent catalogs because POSIX ownership/permission
+  // trust checks are unavailable; callers must select a catalog via --catalog-dir or ZERO_CATALOG_DIR.
   const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
-  if (execPath.length > 0) {
+  if (platform !== "win32" && execPath.length > 0) {
     const binDir = dirname(execPath);
     const parentDir = dirname(binDir);
     raw.push({ path: join(binDir, "catalog"), kind: "exec-adjacent" });
@@ -519,12 +536,19 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
     rejectedKeys.add(real);
   };
 
+  const platform = opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
+  if (platform === "win32") {
+    throw new Error(
+      "automatic catalog discovery is disabled on Windows because POSIX ownership/permission checks are unavailable; pass --catalog-dir or set ZERO_CATALOG_DIR to select a catalog explicitly",
+    );
+  }
+
   const tagged = taggedCatalogDirCandidates(opts);
   for (let i = 0; i < tagged.length; i++) {
     const candidate = tagged[i]!;
     if (isRejected(candidate.path)) continue;
     if (!isCatalogRootDir(candidate.path)) continue;
-    const trust = checkTrustedPosixCatalogDir(candidate.path);
+    const trust = checkTrustedPosixCatalogDir(candidate.path, platform);
     if (trust.ok === false) {
       const label =
         candidate.kind === "exec-adjacent"
@@ -546,7 +570,7 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
     const buildCat = resolve(join(root, "catalog"));
     if (!isRejected(buildCat)) {
       if (existsSync(buildCat)) {
-        const trust = checkTrustedPosixCatalogDir(buildCat);
+        const trust = checkTrustedPosixCatalogDir(buildCat, platform);
         if (trust.ok === false) {
           markRejected(buildCat, "build-root", trust.path, trust.reason);
         } else {

@@ -143,7 +143,11 @@ test("catalogRoot skips an empty beside catalog dir and honors ZERO_CATALOG_DIR 
 });
 
 test("packaged dist/zero binary discovers bundled ../catalog outside checkout, via symlink, and ignores cwd decoy", () => {
-  const distZero = join(ROOT, "dist", process.platform === "win32" ? "zero.exe" : "zero");
+  if (process.platform === "win32") {
+    // Automatic executable-adjacent catalog discovery is disabled on Windows (requires --catalog-dir / ZERO_CATALOG_DIR).
+    return;
+  }
+  const distZero = join(ROOT, "dist", "zero");
   if (!existsSync(distZero)) {
     // Under `test:node` before `pnpm run build`, still verify CLI behavior via runCli with ZERO_CATALOG_DIR.
     const tmp = makeTemp("zerolang-cat-node-");
@@ -170,7 +174,7 @@ test("packaged dist/zero binary discovers bundled ../catalog outside checkout, v
   try {
     const prefix = join(tmp, "prefix");
     const binDir = join(prefix, "bin");
-    const pkgBin = join(binDir, process.platform === "win32" ? "zero.exe" : "zero");
+    const pkgBin = join(binDir, "zero");
     const pkgCat = join(prefix, "catalog");
     const workDir = join(tmp, "work");
     const emptyHome = join(tmp, "empty-home");
@@ -237,7 +241,7 @@ test("packaged dist/zero binary discovers bundled ../catalog outside checkout, v
     assert.equal((JSON.parse(verifyRes.stdout) as { ok: boolean }).ok, true);
 
     // 2) Invocation through a symlink in another directory still finds $prefix/catalog.
-    if (process.platform !== "win32") {
+    {
       const linkDir = join(tmp, "links");
       mkdirSync(linkDir, { recursive: true });
       const linkBin = join(linkDir, "zero");
