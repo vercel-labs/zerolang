@@ -16,7 +16,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { checkArm64Offsets, lintArm64Source } from "../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
@@ -43,7 +43,11 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "../verify/elf.ts";
-import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import {
+  deriveStandaloneElfRanges,
+  verifyElfAgainstProject,
+  verifyStandaloneElf,
+} from "../verify/elf-project.ts";
 import { verifyLeaf, type LeafProfile, type VerifyResult } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
@@ -680,23 +684,50 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
 }
 
+const MAX_ELF_HEX_SOURCE_BYTES: number = 4 * MAX_IMAGE_BYTES;
+const MAX_INDIRECT_TARGETS: number = 1024;
+
 function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const elfArg = findFlagValue(args, "--elf");
+  const fileArg = findFlagValue(args, "--file");
   const projectArg = findFlagValue(args, "--project");
   const layoutArg = findFlagValue(args, "--layout");
+  const targetArg = findFlagValue(args, "--target");
+  const profileArg = findFlagValue(args, "--profile");
+  const allowSyscallsArg = findFlagValue(args, "--allow-syscalls");
   const maxBssArg = findFlagValue(args, "--max-bss-bytes");
   const cetArg = findFlagValue(args, "--cet");
   const btiPacArg = findFlagValue(args, "--bti-pac");
   const indirectArg = findFlagValue(args, "--indirect-targets");
   const requireGuardGaps = hasFlagToken(args, "--require-guard-gaps");
 
-  if (elfArg === null) return usageResult("verify-elf needs --elf <path>");
-  if (projectArg === null) return usageResult("verify-elf needs --project <dir>");
+  if (elfArg === null && fileArg === null) return usageResult("verify-elf needs --elf <path> or --file <path.hex>");
+  if (elfArg !== null && fileArg !== null) return usageResult("verify-elf accepts either --elf <path> or --file <path.hex>, not both");
+  if (elfArg !== null && (elfArg.length === 0 || elfArg.indexOf("\0") >= 0)) {
+    return usageResult("verify-elf: invalid --elf path");
+  }
+  if (fileArg !== null && (fileArg.length === 0 || fileArg.indexOf("\0") >= 0)) {
+    return usageResult("verify-elf: invalid --file path");
+  }
+  if (projectArg !== null && (targetArg !== null || profileArg !== null || allowSyscallsArg !== null)) {
+    return usageResult("verify-elf: --target, --profile, and --allow-syscalls cannot be combined with --project");
+  }
+  let targetArchOverride: ArchDescriptor | undefined = undefined;
+  if (targetArg !== null) {
+    const resolved = archById(targetArg);
+    if (resolved === null) {
+      return usageResult(`unknown target "${targetArg}" for verify-elf`);
+    }
+    targetArchOverride = resolved;
+  }
 
-  let layout: ElfLayout = "envelope";
+  let layout: ElfLayout = projectArg !== null ? "envelope" : "standalone";
   if (layoutArg !== null) {
     if (layoutArg !== "envelope" && layoutArg !== "standalone") {
       return usageResult(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    if (projectArg === null && layoutArg === "envelope") {
+      return usageResult("verify-elf --layout envelope requires --project <dir>");
     }
     layout = layoutArg;
   }
@@ -727,6 +758,11 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
     const parts = indirectArg.split(",");
+    if (parts.length > MAX_INDIRECT_TARGETS) {
+      return usageResult(
+        `--indirect-targets lists ${String(parts.length)} entries, past the ${String(MAX_INDIRECT_TARGETS)}-entry bound`,
+      );
+    }
     for (let i = 0; i < parts.length; i++) {
       const token = (parts[i] as string).trim();
       const parsedVa = parseNonNegativeOffset(token);
@@ -737,59 +773,76 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
     }
   }
 
-  const read = readElfBytesBounded(elfArg);
-  if (read.ok === false) {
-    if (read.kind === "unreadable") return usageResult(read.detail);
-    const refused: ElfVerifyResult = {
-      ok: false,
-      code: "elf-layout",
-      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
-      offset: null,
-      bytesHex: null,
-      violatedInvariant: "image bound",
-      elf: {
-        bytes: read.size,
-        sha256: "",
-        type: 0,
-        machine: 0,
-        entry: 0,
-        segments: [],
-        regions: [],
-        envelope: {
-          vaddr: ENVELOPE_VA,
-          file_offset: 0,
-          bytes: ENVELOPE_BYTES.length,
-          sha256: ENVELOPE_SHA256,
+  let image: number[];
+  if (fileArg !== null) {
+    const readHex = readHexFileBounded(fileArg, MAX_ELF_HEX_SOURCE_BYTES);
+    if (readHex.ok === false) return usageResult(readHex.message);
+    const parsedHex = parseHexInput(readHex.text);
+    if (parsedHex.ok === false) return usageResult(`${fileArg}: ${parsedHex.error.message}`);
+    if (parsedHex.bytes.length > MAX_IMAGE_BYTES) {
+      return usageResult(`${fileArg}: packed image (${String(parsedHex.bytes.length)} bytes) exceeds ${String(MAX_IMAGE_BYTES)}-byte bound`);
+    }
+    image = parsedHex.bytes;
+  } else {
+    const read = readElfBytesBounded(elfArg as string);
+    if (read.ok === false) {
+      if (read.kind === "unreadable") return usageResult(read.detail);
+      const refused: ElfVerifyResult = {
+        ok: false,
+        code: "elf-layout",
+        message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "image bound",
+        elf: {
+          bytes: read.size,
+          sha256: "",
+          type: 0,
+          machine: 0,
+          entry: 0,
+          segments: [],
+          regions: [],
+          envelope: {
+            vaddr: ENVELOPE_VA,
+            file_offset: 0,
+            bytes: ENVELOPE_BYTES.length,
+            sha256: ENVELOPE_SHA256,
+          },
+          hardening: {
+            wx: false,
+            nx_stack: false,
+            guard_gaps: false,
+            cet_ibt: false,
+            cet_shstk: false,
+            entry_endbr64: false,
+          },
         },
-        hardening: {
-          wx: false,
-          nx_stack: false,
-          guard_gaps: false,
-          cet_ibt: false,
-          cet_shstk: false,
-          entry_endbr64: false,
-        },
-      },
-      syscalls: [],
-    };
-    return jsonResult(EXIT_REFUSED, JSON.stringify(refused));
+        syscalls: [],
+      };
+      return jsonResult(EXIT_REFUSED, JSON.stringify(refused));
+    }
+    image = read.bytes;
   }
-  const image = read.bytes;
 
-  const loaded = loadProject(projectArg);
-  if (loaded.ok === false) {
-    return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }));
-  }
-  const ranges: AuthoredRange[] = [];
-  for (let i = 0; i < loaded.project.file.ranges.length; i++) {
-    const range = loaded.project.file.ranges[i]!;
-    ranges.push({
-      range_id: range.range_id,
-      file_offset: range.file_offset,
-      capacity: range.capacity,
-      used_length: range.used_length,
-      allowed_edges: range.allowed_edges,
-    });
+  let ranges: AuthoredRange[];
+  if (projectArg !== null) {
+    const loaded = loadProject(projectArg);
+    if (loaded.ok === false) {
+      return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }));
+    }
+    ranges = [];
+    for (let i = 0; i < loaded.project.file.ranges.length; i++) {
+      const range = loaded.project.file.ranges[i]!;
+      ranges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+        allowed_edges: range.allowed_edges,
+      });
+    }
+  } else {
+    ranges = deriveStandaloneElfRanges(image, targetArchOverride);
   }
   const resolvedScope = resolveScopeForElf(scopeSpec, ranges, image.length);
   if (resolvedScope.ok === false) {
@@ -802,14 +855,26 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
     );
   }
 
-  const verdict = verifyElfAgainstProject(image, projectArg, {
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-  });
+  const verdict =
+    projectArg !== null
+      ? verifyElfAgainstProject(image, projectArg, {
+          layout,
+          maxBssBytes,
+          requireGuardGaps,
+          cet,
+          btiPac,
+          indirectTargets,
+        })
+      : verifyStandaloneElf(image, {
+          target: targetArg,
+          profile: profileArg,
+          allowSyscalls: allowSyscallsArg,
+          maxBssBytes,
+          requireGuardGaps,
+          cet,
+          btiPac,
+          indirectTargets,
+        });
   if (verdict.status === "usage") {
     return usageResult(verdict.message);
   }

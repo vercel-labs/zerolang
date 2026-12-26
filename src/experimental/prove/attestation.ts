@@ -88,6 +88,12 @@ export type ProofThreadsSealFields = {
   entry_abi_granted: boolean;
   ptr_align: number;
   host_memory_model_unverified: boolean;
+  /** SHA-256 of the ownership partition JSON (required & sealed for disjoint-regions / rely-guarantee). */
+  ownership_partition_sha256?: string | null;
+  /** SHA-256 of the rely-guarantee JSON (required & sealed for rely-guarantee). */
+  rely_guarantee_sha256?: string | null;
+  /** Explicit external host/concurrency premises sealed for CONDITIONAL_PROVED receipts. */
+  assumptions?: readonly string[];
 };
 
 export type ProofSealPayload = {
@@ -644,6 +650,20 @@ function canonicalSideChannelJson(sc: SideChannelReceipt): string {
 }
 
 function canonicalThreadsJson(t: ProofThreadsSealFields): string {
+  let extra = "";
+  if (t.ownership_partition_sha256 !== undefined) {
+    extra += ',"ownership_partition_sha256":' + (t.ownership_partition_sha256 === null ? "null" : JSON.stringify(t.ownership_partition_sha256));
+  }
+  if (t.rely_guarantee_sha256 !== undefined) {
+    extra += ',"rely_guarantee_sha256":' + (t.rely_guarantee_sha256 === null ? "null" : JSON.stringify(t.rely_guarantee_sha256));
+  }
+  if (t.assumptions !== undefined) {
+    const aParts: string[] = [];
+    for (let i = 0; i < t.assumptions.length; i++) {
+      aParts.push(JSON.stringify(t.assumptions[i] as string));
+    }
+    extra += ',"assumptions":[' + aParts.join(",") + "]";
+  }
   return (
     "{" +
     '"concurrency_model":' + JSON.stringify(t.concurrency_model) + "," +
@@ -654,6 +674,7 @@ function canonicalThreadsJson(t: ProofThreadsSealFields): string {
     '"entry_abi_granted":' + (t.entry_abi_granted ? "true" : "false") + "," +
     '"ptr_align":' + String(t.ptr_align) + "," +
     '"host_memory_model_unverified":' + (t.host_memory_model_unverified ? "true" : "false") +
+    extra +
     "}"
   );
 }
