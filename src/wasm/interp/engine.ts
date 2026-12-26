@@ -420,13 +420,32 @@ function funcTypesEqual(a: NumericFuncType, b: NumericFuncType): boolean {
   return true;
 }
 
-function findImport(imports: ImportEntry[] | null, mod: string, name: string): ImportEntry | null {
-  if (imports === null) return null;
+function buildImportIndex(imports: ImportEntry[] | null): Map<string, Map<string, ImportEntry>> | null {
+  if (imports === null || imports.length === 0) return null;
+  const byMod = new Map<string, Map<string, ImportEntry>>();
   for (let i = 0; i < imports.length; i++) {
     const entry = imports[i] as ImportEntry;
-    if (entry.module === mod && entry.name === name) return entry;
+    let modMap = byMod.get(entry.module);
+    if (modMap === undefined) {
+      modMap = new Map<string, ImportEntry>();
+      byMod.set(entry.module, modMap);
+    }
+    if (!modMap.has(entry.name)) {
+      modMap.set(entry.name, entry);
+    }
   }
-  return null;
+  return byMod;
+}
+
+function lookupImport(
+  index: Map<string, Map<string, ImportEntry>> | null,
+  mod: string,
+  name: string,
+): ImportEntry | null {
+  if (index === null) return null;
+  const modMap = index.get(mod);
+  if (modMap === undefined) return null;
+  return modMap.get(name) ?? null;
 }
 
 function evalConstExpr(expr: ConstInsn[], globals: RuntimeGlobal[]): WasmValue | null {
@@ -521,10 +540,19 @@ export function instantiateModule(
   const tables: RuntimeTable[] = [];
   let totalTableElements = 0;
 
-  // 1. Resolve imports.
+  // 1. Resolve imports in O(N + M) time and charge import linking against the fuel budget.
+  if (mod.imports.length > limits.fuel) {
+    return {
+      ok: false,
+      error: "fuel-exhausted",
+      detail: `module declares ${String(mod.imports.length)} imports, exceeding fuel budget ${String(limits.fuel)}`,
+      trap: null,
+    };
+  }
+  const importIndex = buildImportIndex(imports);
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i] as WasmModule["imports"][number];
-    const provided = findImport(imports, imp.module, imp.name);
+    const provided = lookupImport(importIndex, imp.module, imp.name);
     if (provided === null) {
       return {
         ok: false,

@@ -270,3 +270,66 @@ test("profileWasmModule charges captured WASI output against maxReportBytes and 
     `serialized report (${serialized.length} bytes) exceeded maxReportBytes=2048`,
   );
 });
+
+function encodeUleb128(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function wasmSectionUleb(id: number, payload: readonly number[]): number[] {
+  return [id, ...encodeUleb128(payload.length), ...payload];
+}
+
+/** Module with `count` repeated `wasi_snapshot_preview1.proc_exit` imports + `_start` calling proc_exit(0). */
+function makeRepeatedWasiImportsModule(count: number): Uint8Array {
+  const importEntry = [
+    ...wasmStr("wasi_snapshot_preview1"),
+    ...wasmStr("proc_exit"),
+    0x00,
+    0x00,
+  ];
+  const importPayload: number[] = [...encodeUleb128(count)];
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < importEntry.length; j++) {
+      importPayload.push(importEntry[j]!);
+    }
+  }
+  const code = [0x00, 0x41, 0x00, 0x10, 0x00, 0x0b]; // call 0 (proc_exit(0))
+  const bytes: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSectionUleb(1, [
+      0x02,
+      0x60, 0x01, 0x7f, 0x00,
+      0x60, 0x00, 0x00,
+    ]),
+    ...wasmSectionUleb(2, importPayload),
+    ...wasmSectionUleb(3, [0x01, 0x01]),
+    ...wasmSectionUleb(7, [0x01, ...wasmStr("_start"), 0x00, ...encodeUleb128(count)]),
+    ...wasmSectionUleb(10, [0x01, code.length, ...code]),
+  ];
+  return new Uint8Array(bytes);
+}
+
+test("profileWasmModule links large repeated WASI imports in linear time and enforces fuel budget", () => {
+  const count = 20_000;
+  const mod = makeRepeatedWasiImportsModule(count);
+  const t0 = Date.now();
+  const report = profileWasmModule(mod, "many_imports.wasm", { exportName: "_start" });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(report.ok, true, report.detail ?? report.code);
+  assert.equal(report.status, "exited");
+  assert.equal(report.wasi?.exitCode, 0);
+  assert.deepEqual(report.wasi?.importedFunctions, ["proc_exit"]);
+  assert.ok(elapsedMs < 2000, `linear linking of ${count} repeated imports took ${elapsedMs}ms`);
+
+  // Tiny fuel budget rejects linking before execution.
+  const lowFuel = profileWasmModule(mod, "many_imports.wasm", { exportName: "_start", fuel: 100 });
+  assert.equal(lowFuel.ok, false);
+});
