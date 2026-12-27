@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "http/find_crlf",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:3d84dbf6b9f6d5769d50d92b6ea82fc3c515b404cfd2e89643c9e7627f3d14c5",
+    "intent.md": "sha256:28029e8e0f8784c6695160f68386d64ad4bc0d888b773d0611eb8c953cad64bf",
+    "tests/public.json": "sha256:0dafa2bfb559d54a2cb38edecedb8e096c078ba4b714541189cf735512906b30",
+    "x86_64/code.hex": "sha256:1a8db4a867df7f0cda345264ff8319316ff91f2c3468c0343e436bf50ba099c4",
+    "x86_64/convention.md": "sha256:5f3695e7964b16b557f69e7b153587f46a9fbd85e66ae03b543f4ecb027bf95b",
+    "x86_64/proof-card.md": "sha256:e1267fb2a630de5d91f2de9b8a50a9e4900644b839695abbb4ced8c17168a22c"
+  },
+  "bundle_digest": "sha256:ce18f0bf85fb2047276e69d675804e6c1ee5a9d828ba00f150ad424212fcd830",
+  "tests_digest": "sha256:70081043312598f0c57f2a5ce3ab15e87037163b4aa2a39bc39ba6c5c0e3e7fd"
+}
