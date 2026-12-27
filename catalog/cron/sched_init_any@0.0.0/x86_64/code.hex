@@ -1,0 +1,12 @@
+0000: 48 b8 ff ff ff ff ff ff ff 0f ; movabs rax, 0xfffffffffffffff
+000a: 48 89 07                      ; mov qword ptr [rdi], rax
+000d: b8 ff ff ff 00                ; mov eax, 0xffffff
+0012: 48 89 47 08                   ; mov qword ptr [rdi+8], rax
+0016: b8 fe ff ff ff                ; mov eax, 0xfffffffe
+001b: 48 89 47 10                   ; mov qword ptr [rdi+16], rax
+001f: b8 fe 1f 00 00                ; mov eax, 0x1ffe
+0024: 48 89 47 18                   ; mov qword ptr [rdi+24], rax
+0028: b8 7f 00 00 00                ; mov eax, 0x7f
+002d: 48 89 47 20                   ; mov qword ptr [rdi+32], rax
+0031: 31 c0                         ; xor eax, eax
+0033: c3                            ; ret
