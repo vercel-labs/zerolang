@@ -19,9 +19,9 @@
  * a double) is not compared: there is no claim to check.
  */
 import { toHex } from "../../src/verify/bytes.ts";
-import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
 import { REG_K, REG_XMM, REG_XMM_EXT, normalizeReg } from "../../src/verify/isa-profile.ts";
+import { classifyZydisMnemonic } from "./mnemonic-map.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -490,7 +490,9 @@ export function compareAgainstOutside(
         : mine.opClass === "call_indirect"
           ? "call"
           : mine.opClass;
-    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    const isEvex = bytes[mine.offset] === 0x62;
+    const hasXmm = theirs.operands.some((op) => op.kind === "register" && op.name.toLowerCase().startsWith("xmm"));
+    const theirClass = classifyZydisMnemonic(theirs.mnemonic, isEvex, hasXmm);
     if (theirClass !== expectedClass) {
       out.push({
         hex,
