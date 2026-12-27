@@ -1,0 +1,41 @@
+; cli/parse_bool_ascii (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = 1 ("1"/"true"/"yes"/"on"), 0 ("0"/"false"/"no"/"off") case-insensitive, else -1
+0000: 48 83 fe 01                   ; cmp rsi, 1
+0004: 72 67                         ; jb invalid
+0006: 75 0c                         ; jne try_word
+0008: 0f b6 07                      ; movzx eax, byte ptr [rdi]
+000b: 83 e8 30                      ; sub eax, 0x30
+000e: 83 f8 01                      ; cmp eax, 1
+0011: 77 5a                         ; ja invalid
+0013: c3                            ; ret
+0014: 48 83 fe 05                   ; try_word: cmp rsi, 5
+0018: 77 53                         ; ja invalid
+001a: 31 c0                         ; xor eax, eax
+001c: 31 c9                         ; xor ecx, ecx
+001e: 48 39 f1                      ; loop: cmp rcx, rsi
+0021: 73 13                         ; jae check
+0023: 0f b6 14 0f                   ; movzx edx, byte ptr [rdi + rcx]
+0027: 83 ca 20                      ; or edx, 0x20
+002a: 48 c1 e0 08                   ; shl rax, 8
+002e: 48 09 d0                      ; or rax, rdx
+0031: 48 ff c1                      ; inc rcx
+0034: eb e8                         ; jmp loop
+0036: 48 3d 6e 6f 00 00             ; check: cmp rax, 0x6f6e
+003c: 74 3a                         ; je ret_one
+003e: 48 3d 73 65 79 00             ; cmp rax, 0x796573
+0044: 74 32                         ; je ret_one
+0046: 48 3d 65 75 72 74             ; cmp rax, 0x74727565
+004c: 74 2a                         ; je ret_one
+004e: 48 3d 6f 6e 00 00             ; cmp rax, 0x6e6f
+0054: 74 1f                         ; je ret_zero
+0056: 48 3d 66 66 6f 00             ; cmp rax, 0x6f6666
+005c: 74 17                         ; je ret_zero
+005e: 48 ba 65 73 6c 61 66 00 00 00 ; mov rdx, 0x66616c7365
+0068: 48 39 d0                      ; cmp rax, rdx
+006b: 74 08                         ; je ret_zero
+006d: 48 c7 c0 ff ff ff ff          ; invalid: mov rax, -1
+0074: c3                            ; ret
+0075: 31 c0                         ; ret_zero: xor eax, eax
+0077: c3                            ; ret
+0078: b8 01 00 00 00                ; ret_one: mov eax, 1
+007d: c3                            ; ret

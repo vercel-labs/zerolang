@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "seed_1",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x47e4ce4b896cdd1d"
+        }
+      },
+      "post": {
+        "state": "0100000200000000"
+      }
+    },
+    {
+      "name": "seed_42",
+      "buffers": {
+        "state": "2a00000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x56ce4ab7719ba3a0"
+        }
+      },
+      "post": {
+        "state": "2000005400000000"
+      }
+    },
+    {
+      "name": "seed_deadbeef",
+      "buffers": {
+        "state": "bebafecaefbeadde"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x7d2957bf9f0a80f4"
+        }
+      },
+      "post": {
+        "state": "841608530850e8b6"
+      }
+    },
+    {
+      "name": "seed_sign_bit",
+      "buffers": {
+        "state": "0000000000000080"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xf1053ead1d000000"
+        }
+      },
+      "post": {
+        "state": "0000000110000880"
+      }
+    },
+    {
+      "name": "seed_max",
+      "buffers": {
+        "state": "ffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xf92cc9e5c6000000"
+        }
+      },
+      "post": {
+        "state": "000000fe1f00f0ff"
+      }
+    },
+    {
+      "name": "seed_zero_fixed_point",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "0000000000000000"
+      }
+    }
+  ]
+}

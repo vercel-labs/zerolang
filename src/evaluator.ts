@@ -52,6 +52,10 @@ import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  MAX_DECODE_MODULE_BYTES as MAX_WASM_SYMBOLS_BYTES,
+} from "./wasm/decode.ts";
+import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
   WASM_HARD_MAX_MEMORY_BYTES,
@@ -113,6 +117,11 @@ import {
   parseWasmFingerprintJson,
 } from "./wasm/fingerprint.ts";
 import {
+  MAX_FOREIGN_LEAF_BYTES,
+  buildPinnedElfCallTable,
+  type PinnedElfCallTarget,
+} from "./foreign/call-table.ts";
+import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
   intervalUnionBytes,
@@ -120,6 +129,7 @@ import {
   readForeignElfFileBounded,
   resolveElfSymbol,
   type ByteInterval,
+  type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "./foreign/abi.ts";
@@ -379,7 +389,9 @@ function resolveForeignSymbolFromFlags(
   symbolArg: string | null,
   symbolVaArg: string | null,
   targetArg: string | null,
-): { ok: true; resolved: ResolvedElfSymbol } | { ok: false; status: number } {
+):
+  | { ok: true; resolved: ResolvedElfSymbol; elfBytes: Uint8Array; parsedElf: ParsedForeignElf }
+  | { ok: false; status: number } {
   if (symbolArg === null || symbolArg.length === 0) {
     return { ok: false, status: usageError("--elf requires --symbol <name>") };
   }
@@ -428,7 +440,7 @@ function resolveForeignSymbolFromFlags(
     process.stdout.write(JSON.stringify(resolved, null, 2) + "\n");
     return { ok: false, status: EXIT_REJECTED };
   }
-  return { ok: true, resolved: resolved.resolved };
+  return { ok: true, resolved: resolved.resolved, elfBytes: read.bytes, parsedElf: parsedElf.elf };
 }
 
 function sanitizeHexCommentSymbol(symbol: string): string {
@@ -674,6 +686,7 @@ export function writeExtractedHexAtomically(
 
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const extractArg = flagValue(args, "--extract");
   const symbolVaArg = flagValue(args, "--symbol-va");
@@ -685,8 +698,199 @@ function symbolsCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
+  if (elfArg !== null && wasmArg !== null) {
+    return usageError("symbols: pass either --elf or --wasm, not both");
+  }
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
+      return usageError("symbols needs --wasm <path>");
+    }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
+    }
+    if (extractArg !== null || symbolVaArg !== null || outArg !== null || raw) {
+      return usageError("symbols --wasm does not accept --extract, --symbol-va, --out, or --raw");
+    }
+    const parsedFeatures = parseWasmFeaturesFromArgv(args);
+    if (parsedFeatures.ok === false) {
+      return usageError(parsedFeatures.message);
+    }
+    try {
+      if (lstatSync(wasmArg).isSymbolicLink()) {
+        return usageError(`${wasmArg} must not be a symbolic link`);
+      }
+    } catch {
+      // let readWasmFileBounded report unreadable
+    }
+    const read = readWasmFileBounded(wasmArg, MAX_WASM_SYMBOLS_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_WASM_SYMBOLS_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const decoded = decodePrimaryWasmModule(read.bytes, { simd: true, features: parsedFeatures.features });
+    if (decoded.ok === false) {
+      const obj = {
+        ok: false,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const mod = decoded.module;
+    const wasmSha256 = "sha256:" + createHash("sha256").update(read.bytes).digest("hex");
+    const exportsByFunc = new Map<number, string[]>();
+    for (let i = 0; i < mod.exports.length; i++) {
+      const exp = mod.exports[i]!;
+      if (exp.kind !== "func") continue;
+      const list = exportsByFunc.get(exp.index);
+      if (list === undefined) {
+        exportsByFunc.set(exp.index, [exp.name]);
+      } else {
+        list.push(exp.name);
+      }
+    }
+
+    const MAX_WASM_SYMBOLS_LISTED = 65536;
+    const MAX_WASM_TYPE_VALS = 131072;
+    const MAX_WASM_NAME_CHARS = 256;
+    const MAX_EXPORTS_PER_FUNC = 16;
+
+    const clipName = (rawName: string): string =>
+      rawName.length > MAX_WASM_NAME_CHARS ? rawName.slice(0, MAX_WASM_NAME_CHARS) : rawName;
+
+    const typesOut: { type_index: number; params: string[]; results: string[] }[] = [];
+    let totalTypeVals = 0;
+    let typesTruncated = false;
+    for (let ti = 0; ti < mod.types.length; ti++) {
+      const ft = mod.types[ti]!;
+      const count = ft.params.length + ft.results.length;
+      if (totalTypeVals + count > MAX_WASM_TYPE_VALS) {
+        typesTruncated = true;
+        break;
+      }
+      totalTypeVals += count;
+      typesOut.push({
+        type_index: ti,
+        params: ft.params.slice(),
+        results: ft.results.slice(),
+      });
+    }
+
+    const listed: {
+      func_index: number;
+      name: string;
+      export_names: string[];
+      import_module: string | null;
+      import_name: string | null;
+      kind: "import" | "defined";
+      type_index: number | null;
+      body_offset: number | null;
+      body_size: number | null;
+      exported: boolean;
+    }[] = [];
+
+    let listedTruncated = typesTruncated;
+
+    let importedFuncCount = 0;
+    for (let i = 0; i < mod.imports.length; i++) {
+      const imp = mod.imports[i]!;
+      if (imp.desc.kind !== "func") continue;
+      const funcIndex = importedFuncCount;
+      importedFuncCount += 1;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `${imp.module}.${imp.name}`;
+      if (
+        matchArg !== null &&
+        matchArg.length > 0 &&
+        primaryName.indexOf(matchArg) < 0 &&
+        `${imp.module}.${imp.name}`.indexOf(matchArg) < 0
+      ) {
+        continue;
+      }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
+        continue;
+      }
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
+      listed.push({
+        func_index: funcIndex,
+        name: clipName(primaryName),
+        export_names: expNames,
+        import_module: clipName(imp.module),
+        import_name: clipName(imp.name),
+        kind: "import",
+        type_index: imp.desc.typeIndex,
+        body_offset: null,
+        body_size: null,
+        exported: expNamesRaw.length > 0,
+      });
+    }
+
+    for (let ci = 0; ci < mod.codes.length; ci++) {
+      const body = mod.codes[ci]!;
+      const funcIndex = body.funcIndex;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `func_${String(funcIndex)}`;
+      if (matchArg !== null && matchArg.length > 0) {
+        let matched = primaryName.indexOf(matchArg) >= 0;
+        for (let k = 0; !matched && k < expNamesRaw.length; k++) {
+          if ((expNamesRaw[k] as string).indexOf(matchArg) >= 0) matched = true;
+        }
+        if (!matched) continue;
+      }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
+        continue;
+      }
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
+      const typeIdx = mod.functions[ci];
+      listed.push({
+        func_index: funcIndex,
+        name: clipName(primaryName),
+        export_names: expNames,
+        import_module: null,
+        import_name: null,
+        kind: "defined",
+        type_index: typeIdx !== undefined ? typeIdx : null,
+        body_offset: body.bodyOffset,
+        body_size: body.bodySize,
+        exported: expNamesRaw.length > 0,
+      });
+    }
+
+    const payload = {
+      ok: true,
+      code: "ok",
+      format: "wasm",
+      wasm_sha256: wasmSha256,
+      byte_length: mod.byteLength,
+      imported_func_count: importedFuncCount,
+      defined_func_count: mod.codes.length,
+      export_count: mod.exports.length,
+      truncated: listedTruncated,
+      types: typesOut,
+      symbols: listed,
+    };
+    process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+    return EXIT_OK;
+  }
+
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("symbols needs --elf <path>");
+    return usageError("symbols needs --elf <path> or --wasm <path>");
   }
   if (extractArg === null) {
     if (symbolVaArg !== null || outArg !== null || raw) {
@@ -892,9 +1096,11 @@ function verifyCommand(args: readonly string[]): number {
   const signatureArg = flagValue(args, "--signature");
   const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const callsArg = flagValue(args, "--calls");
+  const elfCallsArg = flagValue(args, "--elf-calls");
   const callerVaArg = flagValue(args, "--caller-va");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
+  const maxLeafBytesArg = flagValue(args, "--max-leaf-bytes");
   const contractArg = flagValue(args, "--contract");
   const rodataHexArg = flagValue(args, "--rodata-hex");
   const rodataVaArg = flagValue(args, "--rodata-va");
@@ -910,12 +1116,24 @@ function verifyCommand(args: readonly string[]): number {
   if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>");
   }
+  if (elfCallsArg !== null) {
+    if (elfArg === null) {
+      return usageError("--elf-calls requires --elf <path> --symbol <name>");
+    }
+    if (callsArg !== null) {
+      return usageError("--elf-calls cannot be combined with --calls");
+    }
+  }
 
   let resolvedSymbol: ResolvedElfSymbol | null = null;
+  let resolvedElfBytes: Uint8Array | null = null;
+  let resolvedParsedElf: ParsedForeignElf | null = null;
   if (elfArg !== null) {
     const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
     if (res.ok === false) return res.status;
     resolvedSymbol = res.resolved;
+    resolvedElfBytes = res.elfBytes;
+    resolvedParsedElf = res.parsedElf;
   }
 
   const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
@@ -1010,6 +1228,15 @@ function verifyCommand(args: readonly string[]): number {
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
+  }
+  if (maxLeafBytesArg !== null) {
+    const parsedMax = parseNonNegativeInt(maxLeafBytesArg);
+    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+      return usageError(
+        `--max-leaf-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxLeafBytes: parsedMax };
   }
 
   let bytesToVerify: readonly number[];
@@ -1134,14 +1361,52 @@ function verifyCommand(args: readonly string[]): number {
     effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
   }
 
+  let pinnedCallTargets: PinnedElfCallTarget[] | null = null;
+  if (elfCallsArg !== null && resolvedSymbol !== null && resolvedElfBytes !== null && resolvedParsedElf !== null) {
+    const trimmed = elfCallsArg.trim();
+    if (trimmed.length === 0) {
+      return usageError("--elf-calls must be \"auto\" or a comma-separated list of symbol names");
+    }
+    const mode: "auto" | string[] =
+      trimmed === "auto"
+        ? "auto"
+        : trimmed
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
+    if (mode !== "auto" && mode.length === 0) {
+      return usageError("--elf-calls must list at least one symbol name or \"auto\"");
+    }
+    const builtTable = buildPinnedElfCallTable(resolvedElfBytes, resolvedParsedElf, resolvedSymbol, {
+      mode,
+      profile,
+      arch,
+      abiCtx,
+    });
+    if (builtTable.ok === false) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, code: builtTable.code, message: builtTable.message }, null, 2) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    callCtx = builtTable.callCtx;
+    pinnedCallTargets = builtTable.pinnedTargets;
+  }
+
   const leafCacheDirArg = flagValue(args, "--cache-dir");
   const leafFull = args.indexOf("--full") >= 0;
-  const leafVerifyCache = createVerifyCacheCapability({
-    command: "verify-leaf",
-    full: leafFull,
-    cacheDir: leafCacheDirArg,
-    toolVersion: VERSION,
-  });
+  // Bypass the disk verify cache whenever --max-leaf-bytes overrides the frozen profile cap
+  // or --elf-calls constructs a dynamic pinned call table, so cached entries keyed by profile.id
+  // can never leak across overridden limits or call tables.
+  const leafVerifyCache =
+    maxLeafBytesArg !== null || elfCallsArg !== null
+      ? null
+      : createVerifyCacheCapability({
+          command: "verify-leaf",
+          full: leafFull,
+          cacheDir: leafCacheDirArg,
+          toolVersion: VERSION,
+        });
   let result: VerifyResult;
   try {
     result = verifyLeaf(
@@ -1184,6 +1449,7 @@ function verifyCommand(args: readonly string[]): number {
             profile: result.leaf.profile,
             instructions: result.instructions.length,
             elf_symbol: provenance,
+            ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
           }) + "\n",
         );
       } else {
@@ -1196,12 +1462,23 @@ function verifyCommand(args: readonly string[]): number {
             bytesHex: result.bytesHex,
             violatedInvariant: result.violatedInvariant,
             elf_symbol: provenance,
+            ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
           }) + "\n",
         );
       }
       return result.ok ? EXIT_OK : EXIT_REJECTED;
     }
-    process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ...result,
+          elf_symbol: provenance,
+          ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
@@ -2736,6 +3013,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
   const recursionArg = flagValue(args, "--recursion");
@@ -2847,6 +3125,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     checkRaceFreedom,
     ownership: ownershipSpec,
     allowBoundedMemoryGrow,
+    allowUnboundedMemory,
     hostImports,
     features: wasmFeatures,
     patchMode,
@@ -2881,12 +3160,14 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
     const wasmCacheDirArg = flagValue(args, "--cache-dir");
     const wasmFull = args.indexOf("--full") >= 0;
-    const wasmVerifyCache = createVerifyCacheCapability({
-      command: "verify-wasm-leaf",
-      full: wasmFull,
-      cacheDir: wasmCacheDirArg,
-      toolVersion: VERSION,
-    });
+    const wasmVerifyCache = allowUnboundedMemory
+      ? null
+      : createVerifyCacheCapability({
+          command: "verify-wasm-leaf",
+          full: wasmFull,
+          cacheDir: wasmCacheDirArg,
+          toolVersion: VERSION,
+        });
     let result: ReturnType<typeof verifyWasmModuleLeaf>;
     try {
       result = verifyWasmModuleLeaf(bytes, {
@@ -2969,6 +3250,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const requirePadded = args.includes("--require-padded");
   const noSimd = args.includes("--no-simd");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
@@ -3083,6 +3365,7 @@ function validateWasmCommand(args: readonly string[]): number {
     requirePadded,
     maxModuleBytes,
     allowBoundedMemoryGrow,
+    allowUnboundedMemory,
     hostImports,
     features: wasmFeatures,
   });

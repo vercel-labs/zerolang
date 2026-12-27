@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "month_zero",
+      "buffers": {},
+      "params": { "year": 2024, "month": 0 },
+      "returns": { "days": 0 }
+    },
+    {
+      "name": "month_13",
+      "buffers": {},
+      "params": { "year": 2024, "month": 13 },
+      "returns": { "days": 0 }
+    },
+    {
+      "name": "jan_31",
+      "buffers": {},
+      "params": { "year": 2025, "month": 1 },
+      "returns": { "days": 31 }
+    },
+    {
+      "name": "feb_common_2023",
+      "buffers": {},
+      "params": { "year": 2023, "month": 2 },
+      "returns": { "days": 28 }
+    },
+    {
+      "name": "feb_leap_2024",
+      "buffers": {},
+      "params": { "year": 2024, "month": 2 },
+      "returns": { "days": 29 }
+    },
+    {
+      "name": "feb_century_1900",
+      "buffers": {},
+      "params": { "year": 1900, "month": 2 },
+      "returns": { "days": 28 }
+    },
+    {
+      "name": "feb_400_2000",
+      "buffers": {},
+      "params": { "year": 2000, "month": 2 },
+      "returns": { "days": 29 }
+    },
+    {
+      "name": "feb_year_0",
+      "buffers": {},
+      "params": { "year": 0, "month": 2 },
+      "returns": { "days": 29 }
+    },
+    {
+      "name": "mar_31",
+      "buffers": {},
+      "params": { "year": 2025, "month": 3 },
+      "returns": { "days": 31 }
+    },
+    {
+      "name": "apr_30",
+      "buffers": {},
+      "params": { "year": 2025, "month": 4 },
+      "returns": { "days": 30 }
+    },
+    {
+      "name": "jun_30",
+      "buffers": {},
+      "params": { "year": 2025, "month": 6 },
+      "returns": { "days": 30 }
+    },
+    {
+      "name": "jul_31",
+      "buffers": {},
+      "params": { "year": 2025, "month": 7 },
+      "returns": { "days": 31 }
+    },
+    {
+      "name": "aug_31",
+      "buffers": {},
+      "params": { "year": 2025, "month": 8 },
+      "returns": { "days": 31 }
+    },
+    {
+      "name": "sep_30",
+      "buffers": {},
+      "params": { "year": 2025, "month": 9 },
+      "returns": { "days": 30 }
+    },
+    {
+      "name": "nov_30",
+      "buffers": {},
+      "params": { "year": 2025, "month": 11 },
+      "returns": { "days": 30 }
+    },
+    {
+      "name": "dec_31",
+      "buffers": {},
+      "params": { "year": 2025, "month": 12 },
+      "returns": { "days": 31 }
+    }
+  ]
+}

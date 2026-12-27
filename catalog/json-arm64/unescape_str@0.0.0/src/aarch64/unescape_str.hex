@@ -1,0 +1,52 @@
+; json-arm64/unescape_str (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable >= len), x1 = src (readable >= len), x2 = len -> x0 = decoded len or -1
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 7f 00 02 eb ; loop: cmp x3, x2
+000c: a2 05 00 54 ; b.hs done
+0010: 25 68 63 38 ; ldrb w5, [x1, x3]
+0014: bf 80 00 71 ; cmp w5, #0x20
+0018: 03 05 00 54 ; b.lo err
+001c: bf 88 00 71 ; cmp w5, #0x22
+0020: c0 04 00 54 ; b.eq err
+0024: bf 70 01 71 ; cmp w5, #0x5c
+0028: c1 03 00 54 ; b.ne emit
+002c: 63 04 00 91 ; add x3, x3, #1
+0030: 7f 00 02 eb ; cmp x3, x2
+0034: 22 04 00 54 ; b.hs err
+0038: 25 68 63 38 ; ldrb w5, [x1, x3]
+003c: bf 88 00 71 ; cmp w5, #0x22
+0040: 00 03 00 54 ; b.eq emit
+0044: bf 70 01 71 ; cmp w5, #0x5c
+0048: c0 02 00 54 ; b.eq emit
+004c: bf bc 00 71 ; cmp w5, #0x2f
+0050: 80 02 00 54 ; b.eq emit
+0054: bf 88 01 71 ; cmp w5, #0x62
+0058: 61 00 00 54 ; b.ne chk_f
+005c: 05 01 80 52 ; movz w5, #0x08
+0060: 10 00 00 14 ; b emit
+0064: bf 98 01 71 ; chk_f: cmp w5, #0x66
+0068: 61 00 00 54 ; b.ne chk_n
+006c: 85 01 80 52 ; movz w5, #0x0c
+0070: 0c 00 00 14 ; b emit
+0074: bf b8 01 71 ; chk_n: cmp w5, #0x6e
+0078: 61 00 00 54 ; b.ne chk_r
+007c: 45 01 80 52 ; movz w5, #0x0a
+0080: 08 00 00 14 ; b emit
+0084: bf c8 01 71 ; chk_r: cmp w5, #0x72
+0088: 61 00 00 54 ; b.ne chk_t
+008c: a5 01 80 52 ; movz w5, #0x0d
+0090: 04 00 00 14 ; b emit
+0094: bf d0 01 71 ; chk_t: cmp w5, #0x74
+0098: 01 01 00 54 ; b.ne err
+009c: 25 01 80 52 ; movz w5, #0x09
+00a0: 9f 00 02 eb ; emit: cmp x4, x2
+00a4: a2 00 00 54 ; b.hs err
+00a8: 05 68 24 38 ; strb w5, [x0, x4]
+00ac: 84 04 00 91 ; add x4, x4, #1
+00b0: 63 04 00 91 ; add x3, x3, #1
+00b4: d5 ff ff 17 ; b loop
+00b8: 00 00 80 92 ; err: movn x0, #0
+00bc: c0 03 5f d6 ; ret
+00c0: e0 03 04 aa ; done: mov x0, x4
+00c4: c0 03 5f d6 ; ret

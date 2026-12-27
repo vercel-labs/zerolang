@@ -853,7 +853,11 @@ export type WasmPolicyCheck =
  * Fails closed on address-type mismatch, negative or non-integer page counts, missing explicit
  * `max` when required, `min > max` (full 64-bit), or `max > profile.memory.maxPages`.
  */
-export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfile): WasmPolicyCheck {
+export function validateWasmMemoryLimits(
+  limits: WasmLimits,
+  profile: WasmProfile,
+  allowUnboundedMemory: boolean = false,
+): WasmPolicyCheck {
   const isMem64 = limits.memory64 === true;
   if (isMem64 && profile.memory.addressType === "i32") {
     return {
@@ -898,7 +902,12 @@ export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfil
     };
   }
   if (limits.max === null) {
-    if (profile.memory.requireExplicitMax) {
+    const canRelaxNoMax =
+      allowUnboundedMemory &&
+      profile.threads !== true &&
+      limits.shared !== true &&
+      (limits.memory64 === true) === (profile.memory.addressType === "i64");
+    if (profile.memory.requireExplicitMax && !canRelaxNoMax) {
       return {
         ok: false,
         code: "memory-unbounded",
@@ -963,6 +972,7 @@ export function validateWasmImportForProfile(
   funcType: WasmFuncType | null,
   profile: WasmProfile,
   hostImports?: readonly BrowserHostImportSpec[],
+  allowUnboundedMemory: boolean = false,
 ): WasmPolicyCheck {
   if (profile.imports.allowWasi === false && isWasiModuleName(imp.module)) {
     return {
@@ -984,7 +994,7 @@ export function validateWasmImportForProfile(
         message: `profile ${profile.id} allows env.memory import only when declared unshared`,
       };
     }
-    return validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
+    return validateWasmMemoryLimits(imp.desc.memoryType.limits, profile, allowUnboundedMemory);
   }
   if (
     profile.imports.allowSharedMemoryImport === true &&

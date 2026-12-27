@@ -1,0 +1,8 @@
+; json-arm64/is_key_sep (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = 1 if byte == 0x3A (':'), else 0
+0000: 1f e8 00 71 ; cmp w0, #0x3a
+0004: 60 00 00 54 ; b.eq ret_one
+0008: 00 00 80 d2 ; movz x0, #0
+000c: c0 03 5f d6 ; ret
+0010: 20 00 80 d2 ; ret_one: movz x0, #1
+0014: c0 03 5f d6 ; ret

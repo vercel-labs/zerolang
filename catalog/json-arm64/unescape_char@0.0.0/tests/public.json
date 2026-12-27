@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "quote", "buffers": {}, "params": { "byte": 34 }, "returns": { "decoded": 34 } },
+    { "name": "backslash", "buffers": {}, "params": { "byte": 92 }, "returns": { "decoded": 92 } },
+    { "name": "slash", "buffers": {}, "params": { "byte": 47 }, "returns": { "decoded": 47 } },
+    { "name": "bs_b", "buffers": {}, "params": { "byte": 98 }, "returns": { "decoded": 8 } },
+    { "name": "ff_f", "buffers": {}, "params": { "byte": 102 }, "returns": { "decoded": 12 } },
+    { "name": "lf_n", "buffers": {}, "params": { "byte": 110 }, "returns": { "decoded": 10 } },
+    { "name": "cr_r", "buffers": {}, "params": { "byte": 114 }, "returns": { "decoded": 13 } },
+    { "name": "tab_t", "buffers": {}, "params": { "byte": 116 }, "returns": { "decoded": 9 } },
+    { "name": "u_not_single_char", "buffers": {}, "params": { "byte": 117 }, "returns": { "decoded": -1 } },
+    { "name": "letter_a_invalid", "buffers": {}, "params": { "byte": 97 }, "returns": { "decoded": -1 } },
+    { "name": "digit_0_invalid", "buffers": {}, "params": { "byte": 48 }, "returns": { "decoded": -1 } },
+    { "name": "upper_N_invalid", "buffers": {}, "params": { "byte": 78 }, "returns": { "decoded": -1 } },
+    { "name": "nul_invalid", "buffers": {}, "params": { "byte": 0 }, "returns": { "decoded": -1 } },
+    { "name": "max_0xff_invalid", "buffers": {}, "params": { "byte": 255 }, "returns": { "decoded": -1 } }
+  ]
+}

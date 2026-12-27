@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "inside",
+      "params": {
+        "px": 15,
+        "py": 25,
+        "rx": 10,
+        "ry": 20,
+        "rw": 100,
+        "rh": 50
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "top_left_inclusive",
+      "params": {
+        "px": 10,
+        "py": 20,
+        "rx": 10,
+        "ry": 20,
+        "rw": 10,
+        "rh": 10
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "right_edge_exclusive",
+      "params": {
+        "px": 20,
+        "py": 25,
+        "rx": 10,
+        "ry": 20,
+        "rw": 10,
+        "rh": 10
+      },
+      "returns": {
+        "hit": 0
+      }
+    },
+    {
+      "name": "negative_coords_inside",
+      "params": {
+        "px": {
+          "u64": "0xfffffffffffffffb"
+        },
+        "py": {
+          "u64": "0xfffffffffffffffe"
+        },
+        "rx": {
+          "u64": "0xfffffffffffffff6"
+        },
+        "ry": {
+          "u64": "0xfffffffffffffff6"
+        },
+        "rw": 10,
+        "rh": 10
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "zero_width",
+      "params": {
+        "px": 10,
+        "py": 20,
+        "rx": 10,
+        "ry": 20,
+        "rw": 0,
+        "rh": 10
+      },
+      "returns": {
+        "hit": 0
+      }
+    }
+  ]
+}

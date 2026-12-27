@@ -1,0 +1,50 @@
+; json/unescape_str (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= len), rsi = src (readable >= len), rdx = len -> rax = decoded len or -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 49 39 d0             ; loop: cmp r8, rdx
+0008: 73 72                ; jae done
+000a: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+000f: 83 f9 20             ; cmp ecx, 0x20
+0012: 72 61                ; jb err
+0014: 83 f9 22             ; cmp ecx, 0x22
+0017: 74 5c                ; je err
+0019: 83 f9 5c             ; cmp ecx, 0x5c
+001c: 75 47                ; jne emit
+001e: 49 ff c0             ; inc r8
+0021: 49 39 d0             ; cmp r8, rdx
+0024: 73 4f                ; jae err
+0026: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+002b: 83 f9 22             ; cmp ecx, 0x22
+002e: 74 35                ; je emit
+0030: 83 f9 5c             ; cmp ecx, 0x5c
+0033: 74 30                ; je emit
+0035: 83 f9 2f             ; cmp ecx, 0x2f
+0038: 74 2b                ; je emit
+003a: 83 f9 62             ; cmp ecx, 0x62
+003d: 75 04                ; jne chk_f
+003f: b1 08                ; mov cl, 0x08
+0041: eb 22                ; jmp emit
+0043: 83 f9 66             ; chk_f: cmp ecx, 0x66
+0046: 75 04                ; jne chk_n
+0048: b1 0c                ; mov cl, 0x0c
+004a: eb 19                ; jmp emit
+004c: 83 f9 6e             ; chk_n: cmp ecx, 0x6e
+004f: 75 04                ; jne chk_r
+0051: b1 0a                ; mov cl, 0x0a
+0053: eb 10                ; jmp emit
+0055: 83 f9 72             ; chk_r: cmp ecx, 0x72
+0058: 75 04                ; jne chk_t
+005a: b1 0d                ; mov cl, 0x0d
+005c: eb 07                ; jmp emit
+005e: 83 f9 74             ; chk_t: cmp ecx, 0x74
+0061: 75 12                ; jne err
+0063: b1 09                ; mov cl, 0x09
+0065: 48 39 d0             ; emit: cmp rax, rdx
+0068: 73 0b                ; jae err
+006a: 88 0c 07             ; mov byte ptr [rdi + rax], cl
+006d: 48 ff c0             ; inc rax
+0070: 49 ff c0             ; inc r8
+0073: eb 90                ; jmp loop
+0075: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+007c: c3                   ; done: ret

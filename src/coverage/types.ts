@@ -292,6 +292,8 @@ export type CoverageSummaryReport = {
   selector_mode: SelectorMode;
   scope: CoverageScope;
   complete: boolean;
+  whole_run_complete?: boolean;
+  whole_image_verified?: boolean;
   truncated: boolean;
   saturated: boolean;
   exclusions_digest: string | null;

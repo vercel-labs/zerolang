@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/days_in_month",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:604df46240cdb50c5753c8005d06b208312007c5b61796b1cbeacc87a4dea2da",
+    "intent.md": "sha256:79d7d89df02eaa3097bbf236658edb40658828aa3dcde1d1555b332347bb6de6",
+    "tests/public.json": "sha256:89b68837628d9e440db95fd0238633728b9925947afa9bf1c0f741354d2c9d55",
+    "x86_64/code.hex": "sha256:128d399b30bb534d8b049e6e91c371ac6f61eaf58a7bf64c8f9c07478a5f7b90",
+    "x86_64/convention.md": "sha256:8b3dde4e2eaedca1d7880c17c34613e3bc36e41e6244f8cfe0da997173b2bf16",
+    "x86_64/proof-card.md": "sha256:257c41f82c384e82ce3eabff268de937435723c622a65fac3658cc894ad31a65"
+  },
+  "bundle_digest": "sha256:45ee44ccc47040871ea1c775a23e462f3f25e993861db5baba91bc6c20032102",
+  "tests_digest": "sha256:57412f44a252725a15ee1e4e9e87ccbdbd770def20d5f48f2c854c58c87d90d9"
+}

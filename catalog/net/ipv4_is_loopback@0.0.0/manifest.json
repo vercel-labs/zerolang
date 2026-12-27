@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv4_is_loopback",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:100663cf6ff2c553722274b62b62b4657697f1c928423501c213675946f7eed2",
+    "intent.md": "sha256:8131b9708d02fba84e4b64652e701781ad3f0aa175111c269eb8907b29c06692",
+    "tests/public.json": "sha256:4afe51d8a6314f888f1d26f81cc14746918a238d7261555265c07842e07ec84c",
+    "x86_64/code.hex": "sha256:b3cdd2d07d5559334fcdb74532f121b769e10aff50f86797a8a806b6d57e2c53",
+    "x86_64/convention.md": "sha256:f6fa059356c1147529fdee69f13a107eece1ef90334b258df7d68aed098b1a6d",
+    "x86_64/proof-card.md": "sha256:8d7ff4a697ca0bedc3c860ebec854d646d8e185a9dfe108d6027dbd2b0c56d12"
+  },
+  "bundle_digest": "sha256:0837055b27e0963e073f4997f59feee6745a057038718d7343a71a6aa497112e",
+  "tests_digest": "sha256:3559370372987bf369c2372f94944622f2dac9ac7db0d8ebf312de33a2a3d95b"
+}
