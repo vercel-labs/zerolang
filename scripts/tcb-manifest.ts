@@ -154,22 +154,14 @@ function stripCommentsPreserveLines(source: string): string {
   return out.join("");
 }
 
-function isAllInlineTypeSpecifiers(clause: string): boolean {
-  const trimmed = clause.trim();
-  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
-  const inner = trimmed.slice(1, -1).trim();
-  if (inner.length === 0) return true;
-  const items = inner.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-  if (items.length === 0) return true;
-  for (const item of items) {
-    if (!/^type\s+/.test(item)) return false;
-  }
-  return true;
-}
-
+// Match exact ES/TS `import ... from "..."` and `export ... from "..."` statements
+// without spanning across preceding `export type` / `export interface` declarations.
+// Only top-level `import type` and `export type` are erased completely at runtime;
+// `import { type X } from "..."` and `import {} from "..."` still evaluate the target
+// module in Node and therefore stay in `runtime_static`.
 const STATIC_IMPORT_EXPORT_RE =
-  /\b(?:import|export)\s+(type\s+)?([\s\S]*?)\bfrom\s*["']([^"']+)["']/g;
-const SIDE_EFFECT_IMPORT_RE = /\bimport\s*["']([^"']+)["']/g;
+  /(?:^|[;\r\n])\s*(?:import|export)\s+(type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][A-Za-z0-9_$]*)?|\{[^{};=]*\}|[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][A-Za-z0-9_$]*|\{[^{};=]*\}))?)\s*from\s*["']([^"']+)["']/g;
+const SIDE_EFFECT_IMPORT_RE = /(?:^|[;\r\n])\s*import\s*["']([^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
 const WORKER_URL_RE = /\bnew\s+URL\s*\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url\s*\)/g;
 
@@ -203,9 +195,8 @@ export function extractLocalEdges(
   let m: RegExpExecArray | null;
   while ((m = STATIC_IMPORT_EXPORT_RE.exec(stripped)) !== null) {
     const hasTopType = m[1] !== undefined;
-    const clause = m[2] ?? "";
-    const spec = m[3] as string;
-    const kind: EdgeKind = hasTopType || isAllInlineTypeSpecifiers(clause) ? "type_only" : "runtime_static";
+    const spec = m[2] as string;
+    const kind: EdgeKind = hasTopType ? "type_only" : "runtime_static";
     record(spec, kind);
   }
 

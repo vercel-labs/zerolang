@@ -24,6 +24,10 @@ test("tcb-manifest produces deterministic runtime closure and trusted-blob censu
     m1.edges.workerUrls.some((e) => e.to === "src/verify/verify-worker.ts"),
     "worker URL edge to src/verify/verify-worker.ts must be captured",
   );
+  assert.ok(
+    m1.runtimeTcb.files.some((f) => f.path === "src/wasm/wasi.ts"),
+    "runtime WASI import from src/wasm/verify-leaf.ts must be in runtimeTcb",
+  );
   assert.ok(m1.nativeHelpers.fileCount >= 8, "native C/header helpers must be enumerated");
   assert.ok(m1.trustedBlobs.startupEnvelopes.length >= 12, "startup envelopes must be censused");
   assert.equal(
@@ -53,20 +57,23 @@ test("tcb-manifest distinguishes type-only vs runtime/dynamic/worker edges and f
       join(srcDir, "entry.ts"),
       [
         'import type { TypeOnlyA } from "./type-only-a.ts";',
-        'import { type TypeOnlyB } from "./type-only-b.ts";',
+        'import { type InlineTypeB } from "./inline-type-b.ts";',
+        'import {} from "./empty-braces.ts";',
+        "export type PrecedingAlias = { a: number };",
         'import { runtimeFn } from "./runtime-dep.ts";',
-        'export type { TypeOnlyA, TypeOnlyB };',
-        'export async function load() {',
+        "export type { TypeOnlyA, InlineTypeB };",
+        "export async function load() {",
         '  const m = await import("./dynamic-dep.ts");',
         '  const w = new URL("./worker-dep.ts", import.meta.url);',
-        '  return [runtimeFn(), m, w];',
+        "  return [runtimeFn(), m, w];",
         "}",
         "",
       ].join("\n"),
       "utf8",
     );
     writeFileSync(join(srcDir, "type-only-a.ts"), "export type TypeOnlyA = { a: number };\n", "utf8");
-    writeFileSync(join(srcDir, "type-only-b.ts"), "export type TypeOnlyB = { b: string };\n", "utf8");
+    writeFileSync(join(srcDir, "inline-type-b.ts"), "export type InlineTypeB = { b: string };\n", "utf8");
+    writeFileSync(join(srcDir, "empty-braces.ts"), "export const sideEffect = 1;\n", "utf8");
     writeFileSync(join(srcDir, "runtime-dep.ts"), "export function runtimeFn(): number { return 1; }\n", "utf8");
     writeFileSync(join(srcDir, "dynamic-dep.ts"), "export const dyn = 2;\n", "utf8");
     writeFileSync(join(srcDir, "worker-dep.ts"), "export const worker = 3;\n", "utf8");
@@ -75,12 +82,13 @@ test("tcb-manifest distinguishes type-only vs runtime/dynamic/worker edges and f
     assert.equal(m.ok, true);
     const runtimePaths = new Set(m.runtimeTcb.files.map((f) => f.path));
     assert.equal(runtimePaths.has("src/entry.ts"), true);
-    assert.equal(runtimePaths.has("src/runtime-dep.ts"), true);
+    assert.equal(runtimePaths.has("src/runtime-dep.ts"), true, "import after export type must remain runtime_static");
+    assert.equal(runtimePaths.has("src/inline-type-b.ts"), true, "inline `import { type X }` evaluates module in Node and stays in runtime TCB");
+    assert.equal(runtimePaths.has("src/empty-braces.ts"), true, "empty-brace `import {}` evaluates module in Node and stays in runtime TCB");
     assert.equal(runtimePaths.has("src/dynamic-dep.ts"), true, "dynamic import must enter runtime TCB");
     assert.equal(runtimePaths.has("src/worker-dep.ts"), true, "worker URL must enter runtime TCB");
-    assert.equal(runtimePaths.has("src/type-only-a.ts"), false, "import type must stay out of runtime TCB");
-    assert.equal(runtimePaths.has("src/type-only-b.ts"), false, "all-type named import must stay out of runtime TCB");
-    assert.deepEqual(m.allReachable.typeOnlyExtraFiles, ["src/type-only-a.ts", "src/type-only-b.ts"]);
+    assert.equal(runtimePaths.has("src/type-only-a.ts"), false, "top-level import type must stay out of runtime TCB");
+    assert.deepEqual(m.allReachable.typeOnlyExtraFiles, ["src/type-only-a.ts"]);
     assert.equal(m.edges.dynamic.length, 1);
     assert.equal(m.edges.workerUrls.length, 1);
 
