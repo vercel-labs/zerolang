@@ -1396,6 +1396,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           }
         } else if (
           op === "test" &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.immediate === null &&
           insn.readsRegs.length === 2 &&
@@ -1404,6 +1405,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           next.cmpFact = makeCmpFact(normReg(isa, insn.readsRegs[0]!), 0, true);
         } else if (
           (op === "cmp" || op === "subs") &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.srcWidth === 64 &&
           !insn.operandModifier &&
@@ -1412,7 +1414,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           const r0 = normReg(isa, insn.readsRegs[0]!);
           if (insn.immediate !== null && insn.readsRegs.length === 1) {
             next.cmpFact = makeCmpFact(r0, insn.immediate, false);
-          } else if (insn.readsRegs.length >= 2) {
+          } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
             next.cmpFact = r1Val.kind === "const" ? makeCmpFact(r0, r1Val.value, false) : null;
           } else {

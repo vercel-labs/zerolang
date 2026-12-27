@@ -11,7 +11,9 @@ import { test } from "node:test";
 
 import {
   WASM32_BROWSER_PROFILE,
+  WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
+  WASM32_THREADS_PROFILE,
   parseWasmStructBoundsJson,
   validateWasmAllowedImports,
   verifyWasmLeaf,
@@ -916,4 +918,353 @@ test("security review: unknown localVersion (-1) from select across reassigned v
     assert.equal(rVer.ok, false, "unknown localVersion (-1) must never match itself as same-base disjoint");
     assert.equal(rVer.code, "memory-out-of-bounds");
   }
+});
+
+test("security review: non-constant call_indirect to impure target invalidates struct-field bounds", () => {
+  const bounds: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Root" }],
+    structs: [
+      {
+        name: "Root",
+        size: 32,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Child" }],
+        intFields: [{ offset: 4, width: 1, lo: 0, hi: 3 }],
+      },
+      { name: "Child", size: 16, access: "read_write", pointerFields: [], intFields: [] },
+    ],
+  };
+
+  // Module:
+  //  func 0 (pure): () -> () { nop; end }
+  //  func 1 (writer): () -> () { i32.const 0; i32.const 99; i32.store offset=0; end }
+  //  table 0: funcref [0, 1] (immutable local)
+  //  func 2 ("entry"): (root: i32, idx: i32) -> i32 {
+  //    local.get 1; call_indirect type=0 table=0;
+  //    local.get 0; i32.load offset=0; i32.load offset=0; return; end
+  //  }
+  const makeIndirectMod = (tableFuncs: readonly number[]): number[] => [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [2, ...funcType([], []), ...funcType([0x7f, 0x7f], [0x7f])]),
+    ...sec(3, [3, 0, 0, 1]),
+    ...sec(4, [1, 0x70, 0x01, tableFuncs.length, tableFuncs.length]),
+    ...sec(5, [1, 0x01, 1, 1]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 2]),
+    ...sec(9, [1, 0x00, 0x41, 0x00, 0x0b, tableFuncs.length, ...tableFuncs]),
+    ...sec(10, [
+      3,
+      ...bodyOf([0x00, 0x01, 0x0b]),
+      ...bodyOf([0x00, 0x41, 0x00, 0x41, 0x63, 0x36, 0x02, 0x00, 0x0b]),
+      ...bodyOf([
+        0x00,
+        0x20, 0x01, // non-constant table index
+        0x11, 0x00, 0x00, // call_indirect type=0 table=0
+        0x20, 0x00, // Root*
+        0x28, 0x02, 0x00, // reload Root.pointerField(0)
+        0x28, 0x02, 0x00, // dereference reloaded pointer
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+
+  // Negative: table contains writer func 1 -> must invalidate struct-field bounds
+  const badRes = verifyWasmModuleLeaf(makeIndirectMod([0, 1]), {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(badRes.ok, false, "non-constant call_indirect to impure target must invalidate struct-field bounds");
+  assert.equal(badRes.code, "memory-out-of-bounds");
+
+  // Positive control: table contains only pure func 0 -> struct-field bounds remain valid
+  const okRes = verifyWasmModuleLeaf(makeIndirectMod([0, 0]), {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(okRes.ok, true, `call_indirect to pure-only table targets should preserve struct bounds: ${okRes.message}`);
+});
+
+test("security review: transitive callee purity invalidates struct bounds through pure-looking wrappers", () => {
+  const bounds: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Root" }],
+    structs: [
+      {
+        name: "Root",
+        size: 32,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Child" }],
+        intFields: [],
+      },
+      { name: "Child", size: 16, access: "read_write", pointerFields: [], intFields: [] },
+    ],
+  };
+
+  // func 0 (writer): () -> () { i32.const 0; i32.const 7; i32.store; end }
+  // func 1 (wrapper): () -> () { call 0; end }  <-- no direct stores, only calls writer!
+  // func 2 (entry): (root: i32) -> i32 { call 1; local.get 0; i32.load 0; i32.load 0; return; end }
+  const mod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [2, ...funcType([], []), ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [3, 0, 0, 1]),
+    ...sec(5, [1, 0x01, 1, 1]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 2]),
+    ...sec(10, [
+      3,
+      ...bodyOf([0x00, 0x41, 0x00, 0x41, 0x07, 0x36, 0x02, 0x00, 0x0b]),
+      ...bodyOf([0x00, 0x10, 0x00, 0x0b]),
+      ...bodyOf([
+        0x00,
+        0x10, 0x01, // call wrapper (transitively writes memory!)
+        0x20, 0x00, // Root*
+        0x28, 0x02, 0x00, // reload Root.pointerField(0)
+        0x28, 0x02, 0x00, // dereference reloaded pointer
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+
+  const rWrap = verifyWasmModuleLeaf(mod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(rWrap.ok, false, "calling a wrapper that transitively writes memory must invalidate struct bounds");
+  assert.equal(rWrap.code, "memory-out-of-bounds");
+
+  // Also test pure-only profile refuses calling a wrapper around a memory writer
+  const pureOnlyMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([], [])]),
+    ...sec(3, [3, 0, 0, 0]),
+    ...sec(5, [1, 0x01, 1, 1]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 2]),
+    ...sec(10, [
+      3,
+      ...bodyOf([0x00, 0x41, 0x00, 0x41, 0x07, 0x36, 0x02, 0x00, 0x0b]),
+      ...bodyOf([0x00, 0x10, 0x00, 0x0b]),
+      ...bodyOf([0x00, 0x10, 0x01, 0x0b]),
+    ]),
+  ];
+  const rPure = verifyWasmModuleLeaf(pureOnlyMod, {
+    profile: WASM32_LEAF_PROFILE,
+    funcSelector: "entry",
+  });
+  assert.equal(rPure.ok, false, "pure-only profile must refuse calling a wrapper around a memory writer");
+  assert.equal(rPure.code, "side-effect-disallowed");
+});
+
+test("security review: struct bounds facts are dropped on memory.grow and growable subregion mismatch", () => {
+  const bounds: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Root" }],
+    structs: [
+      {
+        name: "Root",
+        size: 32,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Child" }],
+        intFields: [{ offset: 4, width: 1, lo: 0, hi: 3 }],
+      },
+      { name: "Child", size: 16, access: "read_write", pointerFields: [], intFields: [] },
+    ],
+  };
+
+  // 1. Direct memory.grow inside function must drop struct-field bounds and struct_ptr bounds.
+  const growReloadMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x01, 1, 2]), // min=1, max=2
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([
+        0x00,
+        0x41, 0x01, // i32.const 1
+        0x40, 0x00, // memory.grow 0
+        0x1a, // drop
+        0x20, 0x00, // Root*
+        0x28, 0x02, 0x00, // reload Root.pointerField(0)
+        0x28, 0x02, 0x00, // dereference
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+  const rGrowReload = verifyWasmModuleLeaf(growReloadMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    allowBoundedMemoryGrow: true,
+    structBounds: bounds,
+  });
+  assert.equal(rGrowReload.ok, false, "struct bounds must not survive memory.grow");
+  assert.equal(rGrowReload.code, "memory-out-of-bounds");
+
+  // 2. Direct dereference of pre-existing struct_ptr after memory.grow must also fail closed.
+  const growDerefMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x01, 1, 2]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([
+        0x00,
+        0x41, 0x01,
+        0x40, 0x00,
+        0x1a,
+        0x20, 0x00, // Root*
+        0x28, 0x02, 0x00, // direct load through Root* after growth
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+  const rGrowDeref = verifyWasmModuleLeaf(growDerefMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    allowBoundedMemoryGrow: true,
+    structBounds: bounds,
+  });
+  assert.equal(rGrowDeref.ok, false, "struct_ptr bounds must be dropped on memory.grow");
+  assert.equal(rGrowDeref.code, "memory-out-of-bounds");
+
+  // 3. Growable memory (min=1, max=2, exported -> host can grow) with subregion covering only min=1 page
+  //    must refuse unpinned struct_ptr access because grown pages lie outside declared subregions.
+  const hostGrowSubRegionMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x01, 1, 2]), // min=1, max=2
+    ...sec(7, [2, ...strBytes("mem"), 0x02, 0, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([0x00, 0x20, 0x00, 0x28, 0x02, 0x00, 0x0f, 0x0b]),
+    ]),
+  ];
+  const rSubGrow = verifyWasmModuleLeaf(hostGrowSubRegionMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    memorySubRegions: [{ name: "all", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(rSubGrow.ok, false, "struct_ptr with subregions on host-growable memory must fail closed");
+  assert.equal(rSubGrow.code, "memory-region-violation");
+
+  // Positive control: fixed-size (min=1, max=1) memory with full subregion still accepts struct_ptr.
+  const fixedSubRegionMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x01, 1, 1]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([0x00, 0x20, 0x00, 0x28, 0x02, 0x00, 0x0f, 0x0b]),
+    ]),
+  ];
+  const rSubFixed = verifyWasmModuleLeaf(fixedSubRegionMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    memorySubRegions: [{ name: "all", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(rSubFixed.ok, true, `fixed-size memory with full subregion should allow struct_ptr: ${rSubFixed.message}`);
+});
+
+test("security review: shared-memory struct fields never earn trusted pointerField or intField bounds", () => {
+  const bounds: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Root" }],
+    structs: [
+      {
+        name: "Root",
+        size: 32,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Child" }],
+        intFields: [{ offset: 4, width: 1, lo: 0, hi: 3 }],
+      },
+      { name: "Child", size: 16, access: "read_write", pointerFields: [], intFields: [] },
+    ],
+  };
+
+  // Shared memory module (limits flag 0x03 = shared + has_max, min=1, max=1)
+  const sharedPtrFieldMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x03, 1, 1]), // shared linear memory!
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([
+        0x00,
+        0x20, 0x00, // Root*
+        0x28, 0x02, 0x00, // load pointerField(0) from shared memory -> must NOT be trusted as Child*!
+        0x28, 0x02, 0x00, // dereference
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+  const rSharedPtr = verifyWasmModuleLeaf(sharedPtrFieldMod, {
+    profile: WASM32_THREADS_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(rSharedPtr.ok, false, "shared-memory pointerField load must never be trusted");
+  assert.equal(rSharedPtr.code, "memory-out-of-bounds");
+
+  // Shared memory intField load must also NOT be trusted as [0..3]
+  const sharedIntFieldMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [1, 0x03, 1, 1]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([
+        0x00,
+        0x20, 0x00, // Root*
+        0x20, 0x00, // Root*
+        0x2d, 0x00, 0x04, // i32.load8_u offset=4 (intField [0..3] on unshared; [0..255] on shared!)
+        0x41, 0x04,
+        0x6c, // * 4 -> [0..1020] on shared (exceeds Root size 32!)
+        0x6a, // Root* + offset
+        0x28, 0x02, 0x00, // i32.load
+        0x0f,
+        0x0b,
+      ]),
+    ]),
+  ];
+  const rSharedInt = verifyWasmModuleLeaf(sharedIntFieldMod, {
+    profile: WASM32_THREADS_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(rSharedInt.ok, false, "shared-memory intField load must never be trusted");
+  assert.equal(rSharedInt.code, "memory-out-of-bounds");
+
+  // Imported shared linear memory must also refuse trusting struct fields
+  const importedSharedMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, ...funcType([0x7f], [0x7f])]),
+    ...sec(2, [1, ...strBytes("env"), ...strBytes("memory"), 0x02, 0x03, 1, 1]),
+    ...sec(3, [1, 0]),
+    ...sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([0x00, 0x20, 0x00, 0x28, 0x02, 0x00, 0x28, 0x02, 0x00, 0x0f, 0x0b]),
+    ]),
+  ];
+  const rSharedImported = verifyWasmModuleLeaf(importedSharedMod, {
+    profile: WASM32_THREADS_PROFILE,
+    funcSelector: "entry",
+    structBounds: bounds,
+  });
+  assert.equal(rSharedImported.ok, false, "imported shared-memory struct fields must never be trusted");
+  assert.equal(rSharedImported.code, "memory-out-of-bounds");
 });

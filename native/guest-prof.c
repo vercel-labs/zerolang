@@ -418,6 +418,15 @@ static int declared_has_net_syscall(void) {
   return 0;
 }
 
+static int declared_has_socketpair_syscall(void) {
+#ifdef SYS_socketpair
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == SYS_socketpair) return 1;
+  }
+#endif
+  return 0;
+}
+
 static int is_fs_open_syscall(int nr) {
   switch (nr) {
 #ifdef SYS_open
@@ -767,7 +776,6 @@ int main(int argc, char **argv) {
   (void)REG_NAMES;
   (void)enter_guest;
   (void)guest_landlock_output_rights;
-  (void)guest_net_worst_case_socket_bytes;
   (void)guest_net_parse_arg;
   (void)guest_net_bind_host_listener;
   (void)guest_net_spawn_relay;
@@ -835,6 +843,18 @@ int main(int argc, char **argv) {
   if (sc_rc != 0) return fail(2, "unknown-syscall", bad_sc);
 
   int needs_net = declared_has_net_syscall();
+  int needs_socket_kmem = needs_net || declared_has_socketpair_syscall();
+  uint64_t nofile_limit = needs_socket_kmem ? (uint64_t)GUEST_NET_DEFAULT_FDS : 64ULL;
+  uint64_t effective_rss_bytes = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+  if (needs_socket_kmem) {
+    uint64_t kmem_reserve = guest_net_worst_case_socket_bytes(GUEST_NET_DEFAULT_FDS);
+    if (effective_rss_bytes <= kmem_reserve ||
+        (effective_rss_bytes - kmem_reserve) < GUEST_NET_MIN_USER_RSS_BYTES) {
+      return fail(2, "memory-limit-exceeded",
+                  "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");
+    }
+    effective_rss_bytes -= kmem_reserve;
+  }
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
@@ -901,18 +921,13 @@ int main(int argc, char **argv) {
     rl.rlim_cur = cpu_secs;
     rl.rlim_max = cpu_secs + 1;
     (void)setrlimit(RLIMIT_CPU, &rl);
-    rl.rlim_cur = rl.rlim_max = needs_net ? GUEST_NET_DEFAULT_FDS : 64;
-    (void)setrlimit(RLIMIT_NOFILE, &rl);
-
-    uint64_t guest_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
-    if (needs_net) {
-      uint64_t kmem_reserve = guest_net_worst_case_socket_bytes(GUEST_NET_DEFAULT_FDS);
-      if (guest_budget <= kmem_reserve || (guest_budget - kmem_reserve) < GUEST_NET_MIN_USER_RSS_BYTES) {
-        snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
-        _exit(121);
-      }
-      guest_budget -= kmem_reserve;
+    rl.rlim_cur = rl.rlim_max = nofile_limit;
+    if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "nofile-limit-unavailable");
+      _exit(121);
     }
+
+    uint64_t guest_budget = effective_rss_bytes;
     uint64_t min_budget = (uint64_t)stack_size + 2ULL * GUEST_PAGE_BYTES;
     if (guest_budget < min_budget) {
       snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
