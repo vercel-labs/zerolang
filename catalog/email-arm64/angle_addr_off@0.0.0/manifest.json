@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "email-arm64/angle_addr_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:72e3e49ac674dfabbc7b89721140650fb19d5a50aff0fecbf1e74742dd0fd399",
+    "aarch64/proof-card.md": "sha256:5e2c3c8c2620594c36e9ed3194fd8d96286e8177a39a343c6b7d58ae5380d1a7",
+    "contract.json": "sha256:0be79a7e2d0c7a67c2a53bedd2864ebec00d228c346acdc7ab44a2e2c97e134f",
+    "intent.md": "sha256:ea48f925744642962228eeaa3aa6e9ac38fd140f83a79e3918a1fa54a9db354a",
+    "src/aarch64/angle_addr_off.hex": "sha256:27a871d227af465f58f6293003ee10b0155fe2f41fd817fe1be31f768ff6ef13",
+    "tests/public.json": "sha256:2f28090c78b1688990b312b94bbc4b0a682d78b9ca18372f2bc229c774bd7866"
+  },
+  "bundle_digest": "sha256:ee6003bde38fbc7e252b10f57db938615e1a35d83a8287566e4325f171ce3de6",
+  "tests_digest": "sha256:d14b521538a5a5059a7b7236f1237030f9f4fec412d3456ece29ac95ed4e2521"
+}
