@@ -1,0 +1,23 @@
+; codec-arm64/hex_encode_upper (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable >= 2*len), x1 = src (readable >= len), x2 = len -> x0 = 2*len
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 7f 00 02 eb ; loop: cmp x3, x2
+0008: 22 02 00 54 ; b.hs done
+000c: 24 68 63 38 ; ldrb w4, [x1, x3]
+0010: 85 7c 04 53 ; lsr w5, w4, #4
+0014: bf 28 00 71 ; cmp w5, #10
+0018: 43 00 00 54 ; b.lo hi_dig
+001c: a5 1c 00 11 ; add w5, w5, #7
+0020: a5 c0 00 11 ; hi_dig: add w5, w5, #0x30
+0024: 86 0c 00 12 ; and w6, w4, #0x0f
+0028: df 28 00 71 ; cmp w6, #10
+002c: 43 00 00 54 ; b.lo lo_dig
+0030: c6 1c 00 11 ; add w6, w6, #7
+0034: c6 c0 00 11 ; lo_dig: add w6, w6, #0x30
+0038: c6 5c 18 53 ; lsl w6, w6, #8
+003c: a5 00 06 2a ; orr w5, w5, w6
+0040: 05 78 23 78 ; strh w5, [x0, x3, lsl #1]
+0044: 63 04 00 91 ; add x3, x3, #1
+0048: ef ff ff 17 ; b loop
+004c: 40 00 02 8b ; done: add x0, x2, x2
+0050: c0 03 5f d6 ; ret

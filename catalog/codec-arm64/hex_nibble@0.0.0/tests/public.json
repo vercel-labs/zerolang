@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "digit_0", "buffers": {}, "params": { "byte": 48 }, "returns": { "nibble": 0 } },
+    { "name": "digit_9", "buffers": {}, "params": { "byte": 57 }, "returns": { "nibble": 9 } },
+    { "name": "upper_A", "buffers": {}, "params": { "byte": 65 }, "returns": { "nibble": 10 } },
+    { "name": "upper_F", "buffers": {}, "params": { "byte": 70 }, "returns": { "nibble": 15 } },
+    { "name": "lower_a", "buffers": {}, "params": { "byte": 97 }, "returns": { "nibble": 10 } },
+    { "name": "lower_f", "buffers": {}, "params": { "byte": 102 }, "returns": { "nibble": 15 } },
+    { "name": "slash_below_0", "buffers": {}, "params": { "byte": 47 }, "returns": { "nibble": -1 } },
+    { "name": "colon_above_9", "buffers": {}, "params": { "byte": 58 }, "returns": { "nibble": -1 } },
+    { "name": "at_below_A", "buffers": {}, "params": { "byte": 64 }, "returns": { "nibble": -1 } },
+    { "name": "upper_G_above_F", "buffers": {}, "params": { "byte": 71 }, "returns": { "nibble": -1 } },
+    { "name": "backtick_below_a", "buffers": {}, "params": { "byte": 96 }, "returns": { "nibble": -1 } },
+    { "name": "lower_g_above_f", "buffers": {}, "params": { "byte": 103 }, "returns": { "nibble": -1 } }
+  ]
+}
