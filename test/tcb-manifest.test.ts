@@ -102,6 +102,23 @@ test("tcb-manifest distinguishes type-only vs runtime/dynamic/worker edges and f
     assert.equal(mBad.ok, false, "unresolved import must set ok: false");
     assert.equal(mBad.edges.unresolved.length, 1);
     assert.equal(mBad.edges.unresolved[0]!.to, "src/does-not-exist.ts");
+
+    // Negative control 2: unresolved import inside a file reached only via a type-only edge MUST also fail closed.
+    writeFileSync(
+      join(srcDir, "type-holder.ts"),
+      'import type { Missing } from "./missing-type-dep.ts";\nexport type Holder = Missing;\n',
+      "utf8",
+    );
+    writeFileSync(
+      join(srcDir, "entry-type-broken.ts"),
+      'import type { Holder } from "./type-holder.ts";\nexport type Out = Holder;\n',
+      "utf8",
+    );
+    const mTypeBad = buildTcbManifest(work, ["src/entry-type-broken.ts"]);
+    assert.equal(mTypeBad.ok, false, "unresolved import inside type-only reachable file must set ok: false");
+    assert.equal(mTypeBad.edges.unresolved.length, 1);
+    assert.equal(mTypeBad.edges.unresolved[0]!.from, "src/type-holder.ts");
+    assert.equal(mTypeBad.edges.unresolved[0]!.to, "src/missing-type-dep.ts");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -350,10 +350,18 @@ export function buildTcbManifest(
     return res;
   };
 
+  const unresolvedSeen = new Set<string>();
+  const recordUnresolved = (u: ImportEdge): void => {
+    const key = `${u.from}|${u.kind}|${u.to}`;
+    if (unresolvedSeen.has(key)) return;
+    unresolvedSeen.add(key);
+    unresolvedEdges.push(u);
+  };
+
   while (runtimeQueue.length > 0) {
     const cur = runtimeQueue.shift()!;
     const { resolved, unresolved } = getEdges(cur);
-    for (const u of unresolved) unresolvedEdges.push(u);
+    for (const u of unresolved) recordUnresolved(u);
     for (const e of resolved) {
       if (e.kind === "type_only") {
         typeOnlyCount += 1;
@@ -380,7 +388,8 @@ export function buildTcbManifest(
 
   while (allQueue.length > 0) {
     const cur = allQueue.shift()!;
-    const { resolved } = getEdges(cur);
+    const { resolved, unresolved } = getEdges(cur);
+    for (const u of unresolved) recordUnresolved(u);
     for (const e of resolved) {
       if (!allSet.has(e.to)) {
         allSet.add(e.to);
