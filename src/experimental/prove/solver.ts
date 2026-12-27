@@ -1600,7 +1600,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
 
   const LIA_FASTPATH_CAP_MS = 1_500;
   /* The share of a VC's deadline the reduction may spend before the original formula is asked. */
-  const REDUCTION_BUDGET_SHARE = 0.5;
+  const REDUCTION_BUDGET_SHARE = 0.75;
   const allowLiaFastpath = opts.disableLiaFastpath !== true && vc.kind === "proof" && opts.solver === "z3";
 
   function runWithCumulativeBudget(
@@ -1917,7 +1917,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
 
   const LIA_FASTPATH_CAP_MS = 1_500;
   /* The share of a VC's deadline the reduction may spend before the original formula is asked. */
-  const REDUCTION_BUDGET_SHARE = 0.5;
+  const REDUCTION_BUDGET_SHARE = 0.75;
   const allowLiaFastpath =
     opts.disableLiaFastpath !== true &&
     !crosscheckEnabled &&
@@ -1932,20 +1932,21 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     queryStarter: AsyncQueryStarter = starter,
     recordSink: SolvedQueryRecord[] | null = null,
     localAbort?: BatchAbortSignal,
+    queryDeadline: VcDeadline = deadline,
   ): Promise<SmtCheckResult> {
     if ((extAbort !== undefined && extAbort.aborted) || (localAbort !== undefined && localAbort.aborted)) {
       return { status: "timeout", ms: 0, detail: "cancelled" };
     }
     // 0. Speed step 2: Gate 0-checked QF_AUFBV -> QF_AUFLIA fast path for proof VCs (never non_vacuity / refuteSmt2).
     if (allowLiaFastpath && role !== "refute_confirmation" && role !== "callee_refute_confirmation") {
-      const remLia = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      const remLia = rlimit !== null ? queryDeadline.limitMs : remainingBudgetMs(queryDeadline, nowFn());
       if (rlimit !== null || remLia > 0) {
         const liaSmt2 = tryCheckedLowerQfBvToQfAuflia(smt2);
         if (liaSmt2 !== null) {
           const lr = await queryStarter(
             "z3",
             liaSmt2,
-            rlimit !== null ? deadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS),
+            rlimit !== null ? queryDeadline.limitMs : Math.min(remLia, LIA_FASTPATH_CAP_MS),
             rlimit,
           ).promise;
           recordTo(recordSink, "z3", roleFor(scope, "lia_fastpath"), partIndex, liaSmt2, lr, true);
@@ -1961,12 +1962,12 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       return { status: "timeout", ms: 0, detail: "cancelled" };
     }
 
-    const rem = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+    const rem = rlimit !== null ? queryDeadline.limitMs : remainingBudgetMs(queryDeadline, nowFn());
     if (rlimit === null && rem <= 0) {
       const toRes: SmtCheckResult = {
         status: "timeout",
         ms: 0,
-        detail: `${opts.solver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted`,
+        detail: `${opts.solver} cumulative VC time limit (${String(queryDeadline.limitMs)}ms) exhausted`,
       };
       recordTo(recordSink, opts.solver, role, partIndex, smt2, toRes, reductionChecked);
       return toRes;
@@ -2004,10 +2005,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       if (r1.status !== "unsat" && r1.status !== "sat") {
         return r1;
       }
-      const rem2 = rlimit !== null ? deadline.limitMs : remainingBudgetMs(deadline, nowFn());
+      const rem2 = rlimit !== null ? queryDeadline.limitMs : remainingBudgetMs(queryDeadline, nowFn());
       const r2: SmtCheckResult =
         rlimit === null && rem2 <= 0
-          ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(deadline.limitMs)}ms) exhausted` }
+          ? { status: "timeout", ms: 0, detail: `${secondSolver} cumulative VC time limit (${String(queryDeadline.limitMs)}ms) exhausted` }
           : await queryStarter(secondSolver, smt2, rem2, rlimit).promise;
       recordTo(recordSink, secondSolver, ccRole, partIndex, smt2, r2, reductionChecked);
       totalWallMs += r2.ms;
@@ -2074,7 +2075,15 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     } else {
       // Start the cumulative solver deadline after deterministic AST reduction checking completes
       // so solver parts + fallback share one full `timeoutMs` budget.
-      deadline = createVcDeadline(opts.timeoutMs, nowFn());
+      const reductionStartMs = nowFn();
+      deadline = createVcDeadline(opts.timeoutMs, reductionStartMs);
+      /* The reduction cross-checks a weakening of the VC, and the original formula still has to
+       * be asked when it does not close: cap every reduced part (sequential or parallel) to the
+       * reduction share of the deadline so a slow part cannot starve the original VC. */
+      const reductionBudgetMs =
+        rlimit !== null ? Number.POSITIVE_INFINITY : Math.floor(deadline.limitMs * REDUCTION_BUDGET_SHARE);
+      const reductionDeadline: VcDeadline =
+        rlimit !== null ? deadline : createVcDeadline(Math.max(1, reductionBudgetMs), reductionStartMs);
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
@@ -2093,6 +2102,11 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           workers.push(
             (async () => {
               while (!partAbort.aborted && (extAbort === undefined || !extAbort.aborted)) {
+                if (rlimit === null && remainingBudgetMs(reductionDeadline, nowFn()) <= 0) {
+                  allUnsat = false;
+                  triggerAbort(partAbort);
+                  break;
+                }
                 const pos = cursor;
                 if (pos >= order.length) break;
                 cursor += 1;
@@ -2105,6 +2119,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
                   partStarter,
                   perPartRecords[p] as SolvedQueryRecord[],
                   partAbort,
+                  reductionDeadline,
                 );
                 if (solverDisagreement) {
                   allUnsat = false;
@@ -2134,10 +2149,6 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           }
         }
       } else {
-        /* The reduction cross-checks a weakening of the VC, and the original formula still has to
-         * be asked when it does not close: it may spend at most its share of the deadline. */
-        const reductionBudgetMs =
-          rlimit !== null ? Number.POSITIVE_INFINITY : Math.floor(deadline.limitMs * REDUCTION_BUDGET_SHARE);
         for (let p = 0; p < candidateParts.length; p++) {
           if (extAbort !== undefined && extAbort.aborted) {
             allUnsat = false;
@@ -2152,6 +2163,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
             p,
             candidateParts[p] as string,
             true,
+            starter,
+            null,
+            undefined,
+            reductionDeadline,
           );
           if (solverDisagreement) {
             allUnsat = false;
