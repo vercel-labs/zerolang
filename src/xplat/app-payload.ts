@@ -1,0 +1,269 @@
+/**
+ * Deterministic `ZLAPPV1` payload container (`xplat-gui-v1` / `host-abi-app-v1`) and
+ * strict byte-for-byte template-embedding / re-derivation verification for native OS
+ * app templates (e.g. `native/app-template-macos.m`).
+ *
+ * Guest bytes (`core_code`, `core_rodata`) contain zero generated code; the compiled OS
+ * host template is pinned by SHA-256 and never checked into git as a binary.
+ *
+ * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
+ */
+import { createHash } from "node:crypto";
+
+export const APP_PAYLOAD_MAGIC = "ZLAPPV1\0";
+export const APP_PAYLOAD_VERSION = 1;
+export const APP_PAYLOAD_HEADER_BYTES = 72;
+export const APP_PAYLOAD_MAX_CORE_BYTES = 0x40000; // 256 KiB
+export const APP_PAYLOAD_MAX_RODATA_BYTES = 0x100000; // 1 MiB
+export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // slots 0..46; 47..63 forbidden
+
+export const APP_PAYLOAD_FLAGS = {
+  FTZ_DAZ: 1 << 0,
+} as const;
+
+export const APP_SUB_OP_BITS = {
+  CURSOR_SHAPE: 1 << 0,
+  FULLSCREEN: 1 << 1,
+  CURSOR_LOCK: 1 << 2,
+  CLOSE_ACK: 1 << 3,
+  ALL_MASK: 0x0f,
+} as const;
+
+export type PackAppPayloadOptions = {
+  readonly coreBytes: readonly number[];
+  readonly rodataBytes?: readonly number[];
+  readonly allowedSlotIndices: readonly number[];
+  readonly allowedSubOpMask?: number;
+  readonly ftzDaz?: boolean;
+};
+
+export type PackAppPayloadResult =
+  | {
+      readonly ok: true;
+      readonly payload: Uint8Array;
+      readonly payloadSha256: string;
+      readonly bodySha256: string;
+      readonly slotMaskLo: number;
+      readonly slotMaskHi: number;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+export type VerifyAppPayloadResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly flags: number;
+      readonly slotMaskLo: number;
+      readonly slotMaskHi: number;
+      readonly allowedSubOpMask: number;
+      readonly coreBytes: Uint8Array;
+      readonly rodataBytes: Uint8Array;
+      readonly bodySha256: string;
+      readonly payloadSha256: string;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function validateByteArray(bytes: readonly number[], label: string): Uint8Array | string {
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    const v = bytes[i]!;
+    if (!Number.isInteger(v) || v < 0 || v > 255) {
+      return `${label}[${String(i)}] is not an integer byte 0..255`;
+    }
+    out[i] = v;
+  }
+  return out;
+}
+
+/**
+ * Packs verified guest `coreBytes` + `rodataBytes` and capability ceilings into the exact
+ * 72-byte-header `ZLAPPV1` binary payload consumed by `native/app-template-macos.m`.
+ */
+export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadResult {
+  const core = validateByteArray(opts.coreBytes, "coreBytes");
+  if (typeof core === "string") {
+    return { ok: false, code: "app-payload-invalid-byte", message: core };
+  }
+  if (core.length === 0 || core.length > APP_PAYLOAD_MAX_CORE_BYTES) {
+    return {
+      ok: false,
+      code: "app-payload-core-size",
+      message: `coreBytes length ${String(core.length)} outside (0, ${String(APP_PAYLOAD_MAX_CORE_BYTES)}]`,
+    };
+  }
+  const rodata = validateByteArray(opts.rodataBytes ?? [], "rodataBytes");
+  if (typeof rodata === "string") {
+    return { ok: false, code: "app-payload-invalid-byte", message: rodata };
+  }
+  if (rodata.length > APP_PAYLOAD_MAX_RODATA_BYTES) {
+    return {
+      ok: false,
+      code: "app-payload-rodata-size",
+      message: `rodataBytes length ${String(rodata.length)} exceeds ${String(APP_PAYLOAD_MAX_RODATA_BYTES)}`,
+    };
+  }
+
+  let maskLo = 0;
+  let maskHi = 0;
+  for (let i = 0; i < opts.allowedSlotIndices.length; i++) {
+    const idx = opts.allowedSlotIndices[i]!;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= APP_PAYLOAD_ACTIVE_SLOTS) {
+      return {
+        ok: false,
+        code: "app-payload-reserved-slot",
+        message: `slot index ${String(idx)} is outside app-v1 active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
+      };
+    }
+    if (idx < 32) {
+      maskLo = (maskLo | (1 << idx)) >>> 0;
+    } else {
+      maskHi = (maskHi | (1 << (idx - 32))) >>> 0;
+    }
+  }
+
+  const subOps = (opts.allowedSubOpMask ?? 0) >>> 0;
+  if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
+    return {
+      ok: false,
+      code: "app-payload-invalid-subops",
+      message: `allowedSubOpMask 0x${subOps.toString(16)} sets reserved bits`,
+    };
+  }
+
+  const flags = opts.ftzDaz === false ? 0 : APP_PAYLOAD_FLAGS.FTZ_DAZ;
+  const body = new Uint8Array(core.length + rodata.length);
+  body.set(core, 0);
+  body.set(rodata, core.length);
+  const bodyDigestBytes = createHash("sha256").update(body).digest();
+
+  const out = new Uint8Array(APP_PAYLOAD_HEADER_BYTES + body.length);
+  for (let i = 0; i < APP_PAYLOAD_MAGIC.length; i++) {
+    out[i] = APP_PAYLOAD_MAGIC.charCodeAt(i);
+  }
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  dv.setUint32(8, APP_PAYLOAD_VERSION, true);
+  dv.setUint32(12, flags, true);
+  dv.setUint32(16, maskLo, true);
+  dv.setUint32(20, maskHi, true);
+  dv.setUint32(24, subOps, true);
+  dv.setUint32(28, core.length, true);
+  dv.setUint32(32, rodata.length, true);
+  dv.setUint32(36, 0, true);
+  out.set(bodyDigestBytes, 40);
+  out.set(body, APP_PAYLOAD_HEADER_BYTES);
+
+  return {
+    ok: true,
+    payload: out,
+    payloadSha256: "sha256:" + sha256Hex(out),
+    bodySha256: "sha256:" + bodyDigestBytes.toString("hex"),
+    slotMaskLo: maskLo,
+    slotMaskHi: maskHi,
+  };
+}
+
+/** Fail-closed verification of a `ZLAPPV1` payload buffer (header, masks, bounds, and SHA-256). */
+export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
+  if (bytes.length < APP_PAYLOAD_HEADER_BYTES) {
+    return { ok: false, code: "app-payload-truncated", message: "payload shorter than 72-byte header" };
+  }
+  for (let i = 0; i < APP_PAYLOAD_MAGIC.length; i++) {
+    if (bytes[i] !== APP_PAYLOAD_MAGIC.charCodeAt(i)) {
+      return { ok: false, code: "app-payload-bad-magic", message: "missing ZLAPPV1 magic header" };
+    }
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = dv.getUint32(8, true);
+  const flags = dv.getUint32(12, true);
+  const maskLo = dv.getUint32(16, true);
+  const maskHi = dv.getUint32(20, true);
+  const subOps = dv.getUint32(24, true);
+  const coreLen = dv.getUint32(28, true);
+  const rodataLen = dv.getUint32(32, true);
+  const reserved = dv.getUint32(36, true);
+
+  if (version !== APP_PAYLOAD_VERSION) {
+    return { ok: false, code: "app-payload-bad-version", message: `unsupported payload version ${String(version)}` };
+  }
+  if ((flags & ~APP_PAYLOAD_FLAGS.FTZ_DAZ) !== 0 || reserved !== 0) {
+    return { ok: false, code: "app-payload-reserved-bits", message: "reserved header flags or fields are non-zero" };
+  }
+  // Bits 47..63 live in maskHi bits 15..31 (`~0x7fff`).
+  if ((maskHi & ~0x7fff) !== 0) {
+    return { ok: false, code: "app-payload-reserved-slot", message: "slot mask enables reserved slot >= 47" };
+  }
+  if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
+    return { ok: false, code: "app-payload-invalid-subops", message: "sub-op mask sets reserved bits" };
+  }
+  if (coreLen === 0 || coreLen > APP_PAYLOAD_MAX_CORE_BYTES || rodataLen > APP_PAYLOAD_MAX_RODATA_BYTES) {
+    return { ok: false, code: "app-payload-size-invalid", message: "core or rodata length out of xplat-gui-v1 bounds" };
+  }
+  if (APP_PAYLOAD_HEADER_BYTES + coreLen + rodataLen !== bytes.length) {
+    return { ok: false, code: "app-payload-length-mismatch", message: "payload byte length disagrees with header lengths" };
+  }
+  const body = bytes.subarray(APP_PAYLOAD_HEADER_BYTES);
+  const actualDigest = createHash("sha256").update(body).digest();
+  for (let i = 0; i < 32; i++) {
+    if (bytes[40 + i] !== actualDigest[i]) {
+      return { ok: false, code: "app-payload-sha256-mismatch", message: "payload body SHA-256 digest mismatch" };
+    }
+  }
+  return {
+    ok: true,
+    version,
+    flags,
+    slotMaskLo: maskLo,
+    slotMaskHi: maskHi,
+    allowedSubOpMask: subOps,
+    coreBytes: bytes.slice(APP_PAYLOAD_HEADER_BYTES, APP_PAYLOAD_HEADER_BYTES + coreLen),
+    rodataBytes: bytes.slice(APP_PAYLOAD_HEADER_BYTES + coreLen),
+    bodySha256: "sha256:" + actualDigest.toString("hex"),
+    payloadSha256: "sha256:" + sha256Hex(bytes),
+  };
+}
+
+/**
+ * Strict byte-for-byte re-derivation verifier for template + payload bundles:
+ * checks pinned template SHA-256, verifies payload integrity, and confirms exact byte
+ * equality against the expected deterministic image (zero excluded fields).
+ */
+export function verifyPinnedTemplateImage(opts: {
+  readonly expectedTemplateSha256: string;
+  readonly templateBytes: Uint8Array;
+  readonly payloadBytes: Uint8Array;
+  readonly imageBytes: Uint8Array;
+  readonly deriveImage: (templateBytes: Uint8Array, payloadBytes: Uint8Array) => Uint8Array;
+}): { readonly ok: true; readonly imageSha256: string } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const actualTplSha = "sha256:" + sha256Hex(opts.templateBytes);
+  if (actualTplSha !== opts.expectedTemplateSha256) {
+    return {
+      ok: false,
+      code: "app-template-digest-mismatch",
+      message: `template digest ${actualTplSha} disagrees with pinned ${opts.expectedTemplateSha256}`,
+    };
+  }
+  const pCheck = verifyAppPayloadV1(opts.payloadBytes);
+  if (!pCheck.ok) return pCheck;
+  const expected = opts.deriveImage(opts.templateBytes, opts.payloadBytes);
+  if (expected.length !== opts.imageBytes.length) {
+    return {
+      ok: false,
+      code: "app-image-rederive-mismatch",
+      message: `image length ${String(opts.imageBytes.length)} != derived ${String(expected.length)}`,
+    };
+  }
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i] !== opts.imageBytes[i]) {
+      return {
+        ok: false,
+        code: "app-image-rederive-mismatch",
+        message: `byte mismatch at offset 0x${i.toString(16)}`,
+      };
+    }
+  }
+  return { ok: true, imageSha256: "sha256:" + sha256Hex(opts.imageBytes) };
+}
