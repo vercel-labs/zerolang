@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "epoch_thursday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x0" } },
+      "returns": { "weekday": 4 }
+    },
+    {
+      "name": "epoch_plus_1_friday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x1" } },
+      "returns": { "weekday": 5 }
+    },
+    {
+      "name": "epoch_plus_2_saturday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x2" } },
+      "returns": { "weekday": 6 }
+    },
+    {
+      "name": "epoch_plus_3_sunday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x3" } },
+      "returns": { "weekday": 0 }
+    },
+    {
+      "name": "epoch_plus_4_monday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x4" } },
+      "returns": { "weekday": 1 }
+    },
+    {
+      "name": "epoch_minus_1_wednesday",
+      "buffers": {},
+      "params": { "days": { "u64": "0xffffffffffffffff" } },
+      "returns": { "weekday": 3 }
+    },
+    {
+      "name": "epoch_minus_4_sunday",
+      "buffers": {},
+      "params": { "days": { "u64": "0xfffffffffffffffc" } },
+      "returns": { "weekday": 0 }
+    },
+    {
+      "name": "epoch_minus_5_saturday",
+      "buffers": {},
+      "params": { "days": { "u64": "0xfffffffffffffffb" } },
+      "returns": { "weekday": 6 }
+    },
+    {
+      "name": "y2k_saturday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x2acd" } },
+      "returns": { "weekday": 6 }
+    },
+    {
+      "name": "leap_2024_feb29_thursday",
+      "buffers": {},
+      "params": { "days": { "u64": "0x4d46" } },
+      "returns": { "weekday": 4 }
+    },
+    {
+      "name": "year_0_mar1_wednesday",
+      "buffers": {},
+      "params": { "days": { "u64": "0xfffffffffff50594" } },
+      "returns": { "weekday": 3 }
+    },
+    {
+      "name": "min_bound_neg1505000000",
+      "buffers": {},
+      "params": { "days": { "u64": "0xffffffffa64b85c0" } },
+      "returns": { "weekday": 4 }
+    },
+    {
+      "name": "max_bound_pos1505000000",
+      "buffers": {},
+      "params": { "days": { "u64": "0x59b47a40" } },
+      "returns": { "weekday": 4 }
+    }
+  ]
+}
