@@ -1802,6 +1802,10 @@ int main(int argc, char **argv) {
       uint64_t dyn_as = effective_rss_bytes;
       rl.rlim_cur = rl.rlim_max = dyn_as;
       (void)setrlimit(RLIMIT_AS, &rl);
+      if (stack_size > 0) {
+        rl.rlim_cur = rl.rlim_max = (rlim_t)stack_size;
+        (void)setrlimit(RLIMIT_STACK, &rl);
+      }
       rl.rlim_cur = rl.rlim_max = nofile_limit < 64u ? 64u : nofile_limit;
       (void)setrlimit(RLIMIT_NOFILE, &rl);
       if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(124);
