@@ -1,0 +1,22 @@
+; xml-arm64/needs_escape (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if buf contains any of '<', '>', '&', '"', or '\'', else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: c2 01 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f f0 00 71  ; cmp w3, #0x3c
+0014: a0 01 00 54  ; b.eq ret_one
+0018: 7f f8 00 71  ; cmp w3, #0x3e
+001c: 60 01 00 54  ; b.eq ret_one
+0020: 7f 98 00 71  ; cmp w3, #0x26
+0024: 20 01 00 54  ; b.eq ret_one
+0028: 7f 88 00 71  ; cmp w3, #0x22
+002c: e0 00 00 54  ; b.eq ret_one
+0030: 7f 9c 00 71  ; cmp w3, #0x27
+0034: a0 00 00 54  ; b.eq ret_one
+0038: 42 04 00 91  ; add x2, x2, #1
+003c: f2 ff ff 17  ; b loop
+0040: 00 00 80 d2  ; ret_zero: movz x0, #0
+0044: c0 03 5f d6  ; ret
+0048: 20 00 80 d2  ; ret_one: movz x0, #1
+004c: c0 03 5f d6  ; ret

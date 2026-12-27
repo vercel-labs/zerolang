@@ -1,0 +1,21 @@
+; xml-arm64/is_name_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if ASCII XML 1.0 NameChar (':', '_', '-', '.', '0'..'9', 'A'..'Z', 'a'..'z'), else 0
+0000: 01 00 1b 32  ; orr w1, w0, #0x20
+0004: 21 84 01 51  ; sub w1, w1, #0x61
+0008: 3f 64 00 71  ; cmp w1, #25
+000c: c9 01 00 54  ; b.ls ret_one
+0010: 01 c0 00 51  ; sub w1, w0, #0x30
+0014: 3f 24 00 71  ; cmp w1, #9
+0018: 69 01 00 54  ; b.ls ret_one
+001c: 1f b4 00 71  ; cmp w0, #0x2d
+0020: 20 01 00 54  ; b.eq ret_one
+0024: 1f b8 00 71  ; cmp w0, #0x2e
+0028: e0 00 00 54  ; b.eq ret_one
+002c: 1f e8 00 71  ; cmp w0, #0x3a
+0030: a0 00 00 54  ; b.eq ret_one
+0034: 1f 7c 01 71  ; cmp w0, #0x5f
+0038: 60 00 00 54  ; b.eq ret_one
+003c: 00 00 80 d2  ; movz x0, #0
+0040: c0 03 5f d6  ; ret
+0044: 20 00 80 d2  ; ret_one: movz x0, #1
+0048: c0 03 5f d6  ; ret

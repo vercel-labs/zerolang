@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "named_amp",
+      "buffers": {
+        "buf": "26616d703b7461696c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "ref_len": 5
+      }
+    },
+    {
+      "name": "named_with_digit",
+      "buffers": {
+        "buf": "26737570323b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "ref_len": 6
+      }
+    },
+    {
+      "name": "named_single_letter",
+      "buffers": {
+        "buf": "26613b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ref_len": 3
+      }
+    },
+    {
+      "name": "dec_65",
+      "buffers": {
+        "buf": "262336353b6f6b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "ref_len": 5
+      }
+    },
+    {
+      "name": "hex_lower",
+      "buffers": {
+        "buf": "26237833633b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "ref_len": 6
+      }
+    },
+    {
+      "name": "hex_upper_X",
+      "buffers": {
+        "buf": "26235831463630303b21"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "ref_len": 9
+      }
+    },
+    {
+      "name": "empty_named_rejected",
+      "buffers": {
+        "buf": "263b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "empty_dec_rejected",
+      "buffers": {
+        "buf": "26233b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "empty_hex_rejected",
+      "buffers": {
+        "buf": "2623783b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "dec_with_alpha_rejected",
+      "buffers": {
+        "buf": "26233132613b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "hex_with_g_rejected",
+      "buffers": {
+        "buf": "26237831673b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "unterminated_rejected",
+      "buffers": {
+        "buf": "26616d70"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    },
+    {
+      "name": "no_amp_rejected",
+      "buffers": {
+        "buf": "616d703b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ref_len": 0
+      }
+    }
+  ]
+}

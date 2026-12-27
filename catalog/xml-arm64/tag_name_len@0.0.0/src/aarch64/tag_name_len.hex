@@ -1,0 +1,36 @@
+; xml-arm64/tag_name_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte length of leading ASCII XML Name (NameStartChar NameChar*), or 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: e1 03 00 b4  ; cbz x1, done
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 64 00 1b 32  ; orr w4, w3, #0x20
+0010: 84 84 01 51  ; sub w4, w4, #0x61
+0014: 9f 64 00 71  ; cmp w4, #25
+0018: a9 00 00 54  ; b.ls start_ok
+001c: 7f e8 00 71  ; cmp w3, #0x3a
+0020: 60 00 00 54  ; b.eq start_ok
+0024: 7f 7c 01 71  ; cmp w3, #0x5f
+0028: c1 02 00 54  ; b.ne done
+002c: 22 00 80 d2  ; start_ok: movz x2, #1
+0030: 5f 00 01 eb  ; loop: cmp x2, x1
+0034: 62 02 00 54  ; b.hs done
+0038: 03 68 62 38  ; ldrb w3, [x0, x2]
+003c: 64 00 1b 32  ; orr w4, w3, #0x20
+0040: 84 84 01 51  ; sub w4, w4, #0x61
+0044: 9f 64 00 71  ; cmp w4, #25
+0048: 89 01 00 54  ; b.ls next
+004c: 64 c0 00 51  ; sub w4, w3, #0x30
+0050: 9f 24 00 71  ; cmp w4, #9
+0054: 29 01 00 54  ; b.ls next
+0058: 7f b4 00 71  ; cmp w3, #0x2d
+005c: e0 00 00 54  ; b.eq next
+0060: 7f b8 00 71  ; cmp w3, #0x2e
+0064: a0 00 00 54  ; b.eq next
+0068: 7f e8 00 71  ; cmp w3, #0x3a
+006c: 60 00 00 54  ; b.eq next
+0070: 7f 7c 01 71  ; cmp w3, #0x5f
+0074: 61 00 00 54  ; b.ne done
+0078: 42 04 00 91  ; next: add x2, x2, #1
+007c: ed ff ff 17  ; b loop
+0080: e0 03 02 aa  ; done: mov x0, x2
+0084: c0 03 5f d6  ; ret

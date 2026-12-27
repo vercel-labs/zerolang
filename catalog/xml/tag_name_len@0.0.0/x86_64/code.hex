@@ -1,0 +1,38 @@
+; xml/tag_name_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of leading ASCII XML Name (NameStartChar NameChar*), or 0
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 56          ; jz done
+0007: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
+000a: 89 ca          ; mov edx, ecx
+000c: 83 ca 20       ; or edx, 0x20
+000f: 83 ea 61       ; sub edx, 0x61
+0012: 83 fa 19       ; cmp edx, 25
+0015: 76 0a          ; jbe start_ok
+0017: 83 f9 3a       ; cmp ecx, 0x3a
+001a: 74 05          ; je start_ok
+001c: 83 f9 5f       ; cmp ecx, 0x5f
+001f: 75 3c          ; jne done
+0021: b8 01 00 00 00 ; start_ok: mov eax, 1
+0026: 48 39 f0       ; loop: cmp rax, rsi
+0029: 73 32          ; jae done
+002b: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+002f: 89 ca          ; mov edx, ecx
+0031: 83 ca 20       ; or edx, 0x20
+0034: 83 ea 61       ; sub edx, 0x61
+0037: 83 fa 19       ; cmp edx, 25
+003a: 76 1c          ; jbe next
+003c: 8d 51 d0       ; lea edx, [rcx - 0x30]
+003f: 83 fa 09       ; cmp edx, 9
+0042: 76 14          ; jbe next
+0044: 83 f9 2d       ; cmp ecx, 0x2d
+0047: 74 0f          ; je next
+0049: 83 f9 2e       ; cmp ecx, 0x2e
+004c: 74 0a          ; je next
+004e: 83 f9 3a       ; cmp ecx, 0x3a
+0051: 74 05          ; je next
+0053: 83 f9 5f       ; cmp ecx, 0x5f
+0056: 75 05          ; jne done
+0058: 48 ff c0       ; next: inc rax
+005b: eb c9          ; jmp loop
+005d: c3             ; done: ret
