@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "hash/murmur3_fmix64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:395562e85572e62cc1689b57eff221a2efb7b9c9d35149df22b1bc599d0850bf",
+    "intent.md": "sha256:ff9c9da04672d87b31c29500a5a243cf25e7d54283b324c9c75040b82a2385ad",
+    "tests/public.json": "sha256:cc13727a992775c8e20d97c9165d39544e8b1b52e6b65274c761412378d9bac3",
+    "x86_64/code.hex": "sha256:8d67fa81d09ce1e99fb2e78a7f5198c0505380ac102841aecc5ee9902a7b9e48",
+    "x86_64/convention.md": "sha256:b0680dcc107f186bb3cd94ca36142d7a30dbec6f1bd2da9637a38c9721665108",
+    "x86_64/proof-card.md": "sha256:37cb6d0f7fe894edddffdf4e376ab605a8304faae1013950f6e770433888aef1"
+  },
+  "bundle_digest": "sha256:53aea7a978b8ecf71480f8e7478c43f2af9b257e66e6069e6d4ca7e12981c8d0",
+  "tests_digest": "sha256:8e1845bec1b78bbeab83c913f428e9815bacb57734800740bdac81993a1b6375"
+}
