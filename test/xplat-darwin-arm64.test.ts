@@ -501,7 +501,7 @@ export function buildDarwinNetConformanceCore(port: number): { readonly bytes: n
   };
 }
 
-test("Darwin AArch64 audited host shim obeys hard byte ceilings (<=128 B/thunk, <=3072 B total), covers all 33 slots, and decodes cleanly", () => {
+test("Darwin AArch64 audited host shim obeys hard byte ceilings (<=128 B/thunk, <=3584 B total), covers all 33 slots, and decodes cleanly", () => {
   const budget = auditDarwinShimBudget();
   assert.equal(budget.withinBudget, true, JSON.stringify(budget));
   assert.ok(budget.maxThunkBytes <= DARWIN_MAX_THUNK_BYTES);

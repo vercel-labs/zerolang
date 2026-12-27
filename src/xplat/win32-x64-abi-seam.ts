@@ -69,7 +69,7 @@ export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>>
   5: ["VirtualFree"],
   6: ["QueryPerformanceCounter", "QueryPerformanceFrequency"],
   7: ["GetSystemTimePreciseAsFileTime"],
-  8: ["Sleep"],
+  8: ["CloseHandle", "CreateWaitableTimerExW", "SetWaitableTimer", "Sleep", "WaitForSingleObject"],
   9: ["BCryptGenRandom"],
   10: [],
   11: [],

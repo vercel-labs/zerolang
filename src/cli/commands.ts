@@ -151,8 +151,12 @@ import {
   leafAbiProblem,
   placeInto,
   placementTargets,
+  planDepPlacements,
   readBundle,
+  readBundleDeps,
   resolveBundle,
+  resolveBundleDepGraph,
+  type PlannedDepPlacement,
   type PlacementProblem,
 } from "../catalog/place.ts";
 import { showCatalogRoutine } from "../catalog/search.ts";
@@ -3967,7 +3971,7 @@ function testCommand(args: Args): number {
       recorded_cases: recorded,
       executed: false,
       cases: [],
-      message: "every range verifies; the project has no public cases to run",
+      message: "0 cases ran: every range verifies, but the project has no public cases to run",
     }, null, 2));
     return EXIT_OK;
   }
@@ -4322,7 +4326,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--help" || args[i] === "-h") {
       process.stdout.write(
-        "Usage: zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
+        "Usage: zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--with-deps] [--dep-range <id>=<range>...] [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
       );
       return EXIT_OK;
     }
@@ -4339,11 +4343,30 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   const idArg = flagValue(parsed, "id");
   const catalogDirArg = flagValue(parsed, "catalog-dir");
   const rangeId = flagValue(parsed, "range");
+  const withDeps = hasFlag(parsed, "with-deps");
+  const depRangeRaw = flagValues(parsed, "dep-range");
   if (projectArg === null || rangeId === null || (bundleArg === null && idArg === null)) {
     return usageError("catalog place needs --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>");
   }
   if (bundleArg !== null && idArg !== null) {
     return usageError("catalog place takes either --bundle <dir> or --id <domain/name[@ver]>, not both");
+  }
+  if (depRangeRaw.length > 0 && !withDeps) {
+    return usageError("--dep-range requires --with-deps");
+  }
+  const explicitDepRanges = new Map<string, string>();
+  for (let i = 0; i < depRangeRaw.length; i++) {
+    const spec = depRangeRaw[i]!;
+    const eq = spec.indexOf("=");
+    if (eq <= 0 || eq === spec.length - 1 || spec.indexOf("=", eq + 1) >= 0) {
+      return usageError(`invalid --dep-range "${spec}"; expected <domain/name>=<range_id>`);
+    }
+    const depId = spec.slice(0, eq);
+    const depTargetRange = spec.slice(eq + 1);
+    if (explicitDepRanges.has(depId)) {
+      return usageError(`duplicate --dep-range mapping for ${depId}`);
+    }
+    explicitDepRanges.set(depId, depTargetRange);
   }
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -4408,13 +4431,69 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (range.kind === "data") {
     return refuse("project-invalid", "cannot place a catalog bundle into data range " + range.range_id);
   }
-  const placed = placeInto(project.app, range, bundle);
+
+  let depPlan: readonly PlannedDepPlacement[] = [];
+  if (withDeps) {
+    const depGraph = resolveBundleDepGraph(bundle, { catalogDir: catalogDirArg });
+    if (depGraph.ok === false) {
+      return refuse(depGraph.code, depGraph.message);
+    }
+    const planned = planDepPlacements(project.file.ranges, range.range_id, depGraph.order, explicitDepRanges);
+    if (planned.ok === false) {
+      return refuse(planned.code, planned.message);
+    }
+    depPlan = planned.plan;
+  } else {
+    const directDeps = readBundleDeps(bundle.dir, bundle.id, bundle.version);
+    if (directDeps.ok === false) {
+      return refuse(directDeps.code, directDeps.message);
+    }
+    for (let di = 0; di < directDeps.deps.length; di++) {
+      const dep = directDeps.deps[di]!;
+      let matched = false;
+      for (let ri = 0; ri < project.file.ranges.length; ri++) {
+        const r = project.file.ranges[ri]!;
+        if (r.catalog !== undefined && r.catalog.id === dep.id && r.catalog.version === dep.version) {
+          if (r.catalog.bundle_digest !== dep.bundle_digest) {
+            return refuse(
+              "catalog-digest-mismatch",
+              `dependency ${dep.id}@${dep.version} in range ${r.range_id} has digest ${r.catalog.bundle_digest}, expected ${dep.bundle_digest}`,
+            );
+          }
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return refuse(
+          "catalog-dep-missing",
+          `bundle ${bundle.id}@${bundle.version} requires ${dep.id}@${dep.version} (${dep.bundle_digest}), which is not placed in this project; re-run with --with-deps`,
+        );
+      }
+    }
+  }
+
+  let workingApp: number[] = project.app.slice();
+  const updatedByRangeId = new Map<string, RangeSpec>();
+  for (let pi = 0; pi < depPlan.length; pi++) {
+    const item = depPlan[pi]!;
+    if (item.reused) continue;
+    const depPlaced = placeInto(workingApp, item.range, item.bundle);
+    if (depPlaced.ok === false) {
+      return refuse(depPlaced.code, depPlaced.message);
+    }
+    workingApp = depPlaced.app;
+    updatedByRangeId.set(item.range.range_id, depPlaced.range);
+  }
+  const placed = placeInto(workingApp, range, bundle);
   if (placed.ok === false) {
     return refuse(placed.code, placed.message);
   }
+  updatedByRangeId.set(range.range_id, placed.range);
   const nextRanges: RangeSpec[] = [];
   for (const entry of project.file.ranges) {
-    nextRanges.push(entry.range_id === range.range_id ? placed.range : entry);
+    const repl = updatedByRangeId.get(entry.range_id);
+    nextRanges.push(repl !== undefined ? repl : entry);
   }
   const catalogField = catalogRangesField(project.file.catalog_ranges, nextRanges);
   if (catalogField.ok === false) {
@@ -4469,6 +4548,38 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     abiReturns.push(`${r.reg}:${r.name}(${r.kind})`);
   }
   if (placeMode.compact) {
+    if (depPlan.length > 0) {
+      const placedDepsCompact: {
+        readonly bundle: string;
+        readonly range: string;
+        readonly offset: number;
+        readonly reused: boolean;
+      }[] = [];
+      for (let pi = 0; pi < depPlan.length; pi++) {
+        const item = depPlan[pi]!;
+        placedDepsCompact.push({
+          bundle: item.bundle.id + "@" + item.bundle.version,
+          range: item.range.range_id,
+          offset: item.range.file_offset,
+          reused: item.reused,
+        });
+      }
+      emit(JSON.stringify({
+        ok: true,
+        revision: published.digest,
+        range: range.range_id,
+        offset: range.file_offset,
+        bundle: bundle.id + "@" + bundle.version,
+        used_length: bundle.bytes.length,
+        capacity: range.capacity,
+        summary: bundle.summary,
+        params: abiParams,
+        returns: abiReturns,
+        clobbers: bundle.contract.abi.clobbers,
+        placed_deps: placedDepsCompact,
+      }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       revision: published.digest,
@@ -4482,6 +4593,46 @@ export function catalogPlaceCommand(args: readonly string[]): number {
       returns: abiReturns,
       clobbers: bundle.contract.abi.clobbers,
     }));
+    return EXIT_OK;
+  }
+  if (depPlan.length > 0) {
+    const placedDepsFull: {
+      readonly id: string;
+      readonly version: string;
+      readonly digest: string;
+      readonly range: string;
+      readonly offset: number;
+      readonly used_length: number;
+      readonly capacity: number;
+      readonly reused: boolean;
+    }[] = [];
+    for (let pi = 0; pi < depPlan.length; pi++) {
+      const item = depPlan[pi]!;
+      placedDepsFull.push({
+        id: item.bundle.id,
+        version: item.bundle.version,
+        digest: item.bundle.bundle_digest,
+        range: item.range.range_id,
+        offset: item.range.file_offset,
+        used_length: item.bundle.bytes.length,
+        capacity: item.range.capacity,
+        reused: item.reused,
+      });
+    }
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset: range.file_offset,
+      bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
+      used_length: bundle.bytes.length,
+      capacity: range.capacity,
+      summary: bundle.summary,
+      params: abiParams,
+      returns: abiReturns,
+      clobbers: bundle.contract.abi.clobbers,
+      placed_deps: placedDepsFull,
+    }, null, 2));
     return EXIT_OK;
   }
   emit(JSON.stringify({
@@ -4876,6 +5027,13 @@ function traceElfCommand(args: Args): number {
     if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --rss-bytes value: " + rssText);
     rssBytes = n;
   }
+  let cpuMs: number | undefined = undefined;
+  const cpuText = flagValue(args, "cpu-ms");
+  if (cpuText !== null) {
+    const n = /^[0-9]+$/.test(cpuText) ? Number(cpuText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --cpu-ms value: " + cpuText);
+    cpuMs = n;
+  }
   let stdinBytes: Uint8Array | undefined = undefined;
   const stdinFile = flagValue(args, "stdin");
   const stdinHex = flagValue(args, "stdin-hex");
@@ -4916,6 +5074,7 @@ function traceElfCommand(args: Args): number {
     peeks: flagValues(args, "peek"),
     stackWords,
     timeoutMs,
+    cpuMs,
     rssBytes,
     fullSteps: hasFlag(args, "full-steps"),
     predictions: flagValues(args, "predict"),
