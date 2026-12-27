@@ -1559,5 +1559,26 @@ refused as `cov-empty-target`.
     proves every direct `call`/`bl` targets an allowed `entry_offset` of a declared `edges`
     destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
     discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
+- Orthogonal opt-in system-capability and atomic profile features (`+io`, `+mmap`, `+threads`,
+  `+atomic`, and AArch64 `+lse`):
+  - Non-leaf native profiles (`zerolang-func-v2` and above on `linux-x86_64`;
+    `zerolang-func-arm64-v2` and above on `linux-aarch64`) accept orthogonal least-privilege
+    capability features `+io` (`syscall:read`, `syscall:write`, `syscall:exit`), `+mmap`
+    (`syscall:mmap_rw`, `syscall:mprotect`, `syscall:seccomp`), and `+threads`
+    (`syscall:futex`, `syscall:clone`) to call digest-pinned audited `catalog/sys/*` and
+    `catalog/sys-arm64/*` primitives with full call-site contract checking (including signed
+    `SIntVal` bounds such as `openat(AT_FDCWD = -100)` and `mmap(fd = -1)`). Pure v1 leaves
+    (`zerolang-leaf-v1`, `zerolang-catalog-v1`, `zerolang-leaf-arm64-v1`) reject `+io`, `+mmap`,
+    and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
+  - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations and spin hints
+    (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
+    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*` + `dmb`/`yield`
+    on AArch64 from `zerolang-func-arm64-v2+atomic`, plus ARMv8.1 LSE single-word atomics under
+    `+atomic+lse` gated on `hwcap_atomics`). Every atomic memory access requires static proof of
+    natural operand-width alignment (`unaligned-memory-access` otherwise), writable-region span
+    bounds, stack-spill invalidation on `write`/`readwrite` in both main and IR verifiers, and
+    concurrent-havoc register widening (`proveExact: false`, `ctEligible: false`). Unlocked
+    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
+    in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
 
 

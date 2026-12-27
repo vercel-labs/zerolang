@@ -446,6 +446,10 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
     } else if (opc === 0) {
       if (!sf) {
         imm = (~((imm16 << shift) >>> 0)) >>> 0;
+      } else if (shift < 48) {
+        // Signed 64-bit two's-complement value of `~(imm16 << shift)` is `-(imm16 * 2^shift) - 1`
+        // (exact safe integer for shift in {0, 16, 32}; matches `movn` in `lift-arm64.ts`).
+        imm = -(imm16 * Math.pow(2, shift)) - 1;
       } else {
         imm = null;
       }
