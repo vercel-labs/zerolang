@@ -37,10 +37,13 @@ const CACHE_FILENAME = "catalog-verify-shard-cache-v1.json";
 
 const VERIFIER_FINGERPRINT_DIRS: readonly string[] = [
   "src/arch",
+  "src/arm64/emu",
   "src/catalog",
+  "src/host",
   "src/verify",
   "src/wasm",
   "src/xplat",
+  "native",
 ];
 
 export type CatalogVerifyTarget = {
@@ -87,7 +90,7 @@ export type CatalogVerifyReconcileReport = {
   readonly emptyShards: readonly number[];
 };
 
-function collectTsFiles(dir: string, out: string[]): void {
+function collectSourceFiles(dir: string, out: string[]): void {
   if (!existsSync(dir)) return;
   const entries = readdirSync(dir).sort();
   for (let i = 0; i < entries.length; i++) {
@@ -102,21 +105,21 @@ function collectTsFiles(dir: string, out: string[]): void {
     }
     if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) {
-      collectTsFiles(full, out);
-    } else if (st.isFile() && name.endsWith(".ts")) {
+      collectSourceFiles(full, out);
+    } else if (st.isFile() && (name.endsWith(".ts") || name.endsWith(".c") || name.endsWith(".h"))) {
       out.push(full);
     }
   }
 }
 
 /**
- * Computes a deterministic SHA-256 fingerprint over the verifier source tree so any edit
- * to verifier, decoder, schema, Wasm, or xplat logic automatically invalidates cached verdicts.
+ * Computes a deterministic SHA-256 fingerprint over the verifier, host runner, emulator,
+ * and native guest-exec source trees so any edit invalidates cached verdicts.
  */
 export function computeVerifierTreeFingerprint(repoRoot: string = ROOT): string {
   const files: string[] = [];
   for (let i = 0; i < VERIFIER_FINGERPRINT_DIRS.length; i++) {
-    collectTsFiles(join(repoRoot, VERIFIER_FINGERPRINT_DIRS[i]!), files);
+    collectSourceFiles(join(repoRoot, VERIFIER_FINGERPRINT_DIRS[i]!), files);
   }
   files.sort();
   const h = createHash("sha256");

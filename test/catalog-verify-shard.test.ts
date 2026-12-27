@@ -140,3 +140,31 @@ test("catalog-verify-shard CLI validates arguments and reconciles live shards", 
   );
   assert.equal(bad.status, 2);
 });
+
+test("computeVerifierTreeFingerprint invalidates when src/host, src/arm64/emu, or native changes", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-fp-dirs-"));
+  try {
+    mkdirSync(join(tmp, "src/host"), { recursive: true });
+    mkdirSync(join(tmp, "src/arm64/emu"), { recursive: true });
+    mkdirSync(join(tmp, "native"), { recursive: true });
+    writeFileSync(join(tmp, "src/host/guest-exec.ts"), "// v1\n", "utf8");
+    writeFileSync(join(tmp, "src/arm64/emu/runner.ts"), "// v1\n", "utf8");
+    writeFileSync(join(tmp, "native/guest-exec.c"), "/* v1 */\n", "utf8");
+
+    const baseFp = computeVerifierTreeFingerprint(tmp);
+
+    writeFileSync(join(tmp, "src/host/guest-exec.ts"), "// v2\n", "utf8");
+    const hostFp = computeVerifierTreeFingerprint(tmp);
+    assert.notEqual(hostFp, baseFp, "src/host change must invalidate fingerprint");
+
+    writeFileSync(join(tmp, "src/arm64/emu/runner.ts"), "// v2\n", "utf8");
+    const emuFp = computeVerifierTreeFingerprint(tmp);
+    assert.notEqual(emuFp, hostFp, "src/arm64/emu change must invalidate fingerprint");
+
+    writeFileSync(join(tmp, "native/guest-exec.c"), "/* v2 */\n", "utf8");
+    const nativeFp = computeVerifierTreeFingerprint(tmp);
+    assert.notEqual(nativeFp, emuFp, "native/ change must invalidate fingerprint");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
