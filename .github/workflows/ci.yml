@@ -58,6 +58,15 @@ jobs:
       - name: Check cross-platform isolation
         run: pnpm run check:xplat
 
+      - name: Check policy-sink isolation
+        run: pnpm run check:policy-sinks
+
+      - name: Check environment-variable ledger
+        run: pnpm run check:env-ledger
+
+      - name: Check TCB import-graph and trusted-blob manifest
+        run: pnpm run check:tcb-manifest
+
       - name: Build zero with scriptc --strict
         run: pnpm run build
 
