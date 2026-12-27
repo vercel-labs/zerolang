@@ -86,12 +86,42 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  verify-node:
-    name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
-    needs: build-zero
+  build-guest:
+    name: Build (guest helpers)
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Four shards of test:node in parallel; parity runs once after all shards succeed.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+          clang --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build guest helpers
+        run: node scripts/build-guest.ts
+
+      - name: Upload built guest helpers
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-guest-linux-x64
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-node:
+    name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
+    needs: build-guest
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Four shards of test:node in parallel against dist/guest-exec without waiting for build-zero;
+    # parity runs once after all shards and build-zero succeed.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -119,14 +149,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download built dist binaries
+      - name: Download built guest helpers
         uses: actions/download-artifact@v4
         with:
-          name: zero-dist-linux-x64
+          name: zero-guest-linux-x64
           path: dist
 
-      - name: Restore executable permissions on dist binaries
-        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+      - name: Restore executable permissions on guest helpers
+        run: chmod +x dist/guest-exec dist/guest-debug dist/guest-prof
 
       - name: Allow user namespaces for the guest helper only
         # GitHub's runner image refuses unprivileged user namespaces outright, and the guest helper
@@ -162,6 +192,7 @@ jobs:
   verify:
     name: Verify (Node and scriptc --strict parity)
     needs: [build-zero, verify-node]
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
