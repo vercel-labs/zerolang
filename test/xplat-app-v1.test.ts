@@ -418,13 +418,21 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
   const winInfoBytes = Buffer.from(winInfoEntry.out_hex, "hex");
   assert.equal((winInfoBytes[64]! & (1 << 4)) !== 0, true);
 
-  // 1. Positive strict replay: 16 frames replay identically with zero truncation!
+  // 1. Positive strict replay: 16 frames replay identically with zero truncation, AND double-replay is idempotent!
   const repOk = replayHeadlessAppV2(runOpts, live.transcript);
   assert.equal(repOk.ok, true, repOk.ok ? "" : repOk.message);
   if (repOk.ok) {
     assert.equal(repOk.outcome, "exited");
     assert.equal(repOk.exitCode, 0);
     assert.equal(repOk.framesPresented, 16);
+    assert.equal(repOk.transcript.entries.length, live.transcript.entries.length);
+    assert.equal(repOk.transcript.transcript_sha256, live.transcript.transcript_sha256);
+    const repTwice = replayHeadlessAppV2(runOpts, repOk.transcript);
+    assert.equal(repTwice.ok, true);
+    if (repTwice.ok) {
+      assert.equal(repTwice.outcome, "exited");
+      assert.equal(repTwice.transcript.transcript_sha256, live.transcript.transcript_sha256);
+    }
   }
 
   // 2. Negative cross-profile replay mismatch!

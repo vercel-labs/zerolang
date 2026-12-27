@@ -854,6 +854,7 @@ function runHeadlessAppInternal(
         }
         if (slotIdx === 36 && payloadIn !== null && result >= 0) presentedDigests.push(payloadIn);
         if (slotIdx === 41 && payloadIn !== null && result >= 0) audioDigests.push(payloadIn);
+        entries.push(rec);
         if (slotIdx === 0) {
           outcome = "exited";
           exitCode = rawArgs[0]! & 0xff;
@@ -863,7 +864,6 @@ function runHeadlessAppInternal(
           }
           return finalize();
         }
-        entries.push(rec);
         writeI64ToCpu(cpu, 0, result);
         poisonArm64CallerSaved(cpu);
         cpu.setPc(cpu.getRegAddr(30, false));
