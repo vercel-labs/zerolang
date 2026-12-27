@@ -173,17 +173,30 @@ test("zero verify and zero audit pass on elf64-pie-cet with incremental receipt 
   const created = runCli(["new", cetDir, "--template", "elf64-pie-cet"]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
 
-  // Unified verify with guard gaps + CET required uses authenticated receipt cache on unchanged range
-  const vCached = runCli(["verify", "--project", cetDir, "--require-guard-gaps", "--cet", "required"]);
+  // Unified verify with guard gaps + CET required verifies ranges fresh by default
+  const vDefault = runCli(["verify", "--project", cetDir, "--require-guard-gaps", "--cet", "required"]);
+  assert.equal(vDefault.status, 0, vDefault.stdout + vDefault.stderr);
+  const vdJson = parseOut(vDefault);
+  assert.equal(vdJson.ok, true);
+  assert.equal(vdJson.cached_ranges, 0);
+  assert.equal(vdJson.verified_ranges, 1);
+  assert.deepEqual(vdJson.derived_syscalls, ["read", "write", "exit_group", "rt_sigreturn"]);
+
+  // Explicit `--trust-local-receipt` opts into the local receipt shortcut on an unchanged range
+  const vCached = runCli([
+    "verify", "--project", cetDir, "--require-guard-gaps", "--cet", "required", "--trust-local-receipt",
+  ]);
   assert.equal(vCached.status, 0, vCached.stdout + vCached.stderr);
   const vcJson = parseOut(vCached);
   assert.equal(vcJson.ok, true);
   assert.equal(vcJson.cached_ranges, 1);
   assert.equal(vcJson.verified_ranges, 0);
-  assert.deepEqual(vcJson.derived_syscalls, ["read", "write", "exit_group", "rt_sigreturn"]);
+  assert.equal(vcJson.receipt_shortcut, "local_self_signed");
 
-  // `--full` forces fresh range verification
-  const vFull = runCli(["verify", "--project", cetDir, "--require-guard-gaps", "--cet", "required", "--full"]);
+  // `--full` forces fresh range verification even when `--trust-local-receipt` is set
+  const vFull = runCli([
+    "verify", "--project", cetDir, "--require-guard-gaps", "--cet", "required", "--trust-local-receipt", "--full",
+  ]);
   assert.equal(vFull.status, 0, vFull.stdout + vFull.stderr);
   const vfJson = parseOut(vFull);
   assert.equal(vfJson.ok, true);

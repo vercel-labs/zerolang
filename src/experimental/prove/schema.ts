@@ -624,8 +624,8 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const reg = asString(objGet(obj, "reg"));
     const hex = asString(objGet(obj, "hex"));
     if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_eq.reg must be a vector register string" };
-    if (hex === null || (hex.length !== 32 && hex.length !== 64) || !/^[0-9a-fA-F]+$/.test(hex)) {
-      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit) or 64 (256-bit) hex characters" };
+    if (hex === null || (hex.length !== 32 && hex.length !== 64 && hex.length !== 128) || !/^[0-9a-fA-F]+$/.test(hex)) {
+      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit), 64 (256-bit), or 128 (512-bit) hex characters" };
     }
     return { ok: true, expr: { op: "vec_eq", reg, hex: hex.toLowerCase() }, sort: "bool" };
   }
@@ -645,7 +645,7 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (lb !== 8 && lb !== 16 && lb !== 32 && lb !== 64) {
       return { ok: false, code: "hints-invalid", message: "vec_lane.lane_bits must be 8, 16, 32, or 64" };
     }
-    const totalBits = reg.startsWith("ymm") ? 256 : 128;
+    const totalBits = reg.startsWith("zmm") ? 512 : reg.startsWith("ymm") ? 256 : 128;
     const maxLanes = totalBits / lb;
     if (!Number.isInteger(idx) || idx < 0 || idx >= maxLanes) {
       return { ok: false, code: "hints-invalid", message: `vec_lane.index must be in [0, ${String(maxLanes - 1)}]` };
@@ -1913,7 +1913,14 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
+  const vForLowering = asString(objGet(root, "verdict"));
+  const pmForLowering = asString(objGet(root, "proof_mode"));
+  const isStaticTaintLowering =
+    lowering === "static-taint-v1" &&
+    vForLowering === "SIDE_CHANNEL_PROVED" &&
+    pmForLowering === "side-channel";
   if (
+    !isStaticTaintLowering &&
     lowering !== "x64-ir-v1" &&
     lowering !== "arm64-v1" &&
     lowering !== "wasm32-v1" &&
@@ -2140,8 +2147,17 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (!okVal && !failVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
   }
-  if (okVal && (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") && (solver === "none" || solverMode === "none")) {
-    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not 'none'` };
+  const isStaticTaintReceipt =
+    proofMode === "side-channel" &&
+    verdict === "SIDE_CHANNEL_PROVED" &&
+    solver === "not_applicable" &&
+    solverMode === "not_applicable";
+  if (
+    okVal &&
+    (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
+    (solver === "none" || solverMode === "none" || solver === "not_applicable" || solverMode === "not_applicable")
+  ) {
+    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not '${String(solver)}'` };
   }
   const msgVal = objGet(root, "message");
   if (msgVal !== null && msgVal.kind !== "str") {
@@ -2177,13 +2193,24 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable digest field" };
   }
-  if (solver !== "none" && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solver !== "none" &&
+    solver !== "z3" &&
+    solver !== "bitwuzla" &&
+    solver !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver '${String(solver)}'` };
   }
   if (!isNullableString(objGet(root, "solver_version"))) {
     return { ok: false, code: "receipt-invalid", message: "solver_version must be a string or null" };
   }
-  if (solverMode !== "none" && solverMode !== "single" && solverMode !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solverMode !== "none" &&
+    solverMode !== "single" &&
+    solverMode !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver_mode '${String(solverMode)}'` };
   }
   const secSolverVal = objGet(root, "secondary_solver");
