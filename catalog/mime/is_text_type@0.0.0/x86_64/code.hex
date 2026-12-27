@@ -1,0 +1,15 @@
+; mime/is_text_type (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if buf starts with ASCII case-insensitive "text/", else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 1d          ; jb ret_zero
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 0d 20 20 20 20 ; or eax, 0x20202020
+000d: 3d 74 65 78 74 ; cmp eax, 0x74786574
+0012: 75 0f          ; jne ret_zero
+0014: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0018: 83 f8 2f       ; cmp eax, 0x2f
+001b: 75 06          ; jne ret_zero
+001d: b8 01 00 00 00 ; mov eax, 1
+0022: c3             ; ret
+0023: 31 c0          ; ret_zero: xor eax, eax
+0025: c3             ; ret

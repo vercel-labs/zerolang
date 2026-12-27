@@ -1,0 +1,43 @@
+; mime-arm64/type_slash_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 0-based byte offset of '/' in valid type/subtype prefix (before ';', SP, HTAB, or end), or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 02 04 00 54  ; b.hs end
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 7f ec 00 71  ; cmp w3, #0x3b
+001c: a0 03 00 54  ; b.eq end
+0020: 7f 80 00 71  ; cmp w3, #0x20
+0024: 60 03 00 54  ; b.eq end
+0028: 7f 24 00 71  ; cmp w3, #0x09
+002c: 20 03 00 54  ; b.eq end
+0030: 7f bc 00 71  ; cmp w3, #0x2f
+0034: a1 00 00 54  ; b.ne chk_char
+0038: 22 03 00 b4  ; cbz x2, fail
+003c: 04 03 00 b5  ; cbnz x4, fail
+0040: e4 03 02 aa  ; mov x4, x2
+0044: 11 00 00 14  ; b next
+0048: 7f ac 00 71  ; chk_char: cmp w3, #0x2b
+004c: a0 01 00 54  ; b.eq ok_char
+0050: 7f 7c 01 71  ; cmp w3, #0x5f
+0054: 60 01 00 54  ; b.eq ok_char
+0058: 66 b4 00 51  ; sub w6, w3, #0x2d
+005c: df 04 00 71  ; cmp w6, #1
+0060: 09 01 00 54  ; b.ls ok_char
+0064: 66 c0 00 51  ; sub w6, w3, #0x30
+0068: df 24 00 71  ; cmp w6, #9
+006c: a9 00 00 54  ; b.ls ok_char
+0070: 66 00 1b 32  ; orr w6, w3, #0x20
+0074: c6 84 01 51  ; sub w6, w6, #0x61
+0078: df 64 00 71  ; cmp w6, #25
+007c: 08 01 00 54  ; b.hi fail
+0080: 44 00 00 b4  ; ok_char: cbz x4, next
+0084: a5 04 00 91  ; add x5, x5, #1
+0088: 42 04 00 91  ; next: add x2, x2, #1
+008c: e0 ff ff 17  ; b loop
+0090: 65 00 00 b4  ; end: cbz x5, fail
+0094: e0 03 04 aa  ; mov x0, x4
+0098: c0 03 5f d6  ; ret
+009c: 00 00 80 92  ; fail: movn x0, #0
+00a0: c0 03 5f d6  ; ret
