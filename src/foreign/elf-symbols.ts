@@ -1241,6 +1241,86 @@ export function resolveElfExecutableRange(
 }
 
 /**
+ * Trims unreachable trailing AArch64 `0x00000000` alignment padding words appended inside `st_size`
+ * by linkers such as Go's arm64 linker.
+ *
+ * Fail-closed rules:
+ * - Only runs on `linux-aarch64` when `codeBytes.length >= 8` and is 4-byte aligned.
+ * - Requires at least one trailing `0x00000000` word after a non-zero prefix.
+ * - Requires the word immediately preceding the trailing zero run to be an unconditional
+ *   control-flow terminator (`ret`, unconditional `b`, `br`, or `brk`).
+ * - Refuses to trim if any direct branch (`b`, `bl`, `b.cond`, `cbz`, `cbnz`, `tbz`, `tbnz`)
+ *   in the remaining prefix targets an offset at or past the trim point.
+ */
+function trimUnreachableArm64ZeroPadding(codeBytes: number[]): number[] {
+  if (codeBytes.length < 8 || codeBytes.length % 4 !== 0) {
+    return codeBytes;
+  }
+  let trimEnd = codeBytes.length;
+  while (trimEnd >= 8) {
+    const off = trimEnd - 4;
+    const w =
+      ((codeBytes[off] as number) |
+        ((codeBytes[off + 1] as number) << 8) |
+        ((codeBytes[off + 2] as number) << 16) |
+        ((codeBytes[off + 3] as number) << 24)) >>>
+      0;
+    if (w !== 0) break;
+    trimEnd -= 4;
+  }
+  if (trimEnd === codeBytes.length) {
+    return codeBytes;
+  }
+
+  const pOff = trimEnd - 4;
+  const prev =
+    ((codeBytes[pOff] as number) |
+      ((codeBytes[pOff + 1] as number) << 8) |
+      ((codeBytes[pOff + 2] as number) << 16) |
+      ((codeBytes[pOff + 3] as number) << 24)) >>>
+    0;
+  const isRet = (prev & 0xfffffc1f) >>> 0 === 0xd65f0000;
+  const isUncondB = (prev & 0xfc000000) >>> 0 === 0x14000000;
+  const isBr = (prev & 0xfffffc1f) >>> 0 === 0xd61f0000;
+  const isBrk = (prev & 0xffe0001f) >>> 0 === 0xd4200000;
+  if (!isRet && !isUncondB && !isBr && !isBrk) {
+    return codeBytes;
+  }
+
+  for (let off = 0; off < trimEnd; off += 4) {
+    const w =
+      ((codeBytes[off] as number) |
+        ((codeBytes[off + 1] as number) << 8) |
+        ((codeBytes[off + 2] as number) << 16) |
+        ((codeBytes[off + 3] as number) << 24)) >>>
+      0;
+    let target: number | null = null;
+    if ((w & 0x7c000000) >>> 0 === 0x14000000) {
+      const raw = w & 0x03ffffff;
+      const signed = (raw & 0x02000000) !== 0 ? raw - 0x04000000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0xff000010) >>> 0 === 0x54000000) {
+      const raw = (w >>> 5) & 0x7ffff;
+      const signed = (raw & 0x40000) !== 0 ? raw - 0x80000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0x7e000000) >>> 0 === 0x34000000) {
+      const raw = (w >>> 5) & 0x7ffff;
+      const signed = (raw & 0x40000) !== 0 ? raw - 0x80000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0x7e000000) >>> 0 === 0x36000000) {
+      const raw = (w >>> 5) & 0x3fff;
+      const signed = (raw & 0x2000) !== 0 ? raw - 0x4000 : raw;
+      target = off + signed * 4;
+    }
+    if (target !== null && target >= trimEnd && target < codeBytes.length) {
+      return codeBytes;
+    }
+  }
+
+  return codeBytes.slice(0, trimEnd);
+}
+
+/**
  * Resolves one named function symbol from a parsed foreign ELF, checking relocation freedom
  * over both the symbol's code extent and every extracted read-only `PT_LOAD` region.
  */
@@ -1392,10 +1472,12 @@ export function resolveElfSymbol(
     });
   }
 
-  const codeBytes: number[] = [];
+  const rawCodeBytes: number[] = [];
   for (let k = 0; k < chosen.size; k++) {
-    codeBytes.push(bytes[chosen.fileOffset + k] as number);
+    rawCodeBytes.push(bytes[chosen.fileOffset + k] as number);
   }
+  const codeBytes =
+    elf.target === "linux-aarch64" ? trimUnreachableArm64ZeroPadding(rawCodeBytes) : rawCodeBytes;
   const codeSha256 = sha256BytesHex(codeBytes);
 
   return {
@@ -1407,7 +1489,7 @@ export function resolveElfSymbol(
       symbol: chosen.name,
       vaddr: chosen.vaddr,
       fileOffset: chosen.fileOffset,
-      size: chosen.size,
+      size: codeBytes.length,
       codeBytes,
       codeSha256,
       roRegions,
