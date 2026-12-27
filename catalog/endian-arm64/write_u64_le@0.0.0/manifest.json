@@ -4,13 +4,13 @@
   "id": "endian-arm64/write_u64_le",
   "version": "0.0.0",
   "files": {
-    "aarch64/convention.md": "sha256:cf63cb42a46dfbbf9b1366a6b64995a0891e2354a8c354cc376fa8024b60bbae",
+    "aarch64/convention.md": "sha256:1eca458dd68f8b0bd3b033d34e96757bc32e996217deb1d72fe6d569dba47348",
     "aarch64/proof-card.md": "sha256:80bfa3d835b2df515cbe9a44ace69b5e4244f378ed21fb39e3bb91f492605967",
     "contract.json": "sha256:8588f6869c8e51fdc55e6a9f145df11861e0102e6d80aa4c6ec02938b45c66f0",
     "intent.md": "sha256:457a9bda3081c93280ef185aba4c873ba7b15beec856093d4799b81a46692bb9",
     "src/aarch64/write_u64_le.hex": "sha256:90d4d377803f7885cc055e930e3000a6bf2efe904988def9623d19f385bcb0eb",
     "tests/public.json": "sha256:c23eeda52948f906da103451077cca5f0fcfaf0eef0b4b8a12950fb7a6c837f1"
   },
-  "bundle_digest": "sha256:d3a3f7fdb922c295d3b2f55f661ef9e664d4a70f9a30604bb4035a79c1860bbf",
+  "bundle_digest": "sha256:58a852d57a9032c14a973fa32977cff8d78afb18782b750318172db140ea45f8",
   "tests_digest": "sha256:aeda1db98eb3ad6a811df43b4d4e2cfe9d3947fb85cbb80175665e06e12dd8cb"
 }
