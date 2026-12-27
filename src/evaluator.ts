@@ -1581,7 +1581,7 @@ function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
   }
   let fd = -1;
   try {
-    fd = openSync(path, ELF_OPEN_FLAGS);
+    fd = openSync(path, ELF_HEX_OPEN_FLAGS);
   } catch {
     return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
   }
@@ -1593,24 +1593,70 @@ function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
     if (stat.size > maxBytes) {
       return { ok: false, kind: "too-large", size: stat.size };
     }
-    const buf = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < stat.size) {
-      const n = readSync(fd, buf, offset, stat.size - offset, null);
+    const limit = maxBytes + 1;
+    const chunk = Buffer.alloc(65536);
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const want = Math.min(chunk.length, limit - total);
+      const n = readSync(fd, chunk, 0, want, null);
       if (n <= 0) break;
-      offset += n;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
     }
-    const extra = Buffer.alloc(1);
-    const more = readSync(fd, extra, 0, 1, null);
-    if (more > 0 && offset >= maxBytes) {
-      return { ok: false, kind: "too-large", size: offset + 1 };
+    if (total > maxBytes) {
+      return { ok: false, kind: "too-large", size: total };
     }
-    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, offset) };
+    const joined = Buffer.concat(parts, total);
+    return { ok: true, bytes: new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength) };
   } catch {
     return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
   } finally {
     closeSync(fd);
   }
+}
+
+function parseHexToUint8Bounded(
+  text: string,
+  maxBytes: number,
+): { ok: true; bytes: Uint8Array } | { ok: false; detail: string } {
+  const out = new Uint8Array(Math.min(maxBytes, Math.ceil(text.length / 2) + 1));
+  let outLen = 0;
+  let hi = -1;
+  let inComment = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inComment) {
+      if (c === 10) inComment = false;
+      continue;
+    }
+    if (c === 35 || (c === 47 && i + 1 < text.length && text.charCodeAt(i + 1) === 47)) {
+      if (hi >= 0) return { ok: false, detail: "odd number of hex digits before comment" };
+      inComment = true;
+      continue;
+    }
+    if (c === 32 || c === 9 || c === 10 || c === 13 || c === 44) {
+      if (hi >= 0) return { ok: false, detail: "odd number of hex digits" };
+      continue;
+    }
+    let nib = -1;
+    if (c >= 48 && c <= 57) nib = c - 48;
+    else if (c >= 65 && c <= 70) nib = c - 55;
+    else if (c >= 97 && c <= 102) nib = c - 87;
+    else return { ok: false, detail: `unexpected character "${text[i]}" in hex file` };
+    if (hi < 0) {
+      hi = nib;
+    } else {
+      if (outLen >= maxBytes) {
+        return { ok: false, detail: `decoded hex exceeds ${String(maxBytes)}-byte bound` };
+      }
+      out[outLen] = (hi << 4) | nib;
+      outLen += 1;
+      hi = -1;
+    }
+  }
+  if (hi >= 0) return { ok: false, detail: "trailing nibble in hex file" };
+  return { ok: true, bytes: out.subarray(0, outLen) };
 }
 
 function verifyElfCommand(args: readonly string[]): number {
@@ -1722,9 +1768,9 @@ function verifyElfCommand(args: readonly string[]): number {
       const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
       const textRes = readHexFileBoundedForElf(fileArg, hexBound);
       if (textRes.ok === false) return usageError(textRes.detail);
-      const parsedHex = parseHexInput(textRes.text);
-      if (parsedHex.ok === false) return usageError(`${fileArg}: ${parsedHex.error.message}`);
-      rawBytes = Uint8Array.from(parsedHex.bytes);
+      const parsedHex = parseHexToUint8Bounded(textRes.text, maxImageBytes);
+      if (parsedHex.ok === false) return usageError(`${fileArg}: ${parsedHex.detail}`);
+      rawBytes = parsedHex.bytes;
     } else {
       const readRaw = readElfRawBounded(elfArg as string, maxImageBytes);
       if (readRaw.ok === false) {

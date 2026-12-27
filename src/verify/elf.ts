@@ -3763,16 +3763,22 @@ function parseGnuPropertyNoteBytes(
     const descsz = u32Le(image, pos + 4);
     const ntype = u32Le(image, pos + 8);
     const namePos = pos + 12;
+    if (namesz > end - namePos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note name inside PT_GNU_PROPERTY" };
+    }
     const nameAligned = Math.ceil(namesz / 4) * 4;
+    if (nameAligned > end - namePos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
     const descPos = namePos + nameAligned;
-    if (descPos > end || descPos + descsz > end) {
+    if (descsz > end - descPos) {
       return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
     }
     const descAligned = Math.ceil(descsz / 8) * 8;
-    const nextNote = descPos + descAligned;
-    if (nextNote > end) {
+    if (descAligned > end - descPos) {
       return { ok: false, offset: pos, message: "truncated note padding inside PT_GNU_PROPERTY" };
     }
+    const nextNote = descPos + descAligned;
     const isGnu =
       namesz === 4 &&
       (image[namePos] as number) === 0x47 &&
@@ -3790,11 +3796,11 @@ function parseGnuPropertyNoteBytes(
         const prType = u32Le(image, p);
         const prDatasz = u32Le(image, p + 4);
         const dataPos = p + 8;
-        if (dataPos + prDatasz > descEnd) {
+        if (prDatasz > descEnd - dataPos) {
           return { ok: false, offset: p, message: "GNU property data runs past note descriptor" };
         }
         const step = Math.ceil((8 + prDatasz) / 8) * 8;
-        if (p + step > descEnd) {
+        if (step > descEnd - p) {
           return { ok: false, offset: p, message: "GNU property padding runs past note descriptor" };
         }
         if (prType === GNU_PROPERTY_X86_FEATURE_1_AND) {
@@ -3977,7 +3983,7 @@ export function verifyElfHardening(
       "program headers",
     );
   }
-  if (phoff + phnum * PROGRAM_HEADER_BYTES > image.length) {
+  if (phoff > image.length || phnum * PROGRAM_HEADER_BYTES > image.length - phoff) {
     return refuse("elf-malformed", "program header table runs past the end of the file", phoff, "program headers");
   }
 
@@ -4024,7 +4030,7 @@ export function verifyElfHardening(
 
     if (pType === PT_INTERP) {
       base.elf.hardening.has_interp = true;
-      if (pFilesz > 0 && pOffset + pFilesz <= image.length) {
+      if (pFilesz > 0 && pOffset <= image.length && pFilesz <= image.length - pOffset) {
         const cap = pFilesz < MAX_HARDENING_INTERP_BYTES ? pFilesz : MAX_HARDENING_INTERP_BYTES;
         let interpStr = "";
         for (let k = 0; k < cap; k++) {
@@ -4037,8 +4043,11 @@ export function verifyElfHardening(
       continue;
     }
     if (pType === PT_DYNAMIC) {
+      if (dynamicHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_DYNAMIC header", at, "program headers");
+      }
       base.elf.hardening.has_dynamic = true;
-      if (pOffset + pFilesz <= image.length) {
+      if (pOffset <= image.length && pFilesz <= image.length - pOffset) {
         dynamicHeader = { fileOffset: pOffset, fileSize: pFilesz };
       }
       continue;
@@ -4048,6 +4057,9 @@ export function verifyElfHardening(
       continue;
     }
     if (pType === PT_GNU_RELRO) {
+      if (relroHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_RELRO header", at, "program headers");
+      }
       relroHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
       continue;
     }
@@ -4100,13 +4112,21 @@ export function verifyElfHardening(
   // RELRO + BIND_NOW detection from PT_GNU_RELRO + PT_DYNAMIC:
   // Require a non-empty PT_GNU_RELRO overlapping a writable PT_LOAD (and covering DT_PLTGOT when present)
   // plus BIND_NOW before reporting "full" RELRO.
-  if (relroHeader !== null && relroHeader.memorySize > 0 && relroHeader.fileSize > 0) {
+  if (
+    relroHeader !== null &&
+    relroHeader.memorySize > 0 &&
+    relroHeader.fileSize > 0 &&
+    relroHeader.fileSize <= relroHeader.memorySize &&
+    relroHeader.fileOffset <= image.length &&
+    relroHeader.fileSize <= image.length - relroHeader.fileOffset &&
+    relroHeader.vaddr <= Number.MAX_SAFE_INTEGER - relroHeader.memorySize
+  ) {
     const relroStart = relroHeader.vaddr;
     const relroEnd = relroHeader.vaddr + relroHeader.memorySize;
     let coversWritableLoad = false;
     for (let i = 0; i < loads.length; i++) {
       const load = loads[i]!;
-      if ((load.flags & PF_W) === 0) continue;
+      if ((load.flags & PF_W) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
       if (relroEnd > load.vaddr && relroStart < load.vaddr + load.memorySize) {
         coversWritableLoad = true;
         break;
@@ -4175,13 +4195,16 @@ export function verifyElfHardening(
     if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
       return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
     }
-    if (load.fileOffset > image.length || (load.fileSize > 0 && load.fileOffset + load.fileSize > image.length)) {
+    if (load.fileOffset > image.length || load.fileSize > image.length - load.fileOffset) {
       return refuse(
         "elf-layout",
         "segment " + String(load.index) + " runs past the " + String(image.length) + "-byte image",
         null,
         "segments",
       );
+    }
+    if (load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) {
+      return refuse("elf-layout", "segment " + String(load.index) + " virtual address range overflows 2^53", null, "segments");
     }
     if (load.fileSize > load.memorySize) {
       return refuse("elf-layout", "segment " + String(load.index) + " has p_filesz larger than p_memsz", null, "segments");
@@ -4238,9 +4261,10 @@ export function verifyElfHardening(
       if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
       if (
         propertyHeader.fileOffset >= load.fileOffset &&
-        propertyHeader.fileOffset + propertyHeader.fileSize <= load.fileOffset + load.fileSize &&
+        propertyHeader.fileSize <= (load.fileOffset + load.fileSize) - propertyHeader.fileOffset &&
         propertyHeader.vaddr >= load.vaddr &&
-        propertyHeader.vaddr + propertyHeader.memorySize <= load.vaddr + load.memorySize
+        propertyHeader.memorySize <= (load.vaddr + load.memorySize) - propertyHeader.vaddr &&
+        propertyHeader.vaddr - load.vaddr === propertyHeader.fileOffset - load.fileOffset
       ) {
         propInLoad = true;
         break;
@@ -4254,7 +4278,8 @@ export function verifyElfHardening(
       propertyHeader.align !== 8 ||
       (propertyHeader.fileOffset % 8) !== 0 ||
       (propertyHeader.vaddr % 8) !== 0 ||
-      propertyHeader.fileOffset + propertyHeader.fileSize > image.length ||
+      propertyHeader.fileOffset > image.length ||
+      propertyHeader.fileSize > image.length - propertyHeader.fileOffset ||
       !propInLoad
     ) {
       return refuse(
