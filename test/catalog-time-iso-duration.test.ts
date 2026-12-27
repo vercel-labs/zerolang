@@ -11,14 +11,14 @@ import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
 const TIME_ISO_DURATION_BUNDLES = [
-  "time/iso8601_format_date@0.0.0",
-  "time/iso8601_format_time@0.0.0",
+  "time/iso8601_fmt_date@0.0.0",
+  "time/iso8601_fmt_time@0.0.0",
   "time/iso8601_parse_time@0.0.0",
   "time/iso8601_parse_offset@0.0.0",
   "time/duration_add_sat@0.0.0",
   "time/duration_sub_sat@0.0.0",
-  "time-arm64/iso8601_format_date@0.0.0",
-  "time-arm64/iso8601_format_time@0.0.0",
+  "time-arm64/iso8601_fmt_date@0.0.0",
+  "time-arm64/iso8601_fmt_time@0.0.0",
   "time-arm64/iso8601_parse_time@0.0.0",
   "time-arm64/iso8601_parse_offset@0.0.0",
   "time-arm64/duration_add_sat@0.0.0",
@@ -49,8 +49,8 @@ test("all 12 ISO 8601 and duration bundles validate, verify with live cases, and
   }
 });
 
-test("calling time/iso8601_format_date via FUNC_V2_PROFILE enforces writable 10-byte dst and date bounds", () => {
-  const loaded = readBundle(join("catalog", "time/iso8601_format_date@0.0.0"));
+test("calling time/iso8601_fmt_date via FUNC_V2_PROFILE enforces writable 10-byte dst and date bounds", () => {
+  const loaded = readBundle(join("catalog", "time/iso8601_fmt_date@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -87,7 +87,7 @@ test("calling time/iso8601_format_date via FUNC_V2_PROFILE enforces writable 10-
     callerVa: 0x401000,
     targets: [
       {
-        rangeId: "iso8601_format_date",
+        rangeId: "iso8601_fmt_date",
         entryVa: 0x401100,
         allowedOffsets: [0],
         contract: loaded.contract,
@@ -104,7 +104,7 @@ test("calling time/iso8601_format_date via FUNC_V2_PROFILE enforces writable 10-
   if (!shortRes.ok) assert.equal(shortRes.code, "contract-precondition-failed");
 
   const roRes = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(10, "read", "rodata"));
-  assert.equal(roRes.ok, false, "read-only dst for iso8601_format_date must fail closed");
+  assert.equal(roRes.ok, false, "read-only dst for iso8601_fmt_date must fail closed");
   if (!roRes.ok) assert.equal(roRes.code, "contract-precondition-failed");
 });
 
