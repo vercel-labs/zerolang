@@ -45,22 +45,20 @@ jobs:
             exit 0
           fi
           if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            changed="$(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)"
+            diff_args=(HEAD^1 HEAD)
           else
             if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
               git fetch --no-tags --depth=1 origin "$BASE_SHA"
             fi
-            changed="$(git -c core.quotepath=false diff --name-only "${BASE_SHA}...HEAD")"
+            diff_args=("${BASE_SHA}...HEAD")
           fi
-          if [ -z "$changed" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Empty PR diff: failing closed and running full CI."
-            exit 0
-          fi
+          diff_file="$(mktemp)"
+          trap 'rm -f "$diff_file"' EXIT
+          git -c core.quotepath=false diff --no-renames --name-only -z "${diff_args[@]}" > "$diff_file"
+          seen_any="false"
           docs_only="true"
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
+          while IFS= read -r -d '' file; do
+            seen_any="true"
             case "$file" in
               CHANGELOG.md|README.md|CONTRIBUTING.md|AGENTS.md|LICENSE)
                 ;;
@@ -75,7 +73,13 @@ jobs:
                 break
                 ;;
             esac
-          done <<< "$changed"
+          done < "$diff_file"
+          if [ "$seen_any" != "true" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Empty PR diff: failing closed and running full CI."
+            exit 0
+          fi
           if [ "$docs_only" = "true" ]; then
             echo "run_ci=false" >> "$GITHUB_OUTPUT"
             echo "docs_only=true" >> "$GITHUB_OUTPUT"

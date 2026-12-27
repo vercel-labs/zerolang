@@ -97,7 +97,7 @@ jobs:
             if ! git rev-parse --verify "origin/$BASE_REF" >/dev/null 2>&1; then
               git fetch --no-tags --depth=1 origin "$BASE_REF"
             fi
-            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+            changed="$(git -c core.quotepath=false diff --no-renames --name-only "origin/$BASE_REF...HEAD")"
             base_version="$(git show "origin/$BASE_REF:package.json" 2>/dev/null \
               | node -e "const fs = require('fs'); console.log(JSON.parse(fs.readFileSync(0, 'utf8')).version)" \
               || true)"
