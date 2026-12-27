@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "hash-arm64/jenkins_oaat",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d8f58285c06e02456a8a830fc7d9ec6b0a4b166c794e7a217c89cfa8de006365",
+    "aarch64/proof-card.md": "sha256:544915ee5da707f1b396cc28911f80c2711d72a998c381eb9e4dd2bd75ca8e34",
+    "contract.json": "sha256:f7cfaeafea82ceb933812a5a00c4300847d6c7418f71240301e104538f4a5f6b",
+    "intent.md": "sha256:d5b9627a0ce3f48ec5a56d8bbb6435dcbf5822fb66bfd6bf6ffbc478ba0fdea2",
+    "src/aarch64/jenkins_oaat.hex": "sha256:0537e56b62a867e9ef66516a365ab5bcf9be874b0c2f99a0b2d62a1d4b05d016",
+    "tests/public.json": "sha256:307f3b1a9a1f01f388d0be0276f450740772e3001033a146f2e3c52d95075474"
+  },
+  "bundle_digest": "sha256:888f4817823d7fb2c31d2236d79464fdf506109c5aaa615f8ebb3bfbf4e16da5",
+  "tests_digest": "sha256:6314b148eb19ffa7c2d965a5b30f03664d959561dc0151744eb0595c3b580b77"
+}
