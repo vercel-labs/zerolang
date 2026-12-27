@@ -1,0 +1,35 @@
+; path/is_safe_rel (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if non-empty relative path with no NUL and no '..' segment, else 0
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 4f             ; jz ret_zero
+0005: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+0008: 83 f9 2f          ; cmp ecx, 0x2f
+000b: 74 47             ; je ret_zero
+000d: 31 d2             ; xor edx, edx
+000f: 45 31 c0          ; xor r8d, r8d
+0012: 48 39 f2          ; loop: cmp rdx, rsi
+0015: 73 33             ; jae done
+0017: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+001b: 85 c9             ; test ecx, ecx
+001d: 74 35             ; jz ret_zero
+001f: 83 f9 2f          ; cmp ecx, 0x2f
+0022: 75 0b             ; jne not_slash
+0024: 41 83 f8 02       ; cmp r8d, 2
+0028: 74 2a             ; je ret_zero
+002a: 45 31 c0          ; xor r8d, r8d
+002d: eb 16             ; jmp next
+002f: 83 f9 2e          ; not_slash: cmp ecx, 0x2e
+0032: 75 0b             ; jne other
+0034: 41 83 f8 03       ; cmp r8d, 3
+0038: 73 0b             ; jae next
+003a: 41 ff c0          ; inc r8d
+003d: eb 06             ; jmp next
+003f: 41 b8 03 00 00 00 ; other: mov r8d, 3
+0045: 48 ff c2          ; next: inc rdx
+0048: eb c8             ; jmp loop
+004a: 31 c0             ; done: xor eax, eax
+004c: 41 83 f8 02       ; cmp r8d, 2
+0050: 0f 95 c0          ; setne al
+0053: c3                ; ret
+0054: 31 c0             ; ret_zero: xor eax, eax
+0056: c3                ; ret
