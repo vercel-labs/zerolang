@@ -135,6 +135,22 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
         message: `slot ${slot.slot_id} contract targets ${contract.target}, closure targets ${closure.target}`,
       };
     }
+    if (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0) {
+      return {
+        ok: false,
+        code: "closure-alternate-entry-disallowed",
+        slot_id: slot.slot_id,
+        message: `slot ${slot.slot_id} contract must declare allowed_entry_offsets: [0]`,
+      };
+    }
+    if (contract.rodata !== null) {
+      return {
+        ok: false,
+        code: "closure-rodata-unsealed",
+        slot_id: slot.slot_id,
+        message: `slot ${slot.slot_id} contract declares rodata, which is not bound to sealed closure bytes`,
+      };
+    }
 
     const hLoaded = readContainedRegularFile(absDir, join(absDir, slot.code_hex));
     if (hLoaded.ok === false) {
@@ -198,13 +214,18 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     const allowedCallees = declaredOuts.get(ls.spec.slot_id)!;
     for (let ii = 0; ii < decoded.insns.length; ii++) {
       const insn = decoded.insns[ii]!;
-      if (insn.branchKind !== "call") continue;
+      const isCall = insn.branchKind === "call";
+      const isCrossSlotBranch =
+        insn.branchKind !== null &&
+        insn.branchKind !== "ret" &&
+        (insn.branchTarget === null || insn.branchTarget < 0 || insn.branchTarget >= ls.bytes.length);
+      if (!isCall && !isCrossSlotBranch) continue;
       if (insn.branchTarget === null) {
         return {
           ok: false,
           code: "indirect-call-disallowed",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} contains an indirect call at 0x${insn.offset.toString(16)}`,
+          message: `slot ${ls.spec.slot_id} contains an indirect control transfer at 0x${insn.offset.toString(16)}`,
         };
       }
       decodedCallSites += 1;
@@ -222,7 +243,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "call-target-unknown",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} call at 0x${insn.offset.toString(16)} targets 0x${targetVa.toString(16)} outside all closure slots`,
+          message: `slot ${ls.spec.slot_id} transfer at 0x${insn.offset.toString(16)} targets 0x${targetVa.toString(16)} outside all closure slots`,
         };
       }
       if (!allowedCallees.has(hitSlot.spec.slot_id)) {
@@ -230,16 +251,16 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "closure-undeclared-edge",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} calls ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}, which is not declared in closure.edges`,
+          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}, which is not declared in closure.edges`,
         };
       }
       const entryOff = targetVa - hitSlot.entryVa;
-      if (hitSlot.spec.entry_offsets.indexOf(entryOff) < 0) {
+      if (entryOff !== 0 || hitSlot.spec.entry_offsets.indexOf(entryOff) < 0) {
         return {
           ok: false,
           code: "entry-into-interior",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} calls ${hitSlot.spec.slot_id}+0x${entryOff.toString(16)}, which is not an allowed entry_offset`,
+          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id}+0x${entryOff.toString(16)}, which is not an allowed entry_offset`,
         };
       }
     }
@@ -265,6 +286,15 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
         code: ver.code,
         slot_id: ls.spec.slot_id,
         message: `slot ${ls.spec.slot_id}: ${ver.message}`,
+      };
+    }
+    if (ver.facts === null || ver.facts.stackBytes > ls.contract.abi.stack_bytes) {
+      const measured = ver.facts === null ? "unknown" : String(ver.facts.stackBytes);
+      return {
+        ok: false,
+        code: "stack-budget-exceeded",
+        slot_id: ls.spec.slot_id,
+        message: `slot ${ls.spec.slot_id} measured stack usage (${measured} B) exceeds declared abi.stack_bytes (${String(ls.contract.abi.stack_bytes)} B)`,
       };
     }
   }

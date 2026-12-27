@@ -177,26 +177,20 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
         errors.push({ path: p + ".contract", message: "contract must be a safe path under contracts/ ending in .json" });
       }
       const entryOffsets: number[] = [];
-      if (rawEntries === null || rawEntries.length === 0) {
-        errors.push({ path: p + ".entry_offsets", message: "entry_offsets must be a non-empty array" });
+      if (rawEntries === null || rawEntries.length !== 1) {
+        errors.push({
+          path: p + ".entry_offsets",
+          message: "entry_offsets must be [0] (alternate non-zero entry offsets are disallowed)",
+        });
       } else {
-        for (let ei = 0; ei < rawEntries.length; ei++) {
-          const eo = asSafeInt(rawEntries[ei]!);
-          if (
-            eo === null ||
-            eo < 0 ||
-            (capacity !== null && eo >= capacity) ||
-            (arch !== null && arch.id === "linux-aarch64" && eo % 4 !== 0)
-          ) {
-            errors.push({
-              path: `${p}.entry_offsets[${String(ei)}]`,
-              message: "entry offset must be a valid aligned offset inside slot capacity",
-            });
-          } else if (entryOffsets.indexOf(eo) >= 0) {
-            errors.push({ path: `${p}.entry_offsets[${String(ei)}]`, message: `duplicate entry offset ${String(eo)}` });
-          } else {
-            entryOffsets.push(eo);
-          }
+        const eo = asSafeInt(rawEntries[0]!);
+        if (eo !== 0) {
+          errors.push({
+            path: `${p}.entry_offsets[0]`,
+            message: "entry_offsets must be [0] (alternate non-zero entry offsets are disallowed)",
+          });
+        } else {
+          entryOffsets.push(0);
         }
       }
       if (

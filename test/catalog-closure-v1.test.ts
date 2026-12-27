@@ -145,6 +145,7 @@ function writeSealedClosureSet(
     capacity: number;
     bytes: readonly number[];
     contract: Record<string, unknown>;
+    entry_offsets?: readonly number[];
   }[],
   edges: readonly { from: string; to: string }[],
 ): void {
@@ -180,7 +181,7 @@ function writeSealedClosureSet(
       capacity: s.capacity,
       code_hex: hexRel,
       contract: conRel,
-      entry_offsets: [0],
+      entry_offsets: s.entry_offsets ? [...s.entry_offsets] : [0],
     });
   }
 
@@ -524,6 +525,93 @@ test("Native Diamond Milestone: hand-authored 4-slot fixed-slot diamond closures
       "utf8",
     );
     assert.equal(validateBundleDir(unsealedDir).ok, false);
+
+    // Neg E: alternate non-zero entry_offsets ([0, 1]) MUST fail closed (cannot skip offset-0 setup).
+    const altEntryDir = join(tmp, "neg_alt_entry@0.0.0");
+    // leaf with nop (0x90) at offset 0 and real body at offset 1; left calls leaf+1
+    const x64LeafAlt = [0x90, ...x64Leaf];
+    const x64LeafAltContract = {
+      ...makeX64Contract("demo/leaf_alt", x64LeafAlt, 0, 8, 255, roSha),
+      allowed_entry_offsets: [0, 1],
+    };
+    const x64LeftToAlt = [0xe8, 0xfc, 0x01, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x01, 0xc3];
+    writeSealedClosureSet(
+      altEntryDir,
+      "x86_64",
+      "demo/neg_alt_entry",
+      "linux-x86_64",
+      [
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64LeftToAlt, contract: makeX64Contract("demo/left", x64LeftToAlt, 8, 8, 256, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64LeafAlt, contract: x64LeafAltContract, entry_offsets: [0, 1] },
+      ],
+      [{ from: "left", to: "leaf" }],
+    );
+    assert.equal(verifyClosureBundle(altEntryDir).ok, false, "non-zero alternate entry_offsets must fail closed");
+
+    // Neg F: unbound slot contract.rodata (fabricating a 64 KiB constant segment) MUST fail closed.
+    const fakeRodataDir = join(tmp, "neg_fake_rodata@0.0.0");
+    const fakeRodataContract = {
+      ...makeX64Contract("demo/leaf_ro", x64Leaf, 0, 8, 255, roSha),
+      rodata: { sha256: roSha, bytes: 65536, align: 16 },
+    };
+    writeSealedClosureSet(
+      fakeRodataDir,
+      "x86_64",
+      "demo/neg_fake_rodata",
+      "linux-x86_64",
+      [
+        { slot_id: "leaf", offset: 0x000, capacity: 0x100, bytes: x64Leaf, contract: fakeRodataContract },
+      ],
+      [],
+    );
+    const fakeRoRes = verifyClosureBundle(fakeRodataDir);
+    assert.equal(fakeRoRes.ok, false, "unbound slot contract.rodata must fail closed");
+
+    // Neg G: understated abi.stack_bytes (`top` uses 40 B incl. callees, declares only 8 B) MUST fail closed.
+    const underStackDir = join(tmp, "neg_under_stack@0.0.0");
+    writeSealedClosureSet(
+      underStackDir,
+      "x86_64",
+      "demo/neg_under_stack",
+      "linux-x86_64",
+      [
+        { slot_id: "top", offset: 0x000, capacity: 0x100, bytes: x64Top, contract: makeX64Contract("demo/top", x64Top, 8, 8, 1024, roSha) },
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64Left, contract: makeX64Contract("demo/left", x64Left, 8, 8, 256, roSha) },
+        { slot_id: "right", offset: 0x200, capacity: 0x100, bytes: x64Right, contract: makeX64Contract("demo/right", x64Right, 8, 8, 510, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha) },
+      ],
+      [
+        { from: "top", to: "left" },
+        { from: "top", to: "right" },
+        { from: "left", to: "leaf" },
+        { from: "right", to: "leaf" },
+      ],
+    );
+    const underStackRes = verifyClosureBundle(underStackDir);
+    assert.equal(underStackRes.ok, false, "understated abi.stack_bytes must fail closed");
+
+    // Neg H: undeclared cross-slot tail jump (`jmp rel32` from `left`@0x100 to `right`@0x200)
+    // MUST be treated as a call-graph edge and refused with `closure-undeclared-edge`!
+    // `jmp +0x100`: `e9 fb 00 00 00` (next=0x05, target=0x100 -> rel32 = 0x0fb)
+    const x64TailJmp = [0xe9, 0xfb, 0x00, 0x00, 0x00];
+    const tailJmpDir = join(tmp, "neg_tail_jmp@0.0.0");
+    writeSealedClosureSet(
+      tailJmpDir,
+      "x86_64",
+      "demo/neg_tail_jmp",
+      "linux-x86_64",
+      [
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64TailJmp, contract: makeX64Contract("demo/left", x64TailJmp, 8, 8, 510, roSha) },
+        { slot_id: "right", offset: 0x200, capacity: 0x100, bytes: x64Right, contract: makeX64Contract("demo/right", x64Right, 8, 8, 510, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha) },
+      ],
+      [
+        { from: "right", to: "leaf" },
+      ],
+    );
+    const tailJmpRes = verifyClosureBundle(tailJmpDir);
+    assert.equal(tailJmpRes.ok, false, "undeclared cross-slot tail jump must fail closed");
+    if (!tailJmpRes.ok) assert.equal(tailJmpRes.code, "closure-undeclared-edge");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
