@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_zeroed",
+      "buffers": {
+        "arena": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "fresh_full_cap",
+      "buffers": {
+        "arena": "000001000000000000000100000000000040010000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x4000"
+        }
+      }
+    },
+    {
+      "name": "mid_allocation",
+      "buffers": {
+        "arena": "000001000000000000010100000000000040010000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x3f00"
+        }
+      }
+    },
+    {
+      "name": "exhausted",
+      "buffers": {
+        "arena": "000001000000000000400100000000000040010000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "one_byte_left",
+      "buffers": {
+        "arena": "0000010000000000ff3f0100000000000040010000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x1"
+        }
+      }
+    },
+    {
+      "name": "corrupt_cur_past_end",
+      "buffers": {
+        "arena": "000001000000000000500100000000000040010000000000"
+      },
+      "params": {
+        "arena": {
+          "buffer": "arena",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "bytes": {
+          "u64": "0x0"
+        }
+      }
+    }
+  ]
+}

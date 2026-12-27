@@ -554,8 +554,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "http/req_line_method", code: "capacity-overflow" },
   { id: "net/ipv4_parse", code: "capacity-overflow" },
   { id: "time/rfc3339_date_valid", code: "capacity-overflow" },
+  { id: "audio/biquad_filter_stereo", code: "capacity-overflow" },
   { id: "audio/f32_to_s16_stereo", code: "opcode-not-allowed" },
   { id: "audio/mix_add_gain_f32", code: "opcode-not-allowed" },
+  { id: "phys/aabb2d_overlap_mtv", code: "capacity-overflow" },
+  { id: "phys/verlet_step_2d", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "one_to_neg_one",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xffffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "two_to_pos_one",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0x2"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x1"
+        }
+      }
+    },
+    {
+      "name": "three_to_neg_two",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0x3"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xfffffffffffffffe"
+        }
+      }
+    },
+    {
+      "name": "max_even_to_i64_max",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0xfffffffffffffffe"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x7fffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "max_odd_to_i64_min",
+      "buffers": {},
+      "params": {
+        "encoded": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x8000000000000000"
+        }
+      }
+    }
+  ]
+}
