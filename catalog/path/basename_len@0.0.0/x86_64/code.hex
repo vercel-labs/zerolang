@@ -1,0 +1,17 @@
+; path/basename_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = byte length of final non-slash component (ignoring trailing '/')
+0000: 31 c0       ; xor eax, eax
+0002: 31 d2       ; xor edx, edx
+0004: 45 31 c0    ; xor r8d, r8d
+0007: 48 39 f2    ; loop: cmp rdx, rsi
+000a: 73 19       ; jae done
+000c: 0f b6 0c 17 ; movzx ecx, byte ptr [rdi + rdx]
+0010: 83 f9 2f    ; cmp ecx, 0x2f
+0013: 75 05       ; jne non_slash
+0015: 45 31 c0    ; xor r8d, r8d
+0018: eb 06       ; jmp next
+001a: 49 ff c0    ; non_slash: inc r8
+001d: 4c 89 c0    ; mov rax, r8
+0020: 48 ff c2    ; next: inc rdx
+0023: eb e2       ; jmp loop
+0025: c3          ; done: ret

@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_leading_slash",
+      "buffers": {
+        "path": "612f62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "one_slash_only",
+      "buffers": {
+        "path": "2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "four_slashes_only",
+      "buffers": {
+        "path": "2f2f2f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "one_leading",
+      "buffers": {
+        "path": "2f7573722f62696e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "three_leading",
+      "buffers": {
+        "path": "2f2f2f666f6f2f626172"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "dot_after_slash",
+      "buffers": {
+        "path": "2f2f2e2f78"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 2
+      }
+    },
+    {
+      "name": "single_non_slash",
+      "buffers": {
+        "path": "78"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "off": 0
+      }
+    }
+  ]
+}
