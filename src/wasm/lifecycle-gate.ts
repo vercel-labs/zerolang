@@ -1,0 +1,157 @@
+/**
+ * Full WebAssembly module execution-lifecycle gate (`P3.1` / `A2-04`).
+ *
+ * Enforces whole-module lifecycle safety beyond single-function verification:
+ *   1. `start` function (`module.start !== null`): refused unless explicitly verified in
+ *      `verified_start_func_index` (prevents unexported failing `start` traps).
+ *   2. Tables & escaped `funcref`s (`module.tables`, `module.elements`, imported tables,
+ *      `ref.func`/`call_indirect`/`return_call_indirect`): refused unless explicitly allowed.
+ *   3. Multi-call store-invariant preservation: mutable globals or linear memory require
+ *      `store_invariant_witnessed: true` when `multi_call_required: true`.
+ *   4. Host function imports & callback re-entry: every imported function must appear in
+ *      `non_reentrant_imports` (`"module.name"`), failing closed on undeclared imports.
+ */
+import { decodeWasmModule } from "./decode.ts";
+import { validateWasmModuleBytes } from "./validate.ts";
+
+export type WasmLifecyclePolicy = {
+  readonly verified_start_func_index?: number | null;
+  readonly allow_tables_and_elements?: boolean;
+  readonly multi_call_required?: boolean;
+  readonly store_invariant_witnessed?: boolean;
+  readonly non_reentrant_imports?: readonly string[];
+};
+
+export type WasmLifecycleViolation = {
+  readonly code:
+    | "wasm-decode-or-validate-failed"
+    | "wasm-unverified-start-function"
+    | "wasm-dynamic-table-or-funcref"
+    | "wasm-reentrant-or-undeclared-import"
+    | "wasm-multicall-store-invariant-unproved";
+  readonly message: string;
+};
+
+export type WasmLifecycleGateReport = {
+  readonly ok: boolean;
+  readonly has_start_function: boolean;
+  readonly table_count: number;
+  readonly element_count: number;
+  readonly mutable_global_count: number;
+  readonly memory_count: number;
+  readonly imported_func_count: number;
+  readonly violations: readonly WasmLifecycleViolation[];
+};
+
+export function evaluateWasmLifecycleGate(
+  moduleBytes: readonly number[] | Uint8Array,
+  policy: WasmLifecyclePolicy = {},
+): WasmLifecycleGateReport {
+  const violations: WasmLifecycleViolation[] = [];
+  const arr = Array.isArray(moduleBytes) ? moduleBytes : Array.from(moduleBytes);
+  const val = validateWasmModuleBytes(arr, { simd: true });
+  const dec = decodeWasmModule(arr, { simd: true });
+
+  if (!val.ok || !dec.ok) {
+    violations.push({
+      code: "wasm-decode-or-validate-failed",
+      message: !val.ok
+        ? `validation failed: ${val.code} (${val.message})`
+        : !dec.ok
+          ? `decode failed: ${dec.code}`
+          : "decode or validation failed",
+    });
+    return {
+      ok: false,
+      has_start_function: false,
+      table_count: 0,
+      element_count: 0,
+      mutable_global_count: 0,
+      memory_count: 0,
+      imported_func_count: 0,
+      violations,
+    };
+  }
+
+  const m = dec.module;
+  const hasStart = m.start !== null;
+  if (hasStart) {
+    if (policy.verified_start_func_index === undefined || policy.verified_start_func_index !== m.start) {
+      violations.push({
+        code: "wasm-unverified-start-function",
+        message: `module defines start function ${String(m.start)} without matching verified_start_func_index`,
+      });
+    }
+  }
+
+  const allowTables = policy.allow_tables_and_elements === true;
+  const importedTables = m.imports.filter((imp) => imp.desc.kind === "table").length;
+  const totalTables = m.tables.length + importedTables;
+  if (!allowTables && (totalTables > 0 || m.elements.length > 0)) {
+    violations.push({
+      code: "wasm-dynamic-table-or-funcref",
+      message: `module uses ${String(totalTables)} table(s) and ${String(m.elements.length)} elem segment(s)`,
+    });
+  }
+  if (!allowTables) {
+    for (let ci = 0; ci < m.codes.length; ci++) {
+      const insns = m.codes[ci]!.insns;
+      for (let ii = 0; ii < insns.length; ii++) {
+        const mnem = insns[ii]!.mnemonic;
+        if (mnem === "ref.func" || mnem === "call_indirect" || mnem === "return_call_indirect") {
+          violations.push({
+            code: "wasm-dynamic-table-or-funcref",
+            message: `code body #${String(ci)} contains dynamic dispatch/funcref op '${mnem}'`,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  const allowedImports = new Set<string>(policy.non_reentrant_imports ?? []);
+  let importedFuncs = 0;
+  let importedMems = 0;
+  let mutableGlobals = 0;
+  for (let i = 0; i < m.imports.length; i++) {
+    const imp = m.imports[i]!;
+    if (imp.desc.kind === "func") {
+      importedFuncs += 1;
+      const key = `${imp.module}.${imp.name}`;
+      if (!allowedImports.has(key)) {
+        violations.push({
+          code: "wasm-reentrant-or-undeclared-import",
+          message: `imported host function '${key}' is not declared non-reentrant`,
+        });
+      }
+    } else if (imp.desc.kind === "memory") {
+      importedMems += 1;
+    } else if (imp.desc.kind === "global" && imp.desc.globalType.mutable) {
+      mutableGlobals += 1;
+    }
+  }
+
+  for (let i = 0; i < m.globals.length; i++) {
+    if (m.globals[i]!.globalType.mutable) mutableGlobals += 1;
+  }
+  const totalMemories = m.memories.length + importedMems;
+
+  const multiCall = policy.multi_call_required ?? true;
+  if (multiCall && (mutableGlobals > 0 || totalMemories > 0) && policy.store_invariant_witnessed !== true) {
+    violations.push({
+      code: "wasm-multicall-store-invariant-unproved",
+      message: `module has ${String(mutableGlobals)} mutable global(s) and ${String(totalMemories)} memory(ies) without store_invariant_witnessed`,
+    });
+  }
+
+  return {
+    ok: violations.length === 0,
+    has_start_function: hasStart,
+    table_count: totalTables,
+    element_count: m.elements.length,
+    mutable_global_count: mutableGlobals,
+    memory_count: totalMemories,
+    imported_func_count: importedFuncs,
+    violations,
+  };
+}
