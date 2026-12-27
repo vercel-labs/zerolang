@@ -2849,7 +2849,7 @@ typedef struct {
   uint32_t cov_edge_count;
   uint64_t cov_steps, cov_max_steps;
   uint32_t cov_prev_off;
-  int cov_have_prev, cov_truncated, cov_saturated, cov_code_modified;
+  int cov_have_prev, cov_truncated, cov_saturated, cov_code_modified, cov_text_verified;
   capture out, err, pipe_out;
 } run_state;
 
@@ -2859,15 +2859,21 @@ typedef struct {
 /* Verifies that every executable REG_TEXT/REG_CODE mapping in the guest still matches the original
  * ELF/leaf bytes before tearing down the process at PTRACE_EVENT_EXIT, strictly bounded by both
  * MAX_COV_VERIFY_BYTES and the native watchdog deadline. Returns 1 if intact, 0 if modified,
- * unmapped, past the byte cap, or past the watchdog deadline. */
+ * unmapped, zero executable regions verified, past the byte cap, or past the watchdog deadline. */
 static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t code_file_len,
                                     uint64_t deadline, int *timed_out) {
-  if (code == NULL || g_share == NULL) return 1;
+  if (code == NULL || g_share == NULL || code_file_len == 0) return 0;
+  if (deadline != 0 && now_us() >= deadline) {
+    if (timed_out != NULL) *timed_out = 1;
+    return 0;
+  }
   uint64_t total_checked = 0;
+  int checked_regions = 0;
   for (int r = 0; r < g_share->region_count; r++) {
     const volatile region_rec *reg = &g_share->region[r];
     if (reg->name != REG_TEXT && reg->name != REG_CODE) continue;
     if (reg->file_off >= code_file_len) continue;
+    if (reg->len > UINT64_MAX - reg->base) return 0;
     uint64_t avail = code_file_len - reg->file_off;
     uint64_t want = reg->name == REG_TEXT && reg->file_size > 0 ? reg->file_size : avail;
     if (want > avail) want = avail;
@@ -2875,7 +2881,8 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
     if (check_base < reg->base || check_base > reg->base + reg->len) return 0;
     uint64_t max_len = (reg->base + reg->len) - check_base;
     if (want > max_len) want = max_len;
-    if (total_checked + want > MAX_COV_VERIFY_BYTES) return 0;
+    if (want == 0) continue;
+    if (want > MAX_COV_VERIFY_BYTES - total_checked) return 0;
     for (uint64_t off = 0; off < want; off += sizeof(unsigned long)) {
       if ((off & 4095u) == 0 && deadline != 0 && now_us() >= deadline) {
         if (timed_out != NULL) *timed_out = 1;
@@ -2889,8 +2896,9 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
       if (memcmp(&word, code + reg->file_off + off, cmp_n) != 0) return 0;
     }
     total_checked += want;
+    checked_regions += 1;
   }
-  return 1;
+  return checked_regions > 0 ? 1 : 0;
 }
 
 static inline void cov_inc(uint64_t *slot, int *saturated) {
@@ -3822,6 +3830,8 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             return;
           }
           st->cov_code_modified = 1;
+        } else {
+          st->cov_text_verified = 1;
         }
       }
       ptrace(PTRACE_CONT, tid, NULL, NULL);
@@ -6880,9 +6890,9 @@ int main(int argc, char **argv) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
   }
-  if (st.cov_code_modified) {
+  if (st.cov_code_modified || (coverage && st.outcome == OUT_EXITED && !st.cov_text_verified)) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
-    return fail(1, "cov-code-modified", "executable text bytes changed or were discarded during coverage collection");
+    return fail(1, "cov-code-modified", "executable text bytes changed, were discarded, or could not be verified at exit during coverage collection");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};

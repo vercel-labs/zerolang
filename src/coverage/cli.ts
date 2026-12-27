@@ -1705,11 +1705,18 @@ const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
   "mmap",
   "mmap2",
   "mprotect",
+  "mremap",
   "munmap",
   "remap_file_pages",
   "pkey_mprotect",
   "madvise",
   "process_madvise",
+  "process_vm_writev",
+  "process_vm_readv",
+  "userfaultfd",
+  "io_uring_setup",
+  "io_uring_enter",
+  "io_uring_register",
   "shmat",
   "shmdt",
   "memfd_create",
@@ -1747,8 +1754,15 @@ function validateForeignRunElfSyscalls(
   const parts = trimmed.split(/[,\s]+/);
   const cleaned: string[] = [];
   for (let i = 0; i < parts.length; i++) {
-    const tok = (parts[i] as string).trim();
+    const tok = (parts[i] as string).trim().toLowerCase();
     if (tok.length === 0) continue;
+    if (!/^[a-z][a-z0-9_]*$/.test(tok)) {
+      return {
+        ok: false,
+        code: "cov-code-remap-disallowed",
+        message: `syscall token "${tok}" is not a valid symbolic syscall name for --run-elf coverage`,
+      };
+    }
     if (REMAP_DISALLOWED_PROFILES.indexOf(tok) >= 0) {
       return {
         ok: false,
@@ -1763,7 +1777,7 @@ function validateForeignRunElfSyscalls(
         message: `syscall "${tok}" is permanently forbidden`,
       };
     }
-    if (REMAP_DISALLOWED_SYSCALLS.indexOf(tok) >= 0 || /^[0-9]+$/.test(tok)) {
+    if (REMAP_DISALLOWED_SYSCALLS.indexOf(tok) >= 0) {
       return {
         ok: false,
         code: "cov-code-remap-disallowed",
