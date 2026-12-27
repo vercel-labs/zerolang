@@ -31,6 +31,9 @@ function buildStrippedGoElf(opts: {
   corruptFuncOff?: boolean;
   mismatchEntryOff?: boolean;
   unmappedPclntab?: boolean;
+  unallocatedPclntab?: boolean;
+  nonMonotonicFtab?: boolean;
+  padTo32?: boolean;
   nonRetTrailingCc?: boolean;
 } = {}): Uint8Array {
   const arch = opts.arch ?? "x86_64";
@@ -44,10 +47,10 @@ function buildStrippedGoElf(opts: {
   const shstrOff = 0x3000;
   const shoff = 0x3200;
 
-  // Function bytes at textOff (16-byte aligned span):
-  // x86-64: `xor eax, eax; ret` (3 bytes) + 13 bytes of `0xcc` INT3 padding (or non-ret `0x90` + `0xcc`!).
+  // Function bytes at textOff (16- or 32-byte aligned span):
+  // x86-64: `xor eax, eax; ret` (3 bytes) + 13 (or 29) bytes of `0xcc` INT3 padding.
   // arm64:  `mov x0, #0; ret` (8 bytes).
-  let rawSpan = 16;
+  let rawSpan = opts.padTo32 ? 32 : 16;
   if (isArm64) {
     rawSpan = 8;
     w32(buf, textOff + 0, 0xd2800000);
@@ -56,12 +59,12 @@ function buildStrippedGoElf(opts: {
     buf[textOff + 0] = 0x90;
     buf[textOff + 1] = 0x90;
     buf[textOff + 2] = 0x90;
-    for (let k = 3; k < 16; k++) buf[textOff + k] = 0xcc;
+    for (let k = 3; k < rawSpan; k++) buf[textOff + k] = 0xcc;
   } else {
     buf[textOff + 0] = 0x31;
     buf[textOff + 1] = 0xc0;
     buf[textOff + 2] = 0xc3;
-    for (let k = 3; k < 16; k++) buf[textOff + k] = 0xcc;
+    for (let k = 3; k < rawSpan; k++) buf[textOff + k] = 0xcc;
   }
 
   // Build `.gopclntab` at roOff (size 0x100):
@@ -78,7 +81,7 @@ function buildStrippedGoElf(opts: {
   buf[roOff + 5] = 0;
   buf[roOff + 6] = isArm64 ? 4 : 1;
   buf[roOff + 7] = 8;
-  w64(buf, roOff + 8, 1); // nfunc = 1
+  w64(buf, roOff + 8, opts.nonMonotonicFtab ? 2 : 1); // nfunc
   w64(buf, roOff + 24, opts.textStartHeader ?? 0);
   w64(buf, roOff + 32, 0x50); // funcnameOffset
   w64(buf, roOff + 64, 0x80); // pclnOffset
@@ -91,11 +94,21 @@ function buildStrippedGoElf(opts: {
   //   entry 0: entryOff = 0, funcOff = 16 (relative to pclnOffset)
   //   sentinel: nextEntryOff = rawSpan
   //   _func at roOff + 0x80 + 16: entryOff = 0 (or 4 for mismatch), nameOff = 0
-  w32(buf, roOff + 0x80 + 0, 0);
-  w32(buf, roOff + 0x80 + 4, opts.corruptFuncOff ? 0xfff0 : 16);
-  w32(buf, roOff + 0x80 + 8, rawSpan);
-  w32(buf, roOff + 0x80 + 16, opts.mismatchEntryOff ? 4 : 0);
-  w32(buf, roOff + 0x80 + 20, 0);
+  if (opts.nonMonotonicFtab) {
+    w32(buf, roOff + 0x80 + 0, 16);
+    w32(buf, roOff + 0x80 + 4, 24);
+    w32(buf, roOff + 0x80 + 8, 8); // backwards nextEntryOff!
+    w32(buf, roOff + 0x80 + 12, 24);
+    w32(buf, roOff + 0x80 + 16, 32);
+    w32(buf, roOff + 0x80 + 24, 16);
+    w32(buf, roOff + 0x80 + 28, 0);
+  } else {
+    w32(buf, roOff + 0x80 + 0, 0);
+    w32(buf, roOff + 0x80 + 4, opts.corruptFuncOff ? 0xfff0 : 16);
+    w32(buf, roOff + 0x80 + 8, rawSpan);
+    w32(buf, roOff + 0x80 + 16, opts.mismatchEntryOff ? 4 : 0);
+    w32(buf, roOff + 0x80 + 20, 0);
+  }
 
   // .shstrtab at shstrOff: "\0.text\0.gopclntab\0.shstrtab\0"
   const shstr = "\0.text\0.gopclntab\0.shstrtab\0";
@@ -137,7 +150,7 @@ function buildStrippedGoElf(opts: {
 
   // Section 2: .gopclntab
   const s2 = shoff + 128;
-  w32(buf, s2 + 0, offPclnName); w32(buf, s2 + 4, 1); w64(buf, s2 + 8, 2); // SHF_ALLOC
+  w32(buf, s2 + 0, offPclnName); w32(buf, s2 + 4, 1); w64(buf, s2 + 8, opts.unallocatedPclntab ? 0 : 2); // SHF_ALLOC
   w64(buf, s2 + 16, opts.unmappedPclntab ? 0x900000 : roVa);
   w64(buf, s2 + 24, roOff);
   w64(buf, s2 + 32, pclnSize);
@@ -188,14 +201,28 @@ test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArc
     assert.equal(s.ok, true);
     if (s.ok) assert.equal(s.resolved.size, 16);
   }
+  // 4. 32-byte aligned x86-64 function with 29 bytes of trailing 0xcc padding trims cleanly to 3 bytes (r5066255949).
+  const pad32 = buildStrippedGoElf({ arch: "x86_64", padTo32: true });
+  const pPad32 = parseForeignElf(pad32);
+  assert.equal(pPad32.ok, true);
+  if (pPad32.ok) {
+    const s = resolveElfSymbol(pad32, pPad32.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) {
+      assert.equal(s.resolved.size, 3);
+      assert.deepEqual(s.resolved.codeBytes, [0x31, 0xc0, 0xc3]);
+    }
+  }
 });
 
-test("parseForeignElf fails closed on malformed, mismatched, or unmapped .gopclntab sections", () => {
+test("parseForeignElf fails closed on malformed, mismatched, unallocated, non-monotonic, or unmapped .gopclntab sections", () => {
   for (const bad of [
     buildStrippedGoElf({ magic: 0xdeadbeef }),
     buildStrippedGoElf({ corruptFuncOff: true }),
     buildStrippedGoElf({ mismatchEntryOff: true }),
     buildStrippedGoElf({ unmappedPclntab: true }),
+    buildStrippedGoElf({ unallocatedPclntab: true }),
+    buildStrippedGoElf({ nonMonotonicFtab: true }),
   ]) {
     const parsed = parseForeignElf(bad);
     assert.equal(parsed.ok, true);

@@ -811,6 +811,7 @@ function parseGoPclntabSection(
   textSecIdx: number,
   target: ForeignTargetId,
   loadSegments: readonly LoadSegment[],
+  relocIntervals: readonly ByteInterval[],
 ): ElfSymbolEntry[] | null {
   if (pclnSec.size < GOPCLNTAB_HEADER_BYTES || pclnSec.size > MAX_STRTAB_BYTES) {
     return null;
@@ -818,9 +819,30 @@ function parseGoPclntabSection(
   if (pclnSec.offset > bytes.length || pclnSec.size > bytes.length - pclnSec.offset) {
     return null;
   }
-  if ((pclnSec.flags & SHF_ALLOC) !== 0) {
-    const mappedOff = vaRangeToFileOffset(loadSegments, pclnSec.addr, pclnSec.size);
-    if (mappedOff === null || mappedOff !== pclnSec.offset) {
+  // Real Go `.gopclntab` is always an SHF_ALLOC section inside a readable, non-writable PT_LOAD.
+  if ((pclnSec.flags & SHF_ALLOC) === 0) {
+    return null;
+  }
+  const mappedOff = vaRangeToFileOffset(loadSegments, pclnSec.addr, pclnSec.size);
+  if (mappedOff === null || mappedOff !== pclnSec.offset) {
+    return null;
+  }
+  const pclnVaEnd = addSafe(pclnSec.addr, pclnSec.size);
+  if (pclnVaEnd === null) return null;
+  let inRoLoad = false;
+  for (let i = 0; i < loadSegments.length; i++) {
+    const seg = loadSegments[i] as LoadSegment;
+    if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0) continue;
+    const segFileVaEnd = addSafe(seg.vaddr, seg.fileSize);
+    if (segFileVaEnd !== null && pclnSec.addr >= seg.vaddr && pclnVaEnd <= segFileVaEnd) {
+      inRoLoad = true;
+      break;
+    }
+  }
+  if (!inRoLoad) return null;
+  for (let i = 0; i < relocIntervals.length; i++) {
+    const r = relocIntervals[i] as ByteInterval;
+    if (intervalsOverlap(pclnSec.addr, pclnVaEnd, r.lo, r.hi)) {
       return null;
     }
   }
@@ -862,7 +884,17 @@ function parseGoPclntabSection(
     return null;
   }
 
-  const baseTextVa = textStart !== 0 ? textStart : textSec !== null ? textSec.addr : -1;
+  let baseTextVa = -1;
+  if (textStart !== 0) {
+    baseTextVa = textStart;
+  } else if (
+    textSec !== null &&
+    (textSec.flags & (SHF_ALLOC | 4)) === (SHF_ALLOC | 4) &&
+    textSec.size > 0 &&
+    vaRangeToFileOffset(loadSegments, textSec.addr, textSec.size) === textSec.offset
+  ) {
+    baseTextVa = textSec.addr;
+  }
   if (baseTextVa < 0) {
     return null;
   }
@@ -872,13 +904,21 @@ function parseGoPclntabSection(
   const funcnameBase = base + funcnameOffset;
   const funcnameSize = pclnSec.size - funcnameOffset;
   const out: ElfSymbolEntry[] = [];
+  let prevEndOff = 0;
 
   for (let i = 0; i < nfunc; i++) {
     const rec = ftabBase + i * 8;
     const entryOff = readU32(bytes, rec);
     const funcOff = readU32(bytes, rec + 4);
     const nextEntryOff = readU32(bytes, rec + 8);
-    if (nextEntryOff <= entryOff) continue;
+    if (i > 0 && entryOff < prevEndOff) {
+      return null;
+    }
+    if (nextEntryOff < entryOff) {
+      return null;
+    }
+    prevEndOff = nextEntryOff;
+    if (nextEntryOff === entryOff) continue;
     if (funcOff > pclnTailSize - 8) {
       return null;
     }
@@ -892,17 +932,18 @@ function parseGoPclntabSection(
 
     const vaddr = addSafe(baseTextVa, entryOff);
     const rawSize = nextEntryOff - entryOff;
-    if (vaddr === null || rawSize <= 0) continue;
+    const vaddrEnd = vaddr === null ? null : addSafe(vaddr, rawSize);
+    if (vaddr === null || vaddrEnd === null || rawSize <= 0) continue;
     const fileOff = execSymbolFileOffset(loadSegments, vaddr, rawSize);
     if (fileOff === null) continue;
 
-    // Go's x86-64 linker pads inter-function spans to 16-byte boundaries with `0xcc` (INT3).
-    // Safely trim trailing `0xcc` alignment padding (1..15 bytes) ONLY when the span ends on a
+    // Go's x86-64 linker pads inter-function spans to 16-, 32-, or 64-byte boundaries with `0xcc` (INT3).
+    // Safely trim trailing `0xcc` alignment padding (1..63 bytes) ONLY when the span ends on a
     // 16-byte boundary and the byte immediately preceding the `0xcc` run is `0xc3` (`ret`).
     let size = rawSize;
-    if (target === "linux-x86_64" && (vaddr + rawSize) % 16 === 0 && rawSize > 1) {
+    if (target === "linux-x86_64" && vaddrEnd % 16 === 0 && rawSize > 1) {
       let pad = 0;
-      const maxPad = rawSize - 1 < 15 ? rawSize - 1 : 15;
+      const maxPad = rawSize - 1 < 63 ? rawSize - 1 : 63;
       while (pad < maxPad && (bytes[fileOff + rawSize - 1 - pad] as number) === 0xcc) {
         pad += 1;
       }
@@ -1316,7 +1357,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       if (pclnIdx >= 0) {
         const pclnSec = sections[pclnIdx] as SectionHeader;
         const textSec = textSecIdx >= 0 ? (sections[textSecIdx] as SectionHeader) : null;
-        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments);
+        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments, relocIntervals);
         if (goSyms !== null) {
           if (symbols.length === 0) {
             symbols = goSyms;
