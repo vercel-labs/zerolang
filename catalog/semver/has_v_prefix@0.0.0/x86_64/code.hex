@@ -1,0 +1,14 @@
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 19                ; jb ret_0
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 0c 20                ; or al, 0x20
+000b: 3c 76                ; cmp al, 0x76
+000d: 75 10                ; jne ret_0
+000f: 0f b6 47 01          ; movzx eax, byte ptr [rdi+1]
+0013: 2c 30                ; sub al, 0x30
+0015: 3c 09                ; cmp al, 9
+0017: 77 06                ; ja ret_0
+0019: b8 01 00 00 00       ; mov eax, 1
+001e: c3                   ; ret
+001f: 31 c0                ; ret_0: xor eax, eax
+0021: c3                   ; ret
