@@ -107,6 +107,7 @@ export type ProofCacheKeyInputs = {
   rlimit?: number | null;
   fpModel?: string | null;
   wasmFeatures?: readonly string[] | null;
+  relaxedDivergenceSha256?: string | null;
   concurrencyModel?: string | null;
   sharedMemory?: boolean | null;
   atomicsCount?: number | null;
@@ -386,6 +387,9 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
       : {}),
     ...(sortedWasmFeatures.length > 0
       ? { wasm_features: sortedWasmFeatures }
+      : {}),
+    ...(inputs.relaxedDivergenceSha256 !== undefined && inputs.relaxedDivergenceSha256 !== null
+      ? { relaxed_divergence_sha256: inputs.relaxedDivergenceSha256 }
       : {}),
     ...(inputs.concurrencyModel !== undefined && inputs.concurrencyModel !== null
       ? {
