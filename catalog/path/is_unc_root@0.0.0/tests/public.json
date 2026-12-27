@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "bslash_unc",
+      "buffers": {
+        "path": "5c5c7372765c7368"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_unc": 1
+      }
+    },
+    {
+      "name": "fslash_unc",
+      "buffers": {
+        "path": "2f2f686f73742f73686172652f646972"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_unc": 1
+      }
+    },
+    {
+      "name": "min_5_bytes",
+      "buffers": {
+        "path": "5c5c615c62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_unc": 1
+      }
+    },
+    {
+      "name": "missing_share",
+      "buffers": {
+        "path": "5c5c7372765c"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "empty_server",
+      "buffers": {
+        "path": "5c5c5c7368"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "no_share_sep",
+      "buffers": {
+        "path": "5c5c736572766572"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "mixed_initial_seps",
+      "buffers": {
+        "path": "5c2f615c62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "empty_share_double_sep",
+      "buffers": {
+        "path": "2f2f7372762f2f78"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "nul_in_server",
+      "buffers": {
+        "path": "5c5c61005c62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "single_leading_slash",
+      "buffers": {
+        "path": "2f7372762f7368"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    }
+  ]
+}

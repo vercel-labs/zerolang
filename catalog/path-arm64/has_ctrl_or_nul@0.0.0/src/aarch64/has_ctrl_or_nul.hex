@@ -1,0 +1,16 @@
+; path-arm64/has_ctrl_or_nul (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if any byte is ASCII control (0x00..0x1f or 0x7f), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: 02 01 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: e3 00 00 54  ; b.lo ret_one
+0018: 7f fc 01 71  ; cmp w3, #0x7f
+001c: a0 00 00 54  ; b.eq ret_one
+0020: 42 04 00 91  ; add x2, x2, #1
+0024: f8 ff ff 17  ; b loop
+0028: 00 00 80 d2  ; ret_zero: movz x0, #0
+002c: c0 03 5f d6  ; ret
+0030: 20 00 80 d2  ; ret_one: movz x0, #1
+0034: c0 03 5f d6  ; ret

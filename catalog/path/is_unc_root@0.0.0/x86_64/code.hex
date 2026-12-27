@@ -1,0 +1,39 @@
+; path/is_unc_root (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if starts with \\server\share or //server/share (non-empty server & share, no NUL), else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 56          ; jb ret_zero
+0006: 0f b6 17       ; movzx edx, byte ptr [rdi]
+0009: 83 fa 5c       ; cmp edx, 0x5c
+000c: 74 05          ; je sep_ok
+000e: 83 fa 2f       ; cmp edx, 0x2f
+0011: 75 49          ; jne ret_zero
+0013: 0f b6 47 01    ; sep_ok: movzx eax, byte ptr [rdi + 1]
+0017: 39 d0          ; cmp eax, edx
+0019: 75 41          ; jne ret_zero
+001b: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+001f: 85 c0          ; test eax, eax
+0021: 74 39          ; jz ret_zero
+0023: 39 d0          ; cmp eax, edx
+0025: 74 35          ; je ret_zero
+0027: b9 03 00 00 00 ; mov ecx, 3
+002c: 48 39 f1       ; loop: cmp rcx, rsi
+002f: 73 2b          ; jae ret_zero
+0031: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0035: 85 c0          ; test eax, eax
+0037: 74 23          ; jz ret_zero
+0039: 39 d0          ; cmp eax, edx
+003b: 74 05          ; je got_sep
+003d: 48 ff c1       ; inc rcx
+0040: eb ea          ; jmp loop
+0042: 48 ff c1       ; got_sep: inc rcx
+0045: 48 39 f1       ; cmp rcx, rsi
+0048: 73 12          ; jae ret_zero
+004a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+004e: 85 c0          ; test eax, eax
+0050: 74 0a          ; jz ret_zero
+0052: 39 d0          ; cmp eax, edx
+0054: 74 06          ; je ret_zero
+0056: b8 01 00 00 00 ; mov eax, 1
+005b: c3             ; ret
+005c: 31 c0          ; ret_zero: xor eax, eax
+005e: c3             ; ret
