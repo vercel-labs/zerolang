@@ -2902,8 +2902,11 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
     if (reg->file_off >= code_file_len) continue;
     if (reg->len > UINT64_MAX - reg->base) return 0;
     uint64_t avail = code_file_len - reg->file_off;
-    uint64_t want = reg->name == REG_TEXT && reg->file_size > 0 ? reg->file_size : avail;
-    if (want > avail) want = avail;
+    uint64_t want = avail;
+    if (reg->name == REG_TEXT) {
+      if (reg->file_size == 0 || reg->file_size > avail) return 0;
+      want = reg->file_size;
+    }
     uint64_t check_base = reg->name == REG_CODE ? g_share->code_base : reg->base;
     if (check_base < reg->base || check_base > reg->base + reg->len) return 0;
     uint64_t max_len = (reg->base + reg->len) - check_base;
@@ -3857,6 +3860,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             return;
           }
           st->cov_code_modified = 1;
+          st->cov_text_verified = 0;
         } else {
           st->cov_text_verified = 1;
         }
@@ -3972,6 +3976,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             if (cov_off < st->cov_code_len) {
               uint32_t off = (uint32_t)cov_off;
               st->cov_steps++;
+              st->cov_text_verified = 0;
               cov_inc(&st->cov_insns[off], &st->cov_saturated);
               if (widx >= 0) {
                 if (threads.cov_have_prev[widx]) {
@@ -4237,6 +4242,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         if (cov_off < st->cov_code_len) {
           uint32_t off = (uint32_t)cov_off;
           st->cov_steps++;
+          st->cov_text_verified = 0;
           cov_inc(&st->cov_insns[off], &st->cov_saturated);
           if (st->cov_have_prev) {
             cov_record_edge(st, st->cov_prev_off, off);

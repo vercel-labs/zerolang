@@ -676,6 +676,11 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   if (guard_mprotect) {
     uint32_t bad_prot = g_coverage_mode ? (uint32_t)(PROT_WRITE | PROT_EXEC) : (uint32_t)PROT_EXEC;
     bpf_emit_u64_reject_mask_guard(&k, SYS_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
+#ifdef SYS_pkey_mprotect
+    if (g_coverage_mode) {
+      bpf_emit_u64_reject_mask_guard(&k, SYS_pkey_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
+    }
+#endif
   }
 #ifdef SYS_prctl
   if (guard_prctl) {
