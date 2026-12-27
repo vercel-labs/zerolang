@@ -1,0 +1,112 @@
+/**
+ * Static `A-FPENV` no-write checker for x86-64 (`MXCSR` / x87 `FCW`) and AArch64 (`FPCR` / `FPSR`).
+ *
+ * Statically discharges the "routine does not modify floating-point rounding/FTZ/exception
+ * control registers" sub-premise of `A-FPENV` (`fp_env_default_rne_unattested`), while
+ * keeping caller-entry default RNE/non-FTZ state explicitly distinguished from in-routine writes.
+ *
+ * Plain erasable TypeScript for `scriptc --strict`.
+ */
+import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeArm64Leaf } from "./decode-arm64.ts";
+import { decodeLeaf } from "./decode-x64.ts";
+
+export type FpEnvCheckArch = "linux-x86_64" | "linux-aarch64";
+
+export type FpEnvCheckResult =
+  | {
+      readonly ok: true;
+      readonly routineModifiesFpEnv: false;
+      readonly checkedInsns: number;
+    }
+  | {
+      readonly ok: false;
+      readonly code: "fp-env-decode-failed" | "fp-env-control-write";
+      readonly offset: number;
+      readonly message: string;
+    };
+
+const X64_FP_CTRL_WRITE_OPS: ReadonlySet<string> = new Set([
+  "ldmxcsr",
+  "vldmxcsr",
+  "fldcw",
+  "fninit",
+  "finit",
+  "frstor",
+  "fxrstor",
+  "fxrstor64",
+  "xrstor",
+  "xrstor64",
+  "xrstors",
+  "xrstors64",
+]);
+
+const ARM64_FP_CTRL_WRITE_OPS: ReadonlySet<string> = new Set([
+  "msr",
+]);
+
+const FP_CTRL_REG_NAMES: ReadonlySet<string> = new Set([
+  "mxcsr",
+  "fcw",
+  "fpcr",
+  "fpsr",
+]);
+
+/**
+ * Checks a pre-decoded instruction stream for any instruction that writes FP
+ * control/status registers (`MXCSR`, `FCW`, `FPCR`, `FPSR`).
+ */
+export function checkDecodedFpEnvNoWrite(
+  arch: FpEnvCheckArch,
+  insns: readonly DecodedInsn[],
+): FpEnvCheckResult {
+  const forbiddenOps = arch === "linux-x86_64" ? X64_FP_CTRL_WRITE_OPS : ARM64_FP_CTRL_WRITE_OPS;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    const opLower = insn.opName.toLowerCase();
+    if (forbiddenOps.has(opLower)) {
+      return {
+        ok: false,
+        code: "fp-env-control-write",
+        offset: insn.offset,
+        message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} may modify FP control state`,
+      };
+    }
+    for (let r = 0; r < insn.writesRegs.length; r++) {
+      const regLower = (insn.writesRegs[r] as string).toLowerCase();
+      if (FP_CTRL_REG_NAMES.has(regLower)) {
+        return {
+          ok: false,
+          code: "fp-env-control-write",
+          offset: insn.offset,
+          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} writes FP control register '${regLower}'`,
+        };
+      }
+    }
+  }
+  return {
+    ok: true,
+    routineModifiesFpEnv: false,
+    checkedInsns: insns.length,
+  };
+}
+
+/**
+ * Decodes raw machine code bytes with zerolang's fail-closed x86-64 or AArch64 decoder
+ * and verifies that no instruction modifies FP control state (`MXCSR`/`FCW`/`FPCR`/`FPSR`).
+ */
+export function checkBytesFpEnvNoWrite(
+  arch: FpEnvCheckArch,
+  bytes: readonly number[],
+): FpEnvCheckResult {
+  const decoded = arch === "linux-x86_64" ? decodeLeaf(bytes) : decodeArm64Leaf(bytes);
+  if (!decoded.ok) {
+    return {
+      ok: false,
+      code: "fp-env-decode-failed",
+      offset: decoded.offset,
+      message: `cannot discharge FP-env no-write: ${decoded.code}: ${decoded.message}`,
+    };
+  }
+  return checkDecodedFpEnvNoWrite(arch, decoded.insns);
+}
