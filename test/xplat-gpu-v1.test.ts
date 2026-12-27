@@ -272,3 +272,29 @@ test("invalid-corpus rejection: 15 adversarial streams fail closed atomically wi
   }
   assert.equal(GPU_CMD.DRAW, 9);
 });
+
+test("a stream of large draws is refused at a pixel-work budget instead of running the loops", () => {
+  // 512x512 = 262,144 pixels per draw; 80 draws is 21 million pixel writes for one submit.
+  const gpu = new GpuNullBackend(32, 32);
+  const heavy = new GpuCommandStreamBuilder()
+    .createTexture2D(1, 512, 512, GPU_TEX_FMT.BGRA8_UNORM_SRGB)
+    .beginPass(1, 0xff000000)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.OCEAN_WAVE_3D);
+  for (let i = 0; i < 80; i++) heavy.draw(3, 1, 0);
+  const rHeavy = gpu.submit(heavy.endPass().presentSwapchain(0).build());
+  assert.equal(rHeavy.ok, false, "80 full-target draws must not be run as 21 million pixel writes");
+  if (!rHeavy.ok) assert.equal(rHeavy.code, "gpu-work-budget-exceeded");
+
+  // Positive control: the same commands on a small target stay inside the budget.
+  const small = new GpuCommandStreamBuilder()
+    .createTexture2D(1, 32, 32, GPU_TEX_FMT.BGRA8_UNORM_SRGB)
+    .beginPass(1, 0xff000000)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.OCEAN_WAVE_3D)
+    .draw(3, 1, 0)
+    .draw(3, 1, 0)
+    .endPass()
+    .presentSwapchain(0)
+    .build();
+  const rSmall = new GpuNullBackend(32, 32).submit(small);
+  assert.equal(rSmall.ok, true, rSmall.ok ? "" : rSmall.message);
+});

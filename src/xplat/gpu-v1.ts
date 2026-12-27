@@ -45,6 +45,9 @@ export const GPU_LIMITS = {
   MAX_INSTANCES_PER_DRAW: 65536,
   MAX_DRAWS_PER_SUBMIT: 1024,
   MAX_SHADER_SOURCE_BYTES: 256 * 1024,
+  /** Pixel writes one submitted stream may charge to the null backend: a draw or a clear writes
+   *  the whole target, so a few large frames per stream is the whole budget. */
+  MAX_PIXEL_WORK_PER_SUBMIT: 16 * 1024 * 1024,
 } as const;
 
 export const GPU_ERR = {
@@ -675,6 +678,21 @@ export class GpuNullBackend {
     let activeW = this.swapchainW;
     let activeH = this.swapchainH;
     let activeFmt: number = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
+    let pixelWork = 0;
+    // A stream's draws and clears each write their whole target; charging them here keeps a
+    // stream of many large draws from running for hours of pixel loops.
+    const chargePixelWork = (pixels: number, at: number): { ok: false; code: string; offset: number; message: string } | null => {
+      pixelWork += pixels;
+      if (pixelWork > GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT) {
+        return {
+          ok: false,
+          code: "gpu-work-budget-exceeded",
+          offset: at,
+          message: `submitted stream charges ${String(pixelWork)} pixel writes, over the ${String(GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT)} budget`,
+        };
+      }
+      return null;
+    };
     let boundPipeKind = 0;
     let boundPipeId = 0;
 
@@ -710,7 +728,10 @@ export class GpuNullBackend {
         const id = dv.getUint32(pos + 8, true);
         const stage = dv.getUint32(pos + 12, true);
         const len = dv.getUint32(pos + 16, true);
-        const src = stream.slice(pos + 20, pos + 20 + len);
+        // An owned copy, not a view: `stream` is a Buffer, whose slice would keep the whole
+        // submitted allocation alive while `byteSize` accounted only these bytes.
+        const src = new Uint8Array(len);
+        src.set(stream.subarray(pos + 20, pos + 20 + len));
         this.resources.set(id, { id, kind: "pipeline", byteSize: len, usage: stage, width: 0, height: 0, fmt: 0, data: src });
         this.liveMemBytes += len;
         this.totalShaderBytes += len;
@@ -729,6 +750,8 @@ export class GpuNullBackend {
           activeH = t.height;
           activeFmt = t.fmt;
         }
+        const clearOver = chargePixelWork(activeW * activeH, pos);
+        if (clearOver !== null) return clearOver;
         // `clear` is canonical `0xAARRGGBB`; store bytes in the target's exact channel order!
         const b = clear & 0xff;
         const g = (clear >>> 8) & 0xff;
@@ -746,6 +769,8 @@ export class GpuNullBackend {
         boundPipeId = dv.getUint32(pos + 12, true);
       } else if (op === GPU_CMD.DRAW) {
         const vCount = dv.getUint32(pos + 8, true);
+        const drawOver = chargePixelWork(activeW * activeH, pos);
+        if (drawOver !== null) return drawOver;
         const frameSeed = (this.framesPresented + 1) * 31 + boundPipeKind * 17 + boundPipeId * 7 + vCount;
         const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
         // Deterministic non-blank animated pattern honoring target channel order (`RGBA8` vs `BGRA8`)!
