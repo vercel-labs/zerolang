@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/next_pow2_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:326eac6f9956779c64fef5e433a120e3fca13b8d76b39428b59aff624a56567c",
+    "aarch64/proof-card.md": "sha256:29ea17f245280a1e0f090cc974af3db31b4b6d2ffc87816bbd4b2021af863869",
+    "contract.json": "sha256:1f04a78e9d5891af4b84d90bba946b360234cf98d939214efd2b4342e211b4b4",
+    "intent.md": "sha256:8d6c0acbac87067f658282f30cc39862fb9a82d5281ff494f4df47906e0eda2d",
+    "src/aarch64/next_pow2_u64.hex": "sha256:2dd35684c433647fe4a14638eeb4d12d530e91166bdaa8cad7aecd7365f1553b",
+    "tests/public.json": "sha256:810e1f174b23270e39eb83b1cac3f3ef00c0be4c099b49327e1f814c5d7c8c91"
+  },
+  "bundle_digest": "sha256:c2f7bbedc3e7c461df30816f35fe6a5fa5c8620f7f86f105ecc1bfa6898423c6",
+  "tests_digest": "sha256:71c2fa055ff9c7387a1235f479dd400db0e325b7b140741be2b4e1258807c6e2"
+}

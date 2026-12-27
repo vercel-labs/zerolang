@@ -74,6 +74,7 @@ test("skills lists the skill this build ships", () => {
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /^ {2}zerolang {2,}\S/m);
+  assert.match(result.stdout, /^ {2}zerolang-apps {2,}\S/m);
   assert.match(result.stdout, /^ {2}zerolang-xplat {2,}\S/m);
 });
 
@@ -87,7 +88,7 @@ test("skills list --json reports the name, description, and path", () => {
   assert.equal(report.command, "skills list");
   assert.deepEqual(
     report.skills?.map((s) => s.name),
-    ["zerolang", "zerolang-xplat"],
+    ["zerolang", "zerolang-apps", "zerolang-xplat"],
   );
   const skill = report.skills?.[0];
   assert.equal(skill?.name, "zerolang");
@@ -121,6 +122,7 @@ test("skills get --all prints every skill", () => {
 
   assert.equal(result.status, 0);
   assert.ok(result.stdout.includes(readFileSync(SHIPPED, "utf8")));
+  assert.ok(result.stdout.includes(readFileSync(join(ROOT, "skills", "zerolang-apps", "SKILL.md"), "utf8")));
   assert.ok(result.stdout.includes(readFileSync(join(ROOT, "skills", "zerolang-xplat", "SKILL.md"), "utf8")));
 });
 
@@ -149,7 +151,7 @@ test("skills get refuses a name that is not there", () => {
   const report = JSON.parse(result.stdout) as Report;
   assert.equal(report.ok, false);
   assert.equal(report.code, "skill-unknown");
-  assert.deepEqual(report.available, ["zerolang", "zerolang-xplat"]);
+  assert.deepEqual(report.available, ["zerolang", "zerolang-apps", "zerolang-xplat"]);
 });
 
 test("skills refuses a subcommand that is not there", () => {
