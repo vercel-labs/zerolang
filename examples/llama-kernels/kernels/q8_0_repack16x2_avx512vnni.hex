@@ -1,0 +1,91 @@
+; zl_gemv_q8_0_repack16x2_avx512vnni — hand-authored AVX-512 VNNI Q8_0 x Q8_0 GEMV leaf (32 rows, zero sign-flip)
+; Profile: zerolang-kernel-avx512-v1+vnni
+; ABI: rdi=w0 (544*nb), rsi=w1 (544*nb), rdx=y (40*nb), rcx=out0 (64B), r8=out1 (64B), r9=nb (1..4096)
+
+; Prologue: zero float accumulators
+0000: 62 f1 7d 48 ef c0             ; vpxord zmm0, zmm0, zmm0
+0006: 62 f1 75 48 ef c9             ; vpxord zmm1, zmm1, zmm1
+
+; .loop:
+000c: 62 f2 7d 48 58 5a 09          ; vpbroadcastd zmm3, dword [rdx + 36]  (i0 = -128 * sum(y))
+0013: 62 f1 fd 48 6f e3             ; vmovdqa64 zmm4, zmm3                 (i1 = -128 * sum(y))
+0019: 62 72 7d 48 13 1f             ; vcvtph2ps zmm11, ymmword [rdi]       (d0)
+001f: 62 72 7d 48 13 26             ; vcvtph2ps zmm12, ymmword [rsi]       (d1)
+0025: 62 72 7d 48 58 6a 08          ; vpbroadcastd zmm13, dword [rdx + 32] (dy)
+
+; Chunk 0: j = 0..3, qs_u8 offset +32
+002c: 62 f2 7d 48 58 2a             ; vpbroadcastd zmm5, dword [rdx]
+0032: 62 f1 fe 48 6f bf 20 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 32]
+003c: 62 71 fe 48 6f 8e 20 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 32]
+0046: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+004c: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 1: j = 4..7, qs_u8 offset +96
+0052: 62 f2 7d 48 58 6a 01          ; vpbroadcastd zmm5, dword [rdx + 4]
+0059: 62 f1 fe 48 6f bf 60 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 96]
+0063: 62 71 fe 48 6f 8e 60 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 96]
+006d: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+0073: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 2: j = 8..11, qs_u8 offset +160
+0079: 62 f2 7d 48 58 6a 02          ; vpbroadcastd zmm5, dword [rdx + 8]
+0080: 62 f1 fe 48 6f bf a0 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 160]
+008a: 62 71 fe 48 6f 8e a0 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 160]
+0094: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+009a: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 3: j = 12..15, qs_u8 offset +224
+00a0: 62 f2 7d 48 58 6a 03          ; vpbroadcastd zmm5, dword [rdx + 12]
+00a7: 62 f1 fe 48 6f bf e0 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 224]
+00b1: 62 71 fe 48 6f 8e e0 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 224]
+00bb: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+00c1: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 4: j = 16..19, qs_u8 offset +288
+00c7: 62 f2 7d 48 58 6a 04          ; vpbroadcastd zmm5, dword [rdx + 16]
+00ce: 62 f1 fe 48 6f bf 20 01 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 288]
+00d8: 62 71 fe 48 6f 8e 20 01 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 288]
+00e2: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+00e8: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 5: j = 20..23, qs_u8 offset +352
+00ee: 62 f2 7d 48 58 6a 05          ; vpbroadcastd zmm5, dword [rdx + 20]
+00f5: 62 f1 fe 48 6f bf 60 01 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 352]
+00ff: 62 71 fe 48 6f 8e 60 01 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 352]
+0109: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+010f: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 6: j = 24..27, qs_u8 offset +416
+0115: 62 f2 7d 48 58 6a 06          ; vpbroadcastd zmm5, dword [rdx + 24]
+011c: 62 f1 fe 48 6f bf a0 01 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 416]
+0126: 62 71 fe 48 6f 8e a0 01 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 416]
+0130: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+0136: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Chunk 7: j = 28..31, qs_u8 offset +480
+013c: 62 f2 7d 48 58 6a 07          ; vpbroadcastd zmm5, dword [rdx + 28]
+0143: 62 f1 fe 48 6f bf e0 01 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 480]
+014d: 62 71 fe 48 6f 8e e0 01 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 480]
+0157: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+015d: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+
+; Block scale + FMA accumulate
+0163: 62 51 24 48 59 dd             ; vmulps zmm11, zmm11, zmm13
+0169: 62 51 1c 48 59 e5             ; vmulps zmm12, zmm12, zmm13
+016f: 62 71 7c 48 5b f3             ; vcvtdq2ps zmm14, zmm3
+0175: 62 71 7c 48 5b fc             ; vcvtdq2ps zmm15, zmm4
+017b: 62 d2 0d 48 b8 c3             ; vfmadd231ps zmm0, zmm14, zmm11
+0181: 62 d2 05 48 b8 cc             ; vfmadd231ps zmm1, zmm15, zmm12
+
+; Pointer advance & loop step
+0187: 48 81 c7 20 02 00 00          ; add rdi, 544
+018e: 48 81 c6 20 02 00 00          ; add rsi, 544
+0195: 48 83 c2 28                   ; add rdx, 40
+0199: 49 ff c9                      ; dec r9
+019c: 0f 85 6a fe ff ff             ; jnz .loop
+
+; Store 32 float outputs & clean upper YMM/ZMM state
+01a2: 62 f1 7e 48 7f 01             ; vmovdqu32 zmmword [rcx], zmm0
+01a8: 62 d1 7e 48 7f 08             ; vmovdqu32 zmmword [r8], zmm1
+01ae: c5 f8 77                      ; vzeroupper
+01b1: c3                            ; ret
