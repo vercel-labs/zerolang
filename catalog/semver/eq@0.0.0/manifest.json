@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "semver/eq",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d89ea18b61cc4e8d65346c0a653bab6bdb2f9bbe5c3407ec80575e11cdf33b5d",
+    "intent.md": "sha256:0ba96a60ab16c1933b64fb484a82c228707ca7f860cdc66d6209560388404a6e",
+    "tests/public.json": "sha256:5afd43229a4b8645d45e2a365b8cda7c96fb16a18862be52a59eaa4e381a927f",
+    "x86_64/code.hex": "sha256:d265377b7152f8cb7ad9862cbbeb7a12b3026b0fae78ab7267b9d20bdcccb98a",
+    "x86_64/convention.md": "sha256:6afaa72d2e6354a7e2ce3b64063941087c2384ed0bc73acf91af3d9c0e6ec635",
+    "x86_64/proof-card.md": "sha256:75fc87dc9ac215c75a623a4ed8a918fa59dfdeb25300df30d501517eedf13b1f"
+  },
+  "bundle_digest": "sha256:b1afc33b7793dda783797e7e67f42439554b6e4e6474d506bb0a838c2c8249df",
+  "tests_digest": "sha256:5cc03ba5ee861b4e3a1cb32415d5a6cec3f75d65ca0110a6d73230c2394de698"
+}

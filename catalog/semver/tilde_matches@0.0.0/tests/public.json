@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "tilde_exact", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000003000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "tilde_higher_patch", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000009000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "tilde_lower_patch", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000002000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "tilde_higher_minor_rejected", "buffers": { "req": "010000000200000003000000", "cand": "010000000300000000000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "tilde_higher_major_rejected", "buffers": { "req": "010000000200000003000000", "cand": "020000000200000003000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } }
+  ]
+}
