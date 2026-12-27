@@ -169,6 +169,123 @@ test("native/app-template-linux.c compiles cleanly with -Werror, refuses unpinne
     writeFileSync(tamperedBin, elf, { mode: 0o755 });
     const badRun = spawnSync(tamperedBin, [], { encoding: "utf8" });
     assert.equal(badRun.status, 2, `tampered payload must fail closed with exit 2, got ${String(badRun.status)}`);
+
+    // Helper to re-pin a mutated ZLAPPV1 payload (with valid SHA-256 pin!) into a fresh ELF copy.
+    const runRepinned = (payload: Uint8Array, name: string): ReturnType<typeof spawnSync> => {
+      const copy = new Uint8Array(readFileSync(bin));
+      const cdv = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
+      copy.set(createHash("sha256").update(payload).digest(), pinSec.off);
+      cdv.setBigUint64(metaSec.off, BigInt(payload.length), true);
+      copy.set(payload, paySec.off);
+      const outPath = join(tmp, name);
+      writeFileSync(outPath, copy, { mode: 0o755 });
+      return spawnSync(outPath, [], { encoding: "utf8" });
+    };
+
+    // 5. Negative header field checks (even with a matching `.zlapp_pin`!):
+    //    reserved flags bit, reserved slot_mask_hi bit (slot 47), reserved sub_op_mask bit, non-zero reserved u32.
+    const badHeaders: readonly { readonly name: string; readonly off: number; readonly val: number }[] = [
+      { name: "bad-flags", off: 12, val: 0x02 },
+      { name: "bad-slot-hi", off: 20, val: 0x8000 },
+      { name: "bad-subops", off: 24, val: 0x10 },
+      { name: "bad-reserved", off: 36, val: 1 },
+    ];
+    for (let i = 0; i < badHeaders.length; i++) {
+      const bh = badHeaders[i]!;
+      const mutated = packed.payload.slice();
+      new DataView(mutated.buffer, mutated.byteOffset, mutated.byteLength).setUint32(bh.off, bh.val, true);
+      const r = runRepinned(mutated, bh.name);
+      assert.equal(r.status, 2, `${bh.name} must fail closed with exit 2, got ${String(r.status)}`);
+    }
+
+    // 6. Live fail-closed runtime security checks:
+    //    (a) Guest attempts to exfiltrate HostContext (`rdi`) via host_write -> MUST get -EFAULT (-14), NOT leak!
+    //    (b) Guest attempts host_mem_free(ptr, 0xfffffffffffff001) wrap -> MUST get -EINVAL (-22), then valid free -> 0!
+    //    (c) Guest checks HostContext.flags (+4) == 1 when ftzDaz=true, and exits 0 only if all 3 invariants hold!
+    //    x86-64 core:
+    //      mov rbx, rdi                 ; save HostContext*
+    //      cmp dword ptr [rbx+4], 1     ; check FTZ_ACTIVE flag == 1
+    //      jne fail(11)
+    //      mov edi, 1; mov rsi, rbx; mov edx, 16; call host_write(2) -> must return -14 (-EFAULT)
+    //      cmp rax, -14; jne fail(12)
+    //      mov edi, 4096; call host_mem_alloc(4) -> r12 = ptr
+    //      mov r12, rax; test rax, rax; jle fail(13)
+    //      mov rdi, r12; mov rsi, -4095; call host_mem_free(5) -> must return -22 (-EINVAL)
+    //      cmp rax, -22; jne fail(14)
+    //      mov rdi, r12; mov rsi, 4096; call host_mem_free(5) -> must return 0
+    //      test rax, rax; jne fail(15)
+    //      xor edi, edi; call host_exit(0)
+    const secCore: number[] = [];
+    secCore.push(0x48, 0x89, 0xfb); // mov rbx, rdi
+    secCore.push(0x83, 0x7b, 0x04, 0x01); // cmp dword ptr [rbx+4], 1
+    secCore.push(0x0f, 0x85, 0, 0, 0, 0); // jne fail (patched below)
+    const failPatch1 = secCore.length - 4;
+    // host_write(1, HostContext*, 16) -> expect -14 (-EFAULT)
+    secCore.push(0xbf, 0x01, 0x00, 0x00, 0x00); // mov edi, 1
+    secCore.push(0x48, 0x89, 0xde); // mov rsi, rbx
+    secCore.push(0xba, 0x10, 0x00, 0x00, 0x00); // mov edx, 16
+    secCore.push(...x64Call(secCore.length, slotOffset(2)));
+    secCore.push(0x48, 0x83, 0xf8, 0xf2); // cmp rax, -14
+    secCore.push(0x0f, 0x85, 0, 0, 0, 0); // jne fail
+    const failPatch2 = secCore.length - 4;
+    // host_mem_alloc(4096) -> r12
+    secCore.push(0xbf, 0x00, 0x10, 0x00, 0x00); // mov edi, 4096
+    secCore.push(...x64Call(secCore.length, slotOffset(4)));
+    secCore.push(0x49, 0x89, 0xc4); // mov r12, rax
+    secCore.push(0x48, 0x85, 0xc0); // test rax, rax
+    secCore.push(0x0f, 0x8e, 0, 0, 0, 0); // jle fail
+    const failPatch3 = secCore.length - 4;
+    // host_mem_free(r12, 0xfffffffffffff001) -> expect -22 (-EINVAL)
+    secCore.push(0x4c, 0x89, 0xe7); // mov rdi, r12
+    secCore.push(0x48, 0xc7, 0xc6, 0x01, 0xf0, 0xff, 0xff); // mov rsi, -4095 (0xfffffffffffff001)
+    secCore.push(...x64Call(secCore.length, slotOffset(5)));
+    secCore.push(0x48, 0x83, 0xf8, 0xea); // cmp rax, -22
+    secCore.push(0x0f, 0x85, 0, 0, 0, 0); // jne fail
+    const failPatch4 = secCore.length - 4;
+    // host_mem_free(r12, 4096) -> expect 0
+    secCore.push(0x4c, 0x89, 0xe7); // mov rdi, r12
+    secCore.push(0xbe, 0x00, 0x10, 0x00, 0x00); // mov esi, 4096
+    secCore.push(...x64Call(secCore.length, slotOffset(5)));
+    secCore.push(0x48, 0x85, 0xc0); // test rax, rax
+    secCore.push(0x0f, 0x85, 0, 0, 0, 0); // jne fail
+    const failPatch5 = secCore.length - 4;
+    // success: host_exit(0)
+    secCore.push(0x31, 0xff); // xor edi, edi
+    secCore.push(...x64Call(secCore.length, slotOffset(0)));
+    // fail: host_exit(99)
+    const failOff = secCore.length;
+    secCore.push(0xbf, 99, 0, 0, 0);
+    secCore.push(...x64Call(secCore.length, slotOffset(0)));
+    for (const p of [failPatch1, failPatch2, failPatch3, failPatch4, failPatch5]) {
+      const rel = (failOff - (p + 4)) | 0;
+      secCore[p] = rel & 0xff;
+      secCore[p + 1] = (rel >>> 8) & 0xff;
+      secCore[p + 2] = (rel >>> 16) & 0xff;
+      secCore[p + 3] = (rel >>> 24) & 0xff;
+    }
+
+    // Build raw ZLAPPV1 payload (with 300 KiB rodata > 262144 B and ftzDaz=true) to test host runtime directly!
+    const bigRodata = new Uint8Array(300 * 1024).fill(0x42);
+    const body = new Uint8Array(secCore.length + bigRodata.length);
+    body.set(secCore, 0);
+    body.set(bigRodata, secCore.length);
+    const rawPay = new Uint8Array(72 + body.length);
+    for (let i = 0; i < 8; i++) rawPay[i] = "ZLAPPV1\0".charCodeAt(i);
+    const rdv = new DataView(rawPay.buffer);
+    rdv.setUint32(8, 1, true); // version
+    rdv.setUint32(12, 1, true); // flags = FTZ_ACTIVE
+    rdv.setUint32(16, (1 << 0) | (1 << 2) | (1 << 4) | (1 << 5), true); // slots 0, 2, 4, 5
+    rdv.setUint32(20, 0, true);
+    rdv.setUint32(24, 0, true);
+    rdv.setUint32(28, secCore.length, true);
+    rdv.setUint32(32, bigRodata.length, true);
+    rdv.setUint32(36, 0, true);
+    rawPay.set(createHash("sha256").update(body).digest(), 40);
+    rawPay.set(body, 72);
+
+    const secRun = runRepinned(rawPay, "app-sec-checks");
+    assert.equal(secRun.status, 0, `runtime security checks failed (exit=${String(secRun.status)}): ${secRun.stderr}`);
+    assert.equal(secRun.stdout, "", "host_write(&HostContext) must not leak any bytes to stdout");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

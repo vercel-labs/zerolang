@@ -4,12 +4,16 @@
  * Strictly zero third-party dependencies: POSIX/libc only (C11, -Wall -Wextra -Werror).
  * - Executes ONLY an embedded ELF section payload (`.zlapp_payload`) whose SHA-256 matches
  *   the pinned 32-byte `.zlapp_pin` section. No `--payload` external file execution.
+ * - Fails closed on reserved/unknown header flags, slot masks (>= 47), sub-op masks, or
+ *   non-zero reserved header fields.
  * - Enforces single fixed `xplat-gui-v1` virtual layout with `PROT_NONE` guard pages,
  *   W^X `core` (`PROT_READ|PROT_EXEC`), RO `rodata` at `core + 0x40000`, `scratch` at
- *   `core + 0x140000`, RO `HostContext` (256 B, `HostAppInfo` at `+128`), and 192 KiB
- *   isolated guest stack <-> 1 MiB host stack trampoline with safe normal return.
- * - Tracks live `host_mem_alloc` ranges (`<= 64 MiB`), checks `audio_ready` / `input_ready`
- *   before timer sleep, and checks `fsync` + `close` before atomic save `rename`.
+ *   `core + 0x140000`, RO `HostContext` (`+4` FTZ_ACTIVE, `+40/+48` scratch, `+64` HostAppInfo),
+ *   and 192 KiB isolated guest stack <-> 1 MiB host stack trampoline restoring MXCSR on return.
+ * - Validates guest pointer ranges on `host_read`/`host_write`, tracks live `host_mem_alloc`
+ *   ranges (`<= 64 MiB`) with overflow-safe `host_mem_free`, enforces 64-bit tagged handle
+ *   generation retirement without reuse, checks `audio_ready`/`input_ready` on slot 44 with
+ *   canonical shared ABI bits, and checks `fsync` + `close` before atomic save `rename`.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -24,31 +28,38 @@
 #include <time.h>
 #include <unistd.h>
 
-#define ZL_PAGE_SIZE        4096ULL
-#define ZL_THUNKS_BYTES     4096ULL
-#define ZL_CORE_MAX_BYTES   0x40000ULL   /* 256 KiB */
-#define ZL_RODATA_MAX_BYTES 0x100000ULL  /* 1 MiB */
-#define ZL_SCRATCH_BYTES    0x40000ULL   /* 256 KiB */
-#define ZL_GUEST_STACK_SIZE (192ULL * 1024ULL)
-#define ZL_HOST_STACK_SIZE  (1024ULL * 1024ULL)
-#define ZL_MAX_SLOTS        47
-#define ZL_ALLOC_CAP        128
-#define ZL_ALLOC_BUDGET     (64ULL * 1024ULL * 1024ULL)
-#define ZL_HANDLE_CAP       64
-#define ZL_PAYLOAD_HDR_SIZE 72ULL
-#define ZL_PAYLOAD_FLAG_FTZ 1U
+#define ZL_PAGE_SIZE         4096ULL
+#define ZL_THUNKS_BYTES      4096ULL
+#define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
+#define ZL_RODATA_MAX_BYTES  0x100000ULL  /* 1 MiB */
+#define ZL_SCRATCH_BYTES     0x40000ULL   /* 256 KiB */
+#define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
+#define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
+#define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)
+#define ZL_MAX_SLOTS         47
+#define ZL_ALLOC_CAP         128
+#define ZL_ALLOC_BUDGET      (64ULL * 1024ULL * 1024ULL)
+#define ZL_IO_MAX_BYTES      (1024ULL * 1024ULL)
+#define ZL_HANDLE_CAP        64
+#define ZL_HANDLE_MAX_GEN    0xffU
+#define ZL_PAYLOAD_HDR_SIZE  72ULL
+#define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
+#define ZL_PAYLOAD_FLAG_FTZ  1U
+#define ZL_SLOT_MASK_HI_ALL  0x7fffU /* slots 32..46 (15 bits); 47..63 forbidden */
+#define ZL_SUB_OP_MASK_ALL   0x0fU   /* bits 0..3 */
 
-#define ZL_TIMER_WAKE_INPUT 1U
-#define ZL_TIMER_WAKE_AUDIO 2U
-#define ZL_WAKE_DEADLINE    0U
-#define ZL_WAKE_INPUT       1U
-#define ZL_WAKE_AUDIO       2U
-#define ZL_WAKE_CLOSE       4U
+/* Shared `app-v1` timer request and wake-reason bitmasks (matching `app-v1.ts` & macOS/Windows). */
+#define ZL_TIMER_WAKE_AUDIO  (1U << 0)
+#define ZL_TIMER_WAKE_INPUT  (1U << 1)
+#define ZL_WAKE_DEADLINE     (1U << 0)
+#define ZL_WAKE_AUDIO        (1U << 1)
+#define ZL_WAKE_INPUT        (1U << 2)
+#define ZL_WAKE_CLOSE        (1U << 3)
 
-#define ZL_HTAG_FD          1U
-#define ZL_HTAG_WINDOW      5U
-#define ZL_HTAG_AUDIO       6U
-#define ZL_HTAG_SAVE_FILE   9U
+#define ZL_HTAG_FD           1U
+#define ZL_HTAG_WINDOW       5U
+#define ZL_HTAG_AUDIO        6U
+#define ZL_HTAG_SAVE_FILE    9U
 
 typedef struct __attribute__((packed)) {
     char magic[8];
@@ -71,6 +82,7 @@ typedef struct {
 
 typedef struct {
     int used;
+    int retired;
     uint32_t tag;
     uint32_t gen;
     int fd;
@@ -99,7 +111,7 @@ __attribute__((section(".zlapp_payload_meta"), used, aligned(8)))
 static volatile uint64_t g_embedded_payload_len = 0xffffffffffffffffULL;
 
 __attribute__((section(".zlapp_payload"), used, aligned(16)))
-static volatile uint8_t g_embedded_payload[262144] = { 0x5a };
+static volatile uint8_t g_embedded_payload[ZL_PAYLOAD_MAX_BYTES] = { 0x5a };
 
 /* ---- Minimal audited SHA-256 (FIPS 180-4) ---- */
 static uint32_t rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32U - n)); }
@@ -184,11 +196,40 @@ __attribute__((used)) uint64_t g_host_stack_top = 0;
 __attribute__((used)) uint64_t g_saved_host_rsp = 0;
 static uint64_t g_slot_mask = 0;
 static int g_guest_exit_code = 0;
+static uint64_t g_rodata_base = 0;
+static uint64_t g_rodata_len = 0;
+static uint64_t g_scratch_base = 0;
+static uint64_t g_gstack_base = 0;
 static ZLAllocRec g_allocs[ZL_ALLOC_CAP];
 static uint64_t g_alloc_bytes = 0;
 static ZLHandle g_handles[ZL_HANDLE_CAP];
-static uint32_t g_next_gen = 1;
 static int g_input_queued = 0;
+
+static int range_within(uint64_t addr, uint64_t len, uint64_t base, uint64_t size) {
+    if (base == 0 || size == 0 || addr < base) return 0;
+    uint64_t off = addr - base;
+    return off <= size && len <= size - off;
+}
+
+/* Fail-closed guest-owned buffer validation: prevents host stack/global overwrite or exfiltration. */
+static int guest_range_writable(uint64_t addr, uint64_t len) {
+    if (len == 0) return 1;
+    if (range_within(addr, len, g_scratch_base, ZL_SCRATCH_BYTES)) return 1;
+    if (range_within(addr, len, g_gstack_base, ZL_GUEST_STACK_SIZE)) return 1;
+    for (int i = 0; i < ZL_ALLOC_CAP; i++) {
+        if (g_allocs[i].live && range_within(addr, len, g_allocs[i].base, g_allocs[i].len)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int guest_range_readable(uint64_t addr, uint64_t len) {
+    if (len == 0) return 1;
+    if (guest_range_writable(addr, len)) return 1;
+    if (g_rodata_len > 0 && range_within(addr, len, g_rodata_base, g_rodata_len)) return 1;
+    return 0;
+}
 
 static uint64_t mono_ns(void) {
     struct timespec ts;
@@ -200,15 +241,32 @@ static uint32_t pack_handle(uint32_t tag, uint32_t gen, uint32_t idx) {
     return ((tag & 0x7fU) << 24) | ((gen & 0xffU) << 16) | (idx & 0xffffU);
 }
 
-static ZLHandle *resolve_handle(uint32_t h, uint32_t expect_tag) {
+static ZLHandle *resolve_handle(uint64_t raw_h, uint32_t expect_tag) {
+    if ((raw_h >> 32) != 0) return NULL;
+    uint32_t h = (uint32_t)raw_h;
     uint32_t idx = h & 0xffffU;
     uint32_t gen = (h >> 16) & 0xffU;
     uint32_t tag = (h >> 24) & 0x7fU;
-    if (idx >= ZL_HANDLE_CAP) return NULL;
+    if (idx >= ZL_HANDLE_CAP || gen == 0) return NULL;
     ZLHandle *slot = &g_handles[idx];
-    if (!slot->used || slot->gen != gen || slot->tag != tag) return NULL;
+    if (!slot->used || slot->retired || slot->gen != gen || slot->tag != tag) return NULL;
     if (expect_tag != 0 && slot->tag != expect_tag) return NULL;
     return slot;
+}
+
+static void retire_handle_slot(ZLHandle *s) {
+    s->used = 0;
+    s->tag = 0;
+    s->fd = -1;
+    s->fb_pixels = NULL;
+    s->fb_len = 0;
+    memset(s->tmp_path, 0, sizeof(s->tmp_path));
+    memset(s->dst_path, 0, sizeof(s->dst_path));
+    if (s->gen >= ZL_HANDLE_MAX_GEN) {
+        s->retired = 1;
+    } else {
+        s->gen += 1U;
+    }
 }
 
 static void drain_audio(ZLHandle *a, uint64_t now_ns) {
@@ -247,22 +305,28 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         _exit(g_guest_exit_code);
     case 1: { /* host_read(fd, buf, len) */
         if (a0 != 0) return -EBADF;
+        if (a2 > ZL_IO_MAX_BYTES) return -EINVAL;
+        if (!guest_range_writable(a1, a2)) return -EFAULT;
+        if (a2 == 0) return 0;
         ssize_t n = read(STDIN_FILENO, (void *)(uintptr_t)a1, (size_t)a2);
         return (n < 0) ? -errno : (int64_t)n;
     }
     case 2: { /* host_write(fd, buf, len) */
         int fd = (a0 == 1) ? STDOUT_FILENO : (a0 == 2) ? STDERR_FILENO : -1;
         if (fd < 0) {
-            ZLHandle *s = resolve_handle((uint32_t)a0, ZL_HTAG_SAVE_FILE);
+            ZLHandle *s = resolve_handle(a0, ZL_HTAG_SAVE_FILE);
             if (!s) return -EBADF;
             fd = s->fd;
         }
+        if (a2 > ZL_IO_MAX_BYTES) return -EINVAL;
+        if (!guest_range_readable(a1, a2)) return -EFAULT;
+        if (a2 == 0) return 0;
         ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
         return (n < 0) ? -errno : (int64_t)n;
     }
-    case 3: { /* host_close(h) */
-        ZLHandle *s = resolve_handle((uint32_t)a0, 0);
-        if (!s) return -EBADF;
+    case 3: { /* host_close(h): strictly permits FILE/SAVE_FILE handles (refuses WINDOW/AUDIO with -EBADF). */
+        ZLHandle *s = resolve_handle(a0, 0);
+        if (!s || (s->tag != ZL_HTAG_FD && s->tag != ZL_HTAG_SAVE_FILE)) return -EBADF;
         int rc = 0;
         if (s->tag == ZL_HTAG_SAVE_FILE) {
             int fs_rc = fsync(s->fd);
@@ -277,18 +341,18 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 unlink(s->tmp_path);
                 rc = -rn_err;
             }
-        } else if (s->tag == ZL_HTAG_FD) {
+        } else {
             if (close(s->fd) != 0) rc = -errno;
-        } else if (s->tag == ZL_HTAG_WINDOW && s->fb_pixels) {
-            munmap(s->fb_pixels, s->fb_len);
         }
-        memset(s, 0, sizeof(*s));
+        retire_handle_slot(s);
         return rc;
     }
     case 4: { /* host_mem_alloc(len) */
         if (a0 == 0 || a0 > ZL_ALLOC_BUDGET) return -EINVAL;
         uint64_t pg_len = (a0 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
-        if (g_alloc_bytes + pg_len > ZL_ALLOC_BUDGET) return -ENOMEM;
+        if (pg_len == 0 || g_alloc_bytes > ZL_ALLOC_BUDGET || pg_len > ZL_ALLOC_BUDGET - g_alloc_bytes) {
+            return -ENOMEM;
+        }
         int free_i = -1;
         for (int i = 0; i < ZL_ALLOC_CAP; i++) {
             if (!g_allocs[i].live) { free_i = i; break; }
@@ -303,12 +367,17 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         return (int64_t)(uintptr_t)p;
     }
     case 5: { /* host_mem_free(ptr, len) */
+        if (a0 == 0 || a1 == 0 || a1 > ZL_ALLOC_BUDGET) return -EINVAL;
+        uint64_t pg_len = (a1 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
         for (int i = 0; i < ZL_ALLOC_CAP; i++) {
             if (g_allocs[i].live && g_allocs[i].base == a0) {
-                uint64_t pg_len = (a1 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
                 if (pg_len != g_allocs[i].len) return -EINVAL;
-                munmap((void *)(uintptr_t)g_allocs[i].base, (size_t)g_allocs[i].len);
+                if (munmap((void *)(uintptr_t)g_allocs[i].base, (size_t)g_allocs[i].len) != 0) {
+                    return -errno;
+                }
                 g_alloc_bytes -= g_allocs[i].len;
+                g_allocs[i].base = 0;
+                g_allocs[i].len = 0;
                 g_allocs[i].live = 0;
                 return 0;
             }
@@ -317,19 +386,25 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     }
     case 6: /* host_clock_ns() */
         return (int64_t)mono_ns();
-    case 41: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
+    case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
+        if ((a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) != 0) return -EINVAL;
         uint64_t now = mono_ns();
-        if ((a2 & ZL_TIMER_WAKE_INPUT) && g_input_queued) return ZL_WAKE_INPUT;
-        if ((a2 & ZL_TIMER_WAKE_AUDIO) && any_audio_ready(now)) return ZL_WAKE_AUDIO;
-        if (a1 > now) {
+        int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
+        int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
+        if (!(wake_in && g_input_queued) && !(wake_au && any_audio_ready(now)) && a1 > now) {
+            uint64_t sec = a1 / 1000000000ULL;
+            if (sec > (uint64_t)INT64_MAX) return -EINVAL;
             struct timespec ts;
-            ts.tv_sec = (time_t)(a1 / 1000000000ULL);
+            ts.tv_sec = (time_t)sec;
             ts.tv_nsec = (long)(a1 % 1000000000ULL);
             while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
         }
         now = mono_ns();
-        if ((a2 & ZL_TIMER_WAKE_AUDIO) && any_audio_ready(now)) return ZL_WAKE_AUDIO;
-        return ZL_WAKE_DEADLINE;
+        uint64_t reason = 0;
+        if (wake_au && any_audio_ready(now)) reason |= ZL_WAKE_AUDIO;
+        if (wake_in && g_input_queued) reason |= ZL_WAKE_INPUT;
+        if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
+        return (int64_t)reason;
     }
     default:
         return -ENOSYS;
@@ -370,7 +445,8 @@ __asm__(
     "  ret\n"
     "\n"
     ".globl zl_enter_guest_x64\n"
-    /* int zl_enter_guest_x64(void *core_entry, void *ctx, void *guest_sp, uint32_t ftz) */
+    /* int zl_enter_guest_x64(void *core_entry, void *ctx, void *guest_sp, uint32_t ftz)
+     * Saves caller MXCSR and restores it on normal guest return. */
     "zl_enter_guest_x64:\n"
     "  pushq %rbx\n"
     "  pushq %rbp\n"
@@ -378,23 +454,24 @@ __asm__(
     "  pushq %r13\n"
     "  pushq %r14\n"
     "  pushq %r15\n"
-    "  movq %rsp, g_saved_host_rsp(%rip)\n"
-    "  subq $8, %rsp\n"
-    "  stmxcsr (%rsp)\n"
-    "  movl (%rsp), %eax\n"
+    "  subq $16, %rsp\n"
+    "  stmxcsr 0(%rsp)\n"           /* save caller MXCSR */
+    "  movl 0(%rsp), %eax\n"
     "  andl $~0x8040, %eax\n"
     "  testl %ecx, %ecx\n"
     "  jz 1f\n"
     "  orl $0x8040, %eax\n"
     "1:\n"
-    "  movl %eax, (%rsp)\n"
-    "  ldmxcsr (%rsp)\n"
-    "  addq $8, %rsp\n"
+    "  movl %eax, 4(%rsp)\n"
+    "  ldmxcsr 4(%rsp)\n"
+    "  movq %rsp, g_saved_host_rsp(%rip)\n"
     "  movq %rdi, %rax\n"           /* core_entry */
     "  movq %rsi, %rdi\n"           /* HostContext* in rdi */
     "  movq %rdx, %rsp\n"           /* switch to 192 KiB isolated guest stack */
     "  call *%rax\n"                /* guest normal return lands directly below! */
     "  movq g_saved_host_rsp(%rip), %rsp\n"
+    "  ldmxcsr 0(%rsp)\n"           /* restore caller MXCSR */
+    "  addq $16, %rsp\n"
     "  popq %r15\n"
     "  popq %r14\n"
     "  popq %r13\n"
@@ -425,6 +502,11 @@ static void emit_x64_thunk(uint8_t *dst, int slot, int enabled) {
 }
 
 int main(void) {
+    for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+        g_handles[i].gen = 1U;
+        g_handles[i].fd = -1;
+    }
+
     /* 1. Fail-closed verification of pinned embedded payload ONLY. */
     uint8_t pinned_sha[32];
     for (int i = 0; i < 32; i++) pinned_sha[i] = g_pinned_payload_sha256[i];
@@ -448,8 +530,13 @@ int main(void) {
 
     ZLPayloadHeader hdr;
     memcpy(&hdr, pay_buf, sizeof(hdr));
-    if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 || hdr.version != 1U ||
-        hdr.core_len == 0 || hdr.core_len > ZL_CORE_MAX_BYTES ||
+    if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 ||
+        hdr.version != 1U ||
+        (hdr.flags & ~ZL_PAYLOAD_FLAG_FTZ) != 0U ||
+        (hdr.slot_mask_hi & ~ZL_SLOT_MASK_HI_ALL) != 0U ||
+        (hdr.sub_op_mask & ~ZL_SUB_OP_MASK_ALL) != 0U ||
+        hdr.reserved != 0U ||
+        hdr.core_len == 0U || hdr.core_len > ZL_CORE_MAX_BYTES ||
         hdr.rodata_len > ZL_RODATA_MAX_BYTES ||
         ZL_PAYLOAD_HDR_SIZE + (uint64_t)hdr.core_len + (uint64_t)hdr.rodata_len != pay_len) {
         free(pay_buf);
@@ -457,7 +544,7 @@ int main(void) {
         return 2;
     }
     uint8_t body_sha[32];
-    sha256_compute(pay_buf + ZL_PAYLOAD_HDR_SIZE, (size_t)(hdr.core_len + hdr.rodata_len), body_sha);
+    sha256_compute(pay_buf + ZL_PAYLOAD_HDR_SIZE, (size_t)((uint64_t)hdr.core_len + (uint64_t)hdr.rodata_len), body_sha);
     if (!ct_memeq32(body_sha, hdr.body_sha256)) {
         free(pay_buf);
         fprintf(stderr, "zlapp: ZLAPPV1 body SHA-256 mismatch\n");
@@ -470,7 +557,10 @@ int main(void) {
     size_t total_span = (size_t)(ZL_PAGE_SIZE + ZL_THUNKS_BYTES + ZL_CORE_MAX_BYTES +
                                  ZL_RODATA_MAX_BYTES + ZL_SCRATCH_BYTES + ZL_PAGE_SIZE);
     uint8_t *arena = mmap(NULL, total_span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (arena == MAP_FAILED) return 3;
+    if (arena == MAP_FAILED) {
+        free(pay_buf);
+        return 3;
+    }
 
     uint8_t *thunks_va  = arena + ZL_PAGE_SIZE;
     uint8_t *core_va    = thunks_va + ZL_THUNKS_BYTES;
@@ -481,6 +571,7 @@ int main(void) {
         mprotect(core_va, ZL_CORE_MAX_BYTES, PROT_READ | PROT_WRITE) != 0 ||
         mprotect(rodata_va, ZL_RODATA_MAX_BYTES, PROT_READ | PROT_WRITE) != 0 ||
         mprotect(scratch_va, ZL_SCRATCH_BYTES, PROT_READ | PROT_WRITE) != 0) {
+        free(pay_buf);
         return 3;
     }
 
@@ -502,7 +593,7 @@ int main(void) {
         return 3;
     }
 
-    /* 3. Map RO HostContext (256 B including HostAppInfo at +128) + isolated stacks. */
+    /* 3. Map RO HostContext (+4 FTZ_ACTIVE, +40/+48 scratch, +64 HostAppInfo) + isolated stacks. */
     uint8_t *ctx_page = mmap(NULL, ZL_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     uint8_t *gstack = mmap(NULL, ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE + ZL_PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     uint8_t *hstack = mmap(NULL, ZL_PAGE_SIZE + ZL_HOST_STACK_SIZE + ZL_PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -512,15 +603,16 @@ int main(void) {
         return 3;
     }
 
-    /* The exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`, 64 B):
-     * +0 abi_version (u32) and +4 flags (u32), +8 argc, +16 argv, +24 envc,
-     * +32 envp, +40 scratch_ptr, +48 scratch_len, +56 reserved. The verifier
-     * reads +40 and +48 as the writable scratch region, so nothing else is
-     * written there. */
+    g_rodata_base = (uint64_t)(uintptr_t)rodata_va;
+    g_rodata_len = (uint64_t)hdr.rodata_len;
+    g_scratch_base = (uint64_t)(uintptr_t)scratch_va;
+    g_gstack_base = (uint64_t)(uintptr_t)(gstack + ZL_PAGE_SIZE);
+
+    uint32_t ftz = (hdr.flags & ZL_PAYLOAD_FLAG_FTZ) ? 1U : 0U;
     uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
     ctx32[0] = 1U;                              /* +0: abi_version */
-    ctx32[1] = 0U;                              /* +4: flags */
+    ctx32[1] = ftz;                             /* +4: flags (bit 0 = FTZ_ACTIVE) */
     ctx64[1] = 0ULL;                            /* +8: argc */
     ctx64[2] = 0ULL;                            /* +16: argv */
     ctx64[3] = 0ULL;                            /* +24: envc */
@@ -528,24 +620,28 @@ int main(void) {
     ctx64[5] = (uint64_t)(uintptr_t)scratch_va; /* +40: scratch_ptr */
     ctx64[6] = ZL_SCRATCH_BYTES;                /* +48: scratch_len */
     ctx64[7] = 0ULL;                            /* +56: reserved */
-    /* The capability mask and the OS id ride in the 64..127 profile extension
-     * area, clear of HostAppInfo: +104 and +112. */
+    /* Shared HostAppInfo at +64 (matching `native/app-template-macos.m` & `native/app-template-win32.c`):
+     * +64 app_version, +68 max_windows, +72 max_audios, +80 max_framebuffer_bytes,
+     * +88 actual_rodata, +96 actual_code; +128 stays free for host-placed argv/env tables. */
+    uint32_t app_ver = 1U, max_win = 1U, max_aud = 1U;
+    uint64_t max_fb = ZL_MAX_FB_BYTES;
+    uint64_t actual_ro = (uint64_t)hdr.rodata_len;
+    uint64_t actual_code = (uint64_t)hdr.core_len;
+    memcpy(ctx_page + 64, &app_ver, 4);
+    memcpy(ctx_page + 68, &max_win, 4);
+    memcpy(ctx_page + 72, &max_aud, 4);
+    memcpy(ctx_page + 80, &max_fb, 8);
+    memcpy(ctx_page + 88, &actual_ro, 8);
+    memcpy(ctx_page + 96, &actual_code, 8);
+    /* Profile-extension metadata clear of HostAppInfo (+64..+103) and argv/env (+128): */
     ctx64[13] = g_slot_mask;                    /* +104: capability mask */
     ctx64[14] = 1ULL;                           /* +112: os_id = Linux */
-    /* HostAppInfo at ctx+128: dpi_scale_milli=1000, refresh_mhz=60000, audio_rate=48000 */
-    uint32_t *app32 = (uint32_t *)(ctx_page + 128);
-    app32[0] = 1U;     /* app_abi_version */
-    app32[1] = 1000U;  /* dpi_scale_milli */
-    app32[2] = 60000U; /* refresh_mhz */
-    app32[3] = 48000U; /* audio_rate */
     if (mprotect(ctx_page, ZL_PAGE_SIZE, PROT_READ) != 0) return 3;
 
     g_host_stack_top = (uint64_t)(uintptr_t)(hstack + ZL_PAGE_SIZE + ZL_HOST_STACK_SIZE);
     void *guest_sp = (void *)(gstack + ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE);
-    uint32_t ftz = (hdr.flags & ZL_PAYLOAD_FLAG_FTZ) ? 1U : 0U;
 
     int ret = zl_enter_guest_x64(core_va, ctx_page, guest_sp, ftz);
     (void)pack_handle;
-    (void)g_next_gen;
     return ret & 0xff;
 }
