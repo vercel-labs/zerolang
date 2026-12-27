@@ -4169,14 +4169,19 @@ export function verifyElfHardening(
     let relaVa: number | null = null;
     let relaSz: number | null = null;
     let relaEnt: number | null = null;
+    let dynamicTruncated = false;
     if (dynamicHeader !== null && dynInLoad) {
+      let sawDtNull = false;
       const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
       for (let i = 0; i < entryCount; i++) {
         const off = dynamicHeader.fileOffset + i * 16;
         const tag = u64LeSafe(image, off);
         const val = u64LeSafe(image, off + 8);
         if (tag === null) continue;
-        if (tag === DT_NULL) break;
+        if (tag === DT_NULL) {
+          sawDtNull = true;
+          break;
+        }
         if (tag === 2 && val !== null) {
           // DT_PLTRELSZ
           pltRelSz = val;
@@ -4205,6 +4210,9 @@ export function verifyElfHardening(
         } else if (tag === DT_FLAGS_1 && val !== null && (val & DF_1_NOW) !== 0) {
           bindNow = true;
         }
+      }
+      if (!sawDtNull) {
+        dynamicTruncated = true;
       }
     }
     // Compute glibc/musl loader-effective RELRO range using the architecture's maximum Linux runtime page size
@@ -4239,7 +4247,7 @@ export function verifyElfHardening(
     const slotInRelro = (slotVa: number): boolean =>
       slotVa >= relroStart && slotVa <= Number.MAX_SAFE_INTEGER - 8 && slotVa + 8 <= effRelroEnd;
 
-    let gotCovered = true;
+    let gotCovered = !dynamicTruncated;
     const hasJmpRel = jmpRelVa !== null || (pltRelSz !== null && pltRelSz > 0);
     if (pltGotVa !== null) {
       const headerBytes = hasJmpRel ? 24 : 8;
