@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "pat": ""
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "mask": 0
+      }
+    },
+    {
+      "name": "unanchored",
+      "buffers": {
+        "pat": "666f6f"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "mask": 0
+      }
+    },
+    {
+      "name": "start_only",
+      "buffers": {
+        "pat": "5e666f6f"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "mask": 1
+      }
+    },
+    {
+      "name": "end_only",
+      "buffers": {
+        "pat": "666f6f24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "mask": 2
+      }
+    },
+    {
+      "name": "both",
+      "buffers": {
+        "pat": "5e666f6f24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "mask": 3
+      }
+    },
+    {
+      "name": "caret_dollar",
+      "buffers": {
+        "pat": "5e24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "mask": 3
+      }
+    },
+    {
+      "name": "escaped_dollar_not_end",
+      "buffers": {
+        "pat": "5e666f6f5c24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "mask": 1
+      }
+    },
+    {
+      "name": "double_bslash_dollar_is_end",
+      "buffers": {
+        "pat": "666f6f5c5c24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "mask": 2
+      }
+    },
+    {
+      "name": "triple_bslash_dollar_not_end",
+      "buffers": {
+        "pat": "666f6f5c5c5c24"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "mask": 0
+      }
+    },
+    {
+      "name": "interior_dollar_not_end",
+      "buffers": {
+        "pat": "24666f6f"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "mask": 0
+      }
+    }
+  ]
+}

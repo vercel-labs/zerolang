@@ -1,0 +1,21 @@
+; regex-arm64/is_meta (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if standard regex metacharacter (. ^ $ * + ? ( ) [ ] { } \ |), else 0
+0000: 01 a0 00 51  ; sub w1, w0, #0x28
+0004: 3f 0c 00 71  ; cmp w1, #3
+0008: e9 01 00 54  ; b.ls ret_one
+000c: 01 6c 01 51  ; sub w1, w0, #0x5b
+0010: 3f 0c 00 71  ; cmp w1, #3
+0014: 89 01 00 54  ; b.ls ret_one
+0018: 01 ec 01 51  ; sub w1, w0, #0x7b
+001c: 3f 08 00 71  ; cmp w1, #2
+0020: 29 01 00 54  ; b.ls ret_one
+0024: 1f 90 00 71  ; cmp w0, #0x24
+0028: e0 00 00 54  ; b.eq ret_one
+002c: 1f b8 00 71  ; cmp w0, #0x2e
+0030: a0 00 00 54  ; b.eq ret_one
+0034: 1f fc 00 71  ; cmp w0, #0x3f
+0038: 60 00 00 54  ; b.eq ret_one
+003c: 00 00 80 d2  ; movz x0, #0
+0040: c0 03 5f d6  ; ret
+0044: 20 00 80 d2  ; ret_one: movz x0, #1
+0048: c0 03 5f d6  ; ret

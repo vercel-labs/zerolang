@@ -1,0 +1,59 @@
+; regex/char_class_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing ']' in POSIX/PCRE bracket expression (handling leading ]/^], \ escapes, and POSIX [:...:] / [=...=] / [. ... .] inner classes), or -1
+0000: 48 83 fe 03 ; cmp rsi, 3
+0004: 72 74       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 3c 5b       ; cmp al, 0x5b
+000b: 75 6d       ; jne fail
+000d: 31 c9       ; xor ecx, ecx
+000f: ff c1       ; inc ecx
+0011: 31 d2       ; xor edx, edx
+0013: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
+0017: 3c 5e       ; cmp al, 0x5e
+0019: 75 02       ; jne set_r8
+001b: ff c1       ; inc ecx
+001d: 49 89 c8    ; set_r8: mov r8, rcx
+0020: 48 39 f1    ; loop: cmp rcx, rsi
+0023: 73 55       ; jae fail
+0025: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0029: 85 d2       ; test edx, edx
+002b: 74 30       ; jz st0
+002d: 83 fa 02    ; cmp edx, 2
+0030: 72 25       ; jb clr0
+0032: 77 11       ; ja st34
+0034: 3c 3a       ; cmp al, 0x3a
+0036: 74 08       ; je enter_p
+0038: 3c 3d       ; cmp al, 0x3d
+003a: 74 04       ; je enter_p
+003c: 3c 2e       ; cmp al, 0x2e
+003e: 75 1b       ; jne reset_st0
+0040: 41 89 c1    ; enter_p: mov r9d, eax
+0043: eb 2e       ; jmp set1
+0045: 83 fa 04    ; st34: cmp edx, 4
+0048: 75 06       ; jne st3_chk
+004a: 3c 5d       ; cmp al, 0x5d
+004c: 74 09       ; je clr0
+004e: ff ca       ; dec edx
+0050: 44 39 c8    ; st3_chk: cmp eax, r9d
+0053: 74 1e       ; je set1
+0055: eb 1e       ; jmp next
+0057: 31 d2       ; clr0: xor edx, edx
+0059: eb 1a       ; jmp next
+005b: 31 d2       ; reset_st0: xor edx, edx
+005d: 3c 5d       ; st0: cmp al, 0x5d
+005f: 75 08       ; jne not_rb
+0061: 4c 39 c1    ; cmp rcx, r8
+0064: 74 0f       ; je next
+0066: 89 c8       ; mov eax, ecx
+0068: c3          ; ret
+0069: 3c 5c       ; not_rb: cmp al, 0x5c
+006b: 74 06       ; je set1
+006d: 3c 5b       ; cmp al, 0x5b
+006f: 75 04       ; jne next
+0071: ff c2       ; inc edx
+0073: ff c2       ; set1: inc edx
+0075: 48 ff c1    ; next: inc rcx
+0078: eb a6       ; jmp loop
+007a: 31 c0       ; fail: xor eax, eax
+007c: 48 ff c8    ; dec rax
+007f: c3          ; ret

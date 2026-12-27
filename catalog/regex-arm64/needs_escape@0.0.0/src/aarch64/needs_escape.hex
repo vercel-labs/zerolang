@@ -1,0 +1,27 @@
+; regex-arm64/needs_escape (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if literal text contains any regex metacharacter, else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: 62 02 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 64 a0 00 51  ; sub w4, w3, #0x28
+0014: 9f 0c 00 71  ; cmp w4, #3
+0018: 29 02 00 54  ; b.ls ret_one
+001c: 64 6c 01 51  ; sub w4, w3, #0x5b
+0020: 9f 0c 00 71  ; cmp w4, #3
+0024: c9 01 00 54  ; b.ls ret_one
+0028: 64 ec 01 51  ; sub w4, w3, #0x7b
+002c: 9f 08 00 71  ; cmp w4, #2
+0030: 69 01 00 54  ; b.ls ret_one
+0034: 7f 90 00 71  ; cmp w3, #0x24
+0038: 20 01 00 54  ; b.eq ret_one
+003c: 7f b8 00 71  ; cmp w3, #0x2e
+0040: e0 00 00 54  ; b.eq ret_one
+0044: 7f fc 00 71  ; cmp w3, #0x3f
+0048: a0 00 00 54  ; b.eq ret_one
+004c: 42 04 00 91  ; add x2, x2, #1
+0050: ed ff ff 17  ; b loop
+0054: 00 00 80 d2  ; ret_zero: movz x0, #0
+0058: c0 03 5f d6  ; ret
+005c: 20 00 80 d2  ; ret_one: movz x0, #1
+0060: c0 03 5f d6  ; ret
