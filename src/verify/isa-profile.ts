@@ -25,6 +25,7 @@ import {
   lookupX64FormPolicy,
   parseProfileSpec,
   requiredProfileSpecForForm,
+  sideEffectsForProfileFeatures,
 } from "./isa-policy.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
@@ -620,5 +621,6 @@ export function profileById(profileId: string): LeafProfile | null {
     ...base,
     id: parsed.canonicalId,
     abi: parsed.canonicalId,
+    allowedSideEffects: sideEffectsForProfileFeatures(base.allowedSideEffects, parsed.features),
   };
 }

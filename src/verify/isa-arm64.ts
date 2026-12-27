@@ -12,6 +12,7 @@ import {
   lookupArm64FormPolicy,
   parseProfileSpec,
   requiredProfileSpecForForm,
+  sideEffectsForProfileFeatures,
 } from "./isa-policy.ts";
 import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
@@ -486,6 +487,7 @@ export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {
     ...base,
     id: parsed.canonicalId,
     abi: parsed.canonicalId,
+    allowedSideEffects: sideEffectsForProfileFeatures(base.allowedSideEffects, parsed.features),
   };
 }
 
