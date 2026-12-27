@@ -919,20 +919,35 @@ static int declared_has_net_syscall(void) {
   return 0;
 }
 
-static int declared_has_cov_remap_syscall(void) {
-  for (int i = 0; i < g_declared_count; i++) {
-    long nr = g_declared[i];
+static int is_cov_remap_syscall_nr(long nr) {
 #ifdef SYS_madvise
-    if (nr == SYS_madvise) return 1;
+  if (nr == SYS_madvise) return 1;
 #endif
 #ifdef SYS_process_madvise
-    if (nr == SYS_process_madvise) return 1;
+  if (nr == SYS_process_madvise) return 1;
 #endif
 #ifdef SYS_mremap
-    if (nr == SYS_mremap) return 1;
+  if (nr == SYS_mremap) return 1;
 #endif
+  (void)nr;
+  return 0;
+}
+
+static int declared_has_cov_remap_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_cov_remap_syscall_nr(g_declared[i])) return 1;
   }
   return 0;
+}
+
+static void strip_cov_remap_syscalls(void) {
+  int dst = 0;
+  for (int i = 0; i < g_declared_count; i++) {
+    if (!is_cov_remap_syscall_nr(g_declared[i])) {
+      g_declared[dst++] = g_declared[i];
+    }
+  }
+  g_declared_count = dst;
 }
 
 /* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
@@ -6208,8 +6223,14 @@ int main(int argc, char **argv) {
     return fail(2, "unknown-syscall", bad_syscall);
   }
   if (coverage && declared_has_cov_remap_syscall()) {
-    return fail(1, "cov-code-remap-disallowed",
-                "madvise and mremap are refused during --coverage collection because they can discard or remap executable text pages");
+    if (g_is_runtime_profile > 0) {
+      /* Named runtime profiles omit madvise/mremap under --coverage so seccomp blocks them
+       * while preserving non-remapping profile behavior (e.g. SIGURG delivery). */
+      strip_cov_remap_syscalls();
+    } else {
+      return fail(1, "cov-code-remap-disallowed",
+                  "madvise and mremap are refused during --coverage collection because they can discard or remap executable text pages");
+    }
   }
   if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
     return fail(2, "net-grant-required", "networking syscalls require --net loopback or --net loopback-port=<g>[:<h>]");
