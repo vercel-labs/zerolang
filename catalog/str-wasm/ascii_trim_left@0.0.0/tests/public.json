@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20090a0b0c0d20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "leading_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2020090d0a616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "no_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bs_0x08_not_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "08616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "so_0x0e_not_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0e616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "nbsp_0xa0_not_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a0616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ws_then_space_inside",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "092061206220"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    }
+  ]
+}

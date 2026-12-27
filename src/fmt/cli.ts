@@ -26,6 +26,7 @@ import {
   validateWasmTargetAndAbi,
   wasmProfileById,
 } from "../wasm/targets.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../wasm/types.ts";
 import type { WasmProfile } from "../wasm/types.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
@@ -199,6 +200,11 @@ export function runFmt(argv: readonly string[]): number {
   const hasProfileFlag = has(flags, "profile");
   const requirePadded = has(flags, "require-padded");
   const target = flagValue(flags, "target");
+  const parsedFeatures = parseWasmFeaturesFromArgv(argv);
+  if (parsedFeatures.ok === false) {
+    return usageError("fmt: " + parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
 
   if (hasProfileFlag && (profileArg === null || profileArg.length === 0)) {
     return usageError("fmt --profile needs a profile id");
@@ -254,6 +260,7 @@ export function runFmt(argv: readonly string[]): number {
       memory64: allowMemory64,
       threads: allowThreads,
       requirePadded,
+      features: wasmFeatures,
       maxOutputChars: MAX_WASM_FMT_OUTPUT_CHARS,
     });
     if (fixed.ok === false) {
@@ -345,8 +352,12 @@ export function runFmt(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
+  if (!isWasm && hasAnyWasmFeature(wasmFeatures)) {
+    return usageError("fmt: --wasm-features requires a WebAssembly --target");
+  }
+
   const formatted = isWasm
-    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads)
+    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads, null, wasmFeatures)
     : target === "linux-aarch64"
       ? formatArm64Source(parsed.map, text)
       : formatSource(parsed.map, text);

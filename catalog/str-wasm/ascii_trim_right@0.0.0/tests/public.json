@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20090a0b0c0d20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "trailing_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6162632020090d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "both_sides",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20206120622020"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "no_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "78797a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "bs_0x08_kept",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6162630820"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "nbsp_0xa0_kept",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263a009"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}

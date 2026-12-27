@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-wasm/deflate_stored_encode",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:cb8a5855748661fb74390f0d37cdbc5a19fe41cb9f0e815cfe8fe5643ea1d111",
+    "intent.md": "sha256:46d879e07413a71df082395a6f1ea78f9c2c8939e5406a959f81be7a871ed413",
+    "src/wasm32/deflate_stored_encode.hex": "sha256:a5031b7cc90c5634f70168503ec1ff4b74b08e5d77792193a37dba435c2867f6",
+    "tests/public.json": "sha256:de18b5e6cf90d932ec5bd1f3dcd2c8db7b5b53a00e01913bf0b108615c80a985",
+    "wasm32/convention.md": "sha256:a57e04dae1f7dbc053e3bb8444173f166fa3eec88a73d766af11d206fead67d6",
+    "wasm32/proof-card.md": "sha256:9e86df71ac28d2cc192ac6436821073487c7948c587a462120528e1b23ce5b4c"
+  },
+  "bundle_digest": "sha256:2cbc74e8d6c0040d3bc1f1a0d38cd22e808fca7a6aafaa1d3fac5260e278683f",
+  "tests_digest": "sha256:bd785fb2872a98fe68bec6595c2d0ab0471b96dd5b6a05df90e200184cacde6c"
+}

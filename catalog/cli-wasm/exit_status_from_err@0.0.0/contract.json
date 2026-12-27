@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "cli-wasm/exit_status_from_err",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:cfde136a75b71d1aad72d15321fbabd137bdebf017f73e9b3436255114a6b4ac",
+  "code_bytes": 113,
+  "export": "exit_status_from_err",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "status",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "exit_code",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 0,
+    "max_pages": 0,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

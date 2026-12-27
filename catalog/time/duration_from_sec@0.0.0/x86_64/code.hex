@@ -1,0 +1,7 @@
+0000: 48 b9 09 fa 82 4b 04 00 00 00 ; movabs rcx, 0x44b82fa09
+000a: 48 39 cf                      ; cmp rdi, rcx
+000d: 77 09                         ; ja sat
+000f: 48 69 c7 00 ca 9a 3b          ; imul rax, rdi, 1000000000
+0016: eb 07                         ; jmp done
+0018: 48 c7 c0 ff ff ff ff          ; sat: mov rax, -1
+001f: c3                            ; done: ret

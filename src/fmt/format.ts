@@ -36,7 +36,7 @@ import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
 import { commentIndex, splitComment } from "../verify/parse-hex.ts";
-import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import { parseHexWithMap, withElfHeaderData, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** A maximal run of consecutive code lines, decoded as one stream. */
 export type CodeSpan = {
@@ -138,7 +138,8 @@ function lineOfOffset(span: CodeSpan, offset: number): number | null {
 }
 
 /** Decodes every code span with both decoders, refusing the first one that fails. */
-export function decodeSpans(map: ByteSourceMap, arch: ArchDescriptor = DEFAULT_ARCH): SpanDecode {
+export function decodeSpans(rawMap: ByteSourceMap, arch: ArchDescriptor = DEFAULT_ARCH): SpanDecode {
+  const map = withElfHeaderData(rawMap);
   const spans: SpanInsns[] = [];
   for (const span of codeSpans(map)) {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
@@ -294,10 +295,11 @@ function firstDifference(left: string, right: string): number {
  * problem is on, and the caller writes nothing.
  */
 export function formatSource(
-  map: ByteSourceMap,
+  rawMap: ByteSourceMap,
   source: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): FormatResult {
+  const map = withElfHeaderData(rawMap);
   const decoded = decodeSpans(map, arch);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
@@ -315,19 +317,20 @@ export function formatSource(
       line: reparsed.error.line,
     };
   }
-  if (sameBytes(reparsed.map.bytes, map.bytes) === false) {
+  const reparsedMap = withElfHeaderData(reparsed.map);
+  if (sameBytes(reparsedMap.bytes, map.bytes) === false) {
     return {
       ok: false,
       code: "format-byte-change",
       message:
-        "the formatted source would hold " + String(reparsed.map.bytes.length) + " bytes, not " +
+        "the formatted source would hold " + String(reparsedMap.bytes.length) + " bytes, not " +
         String(map.bytes.length),
       line: null,
     };
   }
 
-  const redecoded = decodeSpans(reparsed.map, arch);
-  const second = redecoded.ok ? render(redecoded.spans, reparsed.map).text : "";
+  const redecoded = decodeSpans(reparsedMap, arch);
+  const second = redecoded.ok ? render(redecoded.spans, reparsedMap).text : "";
   if (second !== text) {
     return {
       ok: false,

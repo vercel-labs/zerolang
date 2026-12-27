@@ -1,0 +1,46 @@
+; path-arm64/depth (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = net lexical depth (>=0) of relative POSIX path, or -1 if empty/abs/NUL/escapes
+0000: 41 05 00 b4  ; cbz x1, ret_neg1
+0004: 05 00 40 39  ; ldrb w5, [x0, #0]
+0008: bf bc 00 71  ; cmp w5, #0x2f
+000c: e0 04 00 54  ; b.eq ret_neg1
+0010: 02 00 80 d2  ; movz x2, #0
+0014: 03 00 80 d2  ; movz x3, #0
+0018: 04 00 80 d2  ; movz x4, #0
+001c: 5f 00 01 eb  ; loop: cmp x2, x1
+0020: 02 03 00 54  ; b.hs done
+0024: 05 68 62 38  ; ldrb w5, [x0, x2]
+0028: 05 04 00 34  ; cbz w5, ret_neg1
+002c: bf bc 00 71  ; cmp w5, #0x2f
+0030: 61 01 00 54  ; b.ne not_slash
+0034: 7f 08 00 f1  ; cmp x3, #2
+0038: 81 00 00 54  ; b.ne chk_norm
+003c: 64 03 00 b4  ; cbz x4, ret_neg1
+0040: 84 04 00 d1  ; sub x4, x4, #1
+0044: 04 00 00 14  ; b clr_st
+0048: 7f 0c 00 f1  ; chk_norm: cmp x3, #3
+004c: 41 00 00 54  ; b.ne clr_st
+0050: 84 04 00 91  ; add x4, x4, #1
+0054: 03 00 80 d2  ; clr_st: movz x3, #0
+0058: 08 00 00 14  ; b next
+005c: bf b8 00 71  ; not_slash: cmp w5, #0x2e
+0060: a1 00 00 54  ; b.ne other
+0064: 7f 0c 00 f1  ; cmp x3, #3
+0068: 82 00 00 54  ; b.hs next
+006c: 63 04 00 91  ; add x3, x3, #1
+0070: 02 00 00 14  ; b next
+0074: 63 00 80 d2  ; other: movz x3, #3
+0078: 42 04 00 91  ; next: add x2, x2, #1
+007c: e8 ff ff 17  ; b loop
+0080: 7f 08 00 f1  ; done: cmp x3, #2
+0084: 81 00 00 54  ; b.ne end_norm
+0088: 04 01 00 b4  ; cbz x4, ret_neg1
+008c: 84 04 00 d1  ; sub x4, x4, #1
+0090: 04 00 00 14  ; b ret_ok
+0094: 7f 0c 00 f1  ; end_norm: cmp x3, #3
+0098: 41 00 00 54  ; b.ne ret_ok
+009c: 84 04 00 91  ; add x4, x4, #1
+00a0: e0 03 04 aa  ; ret_ok: mov x0, x4
+00a4: c0 03 5f d6  ; ret
+00a8: 00 00 80 92  ; ret_neg1: movn x0, #0
+00ac: c0 03 5f d6  ; ret

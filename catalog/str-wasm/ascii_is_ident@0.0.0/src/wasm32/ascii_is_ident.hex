@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; func section
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 memory, min=1 max=1
+001b: 07 1b                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory"
+0027: 0e 61 73 63 69 69 5f 69 73 5f 69 64 65 6e 74 00 00 ; export "ascii_is_ident"
+0038: 0a 73                                              ; code section
+003a: 01                                                 ; 1 body
+003b: 71                                                 ; body size
+003c: 01 02 7f                                           ; 2 extra locals: i (local 2), b (local 3)
+003f: 20 01 45                                           ; len == 0
+0042: 04 40 41 00 0f 0b                                  ; guard when len == 0 yield 0
+0048: 20 00 2d 00 00 22 03                               ; b = buf[0]
+004f: 41 df 00 47                                        ; b != '_'
+0053: 20 03 41 20 72 41 e1 00 6b 41 19 4b 71             ; && ((b | 0x20) - 'a') >u 25
+0060: 04 40 41 00 0f 0b                                  ; guard when invalid first char yield 0
+0066: 41 01 21 02                                        ; i = 1
+006a: 02 40                                              ; block $done
+006c: 03 40                                              ; loop $loop
+006e: 20 02 20 01 4f                                     ; i >=u len
+0073: 0d 01                                              ; exit $done
+0075: 20 00 20 02 6a 2d 00 00 22 03                      ; b = buf[i]
+007f: 41 df 00 47                                        ; b != '_'
+0083: 20 03 41 30 6b 41 09 4b 71                         ; && (b - '0') >u 9
+008c: 20 03 41 20 72 41 e1 00 6b 41 19 4b 71             ; && ((b | 0x20) - 'a') >u 25
+0099: 04 40 41 00 0f 0b                                  ; guard when invalid yield 0
+009f: 20 02 41 01 6a 21 02                               ; i += 1
+00a6: 0c 00                                              ; next $loop
+00a8: 0b                                                 ; end loop
+00a9: 0b                                                 ; end block
+00aa: 41 01                                              ; yield 1
+00ac: 0b                                                 ; end

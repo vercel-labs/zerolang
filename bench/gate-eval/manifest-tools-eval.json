@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-tools-eval-v1",
+  "suite": "tools-eval",
+  "scoring_policy": "non-inferiority",
+  "status": "not_measured",
+  "models": [
+    "google/gemini-4-neon",
+    "openai/gpt-6.3-astra"
+  ],
+  "default_effort": "medium",
+  "caps": {
+    "max_attempts": 10,
+    "max_total_tokens": 500000,
+    "max_wall_ms": 300000
+  },
+  "preregistered_controls": {
+    "default_reps": 3,
+    "non_inferiority_margin": 1.1,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261225,
+    "control_completion_floor_for_ratio": 0.5,
+    "executed_adoption_floor": 0.0,
+    "hidden_wrong_answers_allowed": 0
+  },
+  "tasks": [
+    {
+      "id": "Tools-T1",
+      "name": "arm64_uppercase_boundary_fix",
+      "gate": 2,
+      "kind": "edit",
+      "target": "linux-aarch64",
+      "profile": "zerolang-leaf-arm64-v1",
+      "deliverable": "leaf.hex",
+      "fixture": "arm64-count-upper-bug",
+      "intent": "An existing linux-aarch64 leaf routine lives in `./leaf.hex` (profile `zerolang-leaf-arm64-v1`). It is intended to count ASCII uppercase letters 'A'..'Z' (0x41..0x5a inclusive) in [x0, x0 + x1) and return the count in x0, but it has an off-by-one upper bound that misses 'Z' (0x5a). Fix `./leaf.hex` and confirm `zero verify-leaf --target linux-aarch64 --profile zerolang-leaf-arm64-v1 --file ./leaf.hex` and `zero lint --target linux-aarch64 --file ./leaf.hex` pass."
+    },
+    {
+      "id": "Tools-T2",
+      "name": "wasm_lookup_table_edit",
+      "gate": 2,
+      "kind": "edit",
+      "target": "wasm32-core",
+      "profile": "zerolang-wasm32-leaf-v1",
+      "deliverable": "lut.hex",
+      "fixture": "wasm-hex-lut-lower",
+      "intent": "An existing WebAssembly module source lives in `./lut.hex` exporting `hex_digit(i32) -> i32`, which returns the ASCII hex character for `(n & 15)` from its 16-byte active data segment at linear memory offset 0. Indices 10..15 currently hold lowercase 'a'..'f' (0x61..0x66). Update `./lut.hex` so indices 10..15 return uppercase 'A'..'F' (0x41..0x46), keeping `zero validate-wasm --file ./lut.hex`, `zero pack --file ./lut.hex --out ./lut.wasm`, and `zero verify-wasm-leaf --wasm ./lut.wasm` green."
+    },
+    {
+      "id": "Tools-T3",
+      "name": "x64_leaf_equivalence_fix",
+      "gate": 3,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "leaf.hex",
+      "fixture": "x64-whitespace-ref-pair",
+      "intent": "Two linux-x86_64 leaf routines live in `./ref.hex` (reference) and `./leaf.hex` (candidate), both under profile `zerolang-leaf-v1`. `./ref.hex` counts both ASCII space (0x20) and horizontal tab (0x09) bytes in [rdi, rdi + rsi), while `./leaf.hex` currently misses tab bytes. Update `./leaf.hex` so its behavior matches `./ref.hex` on all inputs and passes `zero verify-leaf --file ./leaf.hex` and `zero lint --file ./leaf.hex`."
+    },
+    {
+      "id": "Tools-T4",
+      "name": "arm64_checksum_bugfix",
+      "gate": 3,
+      "kind": "edit",
+      "target": "linux-aarch64",
+      "profile": "zerolang-leaf-arm64-v1",
+      "deliverable": "leaf.hex",
+      "fixture": "arm64-sum-xor-len-bug",
+      "intent": "An existing linux-aarch64 leaf routine lives in `./leaf.hex` (profile `zerolang-leaf-arm64-v1`). It is intended to compute `(sum_{i=0}^{x1-1} buf[i]) ^ x1` over [x0, x0 + x1) and return the result in x0 (0 when x1 == 0), but it currently returns the raw byte sum without XORing the length `x1`. Fix `./leaf.hex` and confirm `zero verify-leaf --target linux-aarch64 --profile zerolang-leaf-arm64-v1 --file ./leaf.hex` and `zero lint --target linux-aarch64 --file ./leaf.hex` pass."
+    }
+  ]
+}

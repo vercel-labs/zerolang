@@ -895,14 +895,18 @@ test("verify-elf names the ELF refusal and exits 1", () => {
   assert.equal(report.code, "elf-coverage");
 });
 
-test("verify-elf needs both paths", () => {
+test("verify-elf requires an input path and refuses missing standalone or envelope arguments", () => {
   const noElf = runCli(["verify-elf"]);
   assert.equal(noElf.status, 2);
   assert.match(noElf.stderr, /--elf/);
 
-  const noProject = runCli(["verify-elf", "--elf", "test/fixtures/missing.elf"]);
-  assert.equal(noProject.status, 2);
-  assert.match(noProject.stderr, /--project/);
+  const envNoProject = runCli(["verify-elf", "--elf", "test/fixtures/missing.elf", "--layout", "envelope"]);
+  assert.equal(envNoProject.status, 2);
+  assert.match(envNoProject.stderr, /--project/);
+
+  const missingStandalone = runCli(["verify-elf", "--elf", "test/fixtures/missing.elf"]);
+  assert.equal(missingStandalone.status, 2);
+  assert.match(missingStandalone.stderr, /cannot read/);
 });
 
 test("verify-elf refuses an unreadable image", () => {

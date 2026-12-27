@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_dims_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:0", "i32:4", "i32:4"], "expected": "i32:0" },
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:4", "i32:0", "i32:4"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "2x5_times_2x5_transposed_exact",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f0000004000004040000080400000a040000000400000803f000000000000803f00000040" },
+        { "offset": 128, "hex": "0000803f0000803f0000803f0000803f0000803f00000040000000000000803f000000000000803f" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:128", "i32:256", "i32:2", "i32:2", "i32:5"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 256, "hex": "00007041000020410000c0400000c040" }
+      ]
+    },
+    {
+      "name": "rejects_oversized_dims_and_overlap_without_writing",
+      "mem_writes": [
+        { "offset": 0, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:128", "i32:256", "i32:129", "i32:2", "i32:2"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:128", "i32:256", "i32:2", "i32:2", "i32:129"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:128", "i32:0", "i32:2", "i32:2", "i32:2"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 0, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

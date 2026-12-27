@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/sleb128_encode_i64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:f23eadb5bd81033d848f641340f7c60e54fb64db6332af006e2f47262897d1c5",
+    "aarch64/proof-card.md": "sha256:9e4403abb82dacd148ecbb464dbf7cbe9bc51e9312c874635fb5cb632e9b4ac4",
+    "contract.json": "sha256:d2a7f7f55e9acaf848e2c158601db21f74d83b1332ca98064024bb593522ce5a",
+    "intent.md": "sha256:05b363b3ed08861a04ac08b1b0ba4644df7512f8b67bb00e3aa8b3bd4aafbaa6",
+    "src/aarch64/sleb128_encode_i64.hex": "sha256:a4056e69c9acbdac0bff5ecbf360c9b7957873376f02d4c6b75a53d6c0579874",
+    "tests/public.json": "sha256:16d34324618f1ffe39d9b4e21e128f7eafe7fd435654980b49bc660305d30b4e"
+  },
+  "bundle_digest": "sha256:f5981e9f29576a02a14b0b25ebce54206000296b4d99ef107e0b7bb138e7083a",
+  "tests_digest": "sha256:7970b8b1436993b408285b5047d979251d32d6221a9459c7ef1faed590d45cf4"
+}

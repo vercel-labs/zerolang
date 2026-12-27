@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "shade/fbm_ridged_2d",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:8f7a8e17f91fbd0062ba1478167f0dfead28909cbec7f6b0a648f2b1b14407e7",
+  "code_bytes": 1201,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "xmm0",
+        "name": "p_freq",
+        "kind": "vec4f",
+        "finite_only": true
+      },
+      {
+        "reg": "xmm1",
+        "name": "style",
+        "kind": "vec4f",
+        "finite_only": true
+      },
+      {
+        "reg": "rdi",
+        "name": "octaves",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 8
+      },
+      {
+        "reg": "rsi",
+        "name": "seed",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      }
+    ],
+    "returns": [
+      {
+        "reg": "xmm0",
+        "name": "height_and_grad",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "rsi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "xmm14",
+      "xmm15",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "rdi"
+    ],
+    "stack_bytes": 80,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 32
+    }
+  }
+}

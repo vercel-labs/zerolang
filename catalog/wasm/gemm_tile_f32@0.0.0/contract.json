@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/gemm_tile_f32",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:d67c78ebdc63fe364804c8556caaa3f9f639d35925749e9d3f229c3d5a1941b1",
+  "code_bytes": 551,
+  "export": "gemm_f32",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "a_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "b_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "c_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 3,
+        "name": "m",
+        "type": "i32"
+      },
+      {
+        "index": 4,
+        "name": "n",
+        "type": "i32"
+      },
+      {
+        "index": 5,
+        "name": "k",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "status",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 16384
+  }
+}

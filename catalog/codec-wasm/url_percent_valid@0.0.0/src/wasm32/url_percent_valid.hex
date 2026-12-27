@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 75 72 6c 5f 70 65 72 63 65 6e 74 5f 76 61 6c 69 64 00 00 ; export "url_percent_valid" func 0
+003b: 0a 5f                                                       ; code section
+003d: 01                                                          ; 1 body
+003e: 5d                                                          ; body size
+003f: 01 03 7f                                                    ; 3 i32 locals: 2=i, 3=c, 4=need
+0042: 02 40                                                       ; block $done
+0044: 03 40                                                       ; loop $scan
+0046: 20 02 20 01 4f 0d 01                                        ; i >=u len break $done
+004d: 20 00 20 02 6a 2d 00 00 21 03                               ; c = buf[i]
+0057: 20 04 04 40 20 03 41 30 6b 41 09 4d 20 03 41 20 72 41 e1 00 6b 41 05 4d 72 45 04 40 41 00 0f 0b 20 04 41 01 6b 21 04 05 20 03 41 25 46 04 40 41 02 21 04 0b 0b ; state step
+008c: 20 02 41 01 6a 21 02                                        ; i += 1
+0093: 0c 00                                                       ; br $scan
+0095: 0b                                                          ; end loop
+0096: 0b                                                          ; end block
+0097: 20 04 45 0f                                                 ; return need == 0
+009b: 0b                                                          ; end

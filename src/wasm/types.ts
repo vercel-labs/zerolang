@@ -36,11 +36,13 @@ export type WasmProfileId =
   | "zerolang-wasm32-simd-v1"
   | "zerolang-wasm32-wasi-v1"
   | "zerolang-wasm32-browser-v1"
+  | "zerolang-wasm32-kernel-v1"
   | "zerolang-wasm64-leaf-v1"
   | "zerolang-wasm64-simd-v1"
   | "zerolang-wasm64-browser-v1"
   | "zerolang-wasm32-threads-v1"
   | "zerolang-wasm32-browser-threads-v1"
+  | "zerolang-wasm32-kernel-threads-v1"
   | "zerolang-wasm64-threads-v1"
   | "zerolang-wasm64-browser-threads-v1";
 
@@ -49,11 +51,13 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-simd-v1",
   "zerolang-wasm32-wasi-v1",
   "zerolang-wasm32-browser-v1",
+  "zerolang-wasm32-kernel-v1",
   "zerolang-wasm64-leaf-v1",
   "zerolang-wasm64-simd-v1",
   "zerolang-wasm64-browser-v1",
   "zerolang-wasm32-threads-v1",
   "zerolang-wasm32-browser-threads-v1",
+  "zerolang-wasm32-kernel-threads-v1",
   "zerolang-wasm64-threads-v1",
   "zerolang-wasm64-browser-threads-v1",
 ];
@@ -93,6 +97,9 @@ export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
 
 /** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
+
+/** Bounded linear memory ceiling in pages for opt-in wasm32 kernel modules (4 GiB). */
+export const WASM32_KERNEL_MAX_MEMORY_PAGES = 65536;
 
 /** Portable bounded linear memory ceiling in pages for wasm64 browser modules (4 GiB). */
 export const WASM64_BROWSER_MAX_MEMORY_PAGES = 65536;
@@ -258,7 +265,9 @@ export type WasmImportPolicy = {
   kind: WasmImportPolicyKind;
   allowWasi: boolean;
   allowedModules: readonly string[];
-  /** True when importing shared `env.memory` is permitted. */
+  /** True when importing unshared `env.memory` (`0x01`) is permitted. */
+  allowUnsharedMemoryImport?: boolean;
+  /** True when importing shared `env.memory` (`0x03`/`0x07`) is permitted. */
   allowSharedMemoryImport?: boolean;
 };
 
@@ -280,6 +289,8 @@ export type WasmProfile = {
   simd: boolean;
   /** True when WebAssembly threads & atomics (`0xfe` + shared memory) are enabled. */
   threads?: boolean;
+  /** True for strict host-heap kernel profiles: forbids start, active data, mutable globals, and unproved trapping scalar ops. */
+  strictKernel?: boolean;
   memory: WasmMemoryPolicy;
   imports: WasmImportPolicy;
   allowedSideEffects: readonly string[];
@@ -303,3 +314,226 @@ export type WasmTargetDescriptor = {
   fixtureReadOnly: boolean;
   runtime: WasmRuntimeKind;
 };
+
+/** Opt-in WebAssembly extension names controlled independently of target and profile. */
+export type WasmFeatureName = "tail-call" | "relaxed-simd";
+
+export const WASM_FEATURE_NAMES: readonly WasmFeatureName[] = ["tail-call", "relaxed-simd"];
+
+/** Authorization set for opt-in WebAssembly extensions (default empty). */
+export type WasmFeatureSet = {
+  readonly tailCall: boolean;
+  readonly relaxedSimd: boolean;
+};
+
+export const EMPTY_WASM_FEATURES: WasmFeatureSet = {
+  tailCall: false,
+  relaxedSimd: false,
+};
+
+export function normalizeWasmFeatures(features?: Partial<WasmFeatureSet> | null): WasmFeatureSet {
+  if (features === undefined || features === null) return EMPTY_WASM_FEATURES;
+  const tailCall = features.tailCall === true;
+  const relaxedSimd = features.relaxedSimd === true;
+  if (!tailCall && !relaxedSimd) return EMPTY_WASM_FEATURES;
+  return { tailCall, relaxedSimd };
+}
+
+export function hasAnyWasmFeature(features?: Partial<WasmFeatureSet> | null): boolean {
+  return (
+    features !== undefined &&
+    features !== null &&
+    (features.tailCall === true || features.relaxedSimd === true)
+  );
+}
+
+export function isEmptyWasmFeatures(features?: Partial<WasmFeatureSet> | null): boolean {
+  return !hasAnyWasmFeature(features);
+}
+
+export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): WasmFeatureName[] {
+  const out: WasmFeatureName[] = [];
+  if (features !== undefined && features !== null) {
+    if (features.tailCall === true) out.push("tail-call");
+    if (features.relaxedSimd === true) out.push("relaxed-simd");
+  }
+  return out;
+}
+
+/**
+ * Returns an error message when a caller requests a WebAssembly feature that is not yet
+ * enabled in this build, or null when the requested feature set is supported.
+ *
+ * Supported opt-in features: `tail-call`, `relaxed-simd` (W3C Candidate Recommendation Draft,
+ * 11 December 2026, WebAssembly Core 3.0 §§4.3.5.10, 4.3.6.8-4.3.6.9, post-WebAssembly/spec#2311).
+ */
+export function unsupportedWasmFeatureMessage(_features?: Partial<WasmFeatureSet> | null): string | null {
+  return null;
+}
+
+export type ParseWasmFeaturesResult =
+  | { readonly ok: true; readonly features: WasmFeatureSet }
+  | { readonly ok: false; readonly code: "usage" | "wasm-feature-unsupported"; readonly message: string };
+
+/**
+ * Parses one or more `--wasm-features <csv>` flag values into a canonical `WasmFeatureSet`.
+ * Rejects empty lists, unknown feature names, duplicate names, and features not yet enabled.
+ */
+export function parseWasmFeaturesFlags(values: readonly string[]): ParseWasmFeaturesResult {
+  if (values.length === 0) {
+    return { ok: true, features: EMPTY_WASM_FEATURES };
+  }
+  let tailCall = false;
+  let relaxedSimd = false;
+  for (let i = 0; i < values.length; i++) {
+    const raw = (values[i] as string).trim();
+    if (raw.length === 0) {
+      return {
+        ok: false,
+        code: "usage",
+        message: "--wasm-features requires a non-empty comma-separated list of WebAssembly feature names (e.g. tail-call)",
+      };
+    }
+    const parts = raw.split(",");
+    for (let j = 0; j < parts.length; j++) {
+      const tok = (parts[j] as string).trim();
+      if (tok.length === 0) {
+        return {
+          ok: false,
+          code: "usage",
+          message: `--wasm-features contains an empty entry in "${raw}"`,
+        };
+      }
+      if (tok === "tail-call") {
+        if (tailCall) {
+          return {
+            ok: false,
+            code: "usage",
+            message: 'duplicate WebAssembly feature "tail-call" in --wasm-features',
+          };
+        }
+        tailCall = true;
+      } else if (tok === "relaxed-simd") {
+        if (relaxedSimd) {
+          return {
+            ok: false,
+            code: "usage",
+            message: 'duplicate WebAssembly feature "relaxed-simd" in --wasm-features',
+          };
+        }
+        relaxedSimd = true;
+      } else {
+        return {
+          ok: false,
+          code: "usage",
+          message: `unknown WebAssembly feature "${tok}" (expected: ${WASM_FEATURE_NAMES.join(", ")})`,
+        };
+      }
+    }
+  }
+  const features = normalizeWasmFeatures({ tailCall, relaxedSimd });
+  const unsupported = unsupportedWasmFeatureMessage(features);
+  if (unsupported !== null) {
+    return { ok: false, code: "wasm-feature-unsupported", message: unsupported };
+  }
+  return { ok: true, features };
+}
+
+export function parseWasmFeaturesArg(raw: string | null | undefined): ParseWasmFeaturesResult {
+  if (raw === null || raw === undefined) {
+    return { ok: true, features: EMPTY_WASM_FEATURES };
+  }
+  return parseWasmFeaturesFlags([raw]);
+}
+
+/**
+ * Extracts and parses all `--wasm-features <csv>` / `--wasm-features=<csv>` occurrences from a CLI argv slice.
+ * Rejects missing values, empty values, unknown names, duplicate names, and unsupported features.
+ */
+export function parseWasmFeaturesFromArgv(args: readonly string[]): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--wasm-features") {
+      if (i + 1 >= args.length) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      i += 1;
+      values.push(args[i] as string);
+    } else if (a.startsWith("--wasm-features=")) {
+      values.push(a.slice("--wasm-features=".length));
+    }
+  }
+  return parseWasmFeaturesFlags(values);
+}
+
+/**
+ * Hardware nondeterminism choices permitted by W3C WebAssembly Core 3.0 (11 Dec 2026 CRD)
+ * for Relaxed SIMD (`0xfd 0x100..0x113`). Tests enumerate combinations of these parameters
+ * to verify cross-architecture determinism rather than pinning one engine's implementation.
+ */
+export type RelaxedSimdMode = {
+  /** `i8x16.relaxed_swizzle` (`0x100`) on index lanes `16..127`: `0` -> zero (ARM64 TBL), `1` -> `a[idx & 15]` (x86 PSHUFB-masked). */
+  readonly rSwizzle: 0 | 1;
+  /** `i16x8.relaxed_dot_i8x16_i7x16_s` (`0x112`) and `i32x4.relaxed_dot_i8x16_i7x16_add_s` (`0x113`) when operand `b` bit 7 is set: `0` -> unsigned `b`, `1` -> signed `b`. */
+  readonly rIdot: 0 | 1;
+  /** `i32x4.relaxed_dot_i8x16_i7x16_add_s` (`0x113`, post-`WebAssembly/spec#2311`): `0` -> exact 32-bit pair sum (AVX-VNNI `vpdpbusd`), `1` -> saturated signed `i16` pair sum (`pmaddubsw`). */
+  readonly rIdotAdd: 0 | 1;
+  /** `f32x4`/`f64x2.relaxed_{madd,nmadd}` (`0x105..0x108`): `"fused"` single rounding vs `"unfused"` separate multiply + add rounding. */
+  readonly rFmadd: "fused" | "unfused";
+  /** `i16x8.relaxed_q15mulr_s` (`0x111`) on `(-32768) * (-32768)`: `0` -> `+32767` (saturating), `1` -> `-32768` (wrapping). */
+  readonly rQ15: 0 | 1;
+  /** `i*x*.relaxed_laneselect` (`0x109..0x10c`) on non-uniform masks: `0` -> bitwise select, `1` -> MSB-of-mask lane select. */
+  readonly rLaneselect: 0 | 1;
+  /** `f32x4`/`f64x2.relaxed_{min,max}` (`0x10d..0x110`) on NaN/`±0.0`: `0` -> `pmin`/`pmax`, `1` -> IEEE min/max. */
+  readonly rFminmax: 0 | 1;
+  /** `i32x4.relaxed_trunc_*` (`0x101..0x104`) on NaN or out-of-range: `0` -> saturating trunc, `1` -> `0` on NaN / min-int on overflow. */
+  readonly rTrunc: 0 | 1;
+};
+
+export const DEFAULT_RELAXED_SIMD_MODE: RelaxedSimdMode = {
+  rSwizzle: 0,
+  rIdot: 0,
+  rIdotAdd: 0,
+  rFmadd: "unfused",
+  rQ15: 0,
+  rLaneselect: 0,
+  rFminmax: 0,
+  rTrunc: 0,
+};
+
+export function normalizeRelaxedSimdMode(mode?: Partial<RelaxedSimdMode> | null): RelaxedSimdMode {
+  if (mode === undefined || mode === null) return DEFAULT_RELAXED_SIMD_MODE;
+  return {
+    rSwizzle: mode.rSwizzle === 1 ? 1 : 0,
+    rIdot: mode.rIdot === 1 ? 1 : 0,
+    rIdotAdd: mode.rIdotAdd === 1 ? 1 : 0,
+    rFmadd: mode.rFmadd === "fused" ? "fused" : "unfused",
+    rQ15: mode.rQ15 === 1 ? 1 : 0,
+    rLaneselect: mode.rLaneselect === 1 ? 1 : 0,
+    rFminmax: mode.rFminmax === 1 ? 1 : 0,
+    rTrunc: mode.rTrunc === 1 ? 1 : 0,
+  };
+}
+
+/**
+ * Maps an opt-in WebAssembly opcode to the feature required to decode it, or null when the
+ * opcode is not governed by an opt-in feature (including always-refused opcodes like `0x14`
+ * `call_ref` and `0x15` `return_call_ref`).
+ */
+export function requiredWasmFeatureForOpcode(
+  opcode: number,
+  subOpcode: number | null,
+): WasmFeatureName | null {
+  if (opcode === 0x12 || opcode === 0x13) {
+    return "tail-call";
+  }
+  if (opcode === 0xfd && subOpcode !== null && subOpcode >= 0x100 && subOpcode <= 0x113) {
+    return "relaxed-simd";
+  }
+  return null;
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "compress-wasm/zlib_hdr_valid",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:d9126f62bdbc9adf3ac58ec6572ea25b059bf4b94044d647f7c138e290ba381d",
+  "code_bytes": 151,
+  "export": "zlib_hdr_valid",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "hdr_len",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

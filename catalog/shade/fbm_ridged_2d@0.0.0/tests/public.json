@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ridged_eroded",
+      "buffers": {},
+      "params": {
+        "p_freq": {
+          "bytes": "0000a03f000020c0ae4701400000003f"
+        },
+        "style": {
+          "bytes": "3333333fcdcc4c3f0000000000000000"
+        },
+        "octaves": 6,
+        "seed": 17
+      },
+      "coverage": true
+    }
+  ]
+}

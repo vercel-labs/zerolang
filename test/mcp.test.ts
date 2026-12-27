@@ -780,12 +780,13 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
       no_cache: true,
     }),
   );
-  assert.equal(proveOk["isError"], false);
+  assert.equal(proveOk["isError"], true);
   const proveReport = asObject(
     (asObject(proveOk["structuredContent"]) as JsonObject)["report"],
   ) as JsonObject;
-  assert.equal(proveReport["ok"], true);
-  assert.equal(proveReport["verdict"], "EMITTED");
+  assert.equal(proveReport["ok"], false);
+  assert.equal(proveReport["verdict"], "UNPROVED");
+  assert.equal(proveReport["code"], "prove-no-solver");
   assert.equal(proveReport["experimental"], "prove");
 
   const proveBad = await client.result(

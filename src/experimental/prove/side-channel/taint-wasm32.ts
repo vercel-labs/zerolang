@@ -17,7 +17,7 @@ import {
   type WasmBlockType,
   type WasmInsn,
 } from "../../../wasm/decode.ts";
-import type { WasmFuncType, WasmValType } from "../../../wasm/types.ts";
+import type { WasmFeatureSet, WasmFuncType, WasmValType } from "../../../wasm/types.ts";
 import type { ProofHints } from "../hints.ts";
 import {
   buildWasmBindings,
@@ -786,6 +786,9 @@ function stepWasmInsn(
   if (m === "call" || m === "call_indirect") {
     return fail("ct-call-unsupported", ins, "constant-time", m, `calls inside secret-annotated wasm32 routines are not yet supported at offset 0x${ins.offset.toString(16)}`);
   }
+  if (m === "return_call" || m === "return_call_indirect") {
+    return fail("ct-tail-call-unsupported", ins, "constant-time", m, `tail calls inside secret-annotated wasm routines are not supported for constant-time verification at offset 0x${ins.offset.toString(16)}`);
+  }
   if (m === "unreachable") {
     return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `unreachable instruction is not supported in secret-annotated wasm32 routines at offset 0x${ins.offset.toString(16)}`);
   }
@@ -1348,8 +1351,9 @@ export function verifySideChannelWasm32(
   spec: RoutineSpec,
   hints: ProofHints | null,
   model: Wasm32CtModelId = "wasm32-ct-v1",
+  features?: WasmFeatureSet,
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, false);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, false, features);
 }
 
 export function verifySideChannelWasm64(
@@ -1358,8 +1362,9 @@ export function verifySideChannelWasm64(
   spec: RoutineSpec,
   hints: ProofHints | null,
   model: Wasm64CtModelId = "wasm64-ct-v1",
+  features?: WasmFeatureSet,
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, false);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, false, features);
 }
 
 export function verifySideChannelWasm32Threads(
@@ -1368,8 +1373,9 @@ export function verifySideChannelWasm32Threads(
   spec: RoutineSpec,
   hints: ProofHints | null,
   model: WasmThreadsCtModelId = "wasm32-threads-ct-v1",
+  features?: WasmFeatureSet,
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, true);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, true, features);
 }
 
 export function verifySideChannelWasm64Threads(
@@ -1378,8 +1384,9 @@ export function verifySideChannelWasm64Threads(
   spec: RoutineSpec,
   hints: ProofHints | null,
   model: WasmThreadsCtModelId = "wasm64-threads-ct-v1",
+  features?: WasmFeatureSet,
 ): SideChannelResult {
-  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, true);
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, true, features);
 }
 
 function verifySideChannelWasmImpl(
@@ -1390,6 +1397,7 @@ function verifySideChannelWasmImpl(
   model: WasmCtModelId,
   isMemory64: boolean,
   allowThreads: boolean,
+  features?: WasmFeatureSet,
 ): SideChannelResult {
   const targetName = allowThreads
     ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
@@ -1401,7 +1409,7 @@ function verifySideChannelWasmImpl(
   if (hints !== null && hints.target !== targetName) {
     return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `${targetName} side-channel verifier requires hints.target '${targetName}', got '${hints.target}'`);
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features });
   if (!decoded.ok) {
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }

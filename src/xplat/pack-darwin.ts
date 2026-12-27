@@ -36,21 +36,29 @@ const MH_EXECUTE = 2;
 /** MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | MH_NO_HEAP_EXECUTION */
 const MH_FLAGS_PORTABLE = 0x01200085;
 
-const LC_SEGMENT_64 = 0x19;
+const LC_SYMTAB = 0x02;
+const LC_DYSYMTAB = 0x0b;
 const LC_LOAD_DYLIB = 0x0c;
 const LC_LOAD_DYLINKER = 0x0e;
+const LC_SEGMENT_64 = 0x19;
+const LC_UUID = 0x1b;
 const LC_CODE_SIGNATURE = 0x1d;
 const LC_BUILD_VERSION = 0x32;
 const LC_MAIN = 0x80000028;
 
 const CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0;
 const CSMAGIC_CODEDIRECTORY = 0xfade0c02;
-const CS_CODEDIRECTORY_VERSION = 0x20400;
+/** CS_SUPPORTSRUNTIME (0x20500): required by macOS 15+ AMFI whenever CS_RUNTIME is set. */
+const CS_CODEDIRECTORY_VERSION = 0x20500;
 /** CS_ADHOC (0x2) | CS_RUNTIME (0x10000) */
 const CS_FLAGS_ADHOC_RUNTIME = 0x00010002;
 const CS_HASHTYPE_SHA256 = 2;
-const CS_PAGE_SIZE_SHIFT = 12; // 4096 B code-signature pages
+/** Apple silicon native 16 KiB code-signature pages (`1 << 14 = 16384`). */
+const CS_PAGE_SIZE_SHIFT = 14;
+const CS_PAGE_SIZE_BYTES = 1 << CS_PAGE_SIZE_SHIFT;
 const CS_EXECSEG_MAIN_BINARY = 1;
+/** Hardened runtime version `14.0.0` (matches LC_BUILD_VERSION minos/sdk). */
+const CS_RUNTIME_VERSION_14_0 = 0x000e0000;
 
 export type PackDarwinArm64Options = {
   readonly coreBytes: readonly number[];
@@ -213,6 +221,37 @@ function encodeLcMain(entryoff: number): Uint8Array {
   return buf;
 }
 
+function encodeLcSymtab(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_SYMTAB, true);
+  view.setUint32(4, 24, true);
+  // symoff = 0, nsyms = 0, stroff = 0, strsize = 0 (required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcDysymtab(): Uint8Array {
+  const buf = new Uint8Array(80);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_DYSYMTAB, true);
+  view.setUint32(4, 80, true);
+  // All 18 uint32 fields remain 0 (empty dynamic symbol table; required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcUuid(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_UUID, true);
+  view.setUint32(4, 24, true);
+  const digest = createHash("sha256").update("zerolang/darwin-aarch64/" + PORTABLE_LAYOUT_112K_V1).digest();
+  for (let i = 0; i < 16; i++) buf[8 + i] = digest[i]!;
+  // RFC 4122 version 5 + variant 1
+  buf[8 + 6] = (buf[8 + 6]! & 0x0f) | 0x50;
+  buf[8 + 8] = (buf[8 + 8]! & 0x3f) | 0x80;
+  return buf;
+}
+
 function encodeLcCodeSignature(dataoff: number, datasize: number): Uint8Array {
   const buf = new Uint8Array(16);
   const view = new DataView(buf.buffer);
@@ -225,7 +264,8 @@ function encodeLcCodeSignature(dataoff: number, datasize: number): Uint8Array {
 
 /**
  * Pure-TypeScript Mach-O `LC_CODE_SIGNATURE` SuperBlob builder (`CS_ADHOC | CS_RUNTIME`,
- * SHA-256 4 KiB page hashes, `version = 0x20400`, zero external `codesign` tool).
+ * SHA-256 16 KiB Apple Silicon page hashes, `version = 0x20500` with `runtime = 14.0.0`,
+ * zero external `codesign` tool).
  *
  * Output is padded to exact `DARWIN_ARM64_LAYOUT.codeSigBytes` (`1,024 B`).
  */
@@ -234,8 +274,9 @@ export function buildDarwinCodeSignature(
   identifier: string = "zero",
 ): Uint8Array {
   const identBytes = Buffer.from(identifier + "\0", "utf8");
-  const nCodeSlots = Math.ceil(imageBeforeSig.length / 4096);
-  const cdHeaderSize = 88;
+  const nCodeSlots = Math.ceil(imageBeforeSig.length / CS_PAGE_SIZE_BYTES);
+  // CodeDirectory v0x20500 (`CS_SUPPORTSRUNTIME`) header is 96 B (includes `runtime` + `preEncryptOffset`).
+  const cdHeaderSize = 96;
   const identOffset = cdHeaderSize;
   const hashOffset = identOffset + identBytes.length;
   const cdLength = hashOffset + nCodeSlots * 32;
@@ -256,7 +297,7 @@ export function buildDarwinCodeSignature(
   view.setUint32(12, 0, false); // CSSLOT_CODEDIRECTORY
   view.setUint32(16, 20, false); // offset of CodeDirectory
 
-  // CodeDirectory v0x20400 (88 B big-endian header) at byte 20
+  // CodeDirectory v0x20500 (96 B big-endian header) at byte 20
   const cdBase = 20;
   view.setUint32(cdBase + 0, CSMAGIC_CODEDIRECTORY, false);
   view.setUint32(cdBase + 4, cdLength, false);
@@ -279,13 +320,15 @@ export function buildDarwinCodeSignature(
   writeU64BE(view, cdBase + 64, 0); // execSegBase
   writeU64BE(view, cdBase + 72, DARWIN_ARM64_LAYOUT.textSize); // execSegLimit
   writeU64BE(view, cdBase + 80, CS_EXECSEG_MAIN_BINARY); // execSegFlags
+  view.setUint32(cdBase + 88, CS_RUNTIME_VERSION_14_0, false); // runtime (14.0.0)
+  view.setUint32(cdBase + 92, 0, false); // preEncryptOffset
 
   out.set(identBytes, cdBase + identOffset);
 
   let hashPos = cdBase + hashOffset;
   for (let p = 0; p < nCodeSlots; p++) {
-    const start = p * 4096;
-    const end = Math.min(start + 4096, imageBeforeSig.length);
+    const start = p * CS_PAGE_SIZE_BYTES;
+    const end = Math.min(start + CS_PAGE_SIZE_BYTES, imageBeforeSig.length);
     const digest = createHash("sha256").update(imageBeforeSig.subarray(start, end)).digest();
     out.set(digest, hashPos);
     hashPos += 32;
@@ -329,9 +372,66 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
         ),
       ],
     ),
-    encodeSegment64("__DATA_CTX", base + DARWIN_ARM64_LAYOUT.contextVa, DARWIN_ARM64_LAYOUT.contextBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SHIM", base + DARWIN_ARM64_LAYOUT.shimDataVa, DARWIN_ARM64_LAYOUT.shimDataBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SCRATCH", base + DARWIN_ARM64_LAYOUT.scratchVa, DARWIN_ARM64_LAYOUT.scratchBytes, 0, 0, 3, 3),
+    encodeSegment64(
+      "__DATA_CTX",
+      base + DARWIN_ARM64_LAYOUT.contextVa,
+      DARWIN_ARM64_LAYOUT.contextBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_CTX",
+          base + DARWIN_ARM64_LAYOUT.contextVa,
+          DARWIN_ARM64_LAYOUT.contextBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SHIM",
+      base + DARWIN_ARM64_LAYOUT.shimDataVa,
+      DARWIN_ARM64_LAYOUT.shimDataBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SHIM",
+          base + DARWIN_ARM64_LAYOUT.shimDataVa,
+          DARWIN_ARM64_LAYOUT.shimDataBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SCRATCH",
+      base + DARWIN_ARM64_LAYOUT.scratchVa,
+      DARWIN_ARM64_LAYOUT.scratchBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SCRATCH",
+          base + DARWIN_ARM64_LAYOUT.scratchVa,
+          DARWIN_ARM64_LAYOUT.scratchBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
     encodeSegment64(
       "__LINKEDIT",
       base + DARWIN_ARM64_LAYOUT.linkeditVa,
@@ -341,10 +441,13 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
       1,
       1,
     ),
+    encodeLcSymtab(),
+    encodeLcDysymtab(),
     encodeDylinker("/usr/lib/dyld"),
-    encodeDylib("/usr/lib/libSystem.B.dylib"),
+    encodeLcUuid(),
     encodeBuildVersion(),
     encodeLcMain(DARWIN_ARM64_LAYOUT.shimBaseVa),
+    encodeDylib("/usr/lib/libSystem.B.dylib"),
     encodeLcCodeSignature(DARWIN_ARM64_LAYOUT.codeLimit, DARWIN_ARM64_LAYOUT.codeSigBytes),
   ];
 
@@ -370,12 +473,35 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
   return out;
 }
 
+function validateByteArray(
+  input: readonly number[],
+  code: string,
+  label: string,
+): { readonly ok: true; readonly bytes: Uint8Array; readonly numbers: number[] } | PackDarwinArm64Failure {
+  const bytes = new Uint8Array(input.length);
+  const numbers: number[] = new Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return {
+        ok: false,
+        code,
+        offset: i,
+        message: `${label} element at offset 0x${i.toString(16)} is not an integer in 0..255`,
+      };
+    }
+    bytes[i] = b;
+    numbers[i] = b;
+  }
+  return { ok: true, bytes, numbers };
+}
+
 /**
  * Stamps a verified OS-free `arch-aarch64` core into the fixed 115,712-byte `darwin-aarch64`
  * Mach-O PIE container with pure-TS `LC_CODE_SIGNATURE` (`CS_ADHOC | CS_RUNTIME`).
  */
 export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): PackDarwinArm64Result {
-  const rodataBytes = opts.rodataBytes ?? [];
+  const rodataInput = opts.rodataBytes ?? [];
   const ident = opts.codeSigIdentifier ?? "zero";
   if (Buffer.byteLength(ident, "utf8") > 15 || ident.length === 0) {
     return { ok: false, code: "darwin-bad-ident", offset: 0, message: "codeSigIdentifier must be 1..15 UTF-8 bytes" };
@@ -391,24 +517,35 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
       message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.coreMaxBytes)} B region`,
     };
   }
-  if (rodataBytes.length > DARWIN_ARM64_LAYOUT.rodataBytes) {
+  if (rodataInput.length > DARWIN_ARM64_LAYOUT.rodataBytes) {
     return {
       ok: false,
       code: "rodata-too-large",
       offset: 0,
-      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.rodataBytes)} B region`,
+      message: `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.rodataBytes)} B region`,
     };
   }
+
+  const coreValidated = validateByteArray(opts.coreBytes, "core-invalid-byte", "coreBytes");
+  if (!coreValidated.ok) {
+    return coreValidated;
+  }
+  const rodataValidated = validateByteArray(rodataInput, "rodata-invalid-byte", "rodataBytes");
+  if (!rodataValidated.ok) {
+    return rodataValidated;
+  }
+  const coreBuf = coreValidated.bytes;
+  const rodataBuf = rodataValidated.bytes;
 
   const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) {
     return { ok: false, code: slotRes.code, offset: 0, message: slotRes.message };
   }
 
-  // Mandatory Phase 2 core + Phase 3 write-safety proof before packing for native macOS execution!
+  // Mandatory Phase 2 core + Phase 3 write-safety proof on the exact bytes to be emitted!
   const verifyOpts = {
     isa: "aarch64" as const,
-    bytes: opts.coreBytes,
+    bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
@@ -463,19 +600,19 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
   image.set(tramps, DARWIN_ARM64_LAYOUT.trampolineBaseVa);
 
   // 4. Verified OS-free `arch-aarch64` core at 0x4000..0x17FFF.
-  image.set(opts.coreBytes, DARWIN_ARM64_LAYOUT.coreVa);
+  image.set(coreBuf, DARWIN_ARM64_LAYOUT.coreVa);
 
   // 5. Immutable `core_rodata` at 0x18000..0x1BFFF.
-  if (rodataBytes.length > 0) {
-    image.set(rodataBytes, DARWIN_ARM64_LAYOUT.rodataVa);
+  if (rodataBuf.length > 0) {
+    image.set(rodataBuf, DARWIN_ARM64_LAYOUT.rodataVa);
   }
 
   // 6. Pure-TS ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC | CS_RUNTIME`) at 0x1C000..0x1C3FF.
   const sig = buildDarwinCodeSignature(image.subarray(0, DARWIN_ARM64_LAYOUT.codeLimit), ident);
   image.set(sig, DARWIN_ARM64_LAYOUT.codeLimit);
 
-  const coreSha256 = sha256Prefixed(Uint8Array.from(opts.coreBytes));
-  const rodataSha256 = sha256Prefixed(Uint8Array.from(rodataBytes));
+  const coreSha256 = sha256Prefixed(coreBuf);
+  const rodataSha256 = sha256Prefixed(rodataBuf);
   const imageSha256 = sha256Prefixed(image);
   const templateDigest = sha256Prefixed(hdr);
 
@@ -500,6 +637,8 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "macos-non-admin",
     template_digest: templateDigest,

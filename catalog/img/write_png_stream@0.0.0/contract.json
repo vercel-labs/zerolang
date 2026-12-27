@@ -1,0 +1,189 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "img/write_png_stream",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-func-v2",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:62b78333aa4087e99136033269bad387ecdb6b4cdb491e2a42c769f177d91cc5",
+  "code_bytes": 752,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "state",
+        "kind": "ptr",
+        "access": "readwrite",
+        "regions": [
+          "buf",
+          "scratch",
+          "arena",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 32
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "rgb_row",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "const",
+            "value": 3
+          },
+          "b": {
+            "op": "param",
+            "reg": "r8"
+          }
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rdx",
+        "name": "out_buf",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "buf",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "add",
+          "a": {
+            "op": "const",
+            "value": 43
+          },
+          "b": {
+            "op": "mul",
+            "a": {
+              "op": "const",
+              "value": 3
+            },
+            "b": {
+              "op": "param",
+              "reg": "r8"
+            }
+          }
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rcx",
+        "name": "mode",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "reg": "r8",
+        "name": "width",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 16384
+      },
+      {
+        "reg": "r9",
+        "name": "height",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 16384
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "written_bytes",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 9,
+        "max": 49158
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r9",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8"
+    ],
+    "stack_bytes": 16,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "rdi",
+        "rdx"
+      ],
+      [
+        "rsi",
+        "rdx"
+      ],
+      [
+        "rdi",
+        "rsi"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "mul",
+      "a": {
+        "op": "const",
+        "value": 24
+      },
+      "b": {
+        "op": "param",
+        "reg": "r8"
+      }
+    }
+  }
+}

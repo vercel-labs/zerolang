@@ -1,0 +1,62 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                      ; (i32, i32) -> i32
+0011: 03 02                                     ; func section
+0013: 01 00                                     ; func 0 -> type 0
+0015: 05 04                                     ; memory section
+0017: 01 01 01 01                               ; 1 memory, min=1 max=1
+001b: 07 18                                     ; export section
+001d: 02                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                ; export "memory"
+0027: 0b 64 69 72 6e 61 6d 65 5f 6c 65 6e 00 00 ; export "dirname_len"
+0035: 0a d3 01                                  ; code section
+0038: 01                                        ; 1 body
+0039: d0 01                                     ; body size
+003b: 01 02 7f                                  ; 2 extra locals: i (local 2), idx (local 3)
+003e: 20 01 45                                  ; len == 0
+0041: 04 40 41 00 0f 0b                         ; guard len == 0 yield 0
+0047: 02 40                                     ; block $trim_done
+0049: 03 40                                     ; loop $trim
+004b: 20 02 20 01 4f                            ; i >=u len
+0050: 0d 01                                     ; exit $trim_done
+0052: 20 01 41 01 6b 20 02 6b 22 03             ; idx = len - 1 - i
+005c: 20 01 4f 0d 01                            ; idx >=u len exit $trim_done
+0061: 20 00 20 03 6a 2d 00 00 41 2f 47          ; path[idx] != '/'
+006c: 0d 01                                     ; exit $trim_done
+006e: 20 02 41 01 6a 21 02                      ; i += 1
+0075: 0c 00                                     ; next $trim
+0077: 0b                                        ; end loop
+0078: 0b                                        ; end block
+0079: 20 02 20 01 4f                            ; i >=u len
+007e: 04 40 41 01 0f 0b                         ; guard all slashes yield 1
+0084: 20 02 41 01 6a 21 02                      ; i += 1
+008b: 02 40                                     ; block $scan_done
+008d: 03 40                                     ; loop $scan
+008f: 20 02 20 01 4f                            ; i >=u len
+0094: 0d 01                                     ; exit $scan_done
+0096: 20 01 41 01 6b 20 02 6b 22 03             ; idx = len - 1 - i
+00a0: 20 01 4f 0d 01                            ; idx >=u len exit $scan_done
+00a5: 20 00 20 03 6a 2d 00 00 41 2f 46          ; path[idx] == '/'
+00b0: 0d 01                                     ; exit $scan_done
+00b2: 20 02 41 01 6a 21 02                      ; i += 1
+00b9: 0c 00                                     ; next $scan
+00bb: 0b                                        ; end loop
+00bc: 0b                                        ; end block
+00bd: 20 02 20 01 4f                            ; i >=u len
+00c2: 04 40 41 00 0f 0b                         ; guard no slash yield 0
+00c8: 20 02 41 01 6a 21 02                      ; i += 1
+00cf: 02 40                                     ; block $col_done
+00d1: 03 40                                     ; loop $col
+00d3: 20 02 20 01 4f                            ; i >=u len
+00d8: 0d 01                                     ; exit $col_done
+00da: 20 01 41 01 6b 20 02 6b 22 03             ; idx = len - 1 - i
+00e4: 20 01 4f 0d 01                            ; idx >=u len exit $col_done
+00e9: 20 00 20 03 6a 2d 00 00 41 2f 47          ; path[idx] != '/'
+00f4: 04 40 20 03 41 01 6a 0f 0b                ; guard != '/' yield idx + 1
+00fd: 20 02 41 01 6a 21 02                      ; i += 1
+0104: 0c 00                                     ; next $col
+0106: 0b                                        ; end loop
+0107: 0b                                        ; end block
+0108: 41 01                                     ; yield 1
+010a: 0b                                        ; end

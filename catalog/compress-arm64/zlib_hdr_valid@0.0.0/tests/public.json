@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "one_byte",
+      "buffers": {
+        "buf": "78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "std_default_789c",
+      "buffers": {
+        "buf": "789c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 2
+      }
+    },
+    {
+      "name": "std_fastest_7801",
+      "buffers": {
+        "buf": "7801"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 2
+      }
+    },
+    {
+      "name": "std_best_78da",
+      "buffers": {
+        "buf": "78da"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 2
+      }
+    },
+    {
+      "name": "win_256_081d",
+      "buffers": {
+        "buf": "081d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 2
+      }
+    },
+    {
+      "name": "fdict_78bb_valid",
+      "buffers": {
+        "buf": "78bb01020304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "hdr_len": 6
+      }
+    },
+    {
+      "name": "fdict_78bb_truncated",
+      "buffers": {
+        "buf": "78bb0102"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "bad_checksum_789d",
+      "buffers": {
+        "buf": "789d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "bad_cm_799c",
+      "buffers": {
+        "buf": "799c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "bad_cinfo_8807",
+      "buffers": {
+        "buf": "8807"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    },
+    {
+      "name": "all_zeros",
+      "buffers": {
+        "buf": "0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hdr_len": 0
+      }
+    }
+  ]
+}

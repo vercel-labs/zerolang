@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/ray_heightfield",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8281c44c0ff69491ccd9f772b562e14ba333274a7b129ff1337e750754d4e55b",
+    "intent.md": "sha256:e20ec97e211e3448af21899ce8bdff249e899988b842f71e11aec2b71010b616",
+    "tests/public.json": "sha256:6f89f696bddb5ad1b2eaba857e1d11208932b0b147009218d1aeab49e4b03f32",
+    "x86_64/code.hex": "sha256:906947ab67ea561859df08ecd7d0addaa64acbc2ef9f0f1994b312fbf82d1ada",
+    "x86_64/convention.md": "sha256:827d951003655897369bfbc5d4825e23e37b47bbab8a20444318f0dc175f92f9",
+    "x86_64/proof-card.md": "sha256:c1a5726f4d327a7463a6a54dc80abc7c10ccafddc9f6a55642aaaa8784f79ce9"
+  },
+  "bundle_digest": "sha256:d9d5b0d08cf4d054501d677bf0f760fcde928741dfb010bdf69adc217269b986",
+  "tests_digest": "sha256:ced747582fbc8a41eddb91df668d184f791f259ad050f0bc0a1d622818340c5e"
+}

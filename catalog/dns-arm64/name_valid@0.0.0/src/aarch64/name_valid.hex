@@ -1,0 +1,46 @@
+; dns-arm64/name_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = name, x1 = len -> x0 = 1 if valid RFC 1035/1123 dotted hostname (optional single trailing '.', <=253 without dot, labels 1..63), else 0
+0000: 41 05 00 b4  ; cbz x1, fail
+0004: 3f f8 03 f1  ; cmp x1, #254
+0008: 08 05 00 54  ; b.hi fail
+000c: 02 00 80 d2  ; movz x2, #0
+0010: 04 00 80 d2  ; movz x4, #0
+0014: 05 00 80 52  ; movz w5, #0
+0018: 5f 00 01 eb  ; loop: cmp x2, x1
+001c: 62 03 00 54  ; b.hs end
+0020: 03 68 62 38  ; ldrb w3, [x0, x2]
+0024: 7f b8 00 71  ; cmp w3, #0x2e
+0028: e1 00 00 54  ; b.ne not_dot
+002c: e4 03 00 b4  ; cbz x4, fail
+0030: bf b4 00 71  ; cmp w5, #0x2d
+0034: a0 03 00 54  ; b.eq fail
+0038: 04 00 80 d2  ; movz x4, #0
+003c: e5 03 03 2a  ; mov w5, w3
+0040: 10 00 00 14  ; b next
+0044: e5 03 03 2a  ; not_dot: mov w5, w3
+0048: 7f b4 00 71  ; cmp w3, #0x2d
+004c: 61 00 00 54  ; b.ne chk_alnum
+0050: c4 02 00 b4  ; cbz x4, fail
+0054: 08 00 00 14  ; b accept_char
+0058: 66 c0 00 51  ; chk_alnum: sub w6, w3, #0x30
+005c: df 24 00 71  ; cmp w6, #9
+0060: a9 00 00 54  ; b.ls accept_char
+0064: 66 00 1b 32  ; orr w6, w3, #0x20
+0068: c6 84 01 51  ; sub w6, w6, #0x61
+006c: df 64 00 71  ; cmp w6, #25
+0070: c8 01 00 54  ; b.hi fail
+0074: 84 04 00 91  ; accept_char: add x4, x4, #1
+0078: 9f fc 00 f1  ; cmp x4, #63
+007c: 68 01 00 54  ; b.hi fail
+0080: 42 04 00 91  ; next: add x2, x2, #1
+0084: e5 ff ff 17  ; b loop
+0088: bf b4 00 71  ; end: cmp w5, #0x2d
+008c: e0 00 00 54  ; b.eq fail
+0090: bf b8 00 71  ; cmp w5, #0x2e
+0094: 60 00 00 54  ; b.eq ok
+0098: 3f f4 03 f1  ; cmp x1, #253
+009c: 68 00 00 54  ; b.hi fail
+00a0: 20 00 80 d2  ; ok: movz x0, #1
+00a4: c0 03 5f d6  ; ret
+00a8: 00 00 80 d2  ; fail: movz x0, #0
+00ac: c0 03 5f d6  ; ret

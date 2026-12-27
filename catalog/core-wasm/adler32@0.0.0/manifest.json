@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/adler32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9f9a65a2be8b5c981a4c8de97dabaf36a7d2c4789291e06774d4b2ca8a5f7bfd",
+    "intent.md": "sha256:33e8bd17b63f65f6ce25181f34e559ca72346106edb48eb3193230dc2cb772d1",
+    "src/wasm32/adler32.hex": "sha256:65805c1a36bf9015e34c09c1c07aec646f95416bde5f0c4721ec1324794eddbb",
+    "tests/public.json": "sha256:1f15876495eaecb8630a3fa9253594295a74a3256bf54801cf20731ab406ad9c",
+    "wasm32/convention.md": "sha256:9ec64f362750888d25e4ac7bd51e66a163dafdc1593e56b99838a39ef185667e",
+    "wasm32/proof-card.md": "sha256:f22b00dc6919d3bb7cfb8ef8deaf52989c9d8a8526af69986c855649fb7aa3b9"
+  },
+  "bundle_digest": "sha256:b759860cb3e068f2fde919f2d8525e3633fc943bfafe02440f242a8768a7e0a3",
+  "tests_digest": "sha256:d31725702afae2709f84414b51c2d0f24f2b8ccb4b89ef2714eed3437b93e3b0"
+}

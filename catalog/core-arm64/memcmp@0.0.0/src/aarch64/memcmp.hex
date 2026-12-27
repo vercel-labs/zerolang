@@ -1,0 +1,13 @@
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 7f 00 02 eb ; loop: cmp x3, x2
+0008: 22 01 00 54 ; b.hs eq
+000c: 04 68 63 38 ; ldrb w4, [x0, x3]
+0010: 25 68 63 38 ; ldrb w5, [x1, x3]
+0014: 9f 00 05 6b ; cmp w4, w5
+0018: 61 00 00 54 ; b.ne diff
+001c: 63 04 00 91 ; add x3, x3, #1
+0020: f9 ff ff 17 ; b loop
+0024: 80 00 05 cb ; diff: sub x0, x4, x5
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 d2 ; eq: movz x0, #0
+0030: c0 03 5f d6 ; ret

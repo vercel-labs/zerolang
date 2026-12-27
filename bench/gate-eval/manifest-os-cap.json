@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-os-cap-v1",
+  "suite": "os-cap",
+  "scoring_policy": "non-inferiority",
+  "status": "not_measured",
+  "models": [
+    "google/gemini-4-neon",
+    "openai/gpt-6.3-astra"
+  ],
+  "default_effort": "medium",
+  "caps": {
+    "max_attempts": 10,
+    "max_total_tokens": 500000,
+    "max_wall_ms": 300000
+  },
+  "preregistered_controls": {
+    "default_reps": 3,
+    "non_inferiority_margin": 1.1,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261225,
+    "control_completion_floor_for_ratio": 0.5,
+    "executed_adoption_floor": 0.0,
+    "hidden_wrong_answers_allowed": 0
+  },
+  "tasks": [
+    {
+      "id": "OSCAP-FS1",
+      "name": "x64_project_newline_counter_run_elf",
+      "gate": 4,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "project",
+      "fixture": "oscap-fs1-project",
+      "intent": "Update the `leaf_main` range of the ELF64 project in `./project` (taking `(rdi = ptr, rsi = len) -> rax`) to count ASCII newline bytes (`0x0a`) in `[ptr, ptr + len)` and return the count, so `zero verify --project ./project` passes and `zero run-elf --project ./project` executes cleanly with zero seccomp traps."
+    },
+    {
+      "id": "OSCAP-NET1",
+      "name": "x64_project_xor_policy_fuzz",
+      "gate": 4,
+      "kind": "edit",
+      "target": "linux-x86_64",
+      "profile": "zerolang-leaf-v1",
+      "deliverable": "project",
+      "fixture": "oscap-net1-project",
+      "intent": "Update the `leaf_main` range of the ELF64 project in `./project` (which declares explicit `allowed_syscalls` in `project.json`) to return the XOR of all bytes in `[rdi, rdi + rsi)` (0 for empty input), keeping `allowed_syscalls` free of forbidden syscalls so `zero verify --project ./project` and `zero fuzz --project ./project --iterations 4 --seed 1` both pass."
+    },
+    {
+      "id": "OSCAP-EMU1",
+      "name": "arm64_emu_ascii_digit_counter",
+      "gate": 2,
+      "kind": "edit",
+      "target": "linux-aarch64",
+      "profile": "zerolang-leaf-arm64-v1",
+      "deliverable": "solution.hex",
+      "fixture": "oscap-emu1-arm64-digits",
+      "intent": "Fix the boundary bug in `./starter.hex` and write the corrected verified AArch64 leaf hex to `./solution.hex` so `(x0 = ptr, x1 = len) -> x0` counts all ASCII decimal digits `'0'..'9'` (`0x30..0x39`), passes `zero verify-leaf --target linux-aarch64 --file ./solution.hex`, and passes under `zero run-leaf --target linux-aarch64 --file ./solution.hex`."
+    },
+    {
+      "id": "OSCAP-WASI1",
+      "name": "wasm32_wasi_hello_fixture_trace",
+      "gate": 4,
+      "kind": "author",
+      "target": "wasm32-wasi",
+      "profile": "zerolang-wasm32-wasi-v1",
+      "deliverable": "mod.wasm",
+      "fixture": "oscap-wasi1-hello",
+      "intent": "Author a verified `wasm32-wasi` module in `./mod.wasm` exporting `_start` (`() -> ()`) that uses only allowlisted `wasi_snapshot_preview1` imports (`fd_write` and `proc_exit`) to write exact bytes `OK\\n` (`4f 4b 0a`) to stdout (`fd 1`) and exit cleanly with code `0`, passing `zero validate-wasm --target wasm32-wasi --wasm ./mod.wasm`, `zero verify-wasm-leaf --target wasm32-wasi --wasm ./mod.wasm`, and `zero trace --wasm ./mod.wasm --fixture-dir ./fixture`."
+    }
+  ]
+}

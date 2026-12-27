@@ -13,6 +13,7 @@ import {
   guestArguments,
   guestBinaryPath,
   runGuest,
+  shouldUseArm64LeafEmu,
   type GuestRequest,
 } from "../src/host/guest-exec.ts";
 
@@ -113,20 +114,69 @@ test("dump paths keep the separator of the host run directory", () => {
   assert.equal(dumpInputPath("stdin.bin"), "input-after.bin");
 });
 
-test("the built-in AArch64 emulator refuses case options instead of ignoring them", () => {
+test("the built-in AArch64 emulator honors entry regs and rwInput/dumpInput and fails closed on invalid regs or syscalls", () => {
   // ret
   const armRet = [0xc0, 0x03, 0x5f, 0xd6];
   const withRegs = runGuest({
     ...leaf(armRet),
     targetArch: "linux-aarch64",
     unverified: true,
-    regs: { x0: "1" },
+    regs: { x0: "0x2a" },
   });
-  assert.equal(withRegs.error, "case-mode-unsupported");
-  const withDump = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, dumpInput: true });
-  assert.equal(withDump.error, "case-mode-unsupported");
-  const withRw = runGuest({ ...leaf(armRet), targetArch: "linux-aarch64", unverified: true, rwInput: true });
-  assert.equal(withRw.error, "case-mode-unsupported");
+  assert.equal(withRegs.error, "");
+  assert.equal(withRegs.run.outcome, "returned");
+  assert.equal(withRegs.run.result, "0x2a");
+
+  // movz w2, #0x42 ; strb w2, [x0] ; ret
+  const armStore42 = [0x42, 0x08, 0x80, 0x52, 0x02, 0x00, 0x00, 0x39, 0xc0, 0x03, 0x5f, 0xd6];
+  const roFault = runGuest({
+    ...leaf(armStore42),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "input+0x0" },
+  });
+  assert.equal(roFault.error, "");
+  assert.equal(roFault.run.outcome, "fault");
+
+  const rwDump = runGuest({
+    ...leaf(armStore42),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "input+0x0" },
+    rwInput: true,
+    dumpInput: true,
+  });
+  assert.equal(rwDump.error, "");
+  assert.equal(rwDump.run.outcome, "returned");
+  assert.ok(rwDump.inputAfter instanceof Uint8Array);
+  assert.equal(rwDump.inputAfter?.[0], 0x42);
+
+  // Invalid register name and unsupported syscall mode still fail closed.
+  const badReg = runGuest({
+    ...leaf(armRet),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x30: "1" },
+  });
+  assert.equal(badReg.error, "bad-entry-reg");
+
+  const withSyscall = runGuest({
+    ...leaf(armRet),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "1" },
+    leafSyscalls: ["close"],
+  });
+  assert.equal(withSyscall.error, "case-mode-unsupported");
+
+  // Routing check: on native Linux arm64 with guest-exec installed, v2 case options still
+  // route to the built-in AArch64 emulator because the native arm64 C helper refuses --regs.
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { regs: { x0: "1" } }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { rwInput: true }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { dumpInput: true }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, {}), false);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", false, true, {}), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-x86_64", true, true, { regs: { rdi: "1" } }), false);
 });
 
 test("the default input stays read-only, so a store faults without the flag", () => {

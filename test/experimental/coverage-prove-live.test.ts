@@ -37,7 +37,9 @@ import {
   isEligibleForEntryWitness,
   type EntryWitnessPlan,
 } from "../../src/experimental/prove/path-coverage.ts";
-import { validateProveReportV2 } from "../../src/experimental/prove/schema.ts";
+import { parseAndValidateSpec, validateProveReportV2 } from "../../src/experimental/prove/schema.ts";
+import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 import { solveVcBatchWithEvidence, type SmtCheckResult, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
 import type { RoutineSpec } from "../../src/experimental/prove/types.ts";
@@ -1018,3 +1020,359 @@ test("negative: x86-64 disjoint_pairs with equal non-empty pointers stays VACUOU
     assert.equal(rj.proved.branches.total, 2);
   });
 });
+
+test("wasm32 entry-witness coverage plan counts select-arm queries against aggregate VC budget and fails closed even with --solver none", () => {
+  const encodeUleb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+
+  // Build valid Wasm module exporting `selmany(i32) -> i32` with 90 `select` instructions
+  // (452 instructions < MAX_ACYCLIC_STEPS, 1 symbolic exit, 180 select-arm coverage queries).
+  const bodyPayload: number[] = [0x00]; // 0 local groups
+  for (let i = 0; i < 90; i++) {
+    bodyPayload.push(0x41, 0x01, 0x41, 0x02, 0x20, 0x00, 0x1b, 0x1a); // i32.const 1; i32.const 2; local.get 0; select; drop
+  }
+  bodyPayload.push(0x20, 0x00, 0x0b); // local.get 0; end
+  const codeSectionPayload: number[] = [0x01, ...encodeUleb(bodyPayload.length), ...bodyPayload];
+  const wasmNums: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x0b, 0x01, 0x07, 0x73, 0x65, 0x6c, 0x6d, 0x61, 0x6e, 0x79, 0x00, 0x00,
+    0x0a, ...encodeUleb(codeSectionPayload.length), ...codeSectionPayload,
+  ];
+  const wasmBytes = Uint8Array.from(wasmNums);
+
+  // Large valid precondition (~115 KB in SMT-LIB2, well within MAX_TERM_CHARS and MAX_VC_CHARS):
+  // proof VCs alone stay ~230 KB (<< 16 MiB), while 180 select-arm queries would exceed 16 MiB.
+  const largeRequires: unknown[] = [];
+  for (let i = 0; i < 3200; i++) {
+    largeRequires.push({
+      op: "ne",
+      a: { op: "param", name: "x" },
+      b: { op: "lit", sort: "u32", v: i + 1 },
+    });
+  }
+  const bigSpecJson = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: largeRequires,
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+  };
+  const checkedBig = parseAndValidateSpec(JSON.stringify(bigSpecJson), null);
+  assert.equal(checkedBig.ok, true, checkedBig.ok ? "" : checkedBig.message);
+  if (!checkedBig.ok) return;
+
+  // Direct emitter check: must fail closed with `prove-vc-budget`.
+  const emittedBig = emitWasm32ProofVcs(wasmNums, "selmany", checkedBig.spec, null);
+  assert.equal(emittedBig.ok, false, "expected aggregate entry-witness query budget to fail closed");
+  if (!emittedBig.ok) {
+    assert.equal(emittedBig.code, "prove-vc-budget");
+  }
+
+  // CLI check with `--solver none`: must also fail closed before running any solver.
+  const work = mkdtempSync(join(tmpdir(), "zl-wasm-cov-budget-"));
+  try {
+    const wasmPath = join(work, "selmany.wasm");
+    const specPath = join(work, "selmany.spec.json");
+    writeFileSync(wasmPath, wasmBytes);
+    writeFileSync(specPath, JSON.stringify(bigSpecJson), "utf8");
+    const cliRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--target",
+      "wasm32",
+      "--wasm",
+      wasmPath,
+      "--func",
+      "selmany",
+      "--spec",
+      specPath,
+      "--solver",
+      "none",
+      "--no-cache",
+    ]);
+    assert.equal(cliRes.status, 1, cliRes.stdout + cliRes.stderr);
+    const parsed = JSON.parse(cliRes.stdout) as { ok?: boolean; code?: string };
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.code, "prove-vc-budget");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+
+  // Positive control: same 90-select Wasm function with a small precondition stays within budget.
+  const checkedSmall = parseAndValidateSpec(
+    JSON.stringify({
+      ...bigSpecJson,
+      requires: [{ op: "ne", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } }],
+    }),
+    null,
+  );
+  assert.equal(checkedSmall.ok, true);
+  if (!checkedSmall.ok) return;
+  const emittedSmall = emitWasm32ProofVcs(wasmNums, "selmany", checkedSmall.spec, null);
+  assert.equal(emittedSmall.ok, true, emittedSmall.ok ? "" : emittedSmall.message);
+  if (emittedSmall.ok) {
+    assert.ok(emittedSmall.pathCoveragePlan !== null && emittedSmall.pathCoveragePlan !== undefined);
+    assert.equal(emittedSmall.pathCoveragePlan.selectArmQueries.length, 180);
+  }
+});
+
+test("security review: wasm callee summaries and NaN over-approximation count as approximate, never exact coverage", { skip: noZ3 }, () => {
+  const uleb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n >>> 0;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+  const sec = (id: number, payload: readonly number[]): number[] => [id, ...uleb(payload.length), ...payload];
+  const bodyOf = (raw: readonly number[]): number[] => [...uleb(raw.length), ...raw];
+  const str = (s: string): number[] => [s.length, ...Array.from(s, (c) => c.charCodeAt(0))];
+
+  // 1. Wasm callee summary over-approximation:
+  //    func 0 ("callee"): (x: i32) -> i32 { i32.const 0; end } with weak summary `ret >= 0`
+  //    func 1 ("caller"): (x: i32) -> i32 {
+  //      local.get 0; call 0; i32.const 1; i32.eq;
+  //      if (result i32) i32.const 42 else i32.const 0 end; end
+  //    }
+  //    `if` true-arm (`i32.const 42`) is UNREACHABLE in real execution, yet SAT under the weak summary.
+  //    It must count as approximate (`unknown_arms`), NEVER exact (`feasible_arms` / `feasible_insns`).
+  const calleeMod: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 1, 0x7f, 1, 0x7f]),
+    ...sec(3, [2, 0, 0]),
+    ...sec(7, [2, ...str("callee"), 0x00, 0, ...str("caller"), 0x00, 1]),
+    ...sec(10, [
+      2,
+      ...bodyOf([0x00, 0x41, 0x00, 0x0b]),
+      ...bodyOf([
+        0x00,
+        0x20, 0x00, // local.get 0
+        0x10, 0x00, // call 0 (callee summary!)
+        0x41, 0x01, // i32.const 1
+        0x46,       // i32.eq
+        0x04, 0x7f, // if (result i32)
+        0x41, 0x2a, //   i32.const 42 (UNREACHABLE!)
+        0x05,       // else
+        0x41, 0x00, //   i32.const 0
+        0x0b,       // end
+        0x0b,       // end
+      ]),
+    ]),
+  ];
+  const calleeSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(calleeSpecRes.ok, true);
+  if (!calleeSpecRes.ok) return;
+
+  const emittedCallee = emitWasm32ProofVcs(calleeMod, "caller", calleeSpecRes.spec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    regBindings: [],
+    retBindings: [],
+    invariants: [],
+    wasmCalleeSummaries: [
+      {
+        funcIndex: 0,
+        spec: calleeSpecRes.spec,
+        assumed: false,
+        specSha256: "0".repeat(64),
+        hintsSha256: null,
+        paramTypes: ["i32"],
+        resultTypes: ["i32"],
+        paramBindings: [{ param: "x", loc: "local0" }],
+        retBindings: [{ result: "r", loc: "ret0" }],
+      },
+    ],
+  });
+  assert.equal(emittedCallee.ok, true, emittedCallee.ok ? "" : emittedCallee.message);
+  if (!emittedCallee.ok) return;
+  assert.ok(emittedCallee.pathCoveragePlan !== null && emittedCallee.pathCoveragePlan !== undefined);
+  const pcCallee = evaluateEntryWitnessPlanSync({
+    plan: emittedCallee.pathCoveragePlan,
+    sliceOffset: 0,
+    solver: "z3",
+    timeoutMs: 5000,
+    rlimit: 0,
+  });
+  assert.deepEqual(pcCallee.feasible_arms, [], "branches after wasm callee summary must never earn exact feasible_arms credit");
+  assert.deepEqual(pcCallee.infeasible_arms, [], "branches after wasm callee summary must never be marked infeasible_arms");
+  assert.equal(pcCallee.unknown_arms.length, 2, "both arms after wasm callee summary must be approximate (unknown_arms)");
+
+  // 2. Wasm NaN over-approximation:
+  //    `f32.add` emits a fresh unconstrained NaN symbol; branching on `(i32.reinterpret_f32(a + b) == 0x7fc01234)`
+  //    must count as approximate (`unknown_arms`), NOT exact (`feasible_arms`).
+  const sleb32 = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n | 0;
+    while (true) {
+      const b = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+        out.push(b);
+        break;
+      }
+      out.push(b | 0x80);
+    }
+    return out;
+  };
+  const nanWasmMod: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 2, 0x7d, 0x7d, 1, 0x7f]),
+    ...sec(3, [1, 0]),
+    ...sec(7, [1, ...str("nan_branch"), 0x00, 0]),
+    ...sec(10, [
+      1,
+      ...bodyOf([
+        0x00,
+        0x20, 0x00,       // local.get 0 (f32)
+        0x20, 0x01,       // local.get 1 (f32)
+        0x92,             // f32.add (introduces fresh NaN over-approximation!)
+        0xbc,             // i32.reinterpret_f32
+        0x41, ...sleb32(0x7fc01234), // i32.const 0x7fc01234
+        0x46,             // i32.eq
+        0x04, 0x7f,       // if (result i32)
+        0x41, 0x01,       //   i32.const 1
+        0x05,             // else
+        0x41, 0x00,       //   i32.const 0
+        0x0b,             // end
+        0x0b,             // end
+      ]),
+    ]),
+  ];
+  const nanWasmSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(nanWasmSpec.ok, true, nanWasmSpec.ok ? "" : nanWasmSpec.message);
+  if (!nanWasmSpec.ok) return;
+  const emittedNanWasm = emitWasm32ProofVcs(nanWasmMod, "nan_branch", nanWasmSpec.spec, null, false, { fpModel: "ieee" });
+  assert.equal(emittedNanWasm.ok, true, emittedNanWasm.ok ? "" : emittedNanWasm.message);
+  if (!emittedNanWasm.ok) return;
+  assert.ok(emittedNanWasm.pathCoveragePlan !== null && emittedNanWasm.pathCoveragePlan !== undefined);
+  const pcNanWasm = evaluateEntryWitnessPlanSync({
+    plan: emittedNanWasm.pathCoveragePlan,
+    sliceOffset: 0,
+    solver: "z3",
+    timeoutMs: 5000,
+    rlimit: 0,
+  });
+  assert.deepEqual(pcNanWasm.feasible_arms, [], "branches after wasm NaN over-approximation must never earn exact feasible_arms credit");
+  assert.equal(pcNanWasm.unknown_arms.length, 2, "both arms after wasm NaN over-approximation must be approximate (unknown_arms)");
+
+  // 3. Native x86-64 NaN over-approximation:
+  //    addss xmm0, xmm1; movd eax, xmm0; cmp eax, 0x7fc01234; je .one; xor eax, eax; ret; .one: mov eax, 1; ret
+  const x64NanBytes = [
+    0xf3, 0x0f, 0x58, 0xc1,             // 00: addss xmm0, xmm1
+    0x66, 0x0f, 0x7e, 0xc0,             // 04: movd eax, xmm0
+    0x3d, 0x34, 0x12, 0xc0, 0x7f,       // 08: cmp eax, 0x7fc01234
+    0x74, 0x03,                         // 0d: je +3 -> 0x12 (.one)
+    0x31, 0xc0,                         // 0f: xor eax, eax
+    0xc3,                               // 11: ret
+    0xb8, 0x01, 0x00, 0x00, 0x00,       // 12: mov eax, 1
+    0xc3,                               // 17: ret
+  ];
+  const nativeFpSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(nativeFpSpec.ok, true, nativeFpSpec.ok ? "" : nativeFpSpec.message);
+  if (!nativeFpSpec.ok) return;
+  const x64FpHints = {
+    schema: "zerolang-proof-hints-v1" as const,
+    target: "linux-x86_64" as const,
+    regBindings: [
+      { param: "a", reg: "xmm0" },
+      { param: "b", reg: "xmm1" },
+    ],
+    retBindings: [{ result: "r", loc: "eax" }],
+    invariants: [],
+  };
+  const emittedNanX64 = emitX64ProofVcs(x64NanBytes, nativeFpSpec.spec, x64FpHints, false, false, [], null, null, "ieee");
+  assert.equal(emittedNanX64.ok, true, emittedNanX64.ok ? "" : emittedNanX64.message);
+  if (!emittedNanX64.ok) return;
+  assert.ok(emittedNanX64.pathCoveragePlan !== null && emittedNanX64.pathCoveragePlan !== undefined);
+  const pcNanX64 = evaluateEntryWitnessPlanSync({
+    plan: emittedNanX64.pathCoveragePlan,
+    sliceOffset: 0,
+    solver: "z3",
+    timeoutMs: 5000,
+    rlimit: 0,
+  });
+  assert.deepEqual(pcNanX64.feasible_arms, [], "branches after x64 NaN over-approximation must never earn exact feasible_arms credit");
+  assert.equal(pcNanX64.unknown_arms.length, 2, "both arms after x64 NaN over-approximation must be approximate (unknown_arms)");
+
+  // 4. Native AArch64 NaN over-approximation:
+  //    fadd s0, s0, s1; fmov w0, s0; cbz w0, +8 (.z); mov w0, #1; ret; .z: ret
+  const arm64NanBytes = [
+    0x00, 0x28, 0x21, 0x1e, // 00: fadd s0, s0, s1
+    0x00, 0x00, 0x26, 0x1e, // 04: fmov w0, s0
+    0x40, 0x00, 0x00, 0x34, // 08: cbz w0, +8 -> 0x10 (.z)
+    0x20, 0x00, 0x80, 0x52, // 0c: mov w0, #1
+    0xc0, 0x03, 0x5f, 0xd6, // 10: ret
+  ];
+  const arm64FpHints = {
+    schema: "zerolang-proof-hints-v1" as const,
+    target: "linux-aarch64" as const,
+    regBindings: [
+      { param: "a", reg: "s0" },
+      { param: "b", reg: "s1" },
+    ],
+    retBindings: [{ result: "r", loc: "w0" }],
+    invariants: [],
+  };
+  const emittedNanArm64 = emitArm64ProofVcs(arm64NanBytes, nativeFpSpec.spec, arm64FpHints, false, false, [], null, null, "ieee");
+  assert.equal(emittedNanArm64.ok, true, emittedNanArm64.ok ? "" : emittedNanArm64.message);
+  if (!emittedNanArm64.ok) return;
+  assert.ok(emittedNanArm64.pathCoveragePlan !== null && emittedNanArm64.pathCoveragePlan !== undefined);
+  const pcNanArm64 = evaluateEntryWitnessPlanSync({
+    plan: emittedNanArm64.pathCoveragePlan,
+    sliceOffset: 0,
+    solver: "z3",
+    timeoutMs: 5000,
+    rlimit: 0,
+  });
+  assert.deepEqual(pcNanArm64.feasible_arms, [], "branches after arm64 NaN over-approximation must never earn exact feasible_arms credit");
+  assert.equal(pcNanArm64.unknown_arms.length, 2, "both arms after arm64 NaN over-approximation must be approximate (unknown_arms)");
+});
+

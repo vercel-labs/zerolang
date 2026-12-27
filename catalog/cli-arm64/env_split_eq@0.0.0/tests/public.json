@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "entry": ""
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    },
+    {
+      "name": "single_char",
+      "buffers": {
+        "entry": "41"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    },
+    {
+      "name": "leading_eq",
+      "buffers": {
+        "entry": "3d616263"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    },
+    {
+      "name": "leading_digit",
+      "buffers": {
+        "entry": "314142433d78"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    },
+    {
+      "name": "valid_home",
+      "buffers": {
+        "entry": "484f4d453d2f746d70"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "eq_idx": 4
+      }
+    },
+    {
+      "name": "valid_underscore_digit",
+      "buffers": {
+        "entry": "5f41395f7a3d"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "eq_idx": 5
+      }
+    },
+    {
+      "name": "valid_multi_eq",
+      "buffers": {
+        "entry": "4b3d613d62"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "eq_idx": 1
+      }
+    },
+    {
+      "name": "invalid_dash_in_key",
+      "buffers": {
+        "entry": "4d592d5641523d31"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    },
+    {
+      "name": "no_eq",
+      "buffers": {
+        "entry": "4f4e4c595f4b4559"
+      },
+      "params": {
+        "entry": {
+          "buffer": "entry",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "eq_idx": -1
+      }
+    }
+  ]
+}

@@ -37,6 +37,10 @@ zero pack --file prog.hex --out prog [--executable]
 - **Compact & batched:** coding-agent environments default to compact single-line JSON automatically (override with `ZERO_OUTPUT=compact|full` or `--compact`/`--no-compact`; no need to pass `--compact` on every command). Chain checks in one shell call (`verify-leaf && lint && run-leaf --file leaf.hex --case ...`).
 - **Reading `.hex` (50+ lines):** never read a whole `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw` or `zero index --file f.hex --raw` (`start-end bytes name`) for the table; unknown → `zero search --file f.hex <filter> --raw`, then `zero slice --lines a..b --raw` or bounded `read_file(start_line, line_count)`. Use `--scope <routine|lines:a..b|0x..0x>` on check commands (the full check still runs); read small leaves directly.
 
+## Hot-loop replacement
+
+Replace one pure hot function in a C, Rust, or C-ABI host without rewriting the app: (1) profile (`perf`/`samply`) and pick an ISA with `zero host-features`, (2) author verified `.hex` (+ `--contract c.json` for extra params/output buffers), (3) run `zero verify-leaf [--target <id>] --profile <p> [--contract c.json] --file fn.hex && zero lint [--target <id>] --file fn.hex && zero run-leaf [--target <id>] --profile <p> --file fn.hex --case "<hex>=<dec>" ...` (`--target linux-aarch64` on AArch64), (4) `zero pack` to `.bin` and load `W^X` (`mmap` RW → copy → `mprotect` RX) with CPU check, scalar fallback, and `<= 4096` B chunking, (5) diff outputs on edge/large sizes and run a paired benchmark (`N× faster`, 95% CI, A/A ~`1.00×`). See [references/hot-loop.md](references/hot-loop.md) and `examples/hot-loop`.
+
 ## MCP server
 
 If connected to `zero mcp`, prefer its read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`, `zero_catalog_search`, `zero_catalog_show`). See [references/mcp.md](references/mcp.md).
@@ -44,4 +48,4 @@ If connected to `zero mcp`, prefer its read-only tools (`zero_verify`, `zero_pro
 ## Reference files
 
 Locate with `zero skills path zerolang`; read only as needed:
-`references/targets.md` (x86-64/AArch64 starters), `references/wasm.md` (wasm32/64/threads), `references/errors.md` (refusals/fixes), `references/projects.md` (templates/audit/rollback), `references/catalog.md` (bundles/contracts/symbols), `references/testing-and-fuzz.md` (run/trace/fuzz/coverage), `references/prove.md` (`--experimental=prove`), `references/mcp.md` (`zero mcp`). Docs: https://zerolang.ai/docs
+`references/targets.md` (x86-64/AArch64 starters), `references/hot-loop.md` (C/Rust host `W^X` linking, chunking, paired benchmarks), `references/wasm.md` (wasm32/64/threads), `references/errors.md` (refusals/fixes), `references/projects.md` (templates/audit/rollback), `references/catalog.md` (bundles/contracts/symbols), `references/testing-and-fuzz.md` (run/trace/fuzz/coverage), `references/prove.md` (`--experimental=prove`), `references/mcp.md` (`zero mcp`). Docs: https://zerolang.ai/docs

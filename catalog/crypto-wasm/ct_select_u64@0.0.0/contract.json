@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "crypto-wasm/ct_select_u64",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:0bd30958bc7d51f80140b44c021b0e61681b5f881d32d2d383bb408c56ddd1d1",
+  "code_bytes": 73,
+  "export": "ct_select_u64",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "cond",
+        "type": "i64"
+      },
+      {
+        "index": 1,
+        "name": "a",
+        "type": "i64"
+      },
+      {
+        "index": 2,
+        "name": "b",
+        "type": "i64"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "selected",
+        "type": "i64"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

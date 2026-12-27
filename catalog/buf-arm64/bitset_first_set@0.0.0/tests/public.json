@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "bit_index": -1
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "buf": "00000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bit_index": -1
+      }
+    },
+    {
+      "name": "bit_0",
+      "buffers": {
+        "buf": "01"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "bit_index": 0
+      }
+    },
+    {
+      "name": "bit_1",
+      "buffers": {
+        "buf": "02"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "bit_index": 1
+      }
+    },
+    {
+      "name": "bit_7",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "bit_index": 7
+      }
+    },
+    {
+      "name": "bit_8",
+      "buffers": {
+        "buf": "0001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "bit_index": 8
+      }
+    },
+    {
+      "name": "bit_12",
+      "buffers": {
+        "buf": "00f0"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "bit_index": 12
+      }
+    },
+    {
+      "name": "bit_22",
+      "buffers": {
+        "buf": "000040"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "bit_index": 22
+      }
+    },
+    {
+      "name": "bit_31",
+      "buffers": {
+        "buf": "00000080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bit_index": 31
+      }
+    }
+  ]
+}

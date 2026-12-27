@@ -1,0 +1,233 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_max",
+      "buffers": {
+        "a": "",
+        "b": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "max_len": 0
+      },
+      "returns": {
+        "match_len": 0
+      }
+    },
+    {
+      "name": "diff_first",
+      "buffers": {
+        "a": "616263",
+        "b": "786263"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 3
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 3
+        },
+        "max_len": 3
+      },
+      "returns": {
+        "match_len": 0
+      }
+    },
+    {
+      "name": "match_all_4",
+      "buffers": {
+        "a": "61626364",
+        "b": "61626364"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "max_len": 4
+      },
+      "returns": {
+        "match_len": 4
+      }
+    },
+    {
+      "name": "match_prefix_3",
+      "buffers": {
+        "a": "6162636465",
+        "b": "6162637879"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 5
+        },
+        "max_len": 5
+      },
+      "returns": {
+        "match_len": 3
+      }
+    },
+    {
+      "name": "match_last_diff",
+      "buffers": {
+        "a": "00010203",
+        "b": "00010204"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "max_len": 4
+      },
+      "returns": {
+        "match_len": 3
+      }
+    },
+    {
+      "name": "overlap_rle",
+      "buffers": {
+        "win": "616161616162"
+      },
+      "params": {
+        "a": {
+          "buffer": "win",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "win",
+          "offset": 1,
+          "len": 5
+        },
+        "max_len": 5
+      },
+      "returns": {
+        "match_len": 4
+      }
+    },
+    {
+      "name": "overlap_period_2",
+      "buffers": {
+        "win": "61626162616263"
+      },
+      "params": {
+        "a": {
+          "buffer": "win",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "win",
+          "offset": 2,
+          "len": 5
+        },
+        "max_len": 5
+      },
+      "returns": {
+        "match_len": 4
+      }
+    },
+    {
+      "name": "match_1_byte",
+      "buffers": {
+        "a": "ff",
+        "b": "ff"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 1
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 1
+        },
+        "max_len": 1
+      },
+      "returns": {
+        "match_len": 1
+      }
+    },
+    {
+      "name": "match_16_bytes",
+      "buffers": {
+        "a": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "max_len": 16
+      },
+      "returns": {
+        "match_len": 16
+      }
+    },
+    {
+      "name": "match_258_deflate_max",
+      "buffers": {
+        "a": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "b": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 258
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 258
+        },
+        "max_len": 258
+      },
+      "returns": {
+        "match_len": 258
+      }
+    }
+  ]
+}

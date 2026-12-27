@@ -132,6 +132,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
         }
       }
     }
+    if (insn.opName === "mulx" && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+      out.push(registerOperand(insn.ctrlReg, insn.opWidth));
+    }
     if (insn.srcReg !== null) {
       const src1Width =
         insn.srcReg.startsWith("zmm")
@@ -336,7 +339,7 @@ function alignOperands(
     }
   }
   const isAccumulatorForm =
-    mine.opClass === "alu" || mine.opClass === "sbb" || mine.opClass === "cmp" || mine.opClass === "test";
+    mine.opClass === "alu" || mine.opClass === "adc" || mine.opClass === "sbb" || mine.opClass === "cmp" || mine.opClass === "test";
   if (isAccumulatorForm && aligned.length === theirList.length + 1) {
     const first = aligned[0] as OurOperand;
     const firstOutside = theirList[0];
@@ -481,7 +484,12 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass;
     const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
     if (theirClass !== expectedClass) {
       out.push({

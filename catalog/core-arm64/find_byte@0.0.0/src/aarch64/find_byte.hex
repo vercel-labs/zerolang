@@ -1,0 +1,13 @@
+0000: 42 1c 00 12 ; and w2, w2, #0xff
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 7f 00 01 eb ; loop: cmp x3, x1
+000c: 02 01 00 54 ; b.hs end
+0010: 04 68 63 38 ; ldrb w4, [x0, x3]
+0014: 9f 00 02 6b ; cmp w4, w2
+0018: 60 00 00 54 ; b.eq found
+001c: 63 04 00 91 ; add x3, x3, #1
+0020: fa ff ff 17 ; b loop
+0024: e0 03 03 aa ; found: mov x0, x3
+0028: c0 03 5f d6 ; ret
+002c: e0 03 01 aa ; end: mov x0, x1
+0030: c0 03 5f d6 ; ret

@@ -29,6 +29,7 @@ import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 export const PROVE_ALL_MANIFEST_SCHEMA = "zerolang-prove-all-manifest-v1";
 export const PROVE_ALL_REPORT_SCHEMA = "zerolang-prove-all-v1";
+export const PROVE_ALL_EVENT_SCHEMA = "zerolang-prove-all-event-v1";
 export const MAX_PROVE_ALL_MANIFEST_BYTES = 1_048_576;
 export const MAX_PROVE_ALL_TARGETS = 512;
 export const MAX_PROVE_ALL_DEPS_PER_TARGET = 64;
@@ -57,6 +58,8 @@ export type ProveAllTargetSpec = {
   offset: string | null;
   length: string | null;
   smtOnly: boolean;
+  callees?: string[];
+  calleeTails?: string[];
 };
 
 export type ProveAllDagResult =
@@ -95,6 +98,139 @@ export type ProveAllReport = {
   wall_ms: number;
   results: ProveAllTargetOutcome[];
 };
+
+export type ProveAllOutputFormat = "json" | "ndjson";
+
+export type ProveAllStartEvent = {
+  schema: string;
+  event: "start";
+  mode: "manifest" | "dir";
+  jobs: number;
+  no_cache: boolean;
+  total: number;
+  waves: string[][];
+  experimental: "prove";
+};
+
+export type ProveAllTargetResultEvent = {
+  schema: string;
+  event: "target_result";
+  id: string;
+  wave: number;
+  depends_on: string[];
+  ok: boolean;
+  verdict: string;
+  code: string;
+  cache_hit: boolean;
+  ms: number;
+  vc_set_sha256: string | null;
+  solved_query_set_sha256: string | null;
+  failed_dependencies?: string[];
+  message?: string;
+  experimental: "prove";
+};
+
+export type ProveAllSummaryEvent = {
+  schema: string;
+  event: "summary";
+  ok: boolean;
+  code: string;
+  mode: "manifest" | "dir";
+  no_cache: boolean;
+  jobs: number;
+  total: number;
+  proved: number;
+  emitted: number;
+  failed: number;
+  skipped: number;
+  cache_hits: number;
+  wall_ms: number;
+  experimental: "prove";
+};
+
+export type ProveAllErrorEvent = {
+  schema: string;
+  event: "error";
+  ok: false;
+  code: string;
+  message: string;
+  cycle_ids?: string[];
+  experimental: "prove";
+};
+
+export type ProveAllStreamEvent =
+  | ProveAllStartEvent
+  | ProveAllTargetResultEvent
+  | ProveAllSummaryEvent
+  | ProveAllErrorEvent;
+
+export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
+  if (ev.event === "start") {
+    return (
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"start"` +
+      `,"mode":${JSON.stringify(ev.mode)}` +
+      `,"jobs":${String(ev.jobs)}` +
+      `,"no_cache":${ev.no_cache ? "true" : "false"}` +
+      `,"total":${String(ev.total)}` +
+      `,"waves":${JSON.stringify(ev.waves)}` +
+      `,"experimental":"prove"}`
+    );
+  }
+  if (ev.event === "target_result") {
+    let out =
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"target_result"` +
+      `,"id":${JSON.stringify(ev.id)}` +
+      `,"wave":${String(ev.wave)}` +
+      `,"depends_on":${JSON.stringify(ev.depends_on)}` +
+      `,"ok":${ev.ok ? "true" : "false"}` +
+      `,"verdict":${JSON.stringify(ev.verdict)}` +
+      `,"code":${JSON.stringify(ev.code)}` +
+      `,"cache_hit":${ev.cache_hit ? "true" : "false"}` +
+      `,"ms":${String(ev.ms)}` +
+      `,"vc_set_sha256":${ev.vc_set_sha256 === null ? "null" : JSON.stringify(ev.vc_set_sha256)}` +
+      `,"solved_query_set_sha256":${ev.solved_query_set_sha256 === null ? "null" : JSON.stringify(ev.solved_query_set_sha256)}`;
+    if (ev.failed_dependencies !== undefined) {
+      out += `,"failed_dependencies":${JSON.stringify(ev.failed_dependencies)}`;
+    }
+    if (ev.message !== undefined) {
+      out += `,"message":${JSON.stringify(ev.message)}`;
+    }
+    out += `,"experimental":"prove"}`;
+    return out;
+  }
+  if (ev.event === "summary") {
+    return (
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"summary"` +
+      `,"ok":${ev.ok ? "true" : "false"}` +
+      `,"code":${JSON.stringify(ev.code)}` +
+      `,"mode":${JSON.stringify(ev.mode)}` +
+      `,"no_cache":${ev.no_cache ? "true" : "false"}` +
+      `,"jobs":${String(ev.jobs)}` +
+      `,"total":${String(ev.total)}` +
+      `,"proved":${String(ev.proved)}` +
+      `,"emitted":${String(ev.emitted)}` +
+      `,"failed":${String(ev.failed)}` +
+      `,"skipped":${String(ev.skipped)}` +
+      `,"cache_hits":${String(ev.cache_hits)}` +
+      `,"wall_ms":${String(ev.wall_ms)}` +
+      `,"experimental":"prove"}`
+    );
+  }
+  let out =
+    `{"schema":${JSON.stringify(ev.schema)}` +
+    `,"event":"error"` +
+    `,"ok":false` +
+    `,"code":${JSON.stringify(ev.code)}` +
+    `,"message":${JSON.stringify(ev.message)}`;
+  if (ev.cycle_ids !== undefined) {
+    out += `,"cycle_ids":${JSON.stringify(ev.cycle_ids)}`;
+  }
+  out += `,"experimental":"prove"}`;
+  return out;
+}
 
 export type ProveAllRunner = (args: readonly string[]) => Promise<ExperimentalResult>;
 
@@ -236,6 +372,8 @@ const ALLOWED_MANIFEST_TARGET_KEYS = new Set<string>([
   "offset",
   "length",
   "smt_only",
+  "callees",
+  "callee_tails",
 ]);
 const ALLOWED_PROVE_TARGETS = new Set<string>([
   "linux-x86_64",
@@ -646,6 +784,123 @@ export function loadProveAllManifest(
       }
     }
 
+    const parseCalleeList = (
+      fieldName: "callees" | "callee_tails",
+    ): { ok: true; values: string[] } | { ok: false; code: string; message: string } => {
+      const raw = objGet(item, fieldName);
+      if (raw === null) return { ok: true, values: [] };
+      const arr = asArr(raw);
+      if (arr === null || arr.length > 32) {
+        return {
+          ok: false,
+          code: "prove-all-manifest-invalid",
+          message: `targets[${String(i)}].${fieldName} must be an array of at most 32 callee specs`,
+        };
+      }
+      const out: string[] = [];
+      for (let ci = 0; ci < arr.length; ci++) {
+        const s = asString(arr[ci]!);
+        if (s === null || s.length === 0 || s.length > 2048 || hasControlOrDashPrefix(s)) {
+          return {
+            ok: false,
+            code: "prove-all-manifest-invalid",
+            message: `targets[${String(i)}].${fieldName}[${String(ci)}] is invalid`,
+          };
+        }
+        const chainParts = s.split("|");
+        if (chainParts.length > 5) {
+          return {
+            ok: false,
+            code: "prove-all-manifest-invalid",
+            message: `targets[${String(i)}].${fieldName}[${String(ci)}] exceeds max callee nesting depth 4`,
+          };
+        }
+        const checkCalleeDelimSafe = (
+          absPath: string,
+          label: string,
+        ): { ok: true } | { ok: false; code: string; message: string } => {
+          const tail =
+            process.platform === "win32" && /^[A-Za-z]:[\\/]/.test(absPath)
+              ? absPath.slice(2)
+              : absPath;
+          if (
+            tail.indexOf(":") >= 0 ||
+            tail.indexOf("|") >= 0 ||
+            tail.indexOf("\0") >= 0 ||
+            tail.indexOf("\r") >= 0 ||
+            tail.indexOf("\n") >= 0
+          ) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `${label} resolved path contains forbidden delimiter ':' or '|'`,
+            };
+          }
+          if (!isWithinRoot(absPath, rootReal)) {
+            return {
+              ok: false,
+              code: "prove-all-path-escape",
+              message: `${label} escapes manifest root after resolution`,
+            };
+          }
+          return { ok: true };
+        };
+        const resolvedChain: string[] = [];
+        for (let k = 0; k < chainParts.length; k++) {
+          const seg = (chainParts[k] as string).split(":");
+          if (seg.length < 3 || seg.length > 5) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `targets[${String(i)}].${fieldName}[${String(ci)}] expects <target>:<hex>:<spec>[:<hints>[:<contract>]]`,
+            };
+          }
+          const offToken = seg[0] as string;
+          if (!/^-?(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(offToken)) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `targets[${String(i)}].${fieldName}[${String(ci)}] has invalid target offset '${offToken}'`,
+            };
+          }
+          const cHex = resolveContainedPath(rootReal, seg[1] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].hex`);
+          if (!cHex.ok) return cHex;
+          const hexSafe = checkCalleeDelimSafe(cHex.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].hex`);
+          if (!hexSafe.ok) return hexSafe;
+          const cSpec = resolveContainedPath(rootReal, seg[2] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].spec`);
+          if (!cSpec.ok) return cSpec;
+          const specSafe = checkCalleeDelimSafe(cSpec.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].spec`);
+          if (!specSafe.ok) return specSafe;
+          let resolvedHints = "";
+          if (seg.length >= 4 && (seg[3] as string).length > 0) {
+            const cHints = resolveContainedPath(rootReal, seg[3] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].hints`);
+            if (!cHints.ok) return cHints;
+            const hintsSafe = checkCalleeDelimSafe(cHints.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].hints`);
+            if (!hintsSafe.ok) return hintsSafe;
+            resolvedHints = cHints.absPath;
+          }
+          if (seg.length === 5 && (seg[4] as string).length > 0) {
+            const cContract = resolveContainedPath(rootReal, seg[4] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].contract`);
+            if (!cContract.ok) return cContract;
+            const contractSafe = checkCalleeDelimSafe(cContract.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].contract`);
+            if (!contractSafe.ok) return contractSafe;
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}:${cContract.absPath}`);
+          } else if (resolvedHints.length > 0) {
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}`);
+          } else {
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}`);
+          }
+        }
+        out.push(resolvedChain.join("|"));
+      }
+      return { ok: true, values: out };
+    };
+
+    const parsedCallees = parseCalleeList("callees");
+    if (!parsedCallees.ok) return parsedCallees;
+    const parsedCalleeTails = parseCalleeList("callee_tails");
+    if (!parsedCalleeTails.ok) return parsedCalleeTails;
+
     targets.push({
       id,
       dependsOn,
@@ -664,6 +919,8 @@ export function loadProveAllManifest(
       offset: offsetF.ok ? offsetF.value : null,
       length: lengthF.ok ? lengthF.value : null,
       smtOnly,
+      callees: parsedCallees.values.length > 0 ? parsedCallees.values : undefined,
+      calleeTails: parsedCalleeTails.values.length > 0 ? parsedCalleeTails.values : undefined,
     });
   }
 
@@ -925,6 +1182,16 @@ export function buildTargetProveArgs(
   pushFlag("mode", spec.mode);
   pushFlag("offset", spec.offset);
   pushFlag("length", spec.length);
+  if (spec.callees !== undefined) {
+    for (let i = 0; i < spec.callees.length; i++) {
+      args.push(`--callee=${spec.callees[i] as string}`);
+    }
+  }
+  if (spec.calleeTails !== undefined) {
+    for (let i = 0; i < spec.calleeTails.length; i++) {
+      args.push(`--callee-tail=${spec.calleeTails[i] as string}`);
+    }
+  }
   if (spec.smtOnly) args.push("--smt-only");
 
   if (shared.solver !== null) args.push(`--solver=${shared.solver}`);
@@ -1034,7 +1301,25 @@ function parseSingleProveOutcome(
     cacheHit = hitVal !== null && asBool(hitVal) === true;
   }
 
+  const profileVal = objGet(obj, "profile");
+  const receiptProfile = profileVal !== null ? asString(profileVal) : null;
+  const isSmtOnlyProfile = receiptProfile === "smt-only";
+  const solverVal = objGet(obj, "solver");
+  const receiptSolver = solverVal !== null ? asString(solverVal) : null;
+  const solverModeVal = objGet(obj, "solver_mode");
+  const receiptSolverMode = solverModeVal !== null ? asString(solverModeVal) : null;
+  const sealVal = objGet(obj, "seal");
+  const receiptSeal = sealVal !== null ? asString(sealVal) : null;
+  const hasSeal = receiptSeal !== null && /^hmac-sha256:[0-9a-f]{64}$/.test(receiptSeal);
+  const subjectVal = objGet(obj, "subject");
+  const subjectObj = subjectVal !== null ? asObj(subjectVal) : null;
+  const subjectImgVal = subjectObj !== null ? objGet(subjectObj, "image_sha256") : null;
+  const hasSubject = subjectImgVal !== null && isSha256DigestStr(asString(subjectImgVal));
+  const scMemSpansVal = sideChannelObj !== null ? objGet(sideChannelObj, "erased_memory_spans") : null;
+  const scMemSpans = scMemSpansVal !== null && scMemSpansVal.kind === "num" ? scMemSpansVal.value : -1;
+
   const isFunctionalProved =
+    !isSmtOnlyProfile &&
     (explicitVerdict === "PROVED" || explicitVerdict === "FUNCTIONAL_PROVED") &&
     receiptSchema === PROOF_RECEIPT_SCHEMA &&
     isSha256DigestStr(vcSetSha) &&
@@ -1042,15 +1327,24 @@ function parseSingleProveOutcome(
     vcsArr !== null &&
     vcsArr.length > 0;
   const isSideChannelProved =
+    !isSmtOnlyProfile &&
     explicitVerdict === "SIDE_CHANNEL_PROVED" &&
     proofMode === "side-channel" &&
-    sideChannelObj !== null;
-  const isEmittedVerdict =
-    allowEmitted &&
-    explicitVerdict === "EMITTED" &&
-    isSha256DigestStr(vcSetSha) &&
-    vcsArr !== null;
-  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved || isEmittedVerdict);
+    receiptSchema === PROOF_RECEIPT_SCHEMA &&
+    hasSeal &&
+    hasSubject &&
+    sideChannelObj !== null &&
+    receiptSolver !== "none" &&
+    receiptSolverMode !== "none" &&
+    ((receiptSolver === "not_applicable" && receiptSolverMode === "not_applicable" && scMemSpans === 0) ||
+      ((receiptSolver === "z3" || receiptSolver === "bitwuzla" || receiptSolver === "portfolio") &&
+        isSha256DigestStr(vcSetSha) &&
+        isSha256DigestStr(querySetSha) &&
+        vcsArr !== null &&
+        vcsArr.length > 0));
+  // Never count EMITTED or UNPROVED (no solver ran) as a passing proof.
+  void allowEmitted;
+  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved);
 
   const out: ProveAllTargetOutcome = {
     id: spec.id,
@@ -1070,6 +1364,27 @@ function parseSingleProveOutcome(
   return out;
 }
 
+function outcomeToStreamEvent(out: ProveAllTargetOutcome): ProveAllTargetResultEvent {
+  const ev: ProveAllTargetResultEvent = {
+    schema: PROVE_ALL_EVENT_SCHEMA,
+    event: "target_result",
+    id: out.id,
+    wave: out.wave,
+    depends_on: out.depends_on,
+    ok: out.ok,
+    verdict: out.verdict,
+    code: out.code,
+    cache_hit: out.cache_hit,
+    ms: out.ms,
+    vc_set_sha256: out.vc_set_sha256,
+    solved_query_set_sha256: out.solved_query_set_sha256,
+    experimental: "prove",
+  };
+  if (out.failed_dependencies !== undefined) ev.failed_dependencies = out.failed_dependencies;
+  if (out.message !== undefined) ev.message = out.message;
+  return ev;
+}
+
 /**
  * Executes a validated bottom-up call-graph DAG in one process using up to `shared.jobs`
  * concurrent workers per wave. Fails closed when any callee fails so callers never run on
@@ -1081,12 +1396,26 @@ export async function executeProveAllDag(
   mode: "manifest" | "dir",
   shared: ProveAllSharedOptions,
   runner: ProveAllRunner,
+  onEvent?: (ev: ProveAllStreamEvent) => void,
 ): Promise<ProveAllReport> {
   const startedAt = Date.now();
   const byId = new Map<string, ProveAllTargetSpec>();
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i] as ProveAllTargetSpec;
     byId.set(t.id, t);
+  }
+
+  if (onEvent !== undefined) {
+    onEvent({
+      schema: PROVE_ALL_EVENT_SCHEMA,
+      event: "start",
+      mode,
+      jobs: shared.jobs,
+      no_cache: shared.noCache,
+      total: dag.orderedIds.length,
+      waves: dag.waves,
+      experimental: "prove",
+    });
   }
 
   const allowEmitted = shared.solver === "none";
@@ -1101,7 +1430,7 @@ export async function executeProveAllDag(
       const id = waveIds[i] as string;
       const spec = byId.get(id) as ProveAllTargetSpec;
       if (failFastTriggered) {
-        outcomesById.set(id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1112,7 +1441,9 @@ export async function executeProveAllDag(
           ms: 0,
           vc_set_sha256: null,
           solved_query_set_sha256: null,
-        });
+        };
+        outcomesById.set(id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
         continue;
       }
 
@@ -1125,7 +1456,7 @@ export async function executeProveAllDag(
         }
       }
       if (failedDeps.length > 0) {
-        outcomesById.set(id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1137,7 +1468,9 @@ export async function executeProveAllDag(
           vc_set_sha256: null,
           solved_query_set_sha256: null,
           failed_dependencies: failedDeps,
-        });
+        };
+        outcomesById.set(id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
         continue;
       }
 
@@ -1166,6 +1499,7 @@ export async function executeProveAllDag(
             const elapsed = Math.max(0, Date.now() - t0);
             const outcome = parseSingleProveOutcome(spec, w, res, elapsed, allowEmitted);
             outcomesById.set(spec.id, outcome);
+            if (onEvent !== undefined) onEvent(outcomeToStreamEvent(outcome));
             if (!outcome.ok && shared.failFast) {
               failFastTriggered = true;
               break;
@@ -1180,7 +1514,7 @@ export async function executeProveAllDag(
     for (let i = 0; i < readyToRun.length; i++) {
       const spec = readyToRun[i] as ProveAllTargetSpec;
       if (!outcomesById.has(spec.id)) {
-        outcomesById.set(spec.id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id: spec.id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1191,7 +1525,9 @@ export async function executeProveAllDag(
           ms: 0,
           vc_set_sha256: null,
           solved_query_set_sha256: null,
-        });
+        };
+        outcomesById.set(spec.id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
       }
     }
   }
@@ -1220,7 +1556,8 @@ export async function executeProveAllDag(
   }
 
   const allOk = failed === 0 && skipped === 0 && (allowEmitted ? emitted + proved === results.length : proved === results.length);
-  return {
+  const wallMs = Math.max(0, Date.now() - startedAt);
+  const report: ProveAllReport = {
     schema: PROVE_ALL_REPORT_SCHEMA,
     ok: allOk,
     code: allOk ? "ok" : "prove-all-failed",
@@ -1234,9 +1571,29 @@ export async function executeProveAllDag(
     failed,
     skipped,
     cache_hits: cacheHits,
-    wall_ms: Math.max(0, Date.now() - startedAt),
+    wall_ms: wallMs,
     results,
   };
+  if (onEvent !== undefined) {
+    onEvent({
+      schema: PROVE_ALL_EVENT_SCHEMA,
+      event: "summary",
+      ok: report.ok,
+      code: report.code,
+      mode: report.mode,
+      no_cache: report.no_cache,
+      jobs: report.jobs,
+      total: report.total,
+      proved: report.proved,
+      emitted: report.emitted,
+      failed: report.failed,
+      skipped: report.skipped,
+      cache_hits: report.cache_hits,
+      wall_ms: report.wall_ms,
+      experimental: "prove",
+    });
+  }
+  return report;
 }
 
 export function defaultProveAllJobs(): number {

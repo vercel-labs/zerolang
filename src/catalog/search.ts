@@ -36,7 +36,11 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./json.ts";
-import { catalogRoot } from "./place.ts";
+import {
+  catalogRoot,
+  checkTrustedPosixCatalogTree,
+  checkTrustedPosixEntry,
+} from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundleWithSource } from "./verify.ts";
@@ -137,8 +141,10 @@ const STOPWORDS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * Curated Rosetta aliases from C/Rust/Go/POSIX names to zerolang catalog families.
- * Each key is a normalized alias token; values are canonical routine IDs.
+ * Curated Rosetta aliases from C/Rust/Go/POSIX names to canonical zerolang catalog families.
+ * Each key is a normalized alias token; values are canonical base routine IDs (`domain/name`).
+ * Architecture-suffixed (`domain-arm64/name`, `domain-wasm/name`), legacy `wasm/` names, and
+ * SIMD counterparts (`*_sse2` -> `*_neon` / `*_simd128`) are expanded dynamically at lookup time.
  */
 const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
   ["from_utf8", ["utf8/validate"]],
@@ -147,15 +153,19 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["runecount", ["utf8/count_codepoints"]],
   ["runecountinstring", ["utf8/count_codepoints"]],
   ["decoderune", ["utf8/decode_one"]],
+  ["encoderune", ["utf8/encode_one"]],
+  ["is_char_boundary", ["utf8/is_boundary"]],
   ["strchr", ["core/find_byte", "core/memchr"]],
-  ["memchr", ["core/memchr", "core/find_byte"]],
-  ["indexbyte", ["core/find_byte", "core/memchr"]],
+  ["memchr", ["core/memchr", "core/memchr_sse2", "core/find_byte"]],
+  ["indexbyte", ["core/find_byte", "core/memchr", "core/memchr_sse2"]],
   ["strlen", ["core/strlen"]],
-  ["strnlen", ["core/strnlen", "core/strlen"]],
+  ["strnlen", ["core/strnlen", "core/strnlen_sse2", "core/strlen"]],
   ["memcpy", ["core/memcpy"]],
   ["memmove", ["core/memmove"]],
   ["memset", ["core/memset"]],
-  ["memcmp", ["core/memcmp"]],
+  ["memcmp", ["core/memcmp", "core/memcmp_sse2"]],
+  ["memeq", ["core/span_eq", "core/memeq_sse2"]],
+  ["count_byte", ["core/count_byte_sse2"]],
   ["atoi", ["core/parse_u64_dec", "core/parse_i64_dec"]],
   ["strtoull", ["core/parse_u64_dec"]],
   ["parseuint", ["core/parse_u64_dec"]],
@@ -164,10 +174,15 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["fnv1a", ["core/fnv1a_64"]],
   ["crc32", ["core/crc32"]],
   ["adler32", ["core/adler32"]],
-  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq", "wasm/opt_split_eq"]],
-  ["json", ["json/skip_ws", "json/classify_token", "json/is_literal", "json/string_end", "json/number_end", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
-  ["json_ws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
-  ["jsonws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
+  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq"]],
+  ["getenv", ["cli/env_split_eq"]],
+  ["errno", ["cli/exit_status_from_err"]],
+  ["strip", ["str/ascii_trim_left", "str/ascii_trim_right"]],
+  ["ident", ["str/ascii_is_ident"]],
+  ["dotdot", ["path/has_dotdot"]],
+  ["json", ["json/skip_ws", "json/classify_token", "json/is_literal", "json/string_end", "json/number_end"]],
+  ["json_ws", ["json/skip_ws"]],
+  ["jsonws", ["json/skip_ws"]],
   ["json_token", ["json/classify_token"]],
   ["jsontoken", ["json/classify_token"]],
   ["json_literal", ["json/is_literal"]],
@@ -184,11 +199,14 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["extname", ["path/ext_off"]],
   ["trim", ["str/ascii_trim_left", "str/ascii_trim_right"]],
   ["bsearch", ["sort/bsearch_u8"]],
+  ["is_sorted", ["sort/is_sorted_u8"]],
   ["popcount", ["buf/bitset_popcount"]],
+  ["ffs", ["buf/bitset_first_set"]],
   ["memrchr", ["mem/memrchr"]],
+  ["be64", ["mem/be64_load"]],
   ["explicit_bzero", ["mem/memzero_explicit", "crypto/ct_memzero"]],
-  ["constanttimecompare", ["crypto/ct_memeq", "wasm/ct_memeq"]],
-  ["constant_time_compare", ["crypto/ct_memeq", "wasm/ct_memeq"]],
+  ["constanttimecompare", ["crypto/ct_memeq"]],
+  ["constant_time_compare", ["crypto/ct_memeq"]],
   ["chacha20", ["crypto/chacha20_qr"]],
   ["http", ["http/req_line_method", "http/eoh_scan", "http/chunk_size_parse"]],
   ["http_eoh", ["http/eoh_scan"]],
@@ -201,9 +219,9 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["inet_aton", ["net/ipv4_parse"]],
   ["rfc3339", ["time/rfc3339_date_valid"]],
   ["iso8601", ["time/rfc3339_date_valid"]],
-  ["leap_year", ["time/is_leap_year", "wasm/is_leap_year"]],
-  ["leapyear", ["time/is_leap_year", "wasm/is_leap_year"]],
-  ["hex", ["codec/hex_is_valid", "wasm/hex_is_valid"]],
+  ["leap_year", ["time/is_leap_year"]],
+  ["leapyear", ["time/is_leap_year"]],
+  ["hex", ["codec/hex_is_valid"]],
   ["saturating_add", ["math/sat_add_u64"]],
   ["sat_add", ["math/sat_add_u64"]],
   ["saturating_sub", ["math/sat_sub_u64"]],
@@ -217,6 +235,17 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["trailing_zeros", ["math/ctz_u64"]],
   ["ctz", ["math/ctz_u64"]],
   ["isqrt", ["math/isqrt_u32"]],
+  ["expf", ["math/exp_f32"]],
+  ["logf", ["math/log_f32"]],
+  ["smoothstep", ["math/smoothstep_f32"]],
+  ["noise2d", ["shade/noise_grad_2d"]],
+  ["perlin2d", ["shade/noise_grad_2d"]],
+  ["fbm", ["shade/fbm_ridged_2d"]],
+  ["ridged", ["shade/fbm_ridged_2d"]],
+  ["atmosphere", ["shade/sky_atmosphere"]],
+  ["aerial_perspective", ["shade/sky_atmosphere"]],
+  ["heightfield", ["geom/ray_heightfield"]],
+  ["png_stream", ["img/write_png_stream"]],
   ["zlib", ["compress/zlib_hdr_valid", "core/adler32"]],
   ["gzip", ["compress/gzip_hdr_len", "core/crc32"]],
   ["deflate", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/deflate_stored_hdr_check"]],
@@ -224,6 +253,30 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["lz77", ["compress/lz77_match_len"]],
   ["compress", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/lz77_match_len"]],
 ]);
+
+/**
+ * Expands a canonical `domain/name` Rosetta alias ID into its architecture-suffixed
+ * (`domain-arm64/name`, `domain-wasm/name`), legacy `wasm/` (`wasm/name`, `wasm/domain_name`,
+ * `wasm/domain_name64`), and SIMD (`*_sse2` -> `*_neon`, `*_simd128`) counterparts.
+ */
+function addExpandedArchAliases(id: string, out: Set<string>): void {
+  out.add(id);
+  const slash = id.indexOf("/");
+  if (slash <= 0) return;
+  const domain = id.slice(0, slash);
+  const name = id.slice(slash + 1);
+  if (domain === "wasm" || domain.indexOf("-") >= 0) return;
+  out.add(`${domain}-arm64/${name}`);
+  out.add(`${domain}-wasm/${name}`);
+  out.add(`wasm/${name}`);
+  out.add(`wasm/${domain}_${name}`);
+  out.add(`wasm/${domain}_${name}64`);
+  if (name.endsWith("_sse2")) {
+    const stem = name.slice(0, name.length - 5);
+    out.add(`${domain}-arm64/${stem}_neon`);
+    out.add(`${domain}-wasm/${stem}_simd128`);
+  }
+}
 
 /** Splits camelCase, snake_case, `::`, `/`, `-`, and punctuation into lowercase tokens. */
 function tokenize(text: string): string[] {
@@ -478,13 +531,20 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
   for (let di = 0; di < domains.length; di++) {
     const domain = domains[di] as string;
     const domainPath = join(catalogDir, domain);
-    let isDir = false;
+    let lst: ReturnType<typeof lstatSync>;
     try {
-      isDir = statSync(domainPath).isDirectory();
+      lst = lstatSync(domainPath);
     } catch {
-      isDir = false;
+      continue;
     }
-    if (!isDir) continue;
+    if (!lst.isDirectory() && !lst.isSymbolicLink()) continue;
+    const domTrust = checkTrustedPosixEntry(domainPath, "dir");
+    if (domTrust.ok === false) {
+      process.stderr.write(
+        `warning: skipping untrusted catalog directory "${domainPath}" (${domTrust.path} ${domTrust.reason})\n`,
+      );
+      continue;
+    }
 
     let bundleNames: string[];
     try {
@@ -496,7 +556,28 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
     for (let bi = 0; bi < bundleNames.length; bi++) {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
-      if (!existsSync(join(bdir, "manifest.json"))) continue;
+      const manifestPath = join(bdir, "manifest.json");
+      let hasManifest = false;
+      try {
+        const mst = lstatSync(manifestPath);
+        hasManifest = mst.isFile() && !mst.isSymbolicLink();
+        if (mst.isSymbolicLink()) {
+          process.stderr.write(
+            `warning: skipping untrusted catalog bundle "${bdir}" (${manifestPath} is a symbolic link)\n`,
+          );
+          continue;
+        }
+      } catch {
+        hasManifest = false;
+      }
+      if (!hasManifest) continue;
+      const treeTrust = checkTrustedPosixCatalogTree(bdir);
+      if (treeTrust.ok === false) {
+        process.stderr.write(
+          `warning: skipping untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})\n`,
+        );
+        continue;
+      }
       const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
       if (!loaded.ok) continue;
       out.push(loaded.bundle);
@@ -504,6 +585,17 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
   }
   return out;
 }
+
+const QUERY_TO_ID_ABBREV: ReadonlyMap<string, string> = new Map<string, string>([
+  ["option", "opt"],
+  ["options", "opt"],
+  ["equals", "eq"],
+  ["equal", "eq"],
+  ["decimal", "dec"],
+  ["environment", "env"],
+  ["compare", "cmp"],
+  ["header", "hdr"],
+]);
 
 function scoreBundle(
   bundle: IndexedBundle,
@@ -524,7 +616,7 @@ function scoreBundle(
   let score = 0;
   const isAliasMatch = aliasHits.has(bundle.id);
   if (isAliasMatch) {
-    score += 40;
+    score += 60;
   }
 
   let idSpecificMatched = 0;
@@ -534,33 +626,54 @@ function scoreBundle(
     const tok = specificTokens[i] as string;
     const freq = df.get(tok) ?? 0;
     const idf = Math.log((corpusSize + 1) / (freq + 1)) + 1;
-    let matchedId = bundle.idTokens.has(tok);
-    let matchedDoc = bundle.docTokens.has(tok);
+    const exactId = bundle.idTokens.has(tok);
+    const abbrevTok = QUERY_TO_ID_ABBREV.get(tok) ?? null;
+    const abbrevId = !exactId && abbrevTok !== null && bundle.idTokens.has(abbrevTok);
+    const exactDoc = bundle.docTokens.has(tok);
+    let prefixIdTok: string | null = null;
+    let prefixDocTok: string | null = null;
 
-    if (!matchedId && tok.length >= 4) {
+    if (!exactId && !abbrevId && tok.length >= 4) {
       for (const dt of bundle.idTokens) {
         if (dt.length >= 4 && (dt.startsWith(tok) || tok.startsWith(dt))) {
-          matchedId = true;
+          prefixIdTok = dt;
           break;
         }
       }
     }
-    if (!matchedDoc && tok.length >= 4) {
+    if (!exactId && !abbrevId && !exactDoc && prefixIdTok === null && tok.length >= 4) {
       for (const dt of bundle.docTokens) {
         if (dt.length >= 4 && (dt.startsWith(tok) || tok.startsWith(dt))) {
-          matchedDoc = true;
+          prefixDocTok = dt;
           break;
         }
       }
     }
 
-    if (matchedId) {
+    if (exactId) {
       idSpecificMatched += 1;
       docSpecificMatched += 1;
       score += 6 * idf;
-    } else if (matchedDoc) {
+    } else if (abbrevId && abbrevTok !== null) {
+      idSpecificMatched += 1;
+      docSpecificMatched += 1;
+      const abbrevFreq = Math.max(freq, df.get(abbrevTok) ?? 0);
+      const abbrevIdf = Math.log((corpusSize + 1) / (abbrevFreq + 1)) + 1;
+      score += 4.5 * abbrevIdf;
+    } else if (prefixIdTok !== null) {
+      idSpecificMatched += 1;
+      docSpecificMatched += 1;
+      const prefixFreq = Math.max(freq, df.get(prefixIdTok) ?? 0);
+      const prefixIdf = Math.log((corpusSize + 1) / (prefixFreq + 1)) + 1;
+      score += 3 * prefixIdf;
+    } else if (exactDoc) {
       docSpecificMatched += 1;
       score += 3 * idf;
+    } else if (prefixDocTok !== null) {
+      docSpecificMatched += 1;
+      const prefixFreq = Math.max(freq, df.get(prefixDocTok) ?? 0);
+      const prefixIdf = Math.log((corpusSize + 1) / (prefixFreq + 1)) + 1;
+      score += 1.5 * prefixIdf;
     }
   }
 
@@ -638,7 +751,7 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     for (let i = 0; i < aKeys.length; i++) {
       const ids = ROSETTA_ALIASES.get(aKeys[i] as string);
       if (ids !== undefined) {
-        for (let j = 0; j < ids.length; j++) aliasHits.add(ids[j] as string);
+        for (let j = 0; j < ids.length; j++) addExpandedArchAliases(ids[j] as string, aliasHits);
       }
     }
   }
@@ -884,25 +997,43 @@ export function showCatalogRoutine(
   const targetFilter = options?.target !== undefined && options?.target !== null && options.target.length > 0 ? options.target : null;
 
   const all = scanCatalogBundles(dir, false);
+  const candidateIds: string[] = [wantId];
+  if (targetFilter !== null) {
+    const slash = wantId.indexOf("/");
+    if (slash > 0) {
+      const dom = wantId.slice(0, slash);
+      const name = wantId.slice(slash + 1);
+      if (targetFilter === "linux-aarch64" && !dom.endsWith("-arm64")) {
+        candidateIds.push(`${dom}-arm64/${name}`);
+      } else if (targetFilter.startsWith("wasm") && !dom.endsWith("-wasm") && dom !== "wasm") {
+        candidateIds.push(`${dom}-wasm/${name}`);
+        candidateIds.push(`wasm/${name}`);
+        candidateIds.push(`wasm/${dom}_${name}`);
+      }
+    }
+  }
   let found: IndexedBundle | null = null;
   let firstInvalid: { code: string; message: string } | null = null;
-  for (let i = 0; i < all.length; i++) {
-    const b = all[i] as IndexedBundle;
-    if (b.id !== wantId) continue;
-    if (wantVersion !== null && b.version !== wantVersion) continue;
-    if (targetFilter !== null && b.target !== targetFilter) continue;
-    const recheck = validateBundleDir(join(dir, b.bundleDir));
-    if (recheck.ok === false) {
-      if (wantVersion !== null) {
-        return { ok: false, code: recheck.code, message: recheck.message };
+  for (let ci = 0; ci < candidateIds.length && found === null; ci++) {
+    const matchId = candidateIds[ci] as string;
+    for (let i = 0; i < all.length; i++) {
+      const b = all[i] as IndexedBundle;
+      if (b.id !== matchId) continue;
+      if (wantVersion !== null && b.version !== wantVersion) continue;
+      if (targetFilter !== null && b.target !== targetFilter) continue;
+      const recheck = validateBundleDir(join(dir, b.bundleDir));
+      if (recheck.ok === false) {
+        if (wantVersion !== null) {
+          return { ok: false, code: recheck.code, message: recheck.message };
+        }
+        if (firstInvalid === null) {
+          firstInvalid = { code: recheck.code, message: recheck.message };
+        }
+        continue;
       }
-      if (firstInvalid === null) {
-        firstInvalid = { code: recheck.code, message: recheck.message };
-      }
-      continue;
+      found = b;
+      break;
     }
-    found = b;
-    break;
   }
 
   if (found === null) {
@@ -917,6 +1048,12 @@ export function showCatalogRoutine(
       const name = wantId.slice(slashIdx + 1);
       const domainDir = join(dir, domain);
       if (existsSync(domainDir)) {
+        const domTrust = checkTrustedPosixEntry(domainDir, "dir");
+        if (domTrust.ok === false) {
+          const msg = `untrusted catalog directory "${domainDir}" (${domTrust.path} ${domTrust.reason})`;
+          process.stderr.write(`warning: refusing ${msg}\n`);
+          return { ok: false, code: "untrusted-catalog-entry", message: msg };
+        }
         try {
           const entries = readdirSync(domainDir).sort();
           for (let i = 0; i < entries.length; i++) {
@@ -926,6 +1063,12 @@ export function showCatalogRoutine(
             if (!matchesName) continue;
             const bdir = join(domainDir, bname);
             if (!existsSync(join(bdir, "manifest.json"))) continue;
+            const treeTrust = checkTrustedPosixCatalogTree(bdir);
+            if (treeTrust.ok === false) {
+              const msg = `untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})`;
+              process.stderr.write(`warning: refusing ${msg}\n`);
+              return { ok: false, code: "untrusted-catalog-entry", message: msg };
+            }
             const checked = loadValidatedBundle(domain, bname, bdir);
             if (!checked.ok) {
               return { ok: false, code: checked.code, message: checked.message };

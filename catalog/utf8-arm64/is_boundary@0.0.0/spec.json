@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "is_boundary"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "idx"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "idx"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "idx"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "len"
+                }
+              }
+            ]
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ne",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "param",
+                    "name": "idx"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 192
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 128
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          }
+        }
+      }
+    }
+  ]
+}

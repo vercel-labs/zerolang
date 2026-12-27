@@ -1,0 +1,1 @@
+WebAssembly32 ABI (`zerolang-wasm32-leaf-v1`): export `deflate_stored_hdr_check` with signature `(i32 buf, i32 len) -> i32 payload_len`. Parity counterpart of `compress/deflate_stored_hdr_check@0.0.0`.

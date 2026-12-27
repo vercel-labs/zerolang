@@ -1,0 +1,16 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 0f b6 04 0f          ; loop: movzx eax, byte ptr [rdi+rcx]
+0006: 0f b6 14 0e          ; movzx edx, byte ptr [rsi+rcx]
+000a: 39 d0                ; cmp eax, edx
+000c: 72 0e                ; jb ret_lt
+000e: 77 12                ; ja ret_gt
+0010: 48 ff c1             ; inc rcx
+0013: 48 83 f9 10          ; cmp rcx, 16
+0017: 72 e9                ; jb loop
+0019: 31 c0                ; xor eax, eax
+001b: c3                   ; ret
+001c: 31 c0                ; ret_lt: xor eax, eax
+001e: 48 ff c8             ; dec rax
+0021: c3                   ; ret
+0022: b8 01 00 00 00       ; ret_gt: mov eax, 1
+0027: c3                   ; ret

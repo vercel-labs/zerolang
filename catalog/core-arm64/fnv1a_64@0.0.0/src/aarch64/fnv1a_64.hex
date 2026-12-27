@@ -1,0 +1,13 @@
+0000: 65 36 80 d2 ; movz x5, #0x01b3
+0004: 05 20 c0 f2 ; movk x5, #0x0100, lsl #32
+0008: e3 03 02 aa ; mov x3, x2
+000c: 04 00 80 d2 ; movz x4, #0
+0010: 9f 00 01 eb ; loop: cmp x4, x1
+0014: c2 00 00 54 ; b.hs done
+0018: 06 68 64 38 ; ldrb w6, [x0, x4]
+001c: 63 00 06 ca ; eor x3, x3, x6
+0020: 63 7c 05 9b ; mul x3, x3, x5
+0024: 84 04 00 91 ; add x4, x4, #1
+0028: fa ff ff 17 ; b loop
+002c: e0 03 03 aa ; done: mov x0, x3
+0030: c0 03 5f d6 ; ret

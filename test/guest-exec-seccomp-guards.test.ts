@@ -333,7 +333,7 @@ test("mandatory seccomp BPF guards: mprotect/mmap PROT_EXEC and prctl(PR_SET_MM)
     //    untraced child processes cannot be spawned and outlive the supervisor.
     const rClone3Allow = runCli(["run-elf", "--allow-no-namespaces", "--unverified", "--elf", clone3Path, "--allow-syscalls", "clone3,exit_group"]);
     assert.equal(rClone3Allow.status, 1);
-    assert.equal(JSON.parse(rClone3Allow.stderr).error, "unknown-syscall");
+    assert.equal(JSON.parse(rClone3Allow.stderr).error, "syscall-permanently-forbidden");
 
     // H. Security regression 2: `tgkill` targeting any other PID (such as the host test runner's
     //    own `process.pid` under `--allow-no-namespaces`) MUST trap with `seccomp` under BOTH

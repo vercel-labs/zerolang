@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/clamp_i64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:545795af12941d3fd2fa62aecebdf3b974dbf8936d6e08d10dfd45e7871e2f51",
+    "aarch64/proof-card.md": "sha256:fd294b41aef49f99474b4994782f511bc69025f828d4f420248a82c174e271f9",
+    "contract.json": "sha256:12113de831b3999df9f54be56925f393fb7e5dc2aba0198f8e6427316cbf2fa1",
+    "intent.md": "sha256:d44fbd9d11c7512f69f05dca1ee53bb049f14bc546eb3994cee6df5a595251c7",
+    "src/aarch64/clamp_i64.hex": "sha256:21f488578193a445b1e1b7ccf28f010f9195ca218a5d1073129cce96ed6a1b63",
+    "tests/public.json": "sha256:2901b307f7ce1c7217e5c99d8b1d746e692a64b3d7fcf1c0d3be0b319fe0c66e"
+  },
+  "bundle_digest": "sha256:ff8ac33fec39ebc1b55c44c15cd40260daac0238eecd6da89f81fcbc5e10d071",
+  "tests_digest": "sha256:f2ffa03502ac30ae07389fb82d12de9dda32b06f2b4e8a39305fdede52380199"
+}

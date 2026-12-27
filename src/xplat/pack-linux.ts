@@ -42,7 +42,7 @@ import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts"
 import { verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const XPLAT_VERIFIER_VERSION = "0.18.0-xplat-p3";
+export const XPLAT_VERIFIER_VERSION = "0.18.1-xplat-p3";
 
 export type PackLinuxPortableOptions = {
   readonly coreBytes: readonly number[];
@@ -107,12 +107,30 @@ export function computeLinuxX64ShimBundleDigest(): string {
   return "sha256:" + h.digest("hex");
 }
 
+function validateLinuxByteArray(
+  input: readonly number[],
+  code: string,
+  label: string,
+): { readonly ok: true; readonly bytes: Uint8Array; readonly numbers: number[] } | PackLinuxPortableFailure {
+  const bytes = new Uint8Array(input.length);
+  const numbers: number[] = new Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return fail(code, i, `${label} element at offset 0x${i.toString(16)} is not an integer in 0..255`);
+    }
+    bytes[i] = b;
+    numbers[i] = b;
+  }
+  return { ok: true, bytes, numbers };
+}
+
 /**
  * Verifies (`verifyCore` + `verifyWriteSafety`) and packs an OS-free `arch-x86_64` core
  * into a 112 KiB Linux x86-64 PIE ELF64 executable, emitting a validated `PortableReceipt`.
  */
 export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxPortableResult {
-  const rodataBytes = opts.rodataBytes ?? [];
+  const rodataInput = opts.rodataBytes ?? [];
   if (opts.coreBytes.length === 0) {
     return fail("core-empty", 0, "coreBytes must not be empty");
   }
@@ -123,13 +141,24 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
       `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(LINUX_X64_CORE_MAX_BYTES)} B region`,
     );
   }
-  if (rodataBytes.length > LINUX_X64_RODATA_MAX_BYTES) {
+  if (rodataInput.length > LINUX_X64_RODATA_MAX_BYTES) {
     return fail(
       "rodata-too-large",
       0,
-      `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(LINUX_X64_RODATA_MAX_BYTES)} B region`,
+      `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(LINUX_X64_RODATA_MAX_BYTES)} B region`,
     );
   }
+
+  const coreValidated = validateLinuxByteArray(opts.coreBytes, "core-invalid-byte", "coreBytes");
+  if (!coreValidated.ok) {
+    return coreValidated;
+  }
+  const rodataValidated = validateLinuxByteArray(rodataInput, "rodata-invalid-byte", "rodataBytes");
+  if (!rodataValidated.ok) {
+    return rodataValidated;
+  }
+  const coreBuf = coreValidated.bytes;
+  const rodataBuf = rodataValidated.bytes;
 
   // Enforce hard audited shim ceilings before stamping.
   const shimStats = measureLinuxX64ShimStats();
@@ -153,12 +182,22 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   const needThunkBody = new Set<number>(enabledSlots);
   if (enabledSlots.has(17)) needThunkBody.add(3);
 
+  const requestedCpuLevel = opts.cpuLevel ?? "x86-64-v1";
+  if (requestedCpuLevel !== "x86-64-v1") {
+    return fail(
+      "pack-cpu-level-unsupported",
+      0,
+      `Linux v1 portable shim enforces x86-64-v1 baseline (no startup CPUID/XGETBV gate for '${requestedCpuLevel}')`,
+    );
+  }
+
   const verifyOpts = {
     isa: "x86_64" as const,
-    bytes: opts.coreBytes,
+    bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: opts.entryMode ?? "core-program",
     maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
+    cpuLevel: requestedCpuLevel,
   };
 
   const coreRes = verifyCore(verifyOpts);
@@ -205,17 +244,15 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   }
 
   // Stamp core bytes verbatim at 0x4000.
-  for (let i = 0; i < opts.coreBytes.length; i++) {
-    image[LINUX_X64_CORE_VA + i] = opts.coreBytes[i]!;
-  }
+  image.set(coreBuf, LINUX_X64_CORE_VA);
 
   // Stamp rodata bytes verbatim at 0x18000 (rest of 0x18000..0x1BFFF stays 0x00).
-  for (let i = 0; i < rodataBytes.length; i++) {
-    image[LINUX_X64_RODATA_VA + i] = rodataBytes[i]!;
+  if (rodataBuf.length > 0) {
+    image.set(rodataBuf, LINUX_X64_RODATA_VA);
   }
 
-  const coreSha = sha256Bytes(Uint8Array.from(opts.coreBytes));
-  const rodataSha = sha256Bytes(Uint8Array.from(rodataBytes));
+  const coreSha = sha256Bytes(coreBuf);
+  const rodataSha = sha256Bytes(rodataBuf);
   const subjectDigest = computeVerifiedSubjectDigest({
     isa: "x86_64",
     cpu_level: opts.cpuLevel ?? "x86-64-v1",
@@ -237,6 +274,8 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: computeLinuxX64TemplateDigest(),

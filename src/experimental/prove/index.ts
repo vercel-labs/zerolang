@@ -50,6 +50,7 @@ export {
   type PathCoverageSolveStatus,
 } from "./path-coverage.ts";
 export {
+  buildJumpTableCacheBindings,
   clearProofCache,
   computeProofCacheKey,
   defaultProveCacheDir,
@@ -68,6 +69,9 @@ export {
   type CachedProofRecord,
   type CachedVcReport,
   type ClearProofCacheResult,
+  type ProofCacheJumpTableBinding,
+  type ProofCacheJumpTablePadKind,
+  type ProofCacheJumpTableTarget,
   type ProofCacheCalleeRef,
   type ProofCacheKeyInputs,
   type ProofCacheReceipt,
@@ -85,26 +89,76 @@ export {
   type ProofCounterexampleSource,
   type ProofCounterexampleValue,
 } from "./counterexample.ts";
-export { PROVE_FEATURE } from "./cli.ts";
+export {
+  MAX_VERIFY_RECEIPT_FILE_BYTES,
+  MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES,
+  VERIFY_RECEIPT_REPORT_SCHEMA,
+  verifyProofReceiptFile,
+  type VerifyReceiptOptions,
+  type VerifyReceiptResult,
+} from "./verify-receipt.ts";
+export { PROVE_FEATURE, checkProveCacheReadOnly, runProveReadOnly, type ProveCacheProbeResult } from "./cli.ts";
+export {
+  createExperimentalLspProofHook,
+  runExperimentalProveLsp,
+  type LspProofHookOptions,
+  type LspProofStatus,
+} from "./lsp-bridge.ts";
+export {
+  emptyCompactScope,
+  formatCompactExpr,
+  formatCompactExprInScope,
+  formatCompactSpecJson,
+  MAX_COMPACT_DEPTH,
+  MAX_COMPACT_EXPR_CHARS,
+  MAX_COMPACT_TOKENS,
+  parseCompactExpr,
+  parseCompactSpecJson,
+  scopeFromSpec,
+  specExprToCanonicalJson,
+  type CompactExprParseResult,
+  type CompactExprScope,
+  type CompactSpecRoundtripResult,
+} from "./compact-expr.ts";
+export {
+  buildProofScaffold,
+  PROVE_SCAFFOLD_SCHEMA,
+  type BuildScaffoldOptions,
+  type BuildScaffoldResult,
+  type ProofScaffoldReport,
+  type ScaffoldAnalysis,
+  type ScaffoldExprJson,
+  type ScaffoldHintsJson,
+  type ScaffoldInvariantJson,
+  type ScaffoldLoopSummary,
+} from "./scaffold.ts";
 export {
   buildProveDag,
   buildTargetProveArgs,
   defaultProveAllJobs,
   discoverProveAllTargetsInDir,
   executeProveAllDag,
+  formatProveAllEventJson,
   loadProveAllManifest,
   MAX_PROVE_ALL_DEPS_PER_TARGET,
   MAX_PROVE_ALL_MANIFEST_BYTES,
   MAX_PROVE_ALL_SCAN_DEPTH,
   MAX_PROVE_ALL_SCAN_DIRS,
   MAX_PROVE_ALL_TARGETS,
+  PROVE_ALL_EVENT_SCHEMA,
   PROVE_ALL_MANIFEST_SCHEMA,
   PROVE_ALL_REPORT_SCHEMA,
   type ProveAllDagResult,
+  type ProveAllErrorEvent,
+  type ProveAllOutputFormat,
   type ProveAllReport,
   type ProveAllRunner,
   type ProveAllSharedOptions,
+  type ProveAllStartEvent,
+  type ProveAllStreamEvent,
+  type ProveAllSummaryEvent,
   type ProveAllTargetOutcome,
+  type ProveAllTargetResultEvent,
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
 export {
@@ -206,6 +260,7 @@ export {
   resolveSolver,
   resolveSolverExecutable,
   resolveSolverPlan,
+  SOLVER_INSTALL_HINT,
   runSmt2,
   sha256Smt,
   solverSpawnEnv,

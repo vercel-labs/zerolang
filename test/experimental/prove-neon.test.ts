@@ -395,10 +395,11 @@ test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", eqHex, "--contract", eqContract, "--spec", eqSpec, "--solver", "none",
     ]);
-    assert.equal(eqEmit.status, 0, eqEmit.stdout + eqEmit.stderr);
-    const eqJson = JSON.parse(eqEmit.stdout) as { ok: boolean; verdict: string; profile: string };
-    assert.equal(eqJson.ok, true);
-    assert.equal(eqJson.verdict, "EMITTED");
+    assert.equal(eqEmit.status, 1, eqEmit.stdout + eqEmit.stderr);
+    const eqJson = JSON.parse(eqEmit.stdout) as { ok: boolean; verdict: string; code: string; profile: string };
+    assert.equal(eqJson.ok, false);
+    assert.equal(eqJson.verdict, "UNPROVED");
+    assert.equal(eqJson.code, "prove-no-solver");
     assert.equal(eqJson.profile, "zerolang-neon-arm64-v1");
 
     // 2. 16-byte NEON memchr16_shrn nibble-mask kernel (dup + ld1 + cmeq + shrn + fmov)
@@ -447,8 +448,8 @@ test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", shrnHex, "--contract", shrnContract, "--spec", shrnSpec, "--solver", "none",
     ]);
-    assert.equal(shrnEmit.status, 0, shrnEmit.stdout + shrnEmit.stderr);
-    assert.equal((JSON.parse(shrnEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(shrnEmit.status, 1, shrnEmit.stdout + shrnEmit.stderr);
+    assert.equal((JSON.parse(shrnEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     // 3. Post-index `ld1 {v1.16b}, [x0], #16` + `shrn` + `fmov` + `rbit` + `clz` + `lsr #2` byte-index scan
     const postScanWords = [
@@ -507,8 +508,8 @@ test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", postHex, "--contract", postContract, "--spec", postSpec, "--solver", "none",
     ]);
-    assert.equal(postEmit.status, 0, postEmit.stdout + postEmit.stderr);
-    assert.equal((JSON.parse(postEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(postEmit.status, 1, postEmit.stdout + postEmit.stderr);
+    assert.equal((JSON.parse(postEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     // 4. Looping post-index `ld1 {v1.16b}, [x0], #16` 64-byte chunk scanner (4 x 16B chunks, returns 1 if needle found else 0)
     //   0x00: mov  x3, x0                ; aa0003e3  (keep base pointer)
@@ -655,8 +656,8 @@ test("ARM64 NEON kernels (memeq16, memchr16_shrn, ld1 post-index scan, ld1 post-
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", opsHex, "--contract", opsContract, "--spec", opsSpec, "--solver", "none",
     ]);
-    assert.equal(opsEmit.status, 0, opsEmit.stdout + opsEmit.stderr);
-    assert.equal((JSON.parse(opsEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(opsEmit.status, 1, opsEmit.stdout + opsEmit.stderr);
+    assert.equal((JSON.parse(opsEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     if (HAS_Z3) {
       for (const [label, h, c, s] of [
@@ -1173,8 +1174,8 @@ test("pairwise add-long (saddlp/uaddlp/sadalp/uadalp): oracle operands, aliasing
         "--experimental=prove", "prove", "--target", "linux-aarch64",
         "--hex", h, "--contract", c, "--spec", s, "--solver", "none",
       ]);
-      assert.equal(emitRes.status, 0, `${label}: ${emitRes.stdout}${emitRes.stderr}`);
-      assert.equal((JSON.parse(emitRes.stdout) as { verdict: string }).verdict, "EMITTED");
+      assert.equal(emitRes.status, 1, `${label}: ${emitRes.stdout}${emitRes.stderr}`);
+      assert.equal((JSON.parse(emitRes.stdout) as { verdict: string }).verdict, "UNPROVED");
     }
 
     if (HAS_Z3) {

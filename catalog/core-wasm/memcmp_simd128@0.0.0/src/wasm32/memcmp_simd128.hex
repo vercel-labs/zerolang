@@ -1,0 +1,42 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 08                                                                               ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                             ; (i32, i32, i32) -> i32
+0012: 03 02                                                                               ; function section
+0014: 01 00                                                                               ; 1 func: type 0
+0016: 05 04                                                                               ; memory section
+0018: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001c: 07 1b                                                                               ; export section
+001e: 02                                                                                  ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0028: 0e 6d 65 6d 63 6d 70 5f 73 69 6d 64 31 32 38 00 00                                  ; export "memcmp_simd128" func 0
+0039: 0a c8 01                                                                            ; code section
+003c: 01                                                                                  ; 1 body
+003d: c5 01                                                                               ; body size
+003f: 01 05 7f                                                                            ; 5 i32 locals: 3=i, 4=limit, 5=mask, 6=pa, 7=pb
+0042: 20 02 41 80 20 4b 04 40 41 80 7e 0f 0b                                              ; len > 4096 -> -256
+004f: 20 00 41 80 80 04 20 02 6b 4b 20 01 41 80 80 04 20 02 6b 4b 72 04 40 41 80 7e 0f 0b ; a/b OOB -> -256
+006b: 20 02 41 70 71 21 04                                                                ; limit = len & -16
+0072: 02 40                                                                               ; block $tail
+0074: 03 40                                                                               ; loop $vloop
+0076: 20 03 20 04 4f 0d 01                                                                ; i >=u limit break $tail
+007d: 20 00 20 03 6a 22 06 41 f0 ff 03 4b 0d 01                                           ; pa = a+i > 65520 break
+008b: 20 01 20 03 6a 22 07 41 f0 ff 03 4b 0d 01                                           ; pb = b+i > 65520 break
+0099: 20 06 fd 00 00 00 20 07 fd 00 00 00 fd 24 fd 64 22 05                               ; mask = bitmask(ne(load(pa), load(pb)))
+00ab: 04 40 0c 02 0b                                                                      ; if mask != 0 break $tail
+00b0: 20 03 41 10 6a 21 03                                                                ; i += 16
+00b7: 0c 00                                                                               ; br $vloop
+00b9: 0b                                                                                  ; end loop
+00ba: 0b                                                                                  ; end block
+00bb: 02 40                                                                               ; block $done
+00bd: 03 40                                                                               ; loop $sloop
+00bf: 20 03 20 02 4f 0d 01                                                                ; i >=u len break $done
+00c6: 20 00 20 03 6a 22 06 41 80 80 04 4f 0d 01                                           ; pa >= 65536 break
+00d4: 20 01 20 03 6a 22 07 41 80 80 04 4f 0d 01                                           ; pb >= 65536 break
+00e2: 20 06 2d 00 00 20 07 2d 00 00 6b 22 05 04 40 20 05 0f 0b                            ; diff = a[i] - b[i]; if != 0 return diff
+00f5: 20 03 41 01 6a 21 03                                                                ; i += 1
+00fc: 0c 00                                                                               ; br $sloop
+00fe: 0b                                                                                  ; end loop
+00ff: 0b                                                                                  ; end block
+0100: 41 00 0f                                                                            ; return 0
+0103: 0b                                                                                  ; end

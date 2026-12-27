@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { archById } from "../arch/descriptor.ts";
 import { placementTargets } from "../catalog/place.ts";
+import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import {
@@ -23,7 +24,10 @@ import {
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import type { AllowedRangeSyscalls } from "../verify/syscalls.ts";
+import { hasElfMagic } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { SpanDecodeOptions } from "../verify/span-decode-memo.ts";
+import type { VerifyCacheCapability } from "../verify/cache.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
 import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
@@ -152,8 +156,23 @@ export function verifyRangeWithWaivers(
   windows: readonly WaiverWindow[] | null,
   jumpTableCtx: JumpTableContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
+  verifyCache: VerifyCacheCapability | null = null,
 ): RangeWaiverScan {
-  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows, jumpTableCtx, null, allowedSyscalls);
+  const res = verifyLeaf(
+    bytes,
+    profile,
+    callCtx,
+    null,
+    null,
+    "bytes",
+    windows,
+    jumpTableCtx,
+    null,
+    allowedSyscalls,
+    decodeOptions,
+    windows !== null && windows.length > 0 ? null : verifyCache,
+  );
   const waived: WaivedViolation[] = [];
   for (let i = 0; i < res.waived.length; i++) {
     const site = res.waived[i] as WaivedSite;
@@ -186,6 +205,15 @@ export function verifyRangeWithWaivers(
   };
 }
 
+/**
+ * Pre-read and pre-validated `exceptions.json` snapshot captured once by `verifyProject` and
+ * forwarded into `auditProject`, avoiding a duplicate disk read and parse and closing the
+ * TOCTOU gap between range waiver verification and ledger auditing.
+ */
+export type ExceptionsSnapshot =
+  | { kind: "absent" }
+  | { kind: "present"; text: string; sha256: string; ledger: ExceptionsLedger };
+
 export type AuditOptions = {
   project: Project;
   sourceText?: string | null;
@@ -201,6 +229,8 @@ export type AuditOptions = {
   waivedSites?: readonly RangeFailureFact[] | null;
   /** Optional map of `exception.id -> fuzz hit count` from a fuzz coverage run. */
   fuzzHitsById?: ReadonlyMap<string, number> | null;
+  /** Optional pre-read, pre-parsed `exceptions.json` snapshot from `verifyProject`. */
+  exceptionsSnapshot?: ExceptionsSnapshot | null;
 };
 
 function emptyByKind(): Record<string, number> {
@@ -212,8 +242,10 @@ function emptyByKind(): Record<string, number> {
 }
 
 function totalCodeBytesOf(project: Project): number {
+  const canExcludeData = hasElfMagic(project.app) || isWasmTarget(project.file.target);
   let total = 0;
   for (const range of project.file.ranges) {
+    if (canExcludeData && range.kind === "data") continue;
     total += range.used_length;
   }
   return total;
@@ -251,12 +283,26 @@ function verifyRangeForAudit(
       waived: [],
     };
   }
-  const targets = placementTargets(project.app, project.file.ranges);
-  const callCtx =
-    targets.ok && targets.targets.length > 0
-      ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
-      : null;
   const bytes = usedBytes(project.app, range);
+  const targets = placementTargets(project.app, project.file.ranges);
+  let callCtx: CallContext | null = null;
+  if (targets.ok && targets.targets.length > 0) {
+    const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+    if (callerVaRes.ok === false) {
+      return {
+        ok: false,
+        verdict: {
+          range_id: range.range_id,
+          ok: false,
+          code: callerVaRes.code,
+          offset: range.file_offset,
+          message: callerVaRes.message,
+        },
+        waived: [],
+      };
+    }
+    callCtx = { callerRangeId: range.range_id, callerVa: callerVaRes.vaddr, targets: targets.targets };
+  }
   return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, windows);
 }
 
@@ -309,37 +355,22 @@ export function auditProject(options: AuditOptions): AuditReport {
   const problems: AuditProblem[] = [];
   const audited: AuditedException[] = [];
 
-  const fileRes = readProjectExceptions(project.dir);
-  if (fileRes.kind === "error") {
-    return {
-      ok: false,
-      code: fileRes.code,
-      message: fileRes.message,
-      project: project.dir,
-      exceptions_sha256: null,
-      total_exceptions: 0,
-      max_exceptions: 0,
-      by_kind: byKind,
-      unsafe_bytes: 0,
-      total_code_bytes: totalCodeBytes,
-      unsafe_byte_pct: 0,
-      exceptions: [],
-      problems: [{ code: fileRes.code, id: null, range_id: null, offset: null, message: fileRes.message }],
-    };
-  }
-
   let ledger: ExceptionsLedger | null = null;
   let exceptionsSha256: string | null = null;
-  if (fileRes.kind === "present") {
-    exceptionsSha256 = fileRes.sha256;
-    const parsed = parseExceptionsJson(fileRes.text);
-    if (parsed.ok === false) {
+  if (options.exceptionsSnapshot !== undefined && options.exceptionsSnapshot !== null) {
+    if (options.exceptionsSnapshot.kind === "present") {
+      exceptionsSha256 = options.exceptionsSnapshot.sha256;
+      ledger = options.exceptionsSnapshot.ledger;
+    }
+  } else {
+    const fileRes = readProjectExceptions(project.dir);
+    if (fileRes.kind === "error") {
       return {
         ok: false,
-        code: parsed.code,
-        message: parsed.message,
+        code: fileRes.code,
+        message: fileRes.message,
         project: project.dir,
-        exceptions_sha256: exceptionsSha256,
+        exceptions_sha256: null,
         total_exceptions: 0,
         max_exceptions: 0,
         by_kind: byKind,
@@ -347,10 +378,32 @@ export function auditProject(options: AuditOptions): AuditReport {
         total_code_bytes: totalCodeBytes,
         unsafe_byte_pct: 0,
         exceptions: [],
-        problems: [{ code: parsed.code, id: null, range_id: null, offset: null, message: parsed.message }],
+        problems: [{ code: fileRes.code, id: null, range_id: null, offset: null, message: fileRes.message }],
       };
     }
-    ledger = parsed.ledger;
+
+    if (fileRes.kind === "present") {
+      exceptionsSha256 = fileRes.sha256;
+      const parsed = parseExceptionsJson(fileRes.text);
+      if (parsed.ok === false) {
+        return {
+          ok: false,
+          code: parsed.code,
+          message: parsed.message,
+          project: project.dir,
+          exceptions_sha256: exceptionsSha256,
+          total_exceptions: 0,
+          max_exceptions: 0,
+          by_kind: byKind,
+          unsafe_bytes: 0,
+          total_code_bytes: totalCodeBytes,
+          unsafe_byte_pct: 0,
+          exceptions: [],
+          problems: [{ code: parsed.code, id: null, range_id: null, offset: null, message: parsed.message }],
+        };
+      }
+      ledger = parsed.ledger;
+    }
   }
 
   // Parse inline `@unsafe` source markers when `--source` is supplied.

@@ -1,0 +1,56 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 0d                                                                ; type section, 13 bytes
+000a: 01 60 08 7f 7f 7f 7f 7f 7f 7f 7f 01 7f                               ; 1 type: (src, dst, h, w, out_y0, out_h, stride, pad) -> (status)
+0017: 03 02                                                                ; function section, 2 bytes
+0019: 01 00                                                                ; 1 function, type 0
+001b: 05 04                                                                ; memory section, 4 bytes
+001d: 01 01 01 01                                                          ; 1 memory, min 1, max 1
+0021: 07 1b                                                                ; export section, 27 bytes
+0023: 02 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" -> mem 0
+002d: 0e 69 6d 32 63 6f 6c 5f 33 78 33 5f 66 33 32 00 00                   ; export "im2col_3x3_f32" -> func 0
+003e: 0a cc 03                                                             ; code section, 460 bytes
+0041: 01 c9 03                                                             ; 1 body, 457 bytes
+0044: 01 0d 7f                                                             ; locals: 8..20 i32 (sh,oh_tot,ow,sb,db,dp,ty,ox,ky,kx,iy,ix,sa)
+0047: 20 02 45 20 02 41 80 01 4b 72 04 40 41 01 0f 0b                      ; if h == 0 || h >u 128 return 1
+0057: 20 03 45 20 03 41 80 01 4b 72 04 40 41 01 0f 0b                      ; if w == 0 || w >u 128 return 1
+0067: 20 06 45 20 06 41 02 4b 72 04 40 41 01 0f 0b                         ; if stride == 0 || stride >u 2 return 1
+0076: 20 07 41 01 4b 04 40 41 01 0f 0b                                     ; if pad >u 1 return 1
+0081: 20 02 20 07 41 01 74 6a 41 03 49 04 40 41 01 0f 0b                   ; if h + 2*pad <u 3 return 1
+0092: 20 03 20 07 41 01 74 6a 41 03 49 04 40 41 01 0f 0b                   ; if w + 2*pad <u 3 return 1
+00a3: 20 06 41 01 6b 21 08                                                 ; sh = stride - 1 (0 or 1)
+00aa: 20 02 20 07 41 01 74 6a 41 03 6b 20 08 76 41 01 6a 21 09             ; oh_tot = ((h + 2*pad - 3) >> sh) + 1
+00bd: 20 03 20 07 41 01 74 6a 41 03 6b 20 08 76 41 01 6a 21 0a             ; ow = ((w + 2*pad - 3) >> sh) + 1
+00d0: 20 05 45 04 40 41 00 0f 0b                                           ; if out_h == 0 return 0
+00d9: 20 05 20 09 4b 04 40 41 01 0f 0b                                     ; if out_h >u oh_tot return 1
+00e4: 20 04 20 09 20 05 6b 4b 04 40 41 01 0f 0b                            ; if out_y0 >u oh_tot - out_h return 1
+00f2: 20 02 20 03 6c 41 02 74 21 0b                                        ; sb = h * w * 4 (<= 65536)
+00fc: 20 05 20 0a 6c 41 09 6c 22 0c 41 80 80 01 4b 04 40 41 01 0f 0b       ; dst_elems = out_h*ow*9; if >u 16384 return 1
+0111: 20 0c 41 02 74 21 0c                                                 ; db = dst_elems * 4 (<= 65536)
+0118: 20 00 41 80 80 04 20 0b 6b 4b 04 40 41 01 0f 0b                      ; if src >u 65536 - sb return 1
+0128: 20 01 41 80 80 04 20 0c 6b 4b 04 40 41 01 0f 0b                      ; if dst >u 65536 - db return 1
+0138: 20 01 20 00 20 0b 6a 49 20 00 20 01 20 0c 6a 49 71 04 40 41 01 0f 0b ; reject overlap(dst, src)
+014f: 20 01 21 0d                                                          ; dp = dst
+0153: 03 40                                                                ; loop ty = 0 .. out_h - 1
+0155: 41 00 21 0f                                                          ; ox = 0
+0159: 03 40                                                                ; loop ox = 0 .. ow - 1
+015b: 41 00 21 10                                                          ; ky = 0
+015f: 03 40                                                                ; loop ky = 0 .. 2
+0161: 20 04 20 0e 6a 20 06 6c 20 10 6a 20 07 6b 21 12                      ; iy = (out_y0 + ty)*stride + ky - pad
+0171: 41 00 21 11                                                          ; kx = 0
+0175: 03 40                                                                ; loop kx = 0 .. 2
+0177: 20 0d 41 fc ff 03 4b 04 40 41 01 0f 0b                               ; if dp >u 65532 return 1
+0184: 20 0f 20 06 6c 20 11 6a 20 07 6b 21 13                               ; ix = ox*stride + kx - pad
+0191: 20 12 20 02 49 20 13 20 03 49 71 04 40                               ; if iy <u h & ix <u w
+019e: 20 00 20 12 20 03 6c 20 13 6a 41 02 74 6a 22 14                      ; sa = src + (iy*w + ix)*4
+01ae: 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if sa >u 65532 return 1
+01b9: 20 0d 20 14 2a 02 00 38 02 00                                        ; f32.store(dp, f32.load(sa))
+01c3: 05                                                                   ; else (zero pad)
+01c4: 20 0d 43 00 00 00 00 38 02 00                                        ; f32.store(dp, 0.0)
+01ce: 0b                                                                   ; end if
+01cf: 20 0d 41 04 6a 21 0d                                                 ; dp += 4
+01d6: 20 11 41 01 6a 22 11 41 03 49 0d 00 0b                               ; kx += 1; br_if (kx <u 3); end
+01e3: 20 10 41 01 6a 22 10 41 03 49 0d 00 0b                               ; ky += 1; br_if (ky <u 3); end
+01f0: 20 0f 41 01 6a 22 0f 20 0a 49 0d 00 0b                               ; ox += 1; br_if (ox <u ow); end
+01fd: 20 0e 41 01 6a 22 0e 20 05 49 0d 00 0b                               ; ty += 1; br_if (ty <u out_h); end
+020a: 41 00 0b                                                             ; return 0, end

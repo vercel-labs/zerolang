@@ -8,6 +8,7 @@
 import { sliceHex } from "../verify/bytes.ts";
 import { splitComment } from "../verify/parse-hex.ts";
 import { analyzeHexText } from "./analyze.ts";
+import type { WasmFeatureSet } from "../wasm/types.ts";
 import { parseNonNegativeOffset } from "./parse.ts";
 import { estimateTokens } from "./tokens.ts";
 import type {
@@ -108,8 +109,9 @@ export function sliceHexText(
   file: string,
   target: HexIndexArchId,
   options: SliceOptions,
+  wasmFeatures?: WasmFeatureSet,
 ): SliceResult {
-  const analyzedRes = analyzeHexText(text, file, target, options.base);
+  const analyzedRes = analyzeHexText(text, file, target, options.base, undefined, wasmFeatures);
   if (analyzedRes.ok === false) {
     return analyzedRes;
   }
@@ -273,9 +275,9 @@ export function sliceHexText(
       if (insn.line < effectiveStart || insn.line > effectiveEnd) continue;
       const list = disasmByLine.get(insn.line);
       if (list === undefined) {
-        disasmByLine.set(insn.line, [insn.mnemonic]);
+        disasmByLine.set(insn.line, [insn.disasm]);
       } else {
-        list.push(insn.mnemonic);
+        list.push(insn.disasm);
       }
     }
   }

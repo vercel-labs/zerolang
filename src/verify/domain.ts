@@ -15,6 +15,8 @@ export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 /** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
 export const MAX_TRACKED_SPILL_SLOTS = 32;
+/** Maximum live synthetic `rodata#ret` regions per FlowState (prevents per-call region state blowup). */
+export const MAX_SYNTHETIC_RODATA_REGIONS = 16;
 export const WIDEN_CAP = 8192;
 export const MAX_WALKS = 6;
 export const WALK_CAP = 16777216;
@@ -124,6 +126,33 @@ function canonicalBases(base: string, bases?: readonly string[]): { base: string
 }
 
 export type NonZeroWidth = 8 | 16 | 32 | 64;
+export type SIntWidth = 32 | 64;
+
+export const SINT32_MIN = -2147483648;
+export const SINT32_MAX = 2147483647;
+export const SINT64_MIN = -MAX_TRACKED;
+export const SINT64_MAX = MAX_TRACKED;
+
+export function sintMin(width: SIntWidth): number {
+  return width === 32 ? SINT32_MIN : SINT64_MIN;
+}
+
+export function sintMax(width: SIntWidth): number {
+  return width === 32 ? SINT32_MAX : SINT64_MAX;
+}
+
+/**
+ * Signed machine-width integer interval (`width: 32 | 64`) strictly separate from unsigned `IntVal`.
+ * Invariant: `lo < 0`, `sintMin(width) <= lo <= hi <= sintMax(width)`. Non-negative ranges
+ * normalize directly to unsigned `IntVal` via `sintVal()`.
+ */
+export type SIntVal = {
+  tag: "sint";
+  width: SIntWidth;
+  lo: number;
+  hi: number;
+  align: number;
+};
 
 export type IntVal = {
   tag: "int";
@@ -143,13 +172,21 @@ export type IntVal = {
    * every wider slice `w2 >= w` is also non-zero, while any narrower slice `w2 < w` is not.
    */
   nonZeroWidth?: NonZeroWidth;
+  /** Upper bound on active bit width (`0..64`): proven `0 <= val < 2^maxBitWidth`. */
+  maxBitWidth?: number;
 };
 
 export type RegVal =
   | PtrVal
   | IntVal
+  | SIntVal
   | { tag: "saved"; origReg: number }
-  | { tag: "top"; nonZeroWidth?: NonZeroWidth };
+  | { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+
+/** Compile-time exhaustiveness guard for `switch (v.tag)` over `RegVal`. */
+export function assertNever(x: never): never {
+  throw new Error(`unexpected RegVal variant: ${String(x)}`);
+}
 
 /**
  * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
@@ -257,8 +294,39 @@ export type RegionState = {
   spanBias?: number;
 };
 
+export const MAX_REG_BOUNDS = 16;
+export const MAX_REG_DIFFS = 8;
+export const MAX_REG_SUM_LEN = 8;
+
+/** Exact unsigned integer inequality `v(lo) + offset <= v(hi)` with `offset >= 0` and `(v(hi) - v(lo)) % modDiff == 0`. */
+export type RegBound = { lo: number; hi: number; offset: number; modDiff?: number };
+
+/** Exact integer difference `v(a) == v(b) + delta` between two GPRs. */
+export type RegDiff = { a: number; b: number; delta: number };
+
+/**
+ * Sum relation against `L` (length of `lengthRegion`):
+ * `exact ? v(a) + v(b) == L + slack : v(a) + v(b) <= L + slack` (`|slack| <= 64`),
+ * with optional `(L - (v(a) + v(b))) % modDiff == 0` when `slack == 0`.
+ */
+export type RegSumLen = { a: number; b: number; slack: number; exact: boolean; modDiff?: number };
+
+/**
+ * Tracks a two's-complement negative gap `v(reg) === (v(counter) + (remReg >= 0 ? v(remReg) : 0) + slack - r0 - L) mod 2^64`
+ * where `0 <= r0 <= maxRem` and `v(counter) + (remReg >= 0 ? v(remReg) : 0) <= L` (after `sub reg, len; jae`).
+ */
+export type NegLenGap = {
+  reg: number;
+  counter: number;
+  remReg: number;
+  maxRem: number;
+  slack: number;
+  /** True only when `v(reg)` has been proven strictly negative (non-zero mod 2^64), e.g. via `sub r8, L; jae`. */
+  strictlyNeg: boolean;
+};
+
 export type CmpOperand =
-  | { kind: "reg"; reg: number; sub: string }
+  | { kind: "reg"; reg: number; sub: string; offset?: number }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
@@ -288,6 +356,16 @@ export type FlowState = {
    * the one the routine was handed.
    */
   written: boolean[];
+  /** Bounded register-pair upper bounds `v(lo) + offset <= v(hi)`. */
+  regLeq?: RegBound[];
+  /** Bounded register-pair exact differences `v(a) == v(b) + delta`. */
+  regDiffs?: RegDiff[];
+  /** Bounded register-pair sums against `L`: `v(a) + v(b) <= L + slack` (or `==`). */
+  regSumLen?: RegSumLen[];
+  /** Power-of-two mask `k - 1` when register `i` holds `L & (k - 1)` (0 if unknown). */
+  lenModMasks?: Map<number, number>;
+  /** Exact two's-complement negative gap `reg = counter - L` (optional, single active tracker). */
+  negLenGap?: NegLenGap;
 };
 
 /** The written set at entry: no register has been written yet. */
@@ -567,6 +645,102 @@ export function regionLogicalId(id: string): string {
   return hash < 0 ? id : id.slice(0, hash);
 }
 
+/** True for synthetic anonymous read-only regions synthesized for `region: "rodata"` call returns. */
+export function isSyntheticRoRegionId(id: string): boolean {
+  return id.startsWith("rodata#ret");
+}
+
+/**
+ * Prunes unreferenced synthetic `rodata#ret` regions from `next.regions` and enforces
+ * `MAX_SYNTHETIC_RODATA_REGIONS`, soundly demoting any pointer referencing an evicted
+ * synthetic region to `top` so verifier state stays strictly bounded.
+ */
+export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
+  let hasSynthetic = false;
+  for (let i = 0; i < next.regions.length; i++) {
+    if (isSyntheticRoRegionId(next.regions[i]!.id)) {
+      hasSynthetic = true;
+      break;
+    }
+  }
+  if (!hasSynthetic) {
+    return;
+  }
+  const referenced = new Set<string>();
+  const markPtr = (v: RegVal): void => {
+    if (v.tag !== "ptr") return;
+    if (v.bases !== undefined) {
+      for (let i = 0; i < v.bases.length; i++) {
+        const b = v.bases[i] as string;
+        if (isSyntheticRoRegionId(b)) referenced.add(b);
+      }
+    } else if (isSyntheticRoRegionId(v.base)) {
+      referenced.add(v.base);
+    }
+  };
+  for (let i = 0; i < next.regs.length; i++) {
+    markPtr(next.regs[i] as RegVal);
+  }
+  for (const slot of next.frame.slots.values()) {
+    if (slot.kind === "spill") {
+      markPtr(slot.value);
+    }
+  }
+  if (next.frame.callerSlots !== undefined) {
+    for (const cs of next.frame.callerSlots.values()) {
+      if (cs.initialized) {
+        markPtr(cs.value);
+      }
+    }
+  }
+
+  const kept: RegionState[] = [];
+  let syntheticKept = 0;
+  let evicted: Set<string> | null = null;
+  for (let i = 0; i < next.regions.length; i++) {
+    const reg = next.regions[i] as RegionState;
+    if (!isSyntheticRoRegionId(reg.id)) {
+      kept.push(reg);
+      continue;
+    }
+    if (!referenced.has(reg.id)) {
+      continue;
+    }
+    if (syntheticKept < MAX_SYNTHETIC_RODATA_REGIONS) {
+      kept.push(reg);
+      syntheticKept += 1;
+    } else {
+      if (evicted === null) evicted = new Set<string>();
+      evicted.add(reg.id);
+    }
+  }
+  if (kept.length !== next.regions.length) {
+    next.regions = kept;
+  }
+  if (evicted !== null) {
+    const hasEvicted = (v: RegVal): boolean => {
+      if (v.tag !== "ptr") return false;
+      if (v.bases !== undefined) {
+        for (let i = 0; i < v.bases.length; i++) {
+          if (evicted.has(v.bases[i] as string)) return true;
+        }
+        return false;
+      }
+      return evicted.has(v.base);
+    };
+    for (let i = 0; i < next.regs.length; i++) {
+      if (hasEvicted(next.regs[i] as RegVal)) {
+        next.regs[i] = topVal();
+      }
+    }
+    for (const [depth, slot] of next.frame.slots) {
+      if (slot.kind === "spill" && hasEvicted(slot.value)) {
+        next.frame.slots.set(depth, { kind: "local" });
+      }
+    }
+  }
+}
+
 function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -596,6 +770,7 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
 
 /** Two declarations of one region agree on the tighter bounds and on write permission. */
 export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]): RegionState[] {
+  if (a === b) return a as RegionState[];
   const out: RegionState[] = [];
   for (const left of a) {
     let seen = false;
@@ -632,6 +807,7 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
 }
 
 export function equalRegions(a: readonly RegionState[], b: readonly RegionState[]): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
   for (const left of a) {
     let found = false;
@@ -690,6 +866,76 @@ export function tightenLowerRel(old: number | null, next: number): number {
   return next > old ? next : old;
 }
 
+/** Exact unsigned bit length of a non-negative 32-bit integer (`0..32`). */
+export function bitWidthOfNonNeg(n: number): number {
+  if (n <= 0) return 0;
+  if (n >= 0xffffffff) return 32;
+  let w = 0;
+  let cur = n >>> 0;
+  while (cur !== 0) {
+    w += 1;
+    cur >>>= 1;
+  }
+  return w;
+}
+
+/** Proven upper bound on active bit width (`0..64`) of `v`. */
+export function effectiveMaxBitWidth(v: RegVal): number {
+  if (v.tag === "int") {
+    const fromHi = bitWidthOfNonNeg(v.hi);
+    if (v.maxBitWidth !== undefined && v.maxBitWidth < fromHi) {
+      return v.maxBitWidth;
+    }
+    return fromHi;
+  }
+  if (v.tag === "top") {
+    return v.maxBitWidth !== undefined && v.maxBitWidth >= 0 && v.maxBitWidth < 64 ? v.maxBitWidth : 64;
+  }
+  return 64;
+}
+
+export function joinMaxBitWidth(a: number, b: number): number | undefined {
+  const m = a >= b ? a : b;
+  return m < 64 ? m : undefined;
+}
+
+/**
+ * Computes the sound result of a logical right shift (`shr` / `lsr`) by a constant shift count
+ * at `opWidth` (`32 | 64`). Only an **effective nonzero** shift count (`(k & 31) > 0` for 32-bit,
+ * `(k & 63) > 0` for 64-bit) reduces `maxBitWidth`. A zero or unknown shift never claims progress.
+ */
+export function shrConstVal(v: RegVal, rawCount: number, opWidth: 32 | 64): RegVal {
+  const eff = opWidth === 32 ? rawCount & 31 : rawCount & 63;
+  if (eff === 0) {
+    if (v.tag === "int") return v;
+    if (v.tag === "top") return topVal(v.nonZeroWidth);
+    return topVal();
+  }
+  if (v.tag === "int") {
+    const hi32 = opWidth === 32 && v.hi > 0xffffffff ? 0xffffffff : v.hi;
+    const lo32 = opWidth === 32 && v.hi > 0xffffffff ? 0 : v.lo;
+    const factor = Math.pow(2, eff);
+    const nextLo = Math.floor(lo32 / factor);
+    const nextHi = Math.floor(hi32 / factor);
+    const srcBits = opWidth === 32 ? Math.min(32, effectiveMaxBitWidth(v)) : effectiveMaxBitWidth(v);
+    const nextBits = srcBits > eff ? srcBits - eff : 0;
+    return intVal(nextLo, nextHi, null, null, 1, undefined, nextBits < 64 ? nextBits : undefined);
+  }
+  if (v.tag === "top" || v.tag === "ptr" || v.tag === "saved") {
+    const srcBits = opWidth === 32 ? Math.min(32, effectiveMaxBitWidth(v)) : effectiveMaxBitWidth(v);
+    const nextBits = srcBits > eff ? srcBits - eff : 0;
+    if (nextBits === 0) {
+      return intVal(0, 0, null, null, MAX_ALIGN, undefined, 0);
+    }
+    if (nextBits <= 32) {
+      const hi = nextBits === 32 ? 0xffffffff : Math.pow(2, nextBits) - 1;
+      return intVal(0, hi, null, null, 1, undefined, nextBits);
+    }
+    return topVal(undefined, nextBits);
+  }
+  return topVal();
+}
+
 export function intVal(
   lo: number,
   hi: number,
@@ -697,40 +943,61 @@ export function intVal(
   maxMinusLen: number | null,
   align: number = 1,
   nonZeroWidth?: NonZeroWidth,
+  maxBitWidth?: number,
 ): RegVal {
+  const fromHi = bitWidthOfNonNeg(hi);
+  const bw = maxBitWidth !== undefined && maxBitWidth < fromHi ? maxBitWidth : undefined;
+  if (nonZeroWidth !== undefined && bw !== undefined) {
+    return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, nonZeroWidth, maxBitWidth: bw };
+  }
   if (nonZeroWidth !== undefined) {
     return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, nonZeroWidth };
+  }
+  if (bw !== undefined) {
+    return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, maxBitWidth: bw };
   }
   return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align };
 }
 
-export function topVal(nonZeroWidth?: NonZeroWidth): RegVal {
+export function topVal(nonZeroWidth?: NonZeroWidth, maxBitWidth?: number): RegVal {
+  const bw = maxBitWidth !== undefined && maxBitWidth >= 0 && maxBitWidth < 64 ? maxBitWidth : undefined;
+  if (nonZeroWidth !== undefined && bw !== undefined) {
+    return { tag: "top", nonZeroWidth, maxBitWidth: bw };
+  }
   if (nonZeroWidth !== undefined) {
     return { tag: "top", nonZeroWidth };
+  }
+  if (bw !== undefined) {
+    return { tag: "top", maxBitWidth: bw };
   }
   return { tag: "top" };
 }
 
 /** Narrowest low slice width proven non-zero for `v`, or `undefined` when zero is possible. */
 export function effectiveNonZeroWidth(v: RegVal): NonZeroWidth | undefined {
-  if (v.tag === "int") {
-    let best: NonZeroWidth | undefined = v.nonZeroWidth;
-    if (v.lo >= 1) {
-      const fromRange: NonZeroWidth =
-        v.hi <= 0xff ? 8 : v.hi <= 0xffff ? 16 : v.hi <= 0xffffffff ? 32 : 64;
-      if (best === undefined || fromRange < best) {
-        best = fromRange;
+  switch (v.tag) {
+    case "int": {
+      let best: NonZeroWidth | undefined = v.nonZeroWidth;
+      if (v.lo >= 1) {
+        const fromRange: NonZeroWidth =
+          v.hi <= 0xff ? 8 : v.hi <= 0xffff ? 16 : v.hi <= 0xffffffff ? 32 : 64;
+        if (best === undefined || fromRange < best) {
+          best = fromRange;
+        }
       }
+      return best;
     }
-    return best;
+    case "sint":
+      return v.hi < 0 ? v.width : undefined;
+    case "top":
+      return v.nonZeroWidth;
+    case "ptr":
+      return !v.nullable ? 64 : undefined;
+    case "saved":
+      return undefined;
+    default:
+      return assertNever(v);
   }
-  if (v.tag === "top") {
-    return v.nonZeroWidth;
-  }
-  if (v.tag === "ptr" && !v.nullable) {
-    return 64;
-  }
-  return undefined;
 }
 
 /** Joins two optional `nonZeroWidth` facts: keeps the wider (weaker) width only when both paths prove non-zero. */
@@ -744,17 +1011,191 @@ export function joinNonZeroWidth(
 
 /** Refines `v` with a proven non-zero slice of width `width` (`min(old, width)`). */
 export function withNonZeroWidth(v: RegVal, width: NonZeroWidth): RegVal {
-  if (v.tag === "int") {
-    const nextNz: NonZeroWidth =
-      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz);
+  switch (v.tag) {
+    case "int": {
+      const nextNz: NonZeroWidth =
+        v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+      return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz, v.maxBitWidth);
+    }
+    case "top": {
+      const nextNz: NonZeroWidth =
+        v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+      return topVal(nextNz, v.maxBitWidth);
+    }
+    case "sint":
+    case "ptr":
+    case "saved":
+      return v;
+    default:
+      return assertNever(v);
   }
-  if (v.tag === "top") {
-    const nextNz: NonZeroWidth =
-      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return topVal(nextNz);
+}
+
+/** Constructs a signed interval (`lo < 0`), normalizing non-negative intervals to unsigned `IntVal`. */
+export function sintVal(
+  width: SIntWidth,
+  lo: number,
+  hi: number,
+  align?: number,
+): RegVal {
+  if (lo > hi || lo < sintMin(width) || hi > sintMax(width)) {
+    return topVal();
   }
-  return v;
+  const resolvedAlign = align ?? (lo === hi ? pow2AlignOfConst(Math.abs(lo)) : 1);
+  if (lo >= 0) {
+    return intVal(lo, hi, null, null, resolvedAlign);
+  }
+  return { tag: "sint", width, lo, hi, align: resolvedAlign };
+}
+
+/** Shifts a signed interval by a constant delta without signed wrap or overflow. */
+export function shiftSIntVal(value: SIntVal, delta: number): RegVal {
+  const lo = value.lo + delta;
+  const hi = value.hi + delta;
+  if (lo < sintMin(value.width) || hi > sintMax(value.width)) {
+    return topVal();
+  }
+  return sintVal(value.width, lo, hi, gcdAlign(value.align, delta));
+}
+
+/**
+ * Adds or subtracts mixed signed/unsigned intervals or `ptr + sint(64)`.
+ * - `ptr + sint(64)` is allowed iff `!ptr.nullable && ptr.offLo + s.lo >= 0 && ptr.offHi + s.hi <= MAX_TRACKED`.
+ * - `ptr + sint(32)` with `lo < 0` always fails closed to `top`.
+ * - Mixed `sint(w) ± int` yields `sint(w)` iff `int.hi <= sintMax(w)` and result stays within `[sintMin(w), sintMax(w)]`.
+ */
+export function addSignedVals(
+  a: RegVal,
+  b: RegVal,
+  subtract: boolean,
+  width: SIntWidth,
+): RegVal {
+  // Pointer + signed offset: ONLY 64-bit operation with 64-bit signed offset and proven non-negative result.
+  if (a.tag === "ptr" && b.tag === "sint") {
+    if (width !== 64 || a.nullable || b.width !== 64) {
+      return topVal();
+    }
+    const offLo = subtract ? a.offLo - b.hi : a.offLo + b.lo;
+    const offHi = subtract ? a.offHi - b.lo : a.offHi + b.hi;
+    if (offLo < 0 || offHi > MAX_TRACKED) {
+      return topVal();
+    }
+    const maxRel =
+      a.maxOffMinusLen === null
+        ? null
+        : subtract
+          ? a.maxOffMinusLen - b.lo
+          : a.maxOffMinusLen + b.hi;
+    return ptrVal(
+      offLo,
+      offHi,
+      maxRel,
+      a.base,
+      false,
+      a.bases,
+      a.align,
+      gcdAlign(ptrOffAlign(a), b.align),
+      gcdAlign(ptrAbsAlign(a), b.align),
+    );
+  }
+  if (!subtract && a.tag === "sint" && b.tag === "ptr") {
+    return addSignedVals(b, a, false, width);
+  }
+
+  let aLo: number;
+  let aHi: number;
+  let aAlign: number;
+  let bLo: number;
+  let bHi: number;
+  let bAlign: number;
+  const sMax = sintMax(width);
+  const sMin = sintMin(width);
+
+  switch (a.tag) {
+    case "sint":
+      if (a.width !== width) return topVal();
+      aLo = a.lo;
+      aHi = a.hi;
+      aAlign = a.align;
+      break;
+    case "int":
+      if (a.hi > sMax) return topVal();
+      aLo = a.lo;
+      aHi = a.hi;
+      aAlign = a.align;
+      break;
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(a);
+  }
+
+  switch (b.tag) {
+    case "sint":
+      if (b.width !== width) return topVal();
+      bLo = b.lo;
+      bHi = b.hi;
+      bAlign = b.align;
+      break;
+    case "int":
+      if (b.hi > sMax) return topVal();
+      bLo = b.lo;
+      bHi = b.hi;
+      bAlign = b.align;
+      break;
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(b);
+  }
+
+  const lo = subtract ? aLo - bHi : aLo + bLo;
+  const hi = subtract ? aHi - bLo : aHi + bHi;
+  if (lo < sMin || hi > sMax) {
+    return topVal();
+  }
+  return sintVal(width, lo, hi, gcdAlign(aAlign, bAlign));
+}
+
+/** Negates a signed or small non-negative integer at width `32 | 64`, failing closed on `INT_MIN`. */
+export function negSignedVal(v: RegVal, width: SIntWidth): RegVal {
+  const sMin = sintMin(width);
+  const sMax = sintMax(width);
+  switch (v.tag) {
+    case "sint":
+      if (v.width !== width || v.lo <= sMin) return topVal();
+      return sintVal(width, -v.hi, -v.lo, v.align);
+    case "int":
+      if (v.lo === 0 && v.hi === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+      if (v.hi <= sMax && -v.hi >= sMin) return sintVal(width, -v.hi, -v.lo, v.align);
+      return topVal();
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(v);
+  }
+}
+
+/** Sign-extends a 32-bit value (`movsxd` / `sxtw`) into a 64-bit value. */
+export function sext32To64Val(v: RegVal): RegVal {
+  switch (v.tag) {
+    case "sint":
+      return v.width === 32 ? sintVal(64, v.lo, v.hi, v.align) : topVal();
+    case "int":
+      return v.hi <= SINT32_MAX ? intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, v.nonZeroWidth) : topVal();
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(v);
+  }
 }
 
 /** Proven offset alignment (`ptr - base`) in `[1, MAX_ALIGN]`. */
@@ -1013,6 +1454,10 @@ export function isInt(value: RegVal): value is IntVal {
   return value.tag === "int";
 }
 
+export function isSInt(value: RegVal): value is SIntVal {
+  return value.tag === "sint";
+}
+
 export function isPtr(value: RegVal): value is PtrVal {
   return value.tag === "ptr";
 }
@@ -1030,7 +1475,9 @@ export function isLength(value: RegVal): boolean {
  */
 export function equalOperand(a: CmpOperand, b: CmpOperand): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "reg" && b.kind === "reg") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "reg" && b.kind === "reg") {
+    return a.reg === b.reg && a.sub === b.sub && (a.offset ?? 0) === (b.offset ?? 0);
+  }
   if (a.kind === "imm" && b.kind === "imm") return a.val === b.val;
   return false;
 }
@@ -1057,12 +1504,15 @@ export function flagsMention(flags: FlagFact | null, reg: number): boolean {
 }
 
 /**
- * Tightens every interval against the state's own length bounds, and records the
- * length-relative bounds a value carries. A value provably no larger than lenLo - 1
- * is recorded as at most L - 1, which is what lets a scan stay inside the input.
+ * Tightens every interval against the state's own length bounds in place on a caller-owned
+ * private `FlowState` copy, and records the length-relative bounds a value carries.
+ *
+ * Note: `normalizeState` is NOT idempotent (e.g., clamping `lo`/`hi` to a constant or rounding
+ * by `align` in pass 1 can unlock a tighter `pow2AlignOfConst` or `maxMinusLen` in pass 2).
+ * Only callers that own a fresh private copy (such as `applyInsn`'s `next`) may call this
+ * directly; shared edges such as `deliver()` must keep calling `normalizeState`.
  */
-export function normalizeState(state: FlowState): FlowState {
-  const next = copyState(state);
+export function normalizeStateInPlace(next: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
@@ -1163,7 +1613,536 @@ export function normalizeState(state: FlowState): FlowState {
       );
     }
   }
+  // When `reg` holds `L & mask` (mask = 2^k - 1) and `lenHi <= mask`, `L & mask == L`.
+  if (next.lenModMasks !== undefined && next.lenModMasks.size > 0) {
+    next.lenModMasks.forEach((mask, reg) => {
+      if (next.lenHi <= mask) {
+        const cur = next.regs[reg];
+        if (cur !== undefined && isInt(cur)) {
+          const newLo = next.lenLo > cur.lo ? next.lenLo : cur.lo;
+          const newHi = next.lenHi < cur.hi ? next.lenHi : cur.hi;
+          if (newLo <= newHi) {
+            next.regs[reg] = intVal(newLo, newHi, 0, 0, cur.align, cur.nonZeroWidth);
+            for (let z = 0; z < next.regs.length; z++) {
+              if (z === reg) continue;
+              const zv = next.regs[z];
+              if (zv !== undefined && isInt(zv) && zv.lo === 0 && zv.hi === 0) {
+                addRegSumLen(next, z, reg, 0, true);
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+  // Propagate relational bounds `v(lo) + offset <= v(hi)` and `v(a) + v(b) <= L + slack`
+  // into integer intervals so bounded loop counters stay tight after joins and widenings.
+  if (next.regLeq !== undefined && next.regLeq.length > 0) {
+    for (let k = 0; k < next.regLeq.length; k++) {
+      const rb = next.regLeq[k]!;
+      const loVal = next.regs[rb.lo];
+      const hiVal = next.regs[rb.hi];
+      if (hiVal !== undefined && isInt(hiVal)) {
+        const capHi = hiVal.hi - rb.offset;
+        if (capHi >= 0) {
+          if (loVal !== undefined && isInt(loVal)) {
+            const newHi = capHi < loVal.hi ? capHi : loVal.hi;
+            const newRel =
+              hiVal.maxMinusLen !== null
+                ? tightenUpperRel(loVal.maxMinusLen, hiVal.maxMinusLen - rb.offset)
+                : loVal.maxMinusLen;
+            if (newHi >= loVal.lo && (newHi !== loVal.hi || newRel !== loVal.maxMinusLen)) {
+              next.regs[rb.lo] = intVal(loVal.lo, newHi, loVal.minMinusLen, newRel, loVal.align, loVal.nonZeroWidth);
+            }
+          }
+        }
+      }
+      const loVal2 = next.regs[rb.lo];
+      if (loVal2 !== undefined && isInt(loVal2) && hiVal !== undefined && isInt(hiVal)) {
+        const capLo = loVal2.lo + rb.offset;
+        if (capLo <= hiVal.hi && capLo > hiVal.lo) {
+          const newMinRel =
+            loVal2.minMinusLen !== null
+              ? tightenLowerRel(hiVal.minMinusLen, loVal2.minMinusLen + rb.offset)
+              : hiVal.minMinusLen;
+          next.regs[rb.hi] = intVal(capLo, hiVal.hi, newMinRel, hiVal.maxMinusLen, hiVal.align, hiVal.nonZeroWidth);
+        }
+      }
+    }
+  }
+  if (next.regSumLen !== undefined && next.regSumLen.length > 0) {
+    for (let k = 0; k < next.regSumLen.length; k++) {
+      const rs = next.regSumLen[k]!;
+      const va = next.regs[rs.a];
+      const vb = next.regs[rs.b];
+      if (va !== undefined && isInt(va) && vb !== undefined && isInt(vb)) {
+        // When `rs.slack === 0` and one term is 0, record `regLeq(other, lenReg, 0, rs.modDiff)`.
+        if (rs.slack === 0 && (rs.modDiff ?? 1) > 1) {
+          if (vb.lo === 0 && vb.hi === 0) {
+            for (let li = 0; li < next.regs.length; li++) {
+              if (li !== rs.a && isLength(next.regs[li]!)) {
+                addRegBound(next, rs.a, li, 0, rs.modDiff);
+              }
+            }
+          }
+          if (va.lo === 0 && va.hi === 0) {
+            for (let li = 0; li < next.regs.length; li++) {
+              if (li !== rs.b && isLength(next.regs[li]!)) {
+                addRegBound(next, rs.b, li, 0, rs.modDiff);
+              }
+            }
+          }
+        }
+        // v(a) <= L + slack - v(b) <= L + slack - vb.lo
+        const aMaxRel = rs.slack - vb.lo;
+        const aHiCap = next.lenHi + aMaxRel;
+        if (aHiCap >= va.lo) {
+          const newHi = aHiCap < va.hi ? aHiCap : va.hi;
+          const newRel = tightenUpperRel(va.maxMinusLen, aMaxRel);
+          if (newHi !== va.hi || newRel !== va.maxMinusLen) {
+            next.regs[rs.a] = intVal(va.lo, newHi, va.minMinusLen, newRel, va.align, va.nonZeroWidth);
+          }
+        }
+        const va2 = next.regs[rs.a] as IntVal;
+        const bMaxRel = rs.slack - va2.lo;
+        const bHiCap = next.lenHi + bMaxRel;
+        if (bHiCap >= vb.lo) {
+          const newHi = bHiCap < vb.hi ? bHiCap : vb.hi;
+          const newRel = tightenUpperRel(vb.maxMinusLen, bMaxRel);
+          if (newHi !== vb.hi || newRel !== vb.maxMinusLen) {
+            next.regs[rs.b] = intVal(vb.lo, newHi, vb.minMinusLen, newRel, vb.align, vb.nonZeroWidth);
+          }
+        }
+      }
+    }
+  }
+  pruneAndCapSyntheticRoRegions(next);
   return next;
+}
+
+/**
+ * Tightens every interval against the state's own length bounds, and records the
+ * length-relative bounds a value carries. A value provably no larger than lenLo - 1
+ * is recorded as at most L - 1, which is what lets a scan stay inside the input.
+ */
+export function normalizeState(state: FlowState): FlowState {
+  return normalizeStateInPlace(copyState(state));
+}
+
+export function copyRegBounds(list: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegBound[] = new Array<RegBound>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = r.modDiff !== undefined && r.modDiff > 1
+      ? { lo: r.lo, hi: r.hi, offset: r.offset, modDiff: r.modDiff }
+      : { lo: r.lo, hi: r.hi, offset: r.offset };
+  }
+  return out;
+}
+
+export function copyRegDiffs(list: readonly RegDiff[] | undefined): RegDiff[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegDiff[] = new Array<RegDiff>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = { a: r.a, b: r.b, delta: r.delta };
+  }
+  return out;
+}
+
+export function copyRegSumLen(list: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegSumLen[] = new Array<RegSumLen>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = r.modDiff !== undefined && r.modDiff > 1
+      ? { a: r.a, b: r.b, slack: r.slack, exact: r.exact, modDiff: r.modDiff }
+      : { a: r.a, b: r.b, slack: r.slack, exact: r.exact };
+  }
+  return out;
+}
+
+export function copyNegLenGap(g: NegLenGap | undefined): NegLenGap | undefined {
+  if (g === undefined) return undefined;
+  return { reg: g.reg, counter: g.counter, remReg: g.remReg, maxRem: g.maxRem, slack: g.slack, strictlyNeg: g.strictlyNeg };
+}
+
+export function copyLenModMasks(m: ReadonlyMap<number, number> | undefined): Map<number, number> | undefined {
+  if (m === undefined || m.size === 0) return undefined;
+  const out = new Map<number, number>();
+  m.forEach((v, k) => out.set(k, v));
+  return out;
+}
+
+export function addRegBound(state: FlowState, lo: number, hi: number, offset: number, modDiff?: number): void {
+  if (lo < 0 || hi < 0 || lo === hi || offset < 0 || offset > MAX_TRACKED) return;
+  const md = modDiff !== undefined && modDiff > 1 ? modDiff : 1;
+  let list = state.regLeq;
+  if (list === undefined) {
+    list = [];
+    state.regLeq = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.lo === lo && e.hi === hi) {
+      if (offset > e.offset) e.offset = offset;
+      if (md > (e.modDiff ?? 1)) e.modDiff = md;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_BOUNDS) {
+    list.push(md > 1 ? { lo, hi, offset, modDiff: md } : { lo, hi, offset });
+  }
+}
+
+export function findRegBoundEntry(state: FlowState, lo: number, hi: number): RegBound | null {
+  const list = state.regLeq;
+  if (list === undefined) return null;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.lo === lo && e.hi === hi) return e;
+  }
+  return null;
+}
+
+export function findRegBound(state: FlowState, lo: number, hi: number): number | null {
+  const e = findRegBoundEntry(state, lo, hi);
+  return e !== null ? e.offset : null;
+}
+
+export function addRegDiff(state: FlowState, a: number, b: number, delta: number): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(delta) || Math.abs(delta) > 65536) return;
+  // Canonical order: a < b
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  const cd = a < b ? delta : -delta;
+  let list = state.regDiffs;
+  if (list === undefined) {
+    list = [];
+    state.regDiffs = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      e.delta = cd;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_DIFFS) {
+    list.push({ a: ca, b: cb, delta: cd });
+  }
+}
+
+export function findRegDiff(state: FlowState, a: number, b: number): number | null {
+  if (a === b) return 0;
+  const list = state.regDiffs;
+  if (list === undefined) return null;
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      return a < b ? e.delta : -e.delta;
+    }
+  }
+  return null;
+}
+
+export function addRegSumLen(
+  state: FlowState,
+  a: number,
+  b: number,
+  slack: number,
+  exact: boolean,
+  modDiff?: number,
+): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(slack) || Math.abs(slack) > 64) return;
+  const md = modDiff !== undefined && modDiff > 1 ? modDiff : 1;
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  let list = state.regSumLen;
+  if (list === undefined) {
+    list = [];
+    state.regSumLen = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      if (slack < e.slack || (slack === e.slack && exact)) {
+        e.slack = slack;
+        e.exact = e.exact || exact;
+      }
+      if (md > (e.modDiff ?? 1)) e.modDiff = md;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_SUM_LEN) {
+    list.push(md > 1 ? { a: ca, b: cb, slack, exact, modDiff: md } : { a: ca, b: cb, slack, exact });
+  }
+}
+
+export function clearRegRelationsFor(state: FlowState, reg: number): void {
+  if (state.regLeq !== undefined) {
+    const kept: RegBound[] = [];
+    for (let i = 0; i < state.regLeq.length; i++) {
+      const e = state.regLeq[i]!;
+      if (e.lo !== reg && e.hi !== reg) kept.push(e);
+    }
+    state.regLeq = kept.length > 0 ? kept : undefined;
+  }
+  if (state.regDiffs !== undefined) {
+    const kept: RegDiff[] = [];
+    for (let i = 0; i < state.regDiffs.length; i++) {
+      const e = state.regDiffs[i]!;
+      if (e.a !== reg && e.b !== reg) kept.push(e);
+    }
+    state.regDiffs = kept.length > 0 ? kept : undefined;
+  }
+  if (state.regSumLen !== undefined) {
+    const kept: RegSumLen[] = [];
+    for (let i = 0; i < state.regSumLen.length; i++) {
+      const e = state.regSumLen[i]!;
+      if (e.a !== reg && e.b !== reg) kept.push(e);
+    }
+    state.regSumLen = kept.length > 0 ? kept : undefined;
+  }
+  if (state.lenModMasks !== undefined) {
+    state.lenModMasks.delete(reg);
+    if (state.lenModMasks.size === 0) state.lenModMasks = undefined;
+  }
+  if (state.negLenGap !== undefined) {
+    const g = state.negLenGap;
+    if (g.reg === reg || g.counter === reg || g.remReg === reg) {
+      state.negLenGap = undefined;
+    }
+  }
+}
+
+function joinRegBounds(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegBound[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.lo === eb.lo && ea.hi === eb.hi) {
+        const off = ea.offset < eb.offset ? ea.offset : eb.offset;
+        const md = Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1);
+        if (off >= 0) out.push(md > 1 ? { lo: ea.lo, hi: ea.hi, offset: off, modDiff: md } : { lo: ea.lo, hi: ea.hi, offset: off });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function widenRegBounds(oldList: readonly RegBound[] | undefined, incList: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (oldList === undefined || incList === undefined || oldList.length === 0 || incList.length === 0) return undefined;
+  const out: RegBound[] = [];
+  for (let i = 0; i < oldList.length; i++) {
+    const eo = oldList[i]!;
+    for (let j = 0; j < incList.length; j++) {
+      const ei = incList[j]!;
+      if (eo.lo === ei.lo && eo.hi === ei.hi) {
+        const md = Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1);
+        const off = ei.offset >= eo.offset ? eo.offset : 0;
+        out.push(md > 1 ? { lo: eo.lo, hi: eo.hi, offset: off, modDiff: md } : { lo: eo.lo, hi: eo.hi, offset: off });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinRegDiffs(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): RegDiff[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegDiff[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.a === eb.a && ea.b === eb.b && ea.delta === eb.delta) {
+        out.push({ a: ea.a, b: ea.b, delta: ea.delta });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinRegSumLen(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegSumLen[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.a === eb.a && ea.b === eb.b) {
+        const slack = ea.slack > eb.slack ? ea.slack : eb.slack;
+        const exact = ea.exact && eb.exact && ea.slack === eb.slack;
+        const md = Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1);
+        out.push(md > 1 ? { a: ea.a, b: ea.b, slack, exact, modDiff: md } : { a: ea.a, b: ea.b, slack, exact });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function widenRegSumLen(oldList: readonly RegSumLen[] | undefined, incList: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (oldList === undefined || incList === undefined || oldList.length === 0 || incList.length === 0) return undefined;
+  const out: RegSumLen[] = [];
+  for (let i = 0; i < oldList.length; i++) {
+    const eo = oldList[i]!;
+    for (let j = 0; j < incList.length; j++) {
+      const ei = incList[j]!;
+      if (eo.a === ei.a && eo.b === ei.b && ei.slack <= eo.slack) {
+        const md = Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1);
+        const exact = eo.exact && ei.exact && eo.slack === ei.slack;
+        out.push(md > 1 ? { a: eo.a, b: eo.b, slack: eo.slack, exact, modDiff: md } : { a: eo.a, b: eo.b, slack: eo.slack, exact });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinNegLenGap(a: NegLenGap | undefined, b: NegLenGap | undefined): NegLenGap | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  if (a.reg !== b.reg || a.counter !== b.counter || a.remReg !== b.remReg || a.slack !== b.slack) return undefined;
+  return {
+    reg: a.reg,
+    counter: a.counter,
+    remReg: a.remReg,
+    maxRem: a.maxRem > b.maxRem ? a.maxRem : b.maxRem,
+    slack: a.slack,
+    strictlyNeg: a.strictlyNeg && b.strictlyNeg,
+  };
+}
+
+function negLenGapLeq(a: NegLenGap | undefined, b: NegLenGap | undefined): boolean {
+  if (b === undefined) return true;
+  if (a === undefined) return false;
+  return (
+    a.reg === b.reg &&
+    a.counter === b.counter &&
+    a.remReg === b.remReg &&
+    a.slack === b.slack &&
+    a.maxRem <= b.maxRem &&
+    (!b.strictlyNeg || a.strictlyNeg)
+  );
+}
+
+function joinLenModMasks(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): Map<number, number> | undefined {
+  if (a === undefined || b === undefined || a.size === 0 || b.size === 0) return undefined;
+  const out = new Map<number, number>();
+  a.forEach((va, k) => {
+    if (b.get(k) === va) out.set(k, va);
+  });
+  return out.size > 0 ? out : undefined;
+}
+
+/**
+ * A length-modulus fact says a register holds `L & mask`. `a` carries no more than `b` when every
+ * mask `a` names `b` names with the same value: a dropped mask is strictly weaker information, so it
+ * may never compare equal to (or below) the state that still holds it.
+ */
+function lenModMasksLeq(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): boolean {
+  if (a === undefined || a.size === 0) return true;
+  if (b === undefined || b.size === 0) return false;
+  let ok = true;
+  a.forEach((mask, reg) => {
+    if (b.get(reg) !== mask) ok = false;
+  });
+  return ok;
+}
+
+function equalLenModMasks(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): boolean {
+  return lenModMasksLeq(a, b) && lenModMasksLeq(b, a);
+}
+
+function regBoundsLeq(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    const bMd = eb.modDiff ?? 1;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (ea.lo === eb.lo && ea.hi === eb.hi && ea.offset >= eb.offset && (ea.modDiff ?? 1) >= bMd) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function regDiffsLeq(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (ea.a === eb.a && ea.b === eb.b && ea.delta === eb.delta) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function regSumLenLeq(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    const bMd = eb.modDiff ?? 1;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (
+        ea.a === eb.a &&
+        ea.b === eb.b &&
+        ea.slack <= eb.slack &&
+        (!eb.exact || (ea.exact && ea.slack === eb.slack)) &&
+        (ea.modDiff ?? 1) >= bMd
+      ) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function equalRegBounds(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): boolean {
+  return regBoundsLeq(a, b) && regBoundsLeq(b, a);
+}
+
+function equalRegDiffs(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): boolean {
+  return regDiffsLeq(a, b) && regDiffsLeq(b, a);
+}
+
+function equalRegSumLen(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): boolean {
+  return regSumLenLeq(a, b) && regSumLenLeq(b, a);
 }
 
 export function copyState(state: FlowState): FlowState {
@@ -1173,16 +2152,22 @@ export function copyState(state: FlowState): FlowState {
     regs[i] = state.regs[i] as RegVal;
   }
   const frame = copyFrame(state.frame);
-  return {
+  const out: FlowState = {
     regs,
     lenLo: state.lenLo,
     lenHi: state.lenHi,
     lengthRegion: state.lengthRegion,
-    regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
+    regions: state.regions,
     frame,
     flags: state.flags,
     written: state.written.slice(),
   };
+  if (state.regLeq !== undefined) out.regLeq = copyRegBounds(state.regLeq);
+  if (state.regDiffs !== undefined) out.regDiffs = copyRegDiffs(state.regDiffs);
+  if (state.regSumLen !== undefined) out.regSumLen = copyRegSumLen(state.regSumLen);
+  if (state.lenModMasks !== undefined) out.lenModMasks = copyLenModMasks(state.lenModMasks);
+  if (state.negLenGap !== undefined) out.negLenGap = copyNegLenGap(state.negLenGap);
+  return out;
 }
 
 function mergeXmm15Dirty(a: boolean | undefined, b: boolean | undefined): boolean | undefined {
@@ -1278,37 +2263,48 @@ const LOCAL_SLOT: FrameSlot = { kind: "local" };
 /** Two values carry the same facts when every tracked component agrees. */
 export function equalVal(x: RegVal, y: RegVal): boolean {
   if (x.tag !== y.tag) return false;
-  if (x.tag === "int" && y.tag === "int") {
-    return (
-      x.lo === y.lo &&
-      x.hi === y.hi &&
-      x.minMinusLen === y.minMinusLen &&
-      x.maxMinusLen === y.maxMinusLen &&
-      x.align === y.align &&
-      x.nonZeroWidth === y.nonZeroWidth
-    );
+  switch (x.tag) {
+    case "int": {
+      const yi = y as IntVal;
+      return (
+        x.lo === yi.lo &&
+        x.hi === yi.hi &&
+        x.minMinusLen === yi.minMinusLen &&
+        x.maxMinusLen === yi.maxMinusLen &&
+        x.align === yi.align &&
+        x.nonZeroWidth === yi.nonZeroWidth &&
+        x.maxBitWidth === yi.maxBitWidth
+      );
+    }
+    case "sint": {
+      const ys = y as SIntVal;
+      return x.width === ys.width && x.lo === ys.lo && x.hi === ys.hi && x.align === ys.align;
+    }
+    case "top": {
+      const yt = y as { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+      return x.nonZeroWidth === yt.nonZeroWidth && x.maxBitWidth === yt.maxBitWidth;
+    }
+    case "ptr": {
+      const yp = y as PtrVal;
+      return (
+        equalPtrBases(x, yp) &&
+        x.nullable === yp.nullable &&
+        x.align === yp.align &&
+        ptrOffAlign(x) === ptrOffAlign(yp) &&
+        ptrAbsAlign(x) === ptrAbsAlign(yp) &&
+        x.offLo === yp.offLo &&
+        x.offHi === yp.offHi &&
+        x.maxOffMinusLen === yp.maxOffMinusLen &&
+        equalWalks(x.walks, yp.walks)
+      );
+    }
+    case "saved":
+      return x.origReg === (y as { tag: "saved"; origReg: number }).origReg;
+    default:
+      return assertNever(x);
   }
-  if (x.tag === "top" && y.tag === "top") {
-    return x.nonZeroWidth === y.nonZeroWidth;
-  }
-  if (x.tag === "ptr" && y.tag === "ptr") {
-    return (
-      equalPtrBases(x, y) &&
-      x.nullable === y.nullable &&
-      x.align === y.align &&
-      ptrOffAlign(x) === ptrOffAlign(y) &&
-      ptrAbsAlign(x) === ptrAbsAlign(y) &&
-      x.offLo === y.offLo &&
-      x.offHi === y.offHi &&
-      x.maxOffMinusLen === y.maxOffMinusLen &&
-      equalWalks(x.walks, y.walks)
-    );
-  }
-  if (x.tag === "saved" && y.tag === "saved") {
-    return x.origReg === y.origReg;
-  }
-  return true;
 }
+
 export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
@@ -1318,45 +2314,82 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
     return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align, ptrOffAlign(a), ptrAbsAlign(a));
   }
-  if (a.tag !== b.tag) {
+  // Signed + non-negative unsigned join when unsigned upper bound fits signed width.
+  if (a.tag === "sint" && b.tag === "int") {
+    if (b.hi <= sintMax(a.width)) {
+      return sintVal(a.width, Math.min(a.lo, b.lo), Math.max(a.hi, b.hi), a.align < b.align ? a.align : b.align);
+    }
     return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
   }
-  if (a.tag === "top" && b.tag === "top") {
-    return topVal(joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth));
-  }
-  if (a.tag === "saved" && b.tag === "saved") {
-    return a.origReg === b.origReg ? a : topVal();
-  }
-  if (a.tag === "ptr" && b.tag === "ptr") {
-    // A pointer that one path places in a different region set than the other has no
-    // region set the analysis can keep here, so it stops being a pointer at all.
-    if (!equalPtrBases(a, b)) {
-      return topVal();
+  if (a.tag === "int" && b.tag === "sint") {
+    if (a.hi <= sintMax(b.width)) {
+      return sintVal(b.width, Math.min(a.lo, b.lo), Math.max(a.hi, b.hi), a.align < b.align ? a.align : b.align);
     }
-    return ptrWalking(
-      Math.min(a.offLo, b.offLo),
-      Math.max(a.offHi, b.offHi),
-      maxNull(a.maxOffMinusLen, b.maxOffMinusLen),
-      commonWalks(a.walks, b.walks),
-      a.base,
-      a.nullable || b.nullable,
-      a.bases,
-      joinPtrAlign(a.align, b.align),
-      Math.min(ptrOffAlign(a), ptrOffAlign(b)),
-      Math.min(ptrAbsAlign(a), ptrAbsAlign(b)),
+    return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
+  }
+  if (a.tag !== b.tag) {
+    return topVal(
+      joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)),
+      joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(b)),
     );
   }
-  if (a.tag === "int" && b.tag === "int") {
-    return intVal(
-      Math.min(a.lo, b.lo),
-      Math.max(a.hi, b.hi),
-      minNull(a.minMinusLen, b.minMinusLen),
-      maxNull(a.maxMinusLen, b.maxMinusLen),
-      a.align < b.align ? a.align : b.align,
-      joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth),
-    );
+  switch (a.tag) {
+    case "top": {
+      const bt = b as { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+      return topVal(
+        joinNonZeroWidth(a.nonZeroWidth, bt.nonZeroWidth),
+        joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bt)),
+      );
+    }
+    case "saved": {
+      const bs = b as { tag: "saved"; origReg: number };
+      return a.origReg === bs.origReg ? a : topVal();
+    }
+    case "ptr": {
+      const bp = b as PtrVal;
+      if (!equalPtrBases(a, bp)) {
+        return topVal();
+      }
+      return ptrWalking(
+        Math.min(a.offLo, bp.offLo),
+        Math.max(a.offHi, bp.offHi),
+        maxNull(a.maxOffMinusLen, bp.maxOffMinusLen),
+        commonWalks(a.walks, bp.walks),
+        a.base,
+        a.nullable || bp.nullable,
+        a.bases,
+        joinPtrAlign(a.align, bp.align),
+        Math.min(ptrOffAlign(a), ptrOffAlign(bp)),
+        Math.min(ptrAbsAlign(a), ptrAbsAlign(bp)),
+      );
+    }
+    case "int": {
+      const bi = b as IntVal;
+      return intVal(
+        Math.min(a.lo, bi.lo),
+        Math.max(a.hi, bi.hi),
+        minNull(a.minMinusLen, bi.minMinusLen),
+        maxNull(a.maxMinusLen, bi.maxMinusLen),
+        a.align < bi.align ? a.align : bi.align,
+        joinNonZeroWidth(a.nonZeroWidth, bi.nonZeroWidth),
+        joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bi)),
+      );
+    }
+    case "sint": {
+      const bs = b as SIntVal;
+      if (a.width !== bs.width) {
+        return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(bs)));
+      }
+      return sintVal(
+        a.width,
+        Math.min(a.lo, bs.lo),
+        Math.max(a.hi, bs.hi),
+        a.align < bs.align ? a.align : bs.align,
+      );
+    }
+    default:
+      return assertNever(a);
   }
-  return topVal();
 }
 
 /** Joins two paths. Null means the stacks disagree, which is a rejection. */
@@ -1372,7 +2405,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   for (let i = 0; i < a.regs.length; i++) {
     regs.push(joinVal(a.regs[i] as RegVal, b.regs[i] as RegVal));
   }
-  return normalizeState({
+  const joined: FlowState = {
     regs,
     lenLo: Math.min(a.lenLo, b.lenLo),
     lenHi: Math.max(a.lenHi, b.lenHi),
@@ -1381,7 +2414,18 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
     written: joinWritten(a.written, b.written),
-  });
+  };
+  const jl = joinRegBounds(a.regLeq, b.regLeq);
+  if (jl !== undefined) joined.regLeq = jl;
+  const jd = joinRegDiffs(a.regDiffs, b.regDiffs);
+  if (jd !== undefined) joined.regDiffs = jd;
+  const js = joinRegSumLen(a.regSumLen, b.regSumLen);
+  if (js !== undefined) joined.regSumLen = js;
+  const jm = joinLenModMasks(a.lenModMasks, b.lenModMasks);
+  if (jm !== undefined) joined.lenModMasks = jm;
+  const jg = joinNegLenGap(a.negLenGap, b.negLenGap);
+  if (jg !== undefined) joined.negLenGap = jg;
+  return normalizeState(joined);
 }
 
 /**
@@ -1493,6 +2537,55 @@ function widenInt(
   return intVal(lo, hi, minMinusLen, maxMinusLen, align, joinNonZeroWidth(oldV.nonZeroWidth, newV.nonZeroWidth));
 }
 
+function widenSInt(
+  oldLo: number,
+  oldHi: number,
+  oldAlign: number,
+  newV: SIntVal,
+  limit: number,
+  thresholds: WidenThresholds | null = null,
+): RegVal {
+  const minLimit = -limit < sintMin(newV.width) ? sintMin(newV.width) : -limit;
+  const maxLimit = limit > sintMax(newV.width) ? sintMax(newV.width) : limit;
+  let lo: number;
+  if (newV.lo >= oldLo) {
+    lo = oldLo;
+  } else if (newV.lo >= minLimit) {
+    lo = minLimit;
+    if (thresholds !== null) {
+      for (let i = thresholds.lo.length - 1; i >= 0; i--) {
+        const t = thresholds.lo[i] as number;
+        if (t <= newV.lo && t >= minLimit) {
+          lo = t;
+          break;
+        }
+      }
+    }
+  } else {
+    return topVal();
+  }
+  let hi: number;
+  if (newV.hi <= oldHi) {
+    hi = oldHi;
+  } else if (newV.hi <= maxLimit) {
+    hi = maxLimit;
+    if (thresholds !== null) {
+      for (let i = 0; i < thresholds.hi.length; i++) {
+        const t = thresholds.hi[i] as number;
+        if (t >= newV.hi && t <= maxLimit) {
+          hi = t;
+          break;
+        }
+      }
+    }
+  } else {
+    return topVal();
+  }
+  if (hi < lo) return topVal();
+  const align = oldAlign < newV.align ? oldAlign : newV.align;
+  return sintVal(newV.width, lo, hi, align);
+}
+
 /**
  * A bound a loop header holds for one register, proven from the loop's own trip count.
  * Clamping a widened header state to it is what keeps a counter that is never compared
@@ -1501,34 +2594,48 @@ function widenInt(
 export type RegCap = { reg: number; lo: number; hi: number };
 
 function clampReg(value: RegVal, cap: RegCap): RegVal | null {
-  if (value.tag === "ptr") {
-    const lo = value.offLo < cap.lo ? cap.lo : value.offLo;
-    const hi = value.offHi > cap.hi ? cap.hi : value.offHi;
-    if (lo > hi) {
-      return null;
+  switch (value.tag) {
+    case "ptr": {
+      const lo = value.offLo < cap.lo ? cap.lo : value.offLo;
+      const hi = value.offHi > cap.hi ? cap.hi : value.offHi;
+      if (lo > hi) {
+        return null;
+      }
+      return ptrWalking(
+        lo,
+        hi,
+        value.maxOffMinusLen,
+        value.walks,
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+        ptrOffAlign(value),
+        ptrAbsAlign(value),
+      );
     }
-    return ptrWalking(
-      lo,
-      hi,
-      value.maxOffMinusLen,
-      value.walks,
-      value.base,
-      value.nullable,
-      value.bases,
-      value.align,
-      ptrOffAlign(value),
-      ptrAbsAlign(value),
-    );
-  }
-  if (value.tag === "int") {
-    const lo = value.lo < cap.lo ? cap.lo : value.lo;
-    const hi = value.hi > cap.hi ? cap.hi : value.hi;
-    if (lo > hi) {
-      return null;
+    case "int": {
+      const lo = value.lo < cap.lo ? cap.lo : value.lo;
+      const hi = value.hi > cap.hi ? cap.hi : value.hi;
+      if (lo > hi) {
+        return null;
+      }
+      return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align, value.nonZeroWidth);
     }
-    return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align, value.nonZeroWidth);
+    case "sint": {
+      const lo = value.lo < cap.lo ? cap.lo : value.lo;
+      const hi = value.hi > cap.hi ? cap.hi : value.hi;
+      if (lo > hi) {
+        return null;
+      }
+      return sintVal(value.width, lo, hi, value.align);
+    }
+    case "saved":
+    case "top":
+      return value;
+    default:
+      return assertNever(value);
   }
-  return value;
 }
 
 /** Upper bound on a pointer's offset proven by its surviving walks under `regs` and `lenHi`. */
@@ -1554,6 +2661,12 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   const newV = joinVal(oldV, incomingV);
   if (oldV.tag === "int" && newV.tag === "int") {
     return widenInt(oldV, newV, limit);
+  }
+  if ((oldV.tag === "sint" || oldV.tag === "int") && newV.tag === "sint") {
+    return widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit);
+  }
+  if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
+    return topVal(newV.nonZeroWidth);
   }
   if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
     // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
@@ -1694,6 +2807,11 @@ export function widenState(
     if (oldV.tag === "int" && newV.tag === "int") {
       const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
       regs[i] = widenInt(oldV, newV, limit, regThresholds);
+    } else if ((oldV.tag === "sint" || oldV.tag === "int") && newV.tag === "sint") {
+      const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
+      regs[i] = widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit, regThresholds);
+    } else if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
+      regs[i] = topVal(newV.nonZeroWidth);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
       regs[i] = newV;
     } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
@@ -1758,7 +2876,7 @@ export function widenState(
       regs[index] = clamped;
     }
   }
-  return normalizeState({
+  const widenedOut: FlowState = {
     regs,
     lenLo: incoming.lenLo < oldState.lenLo ? 0 : oldState.lenLo,
     lenHi: nextLenHi,
@@ -1767,7 +2885,18 @@ export function widenState(
     frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
     written: joinWritten(oldState.written, incoming.written),
-  });
+  };
+  const wl = widenRegBounds(oldState.regLeq, incoming.regLeq);
+  if (wl !== undefined) widenedOut.regLeq = wl;
+  const wd = joinRegDiffs(oldState.regDiffs, incoming.regDiffs);
+  if (wd !== undefined) widenedOut.regDiffs = wd;
+  const ws = widenRegSumLen(oldState.regSumLen, incoming.regSumLen);
+  if (ws !== undefined) widenedOut.regSumLen = ws;
+  const wm = joinLenModMasks(oldState.lenModMasks, incoming.lenModMasks);
+  if (wm !== undefined) widenedOut.lenModMasks = wm;
+  const wg = joinNegLenGap(oldState.negLenGap, incoming.negLenGap);
+  if (wg !== undefined) widenedOut.negLenGap = wg;
+  return normalizeState(widenedOut);
 }
 
 function profileLengthCap(): number {
@@ -1777,6 +2906,9 @@ function profileLengthCap(): number {
 /** True when every concrete value represented by `a` is also represented by `b` (`a <= b`). */
 export function valLeq(a: RegVal, b: RegVal): boolean {
   if (b.tag === "top") {
+    if (b.maxBitWidth !== undefined && effectiveMaxBitWidth(a) > b.maxBitWidth) {
+      return false;
+    }
     if (b.nonZeroWidth === undefined) return true;
     const aNz = effectiveNonZeroWidth(a);
     return aNz !== undefined && aNz <= b.nonZeroWidth;
@@ -1785,9 +2917,15 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
   if (a.tag === "int" && b.tag === "ptr") {
     return a.lo === 0 && a.hi === 0 && b.nullable;
   }
+  if (a.tag === "int" && b.tag === "sint") {
+    return a.lo >= b.lo && a.hi <= b.hi && a.hi <= sintMax(b.width) && a.align >= b.align;
+  }
   if (a.tag !== b.tag) return false;
   if (a.tag === "saved" && b.tag === "saved") {
     return a.origReg === b.origReg;
+  }
+  if (a.tag === "sint" && b.tag === "sint") {
+    return a.width === b.width && a.lo >= b.lo && a.hi <= b.hi && a.align >= b.align;
   }
   if (a.tag === "int" && b.tag === "int") {
     if (a.lo < b.lo || a.hi > b.hi) return false;
@@ -1867,6 +3005,13 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   for (let i = 0; i < a.regs.length; i++) {
     if (!valLeq(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
+  if (!regBoundsLeq(a.regLeq, b.regLeq)) return false;
+  if (!regDiffsLeq(a.regDiffs, b.regDiffs)) return false;
+  if (!regSumLenLeq(a.regSumLen, b.regSumLen)) return false;
+  // `stateLeq(a, b)` says `a` carries at least what `b` carries (`regBoundsLeq` returns true for an
+  // empty `b`), so the mask check runs the same direction: every mask of `b` must survive in `a`.
+  if (!lenModMasksLeq(b.lenModMasks, a.lenModMasks)) return false;
+  if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
   return true;
 }
 
@@ -1882,5 +3027,10 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
+  if (!equalRegBounds(a.regLeq, b.regLeq)) return false;
+  if (!equalRegDiffs(a.regDiffs, b.regDiffs)) return false;
+  if (!equalRegSumLen(a.regSumLen, b.regSumLen)) return false;
+  if (!equalLenModMasks(a.lenModMasks, b.lenModMasks)) return false;
+  if (!negLenGapLeq(a.negLenGap, b.negLenGap) || !negLenGapLeq(b.negLenGap, a.negLenGap)) return false;
   return true;
 }

@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_valid",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "ascii_valid",
+      "buffers": {
+        "buf": "48656c6c6f20576f726c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "multibyte_valid_1_2_3_4",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "max_codepoint_u10ffff",
+      "buffers": {
+        "buf": "f48fbfbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "min_3byte_u0800",
+      "buffers": {
+        "buf": "e0a080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "max_before_surrogate_ud7ff",
+      "buffers": {
+        "buf": "ed9fbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "min_4byte_u10000",
+      "buffers": {
+        "buf": "f0908080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "status": 0
+      }
+    },
+    {
+      "name": "invalid_overlong_c0_80",
+      "buffers": {
+        "buf": "c080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_overlong_e0_9f_bf",
+      "buffers": {
+        "buf": "e09fbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_surrogate_ed_a0_80",
+      "buffers": {
+        "buf": "eda080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_overlong_f0_8f_bf_bf",
+      "buffers": {
+        "buf": "f08fbfbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_above_max_f4_90_80_80",
+      "buffers": {
+        "buf": "f4908080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_stray_continuation",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "status": -1
+      }
+    },
+    {
+      "name": "invalid_truncated_3byte",
+      "buffers": {
+        "buf": "e282"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "status": -1
+      }
+    }
+  ]
+}

@@ -17,10 +17,22 @@ import {
   MAX_ALIGN,
   MAX_STACK_SLOTS,
   MAX_WALK_COEFF,
+  SINT32_MIN,
+  SINT64_MIN,
   WALK_CAP,
+  addRegBound,
+  addRegDiff,
+  addRegSumLen,
+  addSignedVals,
+  assertNever,
+  clearRegRelationsFor,
   clobberBelowRsp,
   effectiveNonZeroWidth,
+  findRegBound,
+  findRegBoundEntry,
+  findRegDiff,
   normalizeState,
+  normalizeStateInPlace,
   MAX_TRACKED,
   WIDEN_CAP,
   addWalk,
@@ -28,6 +40,8 @@ import {
   emptyFrame,
   equalState,
   equalWalks,
+  evalWalkInterval,
+  findRegionState,
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
@@ -37,12 +51,27 @@ import {
   isInt,
   isLength,
   isPtr,
+  isSInt,
+  isSyntheticRoRegionId,
   joinState,
   joinVal,
   markWritten,
+  negSignedVal,
   noWritten,
+  sext32To64Val,
+  shiftSIntVal,
+  shrConstVal,
+  sintMax,
+  sintMin,
+  sintVal,
   withNonZeroWidth,
   type NonZeroWidth,
+  type PtrVal,
+  type RegBound,
+  type RegDiff,
+  type RegSumLen,
+  type SIntVal,
+  type SIntWidth,
   ptrAbsAlign,
   ptrBases,
   ptrOffAlign,
@@ -87,58 +116,241 @@ export type StepInsnFn = (
 const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
 const ARM64_SYSCALL_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5"];
 
-function havocAllFrameMemoryFacts(frame: FrameState): void {
-  frame.slots.clear();
-  if (frame.callerSlots !== undefined) {
-    for (const [off, slot] of Array.from(frame.callerSlots.entries())) {
-      frame.callerSlots.set(off, { initialized: slot.initialized, value: topVal() });
+function syscallPtrWalkBounds(
+  state: FlowState,
+  value: PtrVal,
+  related: boolean,
+  scale: number,
+  bias: number,
+): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
+  let offLo = value.offLo;
+  let offHi = value.offHi;
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
+  for (let wi = 0; wi < value.walks.length; wi++) {
+    const walk = value.walks[wi] as Walk;
+    if (walk.lenScale > 0 && !related) {
+      continue;
     }
+    const index = walk.reg;
+    if (index < 0 || index >= state.regs.length) {
+      continue;
+    }
+    const counter = state.regs[index] as RegVal;
+    if (!isInt(counter)) {
+      continue;
+    }
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
+    }
+    if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    }
+    if (interval.lo > offLo) offLo = interval.lo;
+    if (interval.hi < offHi) offHi = interval.hi;
   }
+  return { offLo, offHi, maxOffMinusLen };
 }
 
-function syscallBufferDisjointFromFrame(
+function checkSyscallBuffer(
   state: FlowState,
   arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
   bufArg: number,
   lenArg: number,
-): boolean {
+  requireWritable: boolean,
+): Violation | null {
   const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
   const bufName = argRegs[bufArg];
   const lenName = argRegs[lenArg];
-  if (bufName === undefined || lenName === undefined) return false;
+  if (bufName === undefined || lenName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid buffer argument descriptor`,
+    );
+  }
   const bufIdx = archGprIndex(arch, bufName);
   const lenIdx = archGprIndex(arch, lenName);
-  if (bufIdx < 0 || lenIdx < 0) return false;
+  if (bufIdx < 0 || lenIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing buffer argument register`,
+    );
+  }
   const bufVal = state.regs[bufIdx] as RegVal;
   const lenVal = state.regs[lenIdx] as RegVal;
-  if (!isPtr(bufVal) || bufVal.nullable || bufVal.offLo < 0) return false;
-  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) return false;
-  const endHi = bufVal.offHi + lenVal.hi;
-  if (!Number.isSafeInteger(endHi)) return false;
+  if (!isPtr(bufVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (bufVal.nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} may be the null pointer`,
+    );
+  }
+  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer length ${lenName} is not a proven non-negative bounded integer`,
+    );
+  }
   const bases = ptrBases(bufVal);
-  if (bases.length === 0) return false;
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} has no declared region base`,
+    );
+  }
   for (let i = 0; i < bases.length; i++) {
     const base = bases[i] as string;
-    if (!regionWritable(state, base)) return false;
-    const len = regionLength(state, base);
-    if (len === null || endHi > len.lenLo) return false;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} points into region "${base}", which has no declared span`,
+      );
+    }
+    if (requireWritable && !regionWritable(state, base)) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} requires writable access, but region "${base}" is read-only`,
+      );
+    }
+    const declared = findRegionState(state, base);
+    if (declared !== null && region.related) {
+      for (let d = 1; d < declared.drivers.length; d++) {
+        const driver = declared.drivers[d] as string;
+        if (driver === state.lengthRegion) {
+          continue;
+        }
+        const index = archGprIndex(arch, driver);
+        const other = index < 0 ? null : (state.regs[index] as RegVal);
+        if (other === null || !isLength(other)) {
+          return bad(
+            "illegal-memory-access",
+            insn,
+            "memory bounds",
+            `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+          );
+        }
+      }
+    } else if (declared !== null && declared.drivers.length > 0) {
+      const driver = declared.drivers[0] as string;
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+      );
+    }
+
+    const walked = syscallPtrWalkBounds(state, bufVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} has no reachable offset inside region "${base}"`,
+      );
+    }
+    if (walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} starts before region "${base}"`,
+      );
+    }
+    const endHi = walked.offHi + lenVal.hi;
+    if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer [${String(walked.offLo)}, ${String(endHi)}) can exceed region "${base}" capacity (${String(region.lenHi)})`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const guardedByLenLo = endHi <= region.lenLo;
+    const guardedBySpanRel =
+      region.related &&
+      unitScale &&
+      lenVal.maxMinusLen !== null &&
+      Number.isSafeInteger(walked.offHi + lenVal.maxMinusLen) &&
+      walked.offHi + lenVal.maxMinusLen <= 0;
+    const guardedByPtrRel =
+      region.related &&
+      unitScale &&
+      walked.maxOffMinusLen !== null &&
+      Number.isSafeInteger(walked.maxOffMinusLen + lenVal.hi) &&
+      walked.maxOffMinusLen + lenVal.hi <= 0;
+    if (!guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer (${bufName}, ${lenName}) is not proven to stay inside region "${base}"`,
+      );
+    }
   }
-  return true;
+  return null;
 }
 
 /**
- * Models guest-memory write effects of an admitted standalone `syscall` / `svc #0`.
+ * Verifies guest-memory safety of an admitted standalone `syscall` / `svc #0`.
  *
- * - Unknown/unmodeled syscalls are refused fail-closed.
- * - Syscalls that never write guest memory preserve frame facts.
- * - Syscalls writing `[buf, buf + len)` preserve frame facts only when `(buf, len)` is
- *   proven strictly inside a writable non-stack data region; otherwise every frame slot
- *   (spills and saved-register records) and caller stack slot is havoc'd.
- * - Other memory-writing syscalls unconditionally havoc all frame and caller stack facts.
+ * - Unknown/unmodeled syscalls are refused fail-closed (`opcode-not-allowed`).
+ * - Pure scalar syscalls (`no_mem`) never touch guest memory and preserve frame facts.
+ * - Buffer-reading (`read_buf_len`) and buffer-writing (`write_buf_len`) syscalls must
+ *   prove `[arg[bufArg], arg[bufArg] + arg[lenArg])` inside a declared region with the
+ *   required read/write permission; otherwise verification fails closed with
+ *   `illegal-memory-access`.
+ * - Other memory-touching syscalls (`unproven_mem`) whose pointer/struct/path arguments
+ *   cannot be proved in region are refused fail-closed with `illegal-memory-access`.
  */
 export function applySyscallMemoryEffect(
   preState: FlowState,
-  nextState: FlowState,
+  _nextState: FlowState,
   insn: DecodedInsn,
   arch: ArchDescriptor,
   allowedSyscalls: AllowedRangeSyscalls | null,
@@ -162,18 +374,21 @@ export function applySyscallMemoryEffect(
       "syscall " + name + ": memory effects are not modeled for standalone leaf verification",
     );
   }
-  if (effect.kind === "no_mem_write") {
+  if (effect.kind === "no_mem") {
     return null;
+  }
+  if (effect.kind === "read_buf_len") {
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false);
   }
   if (effect.kind === "write_buf_len") {
-    if (syscallBufferDisjointFromFrame(preState, arch, effect.bufArg, effect.lenArg)) {
-      return null;
-    }
-    havocAllFrameMemoryFacts(nextState.frame);
-    return null;
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true);
   }
-  havocAllFrameMemoryFacts(nextState.frame);
-  return null;
+  return bad(
+    "illegal-memory-access",
+    insn,
+    "memory bounds",
+    `syscall ${name}: memory-touching pointer arguments cannot be proved in a declared region`,
+  );
 }
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
@@ -234,7 +449,9 @@ export function writeReg(
     return;
   }
   if (subReg === "low32") {
-    if (isInt(value) && value.hi <= 0xffffffff) {
+    if (isSInt(value) && value.width === 32) {
+      setReg(state, name, value, arch);
+    } else if (isInt(value) && value.hi <= 0xffffffff) {
       setReg(state, name, value, arch);
     } else if (value.tag === "top" && value.nonZeroWidth !== undefined && value.nonZeroWidth <= 32) {
       setReg(state, name, intVal(0, 0xffffffff, null, null, 1, value.nonZeroWidth), arch);
@@ -402,7 +619,16 @@ function readSub(
     return isInt(value) && value.hi <= 65535 ? value : intVal(0, 65535, null, null);
   }
   if (sub === "low32") {
+    if (isSInt(value) && value.width === 32) {
+      return value;
+    }
     return isInt(value) && value.hi <= 0xffffffff ? value : intVal(0, 0xffffffff, null, null);
+  }
+  // A 32-bit signed negative value stored via `low32` is zero-extended into the 64-bit
+  // register, NOT sign-extended; reading it at 64 bits must widen to `top` unless
+  // explicitly sign-extended via `movsxd`/`sxtw`.
+  if (isSInt(value) && value.width === 32) {
+    return topVal();
   }
   return value;
 }
@@ -586,52 +812,58 @@ function narrowRange(subReg: string | null): RegVal {
 }
 
 function shiftVal(value: RegVal, delta: number): RegVal {
-  if (value.tag === "ptr") {
-    // Pointer arithmetic on a nullable pointer can turn NULL into a non-zero address,
-    // so a subsequent null check cannot restore region provenance.
-    if (value.nullable && delta !== 0) {
-      return topVal();
+  switch (value.tag) {
+    case "ptr": {
+      if (value.nullable && delta !== 0) {
+        return topVal();
+      }
+      const offLo = value.offLo + delta;
+      const offHi = value.offHi + delta;
+      if (offLo < 0 || offHi > MAX_TRACKED) {
+        return topVal();
+      }
+      return ptrWalking(
+        offLo,
+        offHi,
+        value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
+        shiftWalks(value.walks, delta),
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+        gcdAlign(ptrOffAlign(value), delta),
+        gcdAlign(ptrAbsAlign(value), delta),
+      );
     }
-    // A pointer that moves by a constant keeps its offset interval and its joint
-    // relations, both moved by the same step.
-    const offLo = value.offLo + delta;
-    const offHi = value.offHi + delta;
-    if (offLo < 0 || offHi > MAX_TRACKED) {
-      return topVal();
+    case "sint":
+      return shiftSIntVal(value, delta);
+    case "int": {
+      const lo = value.lo + delta;
+      const hi = value.hi + delta;
+      if (lo < 0 || hi > MAX_TRACKED) {
+        return topVal();
+      }
+      const align = gcdAlign(value.align, delta);
+      return intVal(
+        lo,
+        hi,
+        value.minMinusLen === null ? null : value.minMinusLen + delta,
+        value.maxMinusLen === null ? null : value.maxMinusLen + delta,
+        align,
+      );
     }
-    return ptrWalking(
-      offLo,
-      offHi,
-      value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
-      shiftWalks(value.walks, delta),
-      value.base,
-      value.nullable,
-      value.bases,
-      value.align,
-      gcdAlign(ptrOffAlign(value), delta),
-      gcdAlign(ptrAbsAlign(value), delta),
-    );
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(value);
   }
-  if (!isInt(value)) {
-    return topVal();
-  }
-  const lo = value.lo + delta;
-  const hi = value.hi + delta;
-  if (lo < 0 || hi > MAX_TRACKED) {
-    return topVal();
-  }
-  // The largest power-of-two divisor dividing both the incoming alignment and the constant step.
-  const align = gcdAlign(value.align, delta);
-  return intVal(
-    lo,
-    hi,
-    value.minMinusLen === null ? null : value.minMinusLen + delta,
-    value.maxMinusLen === null ? null : value.maxMinusLen + delta,
-    align,
-  );
 }
 
-function addInts(a: RegVal, b: RegVal, negateB: boolean): RegVal {
+function addInts(a: RegVal, b: RegVal, negateB: boolean, width: SIntWidth = 64): RegVal {
+  if (isSInt(a) || isSInt(b)) {
+    return addSignedVals(a, b, negateB, width);
+  }
   if (!isInt(a) || !isInt(b)) {
     return topVal();
   }
@@ -709,9 +941,33 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
     const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
     result = narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, insn.opName === "add" ? constant : -constant);
   } else if (insn.opName === "add") {
-    result = addInts(dst, src, false);
+    if (
+      insn.opWidth === 64 &&
+      isPtr(dst) &&
+      !dst.nullable &&
+      isInt(src) &&
+      dst.offHi + src.hi <= MAX_TRACKED
+    ) {
+      result = ptrVal(
+        dst.offLo + src.lo,
+        dst.offHi + src.hi,
+        dst.base === "input" && dst.offHi === 0 ? src.maxMinusLen : null,
+        dst.base,
+        false,
+        dst.bases,
+        dst.align,
+        gcdAlign(ptrOffAlign(dst), src.align),
+        gcdAlign(ptrAbsAlign(dst), src.align),
+      );
+    } else {
+      const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
+      result = addInts(dst, src, false, w);
+    }
   } else if (insn.opName === "sub" || insn.opName === "cmp") {
-    if (isInt(dst) && isInt(src)) {
+    if (isSInt(dst) || isSInt(src)) {
+      const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
+      result = addSignedVals(dst, src, true, w);
+    } else if (isInt(dst) && isInt(src)) {
       const lo = dst.lo - src.hi;
       const hi = dst.hi - src.lo;
       result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
@@ -1288,6 +1544,12 @@ function transferInsnArm64(
         const imm = immediateValue(insn);
         if (imm !== null) {
           value = intVal(imm, imm, null, null);
+        } else if (insn.immediate !== null && insn.immediate < 0 && insn.immediateU32 === null) {
+          if (insn.opWidth === 32 && insn.immediate >= SINT32_MIN) {
+            value = sintVal(32, insn.immediate, insn.immediate);
+          } else if (insn.opWidth === 64 && insn.immediate >= SINT64_MIN) {
+            value = sintVal(64, insn.immediate, insn.immediate);
+          }
         }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
@@ -1336,9 +1598,26 @@ function transferInsnArm64(
   }
   if (insn.opClass === "movsx" && insn.dstReg !== null && insn.srcReg !== null) {
     const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
-    const limit = insn.srcWidth === 8 ? 127 : insn.srcWidth === 16 ? 32767 : 0x7fffffff;
-    const value = isInt(src) && src.hi <= limit ? src : topVal();
+    let value: RegVal;
+    if (insn.srcWidth === 32 && insn.opWidth === 64) {
+      value = sext32To64Val(src);
+    } else {
+      const limit = insn.srcWidth === 8 ? 127 : insn.srcWidth === 16 ? 32767 : 0x7fffffff;
+      value = isInt(src) && src.hi <= limit ? src : topVal();
+    }
     writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
+    return null;
+  }
+
+  // Carry arithmetic (`adc`, `adcs`, `sbc`, `sbcs`, `ngc`, `ngcs`): result depends on PSTATE.C,
+  // so 64-bit writes widen to `top` and 32-bit writes zero-extend to `[0, 0xffffffff]` via `writeReg`.
+  if (insn.opClass === "alu_carry") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal(), arch);
+    }
+    if (insn.flagEffect !== "none") {
+      state.flags = null;
+    }
     return null;
   }
 
@@ -1402,7 +1681,9 @@ function transferInsnArm64(
     const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
     const count = insn.srcReg2 === null && insn.immediate !== null ? shiftAmount(insn, insn.immediate) : null;
     let value: RegVal = topVal();
-    if (isInt(src)) {
+    if (op === "lsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.srcReg2 === null && insn.immediate !== null) {
+      value = shrConstVal(src, insn.immediate, insn.opWidth === 32 ? 32 : 64);
+    } else if (isInt(src)) {
       if (count === null) {
         value = op === "lsr" ? intVal(0, src.hi, null, null) : topVal();
       } else if (count === 0) {
@@ -1510,6 +1791,18 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           // A 32-bit source zero-extends into a 64-bit destination.
           value = readSub(state, insn.srcReg, "low32");
         }
+      } else if (
+        value.tag === "top" &&
+        insn.memAccess.length === 0 &&
+        insn.immediate !== null &&
+        insn.immediate < 0 &&
+        insn.immediateU32 === null
+      ) {
+        if ((insn.opWidth === 32 || insn.dstSubReg === "low32") && insn.immediate >= SINT32_MIN) {
+          value = sintVal(32, insn.immediate, insn.immediate);
+        } else if ((insn.opWidth === 64 || insn.dstSubReg === "full64") && insn.immediate >= SINT64_MIN) {
+          value = sintVal(64, insn.immediate, insn.immediate);
+        }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
@@ -1529,8 +1822,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   if (op === "movsx") {
     if (insn.dstReg !== null) {
       const src = operandValue(state, insn, profile);
-      const signMax = insn.srcWidth === 8 ? 127 : insn.srcWidth === 16 ? 32767 : 0x7fffffff;
-      const value = isInt(src) && src.hi <= signMax ? src : topVal();
+      let value: RegVal;
+      if (insn.srcWidth === 32 && insn.opWidth === 64) {
+        value = sext32To64Val(src);
+      } else {
+        const signMax = insn.srcWidth === 8 ? 127 : insn.srcWidth === 16 ? 32767 : 0x7fffffff;
+        value = isInt(src) && src.hi <= signMax ? src : topVal();
+      }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
     return null;
@@ -1573,7 +1871,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
             const hi = base.hi + access.disp;
             const minRel = base.minMinusLen !== null ? base.minMinusLen + access.disp : null;
             const maxRel = base.maxMinusLen !== null ? base.maxMinusLen + access.disp : null;
-            value = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, minRel, maxRel) : topVal();
+            value =
+              lo >= 0 && hi <= MAX_TRACKED
+                ? intVal(lo, hi, minRel, maxRel, gcdAlign(base.align, access.disp))
+                : topVal();
           }
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);
@@ -1593,6 +1894,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
                 base.bases,
                 base.align,
                 gcdAlign(index.align, access.disp),
+                gcdAlign(gcdAlign(ptrAbsAlign(base), index.align), access.disp),
+              );
+            }
+          } else if (isPtr(base) && !base.nullable && isSInt(index) && index.width === 64) {
+            const offLo = base.offLo + index.lo + access.disp;
+            const offHi = base.offHi + index.hi + access.disp;
+            if (offLo >= 0 && offHi <= MAX_TRACKED) {
+              const maxRel = base.maxOffMinusLen === null ? null : base.maxOffMinusLen + index.hi + access.disp;
+              value = ptrVal(
+                offLo,
+                offHi,
+                maxRel,
+                base.base,
+                false,
+                base.bases,
+                base.align,
+                gcdAlign(gcdAlign(ptrOffAlign(base), index.align), access.disp),
                 gcdAlign(gcdAlign(ptrAbsAlign(base), index.align), access.disp),
               );
             }
@@ -1638,6 +1956,22 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "adc" || op === "sbb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
+  if (insn.opClass === "bittest") {
+    if (op !== "bt" && insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
   // Only the two- and three-operand forms name a destination. The one-operand form
   // writes rax and rdx implicitly, which this branch cannot model, so it falls through
   // to the clearing at the end of the transfer instead of leaving those facts in place.
@@ -1680,13 +2014,41 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "crc32" && insn.dstReg !== null) {
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 0xffffffff, null, null));
+    return null;
+  }
+
+  if (op === "bswap" && insn.dstReg !== null) {
+    if (insn.opWidth === 32) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = intVal(0, 0xffffffff, null, null);
+      if (isInt(dst) && dst.lo === dst.hi && dst.lo >= 0 && dst.lo <= 0xffffffff) {
+        const v = dst.lo >>> 0;
+        const swapped =
+          (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | ((v >>> 24) & 0xff)) >>> 0;
+        value = intVal(swapped, swapped, null, null);
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    } else {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    return null;
+  }
+
   if (op === "not" || op === "neg") {
     if (insn.dstReg !== null) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       let value: RegVal = topVal();
-      if (isInt(dst) && dst.lo === dst.hi && dst.lo <= MAX_TRACKED) {
-        if (op === "neg" && dst.lo === 0) {
-          value = intVal(0, 0, null, null);
+      if (op === "neg" && (insn.opWidth === 32 || insn.opWidth === 64)) {
+        if (isSInt(dst)) {
+          value = negSignedVal(dst, insn.opWidth === 32 ? 32 : 64);
+        } else if (isInt(dst) && dst.lo === dst.hi && dst.lo <= MAX_TRACKED) {
+          if (dst.lo === 0) {
+            value = intVal(0, 0, null, null);
+          } else {
+            value = negSignedVal(dst, insn.opWidth === 32 ? 32 : 64);
+          }
         }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
@@ -1748,7 +2110,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       const count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
       let value: RegVal = topVal();
-      if (isInt(dst)) {
+      if (op === "shr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.immediate !== null && insn.srcReg === null) {
+        const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+        value = shrConstVal(dst, insn.immediate, w);
+      } else if (isInt(dst)) {
         if (count === null) {
           value = op === "shr" ? intVal(0, dst.hi, null, null) : topVal();
         } else if (count === 0) {
@@ -2272,14 +2637,17 @@ function collectLoopThresholds(
       const insn = insns[bi] as DecodedInsn;
       if (insn.opName === "cmp" && insn.memAccess.length === 0 && !insn.operandModifier) {
         const regName = arch.id === "linux-aarch64" ? insn.srcReg : insn.dstReg;
-        const imm = insn.srcReg2 === null ? immediateValue(insn) : null;
-        if (regName !== null && imm !== null && imm >= 0 && imm <= MAX_TRACKED) {
+        const imm =
+          insn.srcReg2 === null
+            ? (immediateValue(insn) ?? (insn.immediate !== null && insn.immediate >= -WIDEN_CAP && insn.immediate < 0 ? insn.immediate : null))
+            : null;
+        if (regName !== null && imm !== null && imm >= -WIDEN_CAP && imm <= MAX_TRACKED) {
           const r = archGprIndex(arch, regName);
           if (r >= 0 && !overflowed.has(r)) {
             ensure(r);
             const loArr = loBuckets.get(r) as number[];
             const hiArr = hiBuckets.get(r) as number[];
-            if (imm > 0) pushBounded(hiArr, imm - 1, overflowed, r);
+            if (imm > -WIDEN_CAP) pushBounded(hiArr, imm - 1, overflowed, r);
             pushBounded(hiArr, imm, overflowed, r);
             if (imm < MAX_TRACKED) pushBounded(hiArr, imm + 1, overflowed, r);
             pushBounded(loArr, imm, overflowed, r);
@@ -2477,6 +2845,8 @@ export function applyInsn(
     }
     syncWalks(state, called.state, null, callMask, arch);
     establishWalks(called.state, profile, arch, walkHints);
+    // `applyCallContract` already dropped every relation that names a rewritten register, so the
+    // call path only has to establish the walks.
     return { ok: true, state: called.state };
   }
 
@@ -2683,10 +3053,32 @@ export function applyInsn(
   } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
     next.flags = flagFactFor(insn, arch);
   } else if (next.flags !== null && insn.writesRegs.length > 0) {
-    for (const written of insn.writesRegs) {
-      if (flagsMention(next.flags, archGprIndex(arch, written))) {
-        next.flags = null;
-        break;
+    let rewritten = false;
+    if (
+      insn.opName === "mov" &&
+      insn.memAccess.length === 0 &&
+      insn.flagEffect === "none" &&
+      insn.opWidth === 64 &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.writesRegs.length === 1
+    ) {
+      const dstIdx = archGprIndex(arch, insn.dstReg);
+      const srcIdx = archGprIndex(arch, insn.srcReg);
+      if (dstIdx >= 0 && srcIdx >= 0 && flagsMention(next.flags, dstIdx)) {
+        const updated = rewriteCmpFlagsAfterMov(state, next.flags, dstIdx, srcIdx);
+        if (updated !== null) {
+          next.flags = updated;
+          rewritten = true;
+        }
+      }
+    }
+    if (!rewritten) {
+      for (const written of insn.writesRegs) {
+        if (flagsMention(next.flags, archGprIndex(arch, written))) {
+          next.flags = null;
+          break;
+        }
       }
     }
   }
@@ -2721,7 +3113,441 @@ export function applyInsn(
   }
   syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
-  return { ok: true, state: normalizeState(next) };
+  syncRegRelations(state, next, insn, writtenMask, arch);
+  return { ok: true, state: normalizeStateInPlace(next) };
+}
+
+/**
+ * Updates bounded relational facts (`regLeq`, `regDiffs`, `regSumLen`, `lenModMasks`) across
+ * one instruction step. Any untracked write to a register clears all relations mentioning it
+ * fail-closed.
+ */
+export function syncRegRelations(
+  before: FlowState,
+  after: FlowState,
+  insn: DecodedInsn,
+  writtenMask: number,
+  arch: ArchDescriptor,
+): void {
+  if (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall") {
+    // Calls and syscalls may clobber any caller-saved register and return an arbitrary value:
+    // drop all relational facts fail-closed so no stale relation survives across a call boundary.
+    after.regLeq = undefined;
+    after.regDiffs = undefined;
+    after.regSumLen = undefined;
+    after.lenModMasks = undefined;
+    after.negLenGap = undefined;
+    return;
+  }
+  if (writtenMask === 0) return;
+
+  // Identify single-GPR write when present.
+  let singleReg = -1;
+  let writeCount = 0;
+  for (let r = 0; r < after.regs.length && r < 32; r++) {
+    if ((writtenMask & (1 << r)) !== 0) {
+      singleReg = r;
+      writeCount += 1;
+    }
+  }
+
+  const clearAllWritten = (): void => {
+    for (let r = 0; r < after.regs.length && r < 32; r++) {
+      if ((writtenMask & (1 << r)) !== 0) {
+        clearRegRelationsFor(after, r);
+      }
+    }
+  };
+
+  if (writeCount !== 1 || singleReg < 0 || insn.memAccess.length > 0 && insn.opName !== "lea") {
+    clearAllWritten();
+    return;
+  }
+
+  const dstIdx = singleReg;
+  const dstBefore = before.regs[dstIdx]!;
+  const dstAfter = after.regs[dstIdx]!;
+
+  // 1. Pointer advance `add ptrReg, idxReg` where `ptrReg` started at offset 0 and `idxReg + rem == L`.
+  if (
+    insn.opName === "add" &&
+    insn.srcReg !== null &&
+    isPtr(dstBefore) &&
+    dstBefore.base === "input" &&
+    dstBefore.offLo === 0 &&
+    dstBefore.offHi === 0 &&
+    isPtr(dstAfter) &&
+    dstAfter.base === "input" &&
+    (dstAfter.bases === undefined || (dstAfter.bases.length === 1 && dstAfter.bases[0] === "input"))
+  ) {
+    const idxReg = archGprIndex(arch, insn.srcReg);
+    clearRegRelationsFor(after, dstIdx);
+    if (idxReg >= 0 && before.regSumLen !== undefined) {
+      let walks = dstAfter.walks;
+      for (let i = 0; i < before.regSumLen.length; i++) {
+        const rs = before.regSumLen[i]!;
+        if (rs.exact && rs.slack === 0 && (rs.a === idxReg || rs.b === idxReg)) {
+          const remReg = rs.a === idxReg ? rs.b : rs.a;
+          walks = addWalk(walks, remReg, 0, 1, 1);
+        }
+      }
+      if (walks !== dstAfter.walks) {
+        after.regs[dstIdx] = ptrWalking(
+          dstAfter.offLo,
+          dstAfter.offHi,
+          dstAfter.maxOffMinusLen,
+          walks,
+          dstAfter.base,
+          dstAfter.nullable,
+          dstAfter.bases,
+          dstAfter.align,
+          ptrOffAlign(dstAfter),
+          ptrAbsAlign(dstAfter),
+        );
+      }
+    }
+    return;
+  }
+
+  // 2. Register-to-register `mov dst, src` (full 64-bit, or 32-bit ONLY when the SOURCE was already <= u32).
+  if (
+    insn.opName === "mov" &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 0 &&
+    (insn.opWidth === 64 || insn.opWidth === 32)
+  ) {
+    const srcIdx = archGprIndex(arch, insn.srcReg);
+    const srcBefore = srcIdx >= 0 ? before.regs[srcIdx]! : null;
+    const widthPreserving =
+      insn.opWidth === 64 ||
+      (srcBefore !== null && isInt(srcBefore) && srcBefore.hi <= 0xffffffff);
+    if (srcIdx >= 0 && srcIdx !== dstIdx && widthPreserving) {
+      const prevLeq = before.regLeq;
+      const prevDiffs = before.regDiffs;
+      const prevSum = before.regSumLen;
+      const prevMod = before.lenModMasks?.get(srcIdx);
+      clearRegRelationsFor(after, dstIdx);
+      if (isInt(dstAfter)) {
+        addRegDiff(after, dstIdx, srcIdx, 0);
+        addRegBound(after, dstIdx, srcIdx, 0);
+        addRegBound(after, srcIdx, dstIdx, 0);
+        if (prevLeq !== undefined) {
+          for (let i = 0; i < prevLeq.length; i++) {
+            const e = prevLeq[i]!;
+            if (e.lo === srcIdx && e.hi !== dstIdx) addRegBound(after, dstIdx, e.hi, e.offset, e.modDiff);
+            if (e.hi === srcIdx && e.lo !== dstIdx) addRegBound(after, e.lo, dstIdx, e.offset, e.modDiff);
+          }
+        }
+        if (prevDiffs !== undefined) {
+          for (let i = 0; i < prevDiffs.length; i++) {
+            const e = prevDiffs[i]!;
+            if (e.a === srcIdx && e.b !== dstIdx) addRegDiff(after, dstIdx, e.b, e.delta);
+            else if (e.b === srcIdx && e.a !== dstIdx) addRegDiff(after, e.a, dstIdx, e.delta);
+          }
+        }
+        if (prevSum !== undefined) {
+          for (let i = 0; i < prevSum.length; i++) {
+            const e = prevSum[i]!;
+            if (e.a === srcIdx && e.b !== dstIdx) addRegSumLen(after, dstIdx, e.b, e.slack, e.exact, e.modDiff);
+            else if (e.b === srcIdx && e.a !== dstIdx) addRegSumLen(after, e.a, dstIdx, e.slack, e.exact, e.modDiff);
+          }
+        }
+        if (prevMod !== undefined) {
+          if (after.lenModMasks === undefined) after.lenModMasks = new Map<number, number>();
+          after.lenModMasks.set(dstIdx, prevMod);
+        }
+      }
+      return;
+    }
+  }
+
+  // 3. Self-zeroing (`xor r, r` / `mov r, 0`) on integer register.
+  if (isInt(dstAfter) && dstAfter.lo === 0 && dstAfter.hi === 0) {
+    clearRegRelationsFor(after, dstIdx);
+    for (let j = 0; j < after.regs.length; j++) {
+      if (j === dstIdx) continue;
+      const other = after.regs[j]!;
+      if (isInt(other) && other.lo >= 1) {
+        addRegBound(after, dstIdx, j, other.lo < 64 ? other.lo : 64);
+      }
+      if (isLength(other)) {
+        addRegSumLen(after, dstIdx, j, 0, true);
+      }
+    }
+    return;
+  }
+
+  // 4. Constant-step update (`add`/`sub`/`inc`/`dec` or `lea dst, [base + disp]`) without wrap.
+  let stepBase = -1;
+  let stepDelta: number | null = null;
+  if (insn.opWidth === 64 && isInt(dstAfter)) {
+    if (insn.opName === "inc") {
+      stepBase = dstIdx;
+      stepDelta = 1;
+    } else if (insn.opName === "dec") {
+      stepBase = dstIdx;
+      stepDelta = -1;
+    } else if (insn.opName === "add" && insn.srcReg === null && insn.immediate !== null && Math.abs(insn.immediate) <= 4096) {
+      stepBase = dstIdx;
+      stepDelta = insn.immediate;
+    } else if (insn.opName === "sub" && insn.srcReg === null && insn.immediate !== null && Math.abs(insn.immediate) <= 4096) {
+      stepBase = dstIdx;
+      stepDelta = -insn.immediate;
+    } else if (insn.opName === "lea" && insn.memAccess.length === 1) {
+      const m = insn.memAccess[0]!;
+      if (m.index === null && m.base !== null && !m.ripRelative && Math.abs(m.disp) <= 4096) {
+        stepBase = archGprIndex(arch, m.base);
+        stepDelta = m.disp;
+      }
+    }
+  }
+  if (stepBase >= 0 && stepDelta !== null && stepDelta !== 0) {
+    const baseBefore = before.regs[stepBase]!;
+    const noWrap =
+      isInt(baseBefore) &&
+      baseBefore.lo + stepDelta >= 0 &&
+      baseBefore.hi + stepDelta <= MAX_TRACKED;
+    if (noWrap) {
+      if (stepBase === dstIdx) {
+        // In-place shift of `dstIdx` by `stepDelta`.
+        if (after.regLeq !== undefined) {
+          const nextLeq: RegBound[] = [];
+          for (let i = 0; i < after.regLeq.length; i++) {
+            const e = after.regLeq[i]!;
+            const md = e.modDiff ?? 1;
+            const keepMd = md > 1 && Math.abs(stepDelta) % md === 0 ? md : 1;
+            if (e.lo === dstIdx) {
+              const newOff = e.offset - stepDelta;
+              if (newOff >= 0) {
+                nextLeq.push(keepMd > 1 ? { lo: e.lo, hi: e.hi, offset: newOff, modDiff: keepMd } : { lo: e.lo, hi: e.hi, offset: newOff });
+              }
+            } else if (e.hi === dstIdx) {
+              const newOff = e.offset + stepDelta;
+              if (newOff >= 0 && newOff <= MAX_TRACKED) {
+                nextLeq.push(keepMd > 1 ? { lo: e.lo, hi: e.hi, offset: newOff, modDiff: keepMd } : { lo: e.lo, hi: e.hi, offset: newOff });
+              }
+            } else {
+              nextLeq.push(e);
+            }
+          }
+          after.regLeq = nextLeq.length > 0 ? nextLeq : undefined;
+        }
+        if (after.regDiffs !== undefined) {
+          const nextDiffs: RegDiff[] = [];
+          for (let i = 0; i < after.regDiffs.length; i++) {
+            const e = after.regDiffs[i]!;
+            if (e.a === dstIdx) {
+              const nd = e.delta + stepDelta;
+              if (Math.abs(nd) <= 65536) nextDiffs.push({ a: e.a, b: e.b, delta: nd });
+            } else if (e.b === dstIdx) {
+              const nd = e.delta - stepDelta;
+              if (Math.abs(nd) <= 65536) nextDiffs.push({ a: e.a, b: e.b, delta: nd });
+            } else {
+              nextDiffs.push(e);
+            }
+          }
+          after.regDiffs = nextDiffs.length > 0 ? nextDiffs : undefined;
+        }
+        if (after.regSumLen !== undefined) {
+          const nextSum: RegSumLen[] = [];
+          for (let i = 0; i < after.regSumLen.length; i++) {
+            const e = after.regSumLen[i]!;
+            if (e.a === dstIdx && e.b === dstIdx) {
+              const ns = e.slack + stepDelta * 2;
+              if (Math.abs(ns) <= 64) {
+                nextSum.push({ a: e.a, b: e.b, slack: ns, exact: e.exact });
+              }
+            } else if (e.a === dstIdx || e.b === dstIdx) {
+              const ns = e.slack + stepDelta;
+              if (Math.abs(ns) <= 64) {
+                nextSum.push(
+                  e.modDiff !== undefined && e.modDiff > 1
+                    ? { a: e.a, b: e.b, slack: ns, exact: e.exact, modDiff: e.modDiff }
+                    : { a: e.a, b: e.b, slack: ns, exact: e.exact },
+                );
+              }
+            } else {
+              nextSum.push(e);
+            }
+          }
+          after.regSumLen = nextSum.length > 0 ? nextSum : undefined;
+        }
+        if (after.negLenGap !== undefined) {
+          const g = after.negLenGap;
+          if (g.reg === dstIdx) {
+            after.negLenGap = undefined;
+          } else if (g.counter === dstIdx && g.remReg === dstIdx) {
+            after.negLenGap = undefined;
+          } else if (g.counter === dstIdx || g.remReg === dstIdx) {
+            const ns = g.slack - stepDelta;
+            if (Math.abs(ns) <= 64) {
+              after.negLenGap = {
+                reg: g.reg,
+                counter: g.counter,
+                remReg: g.remReg,
+                maxRem: g.maxRem,
+                slack: ns,
+                // A counter step keeps `v(reg)` unchanged (the slack moves with the counter), so a
+                // marker that described it before the step still describes it after.
+                strictlyNeg: g.strictlyNeg,
+              };
+            } else {
+              after.negLenGap = undefined;
+            }
+          }
+        }
+        if (after.lenModMasks !== undefined) {
+          after.lenModMasks.delete(dstIdx);
+          if (after.lenModMasks.size === 0) after.lenModMasks = undefined;
+        }
+        return;
+      }
+      // Out-of-place `lea dst, [stepBase + stepDelta]`
+      const prevLeq = before.regLeq;
+      clearRegRelationsFor(after, dstIdx);
+      addRegDiff(after, dstIdx, stepBase, stepDelta);
+      if (stepDelta > 0) {
+        addRegBound(after, stepBase, dstIdx, stepDelta);
+      } else {
+        addRegBound(after, dstIdx, stepBase, -stepDelta);
+      }
+      if (prevLeq !== undefined) {
+        for (let i = 0; i < prevLeq.length; i++) {
+          const e = prevLeq[i]!;
+          if (e.lo === stepBase && e.hi !== dstIdx) {
+            const newOff = e.offset - stepDelta;
+            if (newOff >= 0) addRegBound(after, dstIdx, e.hi, newOff);
+          }
+        }
+      }
+      return;
+    }
+  }
+
+  // 5. Power-of-two bitmasking of `L`: `(L & -k) + (L & (k - 1)) == L`, and `aligned_j + (L & (k - 1)) <= L`.
+  if (insn.opName === "and" && insn.srcReg === null && insn.immediate !== null && isInt(dstAfter)) {
+    const mask = insn.immediate;
+    const wasLen = isLength(dstBefore);
+    const prevGap = before.negLenGap;
+    clearRegRelationsFor(after, dstIdx);
+    if (wasLen) {
+      if (mask > 0 && mask <= 63 && (mask & (mask + 1)) === 0) {
+        const k = mask + 1;
+        if (after.lenModMasks === undefined) after.lenModMasks = new Map<number, number>();
+        after.lenModMasks.set(dstIdx, mask);
+        for (let j = 0; j < after.regs.length; j++) {
+          if (j === dstIdx) continue;
+          const other = after.regs[j]!;
+          if (isInt(other) && other.align >= k && other.maxMinusLen !== null && other.maxMinusLen <= 0) {
+            addRegSumLen(after, j, dstIdx, 0, false, k);
+            // Bind `remReg` into active `negLenGap` for `counter = j`:
+            // `v(r8) === v(j) - L === v(j) + v(dstIdx) - r0 - L` with `r0 = v(dstIdx) <= mask`.
+            if (prevGap !== undefined && prevGap.counter === j && prevGap.remReg < 0 && prevGap.reg !== dstIdx) {
+              after.negLenGap = {
+                reg: prevGap.reg,
+                counter: prevGap.counter,
+                remReg: dstIdx,
+                maxRem: mask,
+                slack: prevGap.slack,
+                strictlyNeg: prevGap.strictlyNeg,
+              };
+            }
+          }
+        }
+      } else if (mask < 0 && -mask <= 64 && ((-mask) & (-mask - 1)) === 0) {
+        const remMask = -mask - 1;
+        if (after.lenModMasks !== undefined) {
+          after.lenModMasks.forEach((m, j) => {
+            if (j !== dstIdx && m === remMask) {
+              addRegSumLen(after, dstIdx, j, 0, true);
+            }
+          });
+        }
+      }
+    }
+    return;
+  }
+
+  // 6. Negative length gap `sub dst, lenReg` where `dst == counter` before subtraction and `counter <= L`.
+  // A two-operand subtraction (`sub dst, src`) computes `dst = dst - src` on x86-64, which is how the
+  // `dst == counter; src == L` gap arises. AArch64's three-operand `sub x4, x1, x2` computes
+  // `x4 = x1 - x2`, so there `sub x4, x1, x2` says nothing about `L - x2`; require the two-operand
+  // form (`srcReg2 === null`) before tracking a gap.
+  if (
+    insn.opName === "sub" &&
+    insn.opWidth === 64 &&
+    insn.srcReg !== null &&
+    insn.srcReg2 === null &&
+    insn.memAccess.length === 0
+  ) {
+    const srcIdx = archGprIndex(arch, insn.srcReg);
+    if (srcIdx >= 0 && isLength(before.regs[srcIdx]!) && isInt(dstBefore) && dstBefore.maxMinusLen !== null && dstBefore.maxMinusLen <= 0) {
+      let counterIdx = -1;
+      if (before.regDiffs !== undefined) {
+        for (let i = 0; i < before.regDiffs.length; i++) {
+          const e = before.regDiffs[i]!;
+          if (e.delta === 0) {
+            if (e.a === dstIdx && e.b !== dstIdx && e.b !== srcIdx) {
+              counterIdx = e.b;
+              break;
+            }
+            if (e.b === dstIdx && e.a !== dstIdx && e.a !== srcIdx) {
+              counterIdx = e.a;
+              break;
+            }
+          }
+        }
+      }
+      clearRegRelationsFor(after, dstIdx);
+      if (counterIdx >= 0) {
+        const strictlyNeg = dstBefore.maxMinusLen !== null && dstBefore.maxMinusLen <= -1;
+        after.negLenGap = { reg: dstIdx, counter: counterIdx, remReg: -1, maxRem: 0, slack: 0, strictlyNeg };
+        // A form that sets flags makes them identical to `cmp counterIdx, srcIdx`, because
+        // v_before(dstIdx) === v(counterIdx) and neither counterIdx nor srcIdx was written. A form
+        // that sets none (AArch64 plain `sub`) leaves NZCV alone: inventing the comparison here would
+        // overwrite the flags the hardware still holds.
+        if (insn.flagEffect !== "none") {
+          after.flags = {
+            kind: "cmp",
+            width: 64,
+            lhs: { kind: "reg", reg: counterIdx, sub: "full64" },
+            rhs: { kind: "reg", reg: srcIdx, sub: "full64" },
+          };
+        }
+      }
+      return;
+    }
+  }
+
+  // Default: fail closed and clear all relations mentioning written registers.
+  clearAllWritten();
+}
+
+function rewriteCmpFlagsAfterMov(
+  stateBefore: FlowState,
+  flags: FlagFact,
+  dstIdx: number,
+  srcIdx: number,
+): FlagFact | null {
+  if (flags.kind !== "cmp" || flags.width !== 64) return null;
+  const delta = findRegDiff(stateBefore, dstIdx, srcIdx);
+  if (delta === null) return null;
+  const rewriteOp = (op: CmpOperand): CmpOperand | null => {
+    if (op.kind === "reg" && op.reg === dstIdx) {
+      if (op.sub !== "full64") return null;
+      return { kind: "reg", reg: dstIdx, sub: op.sub, offset: (op.offset ?? 0) + delta };
+    }
+    return op;
+  };
+  const newLhs = rewriteOp(flags.lhs);
+  const newRhs = rewriteOp(flags.rhs);
+  if (newLhs === null || newRhs === null) return null;
+  return {
+    kind: "cmp",
+    width: flags.width,
+    lhs: newLhs,
+    rhs: newRhs,
+  };
 }
 
 function widthMax(width: number): number {
@@ -2769,7 +3595,13 @@ function operandBounds(
   if (operand.sub === "low16" && value.hi > 65535) {
     return null;
   }
-  return { lo: value.lo, hi: value.hi };
+  const off = operand.offset ?? 0;
+  const lo = value.lo + off;
+  const hi = value.hi + off;
+  if (lo < 0 || hi > widthMax(width)) {
+    return null;
+  }
+  return { lo, hi };
 }
 
 export { negateCondition };
@@ -2817,11 +3649,116 @@ function tightenRegister(state: FlowState, reg: number, lo: number, hi: number):
   return state.lenLo <= state.lenHi;
 }
 
+function signedOperandBounds(
+  state: FlowState,
+  operand: CmpOperand,
+  width: SIntWidth,
+): { lo: number; hi: number; isSigned: boolean } | null {
+  const sMin = sintMin(width);
+  const sMax = sintMax(width);
+  if (operand.kind === "imm") {
+    const v = operand.signedVal !== undefined ? operand.signedVal : operand.val;
+    if (v < sMin || v > sMax) return null;
+    return { lo: v, hi: v, isSigned: v < 0 };
+  }
+  if (operand.sub === "high8" || operand.sub === "low8" || operand.sub === "low16") {
+    return null;
+  }
+  if (width === 64 && operand.sub !== "full64") {
+    return null;
+  }
+  const value = getRegIdx(state, operand.reg);
+  if (isSInt(value)) {
+    if (value.width !== width) return null;
+    return { lo: value.lo, hi: value.hi, isSigned: true };
+  }
+  if (isInt(value) && value.hi <= sMax) {
+    return { lo: value.lo, hi: value.hi, isSigned: false };
+  }
+  return null;
+}
+
+function tightenSignedRegister(
+  state: FlowState,
+  reg: number,
+  width: SIntWidth,
+  lo: number,
+  hi: number,
+): boolean {
+  const value = getRegIdx(state, reg);
+  if (isSInt(value)) {
+    if (value.width !== width) return true;
+    const nextLo = Math.max(value.lo, lo);
+    const nextHi = Math.min(value.hi, hi);
+    if (nextLo > nextHi) return false;
+    setRegIdx(state, reg, sintVal(width, nextLo, nextHi, value.align));
+    return true;
+  }
+  if (isInt(value)) {
+    return tightenRegister(state, reg, Math.max(0, lo), hi);
+  }
+  return true;
+}
+
 /** Narrows a state on one branch outcome. Null means the edge cannot be taken. */
 export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean = false): FlowState | null {
   const flags = state.flags;
   if (flags === null) {
     return state;
+  }
+
+  // Handle unsigned compare of a tracked negative gap `v(reg) === (v(counter) + v(remReg) + slack - r0 - L) mod 2^64`
+  // against a small negative sign-extended 64-bit immediate (`cmp r8, -4; ja ret` -> fallthrough `be`):
+  // Because `v(counter) + v(remReg) <= L` and `r0 <= maxRem`, `v(reg) <= 2^64 - K` unsigned implies
+  // `v(counter) + v(remReg) <= L - K + maxRem - slack`.
+  if (
+    flags.kind === "cmp" &&
+    flags.width === 64 &&
+    flags.lhs.kind === "reg" &&
+    flags.rhs.kind === "imm" &&
+    flags.rhs.signedVal < 0 &&
+    flags.rhs.signedVal >= -64 &&
+    state.negLenGap !== undefined &&
+    state.negLenGap.reg === flags.lhs.reg &&
+    normalizeCond(cc) === "be"
+  ) {
+    const g = state.negLenGap;
+    const K = -flags.rhs.signedVal;
+    const counterVal = getRegIdx(state, g.counter);
+    const remVal = g.remReg >= 0 ? getRegIdx(state, g.remReg) : null;
+    const remZero = g.remReg < 0 || (remVal !== null && isInt(remVal) && remVal.lo === 0 && remVal.hi === 0);
+    // Soundness: `v(reg) <=u 2^64 - K` implies `X <= -K` ONLY when `v(reg)` is proven strictly negative (non-zero mod 2^64).
+    if (
+      g.strictlyNeg &&
+      isInt(counterVal) &&
+      counterVal.maxMinusLen !== null &&
+      counterVal.maxMinusLen <= 0 &&
+      remZero
+    ) {
+      const gap = K - g.maxRem + g.slack;
+      if (gap >= 1) {
+        const next = copyState(state);
+        for (let li = 0; li < next.regs.length; li++) {
+          if (li === g.counter || !isLength(next.regs[li]!)) continue;
+          const existing = findRegBoundEntry(next, g.counter, li);
+          const md = existing?.modDiff ?? 1;
+          const roundedGap = md > 1 ? Math.ceil(gap / md) * md : gap;
+          addRegBound(next, g.counter, li, roundedGap, md);
+          const cur = getRegIdx(next, g.counter);
+          if (isInt(cur)) {
+            const hiCap = Math.min(cur.hi, next.lenHi - roundedGap);
+            if (cur.lo <= hiCap) {
+              setRegIdx(
+                next,
+                g.counter,
+                intVal(cur.lo, hiCap, cur.minMinusLen, tightenUpperRel(cur.maxMinusLen, -roundedGap), cur.align, cur.nonZeroWidth),
+              );
+            }
+          }
+        }
+        return normalizeStateInPlace(next);
+      }
+    }
   }
   const normCc = normalizeCond(cc);
   const next = copyState(state);
@@ -2867,10 +3804,42 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   }
 
   if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
+    const held = getRegIdx(next, flags.reg);
+    // Signed refinement on `test reg, reg` (`OF=0`, so `ge`/`ns` <=> `>= 0`, `l`/`s` <=> `< 0`, `le` <=> `<= 0`, `g` <=> `> 0`).
+    if (flags.kind === "testSelf" && isSInt(held) && (flags.width === 32 || flags.width === 64) && held.width === flags.width) {
+      const w: SIntWidth = flags.width;
+      const sMin = sintMin(w);
+      const sMax = sintMax(w);
+      if (normCc === "s" || normCc === "l") {
+        if (!tightenSignedRegister(next, flags.reg, w, sMin, -1) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "ns" || normCc === "ge") {
+        if (!tightenSignedRegister(next, flags.reg, w, 0, sMax) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "le") {
+        if (!tightenSignedRegister(next, flags.reg, w, sMin, 0) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "g") {
+        if (!tightenSignedRegister(next, flags.reg, w, 1, sMax) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "e") {
+        if (!tightenSignedRegister(next, flags.reg, w, 0, 0) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "ne") {
+        if (held.lo === 0 && !tightenSignedRegister(next, flags.reg, w, 1, sMax) && pruneDead) return null;
+        if (held.hi === 0 && !tightenSignedRegister(next, flags.reg, w, sMin, -1) && pruneDead) return null;
+        return next;
+      }
+      return next;
+    }
     if (normCc !== "e" && normCc !== "ne") {
       return next;
     }
-    const held = getRegIdx(next, flags.reg);
     // A pointer that may be null is the null pointer on the `e` path and a proven
     // pointer on the `ne` path only when the test examines all 64 bits.
     if (isPtr(held) && held.nullable) {
@@ -2942,6 +3911,65 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
   }
 
+  // Signed comparison refinement when at least one operand is a tracked `SIntVal` at matching width.
+  if (
+    flags.kind === "cmp" &&
+    (flags.width === 32 || flags.width === 64) &&
+    (normCc === "l" || normCc === "le" || normCc === "g" || normCc === "ge" || normCc === "e" || normCc === "ne")
+  ) {
+    const w: SIntWidth = flags.width;
+    const sLhs = signedOperandBounds(next, flags.lhs, w);
+    const sRhs = signedOperandBounds(next, flags.rhs, w);
+    if (sLhs !== null && sRhs !== null && (sLhs.isSigned || sRhs.isSigned)) {
+      const sMin = sintMin(w);
+      const sMax = sintMax(w);
+      const lhsReg = flags.lhs.kind === "reg" ? flags.lhs.reg : -1;
+      const rhsReg = flags.rhs.kind === "reg" ? flags.rhs.reg : -1;
+      if (normCc === "e") {
+        if (pruneDead && (sLhs.hi < sRhs.lo || sRhs.hi < sLhs.lo)) return null;
+        if (lhsReg >= 0 && !tightenSignedRegister(next, lhsReg, w, sRhs.lo, sRhs.hi) && pruneDead) return null;
+        if (rhsReg >= 0 && !tightenSignedRegister(next, rhsReg, w, sLhs.lo, sLhs.hi) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "ne") {
+        if (pruneDead && sLhs.lo === sLhs.hi && sRhs.lo === sRhs.hi && sLhs.lo === sRhs.lo) return null;
+        if (lhsReg >= 0 && sRhs.lo === sRhs.hi) {
+          if (sLhs.lo === sRhs.lo && !tightenSignedRegister(next, lhsReg, w, sRhs.lo + 1, sMax) && pruneDead) return null;
+          if (sLhs.hi === sRhs.lo && !tightenSignedRegister(next, lhsReg, w, sMin, sRhs.lo - 1) && pruneDead) return null;
+        }
+        if (rhsReg >= 0 && sLhs.lo === sLhs.hi) {
+          if (sRhs.lo === sLhs.lo && !tightenSignedRegister(next, rhsReg, w, sLhs.lo + 1, sMax) && pruneDead) return null;
+          if (sRhs.hi === sLhs.lo && !tightenSignedRegister(next, rhsReg, w, sMin, sLhs.lo - 1) && pruneDead) return null;
+        }
+        return next;
+      }
+      if (normCc === "l") {
+        if (pruneDead && sLhs.lo >= sRhs.hi) return null;
+        if (lhsReg >= 0 && !tightenSignedRegister(next, lhsReg, w, sMin, sRhs.hi - 1) && pruneDead) return null;
+        if (rhsReg >= 0 && !tightenSignedRegister(next, rhsReg, w, sLhs.lo + 1, sMax) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "le") {
+        if (pruneDead && sLhs.lo > sRhs.hi) return null;
+        if (lhsReg >= 0 && !tightenSignedRegister(next, lhsReg, w, sMin, sRhs.hi) && pruneDead) return null;
+        if (rhsReg >= 0 && !tightenSignedRegister(next, rhsReg, w, sLhs.lo, sMax) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "g") {
+        if (pruneDead && sLhs.hi <= sRhs.lo) return null;
+        if (lhsReg >= 0 && !tightenSignedRegister(next, lhsReg, w, sRhs.lo + 1, sMax) && pruneDead) return null;
+        if (rhsReg >= 0 && !tightenSignedRegister(next, rhsReg, w, sMin, sLhs.hi - 1) && pruneDead) return null;
+        return next;
+      }
+      if (normCc === "ge") {
+        if (pruneDead && sLhs.hi < sRhs.lo) return null;
+        if (lhsReg >= 0 && !tightenSignedRegister(next, lhsReg, w, sRhs.lo, sMax) && pruneDead) return null;
+        if (rhsReg >= 0 && !tightenSignedRegister(next, rhsReg, w, sMin, sLhs.hi) && pruneDead) return null;
+        return next;
+      }
+    }
+  }
+
   let condition = normCc;
   if (condition !== "e" && condition !== "ne") {
     const signed = signedCondAsUnsigned(condition);
@@ -2974,13 +4002,73 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   const lhs = operandBounds(next, flags.lhs, flags.width);
   const rhs = operandBounds(next, flags.rhs, flags.width);
   if (lhs === null || rhs === null) {
+    // A 64-bit unsigned `<` or `<=` against a proven non-negative upper bound proves
+    // `0 <= reg <= rhs.hi - 1` (or `rhs.hi`) for ANY arbitrary 64-bit register value,
+    // without relying on caller-provided entry bounds. Narrower widths (`flags.width < 64`)
+    // and signed comparisons never enter here, so a 32-bit `cmp esi, K` cannot narrow an
+    // unconstrained 64-bit register.
+    if (
+      flags.width === 64 &&
+      flags.lhs.kind === "reg" &&
+      lhs === null &&
+      getRegIdx(next, flags.lhs.reg).tag === "top" &&
+      rhs !== null &&
+      (condition === "b" || condition === "be")
+    ) {
+      const upper = condition === "b" ? rhs.hi - 1 : rhs.hi;
+      if (upper < 0) {
+        return pruneDead ? null : next;
+      }
+      setRegIdx(next, flags.lhs.reg, intVal(0, upper, null, null));
+      return next.lenLo > next.lenHi ? null : next;
+    }
     return next;
   }
 
   const lhsReg = flags.lhs.kind === "reg" ? flags.lhs.reg : -1;
   const rhsReg = flags.rhs.kind === "reg" ? flags.rhs.reg : -1;
-  const lhsIsLen = lhsReg >= 0 && isLength(getRegIdx(next, lhsReg));
-  const rhsIsLen = rhsReg >= 0 && isLength(getRegIdx(next, rhsReg));
+  const lhsOff = flags.lhs.kind === "reg" ? (flags.lhs.offset ?? 0) : 0;
+  const rhsOff = flags.rhs.kind === "reg" ? (flags.rhs.offset ?? 0) : 0;
+  const lhsIsLen = lhsReg >= 0 && lhsOff === 0 && isLength(getRegIdx(next, lhsReg));
+  const rhsIsLen = rhsReg >= 0 && rhsOff === 0 && isLength(getRegIdx(next, rhsReg));
+
+  // Dedicated offset-shifted comparison handling (`v(lhsReg) + lhsOff <op> v(rhsReg) + rhsOff`)
+  // emitted when a flag-preserving `mov` rewrites a lookahead compare (`lea rdx,[r8+8]; add r8,16; cmp r8,rsi; mov r8,rdx; jbe`).
+  if (lhsOff !== 0 || rhsOff !== 0) {
+    if (condition === "be" && lhsReg >= 0 && rhsReg >= 0 && rhsOff === 0 && lhsOff > 0) {
+      // v(lhsReg) + lhsOff <= v(rhsReg)
+      if (pruneDead && lhs.lo > rhs.hi) return null;
+      const capHi = rhs.hi - lhsOff;
+      if (capHi < 0) return pruneDead ? null : next;
+      if (!tightenRegister(next, lhsReg, 0, capHi) && pruneDead) return null;
+      const rhsVal = getRegIdx(next, rhsReg);
+      const lhsVal = getRegIdx(next, lhsReg);
+      if (isInt(lhsVal) && isInt(rhsVal)) {
+        addRegBound(next, lhsReg, rhsReg, lhsOff);
+        if (rhsVal.maxMinusLen !== null) {
+          setRegIdx(
+            next,
+            lhsReg,
+            intVal(
+              lhsVal.lo,
+              lhsVal.hi,
+              lhsVal.minMinusLen,
+              tightenUpperRel(lhsVal.maxMinusLen, rhsVal.maxMinusLen - lhsOff),
+              lhsVal.align,
+              lhsVal.nonZeroWidth,
+            ),
+          );
+        }
+      }
+      return next.lenLo > next.lenHi ? null : next;
+    }
+    if (condition === "a" && lhsReg >= 0 && rhsReg >= 0 && rhsOff === 0 && lhsOff > 0) {
+      // v(lhsReg) + lhsOff > v(rhsReg) => v(lhsReg) >= v(rhsReg) - lhsOff + 1
+      if (pruneDead && lhs.hi <= rhs.lo) return null;
+      return next.lenLo > next.lenHi ? null : next;
+    }
+    return next;
+  }
 
   if (condition === "e") {
     if (pruneDead && (lhs.hi < rhs.lo || rhs.hi < lhs.lo)) {
@@ -3010,6 +4098,37 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       next.lenLo = Math.max(next.lenLo, lhs.lo);
       next.lenHi = Math.min(next.lenHi, lhs.hi);
     }
+    if (lhsReg >= 0 && rhsReg >= 0 && lhsReg !== rhsReg) {
+      addRegBound(next, lhsReg, rhsReg, 0);
+      addRegBound(next, rhsReg, lhsReg, 0);
+      addRegDiff(next, lhsReg, rhsReg, 0);
+      // Copy regSumLen across equal registers (`r8 == rsi` copies `rsi + rdx == L` onto `r8 + rdx == L`).
+      if (next.regSumLen !== undefined) {
+        const snapshot = next.regSumLen.slice();
+        for (let i = 0; i < snapshot.length; i++) {
+          const e = snapshot[i]!;
+          if (e.a === lhsReg && e.b !== rhsReg) addRegSumLen(next, rhsReg, e.b, e.slack, e.exact);
+          else if (e.b === lhsReg && e.a !== rhsReg) addRegSumLen(next, e.a, rhsReg, e.slack, e.exact);
+          if (e.a === rhsReg && e.b !== lhsReg) addRegSumLen(next, lhsReg, e.b, e.slack, e.exact);
+          else if (e.b === rhsReg && e.a !== lhsReg) addRegSumLen(next, e.a, lhsReg, e.slack, e.exact);
+        }
+      }
+      const lv = getRegIdx(next, lhsReg);
+      const rv = getRegIdx(next, rhsReg);
+      if (isInt(lv) && isInt(rv)) {
+        const minRel =
+          lv.minMinusLen !== null && rv.minMinusLen !== null
+            ? Math.max(lv.minMinusLen, rv.minMinusLen)
+            : (lv.minMinusLen ?? rv.minMinusLen);
+        const maxRel =
+          lv.maxMinusLen !== null && rv.maxMinusLen !== null
+            ? Math.min(lv.maxMinusLen, rv.maxMinusLen)
+            : (lv.maxMinusLen ?? rv.maxMinusLen);
+        const align = lv.align > rv.align ? lv.align : rv.align;
+        setRegIdx(next, lhsReg, intVal(lv.lo, lv.hi, minRel, maxRel, align, lv.nonZeroWidth));
+        setRegIdx(next, rhsReg, intVal(rv.lo, rv.hi, minRel, maxRel, align, rv.nonZeroWidth));
+      }
+    }
     return next.lenLo > next.lenHi ? null : next;
   }
 
@@ -3027,6 +4146,48 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       if (!tightenRegister(next, rhsReg, Math.max(rhs.lo, 1), rhs.hi) && pruneDead) return null;
       if (rhsIsLen) {
         next.lenLo = Math.max(next.lenLo, 1);
+      }
+    }
+    // `lhs <= rhs` and `lhs != rhs` with common alignment or `modDiff` proves `lhs + step <= rhs`.
+    if (lhsReg >= 0 && rhsReg >= 0 && lhsReg !== rhsReg) {
+      const lhsVal = getRegIdx(next, lhsReg);
+      const rhsVal = getRegIdx(next, rhsReg);
+      if (isInt(lhsVal) && isInt(rhsVal)) {
+        const align = lhsVal.align < rhsVal.align ? lhsVal.align : rhsVal.align;
+        const lhsLeEntry = findRegBoundEntry(next, lhsReg, rhsReg);
+        if (lhsLeEntry !== null && lhsLeEntry.offset >= 0) {
+          const md = lhsLeEntry.modDiff ?? 1;
+          const minStep = md > align ? md : align;
+          const step = lhsLeEntry.offset > minStep ? lhsLeEntry.offset : minStep;
+          addRegBound(next, lhsReg, rhsReg, step, md);
+          const hiCap = Math.min(lhsVal.hi, rhsVal.hi - step);
+          if (lhsVal.lo > hiCap) {
+            if (pruneDead) return null;
+          } else {
+            const rel =
+              rhsVal.maxMinusLen !== null
+                ? tightenUpperRel(lhsVal.maxMinusLen, rhsVal.maxMinusLen - step)
+                : lhsVal.maxMinusLen;
+            setRegIdx(next, lhsReg, intVal(lhsVal.lo, hiCap, lhsVal.minMinusLen, rel, lhsVal.align, lhsVal.nonZeroWidth));
+          }
+        }
+        const rhsLeEntry = findRegBoundEntry(next, rhsReg, lhsReg);
+        if (rhsLeEntry !== null && rhsLeEntry.offset >= 0) {
+          const md = rhsLeEntry.modDiff ?? 1;
+          const minStep = md > align ? md : align;
+          const step = rhsLeEntry.offset > minStep ? rhsLeEntry.offset : minStep;
+          addRegBound(next, rhsReg, lhsReg, step, md);
+          const hiCap = Math.min(rhsVal.hi, lhsVal.hi - step);
+          if (rhsVal.lo > hiCap) {
+            if (pruneDead) return null;
+          } else {
+            const rel =
+              lhsVal.maxMinusLen !== null
+                ? tightenUpperRel(rhsVal.maxMinusLen, lhsVal.maxMinusLen - step)
+                : rhsVal.maxMinusLen;
+            setRegIdx(next, rhsReg, intVal(rhsVal.lo, hiCap, rhsVal.minMinusLen, rel, rhsVal.align, rhsVal.nonZeroWidth));
+          }
+        }
       }
     }
     // `lhs <= L` and `lhs != L` means `lhs < L`, which is the step-1 `jne` loop.
@@ -3067,6 +4228,19 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (pruneDead && lhs.lo >= rhs.hi) {
       return null;
     }
+    // `counter < L` bounds the saved gap by `maxRem + slack - 1` (`v(reg) = counter + remainder +
+    // slack - L` and `counter <= L - 1`), so the gap is strictly negative only when no remainder and
+    // no slack are in play. A sign taken with either in play can be false, and a later
+    // remainder-zero guard would then consume it as though it had been proved.
+    if (
+      next.negLenGap !== undefined &&
+      lhsReg === next.negLenGap.counter &&
+      rhsIsLen &&
+      next.negLenGap.slack === 0 &&
+      next.negLenGap.maxRem === 0
+    ) {
+      next.negLenGap = { ...next.negLenGap, strictlyNeg: true };
+    }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1)) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi) && pruneDead) return null;
     if (lhsReg >= 0 && rhsReg >= 0) {
@@ -3077,6 +4251,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       const rhsValue = getRegIdx(next, rhsReg);
       if (isInt(lhsValue) && isInt(rhsValue)) {
         const align = lhsValue.align < rhsValue.align ? lhsValue.align : rhsValue.align;
+        addRegBound(next, lhsReg, rhsReg, align);
         if (align > 1) {
           if (!tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - align)) && pruneDead) return null;
         }
@@ -3137,6 +4312,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       const lhsValue = getRegIdx(next, lhsReg);
       const rhsValue = getRegIdx(next, rhsReg);
       if (isInt(lhsValue) && isInt(rhsValue)) {
+        addRegBound(next, lhsReg, rhsReg, 0);
         if (rhsValue.maxMinusLen !== null) {
           setRegIdx(
             next,
@@ -3185,8 +4361,49 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo), lhs.hi) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi)) && pruneDead) return null;
+    if (lhsReg >= 0 && rhsReg >= 0) {
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        addRegBound(next, rhsReg, lhsReg, 0);
+        if (lhsValue.maxMinusLen !== null) {
+          setRegIdx(
+            next,
+            rhsReg,
+            intVal(
+              rhsValue.lo,
+              rhsValue.hi,
+              rhsValue.minMinusLen,
+              tightenUpperRel(rhsValue.maxMinusLen, lhsValue.maxMinusLen),
+              rhsValue.align,
+              rhsValue.nonZeroWidth,
+            ),
+          );
+        }
+        if (rhsValue.minMinusLen !== null) {
+          setRegIdx(
+            next,
+            lhsReg,
+            intVal(
+              lhsValue.lo,
+              lhsValue.hi,
+              tightenLowerRel(lhsValue.minMinusLen, rhsValue.minMinusLen),
+              lhsValue.maxMinusLen,
+              lhsValue.align,
+              lhsValue.nonZeroWidth,
+            ),
+          );
+        }
+      }
+    }
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo);
+      if (rhsReg >= 0) {
+        const value = getRegIdx(next, rhsReg);
+        if (isInt(value)) {
+          setRegIdx(next, rhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, 0), value.align));
+        }
+      }
     }
     if (rhsIsLen && lhsReg >= 0) {
       const value = getRegIdx(next, lhsReg);
@@ -3203,8 +4420,57 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo + 1), lhs.hi) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - 1)) && pruneDead) return null;
+    if (lhsReg >= 0 && rhsReg >= 0) {
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        const align = lhsValue.align < rhsValue.align ? lhsValue.align : rhsValue.align;
+        addRegBound(next, rhsReg, lhsReg, align);
+        if (align > 1) {
+          if (!tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - align)) && pruneDead) return null;
+        }
+        if (lhsValue.maxMinusLen !== null) {
+          const value = getRegIdx(next, rhsReg);
+          if (isInt(value)) {
+            setRegIdx(
+              next,
+              rhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                value.minMinusLen,
+                tightenUpperRel(value.maxMinusLen, lhsValue.maxMinusLen - align),
+                value.align,
+              ),
+            );
+          }
+        }
+        if (rhsValue.minMinusLen !== null) {
+          const value = getRegIdx(next, lhsReg);
+          if (isInt(value)) {
+            setRegIdx(
+              next,
+              lhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                tightenLowerRel(value.minMinusLen, rhsValue.minMinusLen + align),
+                value.maxMinusLen,
+                value.align,
+              ),
+            );
+          }
+        }
+      }
+    }
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo + 1);
+      if (rhsReg >= 0) {
+        const value = getRegIdx(next, rhsReg);
+        if (isInt(value)) {
+          setRegIdx(next, rhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1), value.align));
+        }
+      }
     }
     return next.lenLo > next.lenHi ? null : next;
   }
@@ -3296,6 +4562,7 @@ export function solveFlow(
   callerContract: RoutineContract | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3400,6 +4667,15 @@ export function solveFlow(
   };
 
   pushWork(0);
+  if (extraEntryIndices !== null) {
+    for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+      const eIdx = extraEntryIndices[ei] as number;
+      if (eIdx > 0 && eIdx < cfg.n) {
+        states[eIdx] = normalizeState(copyState(initial));
+        pushWork(eIdx);
+      }
+    }
+  }
   let steps = 0;
   const limit = cfg.n * 64 + 64;
 
@@ -3468,7 +4744,16 @@ export function solveFlow(
   };
 
   while (heapSize > 0) {
-    steps += 1;
+    const index = popWork();
+    const state = states[index] ?? null;
+    if (state === null) {
+      continue;
+    }
+    let synthRoCount = 0;
+    for (let ri = 0; ri < state.regions.length; ri++) {
+      if (isSyntheticRoRegionId(state.regions[ri]!.id)) synthRoCount += 1;
+    }
+    steps += 1 + synthRoCount;
     if (steps > limit) {
       return {
         ok: false,
@@ -3479,11 +4764,6 @@ export function solveFlow(
           "the abstract interpretation did not converge, which means a loop changes its facts on every iteration",
         ),
       };
-    }
-    const index = popWork();
-    const state = states[index] ?? null;
-    if (state === null) {
-      continue;
     }
     const insn = insns[index] as DecodedInsn;
     const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
@@ -3570,6 +4850,7 @@ export function solveFlow(
       walkHints,
       stepInsn,
       allowedSyscalls,
+      extraEntryIndices,
     );
     return { ok: true, states: narrowed };
   }
@@ -3646,14 +4927,24 @@ function narrowFlow(
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
   for (let round = 0; round < 2; round++) {
-    // 1. Collect exact joined incoming states at every node under `current`.
+    // 1. Collect exact joined incoming states at every node under `current`,
+    //    preserving entry seeds at both offset 0 and every external entry index.
     const joined: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) joined[i] = null;
     joined[0] = initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          joined[eIdx] = initial;
+        }
+      }
+    }
 
     let stepOk = true;
     for (let i = 0; i < cfg.n; i++) {
@@ -3688,10 +4979,19 @@ function narrowFlow(
     }
     if (!stepOk) break;
 
-    // 2. Propagate tightened headers forward in RPO.
+    // 2. Propagate tightened headers forward in RPO, keeping every external entry seeded with `initial`.
     const cand: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) cand[i] = null;
     cand[0] = isHeader[0] === 1 && joined[0] !== null ? joined[0] : initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          const jE = joined[eIdx];
+          cand[eIdx] = isHeader[eIdx] === 1 && jE !== null && jE !== undefined ? jE : initial;
+        }
+      }
+    }
 
     for (let k = 0; k < cfg.rpo.length; k++) {
       const idx = cfg.rpo[k] as number;
@@ -3748,8 +5048,21 @@ function narrowFlow(
       finalized[i] = cand[i] ?? (current[i] as FlowState);
     }
 
-    // 3. Verify `F(finalized) <= finalized` on every edge before adopting.
+    // 3. Verify `F(finalized) <= finalized` on every entry and every edge before adopting.
     if (!stateLeq(initial, finalized[0] as FlowState)) {
+      break;
+    }
+    let entriesSound = true;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n && !stateLeq(initial, finalized[eIdx] as FlowState)) {
+          entriesSound = false;
+          break;
+        }
+      }
+    }
+    if (!entriesSound) {
       break;
     }
     let sound = true;

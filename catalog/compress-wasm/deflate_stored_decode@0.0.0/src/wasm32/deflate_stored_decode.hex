@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 08                                                                            ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                          ; (i32, i32, i32) -> i32
+0012: 03 02                                                                            ; function section
+0014: 01 00                                                                            ; 1 func: type 0
+0016: 05 04                                                                            ; memory section
+0018: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001c: 07 22                                                                            ; export section
+001e: 02                                                                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0028: 15 64 65 66 6c 61 74 65 5f 73 74 6f 72 65 64 5f 64 65 63 6f 64 65 00 00          ; export "deflate_stored_decode" func 0
+0040: 0a b8 01                                                                         ; code section
+0043: 01                                                                               ; 1 body
+0044: b5 01                                                                            ; body size
+0046: 01 04 7f                                                                         ; 4 i32 locals: 3=plen, 4=i, 5=sa, 6=da
+0049: 20 02 41 05 49 20 02 41 80 20 4b 72 04 40 41 7f 0f 0b                            ; src_len < 5 || src_len > 4096 -> -1
+005b: 20 01 41 80 80 04 20 02 6b 4b 20 00 41 80 80 04 20 02 6b 4b 72 04 40 41 7f 0f 0b ; src/dst OOB -> -1
+0076: 20 01 41 fb ff 03 4b 04 40 41 7f 0f 0b                                           ; src > 65531 -> -1
+0083: 20 01 2d 00 00 41 fe 01 71 04 40 41 7f 0f 0b                                     ; (b0 & 0xfe) != 0 -> -1
+0092: 20 01 2f 00 01 22 03 20 01 2f 00 03 73 41 ff ff 03 47 04 40 41 7f 0f 0b          ; (plen ^ nlen) != 0xffff -> -1
+00aa: 20 03 41 05 6a 20 02 4b 04 40 41 7f 0f 0b                                        ; plen + 5 >u src_len -> -1
+00b8: 02 40                                                                            ; block $done
+00ba: 03 40                                                                            ; loop $copy
+00bc: 20 04 20 03 4f 0d 01                                                             ; i >=u plen break $done
+00c3: 20 01 20 04 6a 41 05 6a 22 05 41 80 80 04 4f 0d 01                               ; sa = src+i+5 >= 65536 break
+00d4: 20 00 20 04 6a 22 06 41 80 80 04 4f 0d 01                                        ; da = dst+i >= 65536 break
+00e2: 20 06 20 05 2d 00 00 3a 00 00                                                    ; dst[i] = src[i+5]
+00ec: 20 04 41 01 6a 21 04                                                             ; i += 1
+00f3: 0c 00                                                                            ; br $copy
+00f5: 0b                                                                               ; end loop
+00f6: 0b                                                                               ; end block
+00f7: 20 03 0f                                                                         ; return plen
+00fa: 0b                                                                               ; end

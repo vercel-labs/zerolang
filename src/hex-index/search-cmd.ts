@@ -8,6 +8,7 @@
 import { archById, archNormalizeReg } from "../arch/descriptor.ts";
 import { sliceHex } from "../verify/bytes.ts";
 import { splitComment } from "../verify/parse-hex.ts";
+import type { WasmFeatureSet } from "../wasm/types.ts";
 import {
   analyzeHexText,
   findByteLineIdxFromAnalyzed,
@@ -302,8 +303,9 @@ export function searchHexText(
   target: HexIndexArchId,
   query: SearchQuery,
   base: number | null = null,
+  wasmFeatures?: WasmFeatureSet,
 ): SearchResult {
-  const analyzedRes = analyzeHexText(text, file, target, base);
+  const analyzedRes = analyzeHexText(text, file, target, base, undefined, wasmFeatures);
   if (analyzedRes.ok === false) {
     return analyzedRes;
   }

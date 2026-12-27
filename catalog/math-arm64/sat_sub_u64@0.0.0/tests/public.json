@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "buffers": {},
+      "params": {
+        "a": 0,
+        "b": 0
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "underflow_0_1",
+      "buffers": {},
+      "params": {
+        "a": 0,
+        "b": 1
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "equal",
+      "buffers": {},
+      "params": {
+        "a": 12345,
+        "b": 12345
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "normal",
+      "buffers": {},
+      "params": {
+        "a": 100,
+        "b": 58
+      },
+      "returns": {
+        "diff": 42
+      }
+    },
+    {
+      "name": "max_minus_1",
+      "buffers": {},
+      "params": {
+        "a": {
+          "u64": "18446744073709551615"
+        },
+        "b": 1
+      },
+      "returns": {
+        "diff": {
+          "u64": "18446744073709551614"
+        }
+      }
+    },
+    {
+      "name": "max_minus_max",
+      "buffers": {},
+      "params": {
+        "a": {
+          "u64": "18446744073709551615"
+        },
+        "b": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "underflow_max",
+      "buffers": {},
+      "params": {
+        "a": 1,
+        "b": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {},
+      "params": {
+        "a": {
+          "u64": "9223372036854775808"
+        },
+        "b": 1
+      },
+      "returns": {
+        "diff": {
+          "u64": "9223372036854775807"
+        }
+      }
+    },
+    {
+      "name": "high_bit_underflow",
+      "buffers": {},
+      "params": {
+        "a": {
+          "u64": "9223372036854775807"
+        },
+        "b": {
+          "u64": "9223372036854775808"
+        }
+      },
+      "returns": {
+        "diff": 0
+      }
+    },
+    {
+      "name": "minus_zero",
+      "buffers": {},
+      "params": {
+        "a": {
+          "u64": "16045690984503098046"
+        },
+        "b": 0
+      },
+      "returns": {
+        "diff": {
+          "u64": "16045690984503098046"
+        }
+      }
+    }
+  ]
+}

@@ -22,24 +22,59 @@
 import { createHash } from "node:crypto";
 
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import type { VerifyCacheCapability } from "../verify/cache.ts";
+import {
+  buildWasmModuleCacheKey,
+  parseCachedWasmPayload,
+  reconstructWasmCacheResult,
+  serializeCachedWasmPayload,
+} from "./wasm-cache.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule, type WasmDisagreement } from "./cross-check.ts";
 import {
   decodeWasmInstructions,
   decodeWasmModule,
+  resolveWasmDefinedFuncSelector,
   type WasmBlockType,
   type WasmDecodedModule,
   type WasmInsn,
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
+import {
+  certifyWasmCallGraph,
+  parseWasmRecursionFlag,
+  type WasmRecursionSpec,
+} from "./recursion.ts";
+import {
+  verifyWasmThreadsOwnership,
+  type WasmOwnershipSpec,
+} from "./ownership.ts";
 import { decodeU32Leb } from "./slot.ts";
-import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import {
+  buildHostImportAssumptions,
+  findBrowserHostImport,
+  type BrowserHostImportAssumption,
+  type BrowserHostImportSpec,
+} from "./host-imports.ts";
+import {
+  WASM32_LEAF_PROFILE,
+  isBrowserHostImportsProfile,
+  resolveEffectiveAllowMemoryGrow,
+  validateWasmImportForProfile,
+  validateWasmMemoryLimits,
+} from "./targets.ts";
+
+export type { WasmRecursionSpec };
+export { parseWasmRecursionFlag };
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   valTypeFromCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLocalDecl,
   type WasmProfile,
@@ -54,11 +89,16 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-const MAX_MODULE_VERIFY_WORK = 250_000;
+export const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
 export const MAX_WASM_SUB_REGIONS = 256;
 export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
+export const MAX_WASM_STRUCT_TYPES = 64;
+export const MAX_WASM_STRUCT_FIELDS = 64;
+export const MAX_WASM_STRUCT_PARAMS = 64;
+export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 256 * 1024;
+export const MAX_WASM_ALLOWED_IMPORTS = 128;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -75,17 +115,27 @@ export type WasmCalleeSpec = {
   results: readonly WasmValType[];
   /** Transitive direct call targets of this callee, for cycle and depth checks. */
   calls: readonly number[];
-  /** True when this callee has no memory or global write side effects. */
+  /** True when this callee has no memory or global write side effects (transitively). */
   pure: boolean;
+  /** True when this callee or any transitive callee may write or grow linear memory. */
+  writesMemory?: boolean;
   /** True when this callee is an external host import rather than a locally verified function body. */
   isImport?: boolean;
   /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
   wasiImport?: WasiAllowedFunction;
+  /** Operator-attested browser host import specification when `--host-imports-file` is active. */
+  browserHostImport?: BrowserHostImportSpec;
+  /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
+  maxGrowPages?: number;
+  /** True when this callee is a foreign host import explicitly allowlisted in patch mode. */
+  allowedForeignImport?: boolean;
 };
 
 export type WasmCallContext = {
   selfIndex: number;
   callees: readonly WasmCalleeSpec[];
+  /** Certified cyclic SCC members when bounded linear recursion is explicitly enabled. */
+  certifiedCyclicScc?: ReadonlySet<number>;
 };
 
 export type WasmMemorySubRegionAccess = "read" | "read_write" | "atomic_only";
@@ -95,6 +145,49 @@ export type WasmMemorySubRegion = {
   base: number;
   size: number;
   access: WasmMemorySubRegionAccess;
+};
+
+export type WasmStructAccess = "read" | "read_write";
+
+export type WasmStructPointerField = {
+  offset: number;
+  target: string;
+};
+
+export type WasmStructIntField = {
+  offset: number;
+  width: 1 | 2 | 4;
+  lo: number;
+  hi: number;
+};
+
+export type WasmStructTypeSpec = {
+  name: string;
+  size: number;
+  access: WasmStructAccess;
+  pointerFields: readonly WasmStructPointerField[];
+  intFields: readonly WasmStructIntField[];
+};
+
+export type WasmParamStructBinding = {
+  param: number;
+  struct: string;
+};
+
+export type WasmStructBoundsSpec = {
+  params: readonly WasmParamStructBinding[];
+  structs: readonly WasmStructTypeSpec[];
+};
+
+export type WasmStructBoundAssumption = {
+  params: readonly { param: number; struct: string }[];
+  structs: readonly {
+    name: string;
+    size: number;
+    access: WasmStructAccess;
+    pointerFields: number;
+    intFields: number;
+  }[];
 };
 
 export type WasmMemoryAccessKind =
@@ -109,6 +202,11 @@ export type WasmLeafAssumptions = {
   entryAbiGranted: boolean;
   ptrAlign: 1 | 2 | 4 | 8;
   workerOnly: boolean;
+  patchMode?: boolean;
+  allowedImports?: readonly string[];
+  assumedCallees?: readonly number[];
+  hostMemoryUnboundedMax?: boolean;
+  structBounds?: WasmStructBoundAssumption;
 };
 
 export type WasmEntryAbiPrecondition =
@@ -140,11 +238,16 @@ export type WasmLeafVerifyOptions = {
   memoryPages?: number;
   memoryMaxPages?: number;
   memorySubRegions?: readonly WasmMemorySubRegion[];
+  structBounds?: WasmStructBoundsSpec | null;
   callContext?: WasmCallContext | null;
   tables?: readonly WasmTableBound[];
   declaredFuncs?: readonly number[];
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmLeafFacts = {
@@ -160,7 +263,39 @@ export type WasmLeafFacts = {
   usesSimd: boolean;
   writesMemory: boolean;
   memoryBytes: number;
+  /** Statically proved upper bound on cumulative `memory.grow` pages performed by this function/module. */
+  maxGrowPages?: number;
+  /** Emitted only when `return_call` or `return_call_indirect` is verified. */
+  usesTailCalls?: true;
 };
+
+type WasmCallEdge =
+  | { readonly kind: "direct"; readonly target: number; readonly isTail: boolean }
+  | { readonly kind: "indirect"; readonly tableIdx: number; readonly typeIdx: number; readonly isTail: boolean };
+
+/** Shared call-edge classifier used by both the module pre-pass and the body verifier. */
+function callEdgesOf(insn: WasmInsn): WasmCallEdge | null {
+  if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32") {
+    return { kind: "direct", target: insn.imm.value, isTail: insn.opcode === 0x12 };
+  }
+  if ((insn.opcode === 0x11 || insn.opcode === 0x13) && insn.imm.kind === "call_indirect") {
+    return {
+      kind: "indirect",
+      tableIdx: insn.imm.tableIndex,
+      typeIdx: insn.imm.typeIndex,
+      isTail: insn.opcode === 0x13,
+    };
+  }
+  return null;
+}
+
+function valTypeListEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export type WasmWaivedSite = {
   funcIndex: number;
@@ -202,7 +337,10 @@ export type WasmLeafVerifyResult = {
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
-  race_freedom?: "not-checked";
+  hostImportAssumptions?: readonly BrowserHostImportAssumption[];
+  race_freedom?: "not-checked" | "verified-static-conditional";
+  ownership_partition?: WasmOwnershipSpec;
+  race_freedom_assumptions?: readonly string[];
 };
 
 type Failure = {
@@ -287,7 +425,7 @@ type CmpMeta = {
 };
 
 type AbsVal = {
-  kind: "ptr" | "len" | "int" | "ref" | "top";
+  kind: "ptr" | "len" | "int" | "ref" | "struct_ptr" | "top";
   width: 32 | 64;
   lo: number;
   hi: number;
@@ -298,6 +436,9 @@ type AbsVal = {
   alignMod: AlignMod;
   alignMask: AlignMaskMeta | null;
   cmp: CmpMeta | null;
+  structName?: string;
+  structSize?: number;
+  structAccess?: WasmStructAccess;
 };
 
 function makeTop(width: 32 | 64 = 32, alignMod: AlignMod = 1): AbsVal {
@@ -486,8 +627,47 @@ function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width
   };
 }
 
-function cloneAbs(v: AbsVal): AbsVal {
+function makeStructPtr(
+  structName: string,
+  structSize: number,
+  structAccess: WasmStructAccess,
+  offLo: number,
+  offHi: number,
+  localIdx = -1,
+  localVersion = -1,
+  width: 32 | 64 = 32,
+  alignMod: AlignMod = 1,
+): AbsVal {
+  if (
+    !Number.isSafeInteger(offLo) ||
+    !Number.isSafeInteger(offHi) ||
+    offLo < 0 ||
+    offHi < offLo ||
+    offHi > structSize ||
+    (width === 64 && offHi > SAFE_U64_MAX)
+  ) {
+    return makeTop(width, alignMod);
+  }
   return {
+    kind: "struct_ptr",
+    width,
+    lo: offLo,
+    hi: offHi,
+    maxMinusLen: null,
+    localIdx,
+    localVersion,
+    localOffset: 0,
+    alignMod,
+    alignMask: null,
+    cmp: null,
+    structName,
+    structSize,
+    structAccess,
+  };
+}
+
+function cloneAbs(v: AbsVal): AbsVal {
+  const out: AbsVal = {
     kind: v.kind,
     width: v.width,
     lo: v.lo,
@@ -500,6 +680,12 @@ function cloneAbs(v: AbsVal): AbsVal {
     alignMask: v.alignMask,
     cmp: v.cmp,
   };
+  if (v.kind === "struct_ptr") {
+    out.structName = v.structName;
+    out.structSize = v.structSize;
+    out.structAccess = v.structAccess;
+  }
+  return out;
 }
 
 function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
@@ -512,6 +698,29 @@ function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
   const width: 32 | 64 = a.width === 64 || b.width === 64 ? 64 : 32;
   const joinedAlign = a.width === b.width ? minAlign(a.alignMod, b.alignMod) : 1;
   if (a.kind === "top" || b.kind === "top" || a.width !== b.width) return makeTop(width, joinedAlign);
+  if (a.kind === "struct_ptr" && b.kind === "struct_ptr") {
+    if (
+      a.structName !== undefined &&
+      a.structName === b.structName &&
+      a.structSize !== undefined &&
+      a.structSize === b.structSize &&
+      a.structAccess !== undefined &&
+      a.structAccess === b.structAccess
+    ) {
+      return makeStructPtr(
+        a.structName,
+        a.structSize,
+        a.structAccess,
+        a.lo < b.lo ? a.lo : b.lo,
+        a.hi > b.hi ? a.hi : b.hi,
+        a.localIdx === b.localIdx ? a.localIdx : -1,
+        -1,
+        width,
+        joinedAlign,
+      );
+    }
+    return makeTop(width, joinedAlign);
+  }
   const maxMinusLen =
     a.maxMinusLen !== null && b.maxMinusLen !== null
       ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
@@ -1258,6 +1467,291 @@ export function parseWasmMemorySubRegionsJson(
   return validateSubRegionsStructure(parsed, allow64);
 }
 
+export function validateWasmAllowedImports(
+  rawImports: readonly string[] | undefined,
+): { ok: true; imports: string[] } | { ok: false; message: string } {
+  if (rawImports === undefined || rawImports.length === 0) {
+    return { ok: true, imports: [] };
+  }
+  if (rawImports.length > MAX_WASM_ALLOWED_IMPORTS) {
+    return {
+      ok: false,
+      message: `allowed foreign imports exceed cap of ${String(MAX_WASM_ALLOWED_IMPORTS)} entries`,
+    };
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < rawImports.length; i++) {
+    const entry = rawImports[i] as string;
+    const dot = entry.indexOf(".");
+    if (dot <= 0 || dot >= entry.length - 1) {
+      return {
+        ok: false,
+        message: `invalid --allow-import "${entry}": expected exact "<module>.<name>"`,
+      };
+    }
+    for (let c = 0; c < entry.length; c++) {
+      const ch = entry.charCodeAt(c);
+      if (ch <= 0x20 || ch === 0x7f || ch === 0x2a) {
+        return {
+          ok: false,
+          message: `invalid --allow-import "${entry}": wildcards and control/whitespace characters are disallowed`,
+        };
+      }
+    }
+    if (seen.has(entry)) {
+      return { ok: false, message: `duplicate --allow-import "${entry}"` };
+    }
+    seen.add(entry);
+    out.push(entry);
+  }
+  out.sort();
+  return { ok: true, imports: out };
+}
+
+function validateWasmStructBoundsStructure(
+  spec: WasmStructBoundsSpec,
+  allow64: boolean,
+): { ok: true; bounds: WasmStructBoundsSpec } | { ok: false; message: string } {
+  const ptrWidth = allow64 ? 8 : 4;
+  const maxStructSize = allow64 ? SAFE_U64_MAX : U32_MAX;
+  if (spec.structs.length === 0) {
+    return { ok: false, message: 'struct-bounds JSON requires at least one entry in "structs"' };
+  }
+  if (spec.structs.length > MAX_WASM_STRUCT_TYPES) {
+    return {
+      ok: false,
+      message: `struct-bounds JSON exceeds cap of ${String(MAX_WASM_STRUCT_TYPES)} struct types`,
+    };
+  }
+  if (spec.params.length === 0) {
+    return { ok: false, message: 'struct-bounds JSON requires at least one entry in "params"' };
+  }
+  if (spec.params.length > MAX_WASM_STRUCT_PARAMS) {
+    return {
+      ok: false,
+      message: `struct-bounds JSON exceeds cap of ${String(MAX_WASM_STRUCT_PARAMS)} param bindings`,
+    };
+  }
+  const byName = new Map<string, WasmStructTypeSpec>();
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    if (s.name.length === 0 || s.name.length > 64) {
+      return { ok: false, message: `struct entry ${String(i)} must have a non-empty name (<= 64 chars)` };
+    }
+    if (byName.has(s.name)) {
+      return { ok: false, message: `duplicate struct name "${s.name}" in struct-bounds JSON` };
+    }
+    if (!Number.isSafeInteger(s.size) || s.size < 1 || s.size > maxStructSize) {
+      return { ok: false, message: `struct "${s.name}" size must be in [1, ${String(maxStructSize)}]` };
+    }
+    if (s.access !== "read" && s.access !== "read_write") {
+      return { ok: false, message: `struct "${s.name}" access must be "read" or "read_write"` };
+    }
+    if (s.pointerFields.length > MAX_WASM_STRUCT_FIELDS) {
+      return { ok: false, message: `struct "${s.name}" exceeds cap of ${String(MAX_WASM_STRUCT_FIELDS)} pointerFields` };
+    }
+    if (s.intFields.length > MAX_WASM_STRUCT_FIELDS) {
+      return { ok: false, message: `struct "${s.name}" exceeds cap of ${String(MAX_WASM_STRUCT_FIELDS)} intFields` };
+    }
+    byName.set(s.name, s);
+  }
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    const seenPtrOffsets = new Set<number>();
+    for (let j = 0; j < s.pointerFields.length; j++) {
+      const pf = s.pointerFields[j]!;
+      if (!Number.isSafeInteger(pf.offset) || pf.offset < 0 || pf.offset > s.size - ptrWidth) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" pointerField[${String(j)}] offset ${String(pf.offset)} + ${String(ptrWidth)} exceeds size ${String(s.size)}`,
+        };
+      }
+      if (seenPtrOffsets.has(pf.offset)) {
+        return { ok: false, message: `struct "${s.name}" has duplicate pointerField at offset ${String(pf.offset)}` };
+      }
+      if (!byName.has(pf.target)) {
+        return { ok: false, message: `struct "${s.name}" pointerField[${String(j)}] references unknown target struct "${pf.target}"` };
+      }
+      seenPtrOffsets.add(pf.offset);
+    }
+    const seenIntKeys = new Set<string>();
+    for (let j = 0; j < s.intFields.length; j++) {
+      const inf = s.intFields[j]!;
+      if (inf.width !== 1 && inf.width !== 2 && inf.width !== 4) {
+        return { ok: false, message: `struct "${s.name}" intField[${String(j)}] width must be 1, 2, or 4` };
+      }
+      if (!Number.isSafeInteger(inf.offset) || inf.offset < 0 || inf.offset > s.size - inf.width) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" intField[${String(j)}] offset ${String(inf.offset)} + ${String(inf.width)} exceeds size ${String(s.size)}`,
+        };
+      }
+      const maxVal = inf.width === 1 ? 0xff : inf.width === 2 ? 0xffff : U32_MAX;
+      if (
+        !Number.isSafeInteger(inf.lo) ||
+        !Number.isSafeInteger(inf.hi) ||
+        inf.lo < 0 ||
+        inf.hi < inf.lo ||
+        inf.hi > maxVal
+      ) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" intField[${String(j)}] bounds [${String(inf.lo)}, ${String(inf.hi)}] invalid for width ${String(inf.width)}`,
+        };
+      }
+      const key = String(inf.offset) + ":" + String(inf.width);
+      if (seenIntKeys.has(key)) {
+        return { ok: false, message: `struct "${s.name}" has duplicate intField at offset ${String(inf.offset)} width ${String(inf.width)}` };
+      }
+      if (inf.width === ptrWidth && seenPtrOffsets.has(inf.offset)) {
+        return { ok: false, message: `struct "${s.name}" offset ${String(inf.offset)} cannot be both a pointerField and an intField` };
+      }
+      seenIntKeys.add(key);
+    }
+  }
+  const seenParams = new Set<number>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i]!;
+    if (!Number.isSafeInteger(p.param) || p.param < 0 || p.param >= 256) {
+      return { ok: false, message: `param binding ${String(i)} has invalid param index ${String(p.param)}` };
+    }
+    if (seenParams.has(p.param)) {
+      return { ok: false, message: `duplicate struct binding for param ${String(p.param)}` };
+    }
+    if (!byName.has(p.struct)) {
+      return { ok: false, message: `param ${String(p.param)} references unknown struct "${p.struct}"` };
+    }
+    seenParams.add(p.param);
+  }
+  return { ok: true, bounds: spec };
+}
+
+export function parseWasmStructBoundsJson(
+  text: string,
+  allow64: boolean = false,
+): { ok: true; bounds: WasmStructBoundsSpec } | { ok: false; message: string } {
+  const doc = parseJson(text);
+  if (doc.ok === false) {
+    return { ok: false, message: `invalid struct-bounds JSON: ${doc.message}` };
+  }
+  const root = asObj(doc.value);
+  if (root === null) {
+    return { ok: false, message: 'struct-bounds JSON must be an object { "params": [...], "structs": [...] }' };
+  }
+  for (let i = 0; i < root.keys.length; i++) {
+    const k = root.keys[i] as string;
+    if (k !== "params" && k !== "structs") {
+      return { ok: false, message: `unexpected key "${k}" in struct-bounds JSON` };
+    }
+  }
+  const rawParams = asArr(objGet(root, "params"));
+  const rawStructs = asArr(objGet(root, "structs"));
+  if (rawParams === null || rawStructs === null) {
+    return { ok: false, message: 'struct-bounds JSON requires "params" and "structs" arrays' };
+  }
+  const params: WasmParamStructBinding[] = [];
+  for (let i = 0; i < rawParams.length; i++) {
+    const entry = asObj(rawParams[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `struct-bounds params[${String(i)}] must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "param" && key !== "struct") {
+        return { ok: false, message: `unexpected key "${key}" in struct-bounds params[${String(i)}]` };
+      }
+    }
+    const paramIdx = asSafeInt(objGet(entry, "param"));
+    const structName = asString(objGet(entry, "struct"));
+    if (paramIdx === null || structName === null) {
+      return { ok: false, message: `struct-bounds params[${String(i)}] requires { param, struct }` };
+    }
+    params.push({ param: paramIdx, struct: structName });
+  }
+  const structs: WasmStructTypeSpec[] = [];
+  for (let i = 0; i < rawStructs.length; i++) {
+    const entry = asObj(rawStructs[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `struct-bounds structs[${String(i)}] must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "name" && key !== "size" && key !== "access" && key !== "pointerFields" && key !== "intFields") {
+        return { ok: false, message: `unexpected key "${key}" in struct-bounds structs[${String(i)}]` };
+      }
+    }
+    const name = asString(objGet(entry, "name"));
+    const size = asSafeInt(objGet(entry, "size"));
+    const hasAccessKey = entry.keys.indexOf("access") >= 0;
+    const rawAccess = objGet(entry, "access");
+    const access = !hasAccessKey ? "read_write" : asString(rawAccess);
+    if (name === null || size === null || (access !== "read" && access !== "read_write")) {
+      return {
+        ok: false,
+        message: `struct-bounds structs[${String(i)}] requires { name, size, access?: "read" | "read_write" }`,
+      };
+    }
+    const pointerFields: WasmStructPointerField[] = [];
+    if (entry.keys.indexOf("pointerFields") >= 0) {
+      const arr = asArr(objGet(entry, "pointerFields"));
+      if (arr === null) {
+        return { ok: false, message: `struct "${name}" pointerFields must be an array` };
+      }
+      for (let j = 0; j < arr.length; j++) {
+        const pf = asObj(arr[j] ?? null);
+        if (pf === null) {
+          return { ok: false, message: `struct "${name}" pointerFields[${String(j)}] must be an object` };
+        }
+        for (let k = 0; k < pf.keys.length; k++) {
+          const key = pf.keys[k] as string;
+          if (key !== "offset" && key !== "target") {
+            return { ok: false, message: `unexpected key "${key}" in struct "${name}" pointerFields[${String(j)}]` };
+          }
+        }
+        const offset = asSafeInt(objGet(pf, "offset"));
+        const target = asString(objGet(pf, "target"));
+        if (offset === null || target === null) {
+          return { ok: false, message: `struct "${name}" pointerFields[${String(j)}] requires { offset, target }` };
+        }
+        pointerFields.push({ offset, target });
+      }
+    }
+    const intFields: WasmStructIntField[] = [];
+    if (entry.keys.indexOf("intFields") >= 0) {
+      const arr = asArr(objGet(entry, "intFields"));
+      if (arr === null) {
+        return { ok: false, message: `struct "${name}" intFields must be an array` };
+      }
+      for (let j = 0; j < arr.length; j++) {
+        const inf = asObj(arr[j] ?? null);
+        if (inf === null) {
+          return { ok: false, message: `struct "${name}" intFields[${String(j)}] must be an object` };
+        }
+        for (let k = 0; k < inf.keys.length; k++) {
+          const key = inf.keys[k] as string;
+          if (key !== "offset" && key !== "width" && key !== "lo" && key !== "hi") {
+            return { ok: false, message: `unexpected key "${key}" in struct "${name}" intFields[${String(j)}]` };
+          }
+        }
+        const offset = asSafeInt(objGet(inf, "offset"));
+        const width = asSafeInt(objGet(inf, "width"));
+        const lo = asSafeInt(objGet(inf, "lo"));
+        const hi = asSafeInt(objGet(inf, "hi"));
+        if (offset === null || (width !== 1 && width !== 2 && width !== 4) || lo === null || hi === null) {
+          return {
+            ok: false,
+            message: `struct "${name}" intFields[${String(j)}] requires { offset, width: 1|2|4, lo, hi }`,
+          };
+        }
+        intFields.push({ offset, width, lo, hi });
+      }
+    }
+    structs.push({ name, size, access, pointerFields, intFields });
+  }
+  return validateWasmStructBoundsStructure({ params, structs }, allow64);
+}
+
 function validateSubRegions(
   regions: readonly WasmMemorySubRegion[] | undefined,
   memBytes: number,
@@ -1331,6 +1825,104 @@ function checkSubRegionRange(
   };
 }
 
+function maxPossibleMemBytes(mem0: WasmMemoryBound, allowMemoryGrow: boolean): number {
+  if (!allowMemoryGrow && mem0.canGrowExternally !== true) return mem0.minBytes;
+  if (!mem0.hasExplicitMax) return Number.MAX_SAFE_INTEGER;
+  const maxB = mem0.maxPages * WASM_PAGE_BYTES;
+  return maxB > mem0.minBytes ? maxB : mem0.minBytes;
+}
+
+function calleeMayWriteMemory(callee: WasmCalleeSpec): boolean {
+  if (callee.writesMemory === true) return true;
+  if (callee.maxGrowPages !== undefined && callee.maxGrowPages > 0) return true;
+  if (callee.isImport === true) {
+    if (callee.browserHostImport !== undefined) {
+      return (
+        (callee.browserHostImport.memoryEffect !== "none" &&
+          callee.browserHostImport.memoryEffect !== "read_declared") ||
+        callee.browserHostImport.reentry !== "none"
+      );
+    }
+    return callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close";
+  }
+  if (callee.writesMemory === undefined) {
+    return !callee.pure;
+  }
+  return false;
+}
+
+function propagateCalleeEffects(calleeMap: Map<number, WasmCalleeSpec>): void {
+  const revAdj = new Map<number, number[]>();
+  const pureQueue: number[] = [];
+  const writeQueue: number[] = [];
+  const impureSet = new Set<number>();
+  const writeSet = new Set<number>();
+
+  for (const [fnIdx, spec] of calleeMap.entries()) {
+    if (!spec.pure) {
+      impureSet.add(fnIdx);
+      pureQueue.push(fnIdx);
+    }
+    if (calleeMayWriteMemory(spec)) {
+      writeSet.add(fnIdx);
+      writeQueue.push(fnIdx);
+    }
+    for (let j = 0; j < spec.calls.length; j++) {
+      const target = spec.calls[j] as number;
+      if (!calleeMap.has(target)) {
+        if (!impureSet.has(fnIdx)) {
+          impureSet.add(fnIdx);
+          pureQueue.push(fnIdx);
+        }
+        if (!writeSet.has(fnIdx)) {
+          writeSet.add(fnIdx);
+          writeQueue.push(fnIdx);
+        }
+        continue;
+      }
+      let callers = revAdj.get(target);
+      if (callers === undefined) {
+        callers = [];
+        revAdj.set(target, callers);
+      }
+      callers.push(fnIdx);
+    }
+  }
+
+  for (let qi = 0; qi < pureQueue.length; qi++) {
+    const u = pureQueue[qi] as number;
+    const callers = revAdj.get(u);
+    if (callers === undefined) continue;
+    for (let ci = 0; ci < callers.length; ci++) {
+      const v = callers[ci] as number;
+      if (!impureSet.has(v)) {
+        impureSet.add(v);
+        pureQueue.push(v);
+      }
+    }
+  }
+  for (let qi = 0; qi < writeQueue.length; qi++) {
+    const u = writeQueue[qi] as number;
+    const callers = revAdj.get(u);
+    if (callers === undefined) continue;
+    for (let ci = 0; ci < callers.length; ci++) {
+      const v = callers[ci] as number;
+      if (!writeSet.has(v)) {
+        writeSet.add(v);
+        writeQueue.push(v);
+      }
+    }
+  }
+
+  for (const [fnIdx, spec] of calleeMap.entries()) {
+    const nextPure = !impureSet.has(fnIdx);
+    const nextWrites = writeSet.has(fnIdx);
+    if (spec.pure !== nextPure || spec.writesMemory !== nextWrites) {
+      calleeMap.set(fnIdx, { ...spec, pure: nextPure, writesMemory: nextWrites });
+    }
+  }
+}
+
 function checkMemoryAccess(
   addr: AbsVal,
   memOffset: number,
@@ -1343,6 +1935,7 @@ function checkMemoryAccess(
   memOffsetHi: number = 0,
   isMemory64: boolean = false,
   lenLo: number = 0,
+  subRegionMemBytes: number = memBytes,
 ): Failure | null {
   if (addr.kind === "ref") {
     return {
@@ -1375,7 +1968,10 @@ function checkMemoryAccess(
     };
   }
   // Overflow-free subtraction check against `memBytes`.
-  if (!isMemory64 && memOffset + width > U32_MAX) {
+  // In 32-bit linear memory (up to 65,536 pages = 2^32 bytes), the exclusive end `ea + width`
+  // may equal `2^32` (`U32_MAX + 1`) while the final accessed byte remains `<= U32_MAX`.
+  const maxEnd32 = U32_MAX + 1;
+  if (!isMemory64 && memOffset + width > maxEnd32) {
     return {
       code: "memory-wrap-unsafe",
       message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
@@ -1394,7 +1990,56 @@ function checkMemoryAccess(
     };
   }
   const addrRoom = memBytes - width - memOffset;
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
+
+  if (addr.kind === "struct_ptr") {
+    const structSize = addr.structSize ?? 0;
+    const structName = addr.structName ?? "<unknown>";
+    const structAccess = addr.structAccess ?? "read";
+    const isWriteAccess =
+      accessKind === "write" ||
+      accessKind === "atomic_write" ||
+      accessKind === "atomic_rmw" ||
+      accessKind === "atomic_wait_notify";
+    if (isWriteAccess && structAccess !== "read_write") {
+      return {
+        code: "memory-region-violation",
+        message: `${insn.mnemonic} writes through read-only struct "${structName}"`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (
+      addr.lo >= 0 &&
+      addr.hi >= addr.lo &&
+      width <= structSize &&
+      memOffset <= structSize - width &&
+      addr.hi <= structSize - width - memOffset &&
+      addr.hi <= maxAddrBound - memOffset - width
+    ) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+      }
+      return null;
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
 
   if (addr.kind === "ptr") {
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
@@ -1419,7 +2064,7 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
-    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+    if (!isMemory64 && addr.hi + memOffset + width > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
@@ -1460,6 +2105,7 @@ function checkBulkMemoryRange(
   accessKind: WasmMemoryAccessKind,
   subRegions: readonly WasmMemorySubRegion[] = [],
   isMemory64: boolean = false,
+  subRegionMemBytes: number = memBytes,
 ): Failure | null {
   if (base.kind === "ref" || count.kind === "ref") {
     return {
@@ -1488,7 +2134,44 @@ function checkBulkMemoryRange(
       invariant: "memory-bounds",
     };
   }
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxEnd32 = U32_MAX + 1;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
+  if (base.kind === "struct_ptr") {
+    const structSize = base.structSize ?? 0;
+    const structName = base.structName ?? "<unknown>";
+    const structAccess = base.structAccess ?? "read";
+    if (accessKind === "write" && structAccess !== "read_write") {
+      return {
+        code: "memory-region-violation",
+        message: `${insn.mnemonic} writes through read-only struct "${structName}"`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+    if (!isMemory64 && base.hi + count.hi > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `${insn.mnemonic} struct "${structName}" range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (count.hi <= structSize && base.hi <= structSize - count.hi && count.hi <= maxAddrBound - base.hi) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+      }
+      return null;
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} range exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
@@ -1525,7 +2208,7 @@ function checkBulkMemoryRange(
         invariant: "memory-bounds",
       };
     }
-    if (!isMemory64 && base.hi + count.hi > U32_MAX) {
+    if (!isMemory64 && base.hi + count.hi > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `${insn.mnemonic} range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
@@ -1570,9 +2253,10 @@ function checkWasiMemoryAccess(
     };
   }
   const memBytes = mem0.minBytes;
-  const maxMemBytes = allowMemoryGrow
-    ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
-    : memBytes;
+  const maxMemBytes =
+    allowMemoryGrow || mem0.canGrowExternally === true
+      ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
+      : memBytes;
 
   const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
@@ -1701,6 +2385,43 @@ function checkWasiMemoryAccess(
   }
 }
 
+function checkBrowserHostImportMemory(
+  spec: BrowserHostImportSpec,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (spec.memoryEffect === "none") return null;
+  if (mem0 === undefined) {
+    return {
+      code: "wasm-unknown-memory",
+      message: `host import ${spec.module}.${spec.name} declares memory spans but linear memory 0 is absent`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const memBytes = mem0.minBytes;
+  for (let i = 0; i < spec.declaredSpans.length; i++) {
+    const sp = spec.declaredSpans[i]!;
+    const ptr = args[sp.ptrParam] ?? makeTop();
+    const len = args[sp.lenParam] ?? makeTop();
+    const err = checkBulkMemoryRange(
+      ptr,
+      len,
+      memBytes,
+      maxInputBytes,
+      insn,
+      sp.access === "write" ? "write" : "read",
+      subRegions,
+    );
+    if (err !== null) return err;
+  }
+  return null;
+}
+
 function checkImportedCalleeMemory(
   callee: WasmCalleeSpec,
   args: readonly AbsVal[],
@@ -1710,7 +2431,18 @@ function checkImportedCalleeMemory(
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
 ): Failure | null {
-  if (subRegions.length === 0 || callee.isImport !== true) return null;
+  if (callee.isImport !== true) return null;
+  if (callee.browserHostImport !== undefined) {
+    return checkBrowserHostImportMemory(
+      callee.browserHostImport,
+      args,
+      mem0,
+      maxInputBytes,
+      insn,
+      subRegions,
+    );
+  }
+  if (subRegions.length === 0) return null;
   if (callee.wasiImport === undefined) {
     return {
       code: "memory-region-violation",
@@ -1727,6 +2459,16 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
   const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo + b.lo) >>> 0);
+  }
+  if (a.kind === "struct_ptr" && (b.kind === "int" || b.kind === "len")) {
+    const sSize = a.structSize ?? 0;
+    if (a.structName === undefined || a.structAccess === undefined || a.hi + b.hi > U32_MAX || a.hi + b.hi > sSize) {
+      return makeTop(32, al);
+    }
+    return makeStructPtr(a.structName, sSize, a.structAccess, a.lo + b.lo, a.hi + b.hi, -1, -1, 32, al);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "struct_ptr") {
+    return evalI32Add(b, a, maxInputBytes);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi + b.hi > U32_MAX) return makeTop(32, al);
@@ -1880,6 +2622,21 @@ function evalI64Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
       return makeConst64(a.lo + b.lo);
     }
     return makeTop(64, al);
+  }
+  if (a.kind === "struct_ptr" && (b.kind === "int" || b.kind === "len")) {
+    const sSize = a.structSize ?? 0;
+    if (
+      a.structName === undefined ||
+      a.structAccess === undefined ||
+      a.hi > SAFE_U64_MAX - b.hi ||
+      a.hi + b.hi > sSize
+    ) {
+      return makeTop(64, al);
+    }
+    return makeStructPtr(a.structName, sSize, a.structAccess, a.lo + b.lo, a.hi + b.hi, -1, -1, 64, al);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "struct_ptr") {
+    return evalI64Add(b, a, maxInputBytes);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi > SAFE_U64_MAX - b.hi) return makeTop(64, al);
@@ -2994,10 +3751,15 @@ function verifyFunctionBody(
   ptrAlign: AlignMod = 1,
   workerOnly: boolean = false,
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
+  allowBoundedMemoryGrow: boolean = false,
+  allowRelaxedSimd: boolean = false,
+  structBounds: WasmStructBoundsSpec | null = null,
+  forbidMemoryGrow: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
-  const allowMemoryGrow = profile.memory.allowMemoryGrow;
+  const isStrictKernel = profile.strictKernel === true;
+  const allowMemoryGrow = forbidMemoryGrow ? false : resolveEffectiveAllowMemoryGrow(profile, allowBoundedMemoryGrow);
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
@@ -3107,6 +3869,7 @@ function verifyFunctionBody(
         const c = callCtx.callees[i]!;
         built.set(c.index, c);
       }
+      propagateCalleeEffects(built);
     }
     calleeMap = built;
   }
@@ -3115,6 +3878,56 @@ function verifyFunctionBody(
   // `entryPrecondition` (contract-derived) or `grantLeafAbiBounds` (CLI default on non-catalog leaves).
   // Never infer `(ptr, len <= 4096)` when `entryPrecondition` is `{ kind: "none" }`.
   const abiParamType: WasmValType = isMemory64 ? "i64" : "i32";
+  const structByName = new Map<string, WasmStructTypeSpec>();
+  const paramStructMap = new Map<number, WasmStructTypeSpec>();
+  if (structBounds !== null) {
+    const structCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (structCheck.ok === false) {
+      return {
+        ok: false,
+        failure: {
+          code: "invalid-struct-bounds",
+          message: structCheck.message,
+          offset: 0,
+          bytesHex: null,
+          invariant: "memory-bounds",
+        },
+      };
+    }
+    for (let i = 0; i < structBounds.structs.length; i++) {
+      const s = structBounds.structs[i]!;
+      structByName.set(s.name, s);
+    }
+    for (let i = 0; i < structBounds.params.length; i++) {
+      const pb = structBounds.params[i]!;
+      if (pb.param >= sig.params.length) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: `struct-bounds param ${String(pb.param)} out of range for function with ${String(sig.params.length)} parameter(s)`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
+      if (sig.params[pb.param] !== abiParamType) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: `struct-bounds param ${String(pb.param)} requires ${abiParamType} parameter, got ${sig.params[pb.param] as string}`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
+      paramStructMap.set(pb.param, structByName.get(pb.struct)!);
+    }
+  }
+
   let ptrParamIdx = -1;
   let lenLocalIdx = -1;
   let effectivePtrAlign: AlignMod = ptrAlign;
@@ -3143,11 +3956,23 @@ function verifyFunctionBody(
           },
         };
       }
+      if (paramStructMap.has(entryPrecondition.ptrParam) || paramStructMap.has(entryPrecondition.lenParam)) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: "struct-bounds parameter cannot overlap ptr_len entry precondition",
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
       ptrParamIdx = entryPrecondition.ptrParam;
       lenLocalIdx = entryPrecondition.lenParam;
       effectivePtrAlign = entryPrecondition.ptrAlign;
     }
-  } else {
+  } else if (structBounds === null) {
     const isPtrLenAbi =
       grantLeafAbiBounds &&
       sig.params.length >= 2 &&
@@ -3164,7 +3989,22 @@ function verifyFunctionBody(
     for (let i = 0; i < localTypes.length; i++) {
       const lt = localTypes[i] as number;
       if (i < sig.params.length) {
-        if (i === ptrParamIdx) {
+        const boundStruct = paramStructMap.get(i);
+        if (boundStruct !== undefined) {
+          arr.push(
+            makeStructPtr(
+              boundStruct.name,
+              boundStruct.size,
+              boundStruct.access,
+              0,
+              0,
+              i,
+              0,
+              memAddrWidth,
+              effectivePtrAlign,
+            ),
+          );
+        } else if (i === ptrParamIdx) {
           arr.push(makePtr(0, 0, null, i, 0, memAddrWidth, effectivePtrAlign));
         } else if (i === lenLocalIdx) {
           arr.push(makeLen(0, effectiveMaxInputBytes, i, 0, memAddrWidth));
@@ -3322,22 +4162,62 @@ function verifyFunctionBody(
     }
   }
 
+  type CachedCallSig = {
+    readonly params: readonly number[];
+    readonly results: readonly number[];
+    readonly resultsMatchFn: boolean;
+  };
+  const bodyWorkBudget = workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
+  const calleeSigCache = new Map<number, CachedCallSig>();
+  const typeSigCache = new Map<number, CachedCallSig>();
+  const getCachedSig = (
+    cache: Map<number, CachedCallSig>,
+    key: number,
+    rawParams: readonly WasmValType[],
+    rawResults: readonly WasmValType[],
+  ): CachedCallSig => {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const params: number[] = [];
+    for (let i = 0; i < rawParams.length; i++) params.push(valTypeCode(rawParams[i]!));
+    const results: number[] = [];
+    for (let i = 0; i < rawResults.length; i++) results.push(valTypeCode(rawResults[i]!));
+    const entry: CachedCallSig = { params, results, resultsMatchFn: valTypeListEqual(results, fnResults) };
+    cache.set(key, entry);
+    return entry;
+  };
+
+  const MAX_STRUCT_STORE_HISTORY = 64;
+  type StructStoreEvent = {
+    structName: string;
+    baseLocalIdx: number;
+    baseLocalVer: number;
+    wStart: number;
+    wEnd: number;
+  };
+  const loopStructStores: StructStoreEvent[][] = [];
+  const loopInvalidatesAllStructs: boolean[] = [];
+  for (let li = 0; li < loopRanges.length; li++) {
+    loopStructStores.push([]);
+    loopInvalidatesAllStructs.push(false);
+  }
+
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
-    if (workBudget !== null) {
-      workBudget.remaining -= insns.length;
-      if (workBudget.remaining < 0) {
-        return {
-          ok: false,
-          failure: {
-            code: "wasm-verify-budget",
-            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-            offset: 0,
-            bytesHex: null,
-            invariant: "capacity",
-          },
-        };
-      }
+    const activeStructStores: StructStoreEvent[] = [];
+    let allStructsInvalidated = false;
+    bodyWorkBudget.remaining -= insns.length;
+    if (bodyWorkBudget.remaining < 0) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          offset: 0,
+          bytesHex: null,
+          invariant: "capacity",
+        },
+      };
     }
     const valTypes: number[] = [];
     const valAbs: AbsVal[] = [];
@@ -3369,6 +4249,149 @@ function verifyFunctionBody(
       }
     };
 
+    const recordLoopStoreInvalidation = (
+      ev: StructStoreEvent | null,
+      invalidateAll: boolean,
+    ): void => {
+      if (pass !== 0) return;
+      for (let ci = 0; ci < ctrlStack.length; ci++) {
+        const lIdx = ctrlStack[ci]!.loopIdx;
+        if (lIdx < 0) continue;
+        if (invalidateAll) {
+          loopInvalidatesAllStructs[lIdx] = true;
+        } else if (ev !== null) {
+          // Inside a loop, local versions may differ across iterations unless loop-invariant;
+          // invalidate all structs conservatively if the base local is mutated in this loop
+          // or if loop store history exceeds the cap.
+          const mutated = loopMutatedLocals[lIdx];
+          const lList = loopStructStores[lIdx]!;
+          if (
+            (mutated !== undefined && mutated.has(ev.baseLocalIdx)) ||
+            loopInvalidatesAllStructs[lIdx] ||
+            lList.length >= MAX_STRUCT_STORE_HISTORY
+          ) {
+            loopInvalidatesAllStructs[lIdx] = true;
+            lList.length = 0;
+          } else {
+            lList.push(ev);
+          }
+        }
+      }
+    };
+
+    const invalidateAllWritableStructs = (): void => {
+      if (structByName.size === 0) return;
+      allStructsInvalidated = true;
+      activeStructStores.length = 0;
+      recordLoopStoreInvalidation(null, true);
+    };
+
+    const invalidateAllStructs = (): void => {
+      if (structByName.size === 0) return;
+      allStructsInvalidated = true;
+      activeStructStores.length = 0;
+      recordLoopStoreInvalidation(null, true);
+    };
+
+    const dropAllStructPtrs = (): void => {
+      if (structByName.size === 0) return;
+      for (let li = 0; li < locals.length; li++) {
+        const lv = locals[li]!;
+        if (lv.kind === "struct_ptr") {
+          locals[li] = makeTop(lv.width, lv.alignMod);
+          bumpLocalVersion(li);
+        }
+      }
+      for (let vi = 0; vi < valAbs.length; vi++) {
+        const vv = valAbs[vi]!;
+        if (vv.kind === "struct_ptr") {
+          valAbs[vi] = makeTop(vv.width, vv.alignMod);
+        }
+      }
+    };
+
+    const recordStructStore = (
+      addr: AbsVal,
+      memOffset: number,
+      memOffsetHi: number,
+      storeWidth: number,
+    ): void => {
+      if (structByName.size === 0) return;
+      if (allStructsInvalidated) {
+        recordLoopStoreInvalidation(null, true);
+        return;
+      }
+      if (
+        addr.kind === "struct_ptr" &&
+        addr.structName !== undefined &&
+        addr.localIdx >= 0 &&
+        addr.localVersion >= 0 &&
+        addr.lo === addr.hi &&
+        memOffsetHi === 0
+      ) {
+        const st = structByName.get(addr.structName);
+        if (st !== undefined) {
+          if (activeStructStores.length >= MAX_STRUCT_STORE_HISTORY) {
+            invalidateAllStructs();
+            return;
+          }
+          const ev: StructStoreEvent = {
+            structName: st.name,
+            baseLocalIdx: addr.localIdx,
+            baseLocalVer: addr.localVersion,
+            wStart: addr.lo + memOffset,
+            wEnd: addr.lo + memOffset + storeWidth,
+          };
+          activeStructStores.push(ev);
+          recordLoopStoreInvalidation(ev, false);
+          return;
+        }
+      }
+      invalidateAllStructs();
+    };
+
+    const isStructFieldTrusted = (
+      loadAddr: AbsVal,
+      st: WasmStructTypeSpec,
+      fieldOffset: number,
+      fieldWidth: number,
+      insn: WasmInsn,
+    ): boolean => {
+      if (memories[0]?.isShared === true || profile.threads === true) return false;
+      if (allStructsInvalidated) return false;
+      if (activeStructStores.length > 0) {
+        bodyWorkBudget.remaining -= activeStructStores.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          return false;
+        }
+      }
+      for (let i = 0; i < activeStructStores.length; i++) {
+        const sw = activeStructStores[i]!;
+        if (
+          loadAddr.localIdx >= 0 &&
+          loadAddr.localVersion >= 0 &&
+          sw.baseLocalVer >= 0 &&
+          loadAddr.localIdx === sw.baseLocalIdx &&
+          loadAddr.localVersion === sw.baseLocalVer &&
+          st.name === sw.structName
+        ) {
+          if (sw.wStart < fieldOffset + fieldWidth && sw.wEnd > fieldOffset) {
+            return false;
+          }
+        } else {
+          // Different base pointer, unknown version (-1), or different struct view: may alias.
+          return false;
+        }
+      }
+      return true;
+    };
+
     const joinIntoBlockExit = (target: FrameEntry, state: readonly AbsVal[]): void => {
       if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
       if (target.blockExitLocals === null) {
@@ -3393,6 +4416,7 @@ function verifyFunctionBody(
     let memOpCount = 0;
     let peakStack = 0;
     let usesSimd = false;
+    let usesTailCalls = false;
     let writesMemory = false;
     let totalGrownPages = 0;
     let failure: Failure | null = null;
@@ -3626,6 +4650,15 @@ const MAX_LOOP_BACK_EDGES = 256;
       const op = insn.opcode;
 
       if (op === 0x00) {
+        if (isStrictKernel && !topCtrl().unreachable) {
+          fail(
+            "trapping-op-disallowed",
+            `reachable unreachable is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         setUnreachable();
       } else if (op === 0x01) {
         // nop
@@ -3689,6 +4722,22 @@ const MAX_LOOP_BACK_EDGES = 256;
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
+              if (pass === 1 && structByName.size > 0) {
+                if (loopInvalidatesAllStructs[loopIdx]) {
+                  allStructsInvalidated = true;
+                  activeStructStores.length = 0;
+                } else if (!allStructsInvalidated) {
+                  const lStores = loopStructStores[loopIdx]!;
+                  if (activeStructStores.length + lStores.length > MAX_STRUCT_STORE_HISTORY) {
+                    allStructsInvalidated = true;
+                    activeStructStores.length = 0;
+                  } else {
+                    for (let si = 0; si < lStores.length; si++) {
+                      activeStructStores.push(lStores[si]!);
+                    }
+                  }
+                }
+              }
               if (pass === 0) {
                 loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
               }
@@ -4044,9 +5093,10 @@ const MAX_LOOP_BACK_EDGES = 256;
         popVals(fnResults, insn);
         if (failure !== null) break;
         setUnreachable();
-      } else if (op === 0x10) {
+      } else if (op === 0x10 || op === 0x12) {
+        const isTail = op === 0x12;
         if (insn.imm.kind !== "u32") {
-          fail("wasm-invalid-immediate", "expected func index for call", insn, "decoding");
+          fail("wasm-invalid-immediate", isTail ? "expected func index for return_call" : "expected func index for call", insn, "decoding");
           break;
         }
         const calleeIdx = insn.imm.value;
@@ -4054,9 +5104,31 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (callee === undefined) {
           fail(
             "call-target-unknown",
-            `direct call to unknown function index ${String(calleeIdx)}`,
+            `direct ${isTail ? "tail " : ""}call to unknown function index ${String(calleeIdx)}`,
             insn,
             "acyclic-calls",
+          );
+          break;
+        }
+        bodyWorkBudget.remaining -= 1 + callee.params.length + callee.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
+        const cachedSig = getCachedSig(calleeSigCache, calleeIdx, callee.params, callee.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTail && !cachedSig.resultsMatchFn) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call callee result types do not match caller function return types",
+            insn,
+            "type-safety",
           );
           break;
         }
@@ -4069,7 +5141,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        if (callee.isImport === true && !allowWasiCalls) {
+        if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined && callee.allowedForeignImport !== true) {
           fail(
             "side-effect-disallowed",
             `profile ${profile.id} forbids calling host/WASI import function ${String(calleeIdx)}`,
@@ -4078,16 +5150,16 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        const cParams: number[] = [];
-        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
-        if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+        const calleeMayWrite = calleeMayWriteMemory(callee);
+        if (calleeMayWrite) {
           writesMemory = true;
         }
-        if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+        if (calleeMayWrite || !callee.pure || callee.isImport === true) {
+          invalidateAllStructs();
+        }
+        if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
@@ -4102,12 +5174,79 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
         }
-        pushValsTop(cResults, insn);
+        const calleeGrow = callee.maxGrowPages ?? 0;
+        if (calleeGrow > 0) {
+          writesMemory = true;
+          invalidateAllStructs();
+          dropAllStructPtrs();
+          if (pass === 1) {
+            const mem0 = memories[0];
+            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
+              fail(
+                "memory-grow-disallowed",
+                `callee ${String(calleeIdx)} grows linear memory, which is disallowed by profile ${profile.id}`,
+                insn,
+                "allowlist",
+              );
+              break;
+            }
+            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+              fail(
+                "memory-grow-unbounded",
+                `callee ${String(calleeIdx)} grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            let inLoop = false;
+            for (let ci = 0; ci < ctrlStack.length; ci++) {
+              if (ctrlStack[ci]!.opcode === 0x03) {
+                inLoop = true;
+                break;
+              }
+            }
+            if (inLoop) {
+              fail(
+                "memory-grow-unbounded",
+                `calling memory-growing callee ${String(calleeIdx)} inside a loop is disallowed`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+            totalGrownPages += calleeGrow;
+            if (totalGrownPages > growRoom) {
+              fail(
+                "memory-grow-unbounded",
+                `cumulative memory.grow across callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+          }
+        }
+        if (isTail) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
-      } else if (op === 0x11) {
+      } else if (op === 0x11 || op === 0x13) {
+        const isTailIndirect = op === 0x13;
         if (insn.imm.kind !== "call_indirect") {
-          fail("wasm-invalid-immediate", "call_indirect requires (typeIdx, tableIdx) immediate", insn, "decoding");
+          fail(
+            "wasm-invalid-immediate",
+            isTailIndirect
+              ? "return_call_indirect requires (typeIdx, tableIdx) immediate"
+              : "call_indirect requires (typeIdx, tableIdx) immediate",
+            insn,
+            "decoding",
+          );
           break;
         }
         const typeIdx = insn.imm.typeIndex;
@@ -4127,11 +5266,29 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-type", `call_indirect references unknown type index ${String(typeIdx)}`, insn, "type-safety");
           break;
         }
+        bodyWorkBudget.remaining -= 1 + sigType.params.length + sigType.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
         const idxVal = popExpect(VAL_I32, insn);
-        const cParams: number[] = [];
-        for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
+        const cachedSig = getCachedSig(typeSigCache, typeIdx, sigType.params, sigType.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTailIndirect && !cachedSig.resultsMatchFn) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call_indirect callee result types do not match caller function return types",
+            insn,
+            "type-safety",
+          );
+          break;
+        }
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
 
@@ -4139,6 +5296,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
         const wantSigId = moduleTypeSigIds !== null ? moduleTypeSigIds[typeIdx] : undefined;
         let matchedTargets = 0;
+        let maxIndirectGrow = 0;
         const isConstSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi;
         if (isConstSlot) {
           const s = idxVal.lo;
@@ -4193,7 +5351,11 @@ const MAX_LOOP_BACK_EDGES = 256;
               break;
             }
           }
-          if (callCtx !== null && targetFn === callCtx.selfIndex) {
+          if (
+            callCtx !== null &&
+            targetFn === callCtx.selfIndex &&
+            !(callCtx.certifiedCyclicScc !== undefined && callCtx.certifiedCyclicScc.has(targetFn))
+          ) {
             fail(
               "call-cycle",
               `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
@@ -4211,7 +5373,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && !allowWasiCalls) {
+          if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
             fail(
               "side-effect-disallowed",
               `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4220,10 +5382,14 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+          const calleeMayWriteConst = calleeMayWriteMemory(callee);
+          if (calleeMayWriteConst) {
             writesMemory = true;
           }
-          if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+          if (calleeMayWriteConst || !callee.pure || callee.isImport === true) {
+            invalidateAllStructs();
+          }
+          if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
@@ -4238,6 +5404,8 @@ const MAX_LOOP_BACK_EDGES = 256;
               break;
             }
           }
+          const cgConst = callee.maxGrowPages ?? 0;
+          if (cgConst > maxIndirectGrow) maxIndirectGrow = cgConst;
           matchedTargets = 1;
           if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
         } else {
@@ -4276,7 +5444,11 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callCtx !== null && targetFn === callCtx.selfIndex) {
+              if (
+                callCtx !== null &&
+                targetFn === callCtx.selfIndex &&
+                !(callCtx.certifiedCyclicScc !== undefined && callCtx.certifiedCyclicScc.has(targetFn))
+              ) {
                 fail(
                   "call-cycle",
                   `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
@@ -4294,7 +5466,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && !allowWasiCalls) {
+              if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
                 fail(
                   "side-effect-disallowed",
                   `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4303,10 +5475,14 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+              const calleeMayWriteDyn = calleeMayWriteMemory(callee);
+              if (calleeMayWriteDyn) {
                 writesMemory = true;
               }
-              if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+              if (calleeMayWriteDyn || !callee.pure || callee.isImport === true) {
+                invalidateAllStructs();
+              }
+              if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
@@ -4321,6 +5497,8 @@ const MAX_LOOP_BACK_EDGES = 256;
                   break;
                 }
               }
+              const cgDyn = callee.maxGrowPages ?? 0;
+              if (cgDyn > maxIndirectGrow) maxIndirectGrow = cgDyn;
               matchedTargets += 1;
               if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
             }
@@ -4336,7 +5514,65 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        pushValsTop(cResults, insn);
+        if (maxIndirectGrow > 0) {
+          writesMemory = true;
+          invalidateAllStructs();
+          dropAllStructPtrs();
+          if (pass === 1) {
+            const mem0 = memories[0];
+            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
+              fail(
+                "memory-grow-disallowed",
+                `call_indirect target grows linear memory, which is disallowed by profile ${profile.id}`,
+                insn,
+                "allowlist",
+              );
+              break;
+            }
+            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+              fail(
+                "memory-grow-unbounded",
+                `call_indirect target grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            let inLoop = false;
+            for (let ci = 0; ci < ctrlStack.length; ci++) {
+              if (ctrlStack[ci]!.opcode === 0x03) {
+                inLoop = true;
+                break;
+              }
+            }
+            if (inLoop) {
+              fail(
+                "memory-grow-unbounded",
+                "call_indirect to a memory-growing callee inside a loop is disallowed",
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+            totalGrownPages += maxIndirectGrow;
+            if (totalGrownPages > growRoom) {
+              fail(
+                "memory-grow-unbounded",
+                `cumulative memory.grow across indirect callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+          }
+        }
+        if (isTailIndirect) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         indirectCallCount += 1;
       } else if (op === 0x1a) {
@@ -4532,20 +5768,71 @@ const MAX_LOOP_BACK_EDGES = 256;
           insn.imm.offsetHi,
           isMemory64,
           curLenLo,
+          maxPossibleMemBytes(mem0, allowMemoryGrow),
         );
         if (memErr !== null && pass === 1) {
           failure = memErr;
           break;
         }
         memOpCount += 1;
+        if (spec.isStore) {
+          recordStructStore(addrVal, insn.imm.offset, insn.imm.offsetHi, spec.width);
+        }
         if (!spec.isStore) {
-          const loaded =
-            op === 0x2d ? makeInt(0, 0xff) :
-            op === 0x2f ? makeInt(0, 0xffff) :
-            op === 0x31 ? makeInt64(0, 0xff) :
-            op === 0x33 ? makeInt64(0, 0xffff) :
-            op === 0x35 ? makeInt64(0, U32_MAX) :
-            defaultAbsForType(spec.valType);
+          let loaded: AbsVal | null = null;
+          if (
+            addrVal.kind === "struct_ptr" &&
+            addrVal.lo === addrVal.hi &&
+            insn.imm.offsetHi === 0 &&
+            addrVal.structName !== undefined
+          ) {
+            const parentStruct = structByName.get(addrVal.structName);
+            if (parentStruct !== undefined) {
+              const effOff = addrVal.lo + insn.imm.offset;
+              if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width, insn)) {
+                const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
+                if (isPtrLoad) {
+                  for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {
+                    const pf = parentStruct.pointerFields[pi]!;
+                    if (pf.offset === effOff) {
+                      const targetStruct = structByName.get(pf.target);
+                      if (targetStruct !== undefined) {
+                        loaded = makeStructPtr(
+                          targetStruct.name,
+                          targetStruct.size,
+                          targetStruct.access,
+                          0,
+                          0,
+                          -1,
+                          -1,
+                          memAddrWidth,
+                        );
+                      }
+                      break;
+                    }
+                  }
+                }
+                if (loaded === null && (op === 0x28 || op === 0x2d || op === 0x2f || op === 0x31 || op === 0x33 || op === 0x35)) {
+                  for (let ii = 0; ii < parentStruct.intFields.length; ii++) {
+                    const inf = parentStruct.intFields[ii]!;
+                    if (inf.offset === effOff && inf.width === spec.width) {
+                      loaded = spec.valType === VAL_I64 ? makeInt64(inf.lo, inf.hi) : makeInt(inf.lo, inf.hi);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (loaded === null) {
+            loaded =
+              op === 0x2d ? makeInt(0, 0xff) :
+              op === 0x2f ? makeInt(0, 0xffff) :
+              op === 0x31 ? makeInt64(0, 0xff) :
+              op === 0x33 ? makeInt64(0, 0xffff) :
+              op === 0x35 ? makeInt64(0, U32_MAX) :
+              defaultAbsForType(spec.valType);
+          }
           push(spec.valType, loaded, insn);
         }
       } else if (op === 0x3f) {
@@ -4555,7 +5842,15 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-        if (allowMemoryGrow || mem0.canGrowExternally === true) {
+        if (!mem0.hasExplicitMax) {
+          // A memory without an explicit declared maximum can be grown by the host up to the
+          // architectural WebAssembly limit (65536 pages on wasm32, unbounded on wasm64).
+          push(
+            memAddrType,
+            isMemory64 ? makeTop(64) : makeInt(minPages, 65536),
+            insn,
+          );
+        } else if (allowMemoryGrow || mem0.canGrowExternally === true) {
           const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
           push(
             memAddrType,
@@ -4570,19 +5865,23 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(memAddrType, isMemory64 ? makeConst64(minPages) : makeConst(minPages), insn);
         }
       } else if (op === 0x40) {
-        if (!allowMemoryGrow) {
+        const memIdx = insn.imm.kind === "u32" ? insn.imm.value : 0;
+        const mem = memories[memIdx];
+        if (!allowMemoryGrow || (mem !== undefined && mem.isShared === true)) {
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
           break;
         }
-        const mem0 = memories[0];
-        if (mem0 === undefined) {
-          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+        if (mem === undefined) {
+          fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
           break;
         }
+        writesMemory = true;
+        invalidateAllStructs();
+        dropAllStructPtrs();
         const deltaVal = popExpect(memAddrType, insn);
         if (failure !== null) break;
         if (pass === 1) {
-          if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+          if (!mem.hasExplicitMax || mem.maxPages > profile.memory.maxPages) {
             fail(
               "memory-grow-unbounded",
               `memory.grow requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
@@ -4607,8 +5906,8 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-          const growRoom = mem0.maxPages - minPages;
+          const minPages = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+          const growRoom = mem.maxPages - minPages;
           if ((deltaVal.kind !== "int" && deltaVal.kind !== "len") || deltaVal.hi < 0 || deltaVal.hi > growRoom) {
             fail(
               "memory-grow-unbounded",
@@ -4629,6 +5928,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
         }
+        // Width-exact result: i32 (-1 = 0xffffffff) for memory32, i64 (-1 = 0xffffffffffffffff) for memory64.
         if (failure === null) push(memAddrType, makeTop(memAddrWidth), insn);
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
@@ -4824,6 +6124,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I32, insn);
         if (failure === null) push(VAL_I32, makeInt(0, 32), insn);
       } else if (op >= 0x6a && op <= 0x78) {
+        if (isStrictKernel && (op === 0x6d || op === 0x6e || op === 0x6f || op === 0x70)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I32, insn);
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
@@ -4839,6 +6148,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I64, makeInt64(0, 64), insn);
       } else if (op >= 0x7c && op <= 0x8a) {
+        if (isStrictKernel && (op === 0x7f || op === 0x80 || op === 0x81 || op === 0x82)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I64, insn);
         const lhs = popExpect(VAL_I64, insn);
         if (failure !== null) break;
@@ -4869,9 +6187,27 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v = popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I32, makeTop(32, v.alignMod), insn);
       } else if (op === 0xa8 || op === 0xa9 || op === 0xbc) {
+        if (isStrictKernel && (op === 0xa8 || op === 0xa9)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xaa || op === 0xab) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xac) {
@@ -4887,9 +6223,27 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(VAL_I64, out, insn);
         }
       } else if (op === 0xae || op === 0xaf) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb0 || op === 0xb1 || op === 0xbd) {
+        if (isStrictKernel && (op === 0xb0 || op === 0xb1)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb2 || op === 0xb3 || op === 0xbe) {
@@ -4969,6 +6323,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           writesMemory = true;
+          invalidateAllWritableStructs();
           memOpCount += 1;
           const mem0 = memories[0];
           if (mem0 === undefined) {
@@ -4976,12 +6331,13 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64);
+            const subSpan = maxPossibleMemBytes(mem0, allowMemoryGrow);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64, subSpan);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, isMemory64);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, isMemory64, subSpan);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -4997,6 +6353,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           writesMemory = true;
+          invalidateAllWritableStructs();
           memOpCount += 1;
           const mem0 = memories[0];
           if (mem0 === undefined) {
@@ -5004,7 +6361,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64, maxPossibleMemBytes(mem0, allowMemoryGrow));
             if (e1 !== null) {
               failure = e1;
               break;
@@ -5066,6 +6423,9 @@ const MAX_LOOP_BACK_EDGES = 256;
             if (memInfo.isStore) writesMemory = true;
             popExpect(VAL_V128, insn);
             addrVal = popExpect(memAddrType, insn);
+            if (memInfo.isStore && failure === null) {
+              recordStructStore(addrVal, memOffset, memOffsetHi, memInfo.width);
+            }
           } else {
             addrVal = popExpect(memAddrType, insn);
           }
@@ -5091,6 +6451,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             memOffsetHi,
             isMemory64,
             curLenLo,
+            maxPossibleMemBytes(mem0, allowMemoryGrow),
           );
           if (memErr !== null && pass === 1) {
             failure = memErr;
@@ -5176,6 +6537,19 @@ const MAX_LOOP_BACK_EDGES = 256;
           popExpect(VAL_V128, insn);
           popExpect(VAL_V128, insn);
           if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+          // Opt-in Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD): all 20 ops are non-trapping.
+          if (sub >= 0x101 && sub <= 0x104) {
+            popExpect(VAL_V128, insn);
+          } else if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          } else {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          }
+          if (failure === null) push(VAL_V128, makeTop(), insn);
         } else {
           fail("wasm-unknown-opcode", `unknown 0xfd sub-opcode ${String(sub)}`, insn, "decoding");
           break;
@@ -5238,7 +6612,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const addrVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5295,7 +6669,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               );
               break;
             }
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5331,7 +6705,10 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids ${insn.mnemonic}`, insn, "allowlist");
             break;
           }
-          if (!isLoad) writesMemory = true;
+          if (!isLoad) {
+            writesMemory = true;
+            invalidateAllStructs();
+          }
           if (isCmpxchg) {
             popExpect(valType, insn); // replacement
             popExpect(valType, insn); // expected
@@ -5341,7 +6718,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const addrVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -5571,6 +6948,8 @@ const MAX_LOOP_BACK_EDGES = 256;
         usesSimd,
         writesMemory,
         memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+        maxGrowPages: totalGrownPages,
+        ...(usesTailCalls ? { usesTailCalls: true as const } : {}),
       };
     }
   }
@@ -5579,6 +6958,32 @@ const MAX_LOOP_BACK_EDGES = 256;
     return { ok: false, failure: finalFailure };
   }
   return { ok: true, facts: finalFacts! };
+}
+
+function summarizeStructBounds(spec: WasmStructBoundsSpec): WasmStructBoundAssumption {
+  const params: { param: number; struct: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i]!;
+    params.push({ param: p.param, struct: p.struct });
+  }
+  const structs: {
+    name: string;
+    size: number;
+    access: WasmStructAccess;
+    pointerFields: number;
+    intFields: number;
+  }[] = [];
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    structs.push({
+      name: s.name,
+      size: s.size,
+      access: s.access,
+      pointerFields: s.pointerFields.length,
+      intFields: s.intFields.length,
+    });
+  }
+  return { params, structs };
 }
 
 /**
@@ -5598,6 +7003,7 @@ export function verifyWasmLeaf(
   const pages = options.memoryPages ?? defaultPages;
   const memoryBytes = pages * WASM_PAGE_BYTES;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -5618,11 +7024,31 @@ export function verifyWasmLeaf(
     disagreements: [],
   };
 
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (profile.threads === true) {
     return {
       ...base,
       code: "target-not-implemented",
       message: `WebAssembly threads static leaf verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+  if (profile.strictKernel === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `strict kernel profile ${profile.id} requires module verification (--wasm)`,
       offset: 0,
       violatedInvariant: "allowlist",
     };
@@ -5663,6 +7089,7 @@ export function verifyWasmLeaf(
   const decoded = decodeWasmInstructions(bytes, {
     simd: true,
     memory64: isMemory64,
+    features,
     startOffset: locRes.insnsOffset,
     endOffset: bytes.length,
     requireEnd: false,
@@ -5687,6 +7114,7 @@ export function verifyWasmLeaf(
     const check = crossCheckWasmInstructions(bytes, decoded.insns, {
       simd: true,
       memory64: isMemory64,
+      features,
       startOffset: locRes.insnsOffset,
       endOffset: bytes.length,
       requireEnd: false,
@@ -5729,7 +7157,8 @@ export function verifyWasmLeaf(
       oracle: oracleInfo,
     };
   }
-  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
+  const effectiveAllowMemoryGrow = resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow);
+  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !effectiveAllowMemoryGrow;
   const maxPages = options.memoryMaxPages ?? profile.memory.maxPages;
   const leafTables = options.tables ?? [];
   const leafDeclared = new Set<number>();
@@ -5749,6 +7178,23 @@ export function verifyWasmLeaf(
     }
   }
 
+  const structBounds = options.structBounds ?? null;
+  let structBoundAssumptions: WasmStructBoundAssumption | undefined = undefined;
+  if (structBounds !== null) {
+    const sbCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (sbCheck.ok === false) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: sbCheck.message,
+        offset: 0,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    structBoundAssumptions = summarizeStructBounds(structBounds);
+  }
+
   const verified = verifyFunctionBody(
     decoded.insns,
     bytes.length,
@@ -5760,7 +7206,7 @@ export function verifyWasmLeaf(
     [],
     [],
     true,
-    true,
+    structBounds === null,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
     subRegionCheck.regions,
@@ -5769,9 +7215,26 @@ export function verifyWasmLeaf(
     leafTables,
     leafTotalFuncs,
     leafDeclared,
+    null,
+    null,
+    1,
+    false,
+    null,
+    options.allowBoundedMemoryGrow === true,
+    features.relaxedSimd,
+    structBounds,
   );
+  const leafAssumptions: WasmLeafAssumptions | undefined =
+    structBoundAssumptions !== undefined
+      ? {
+          entryAbiGranted: false,
+          ptrAlign: 1,
+          workerOnly: false,
+          structBounds: structBoundAssumptions,
+        }
+      : undefined;
   if (verified.ok === false) {
-    return {
+    const out: WasmLeafVerifyResult = {
       ...base,
       code: verified.failure.code,
       message: verified.failure.message,
@@ -5780,9 +7243,11 @@ export function verifyWasmLeaf(
       violatedInvariant: verified.failure.invariant,
       oracle: oracleInfo,
     };
+    if (leafAssumptions !== undefined) out.assumptions = leafAssumptions;
+    return out;
   }
 
-  return {
+  const okOut: WasmLeafVerifyResult = {
     ...base,
     ok: true,
     code: "verified",
@@ -5790,6 +7255,8 @@ export function verifyWasmLeaf(
     facts: verified.facts,
     oracle: oracleInfo,
   };
+  if (leafAssumptions !== undefined) okOut.assumptions = leafAssumptions;
+  return okOut;
 }
 
 export type WasmModuleVerifyOptions = {
@@ -5808,6 +7275,36 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in bounded linear recursion specification applied to cyclic SCC members. */
+  recursion?: WasmRecursionSpec | null;
+  /** Opt-in per-function bounded linear recursion specifications keyed by function index. */
+  recursionByFunc?: Map<number, WasmRecursionSpec> | null;
+  /** Opt-in module-wide static data-race freedom verification (`--check-race-freedom`). */
+  checkRaceFreedom?: boolean;
+  /** Declared disjoint linear-memory ownership partition (`--ownership <file.json>`). */
+  ownership?: WasmOwnershipSpec | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
+  /** Optional shared verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
+  workBudget?: { remaining: number };
+  /** Optional out-parameter populated with the decoded module once `decodeWasmModule` succeeds. */
+  decodedModuleOut?: { module: WasmDecodedModule | null };
+  /** Optional authenticated read-only verify cache capability (`verify` / `verify-wasm-leaf` only). */
+  verifyCache?: VerifyCacheCapability | null;
+  /** Opt-in per-function patch mode for verifying a single replaced function inside a third-party host module. Requires `funcSelector`. */
+  patchMode?: boolean;
+  /** Exact `<module>.<name>` foreign host imports allowed when `patchMode` is true. */
+  allowedImports?: readonly string[];
+  /** Explicit callee contracts (`--calls`) trusted as opaque host callees in `patchMode`. */
+  callContext?: WasmCallContext | null;
+  /** Declared struct/pointer-bounds assumptions for entry parameters and nested pointer fields. */
+  structBounds?: WasmStructBoundsSpec | null;
+  /** Opt in to LLVM-style non-shared memories without an explicit max limit (forbidden alongside `allowBoundedMemoryGrow`). */
+  allowUnboundedMemory?: boolean;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5817,6 +7314,17 @@ export type WasmModuleVerifyCliFlags = {
   assumeLeafAbi: boolean;
   ptrAlignArg: string | null;
   workerOnly: boolean;
+  recursionArg?: string | null;
+  checkRaceFreedom?: boolean;
+  ownership?: WasmOwnershipSpec | null;
+  allowBoundedMemoryGrow?: boolean;
+  allowUnboundedMemory?: boolean;
+  hostImports?: readonly BrowserHostImportSpec[];
+  features?: WasmFeatureSet;
+  patchMode?: boolean;
+  allowedImports?: readonly string[];
+  callContext?: WasmCallContext | null;
+  structBounds?: WasmStructBoundsSpec | null;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5841,17 +7349,57 @@ export function buildWasmModuleVerifyOptions(
       return { ok: false, message: `--ptr-align must be 1, 2, 4, or 8, got "${flags.ptrAlignArg}"` };
     }
   }
-  return {
-    ok: true,
-    options: {
-      profile: flags.profile,
-      funcSelector: flags.funcSelector,
-      memorySubRegions: flags.memorySubRegions,
-      assumeLeafAbi: flags.assumeLeafAbi,
-      ptrAlign,
-      workerOnly: flags.workerOnly,
-    },
+  let recursion: WasmRecursionSpec | null = null;
+  if (flags.recursionArg !== undefined && flags.recursionArg !== null) {
+    const parsedRec = parseWasmRecursionFlag(flags.recursionArg);
+    if (parsedRec === null) {
+      return {
+        ok: false,
+        message: `--recursion requires <paramIdx>:<maxDepth> (e.g. 0:16), got "${flags.recursionArg}"`,
+      };
+    }
+    recursion = parsedRec;
+  }
+  const patchMode = flags.patchMode === true;
+  const rawAllowedImports = flags.allowedImports ?? [];
+  if (rawAllowedImports.length > 0 && !patchMode) {
+    return { ok: false, message: "--allow-import requires --patch-mode" };
+  }
+  if (patchMode) {
+    if (flags.profile.threads === true) {
+      return { ok: false, message: "--patch-mode is not supported on threads profiles" };
+    }
+    if (flags.funcSelector === null || flags.funcSelector === "") {
+      return { ok: false, message: "--patch-mode requires --func <index|export>" };
+    }
+  }
+  const impCheck = validateWasmAllowedImports(rawAllowedImports);
+  if (impCheck.ok === false) {
+    return { ok: false, message: impCheck.message };
+  }
+  if (flags.allowUnboundedMemory === true && flags.allowBoundedMemoryGrow === true) {
+    return { ok: false, message: "--allow-unbounded-memory cannot be combined with --allow-bounded-memory-grow" };
+  }
+  const opts: WasmModuleVerifyOptions = {
+    profile: flags.profile,
+    funcSelector: flags.funcSelector,
+    memorySubRegions: flags.memorySubRegions,
+    assumeLeafAbi: flags.assumeLeafAbi,
+    ptrAlign,
+    workerOnly: flags.workerOnly,
+    recursion,
+    checkRaceFreedom: flags.checkRaceFreedom === true,
+    ownership: flags.ownership ?? null,
+    allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
+    allowUnboundedMemory: flags.allowUnboundedMemory === true,
+    hostImports: flags.hostImports,
+    features: flags.features,
   };
+  if (patchMode) opts.patchMode = true;
+  if (impCheck.imports.length > 0) opts.allowedImports = impCheck.imports;
+  if (flags.callContext !== undefined && flags.callContext !== null) opts.callContext = flags.callContext;
+  if (flags.structBounds !== undefined && flags.structBounds !== null) opts.structBounds = flags.structBounds;
+  return { ok: true, options: opts };
 }
 
 /**
@@ -5864,7 +7412,9 @@ export function verifyWasmModuleLeaf(
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
   const isThreads = profile.threads === true;
+  const isStrictKernel = profile.strictKernel === true;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const waiverChecker = options.waiverChecker ?? null;
   const assumeLeafAbiOpt = options.assumeLeafAbi;
   const assumeLeafAbi = assumeLeafAbiOpt === true;
@@ -5872,6 +7422,10 @@ export function verifyWasmModuleLeaf(
   const entryExportName = options.entryExportName ?? null;
   const rawPtrAlign = options.ptrAlign ?? 1;
   const workerOnly = options.workerOnly === true;
+  const patchMode = options.patchMode === true;
+  const rawAllowedImports = options.allowedImports ?? [];
+  const patchCallContext = options.callContext ?? null;
+  const structBounds = options.structBounds ?? null;
   const waivedSites: WasmWaivedSite[] = [];
   const effectiveThreadsEntryAbiGranted =
     entryAbiPrecondition !== null ? entryAbiPrecondition.kind === "ptr_len" : assumeLeafAbi;
@@ -5909,6 +7463,62 @@ export function verifyWasmModuleLeaf(
     ...(isThreads ? { assumptions: threadsAssumptions, race_freedom: "not-checked" as const } : {}),
   };
 
+  if (rawAllowedImports.length > 0 && !patchMode) {
+    return {
+      ...base,
+      code: "invalid-patch-mode",
+      message: "allowedImports requires patchMode: true (--patch-mode)",
+      offset: 0,
+      violatedInvariant: "import-policy",
+    };
+  }
+  if (patchMode) {
+    if (isThreads) {
+      return {
+        ...base,
+        code: "target-not-implemented",
+        message: `patch mode is not supported on threads profile ${profile.id}`,
+        offset: 0,
+        violatedInvariant: "allowlist",
+      };
+    }
+    if (options.funcSelector === undefined || options.funcSelector === null || options.funcSelector === "") {
+      return {
+        ...base,
+        code: "invalid-patch-mode",
+        message: "patch mode requires funcSelector (--func <index|export>)",
+        offset: 0,
+        violatedInvariant: "allowlist",
+      };
+    }
+  }
+  const allowedImpCheck = validateWasmAllowedImports(rawAllowedImports);
+  if (allowedImpCheck.ok === false) {
+    return {
+      ...base,
+      code: "invalid-import-allowlist",
+      message: allowedImpCheck.message,
+      offset: 0,
+      violatedInvariant: "import-policy",
+    };
+  }
+  const allowedImportList = allowedImpCheck.imports;
+  const allowedImportSet = new Set<string>(allowedImportList);
+  let structBoundAssumptions: WasmStructBoundAssumption | undefined = undefined;
+  if (structBounds !== null) {
+    const sbCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (sbCheck.ok === false) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: sbCheck.message,
+        offset: 0,
+        violatedInvariant: "memory-bounds",
+      };
+    }
+    structBoundAssumptions = summarizeStructBounds(structBounds);
+  }
+
   if (rawPtrAlign !== 1 && rawPtrAlign !== 2 && rawPtrAlign !== 4 && rawPtrAlign !== 8) {
     return {
       ...base,
@@ -5929,6 +7539,17 @@ export function verifyWasmModuleLeaf(
   }
   const ptrAlign: AlignMod = rawPtrAlign;
 
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {
       ...base,
@@ -5939,7 +7560,37 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads });
+  // Never cache around callers that need `decodedModuleOut` (such as `verifyProject` data-range validation).
+  const bypassCacheForPatchOrBounds =
+    patchMode ||
+    options.allowUnboundedMemory === true ||
+    structBounds !== null ||
+    (options.allowedImports !== undefined && options.allowedImports.length > 0) ||
+    (options.callContext !== undefined && options.callContext !== null);
+  const verifyCache =
+    options.decodedModuleOut !== undefined || bypassCacheForPatchOrBounds
+      ? null
+      : (options.verifyCache ?? null);
+  let wasmCacheKey: string | null = null;
+  if (verifyCache !== null) {
+    if (waiverChecker !== null) {
+      // Hard bypass whenever a waiverChecker is present (records bypass, zero cache I/O).
+      verifyCache.get("", "wasm-mod-v1", { waived: true });
+    } else {
+      wasmCacheKey = buildWasmModuleCacheKey(verifyCache, profile, base.leaf.sha256, options, features);
+      if (wasmCacheKey !== null) {
+        const hitRaw = verifyCache.get(wasmCacheKey, "wasm-mod-v1");
+        if (hitRaw !== null) {
+          const cached = parseCachedWasmPayload(hitRaw);
+          if (cached !== null) {
+            return reconstructWasmCacheResult(base, cached);
+          }
+        }
+      }
+    }
+  }
+
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads, features });
   if (decoded.ok === false) {
     return {
       ...base,
@@ -5950,6 +7601,9 @@ export function verifyWasmModuleLeaf(
       violatedInvariant: "decoding",
     };
   }
+  if (options.decodedModuleOut !== undefined) {
+    options.decodedModuleOut.module = decoded.module;
+  }
 
   let oracleInfo: { used: boolean; name: string | null; checked: number } = {
     used: false,
@@ -5957,7 +7611,7 @@ export function verifyWasmModuleLeaf(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads });
+    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {
@@ -5975,11 +7629,36 @@ export function verifyWasmModuleLeaf(
 
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
+  const allowUnboundedMemory = options.allowUnboundedMemory === true;
+  if (allowUnboundedMemory && options.allowBoundedMemoryGrow === true) {
+    return {
+      ...base,
+      code: "memory-grow-unbounded",
+      message: "cannot combine allowUnboundedMemory with allowBoundedMemoryGrow",
+      violatedInvariant: "memory-bounds",
+      oracle: oracleInfo,
+    };
+  }
+  let hostMemoryUnboundedMax = false;
   const memories: WasmMemoryBound[] = [];
   const allTables: WasmTableBound[] = [];
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && !isBrowserHostImportsProfile(profile)) {
+    return {
+      ...base,
+      code: "host-imports-disallowed",
+      message: `profile ${profile.id} does not support browser --host-imports-file`,
+      violatedInvariant: "import-policy",
+      oracle: oracleInfo,
+    };
+  }
   const allFuncTypes: WasmFuncType[] = [];
   const allFuncTypeIndices: number[] = [];
   const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
+  const importedBrowserHosts: (BrowserHostImportSpec | undefined)[] = [];
+  const usedBrowserHosts: BrowserHostImportSpec[] = [];
+  let hasHostTableWriter = false;
+  const importedForeignAllowed: boolean[] = [];
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
@@ -5987,15 +7666,21 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-    const impCheck = validateWasmImportForProfile(imp, impFt, profile);
+    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports, allowUnboundedMemory);
+    const impKey = imp.module + "." + imp.name;
+    let isAllowedForeign = false;
     if (impCheck.ok === false) {
-      return {
-        ...base,
-        code: impCheck.code,
-        message: impCheck.message,
-        violatedInvariant: "import-policy",
-        oracle: oracleInfo,
-      };
+      if (patchMode && allowedImportSet.has(impKey)) {
+        isAllowedForeign = true;
+      } else {
+        return {
+          ...base,
+          code: impCheck.code,
+          message: impCheck.message,
+          violatedInvariant: "import-policy",
+          oracle: oracleInfo,
+        };
+      }
     }
     if (imp.desc.kind === "func") {
       if (impFt === null) {
@@ -6007,10 +7692,28 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
+      const hostSpec = findBrowserHostImport(hostImports, imp.module, imp.name);
+      if (hostSpec !== null) {
+        if (hostSpec.reentry === "may_reenter") {
+          return {
+            ...base,
+            code: "host-import-reentry-disallowed",
+            message: `browser host import ${hostSpec.module}.${hostSpec.name} declares reentry: "may_reenter", which violates acyclic verification`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        if (hostSpec.tableEffect === "write") {
+          hasHostTableWriter = true;
+        }
+        usedBrowserHosts.push(hostSpec);
+      }
       allFuncTypes.push(impFt);
       allFuncTypeIndices.push(imp.desc.typeIndex);
       const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
       importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
+      importedBrowserHosts.push(hostSpec !== null ? hostSpec : undefined);
+      importedForeignAllowed.push(isAllowedForeign);
       importedFuncs += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -6021,23 +7724,34 @@ export function verifyWasmModuleLeaf(
         isLocal: false,
       });
     } else if (imp.desc.kind === "memory") {
-      const memCheck = validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
+      const lim = imp.desc.memoryType.limits;
+      const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
-        return {
-          ...base,
-          code: memCheck.code,
-          message: memCheck.message,
-          violatedInvariant: "memory-bounds",
-          oracle: oracleInfo,
-        };
+        const allowHostUnbounded =
+          (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
+          lim.max === null &&
+          lim.shared !== true &&
+          (lim.memory64 === true) === isMemory64 &&
+          (lim.minHi ?? 0) === 0 &&
+          lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+          lim.min <= profile.memory.maxPages;
+        if (!allowHostUnbounded) {
+          return {
+            ...base,
+            code: memCheck.code,
+            message: memCheck.message,
+            violatedInvariant: "memory-bounds",
+            oracle: oracleInfo,
+          };
+        }
+        hostMemoryUnboundedMax = true;
       }
       memories.push({
-        minBytes: imp.desc.memoryType.limits.min * WASM_PAGE_BYTES,
-        maxPages:
-          imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
-        hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+        minBytes: lim.min * WASM_PAGE_BYTES,
+        maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+        hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
-        isShared: imp.desc.memoryType.limits.shared === true,
+        isShared: lim.shared === true,
         isImported: true,
       });
     } else if (imp.desc.kind === "global") {
@@ -6050,19 +7764,30 @@ export function verifyWasmModuleLeaf(
     const lim = mod.memories[i]!.limits;
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
-      return {
-        ...base,
-        code: memCheck.code,
-        message: memCheck.message,
-        violatedInvariant: "memory-bounds",
-        oracle: oracleInfo,
-      };
+      const allowHostUnbounded =
+        (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
+        lim.max === null &&
+        lim.shared !== true &&
+        (lim.memory64 === true) === isMemory64 &&
+        (lim.minHi ?? 0) === 0 &&
+        lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+        lim.min <= profile.memory.maxPages;
+      if (!allowHostUnbounded) {
+        return {
+          ...base,
+          code: memCheck.code,
+          message: memCheck.message,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
+      hostMemoryUnboundedMax = true;
     }
     memories.push({
       minBytes: lim.min * WASM_PAGE_BYTES,
-      maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+      maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
       hasExplicitMax: lim.max !== null,
-      canGrowExternally: lim.shared === true,
+      canGrowExternally: lim.shared === true || lim.max === null || patchMode,
       isShared: lim.shared === true,
       isImported: false,
     });
@@ -6134,6 +7859,15 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i]!;
+    if (isStrictKernel && g.globalType.mutable) {
+      return {
+        ...base,
+        code: "wasm-mutable-global-disallowed",
+        message: `global ${String(i)}: mutable globals are disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (g.globalType.valType === "v128" && !profile.simd) {
       return {
         ...base,
@@ -6232,7 +7966,7 @@ export function verifyWasmModuleLeaf(
     }
   }
 
-  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
   const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
     ...base,
     code: "wasm-verify-budget",
@@ -6241,6 +7975,7 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: "capacity",
     oracle: oracleInfo,
   });
+  if (workBudget.remaining < 0) return budgetExceeded(null);
 
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
@@ -6430,6 +8165,17 @@ export function verifyWasmModuleLeaf(
       };
     }
     const mem0 = memories[seg.memoryIndex]!;
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-active-data-disallowed",
+        message: `data ${String(i)}: active data segments are disallowed by strict kernel profile ${profile.id}`,
+        offset: seg.offsetExpr[0]?.offset ?? null,
+        bytesHex: seg.offsetExpr[0]?.bytesHex ?? null,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (mem0.isImported === true && mem0.isShared === true) {
       return {
         ...base,
@@ -6483,6 +8229,15 @@ export function verifyWasmModuleLeaf(
     }
   }
   if (mod.start !== null) {
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-start-disallowed",
+        message: `start function ${String(mod.start)} is disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     const startFt = allFuncTypes[mod.start];
     if (startFt === undefined) {
       return {
@@ -6504,6 +8259,267 @@ export function verifyWasmModuleLeaf(
     }
   }
 
+  if (patchMode) {
+    const sel = options.funcSelector!;
+    let resolved = -1;
+    if (typeof sel === "number") {
+      resolved = sel;
+    } else if (/^[0-9]+$/.test(sel)) {
+      resolved = parseInt(sel, 10);
+    } else {
+      for (let i = 0; i < mod.exports.length; i++) {
+        const exp = mod.exports[i]!;
+        if (exp.kind === "func" && exp.name === sel) {
+          resolved = exp.index;
+          break;
+        }
+      }
+    }
+    if (resolved < importedFuncs || resolved >= importedFuncs + mod.codes.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `function "${String(sel)}" is not a defined function in this module`,
+        violatedInvariant: "decoding",
+        oracle: oracleInfo,
+      };
+    }
+    const targetCi = resolved - importedFuncs;
+    const targetBody = mod.codes[targetCi]!;
+    if (targetBody.bodySize > profile.maxSlotBytes) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: "capacity-overflow",
+        message: `function ${String(resolved)} body is ${String(targetBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+        offset: targetBody.bodyOffset,
+        violatedInvariant: "capacity",
+        oracle: oracleInfo,
+      };
+    }
+    const patchCalleeMap = new Map<number, WasmCalleeSpec>();
+    for (let i = 0; i < importedFuncs; i++) {
+      const ft = allFuncTypes[i]!;
+      patchCalleeMap.set(i, {
+        index: i,
+        params: ft.params,
+        results: ft.results,
+        calls: [],
+        pure: false,
+        isImport: true,
+        wasiImport: importedWasiNames[i],
+        allowedForeignImport: importedForeignAllowed[i] === true,
+      });
+    }
+    const assumedCallees: number[] = [];
+    if (patchCallContext !== null) {
+      const seenAssumed = new Set<number>();
+      for (let i = 0; i < patchCallContext.callees.length; i++) {
+        const c = patchCallContext.callees[i]!;
+        if (c.index === resolved) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "call-cycle",
+            message: `patch-mode --calls entry cannot list target function ${String(resolved)} as its own callee`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        const actualFt = allFuncTypes[c.index];
+        if (actualFt === undefined) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "wasm-unknown-func",
+            message: `patch-mode --calls entry references unknown function index ${String(c.index)}`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        if (!funcTypesEqual({ params: c.params, results: c.results }, actualFt)) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "wasm-type-mismatch",
+            message: `patch-mode --calls entry for function ${String(c.index)} does not match module signature`,
+            violatedInvariant: "type-safety",
+            oracle: oracleInfo,
+          };
+        }
+        if (c.index >= importedFuncs) {
+          patchCalleeMap.set(c.index, {
+            index: c.index,
+            params: c.params,
+            results: c.results,
+            calls: c.calls,
+            pure: c.pure,
+          });
+          if (!seenAssumed.has(c.index)) {
+            seenAssumed.add(c.index);
+            assumedCallees.push(c.index);
+          }
+        }
+      }
+      assumedCallees.sort((a, b) => a - b);
+    }
+    propagateCalleeEffects(patchCalleeMap);
+
+    // Finding 3: enforce acyclic call graph and maxCallDepth across the replacement's own
+    // direct calls plus all transitive edges declared in --calls before returning.
+    const patchAdj = new Map<number, readonly number[]>();
+    const targetDirectSet = new Set<number>();
+    const targetDirectList: number[] = [];
+    for (let i = 0; i < targetBody.insns.length; i++) {
+      const ins = targetBody.insns[i]!;
+      if ((ins.opcode === 0x10 || ins.opcode === 0x12) && ins.imm.kind === "u32") {
+        if (!targetDirectSet.has(ins.imm.value)) {
+          targetDirectSet.add(ins.imm.value);
+          targetDirectList.push(ins.imm.value);
+        }
+      }
+    }
+    patchAdj.set(resolved, targetDirectList);
+    patchCalleeMap.forEach((spec, idx) => {
+      patchAdj.set(idx, spec.calls);
+    });
+    const patchDepthMemo = new Map<number, number>();
+    const patchVisiting = new Set<number>();
+    const checkPatchCallGraph = (node: number): { ok: true; depth: number } | { ok: false; code: string; message: string } => {
+      const cached = patchDepthMemo.get(node);
+      if (cached !== undefined) return { ok: true, depth: cached };
+      if (patchVisiting.has(node)) {
+        return {
+          ok: false,
+          code: "call-cycle",
+          message: `patch-mode call graph contains a cycle involving function ${String(node)}`,
+        };
+      }
+      patchVisiting.add(node);
+      const edges = patchAdj.get(node) ?? [];
+      let maxSub = 0;
+      for (let ei = 0; ei < edges.length; ei++) {
+        const next = edges[ei] as number;
+        if (next < 0 || next >= allFuncTypes.length) {
+          patchVisiting.delete(node);
+          return {
+            ok: false,
+            code: "wasm-unknown-func",
+            message: `patch-mode call edge references unknown function index ${String(next)}`,
+          };
+        }
+        const sub = checkPatchCallGraph(next);
+        if (!sub.ok) {
+          patchVisiting.delete(node);
+          return sub;
+        }
+        const d = 1 + sub.depth;
+        if (d > maxSub) maxSub = d;
+        if (d > profile.maxCallDepth) {
+          patchVisiting.delete(node);
+          return {
+            ok: false,
+            code: "call-depth-exceeded",
+            message: `patch-mode call depth ${String(d)} exceeds profile ${profile.id} cap of ${String(profile.maxCallDepth)}`,
+          };
+        }
+      }
+      patchVisiting.delete(node);
+      patchDepthMemo.set(node, maxSub);
+      return { ok: true, depth: maxSub };
+    };
+    const cgRes = checkPatchCallGraph(resolved);
+    if (!cgRes.ok) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: cgRes.code,
+        message: cgRes.message,
+        violatedInvariant: "acyclic-calls",
+        oracle: oracleInfo,
+      };
+    }
+
+    const targetFt = allFuncTypes[resolved]!;
+    const grantPatchEntryAbi =
+      entryAbiPrecondition !== null
+        ? entryAbiPrecondition.kind === "ptr_len"
+        : structBounds === null && assumeLeafAbi;
+    const patchEntryPrecond: WasmEntryAbiPrecondition | null =
+      entryAbiPrecondition !== null
+        ? entryAbiPrecondition
+        : grantPatchEntryAbi
+          ? null
+          : { kind: "none" };
+    const patchAssumptions: WasmLeafAssumptions = {
+      entryAbiGranted: grantPatchEntryAbi,
+      ptrAlign: grantPatchEntryAbi ? ptrAlign : 1,
+      workerOnly,
+      patchMode: true,
+      allowedImports: allowedImportList,
+      assumedCallees,
+      hostMemoryUnboundedMax,
+    };
+    if (structBoundAssumptions !== undefined) {
+      patchAssumptions.structBounds = structBoundAssumptions;
+    }
+    const res = verifyFunctionBody(
+      targetBody.insns,
+      targetBody.bodySize,
+      targetBody.locals,
+      targetFt,
+      profile,
+      memories,
+      { selfIndex: resolved, callees: [] },
+      mod.types,
+      allGlobals,
+      false,
+      grantPatchEntryAbi,
+      patchCalleeMap,
+      workBudget,
+      subRegionCheck.regions,
+      null,
+      null,
+      allTables,
+      allFuncTypes.length,
+      declaredFuncs,
+      waiverChecker,
+      waivedSites,
+      grantPatchEntryAbi ? ptrAlign : 1,
+      workerOnly,
+      patchEntryPrecond,
+      options.allowBoundedMemoryGrow === true,
+      features.relaxedSimd,
+      structBounds,
+      allowUnboundedMemory,
+    );
+    if (res.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: res.failure.code,
+        message: res.failure.message,
+        offset: res.failure.offset,
+        bytesHex: res.failure.bytesHex,
+        violatedInvariant: res.failure.invariant,
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+        assumptions: patchAssumptions,
+      };
+    }
+    return {
+      ...base,
+      ok: true,
+      code: "verified",
+      message: `verified ${isMemory64 ? "wasm64" : "wasm32"} patched function ${String(resolved)} under profile ${profile.id}`,
+      leaf: { ...base.leaf, funcIndex: resolved },
+      facts: res.facts,
+      oracle: oracleInfo,
+      waived: waivedSites.length > 0 ? waivedSites : undefined,
+      assumptions: patchAssumptions,
+    };
+  }
+
   // Single budgeted pass over all function bodies to detect table mutations, collect direct
   // call edges and deduplicated indirect call sites, and classify function purity.
   const mutatedTables = new Set<number>();
@@ -6514,6 +8530,7 @@ export function verifyWasmModuleLeaf(
   const seenCallsByCode: Set<number>[] = [];
   const indirectSitesByCode: { tableIdx: number; typeIdx: number; offset: number }[][] = [];
   const pureByCode: boolean[] = [];
+  const directWritesMemByCode: boolean[] = [];
   const hasNonAtomicMemWriteByCode: boolean[] = [];
 
   for (let i = 0; i < mod.codes.length; i++) {
@@ -6527,6 +8544,7 @@ export function verifyWasmModuleLeaf(
     const indirectSites: { tableIdx: number; typeIdx: number; offset: number }[] = [];
     const seenIndirect = new Set<string>();
     let pure = true;
+    let directWritesMem = false;
     let hasNonAtomicMemWrite = false;
     for (let k = 0; k < body.insns.length; k++) {
       const insn = body.insns[k]!;
@@ -6540,22 +8558,25 @@ export function verifyWasmModuleLeaf(
           else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
           else mutatedTables.add(-1);
         }
-      } else if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
-        const target = insn.imm.value;
-        if (!seenCalls.has(target)) {
-          seenCalls.add(target);
-          calls.push(target);
-        }
-      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
-        referencedIndirectTables.add(insn.imm.tableIndex);
-        const siteKey = String(insn.imm.tableIndex) + ":" + String(insn.imm.typeIndex);
-        if (!seenIndirect.has(siteKey)) {
-          seenIndirect.add(siteKey);
-          indirectSites.push({
-            tableIdx: insn.imm.tableIndex,
-            typeIdx: insn.imm.typeIndex,
-            offset: insn.offset,
-          });
+      } else {
+        const edge = callEdgesOf(insn);
+        if (edge !== null && edge.kind === "direct") {
+          const target = edge.target;
+          if (!seenCalls.has(target)) {
+            seenCalls.add(target);
+            calls.push(target);
+          }
+        } else if (edge !== null && edge.kind === "indirect") {
+          referencedIndirectTables.add(edge.tableIdx);
+          const siteKey = String(edge.tableIdx) + ":" + String(edge.typeIdx);
+          if (!seenIndirect.has(siteKey)) {
+            seenIndirect.add(siteKey);
+            indirectSites.push({
+              tableIdx: edge.tableIdx,
+              typeIdx: edge.typeIdx,
+              offset: insn.offset,
+            });
+          }
         }
       }
       if (insn.opcode === 0xfc && insn.subOpcode === 15) {
@@ -6572,12 +8593,19 @@ export function verifyWasmModuleLeaf(
       if (isNonAtomicWrite) {
         hasNonAtomicMemWrite = true;
       }
-      if (
+      const isDirectMemWrite =
         isNonAtomicWrite ||
+        insn.opcode === 0x40 ||
+        (insn.opcode === 0xfe && insn.subOpcode !== null && (insn.subOpcode <= 0x02 || (insn.subOpcode >= 0x17 && insn.subOpcode <= 0x4e)));
+      if (isDirectMemWrite) {
+        directWritesMem = true;
+      }
+      if (
+        isDirectMemWrite ||
         insn.opcode === 0x24 ||
         insn.opcode === 0x26 ||
-        insn.opcode === 0x40 ||
-        (insn.opcode === 0xfe && insn.subOpcode !== null && (insn.subOpcode <= 0x03 || insn.subOpcode >= 0x17))
+        (insn.opcode === 0xfc && (insn.subOpcode === 12 || insn.subOpcode === 14 || insn.subOpcode === 15 || insn.subOpcode === 17)) ||
+        (insn.opcode === 0xfe && insn.subOpcode === 0x03)
       ) {
         pure = false;
       }
@@ -6586,12 +8614,25 @@ export function verifyWasmModuleLeaf(
     seenCallsByCode.push(seenCalls);
     indirectSitesByCode.push(indirectSites);
     pureByCode.push(pure);
+    directWritesMemByCode.push(directWritesMem);
     hasNonAtomicMemWriteByCode.push(hasNonAtomicMemWrite);
   }
 
   // Only build immutable-table metadata and intern type signatures when the module actually
   // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
   // and active element segments are processed in a single pass.
+  if (hasHostTableWriter) {
+    mutatedTables.add(-1);
+    if (referencedIndirectTables.size > 0) {
+      return {
+        ...base,
+        code: "host-import-table-mutation-disallowed",
+        message: "browser host import declares table_effect: \"write\", which is incompatible with immutable-table call_indirect certification",
+        violatedInvariant: "acyclic-calls",
+        oracle: oracleInfo,
+      };
+    }
+  }
   const immutableTables = new Map<number, WasmImmutableTable>();
   let moduleTypeSigIds: number[] | null = null;
   const MAX_IMMUTABLE_TABLES = 64;
@@ -6804,14 +8845,22 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
     const wasiName = importedWasiNames[i];
+    const browserHost = importedBrowserHosts[i];
+    const isHostPure =
+      browserHost !== undefined &&
+      browserHost.memoryEffect === "none" &&
+      browserHost.globalEffect !== "write" &&
+      browserHost.tableEffect !== "write" &&
+      browserHost.reentry === "none";
     calleesByIndex.set(i, {
       index: i,
       params: ft.params,
       results: ft.results,
       calls: [],
-      pure: false,
+      pure: isHostPure,
       isImport: true,
       wasiImport: wasiName,
+      browserHostImport: browserHost,
     });
     callAdj.set(i, []);
   }
@@ -6823,36 +8872,52 @@ export function verifyWasmModuleLeaf(
     for (let j = 0; j < calls.length; j++) {
       internallyCalled.add(calls[j] as number);
     }
+    let hasUnresolvedIndirect = false;
     const indirectSites = indirectSitesByCode[i]!;
-    if (indirectSites.length > 0 && moduleTypeSigIds !== null) {
-      const seenTableSig = new Set<string>();
-      for (let j = 0; j < indirectSites.length; j++) {
-        const site = indirectSites[j]!;
-        const immTable = immutableTables.get(site.tableIdx);
-        const sigId = moduleTypeSigIds[site.typeIdx];
-        if (immTable === undefined || sigId === undefined) continue;
-        const tsKey = String(site.tableIdx) + ":" + String(sigId);
-        if (seenTableSig.has(tsKey)) continue;
-        seenTableSig.add(tsKey);
-        const targets = immTable.targetsBySigId.get(sigId);
-        if (targets === undefined) continue;
-        workBudget.remaining -= targets.length + 1;
-        if (workBudget.remaining < 0) {
-          return budgetExceeded(site.offset);
-        }
-        for (let t = 0; t < targets.length; t++) {
-          const target = targets[t] as number;
-          if (!seenCalls.has(target)) {
-            seenCalls.add(target);
-            calls.push(target);
-            internallyCalled.add(target);
+    if (indirectSites.length > 0) {
+      if (moduleTypeSigIds === null) {
+        hasUnresolvedIndirect = true;
+      } else {
+        const seenTableSig = new Set<string>();
+        for (let j = 0; j < indirectSites.length; j++) {
+          const site = indirectSites[j]!;
+          const immTable = immutableTables.get(site.tableIdx);
+          const sigId = moduleTypeSigIds[site.typeIdx];
+          if (immTable === undefined || sigId === undefined) {
+            hasUnresolvedIndirect = true;
+            continue;
+          }
+          const tsKey = String(site.tableIdx) + ":" + String(sigId);
+          if (seenTableSig.has(tsKey)) continue;
+          seenTableSig.add(tsKey);
+          const targets = immTable.targetsBySigId.get(sigId);
+          if (targets === undefined) continue;
+          workBudget.remaining -= targets.length + 1;
+          if (workBudget.remaining < 0) {
+            return budgetExceeded(site.offset);
+          }
+          for (let t = 0; t < targets.length; t++) {
+            const target = targets[t] as number;
+            if (!seenCalls.has(target)) {
+              seenCalls.add(target);
+              calls.push(target);
+              internallyCalled.add(target);
+            }
           }
         }
       }
     }
-    calleesByIndex.set(fnIdx, { index: fnIdx, params: ft.params, results: ft.results, calls, pure: pureByCode[i] as boolean });
+    calleesByIndex.set(fnIdx, {
+      index: fnIdx,
+      params: ft.params,
+      results: ft.results,
+      calls,
+      pure: (pureByCode[i] as boolean) && !hasUnresolvedIndirect,
+      writesMemory: (directWritesMemByCode[i] as boolean) || hasUnresolvedIndirect,
+    });
     callAdj.set(fnIdx, calls);
   }
+  propagateCalleeEffects(calleesByIndex);
 
   for (let ti = 0; ti < allTables.length; ti++) {
     const tbl = allTables[ti]!;
@@ -6864,37 +8929,24 @@ export function verifyWasmModuleLeaf(
   let selectedFuncIndex: number | null = null;
   if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
     const sel = options.funcSelector;
-    let resolved = -1;
-    if (typeof sel === "number") {
-      resolved = sel;
-    } else if (/^[0-9]+$/.test(sel)) {
-      resolved = parseInt(sel, 10);
-    } else {
-      for (let i = 0; i < mod.exports.length; i++) {
-        const exp = mod.exports[i]!;
-        if (exp.kind === "func" && exp.name === sel) {
-          resolved = exp.index;
-          break;
-        }
-      }
-    }
-    if (resolved < importedFuncs || resolved >= importedFuncs + mod.codes.length) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(mod, sel);
+    if (resolvedSel.ok === false) {
       return {
         ...base,
-        code: "wasm-unknown-func",
-        message: `function "${String(sel)}" is not a defined function in this module`,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
         violatedInvariant: "decoding",
         oracle: oracleInfo,
       };
     }
-    selectedFuncIndex = resolved;
+    selectedFuncIndex = resolvedSel.funcIndex;
     if (mod.start !== null && mod.start >= importedFuncs && mod.start < importedFuncs + mod.codes.length) {
       const startCi = mod.start - importedFuncs;
-      if (startCi !== resolved - importedFuncs) {
+      if (startCi !== resolvedSel.codeIndex) {
         rootCodeIndices.push(startCi);
       }
     }
-    rootCodeIndices.push(resolved - importedFuncs);
+    rootCodeIndices.push(resolvedSel.codeIndex);
   } else {
     for (let i = 0; i < mod.codes.length; i++) {
       rootCodeIndices.push(i);
@@ -6932,116 +8984,54 @@ export function verifyWasmModuleLeaf(
 
   // Single memoized O(V + E) iterative DFS across all roots: verifies body-size capacity on
   // reachable helpers, checks acyclicity and maxCallDepth once per node via shared `depthMemo`,
-  // charges every node and edge to `workBudget`, and produces callee-first post-order.
-  const orderedCodeIndices: number[] = [];
-  const visitState = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
-  const depthMemo = new Map<number, number>();
+  const orderedRoots: number[] = [];
   for (let ri = 0; ri < rootCodeIndices.length; ri++) {
-    const startFn = importedFuncs + (rootCodeIndices[ri] as number);
-    const startState = visitState.get(startFn) ?? 0;
-    if (startState === 2) continue;
-    const dfs: { fn: number; edgeIdx: number; maxChild: number }[] = [
-      { fn: startFn, edgeIdx: 0, maxChild: 0 },
-    ];
-    visitState.set(startFn, 1);
-    while (dfs.length > 0) {
-      workBudget.remaining -= 1;
-      if (workBudget.remaining < 0) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "wasm-verify-budget",
-          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
-          violatedInvariant: "capacity",
-          oracle: oracleInfo,
-        };
-      }
-      const top = dfs[dfs.length - 1]!;
-      const currentDepth = dfs.length - 1;
-      if (currentDepth > profile.maxCallDepth) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "call-depth-exceeded",
-          message: `static call depth (${String(currentDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-          violatedInvariant: "acyclic-calls",
-          oracle: oracleInfo,
-        };
-      }
-      const edges = callAdj.get(top.fn);
-      if (edges === undefined || top.edgeIdx >= edges.length) {
-        visitState.set(top.fn, 2);
-        depthMemo.set(top.fn, top.maxChild);
-        const finishedDepth = top.maxChild;
-        if (top.fn >= importedFuncs && top.fn < importedFuncs + mod.codes.length) {
-          orderedCodeIndices.push(top.fn - importedFuncs);
-        }
-        dfs.pop();
-        if (dfs.length > 0) {
-          const parent = dfs[dfs.length - 1]!;
-          const cand = 1 + finishedDepth;
-          if (cand > parent.maxChild) parent.maxChild = cand;
-          if (parent.maxChild > profile.maxCallDepth) {
-            return {
-              ...base,
-              leaf: { ...base.leaf, funcIndex: startFn },
-              code: "call-depth-exceeded",
-              message: `static call depth (${String(parent.maxChild)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-              violatedInvariant: "acyclic-calls",
-              oracle: oracleInfo,
-            };
-          }
-        }
-        continue;
-      }
-      const nextFn = edges[top.edgeIdx] as number;
-      top.edgeIdx += 1;
-      const st = visitState.get(nextFn) ?? 0;
-      if (st === 1) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "call-cycle",
-          message: `call graph contains a cycle involving function ${String(nextFn)}`,
-          violatedInvariant: "acyclic-calls",
-          oracle: oracleInfo,
-        };
-      }
-      if (st === 2) {
-        const childDepth = depthMemo.get(nextFn) ?? 0;
-        const totalDepth = currentDepth + 1 + childDepth;
-        if (totalDepth > profile.maxCallDepth) {
-          return {
-            ...base,
-            leaf: { ...base.leaf, funcIndex: startFn },
-            code: "call-depth-exceeded",
-            message: `static call depth (${String(totalDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-            violatedInvariant: "acyclic-calls",
-            oracle: oracleInfo,
-          };
-        }
-        const cand = 1 + childDepth;
-        if (cand > top.maxChild) top.maxChild = cand;
-        continue;
-      }
-      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length) {
-        const nextBody = mod.codes[nextFn - importedFuncs]!;
-        if (nextBody.bodySize > profile.maxSlotBytes) {
-          return {
-            ...base,
-            leaf: { ...base.leaf, funcIndex: nextFn },
-            code: "capacity-overflow",
-            message: `function ${String(nextFn)} body is ${String(nextBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
-            offset: nextBody.bodyOffset,
-            violatedInvariant: "capacity",
-            oracle: oracleInfo,
-          };
-        }
-      }
-      visitState.set(nextFn, 1);
-      dfs.push({ fn: nextFn, edgeIdx: 0, maxChild: 0 });
-    }
+    orderedRoots.push(importedFuncs + (rootCodeIndices[ri] as number));
   }
+  const EMPTY_INDIRECT_TARGETS: readonly number[] = [];
+  const resolveIndirectTargets = (typeIndex: number, tableIndex: number): readonly number[] => {
+    const immTable = immutableTables.get(tableIndex);
+    if (immTable === undefined || moduleTypeSigIds === null) return EMPTY_INDIRECT_TARGETS;
+    const wantSigId = moduleTypeSigIds[typeIndex];
+    if (wantSigId === undefined) return EMPTY_INDIRECT_TARGETS;
+    const list = immTable.targetsBySigId.get(wantSigId);
+    return list !== undefined ? list : EMPTY_INDIRECT_TARGETS;
+  };
+  const callGraphPublicEntries = new Set<number>(exportedFuncIndices);
+  if (selectedFuncIndex !== null) {
+    callGraphPublicEntries.add(selectedFuncIndex);
+  }
+  const cgRes = certifyWasmCallGraph({
+    roots: orderedRoots,
+    adjacency: callAdj,
+    maxCallDepth: profile.maxCallDepth,
+    maxLocals: profile.maxLocals,
+    maxSlotBytes: profile.maxSlotBytes,
+    maxControlDepth: profile.maxStackDepth,
+    importedFuncs,
+    mod,
+    allFuncTypes,
+    exportedFuncs: callGraphPublicEntries,
+    startFunc: mod.start,
+    resolveIndirectTargets,
+    recursion: options.recursion ?? null,
+    recursionByFunc: options.recursionByFunc ?? null,
+    workBudget,
+  });
+  if (cgRes.ok === false) {
+    return {
+      ...base,
+      leaf: { ...base.leaf, funcIndex: cgRes.failure.funcIndex },
+      code: cgRes.failure.code,
+      message: cgRes.failure.message,
+      offset: cgRes.failure.offset,
+      bytesHex: cgRes.failure.bytesHex,
+      violatedInvariant: cgRes.failure.invariant,
+      oracle: oracleInfo,
+    };
+  }
+  const orderedCodeIndices = cgRes.graph.orderedCodeIndices;
+  const cyclicSccByFunc = cgRes.graph.cyclicSccByFunc;
 
   // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
   // after their own body verifies cleanly (callee-first post-order).
@@ -7100,7 +9090,79 @@ export function verifyWasmModuleLeaf(
     usesSimd: false,
     writesMemory: false,
     memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+    maxGrowPages: 0,
   };
+  let hasHostFuncrefEscape = false;
+  if (!allowUnboundedMemory && resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)) {
+    for (let ti = 0; ti < allTables.length; ti++) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) return budgetExceeded(null);
+      const tbl = allTables[ti]!;
+      if (tbl.elemType === "funcref" && (!tbl.isLocal || exportedTables.has(ti))) {
+        hasHostFuncrefEscape = true;
+        break;
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      for (let gi = 0; gi < importedGlobals.length; gi++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (importedGlobals[gi]!.valType === "funcref") {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      for (let ei = 0; ei < mod.exports.length; ei++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const exp = mod.exports[ei]!;
+        if (exp.kind === "global") {
+          const g = allGlobals[exp.index];
+          if (g !== undefined && g.valType === "funcref") {
+            hasHostFuncrefEscape = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      const checkedResultTypes = new Set<WasmFuncType>();
+      for (const fnIdx of exportedFuncIndices) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const ft = allFuncTypes[fnIdx];
+        if (ft === undefined || checkedResultTypes.has(ft)) continue;
+        checkedResultTypes.add(ft);
+        workBudget.remaining -= ft.results.length;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (ft.results.indexOf("funcref") >= 0) {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      const checkedParamTypes = new Set<WasmFuncType>();
+      for (let fi = 0; fi < importedFuncs; fi++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const ft = allFuncTypes[fi];
+        if (ft === undefined || checkedParamTypes.has(ft)) continue;
+        checkedParamTypes.add(ft);
+        workBudget.remaining -= ft.params.length;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (ft.params.indexOf("funcref") >= 0) {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      }
+    }
+  }
+  let startGrowPages = 0;
+  let maxEntryGrowPages = 0;
+  let maxAnyGrowPages = 0;
 
   let explicitEntryFuncIndex: number | null = null;
   if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
@@ -7145,6 +9207,66 @@ export function verifyWasmModuleLeaf(
     }
   }
 
+  // Build each certified cyclic SCC's membership Set once and share it across all members of
+  // that SCC, charging SCC setup to `workBudget` so large cyclic SCCs stay strictly O(N).
+  const sharedCyclicSccByFunc = new Map<number, ReadonlySet<number>>();
+  if (cyclicSccByFunc.size > 0) {
+    const builtSccSets = new Map<readonly number[], ReadonlySet<number>>();
+    for (const [memberFn, sccMembers] of cyclicSccByFunc.entries()) {
+      let sharedSet = builtSccSets.get(sccMembers);
+      if (sharedSet === undefined) {
+        workBudget.remaining -= sccMembers.length + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
+        const fresh = new Set<number>();
+        for (let sm = 0; sm < sccMembers.length; sm++) {
+          const mFn = sccMembers[sm] as number;
+          fresh.add(mFn);
+          if (!verifiedCalleeMap.has(mFn)) {
+            const spec = calleesByIndex.get(mFn);
+            if (spec !== undefined) verifiedCalleeMap.set(mFn, spec);
+          }
+        }
+        sharedSet = fresh;
+        builtSccSets.set(sccMembers, sharedSet);
+      }
+      sharedCyclicSccByFunc.set(memberFn, sharedSet);
+    }
+  }
+
+  if (structBounds !== null) {
+    const sbTargetIdx =
+      selectedFuncIndex !== null
+        ? selectedFuncIndex
+        : rootCodeIndices.length === 1
+          ? importedFuncs + (rootCodeIndices[0] as number)
+          : null;
+    if (sbTargetIdx === null) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: "struct-bounds outside --patch-mode requires a single entry function (pass --func <index|export>)",
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    if (
+      internallyCalled.has(sbTargetIdx) ||
+      tableReferencedFuncs.has(sbTargetIdx) ||
+      sbTargetIdx === mod.start
+    ) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: sbTargetIdx },
+        code: "invalid-struct-bounds",
+        message: `struct-bounds cannot be assumed on function ${String(sbTargetIdx)} because it has internal callers, table references, or is the start function`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
   for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
     const ci = orderedCodeIndices[ti] as number;
     const body = mod.codes[ci]!;
@@ -7177,7 +9299,7 @@ export function verifyWasmModuleLeaf(
     const grantEntryAbi =
       fnEntryPrecondition !== null
         ? fnEntryPrecondition.kind === "ptr_len"
-        : isThreads
+        : isThreads || isStrictKernel
           ? assumeLeafAbi &&
             !internallyCalled.has(fnIdx) &&
             !tableReferencedFuncs.has(fnIdx) &&
@@ -7193,6 +9315,14 @@ export function verifyWasmModuleLeaf(
                 ? fnIdx === selectedFuncIndex
                 : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
             : !internallyCalled.has(fnIdx);
+    const certifiedCyclicScc = sharedCyclicSccByFunc.get(fnIdx);
+    const applyStructBounds =
+      structBounds !== null &&
+      (selectedFuncIndex !== null
+        ? fnIdx === selectedFuncIndex
+        : rootCodeIndices.length === 1 && fnIdx === importedFuncs + (rootCodeIndices[0] as number))
+        ? structBounds
+        : null;
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -7200,7 +9330,9 @@ export function verifyWasmModuleLeaf(
       ft,
       profile,
       memories,
-      { selfIndex: fnIdx, callees: [] },
+      certifiedCyclicScc !== undefined
+        ? { selfIndex: fnIdx, callees: [], certifiedCyclicScc }
+        : { selfIndex: fnIdx, callees: [] },
       mod.types,
       allGlobals,
       false,
@@ -7218,6 +9350,10 @@ export function verifyWasmModuleLeaf(
       grantEntryAbi ? ptrAlign : 1,
       workerOnly,
       fnEntryPrecondition,
+      options.allowBoundedMemoryGrow === true,
+      features.relaxedSimd,
+      applyStructBounds,
+      allowUnboundedMemory,
     );
     if (res.ok === false) {
       return {
@@ -7232,8 +9368,37 @@ export function verifyWasmModuleLeaf(
         waived: waivedSites.length > 0 ? waivedSites : undefined,
       };
     }
-    // Helper verified cleanly: its summary can now be trusted by callers.
-    verifiedCalleeMap.set(fnIdx, calleesByIndex.get(fnIdx)!);
+    // Helper verified cleanly: propagate its proved worst-case growth summary to callers.
+    const fnGrow = res.facts.maxGrowPages ?? 0;
+    const baseSpec = calleesByIndex.get(fnIdx)!;
+    verifiedCalleeMap.set(fnIdx, {
+      index: baseSpec.index,
+      params: baseSpec.params,
+      results: baseSpec.results,
+      calls: baseSpec.calls,
+      pure: baseSpec.pure && !res.facts.writesMemory,
+      writesMemory: baseSpec.writesMemory === true || res.facts.writesMemory,
+      isImport: baseSpec.isImport,
+      wasiImport: baseSpec.wasiImport,
+      browserHostImport: baseSpec.browserHostImport,
+      maxGrowPages: fnGrow,
+    });
+    if (mod.start !== null && fnIdx === mod.start) {
+      startGrowPages = fnGrow;
+    }
+    const isHostFuncrefEntry =
+      hasHostFuncrefEscape &&
+      (tableReferencedFuncs.has(fnIdx) || declaredFuncs.has(fnIdx));
+    const isEntryFunc =
+      selectedFuncIndex !== null
+        ? fnIdx === selectedFuncIndex
+        : exportedFuncIndices.has(fnIdx) || isHostFuncrefEntry;
+    if (isEntryFunc && fnGrow > maxEntryGrowPages) {
+      maxEntryGrowPages = fnGrow;
+    }
+    if (fnGrow > maxAnyGrowPages) {
+      maxAnyGrowPages = fnGrow;
+    }
     combined.bytes += res.facts.bytes;
     combined.instructions += res.facts.instructions;
     if (res.facts.locals > combined.locals) combined.locals = res.facts.locals;
@@ -7245,19 +9410,125 @@ export function verifyWasmModuleLeaf(
     if (res.facts.maxStackDepth > combined.maxStackDepth) combined.maxStackDepth = res.facts.maxStackDepth;
     if (res.facts.usesSimd) combined.usesSimd = true;
     if (res.facts.writesMemory) combined.writesMemory = true;
+    if (res.facts.usesTailCalls) combined.usesTailCalls = true;
   }
 
-  return {
+  const hasEntryOrStart =
+    selectedFuncIndex !== null ||
+    exportedFuncIndices.size > 0 ||
+    hasHostFuncrefEscape ||
+    mod.start !== null;
+  const totalModuleGrowPages = hasEntryOrStart ? startGrowPages + maxEntryGrowPages : maxAnyGrowPages;
+  if (
+    startGrowPages > 0 &&
+    maxEntryGrowPages > 0 &&
+    memories.length > 0
+  ) {
+    const mem0 = memories[0]!;
+    const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+    if (totalModuleGrowPages > growRoom) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: mod.start },
+        code: "memory-grow-unbounded",
+        message: `combined start (${String(startGrowPages)} pages) + entry (${String(maxEntryGrowPages)} pages) memory.grow exceeds remaining capacity (${String(growRoom)} pages)`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+  }
+  combined.maxGrowPages = totalModuleGrowPages;
+
+  let raceFreedomField: "not-checked" | "verified-static-conditional" | undefined = base.race_freedom;
+  let ownershipPartitionField: WasmOwnershipSpec | undefined = undefined;
+  let raceFreedomAssumptionsField: readonly string[] | undefined = undefined;
+  if (options.checkRaceFreedom === true || (options.ownership !== undefined && options.ownership !== null)) {
+    if (options.ownership === undefined || options.ownership === null) {
+      return {
+        ...base,
+        code: "invalid-ownership-spec",
+        message: "--check-race-freedom requires --ownership <path.json>",
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+      };
+    }
+    const ownRes = verifyWasmThreadsOwnership(mod, options.ownership, profile, {
+      codeIndices: orderedCodeIndices,
+    });
+    if (ownRes.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: ownRes.funcIndex },
+        code: ownRes.code,
+        message: ownRes.message,
+        offset: ownRes.offset,
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
+    raceFreedomField = ownRes.race_freedom;
+    ownershipPartitionField = ownRes.ownership_partition;
+    raceFreedomAssumptionsField = ownRes.assumptions;
+  }
+
+  const finalFuncIndex =
+    selectedFuncIndex !== null
+      ? selectedFuncIndex
+      : rootCodeIndices.length === 1
+        ? importedFuncs + (rootCodeIndices[0] as number)
+        : null;
+  const finalMessage = `verified ${String(orderedCodeIndices.length)} ${isMemory64 ? "wasm64" : "wasm32"} function(s) under profile ${profile.id}`;
+
+  if (
+    verifyCache !== null &&
+    wasmCacheKey !== null &&
+    waiverChecker === null &&
+    waivedSites.length === 0 &&
+    usedBrowserHosts.length === 0
+  ) {
+    verifyCache.set(
+      wasmCacheKey,
+      "wasm-mod-v1",
+      serializeCachedWasmPayload({
+        message: finalMessage,
+        funcIndex: finalFuncIndex,
+        facts: combined,
+        oracleUsed: oracleInfo.used,
+        oracleName: oracleInfo.name,
+        oracleChecked: oracleInfo.checked,
+      }),
+    );
+  }
+
+  let finalAssumptions: WasmLeafAssumptions | undefined = threadsAssumptions;
+  if (structBoundAssumptions !== undefined || hostMemoryUnboundedMax) {
+    finalAssumptions = {
+      entryAbiGranted: threadsAssumptions !== undefined ? threadsAssumptions.entryAbiGranted : false,
+      ptrAlign: threadsAssumptions !== undefined ? threadsAssumptions.ptrAlign : 1,
+      workerOnly: threadsAssumptions !== undefined ? threadsAssumptions.workerOnly : workerOnly,
+      ...(structBoundAssumptions !== undefined ? { structBounds: structBoundAssumptions } : {}),
+      ...(hostMemoryUnboundedMax ? { hostMemoryUnboundedMax: true } : {}),
+    };
+  }
+
+  const finalOut: WasmLeafVerifyResult = {
     ...base,
     ok: true,
     code: "verified",
-    message: `verified ${String(orderedCodeIndices.length)} ${isMemory64 ? "wasm64" : "wasm32"} function(s) under profile ${profile.id}`,
+    message: finalMessage,
     leaf: {
       ...base.leaf,
-      funcIndex: selectedFuncIndex !== null ? selectedFuncIndex : (rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null),
+      funcIndex: finalFuncIndex,
     },
     facts: combined,
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
+    hostImportAssumptions: usedBrowserHosts.length > 0 ? buildHostImportAssumptions(usedBrowserHosts) : undefined,
+    race_freedom: raceFreedomField,
+    ownership_partition: ownershipPartitionField,
+    race_freedom_assumptions: raceFreedomAssumptionsField,
   };
+  if (finalAssumptions !== undefined) finalOut.assumptions = finalAssumptions;
+  return finalOut;
 }

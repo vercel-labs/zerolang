@@ -1,0 +1,38 @@
+0000: 81 04 00 b4 ; cbz x1, fail
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 03 00 80 d2 ; movz x3, #0
+000c: 5f 00 01 eb ; loop: cmp x2, x1
+0010: 02 04 00 54 ; b.hs fail
+0014: 04 68 62 38 ; ldrb w4, [x0, x2]
+0018: 85 c0 00 51 ; sub w5, w4, #0x30
+001c: bf 24 00 71 ; cmp w5, #9
+0020: 89 02 00 54 ; b.ls got_dig
+0024: 85 00 1b 32 ; orr w5, w4, #0x20
+0028: a5 84 01 51 ; sub w5, w5, #0x61
+002c: bf 14 00 71 ; cmp w5, #5
+0030: 68 00 00 54 ; b.hi chk_term
+0034: a5 28 00 11 ; add w5, w5, #10
+0038: 0e 00 00 14 ; b got_dig
+003c: 5f 00 00 f1 ; chk_term: cmp x2, #0
+0040: 80 02 00 54 ; b.eq fail
+0044: 9f ec 00 71 ; cmp w4, #0x3b
+0048: 00 02 00 54 ; b.eq ret_ok
+004c: 9f 34 00 71 ; cmp w4, #0x0d
+0050: 01 02 00 54 ; b.ne fail
+0054: 46 04 00 91 ; add x6, x2, #1
+0058: df 00 01 eb ; cmp x6, x1
+005c: a2 01 00 54 ; b.hs fail
+0060: 04 68 66 38 ; ldrb w4, [x0, x6]
+0064: 9f 28 00 71 ; cmp w4, #0x0a
+0068: 41 01 00 54 ; b.ne fail
+006c: 07 00 00 14 ; b ret_ok
+0070: 5f 34 00 f1 ; got_dig: cmp x2, #13
+0074: e2 00 00 54 ; b.hs fail
+0078: 63 ec 7c d3 ; lsl x3, x3, #4
+007c: 63 00 05 aa ; orr x3, x3, x5
+0080: 42 04 00 91 ; add x2, x2, #1
+0084: e2 ff ff 17 ; b loop
+0088: e0 03 03 aa ; ret_ok: mov x0, x3
+008c: c0 03 5f d6 ; ret
+0090: 00 00 80 92 ; fail: movn x0, #0
+0094: c0 03 5f d6 ; ret

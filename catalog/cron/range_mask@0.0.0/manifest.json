@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cron/range_mask",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:98d775b77d9598455605726b8edeff2942d796c4b214e57e68a25d0b81c0fe63",
+    "intent.md": "sha256:ab9d8b4bbdcdf7105a2dc6c2beb05343ccc9197cf5ed1b25ff98319b1e95a521",
+    "tests/public.json": "sha256:8034d3a809634068c79755f6bea13058d8e6a54080671906498541e39f14b631",
+    "x86_64/code.hex": "sha256:5061fc44ecd12eb77aeb37e4721b9d8e8458ac26d6abdad6aae17b78936b7543",
+    "x86_64/convention.md": "sha256:9f4351d09a66c60d7741a9c02966343746bf3f6b54f672e4b6caf72ce7841615",
+    "x86_64/proof-card.md": "sha256:d56d5ebc4ca6c6b328322d1bbfbfcca950e27f8d61a39ee95323ec209b3a5f31"
+  },
+  "bundle_digest": "sha256:b191eb164dfe0f41005e6702f023778f73117772c38f7a493445b16c0364b19f",
+  "tests_digest": "sha256:25bb2ef2d01145974cc5749892ca68cc775cff421aa58dd58e14f672b41e2d19"
+}

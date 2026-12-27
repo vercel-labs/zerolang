@@ -1,0 +1,91 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "match_len"
+      },
+      "b": {
+        "op": "param",
+        "name": "max_len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "k",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "result",
+        "name": "match_len"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "a",
+          "off": {
+            "op": "var",
+            "name": "k"
+          }
+        },
+        "b": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "b",
+          "off": {
+            "op": "var",
+            "name": "k"
+          }
+        }
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "match_len"
+          },
+          "b": {
+            "op": "param",
+            "name": "max_len"
+          }
+        },
+        {
+          "op": "ne",
+          "a": {
+            "op": "load_u8",
+            "mem": "pre",
+            "ptr": "a",
+            "off": {
+              "op": "result",
+              "name": "match_len"
+            }
+          },
+          "b": {
+            "op": "load_u8",
+            "mem": "pre",
+            "ptr": "b",
+            "off": {
+              "op": "result",
+              "name": "match_len"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

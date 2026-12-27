@@ -1,0 +1,17 @@
+0000: 31 c0                ; xor eax,eax
+0002: 4d 85 c0             ; test r8,r8
+0005: 7e 21                ; jle 0x28
+0007: 4d 85 c9             ; test r9,r9
+000a: 7e 1c                ; jle 0x28
+000c: 48 39 d7             ; cmp rdi,rdx
+000f: 7c 17                ; jl 0x28
+0011: 48 29 d7             ; sub rdi,rdx
+0014: 4c 39 c7             ; cmp rdi,r8
+0017: 73 0f                ; jae 0x28
+0019: 48 39 ce             ; cmp rsi,rcx
+001c: 7c 0a                ; jl 0x28
+001e: 48 29 ce             ; sub rsi,rcx
+0021: 4c 39 ce             ; cmp rsi,r9
+0024: 73 02                ; jae 0x28
+0026: b0 01                ; mov al,0x1
+0028: c3                   ; ret

@@ -1,0 +1,45 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 09                                                                                  ; type section, 9 bytes
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                             ; 1 type: (w_ptr, x_ptr, out_ptr, nb) -> (status)
+0013: 03 02                                                                                  ; function section, 2 bytes
+0015: 01 00                                                                                  ; 1 function, type 0
+0017: 05 04                                                                                  ; memory section, 4 bytes
+0019: 01 01 01 01                                                                            ; 1 memory, min 1, max 1
+001d: 07 26                                                                                  ; export section, 38 bytes
+001f: 02 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" -> mem 0
+0029: 19 64 6f 74 5f 72 6f 77 5f 71 34 5f 30 5f 71 38 5f 30 5f 72 65 6c 61 78 65 64 00 00    ; "dot_row_q4_0_q8_0_relaxed" -> func 0
+0045: 0a 92 03                                                                               ; code section, 402 bytes
+0048: 01 8f 03                                                                               ; 1 body, 399 bytes
+004b: 02 07 7f 07 7b                                                                         ; locals: 4..10 i32 (i,wp,xp,op,we,xe,oe), 11..17 v128 (vm,v1,w,xl,xh,vdot,vsum)
+0050: 20 03 45 04 40 41 00 0f 0b                                                             ; if nb == 0 return 0
+0059: 20 03 41 80 08 4b 04 40 41 01 0f 0b                                                    ; if nb >u 1024 return 1
+0065: 20 00 41 80 80 04 20 03 41 12 6c 6b 4b 04 40 41 01 0f 0b                               ; if w_ptr >u 65536 - nb*18 return 1
+0078: 20 01 41 80 80 04 20 03 41 22 6c 6b 4b 04 40 41 01 0f 0b                               ; if x_ptr >u 65536 - nb*34 return 1
+008b: 20 02 41 80 80 04 20 03 41 04 6c 6b 4b 04 40 41 01 0f 0b                               ; if out_ptr >u 65536 - nb*4 return 1
+009e: 20 00 20 03 41 12 6c 6a 21 08                                                          ; we = w_ptr + nb*18
+00a8: 20 01 20 03 41 22 6c 6a 21 09                                                          ; xe = x_ptr + nb*34
+00b2: 20 02 20 03 41 04 6c 6a 21 0a                                                          ; oe = out_ptr + nb*4
+00bc: 20 02 20 08 49 20 00 20 0a 49 71 04 40 41 01 0f 0b                                     ; reject overlap(out, w)
+00cd: 20 02 20 09 49 20 01 20 0a 49 71 04 40 41 01 0f 0b                                     ; reject overlap(out, x)
+00de: 41 0f fd 0f 21 0b 41 01 fd 0f 21 0c                                                    ; vm = splat(0x0f), v1 = splat(1)
+00ea: 20 00 21 05 20 01 21 06 20 02 21 07                                                    ; wp=w, xp=x, op=out
+00f6: 03 40                                                                                  ; loop i = 0 .. nb - 1
+00f8: 20 05 41 ee ff 03 4b 04 40 41 01 0f 0b                                                 ; if wp >u 65518 return 1
+0105: 20 06 41 de ff 03 4b 04 40 41 01 0f 0b                                                 ; if xp >u 65502 return 1
+0112: 20 07 41 fc ff 03 4b 04 40 41 01 0f 0b                                                 ; if op >u 65532 return 1
+011f: 20 05 fd 00 00 02 21 0d                                                                ; w = v128.load(wp + 2)
+0127: 20 06 fd 00 00 02 21 0e                                                                ; xl = v128.load(xp + 2)
+012f: 20 06 fd 00 00 12 21 0f                                                                ; xh = v128.load(xp + 18)
+0137: 20 0e 20 0d 20 0b fd 4e fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 fd 93 02 ; vdot = relaxed_dot_add(xl, w & 0x0f, 0)
+0154: 21 10                                                                                  ; set vdot
+0156: 20 0f 20 0d 41 04 fd 6d 20 10 fd 93 02 21 10                                           ; vdot = relaxed_dot_add(xh, w >> 4, vdot)
+0165: 20 0e 20 0c fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 fd 93 02 21 11       ; vsum = relaxed_dot_add(xl, 1, 0)
+0180: 20 0f 20 0c 20 11 fd 93 02 21 11                                                       ; vsum = relaxed_dot_add(xh, 1, vsum)
+018b: 20 10 20 11 41 03 fd ab 01 fd b1 01 21 10                                              ; vdot -= (vsum << 3) = sum (q - 8) * x
+0199: 20 07 20 10 fd 1b 00 20 10 fd 1b 01 6a 20 10 fd 1b 02 6a 20 10 fd 1b 03 6a 36 02 00    ; i32.store(op, hsum(vdot))
+01b5: 20 05 41 12 6a 21 05                                                                   ; wp += 18
+01bc: 20 06 41 22 6a 21 06                                                                   ; xp += 34
+01c3: 20 07 41 04 6a 21 07                                                                   ; op += 4
+01ca: 20 04 41 01 6a 22 04 20 03 49 0d 00 0b                                                 ; i += 1; br_if i <u nb; end
+01d7: 41 00 0b                                                                               ; return 0, end

@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  clearResolvedBundleCache,
+  auditedSyscallPrimitives,
+  catalogSnapshotStats,
+  createCatalogSnapshotRegistry,
   resolveBundle,
   resolveBundleAtDir,
-  resolvedBundleCacheStats,
 } from "../src/catalog/place.ts";
 import { MAX_TRACKED } from "../src/verify/domain.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -132,8 +133,9 @@ function makeContract(overrides?: {
   };
 }
 
-test("resolveBundle memoizes verified catalog bundles in-process and refuses mismatched digests", () => {
-  clearResolvedBundleCache();
+test("CatalogSnapshotRegistry memoizes verified catalog bundles per invocation, isolates invocations, and refuses mismatched digests", () => {
+  const regA = createCatalogSnapshotRegistry();
+  const regB = createCatalogSnapshotRegistry();
   const manifest = JSON.parse(
     readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/manifest.json"), "utf8"),
   ) as { bundle_digest: string };
@@ -143,43 +145,76 @@ test("resolveBundle memoizes verified catalog bundles in-process and refuses mis
     bundle_digest: manifest.bundle_digest,
   };
 
-  const first = resolveBundle(record);
+  const first = resolveBundle(record, regA);
   assert.equal(first.ok, true);
-  assert.deepEqual(resolvedBundleCacheStats(), { hits: 0, misses: 1, size: 1 });
+  assert.deepEqual(catalogSnapshotStats(regA), {
+    hits: 0,
+    misses: 1,
+    size: 1,
+    auditedPrimitivesLoaded: false,
+    auditedPrimitivesSize: 0,
+  });
 
-  const second = resolveBundle(record);
+  const second = resolveBundle(record, regA);
   assert.equal(second.ok, true);
-  assert.deepEqual(resolvedBundleCacheStats(), { hits: 1, misses: 1, size: 1 });
+  assert.deepEqual(catalogSnapshotStats(regA), {
+    hits: 1,
+    misses: 1,
+    size: 1,
+    auditedPrimitivesLoaded: false,
+    auditedPrimitivesSize: 0,
+  });
   if (first.ok && second.ok) {
     assert.equal(second.bundle_digest, first.bundle_digest);
     assert.deepEqual(second.bytes, first.bytes);
   }
 
+  // Separate invocation registry shares no state with regA.
+  assert.equal(catalogSnapshotStats(regB).size, 0);
+  const firstB = resolveBundle(record, regB);
+  assert.equal(firstB.ok, true);
+  assert.equal(catalogSnapshotStats(regB).hits, 0);
+  assert.equal(catalogSnapshotStats(regB).misses, 1);
+
   // Negative: a mismatched digest must not hit the verified cache entry.
-  const wrongDigest = resolveBundle({
-    id: "core/find_byte",
-    version: "0.0.0",
-    bundle_digest: "sha256:" + "0".repeat(64),
-  });
+  const wrongDigest = resolveBundle(
+    {
+      id: "core/find_byte",
+      version: "0.0.0",
+      bundle_digest: "sha256:" + "0".repeat(64),
+    },
+    regA,
+  );
   assert.equal(wrongDigest.ok, true); // resolveBundle returns the real bundle; caller checks digest pin
-  assert.equal(resolvedBundleCacheStats().hits, 1);
-  assert.equal(resolvedBundleCacheStats().misses, 2);
-  assert.equal(resolvedBundleCacheStats().size, 1);
+  assert.equal(catalogSnapshotStats(regA).hits, 1);
+  assert.equal(catalogSnapshotStats(regA).misses, 2);
+  assert.equal(catalogSnapshotStats(regA).size, 1);
 
   // Negative: unknown bundle fails closed and is never cached.
-  const missing = resolveBundle({
-    id: "core/nonexistent_bundle",
-    version: "0.0.0",
-    bundle_digest: manifest.bundle_digest,
-  });
+  const missing = resolveBundle(
+    {
+      id: "core/nonexistent_bundle",
+      version: "0.0.0",
+      bundle_digest: manifest.bundle_digest,
+    },
+    regA,
+  );
   assert.equal(missing.ok, false);
   if (!missing.ok) {
     assert.equal(missing.code, "bundle-unknown");
   }
+
+  // Per-invocation auditedSyscallPrimitives is cached only on its registry, not globally.
+  const primsA = auditedSyscallPrimitives(regA);
+  assert.ok(primsA.size > 0);
+  assert.equal(catalogSnapshotStats(regA).auditedPrimitivesLoaded, true);
+  assert.equal(catalogSnapshotStats(regA).auditedPrimitivesSize, primsA.size);
+  assert.equal(auditedSyscallPrimitives(regA), primsA);
+  assert.equal(catalogSnapshotStats(regB).auditedPrimitivesLoaded, false);
 });
 
 test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json changes without manifest.json changing", () => {
-  clearResolvedBundleCache();
+  const reg = createCatalogSnapshotRegistry();
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-t1-tamper-"));
   const copyDir = join(tmp, "find_byte@0.0.0");
   try {
@@ -191,16 +226,16 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
       bundle_digest: manifest.bundle_digest,
     };
 
-    const first = resolveBundleAtDir(copyDir, record);
+    const first = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(first.ok, true);
-    const second = resolveBundleAtDir(copyDir, record);
+    const second = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(second.ok, true);
-    assert.equal(resolvedBundleCacheStats().hits, 1);
+    assert.equal(catalogSnapshotStats(reg).hits, 1);
 
     // Tamper x86_64/code.hex without touching manifest.json -> must evict and fail closed.
     const origHex = readFileSync(join(copyDir, "x86_64/code.hex"), "utf8");
     writeFileSync(join(copyDir, "x86_64/code.hex"), origHex + "; tampered\n", "utf8");
-    const afterCodeTamper = resolveBundleAtDir(copyDir, record);
+    const afterCodeTamper = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(afterCodeTamper.ok, false);
     if (!afterCodeTamper.ok) {
       assert.equal(afterCodeTamper.code, "catalog-digest-mismatch");
@@ -208,11 +243,11 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
 
     // Restore code.hex, re-cache, then tamper contract.json without touching manifest.json.
     writeFileSync(join(copyDir, "x86_64/code.hex"), origHex, "utf8");
-    const restored = resolveBundleAtDir(copyDir, record);
+    const restored = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(restored.ok, true);
     const origContract = readFileSync(join(copyDir, "contract.json"), "utf8");
     writeFileSync(join(copyDir, "contract.json"), origContract + " ", "utf8");
-    const afterContractTamper = resolveBundleAtDir(copyDir, record);
+    const afterContractTamper = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(afterContractTamper.ok, false);
     if (!afterContractTamper.ok) {
       assert.equal(afterContractTamper.code, "catalog-digest-mismatch");
@@ -220,12 +255,12 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
 
     // Restore contract.json, re-cache, then drop an unsealed legacy x86_64/code.bin -> must evict!
     writeFileSync(join(copyDir, "contract.json"), origContract, "utf8");
-    const restored2 = resolveBundleAtDir(copyDir, record);
+    const restored2 = resolveBundleAtDir(copyDir, record, reg);
     assert.equal(restored2.ok, true);
-    const missesBeforeLegacy = resolvedBundleCacheStats().misses;
+    const missesBeforeLegacy = catalogSnapshotStats(reg).misses;
     writeFileSync(join(copyDir, "x86_64/code.bin"), Buffer.from([0x90, 0xc3]));
-    const afterLegacyBin = resolveBundleAtDir(copyDir, record);
-    assert.equal(resolvedBundleCacheStats().misses, missesBeforeLegacy + 1);
+    const afterLegacyBin = resolveBundleAtDir(copyDir, record, reg);
+    assert.equal(catalogSnapshotStats(reg).misses, missesBeforeLegacy + 1);
     assert.equal(afterLegacyBin.ok, false);
 
     // Retargeting a symlinked bundle directory must resolve realpath and reject an invalid new target.
@@ -235,11 +270,11 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
     writeFileSync(join(badDir, "x86_64/code.hex"), origHex + "; bad-target\n", "utf8");
     const linkDir = join(tmp, "find_byte_link");
     symlinkSync(copyDir, linkDir);
-    const viaLinkOk = resolveBundleAtDir(linkDir, record);
+    const viaLinkOk = resolveBundleAtDir(linkDir, record, reg);
     assert.equal(viaLinkOk.ok, true);
     unlinkSync(linkDir);
     symlinkSync(badDir, linkDir);
-    const viaLinkRetargeted = resolveBundleAtDir(linkDir, record);
+    const viaLinkRetargeted = resolveBundleAtDir(linkDir, record, reg);
     assert.equal(viaLinkRetargeted.ok, false);
     if (!viaLinkRetargeted.ok) {
       assert.equal(viaLinkRetargeted.code, "catalog-digest-mismatch");

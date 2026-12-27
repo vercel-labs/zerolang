@@ -1,0 +1,25 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 05 00 80 52 ; movz w5, #0
+0008: 5f 00 01 eb ; loop: cmp x2, x1
+000c: 22 02 00 54 ; b.hs done
+0010: 03 68 62 38 ; ldrb w3, [x0, x2]
+0014: a5 00 00 35 ; cbnz w5, chk_hex
+0018: 7f 94 00 71 ; cmp w3, #0x25
+001c: 61 01 00 54 ; b.ne step
+0020: 45 00 80 52 ; movz w5, #2
+0024: 09 00 00 14 ; b step
+0028: 64 c0 00 51 ; chk_hex: sub w4, w3, #0x30
+002c: 9f 24 00 71 ; cmp w4, #9
+0030: a9 00 00 54 ; b.ls hex_ok
+0034: 64 00 1b 32 ; orr w4, w3, #0x20
+0038: 84 84 01 51 ; sub w4, w4, #0x61
+003c: 9f 14 00 71 ; cmp w4, #5
+0040: e8 00 00 54 ; b.hi ret_zero
+0044: a5 04 00 51 ; hex_ok: sub w5, w5, #1
+0048: 42 04 00 91 ; step: add x2, x2, #1
+004c: ef ff ff 17 ; b loop
+0050: 65 00 00 35 ; done: cbnz w5, ret_zero
+0054: 20 00 80 d2 ; movz x0, #1
+0058: c0 03 5f d6 ; ret
+005c: 00 00 80 d2 ; ret_zero: movz x0, #0
+0060: c0 03 5f d6 ; ret

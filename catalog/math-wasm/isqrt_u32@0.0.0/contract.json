@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "math-wasm/isqrt_u32",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:f47a2dfd73049a36c1c3c94267b880856a901f434f26ba4def05fd29f45e344e",
+  "code_bytes": 126,
+  "export": "isqrt_u32",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "n",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "root",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 16
+  }
+}

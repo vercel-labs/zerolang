@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-wasm/clz_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2dca0e04ca9da73cafa5b73b1552f08313479c22b9392c22a5df1751e023863d",
+    "intent.md": "sha256:ebed3c79a5cfcade2ceaf83238b37b7f1d8ed1fab55e5de0ab9837cd1be6bcc6",
+    "src/wasm32/clz_u64.hex": "sha256:96320baa4fc27d9428646fc5d68adc5edcea65a1179ae5f8814948d90681dac5",
+    "tests/public.json": "sha256:a731299bf85a05418b5a443a6fc1978502c96b93651e315025d0f8a5e1401426",
+    "wasm32/convention.md": "sha256:7b93c71701c30c35c91492ffb7f000a50b4bae3b4b1ded67dcb140605da8a94a",
+    "wasm32/proof-card.md": "sha256:ecd550d51c8ad2ba23d535bf9ef3d98892a355b6acfa120928b3fff44ae782f4"
+  },
+  "bundle_digest": "sha256:9daf980b59b67a0595d708ac9d2351dad5ab4c81ee3c2716bc4a0110e987b7dc",
+  "tests_digest": "sha256:897c3a21b7ef2f09174cc59964fdbe397e936b9c994b795e1cd04a4bba61a8f5"
+}

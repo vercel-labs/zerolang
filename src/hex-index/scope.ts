@@ -845,16 +845,28 @@ export function buildScopedVerifyWasmLeafPayload(
   scope: ResolvedScope,
 ): string {
   if (result.ok) {
+    const scopeMeta = {
+      ...makeScopeMeta(scope, false),
+      failureInScope: false,
+    };
+    if (result.hostImportAssumptions !== undefined) {
+      return JSON.stringify({
+        ok: true,
+        code: result.code,
+        message: result.message,
+        profile: result.profile,
+        target: result.target,
+        hostImportAssumptions: result.hostImportAssumptions,
+        scope: scopeMeta,
+      });
+    }
     return JSON.stringify({
       ok: true,
       code: result.code,
       message: result.message,
       profile: result.profile,
       target: result.target,
-      scope: {
-        ...makeScopeMeta(scope, false),
-        failureInScope: false,
-      },
+      scope: scopeMeta,
     });
   }
   const failOffset = result.offset !== null ? result.offset + scope.origin : null;

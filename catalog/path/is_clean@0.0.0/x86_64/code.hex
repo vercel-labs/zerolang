@@ -1,0 +1,40 @@
+; path/is_clean (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if canonical clean POSIX path, else 0
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 58             ; jz ret_zero
+0005: 31 d2             ; xor edx, edx
+0007: 45 31 c0          ; xor r8d, r8d
+000a: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+000d: 83 f9 2f          ; cmp ecx, 0x2f
+0010: 75 09             ; jne loop
+0012: 48 83 fe 01       ; cmp rsi, 1
+0016: 74 48             ; je ret_one
+0018: 48 ff c2          ; inc rdx
+001b: 48 39 f2          ; loop: cmp rdx, rsi
+001e: 73 33             ; jae done
+0020: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+0024: 85 c9             ; test ecx, ecx
+0026: 74 35             ; jz ret_zero
+0028: 83 f9 2f          ; cmp ecx, 0x2f
+002b: 75 0b             ; jne not_slash
+002d: 41 83 f8 03       ; cmp r8d, 3
+0031: 75 2a             ; jne ret_zero
+0033: 45 31 c0          ; xor r8d, r8d
+0036: eb 16             ; jmp next
+0038: 83 f9 2e          ; not_slash: cmp ecx, 0x2e
+003b: 75 0b             ; jne other
+003d: 41 83 f8 03       ; cmp r8d, 3
+0041: 73 0b             ; jae next
+0043: 41 ff c0          ; inc r8d
+0046: eb 06             ; jmp next
+0048: 41 b8 03 00 00 00 ; other: mov r8d, 3
+004e: 48 ff c2          ; next: inc rdx
+0051: eb c8             ; jmp loop
+0053: 31 c0             ; done: xor eax, eax
+0055: 41 83 f8 03       ; cmp r8d, 3
+0059: 0f 94 c0          ; sete al
+005c: c3                ; ret
+005d: 31 c0             ; ret_zero: xor eax, eax
+005f: c3                ; ret
+0060: b8 01 00 00 00    ; ret_one: mov eax, 1
+0065: c3                ; ret

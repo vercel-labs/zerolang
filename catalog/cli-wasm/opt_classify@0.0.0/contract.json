@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "cli-wasm/opt_classify",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:132cb8dd516cc9722b450f3b66f7ab7f8a83f728a6991e458c73fd03e73c9ffc",
+  "code_bytes": 115,
+  "export": "opt_classify",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "arg",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "kind",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

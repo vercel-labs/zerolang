@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "hdr": "00000000000000001000000000000000ffff000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 0
+      }
+    },
+    {
+      "name": "partial",
+      "buffers": {
+        "hdr": "05000000000000001000000000000000e0ff000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 5
+      }
+    },
+    {
+      "name": "full_64",
+      "buffers": {
+        "hdr": "400000000000000040000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 64
+      }
+    },
+    {
+      "name": "corrupt_cap_0",
+      "buffers": {
+        "hdr": "010000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 0
+      }
+    },
+    {
+      "name": "corrupt_cap_65",
+      "buffers": {
+        "hdr": "010000000000000041000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 0
+      }
+    },
+    {
+      "name": "corrupt_used_gt_cap",
+      "buffers": {
+        "hdr": "090000000000000008000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "used": 0
+      }
+    }
+  ]
+}

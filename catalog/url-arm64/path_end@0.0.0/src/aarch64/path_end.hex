@@ -1,0 +1,19 @@
+; url-arm64/path_end (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = end offset of RFC 3986 path before '?'/'#'/EOF, or -1
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: a2 01 00 54 ; b.hs done
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f fc 00 71 ; cmp w3, #0x3f
+0014: 40 01 00 54 ; b.eq done
+0018: 7f 8c 00 71 ; cmp w3, #0x23
+001c: 00 01 00 54 ; b.eq done
+0020: 63 84 00 51 ; sub w3, w3, #0x21
+0024: 7f 78 01 71 ; cmp w3, #0x5e
+0028: 62 00 00 54 ; b.hs err
+002c: 42 04 00 91 ; add x2, x2, #1
+0030: f5 ff ff 17 ; b loop
+0034: 00 00 80 92 ; err: movn x0, #0
+0038: c0 03 5f d6 ; ret
+003c: e0 03 02 aa ; done: mov x0, x2
+0040: c0 03 5f d6 ; ret

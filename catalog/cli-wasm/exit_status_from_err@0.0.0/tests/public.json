@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pos_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pos_42",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:42"
+          ],
+          "expected": "i32:42"
+        }
+      ]
+    },
+    {
+      "name": "pos_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:255"
+        }
+      ]
+    },
+    {
+      "name": "pos_256_clamped",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "enoent_neg2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "eacces_neg13",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-13"
+          ],
+          "expected": "i32:126"
+        }
+      ]
+    },
+    {
+      "name": "domain_min_neg1016",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1016"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "domain_max_neg1001",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1001"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "domain_above_neg1000",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1000"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "domain_below_neg1017",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1017"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "other_errno_neg1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "math-arm64/isqrt_u32",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-neon-arm64-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:36b0de2548ce37fb008e25cbaeb09c8bba9dbdf9bae03bf8b8626fbd8aba1e74",
+  "code_bytes": 268,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "n",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "root",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 65535
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x1",
+      "x2",
+      "x3",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "flags"
+    ],
+    "preserves": [
+      "x8",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 16
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

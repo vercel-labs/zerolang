@@ -66,10 +66,11 @@ test("--smt-only CLI pre-check uses decodeReachableX64 for dead padding and stil
       "--hex", okPadHex, "--spec", specPath,
       "--smt-only", "--solver", "none", "--json",
     ]);
-    assert.equal(okRes.status, 0, `expected exit 0 with dead 0x00 padding: ${okRes.stdout} ${okRes.stderr}`);
-    const okJson = JSON.parse(okRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(okJson.ok, true);
-    assert.equal(okJson.verdict, "EMITTED");
+    assert.equal(okRes.status, 1, `expected exit 1 UNPROVED with --solver none and dead 0x00 padding: ${okRes.stdout} ${okRes.stderr}`);
+    const okJson = JSON.parse(okRes.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(okJson.ok, false);
+    assert.equal(okJson.verdict, "UNPROVED");
+    assert.equal(okJson.code, "prove-no-solver");
 
     // Negative 1: non-padding dead byte (`0xcc` int3) after `jmp +1` must fail closed with `decode-error`.
     const badPadHex = join(tmpDir, "bad-pad.hex");

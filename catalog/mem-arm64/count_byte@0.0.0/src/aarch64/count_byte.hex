@@ -1,0 +1,15 @@
+; mem-arm64/count_byte (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1, align 1), x1 = len, x2 = needle (u8) -> x0 = count
+0000: 42 1c 00 12 ; and w2, w2, #0xff
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 04 00 80 d2 ; movz x4, #0
+000c: 7f 00 01 eb ; cmp x3, x1
+0010: e2 00 00 54 ; b.hs 0x2c
+0014: 05 68 63 38 ; ldrb w5, [x0, x3]
+0018: bf 00 02 6b ; cmp w5, w2
+001c: 41 00 00 54 ; b.ne 0x24
+0020: 84 04 00 91 ; add x4, x4, #1
+0024: 63 04 00 91 ; add x3, x3, #1
+0028: f9 ff ff 17 ; b 0x0c
+002c: e0 03 04 aa ; mov x0, x4
+0030: c0 03 5f d6 ; ret

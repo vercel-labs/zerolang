@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_head_dim_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:0", "i32:0", "i32:4", "i32:0", "i32:1065353216"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "all_masked_keys_output_deterministic_zero_no_nan",
+      "mem_writes": [
+        { "offset": 256, "hex": "000080ff000080ff" },
+        { "offset": 512, "hex": "deadbeefdeadbeefdeadbeefdeadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:256", "i32:512", "i32:2", "i32:4", "i32:1065353216"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 512, "hex": "00000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "masked_prefix_then_single_valid_key_copies_v_exact",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f0000803f0000803f0000803f" },
+        { "offset": 64, "hex": "000000000000000000000000000000000000803f0000803f0000803f0000803f" },
+        { "offset": 128, "hex": "000000000000000000000000000000000000803f000000400000404000008040" },
+        { "offset": 256, "hex": "000080ff00000000" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:256", "i32:512", "i32:2", "i32:4", "i32:1065353216"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 512, "hex": "0000803f000000400000404000008040" }
+      ]
+    },
+    {
+      "name": "rejects_bad_scale_oversized_dims_and_overlap",
+      "mem_writes": [
+        { "offset": 512, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:256", "i32:512", "i32:2", "i32:4", "i32:0"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:256", "i32:512", "i32:129", "i32:4", "i32:1065353216"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:256", "i32:0", "i32:2", "i32:4", "i32:1065353216"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 512, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

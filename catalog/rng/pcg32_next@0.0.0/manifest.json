@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rng/pcg32_next",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:768e516967ee01dbf19cdaadfadda0ccc5eacd65e7b2027e42548f02f896f102",
+    "intent.md": "sha256:b5ab1a3b6cfbc450ecbd0795ab82a5d3a49449ae116f0a673a175634643ab7d9",
+    "tests/public.json": "sha256:7c4d078cf5a7641c6d99868c1efbda70f2b6f453762a687c1ef929e1d56e9fbc",
+    "x86_64/code.hex": "sha256:a28ffd47e91d07dfee86225e6aa7ae810feefd5f2145888e7a882f6e84353550",
+    "x86_64/convention.md": "sha256:f5e0ef02c7848e268ad4dc632b3b84265e8bc99a80b1756699bb627a7dfcece0",
+    "x86_64/proof-card.md": "sha256:3ed44f36454b85bb92594ddc83d6527a5dd6451605dd41a00f032a953e839aa2"
+  },
+  "bundle_digest": "sha256:d177325b2e7467a4e2cf143b22887726ad7a1fd2410ef08d349134ea4d8e10b5",
+  "tests_digest": "sha256:f4796f3dd31dd8caddec22c309e8195e163e9d63b0e7318a1c407b79632d3aed"
+}

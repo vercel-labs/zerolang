@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/days_from_civil",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:da1e7ef389aaca4476034a5c7d7282cbadad9aeec3776cbf8209a36d5afd5ee8",
+    "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
+    "tests/public.json": "sha256:a2ef37061e4aa063393101a2dcdafb94cad60b2ee259ba96f1c7e354b9e14386",
+    "x86_64/code.hex": "sha256:7f15cb44c37e4bfbca46d341ff04f1b2a533f930ec5514305bfd7ad19cf97b22",
+    "x86_64/convention.md": "sha256:f39471a14766559b0812a816cb7e5f59410d818cbff951e7e412e6fe50060557",
+    "x86_64/proof-card.md": "sha256:ab3b91a5015e92e602f412fef25ae10f1f791ed803fe8d6c266e634a51e353fa"
+  },
+  "bundle_digest": "sha256:c99716e65b8de103c7bdd189d36359bae6fe2de889f4d6de99d887fbca5514f2",
+  "tests_digest": "sha256:8720f3d3ad0e4a204d7ce1b549d82a43edaf1a1d23d6d60eb6b52c9021c5f7da"
+}

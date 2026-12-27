@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "unique_sorted": 1
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "arr": "2a00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 1
+      },
+      "returns": {
+        "unique_sorted": 1
+      }
+    },
+    {
+      "name": "strictly_increasing",
+      "buffers": {
+        "arr": "0000000000000000010000000000000002000000000000000900000000000000ffffffffffffffff"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 5
+      },
+      "returns": {
+        "unique_sorted": 1
+      }
+    },
+    {
+      "name": "dup_rejected",
+      "buffers": {
+        "arr": "0100000000000000020000000000000002000000000000000900000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 4
+      },
+      "returns": {
+        "unique_sorted": 0
+      }
+    },
+    {
+      "name": "unsorted_rejected",
+      "buffers": {
+        "arr": "05000000000000000300000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 2
+      },
+      "returns": {
+        "unique_sorted": 0
+      }
+    },
+    {
+      "name": "unsigned_order",
+      "buffers": {
+        "arr": "ffffffffffffff7f0000000000000080"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 2
+      },
+      "returns": {
+        "unique_sorted": 1
+      }
+    }
+  ]
+}

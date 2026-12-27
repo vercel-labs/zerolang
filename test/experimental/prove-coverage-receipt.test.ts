@@ -496,17 +496,21 @@ test("live zero --experimental=prove prove --solver none emits valid v2 receipt 
       "--solver",
       "none",
     ]);
-    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.equal(res.status, 1, res.stderr || res.stdout);
     const v2 = validateProveReportV2(res.stdout);
     assert.equal(v2.ok, true, v2.ok ? "" : v2.message);
     const parsed = JSON.parse(res.stdout) as {
+      ok: boolean;
       verdict: string;
+      code: string;
       subject: { image_sha256: string; slice_offset: number; slice_length: number; wasm_func_index: number | null };
       path_coverage: { mode: string };
       solver_trusted: boolean;
       seal: string | null;
     };
-    assert.equal(parsed.verdict, "EMITTED");
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.verdict, "UNPROVED");
+    assert.equal(parsed.code, "prove-no-solver");
     assert.equal(parsed.subject.slice_offset, 0);
     assert.equal(parsed.subject.slice_length, 3);
     assert.equal(parsed.subject.wasm_func_index, null);

@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "signum": -1
+      }
+    },
+    {
+      "name": "sig_only",
+      "buffers": {
+        "arg": "534947"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "signum": -1
+      }
+    },
+    {
+      "name": "hup",
+      "buffers": {
+        "arg": "485550"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "signum": 1
+      }
+    },
+    {
+      "name": "sighup_lower",
+      "buffers": {
+        "arg": "736967687570"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "signum": 1
+      }
+    },
+    {
+      "name": "int_mixed",
+      "buffers": {
+        "arg": "496e74"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "signum": 2
+      }
+    },
+    {
+      "name": "sigint_upper",
+      "buffers": {
+        "arg": "534947494e54"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "signum": 2
+      }
+    },
+    {
+      "name": "kill_lower",
+      "buffers": {
+        "arg": "6b696c6c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "signum": 9
+      }
+    },
+    {
+      "name": "sigkill_mixed",
+      "buffers": {
+        "arg": "5369674b696c6c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "signum": 9
+      }
+    },
+    {
+      "name": "term_upper",
+      "buffers": {
+        "arg": "5445524d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "signum": 15
+      }
+    },
+    {
+      "name": "sigterm_lower",
+      "buffers": {
+        "arg": "7369677465726d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "signum": 15
+      }
+    },
+    {
+      "name": "wrong_prefix",
+      "buffers": {
+        "arg": "464f4f485550"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "signum": -1
+      }
+    },
+    {
+      "name": "len_5_invalid",
+      "buffers": {
+        "arg": "5445524d58"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "signum": -1
+      }
+    },
+    {
+      "name": "len_8_invalid",
+      "buffers": {
+        "arg": "5349475445524d58"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "signum": -1
+      }
+    },
+    {
+      "name": "unknown_4",
+      "buffers": {
+        "arg": "41425254"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "signum": -1
+      }
+    }
+  ]
+}

@@ -22,6 +22,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { verifyAllocLiveness, type AllocLivenessSpan } from "./alloc-liveness.ts";
 import {
   AARCH64_ARCH,
   DEFAULT_ARCH,
@@ -30,16 +31,32 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { profileVerdictForArch } from "../arch/dispatch.ts";
+import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
+import { certifyJumpTablesSelfContained } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
+  ARM64_FEAT_SVE,
+  ARM64_FEAT_SVE2,
+  X64_FEAT_V2,
+  X64_FEAT_V3,
+  X64_FEAT_V4,
+  formatFeatureMask,
   isProjectSupportedProfile,
   lookupX64FormPolicy,
   maxCpuLevel,
+  scanArm64RequiredFeatures,
+  scanX64RequiredIsaBytes,
+  x64LevelToFeatureMask,
   type CpuLevel,
 } from "./isa-policy.ts";
 import type { LeafProfile } from "./isa-profile.ts";
-import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
+import { extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
+import {
+  auditedSyscallPrimitives,
+  type AuditedSyscallEntry,
+  type CatalogSnapshotRegistry,
+} from "../catalog/place.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
@@ -61,6 +78,7 @@ export {
 export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
 export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
+export const MAX_HARDENING_IMAGE_BYTES: number = 64 * 1024 * 1024;
 export const MAX_BSS_BYTES: number = 256 * 1024 * 1024;
 export const MAX_ELF_RANGES: number = 4096;
 export const MAX_BSS_BYTES_USAGE: string =
@@ -414,6 +432,127 @@ export const ARM64_PIE_BTI_ENVELOPE_HEX: string =
 export const ARM64_PIE_BTI_ENVELOPE_SHA256: string =
   "sha256:f87b0eebc7fc56c338b3b10c9fddc2086b54fb5b426cbfca2ba47bdf571775d7";
 
+/**
+ * Virtual address of the 16-byte pinned read-only feature-gate descriptor in all four
+ * table-driven gated PIE startup envelopes:
+ *   - `+0x00` (u64 LE): `required_features_mask` (`X64_FEAT_*` or `ARM64_FEAT_*`)
+ *   - `+0x08` (u64 LE): `proved_sve_vl_mask` on AArch64 (bit `k-1` => `VL = 128*k` bits); `0` on x86-64.
+ */
+export const GATED_ENVELOPE_DESCRIPTOR_VA: number = 0x0f00;
+
+/**
+ * Pinned table-driven static PIE startup envelope (`elf64-pie-gated`, 526 bytes at `0x1000`,
+ * `leaf_main` at `0x1300`). Reads `required_features_mask` from `.rodata` at `0x0f00`,
+ * checks every CPUID bit plus mandatory `XGETBV(0)` (`0x06` for AVX/v3, `0xe6` for AVX-512),
+ * and exits `126` if any required feature is missing.
+ */
+export const PIE_GATED_ENVELOPE_HEX: string =
+  "4c8b1df9feffff4531d24531ed31c00fa24189c44183fc010f8246010000" +
+  "b8010000000fa24189c84189d1" +
+  "410fbae00d73074181ca00080000410fbae01973044183ca10410fbae00173044183ca20" +
+  "4489c025012298003d01229800750b410fbae10f73044183ca01" +
+  "410fbae01b730831c90f01d04189c5" +
+  "b8000000800fa23d010000804531c9720ab8010000800fa24189c9" +
+  "41f6c10175044183e2fe" +
+  "4183fc070f82bd000000b80700000031c90fa2" +
+  "0fbae31373044183ca080fbae31d73044183ca400fbae30073074181ca00100000" +
+  "41f6c20174324489e883e00683f80675274489c025001040383d001040387518" +
+  "89d825280100003d28010000750a41f6c12074044183ca02" +
+  "4489e825e60000003de6000000754c41f6c202741289d825000003d03d000003d075044183ca04" +
+  "0fbae10b73074181ca800000000fbae10173074181ca00010000" +
+  "0fbae10e73074181ca000200000fbae10c73074181ca00040000" +
+  "4c89d84c21d04c39d8740cbf7e000000b8e70000000f05" +
+  "31c031ff488d357a0e0000ba001000000f054889c64885c0790231f6" +
+  "488d3d620e0000e85d010000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d42260000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+export const PIE_GATED_ENVELOPE_SHA256: string =
+  "sha256:b88143e5f59f879c0acce58ee8dbc42e46e88a7d2011874f37fa227d855c0da3";
+
+/**
+ * CET-hardened table-driven static PIE startup envelope (`elf64-pie-gated-cet`, 530 bytes
+ * at `0x2000`, leading `endbr64`, `leaf_main` at `0x2300`, `.rodata` descriptor at `0x0f00`).
+ */
+export const PIE_GATED_CET_ENVELOPE_HEX: string =
+  "f30f1efa" +
+  "4c8b1df5eeffff4531d24531ed31c00fa24189c44183fc010f8246010000" +
+  "b8010000000fa24189c84189d1" +
+  "410fbae00d73074181ca00080000410fbae01973044183ca10410fbae00173044183ca20" +
+  "4489c025012298003d01229800750b410fbae10f73044183ca01" +
+  "410fbae01b730831c90f01d04189c5" +
+  "b8000000800fa23d010000804531c9720ab8010000800fa24189c9" +
+  "41f6c10175044183e2fe" +
+  "4183fc070f82bd000000b80700000031c90fa2" +
+  "0fbae31373044183ca080fbae31d73044183ca400fbae30073074181ca00100000" +
+  "41f6c20174324489e883e00683f80675274489c025001040383d001040387518" +
+  "89d825280100003d28010000750a41f6c12074044183ca02" +
+  "4489e825e60000003de6000000754c41f6c202741289d825000003d03d000003d075044183ca04" +
+  "0fbae10b73074181ca800000000fbae10173074181ca00010000" +
+  "0fbae10e73074181ca000200000fbae10c73074181ca00040000" +
+  "4c89d84c21d04c39d8740cbf7e000000b8e70000000f05" +
+  "31c031ff488d35761e0000ba001000000f054889c64885c0790231f6" +
+  "488d3d5e1e0000e859010000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d3e360000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+export const PIE_GATED_CET_ENVELOPE_SHA256: string =
+  "sha256:e049f6202dcb8bd47b258dc5cd7e37f7fe76c5a198fdc736c35b76c04a06aed8";
+
+/**
+ * Pinned table-driven Linux AArch64 static PIE startup envelope (`elf64-pie-gated-arm64`,
+ * 400 bytes at `0x1000`, `leaf_main` at `0x1200`). Walks Linux `auxv` (`AT_HWCAP`/`AT_HWCAP2`),
+ * checks pinned `.rodata` `required_features_mask` (`0x0f00`) and mandatory SVE `rdvl` against
+ * `proved_sve_vl_mask` (`0x0f08`), and exits `126` on any mismatch.
+ */
+export const ARM64_PIE_GATED_ENVELOPE_HEX: string =
+  "e90340f9ea63298b4a4100914b8540f8ebffffb50c0080d20d0080d2" +
+  "4e3dc1a8ce0000b4df4100f1ec018c9adf6900f1ed018d9afaffff17" +
+  "0e0080d2" +
+  "4c000836ce0140b24c001836ce017fb24c002036ce017eb24c002836ce017db2" +
+  "4c003036ce017cb24c003836ce017bb24c004036ce017ab24c005036ce0179b2" +
+  "4c00a036ce0178b24c00b036ce0177b24d007036ce0176b24d006836ce0175b2" +
+  "4d000836ce0174b2" +
+  "e9fffff029013c912f4140a9c9010f8a3f010feb61010054" +
+  "094082d2ff0109ea600100543150bf0431fe44d3310600d1290080d22921d19a1f0209ea81000054" +
+  "c00f80d2c80b80d2010000d4" +
+  "000080d261780010020082d2e80780d2010000d4e10300aa1f0000f14a000054010080d2" +
+  "607700103a000094f30300aa140080d27f0200f16a000054f30313cb340080d275360110" +
+  "49018052a9020039f60315aa4a0180d26b0aca9a6ccd0a9b8cc10011acfe1f38f3030baa" +
+  "73ffffb5740000b4a9058052a9fe1f38200080d2e10315aac20215cb42040091080880d2" +
+  "010000d4000080d2c80b80d2010000d4";
+export const ARM64_PIE_GATED_ENVELOPE_SHA256: string =
+  "sha256:830de246c939a0e35d19e8b8edf2ad3f7c11a9f06f95838838cde19043b861d2";
+
+/**
+ * BTI-hardened table-driven Linux AArch64 static PIE startup envelope
+ * (`elf64-pie-bti-gated-arm64`, 404 bytes at `0x20000`, leading `bti c`,
+ * `leaf_main` at `0x20200`, `.rodata` descriptor at `0x0f00`).
+ */
+export const ARM64_PIE_BTI_GATED_ENVELOPE_HEX: string =
+  "5f2403d5" +
+  "e90340f9ea63298b4a4100914b8540f8ebffffb50c0080d20d0080d2" +
+  "4e3dc1a8ce0000b4df4100f1ec018c9adf6900f1ed018d9afaffff17" +
+  "0e0080d2" +
+  "4c000836ce0140b24c001836ce017fb24c002036ce017eb24c002836ce017db2" +
+  "4c003036ce017cb24c003836ce017bb24c004036ce017ab24c005036ce0179b2" +
+  "4c00a036ce0178b24c00b036ce0177b24d007036ce0176b24d006836ce0175b2" +
+  "4d000836ce0174b2" +
+  "09ffff9029013c912f4140a9c9010f8a3f010feb61010054" +
+  "094082d2ff0109ea600100543150bf0431fe44d3310600d1290080d22921d19a1f0209ea81000054" +
+  "c00f80d2c80b80d2010000d4" +
+  "000080d241f80f10020082d2e80780d2010000d4e10300aa1f0000f14a000054010080d2" +
+  "40f70f1039000094f30300aa140080d27f0200f16a000054f30313cb340080d255b61010" +
+  "49018052a9020039f60315aa4a0180d26b0aca9a6ccd0a9b8cc10011acfe1f38f3030baa" +
+  "73ffffb5740000b4a9058052a9fe1f38200080d2e10315aac20215cb42040091080880d2" +
+  "010000d4000080d2c80b80d2010000d4";
+export const ARM64_PIE_BTI_GATED_ENVELOPE_SHA256: string =
+  "sha256:354e2d4e4b2c953b77780990f43ee7f4a2b6ca35484ed43379c91ea710704ce9";
+
 /** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
 export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
@@ -479,12 +618,22 @@ export type CatalogRange = {
   side_effect_class: string;
 };
 
-export type ElfLayout = "envelope" | "standalone";
+/** One declared non-executable data range (ELF header, rodata, etc.) proven outside all PF_X segments. */
+export type DataRange = {
+  range_id: string;
+  file_offset: number;
+  capacity: number;
+  used_length: number;
+};
+
+export type ElfLayout = "envelope" | "standalone" | "hardening";
 export type ElfCetPolicy = "optional" | "required";
 
 export type ElfVerifyOptions = {
   ranges?: readonly AuthoredRange[];
   catalog?: readonly CatalogRange[];
+  /** Declared non-executable data ranges that must lie strictly outside every executable PT_LOAD page. */
+  dataRanges?: readonly DataRange[];
   /**
    * `envelope` (default) requires the pinned v1 startup envelope (`ENVELOPE_VA` for `ET_EXEC`,
    * `PIE_ENVELOPE_VA` or `PIE_CET_ENVELOPE_VA` for static PIE `ET_DYN`) and `e_entry` at that
@@ -539,6 +688,15 @@ export type ElfVerifyOptions = {
    * a decoded syscall instruction with a statically proved constant syscall number in this list.
    */
   allowedSyscalls?: readonly string[];
+  /** Optional per-invocation immutable catalog snapshot registry. */
+  catalogRegistry?: CatalogSnapshotRegistry;
+  /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
+  decodeMemo?: SpanDecodeMemo;
+  /**
+   * Opt-in scoped mapping-liveness pass (`src/verify/alloc-liveness.ts`) for single-threaded
+   * images using audited `catalog/sys/mmap*` and `catalog/sys/munmap` primitives.
+   */
+  checkAllocLiveness?: boolean;
 };
 
 export type SegmentFacts = {
@@ -578,10 +736,18 @@ export type ElfHardeningFacts = {
   guard_gaps: boolean;
   cet_ibt: boolean;
   cet_shstk: boolean;
+  cet_marker_present: boolean;
+  cet_runtime_enforced: "unverified";
   entry_endbr64: boolean;
   arm64_bti?: boolean;
   arm64_pac?: boolean;
   entry_bti?: boolean;
+  pie?: boolean;
+  relro?: "none" | "partial" | "full";
+  has_interp?: boolean;
+  interp?: string | null;
+  has_dynamic?: boolean;
+  has_tls?: boolean;
 };
 
 export type ElfFacts = {
@@ -606,6 +772,7 @@ export type ElfVerifyResult = {
   violatedInvariant: string | null;
   elf: ElfFacts;
   syscalls: SyscallSite[];
+  whole_image_verified?: boolean;
 };
 
 function parseHexBytes(hex: string): number[] {
@@ -641,6 +808,10 @@ export const PIE_AVX512_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AV
 export const PIE_AVX512_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_CET_ENVELOPE_HEX);
 export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 export const ARM64_PIE_BTI_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_BTI_ENVELOPE_HEX);
+export const PIE_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_GATED_ENVELOPE_HEX);
+export const PIE_GATED_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_GATED_CET_ENVELOPE_HEX);
+export const ARM64_PIE_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_GATED_ENVELOPE_HEX);
+export const ARM64_PIE_BTI_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_BTI_GATED_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
   return (
@@ -651,9 +822,147 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
     value === PIE_AVX2_CET_ENVELOPE_SHA256 ||
     value === PIE_AVX512_ENVELOPE_SHA256 ||
     value === PIE_AVX512_CET_ENVELOPE_SHA256 ||
+    value === PIE_GATED_ENVELOPE_SHA256 ||
+    value === PIE_GATED_CET_ENVELOPE_SHA256 ||
     value === ARM64_PIE_ENVELOPE_SHA256 ||
-    value === ARM64_PIE_BTI_ENVELOPE_SHA256
+    value === ARM64_PIE_BTI_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_GATED_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_BTI_GATED_ENVELOPE_SHA256
   );
+}
+
+export type ElfRangeVaResult =
+  | { readonly ok: true; readonly vaddr: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Resolves the runtime virtual address of `[fileOffset, fileOffset + length)` in `image`.
+ * - For non-ELF raw images (`!hasElfMagic(image)`), file offset equals execution address.
+ * - For ELF64 images, parses executable `PT_LOAD` (`p_type === 1 && (p_flags & PF_X)`) program
+ *   headers, refuses malformed tables or overlapping executable file/virtual mappings, and maps
+ *   the range uniquely via `p_vaddr + (fileOffset - p_offset)`. Fails closed if 0 or >1
+ *   executable `PT_LOAD` segments cover the range.
+ */
+export function resolveProjectRangeVa(
+  image: readonly number[],
+  fileOffset: number,
+  length: number,
+): ElfRangeVaResult {
+  if (!hasElfMagic(image)) {
+    return { ok: true, vaddr: fileOffset };
+  }
+  if (image.length < ELF_HEADER_BYTES || image[4] !== 2 || image[5] !== 1) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 header while resolving range virtual address" };
+  }
+  const phoff = readU64(image, 32);
+  const ehsize = readU16(image, 52);
+  const phentsize = readU16(image, 54);
+  const phnum = readU16(image, 56);
+  if (
+    phoff === null ||
+    ehsize !== ELF_HEADER_BYTES ||
+    phentsize !== PROGRAM_HEADER_BYTES ||
+    phnum < 1 ||
+    phnum > MAX_PROGRAM_HEADERS ||
+    phoff < ELF_HEADER_BYTES ||
+    phoff + phnum * PROGRAM_HEADER_BYTES > image.length
+  ) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 program header table while resolving range virtual address" };
+  }
+
+  type ExecLoadSeg = {
+    readonly index: number;
+    readonly fileOffset: number;
+    readonly fileSize: number;
+    readonly vaddr: number;
+    readonly memSize: number;
+  };
+  const execLoads: ExecLoadSeg[] = [];
+  for (let i = 0; i < phnum; i++) {
+    const at = phoff + i * PROGRAM_HEADER_BYTES;
+    const pType = readU32(image, at);
+    if (pType !== PT_LOAD) continue;
+    const pFlags = readU32(image, at + 4);
+    if ((pFlags & PF_X) === 0) continue;
+    const pOffset = readU64(image, at + 8);
+    const pVaddr = readU64(image, at + 16);
+    const pFilesz = readU64(image, at + 32);
+    const pMemsz = readU64(image, at + 40);
+    if (
+      pOffset === null ||
+      pVaddr === null ||
+      pFilesz === null ||
+      pMemsz === null ||
+      pFilesz === 0 ||
+      pOffset + pFilesz > image.length
+    ) {
+      return {
+        ok: false,
+        code: "elf-malformed",
+        message: "executable PT_LOAD segment " + String(i) + " has invalid bounds",
+      };
+    }
+    execLoads.push({ index: i, fileOffset: pOffset, fileSize: pFilesz, vaddr: pVaddr, memSize: pMemsz });
+  }
+
+  for (let i = 0; i < execLoads.length; i++) {
+    const a = execLoads[i]!;
+    const aFileEnd = a.fileOffset + a.fileSize;
+    const aVaEnd = a.vaddr + Math.max(a.fileSize, a.memSize);
+    for (let j = i + 1; j < execLoads.length; j++) {
+      const b = execLoads[j]!;
+      const bFileEnd = b.fileOffset + b.fileSize;
+      const bVaEnd = b.vaddr + Math.max(b.fileSize, b.memSize);
+      if (a.fileOffset < bFileEnd && b.fileOffset < aFileEnd) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "executable PT_LOAD segments " + String(a.index) + " and " + String(b.index) +
+            " overlap in file offsets",
+        };
+      }
+      if (a.vaddr < bVaEnd && b.vaddr < aVaEnd) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "executable PT_LOAD segments " + String(a.index) + " and " + String(b.index) +
+            " overlap in virtual addresses",
+        };
+      }
+    }
+  }
+
+  const spanLen = length > 0 ? length : 1;
+  const rangeEnd = fileOffset + spanLen;
+  let matched: ExecLoadSeg | null = null;
+  for (let i = 0; i < execLoads.length; i++) {
+    const seg = execLoads[i]!;
+    const segFileEnd = seg.fileOffset + seg.fileSize;
+    if (fileOffset >= seg.fileOffset && rangeEnd <= segFileEnd) {
+      if (matched !== null) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "range [" + String(fileOffset) + ", " + String(rangeEnd) +
+            ") maps ambiguously across multiple executable PT_LOAD segments",
+        };
+      }
+      matched = seg;
+    }
+  }
+  if (matched === null) {
+    return {
+      ok: false,
+      code: "elf-range-unmapped",
+      message:
+        "range [" + String(fileOffset) + ", " + String(rangeEnd) +
+        ") is not contained in any executable PT_LOAD segment",
+    };
+  }
+  return { ok: true, vaddr: matched.vaddr + (fileOffset - matched.fileOffset) };
 }
 
 export function hasElfMagic(bytes: readonly number[]): boolean {
@@ -742,7 +1051,23 @@ type EnvelopePin = {
   sha256: string;
   hasCpuGate?: boolean;
   cpuGateLevel?: "x86-64-v3" | "x86-64-v4";
+  tableDrivenGate?: boolean;
 };
+
+function hasTableDrivenX64GatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (image === null || offset < 0 || offset + 3 > image.length) return false;
+  return image[offset] === 0x4c && image[offset + 1] === 0x8b && image[offset + 2] === 0x1d;
+}
+
+function hasTableDrivenArm64GatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (image === null || offset < 0 || offset + 4 > image.length) return false;
+  return (
+    image[offset] === 0xe9 &&
+    image[offset + 1] === 0x03 &&
+    image[offset + 2] === 0x40 &&
+    image[offset + 3] === 0xf9
+  );
+}
 
 function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): boolean {
   if (image === null || offset < 0 || offset + 4 > image.length) return false;
@@ -805,6 +1130,16 @@ function envelopePinFor(
     }
     if (elfType === ET_DYN) {
       if (entry === PIE_CET_ENVELOPE_VA) {
+        if (hasTableDrivenX64GatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: PIE_CET_ENVELOPE_VA,
+            scratchOffset: 0x2000,
+            bytes: PIE_GATED_CET_ENVELOPE_BYTES,
+            sha256: PIE_GATED_CET_ENVELOPE_SHA256,
+            hasCpuGate: true,
+            tableDrivenGate: true,
+          };
+        }
         if (hasAvx512GatePrefix(image, envelopeFileOffset + 4)) {
           return {
             vaddr: PIE_CET_ENVELOPE_VA,
@@ -830,6 +1165,16 @@ function envelopePinFor(
           scratchOffset: 0x2000,
           bytes: PIE_CET_ENVELOPE_BYTES,
           sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      if (hasTableDrivenX64GatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: PIE_GATED_ENVELOPE_BYTES,
+          sha256: PIE_GATED_ENVELOPE_SHA256,
+          hasCpuGate: true,
+          tableDrivenGate: true,
         };
       }
       if (hasAvx512GatePrefix(image, envelopeFileOffset)) {
@@ -867,11 +1212,31 @@ function envelopePinFor(
     }
     if (elfType === ET_DYN) {
       if (entry === ARM64_PIE_BTI_ENVELOPE_VA) {
+        if (hasTableDrivenArm64GatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: ARM64_PIE_BTI_ENVELOPE_VA,
+            scratchOffset: 0x20000,
+            bytes: ARM64_PIE_BTI_GATED_ENVELOPE_BYTES,
+            sha256: ARM64_PIE_BTI_GATED_ENVELOPE_SHA256,
+            hasCpuGate: true,
+            tableDrivenGate: true,
+          };
+        }
         return {
           vaddr: ARM64_PIE_BTI_ENVELOPE_VA,
           scratchOffset: 0x20000,
           bytes: ARM64_PIE_BTI_ENVELOPE_BYTES,
           sha256: ARM64_PIE_BTI_ENVELOPE_SHA256,
+        };
+      }
+      if (hasTableDrivenArm64GatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: ARM64_PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: ARM64_PIE_GATED_ENVELOPE_BYTES,
+          sha256: ARM64_PIE_GATED_ENVELOPE_SHA256,
+          hasCpuGate: true,
+          tableDrivenGate: true,
         };
       }
       return {
@@ -895,8 +1260,12 @@ function envelopePinsConsistent(): boolean {
     digest(PIE_AVX2_CET_ENVELOPE_BYTES) === PIE_AVX2_CET_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_ENVELOPE_BYTES) === PIE_AVX512_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_CET_ENVELOPE_BYTES) === PIE_AVX512_CET_ENVELOPE_SHA256 &&
+    digest(PIE_GATED_ENVELOPE_BYTES) === PIE_GATED_ENVELOPE_SHA256 &&
+    digest(PIE_GATED_CET_ENVELOPE_BYTES) === PIE_GATED_CET_ENVELOPE_SHA256 &&
     digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256 &&
-    digest(ARM64_PIE_BTI_ENVELOPE_BYTES) === ARM64_PIE_BTI_ENVELOPE_SHA256
+    digest(ARM64_PIE_BTI_ENVELOPE_BYTES) === ARM64_PIE_BTI_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_GATED_ENVELOPE_BYTES) === ARM64_PIE_GATED_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_BTI_GATED_ENVELOPE_BYTES) === ARM64_PIE_BTI_GATED_ENVELOPE_SHA256
   );
 }
 
@@ -915,25 +1284,35 @@ type GnuPropertyResult =
   | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean; isa1Needed: number }
   | { ok: false; offset: number; message: string };
 
+const ARM64_PAD_CALL = 1;
+const ARM64_PAD_JUMP = 2;
+
+/**
+ * Classifies the 4-byte A64 word at `at` into `{ ARM64_PAD_CALL, ARM64_PAD_JUMP }` bits:
+ * - `bti c` (`0xd503245f`), `paciasp` (`0xd503233f`), `pacibsp` (`0xd503237f`) -> `ARM64_PAD_CALL`
+ * - `bti j` (`0xd503249f`) -> `ARM64_PAD_JUMP`
+ * - `bti jc` (`0xd50324df`) -> `ARM64_PAD_CALL | ARM64_PAD_JUMP`
+ * - bare `bti` (`0xd503241f`) or any other word -> `0`
+ */
+function arm64LandingPadKindAt(image: readonly number[], at: number): number {
+  if (at < 0 || at + 4 > image.length) return 0;
+  const word = readU32(image, at);
+  if (word === 0xd503245f || word === 0xd503233f || word === 0xd503237f) return ARM64_PAD_CALL;
+  if (word === 0xd503249f) return ARM64_PAD_JUMP;
+  if (word === 0xd50324df) return ARM64_PAD_CALL | ARM64_PAD_JUMP;
+  return 0;
+}
+
 /** True when the 4-byte A64 word at `at` is a valid BTI call landing pad (`bti c`/`bti jc`/`paciasp`/`pacibsp`). */
 function hasArm64CallLandingAt(image: readonly number[], at: number): boolean {
-  if (at < 0 || at + 4 > image.length) return false;
-  const word = readU32(image, at);
-  return word === 0xd503245f || word === 0xd50324df || word === 0xd503233f || word === 0xd503237f;
+  return (arm64LandingPadKindAt(image, at) & ARM64_PAD_CALL) !== 0;
 }
 
 /** True when the 4-byte A64 word at `at` is any BTI landing pad (`bti*` or implicit `paciasp`/`pacibsp`). */
 function hasArm64LandingPadAt(image: readonly number[], at: number): boolean {
   if (at < 0 || at + 4 > image.length) return false;
   const word = readU32(image, at);
-  return (
-    word === 0xd503241f ||
-    word === 0xd503245f ||
-    word === 0xd503249f ||
-    word === 0xd50324df ||
-    word === 0xd503233f ||
-    word === 0xd503237f
-  );
+  return word === 0xd503241f || arm64LandingPadKindAt(image, at) !== 0;
 }
 
 /**
@@ -1344,6 +1723,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         guard_gaps: false,
         cet_ibt: false,
         cet_shstk: false,
+        cet_marker_present: false,
+        cet_runtime_enforced: "unverified",
         entry_endbr64: false,
       },
     },
@@ -1736,6 +2117,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     isa1Needed = parsedProp.isa1Needed;
     base.elf.hardening.cet_ibt = parsedProp.ibt;
     base.elf.hardening.cet_shstk = parsedProp.shstk;
+    base.elf.hardening.cet_marker_present = parsedProp.ibt && parsedProp.shstk;
     if (arch.id === AARCH64_ARCH.id) {
       base.elf.hardening.arm64_bti = parsedProp.arm64Bti;
       base.elf.hardening.arm64_pac = parsedProp.arm64Pac;
@@ -1780,6 +2162,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   let envelopeLen = 0;
   let pinnedHasCpuGate = false;
   let pinnedCpuGateLevel: "x86-64-v3" | "x86-64-v4" | null = null;
+  let pinnedTableDrivenGate = false;
+  let pinnedGateFeatureMask = 0;
   let standaloneGateSpan: { seg: LoadSegment; offset: number; vaddr: number; len: number } | null = null;
   if (layout === "envelope") {
     const basePin = envelopePinFor(arch, type, entry);
@@ -1809,6 +2193,59 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     const pin = envelopePinFor(arch, type, entry, image, envelopeSeg.fileOffset) ?? basePin;
     pinnedHasCpuGate = pin.hasCpuGate === true;
     pinnedCpuGateLevel = pin.cpuGateLevel ?? null;
+    pinnedTableDrivenGate = pin.tableDrivenGate === true;
+    if (pinnedTableDrivenGate) {
+      let descFileOff = -1;
+      for (const seg of loads) {
+        if (
+          GATED_ENVELOPE_DESCRIPTOR_VA >= seg.vaddr &&
+          GATED_ENVELOPE_DESCRIPTOR_VA + 16 <= seg.vaddr + seg.fileSize
+        ) {
+          if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || (seg.flags & PF_X) !== 0) {
+            return refuse(
+              "elf-missing-cpu-gate",
+              "gated startup envelope feature descriptor at 0x0f00 must reside in a read-only non-executable PT_LOAD segment",
+              null,
+              "CPU feature gate",
+            );
+          }
+          descFileOff = seg.fileOffset + (GATED_ENVELOPE_DESCRIPTOR_VA - seg.vaddr);
+          break;
+        }
+      }
+      if (descFileOff < 0 || descFileOff + 16 > image.length) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "gated startup envelope is missing its 16-byte read-only feature descriptor at VA 0x0f00",
+          null,
+          "CPU feature gate",
+        );
+      }
+      const reqLo = readU32(image, descFileOff);
+      const sveVlLo = readU32(image, descFileOff + 8);
+      const sveVlHi = readU32(image, descFileOff + 12);
+      if (arch.id === X86_64_ARCH.id && (sveVlLo !== 0 || sveVlHi !== 0)) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "x86-64 gated envelope reserved descriptor word at 0x0f08 must be zero",
+          descFileOff + 8,
+          "CPU feature gate",
+        );
+      }
+      if (
+        arch.id === AARCH64_ARCH.id &&
+        (reqLo & (ARM64_FEAT_SVE | ARM64_FEAT_SVE2)) !== 0 &&
+        ((sveVlLo & 0xffff) === 0 || (sveVlLo >>> 16) !== 0 || sveVlHi !== 0)
+      ) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "AArch64 SVE gated envelope must declare a valid non-empty 16-bit proved_sve_vl_mask at VA 0x0f08",
+          descFileOff + 8,
+          "CPU feature gate",
+        );
+      }
+      pinnedGateFeatureMask = reqLo >>> 0;
+    }
     base.elf.envelope = {
       vaddr: pin.vaddr,
       file_offset: envelopeSeg.fileOffset,
@@ -2201,6 +2638,96 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     );
   }
 
+  const dataRanges = options.dataRanges ?? [];
+  if (dataRanges.length > MAX_ELF_RANGES) {
+    return refuse(
+      "elf-region",
+      "declared data range count exceeds the " + String(MAX_ELF_RANGES) + "-range bound",
+      null,
+      "range layout",
+    );
+  }
+  for (const dr of dataRanges) {
+    if (seenIds.has(dr.range_id)) {
+      return refuse("elf-region", "range id " + dr.range_id + " is declared twice", null, "range layout");
+    }
+    seenIds.add(dr.range_id);
+    if (dr.file_offset < 0 || dr.capacity <= 0 || dr.used_length < 0 || dr.used_length > dr.capacity) {
+      return refuse("elf-region", "data range " + dr.range_id + " has invalid bounds", null, "range layout");
+    }
+    const drStart = dr.file_offset;
+    const drEnd = dr.file_offset + dr.capacity;
+    if (drEnd > image.length) {
+      return refuse(
+        "image-truncated",
+        "data range " + dr.range_id + " ends at " + String(drEnd) + ", past the image's " + String(image.length) + " bytes",
+        drStart,
+        "range layout",
+      );
+    }
+    for (const seg of executable) {
+      const segPageStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
+      const segPageEnd = Math.ceil((seg.fileOffset + seg.fileSize) / arch.pageBytes) * arch.pageBytes;
+      if (drStart < segPageEnd && segPageStart < drEnd) {
+        return refuse(
+          "data-range-executable",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps executable PT_LOAD segment " + String(seg.index) +
+            " page range [" + String(segPageStart) + ", " + String(segPageEnd) + ")",
+          drStart,
+          "data range non-executability",
+        );
+      }
+    }
+    // Data ranges must never overlap the ELF64 header, program headers, section headers, or
+    // PT_GNU_PROPERTY note, otherwise data writes could alter segment load biases or hardening
+    // metadata while per-range call verification still sees the pre-edit layout.
+    if (drStart < ELF_HEADER_BYTES) {
+      return refuse(
+        "data-range-elf-header",
+        "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+          ") overlaps ELF64 header [0, " + String(ELF_HEADER_BYTES) + ")",
+        drStart,
+        "ELF header immutability",
+      );
+    }
+    const phTableEnd = phoff + phnum * PROGRAM_HEADER_BYTES;
+    if (drStart < phTableEnd && phoff < drEnd) {
+      return refuse(
+        "data-range-elf-header",
+        "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+          ") overlaps ELF64 program header table [" + String(phoff) + ", " + String(phTableEnd) + ")",
+        drStart,
+        "ELF header immutability",
+      );
+    }
+    if (shnum > 0) {
+      const shTableEnd = shoff + shnum * SECTION_HEADER_BYTES;
+      if (drStart < shTableEnd && shoff < drEnd) {
+        return refuse(
+          "data-range-elf-header",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps ELF64 section header table [" + String(shoff) + ", " + String(shTableEnd) + ")",
+          drStart,
+          "ELF header immutability",
+        );
+      }
+    }
+    if (propertyHeader !== null) {
+      const propStart = propertyHeader.fileOffset;
+      const propEnd = propertyHeader.fileOffset + propertyHeader.fileSize;
+      if (drStart < propEnd && propStart < drEnd) {
+        return refuse(
+          "data-range-elf-header",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps PT_GNU_PROPERTY note [" + String(propStart) + ", " + String(propEnd) + ")",
+          drStart,
+          "ELF header immutability",
+        );
+      }
+    }
+  }
+
   if (layout === "standalone") {
     if (arch.insnAlign > 1 && entry % arch.insnAlign !== 0) {
       return refuse(
@@ -2245,7 +2772,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
   // to the executable image size and avoiding hashing non-audited catalog placements.
   if (pendingAuditedCatalog.length > 0) {
-    const auditedPrimitives = auditedSyscallPrimitives();
+    const auditedPrimitives = auditedSyscallPrimitives(options.catalogRegistry);
     for (let i = 0; i < pendingAuditedCatalog.length; i++) {
       const item = pendingAuditedCatalog[i]!;
       const range = item.range;
@@ -2285,6 +2812,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   const cetPolicy: ElfCetPolicy = options.cet ?? "optional";
   const btiPacPolicy: ElfCetPolicy = options.btiPac ?? "optional";
+  const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();
+  const activeProfile = options.profile ?? null;
+  let elfRoRegions: RoDataRegion[] | null = null;
+  const certifiedJumpTableSpans = new Set<string>();
+  const certifiedIndirectJumpOffsets = new Set<number>();
+  const certifiedJumpTableTargetVas = new Set<number>();
+
   /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
    * as a set, and a list longer than the image's byte count (the most distinct addresses an
    * image can hold) is refused before the lookup table is built. */
@@ -2298,6 +2832,131 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     );
   }
   const indirectTargets = new Set<number>(declaredTargets);
+
+  // Collect every external interior entry (`rel > 0`) into each span — from cross-span direct
+  // branches/calls, `e_entry`, declared `indirectTargets`, and `allowed_edges` — BEFORE jump-table
+  // certification using O(log S) span lookup so no cross-span branch can bypass a span's bounds
+  // guard, dispatch setup, AArch64 `adrp+add` pair, or syscall policy.
+  const interiorEntriesBySpan = new Map<string, Set<number>>();
+  const addInteriorEntry = (spanId: string, rel: number): void => {
+    if (rel <= 0) return;
+    let set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined) {
+      set = new Set<number>();
+      interiorEntriesBySpan.set(spanId, set);
+    }
+    set.add(rel);
+  };
+  const nonEmptySpansByVa = spans.filter((sp) => sp.used > 0).sort((a, b) => a.vaddr - b.vaddr);
+  const findSpanContainingVa = (va: number): (typeof nonEmptySpansByVa)[number] | null => {
+    let lo = 0;
+    let hi = nonEmptySpansByVa.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const cand = nonEmptySpansByVa[mid]!;
+      if (va < cand.vaddr) {
+        hi = mid - 1;
+      } else if (va >= cand.vaddr + cand.used) {
+        lo = mid + 1;
+      } else {
+        return cand;
+      }
+    }
+    return null;
+  };
+  const entrySpan = findSpanContainingVa(entry);
+  if (entrySpan !== null && entry > entrySpan.vaddr) {
+    addInteriorEntry(entrySpan.id, entry - entrySpan.vaddr);
+  }
+  for (const target of indirectTargets) {
+    const tSpan = findSpanContainingVa(target);
+    if (tSpan !== null && target > tSpan.vaddr) {
+      addInteriorEntry(tSpan.id, target - tSpan.vaddr);
+    }
+  }
+  for (let si = 0; si < nonEmptySpansByVa.length; si++) {
+    const span = nonEmptySpansByVa[si]!;
+    const edges = allowedEdgesBySpan.get(span.id);
+    if (edges !== undefined) {
+      for (const edge of edges) {
+        if (edge > 0 && edge < span.used) addInteriorEntry(span.id, edge);
+      }
+    }
+  }
+  for (let si = 0; si < nonEmptySpansByVa.length; si++) {
+    const srcSpan = nonEmptySpansByVa[si]!;
+    const srcBytes: number[] = [];
+    for (let i = srcSpan.offset; i < srcSpan.offset + srcSpan.used; i++) {
+      srcBytes.push(image[i] as number);
+    }
+    const srcDec = decodeSpanMemoized(decodeMemo, arch, srcSpan.offset, srcBytes);
+    if (srcDec.ok === false) continue;
+    for (let i = 0; i < srcDec.insns.length; i++) {
+      const insn = srcDec.insns[i]!;
+      if (insn.branchTarget === null) continue;
+      const targetVa = srcSpan.vaddr + insn.branchTarget;
+      const dstSpan = findSpanContainingVa(targetVa);
+      if (dstSpan !== null && dstSpan.id !== srcSpan.id && targetVa > dstSpan.vaddr) {
+        addInteriorEntry(dstSpan.id, targetVa - dstSpan.vaddr);
+      }
+    }
+  }
+  const extraEntriesForSpan = (spanId: string): number[] | null => {
+    const set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined || set.size === 0) return null;
+    return Array.from(set).sort((a, b) => a - b);
+  };
+
+  // Certify read-only constant jump tables BEFORE the CET and BTI landing-pad scans so
+  // every certified jump-table target VA is registered as an authorized jump landing site
+  // (requiring `endbr64` under CET or `bti j`/`bti jc` under BTI/PAC) while any uncertified
+  // or stray landing pad still fails closed.
+  if (activeProfile !== null && isProjectSupportedProfile(activeProfile.id)) {
+    for (const span of spans) {
+      if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
+        continue;
+      }
+      const spanBytes: number[] = [];
+      for (let i = span.offset; i < span.offset + span.used; i++) {
+        spanBytes.push(image[i] as number);
+      }
+      const dec = decodeSpanMemoized(decodeMemo, arch, span.offset, spanBytes);
+      if (dec.ok === false) continue;
+      const indirectOffsets: number[] = [];
+      for (let i = 0; i < dec.insns.length; i++) {
+        const insn = dec.insns[i]!;
+        if (insn.opClass === "jmp_indirect") {
+          indirectOffsets.push(span.offset + insn.offset);
+        }
+      }
+      if (indirectOffsets.length === 0) continue;
+      if (elfRoRegions === null) {
+        elfRoRegions = extractElfRoRegions(image, segments);
+      }
+      if (elfRoRegions.length === 0) continue;
+      const jtCtx: JumpTableContext = {
+        codeVa: span.vaddr,
+        roRegions: elfRoRegions,
+        isPie: type === ET_DYN,
+      };
+      const cert = certifyJumpTablesSelfContained(
+        dec.insns,
+        spanBytes.length,
+        activeProfile,
+        jtCtx,
+        extraEntriesForSpan(span.id),
+      );
+      if (cert.ok && cert.jumpTables > 0) {
+        certifiedJumpTableSpans.add(span.id);
+        for (let k = 0; k < indirectOffsets.length; k++) {
+          certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
+        }
+        for (let t = 0; t < cert.jumpTableTargets.length; t++) {
+          certifiedJumpTableTargetVas.add(span.vaddr + (cert.jumpTableTargets[t] as number));
+        }
+      }
+    }
+  }
   if (cetPolicy === "required") {
     if (base.elf.hardening.cet_ibt === false || base.elf.hardening.cet_shstk === false) {
       return refuse(
@@ -2340,6 +2999,24 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     for (const target of indirectTargets) {
       declaredLanding.add(target);
+    }
+    for (const jtVa of certifiedJumpTableTargetVas) {
+      declaredLanding.add(jtVa);
+      let jtOff: number | null = null;
+      for (const seg of executable) {
+        if (jtVa >= seg.vaddr && jtVa + 4 <= seg.vaddr + seg.fileSize) {
+          jtOff = seg.fileOffset + (jtVa - seg.vaddr);
+          break;
+        }
+      }
+      if (jtOff === null || !hasEndbr64At(image, jtOff)) {
+        return refuse(
+          "elf-cet",
+          "CET required: certified jump-table target 0x" + jtVa.toString(16) + " lacks endbr64 landing pad (f3 0f 1e fa)",
+          jtOff,
+          "CET indirect targets",
+        );
+      }
     }
     const execByVa = executable.slice().sort((a, b) => a.vaddr - b.vaddr);
     const readExecByteAtVa = (va: number): { byte: number; fileOffset: number } | null => {
@@ -2418,18 +3095,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "AArch64 BTI entry",
       );
     }
-    const declaredLanding = new Set<number>();
-    declaredLanding.add(entry);
+    const allowedPadMaskByVa = new Map<number, number>();
+    const addAllowedPad = (va: number, bit: number): void => {
+      allowedPadMaskByVa.set(va, (allowedPadMaskByVa.get(va) ?? 0) | bit);
+    };
+    addAllowedPad(entry, ARM64_PAD_CALL);
     for (const span of spans) {
       if (span.used === 0) continue;
-      declaredLanding.add(span.vaddr);
+      addAllowedPad(span.vaddr, ARM64_PAD_CALL);
       const spanEdges = allowedEdgesBySpan.get(span.id);
       if (spanEdges !== undefined) {
-        for (const edge of spanEdges) declaredLanding.add(span.vaddr + edge);
+        for (const edge of spanEdges) addAllowedPad(span.vaddr + edge, ARM64_PAD_CALL);
       }
     }
     for (const target of indirectTargets) {
-      declaredLanding.add(target);
+      addAllowedPad(target, ARM64_PAD_CALL);
       let targetOff: number | null = null;
       for (const seg of executable) {
         if (target >= seg.vaddr && target + 4 <= seg.vaddr + seg.fileSize) {
@@ -2440,8 +3120,26 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (targetOff === null || !hasArm64CallLandingAt(image, targetOff)) {
         return refuse(
           "elf-bti-pac",
-          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI landing pad",
+          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI call landing pad",
           targetOff,
+          "AArch64 BTI indirect targets",
+        );
+      }
+    }
+    for (const jtVa of certifiedJumpTableTargetVas) {
+      addAllowedPad(jtVa, ARM64_PAD_JUMP);
+      let jtOff: number | null = null;
+      for (const seg of executable) {
+        if (jtVa >= seg.vaddr && jtVa + 4 <= seg.vaddr + seg.fileSize) {
+          jtOff = seg.fileOffset + (jtVa - seg.vaddr);
+          break;
+        }
+      }
+      if (jtOff === null || (arm64LandingPadKindAt(image, jtOff) & ARM64_PAD_JUMP) === 0) {
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: certified jump-table target 0x" + jtVa.toString(16) + " lacks a valid BTI jump landing pad (bti j/jc)",
+          jtOff,
           "AArch64 BTI indirect targets",
         );
       }
@@ -2452,14 +3150,26 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       for (let at = segStart; at + 4 <= segEnd; at += 4) {
         if (!hasArm64LandingPadAt(image, at)) continue;
         const landingVa = seg.vaddr + (at - segStart);
-        if (declaredLanding.has(landingVa)) continue;
-        return refuse(
-          "elf-bti-pac",
-          "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
-            " (address 0x" + landingVa.toString(16) + ")",
-          at,
-          "AArch64 BTI indirect targets",
-        );
+        const allowedMask = allowedPadMaskByVa.get(landingVa) ?? 0;
+        if (allowedMask === 0) {
+          return refuse(
+            "elf-bti-pac",
+            "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
+              " (address 0x" + landingVa.toString(16) + ")",
+            at,
+            "AArch64 BTI indirect targets",
+          );
+        }
+        const actualMask = arm64LandingPadKindAt(image, at);
+        if (actualMask === 0 || (actualMask & ~allowedMask) !== 0) {
+          return refuse(
+            "elf-bti-pac",
+            "BTI/PAC required: landing pad kind mismatch at image offset " + String(at) +
+              " (address 0x" + landingVa.toString(16) + "): pad grants unexpected indirect target class",
+            at,
+            "AArch64 BTI indirect targets",
+          );
+        }
       }
     }
   }
@@ -2475,7 +3185,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeForArch(arch, bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.offset, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
@@ -2493,7 +3203,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         const isAllowedStart =
           insn.offset === 0 ||
           spanEdges.has(insn.offset) ||
-          indirectTargets.has(va);
+          indirectTargets.has(va) ||
+          certifiedJumpTableTargetVas.has(va);
         if (!isAllowedStart) {
           return refuse(
             "elf-cet",
@@ -2707,7 +3418,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
     customPolicy === undefined
-      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls, entry)
+      ? syscallPolicy(
+          syscallSpans,
+          arch,
+          options.allowedSyscalls,
+          entry,
+          certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
+          decodeMemo,
+          layout === "standalone",
+        )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
@@ -2721,9 +3440,49 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
+  let hasAllocSyscallSite = false;
+  for (let i = 0; i < policy.sites.length; i++) {
+    const sName = policy.sites[i]!.syscall_name ?? null;
+    if (sName === "mmap" || sName === "munmap") {
+      hasAllocSyscallSite = true;
+      break;
+    }
+  }
+  const runAllocLiveness =
+    options.checkAllocLiveness === true ||
+    (options.checkAllocLiveness !== false && hasAllocSyscallSite);
+  if (runAllocLiveness) {
+    const allocSpans: AllocLivenessSpan[] = [];
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding") continue;
+      allocSpans.push({
+        span_id: sp.span_id,
+        kind: sp.kind,
+        vaddr: sp.vaddr,
+        file_offset: sp.file_offset,
+        bytes: sp.bytes,
+      });
+    }
+    const allocRes = verifyAllocLiveness(allocSpans, arch, policy.sites);
+    if (allocRes.ok === false) {
+      // When auto-triggered by a linked catalog mmap/munmap span that is unreachable from authored code,
+      // only fail on `alloc-no-sites-resolved` when the caller explicitly requested checkAllocLiveness.
+      if (options.checkAllocLiveness === true || allocRes.code !== "alloc-no-sites-resolved") {
+        return {
+          ...base,
+          code: allocRes.code,
+          message: allocRes.message,
+          offset: allocRes.offset,
+          bytesHex: allocRes.bytesHex,
+          violatedInvariant: "alloc liveness",
+        };
+      }
+    }
+  }
+
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
   // all authored and catalog executable spans.
-  const activeProfile = options.profile ?? null;
   if (activeProfile !== null && !isProjectSupportedProfile(activeProfile.id)) {
     return refuse(
       "profile-verify-only",
@@ -2733,15 +3492,24 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     );
   }
   let elfMaxCpuLevel: CpuLevel = arch.id === AARCH64_ARCH.id ? "armv8-a" : "x86-64-v1";
+  let elfRequiredFeatureMask = 0;
   for (const span of spans) {
     if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
       continue;
+    }
+    const spanRawBytes = image.slice(span.offset, span.offset + span.used);
+    if (arch.id === X86_64_ARCH.id) {
+      const scanFeat = scanX64RequiredIsaBytes(spanRawBytes, false);
+      if (scanFeat.ok) elfRequiredFeatureMask = (elfRequiredFeatureMask | scanFeat.featuresMask) >>> 0;
+    } else if (arch.id === AARCH64_ARCH.id) {
+      const scanFeat = scanArm64RequiredFeatures(spanRawBytes, false);
+      if (scanFeat.ok) elfRequiredFeatureMask = (elfRequiredFeatureMask | scanFeat.featuresMask) >>> 0;
     }
     const bytes: number[] = [];
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeForArch(arch, bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.offset, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
@@ -2751,16 +3519,36 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "inline data",
       );
     }
+    let spanNeedsJumpTableCert = false;
     for (const insn of decoded.insns) {
       if (activeProfile !== null && insn.opClass !== "syscall") {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
-          return refuse(
-            "elf-isa-profile-violation",
-            "range " + span.id + " at offset +" + String(insn.offset) + ": " + verdict.message,
-            span.offset + insn.offset,
-            "ISA profile",
-          );
+          // Defer AArch64 `adr`/`adrp` and `br` to post-flow self-contained certification;
+          // hardened images (`btiPac: "required"`) already enforced `{PAD_CALL, PAD_JUMP}`
+          // landing pads on every certified jump-table target above.
+          const deferArm64RoAdr =
+            arch.id === AARCH64_ARCH.id &&
+            insn.opClass === "adr" &&
+            (insn.opName === "adr" || insn.opName === "adrp") &&
+            insn.dstReg !== "x18";
+          const deferArm64JumpTableBr =
+            arch.id === AARCH64_ARCH.id &&
+            insn.opClass === "jmp_indirect" &&
+            insn.opName === "br" &&
+            insn.srcReg !== "x18";
+          if (deferArm64RoAdr || deferArm64JumpTableBr) {
+            spanNeedsJumpTableCert = true;
+          } else {
+            return refuse(
+              "elf-isa-profile-violation",
+              "range " + span.id + " at offset +" + String(insn.offset) + ": " + verdict.message,
+              span.offset + insn.offset,
+              "ISA profile",
+            );
+          }
+        } else if (insn.opClass === "jmp_indirect") {
+          spanNeedsJumpTableCert = true;
         }
       }
       if (arch.id === X86_64_ARCH.id) {
@@ -2812,7 +3600,44 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         }
       }
     }
+    if (spanNeedsJumpTableCert && activeProfile !== null && !certifiedJumpTableSpans.has(span.id)) {
+      if (elfRoRegions === null) {
+        elfRoRegions = extractElfRoRegions(image, segments);
+      }
+      const jtCtx: JumpTableContext | null =
+        elfRoRegions.length > 0
+          ? { codeVa: span.vaddr, roRegions: elfRoRegions, isPie: type === ET_DYN }
+          : null;
+      const cert = certifyJumpTablesSelfContained(
+        decoded.insns,
+        bytes.length,
+        activeProfile,
+        jtCtx,
+        extraEntriesForSpan(span.id),
+      );
+      if (cert.ok === false) {
+        return refuse(
+          cert.code,
+          "range " + span.id + " at offset +" + String(cert.offset) + ": " + cert.message,
+          span.offset + cert.offset,
+          cert.violatedInvariant,
+        );
+      }
+    }
   }
+  if (arch.id === X86_64_ARCH.id) {
+    elfRequiredFeatureMask = (elfRequiredFeatureMask | x64LevelToFeatureMask(elfMaxCpuLevel)) >>> 0;
+  }
+  const legacyGateMask =
+    arch.id === X86_64_ARCH.id
+      ? pinnedCpuGateLevel === "x86-64-v4"
+        ? X64_FEAT_V2 | X64_FEAT_V3 | X64_FEAT_V4
+        : pinnedHasCpuGate && !pinnedTableDrivenGate
+          ? X64_FEAT_V2 | X64_FEAT_V3
+          : 0
+      : 0;
+  const effectiveGateMask = pinnedTableDrivenGate ? pinnedGateFeatureMask : legacyGateMask;
+
   if (
     arch.id === X86_64_ARCH.id &&
     (elfMaxCpuLevel === "x86-64-v2" || elfMaxCpuLevel === "x86-64-v3" || elfMaxCpuLevel === "x86-64-v4")
@@ -2834,7 +3659,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     const gateSuffices =
       options.hasCpuGate === true ||
-      (elfMaxCpuLevel === "x86-64-v4" ? pinnedCpuGateLevel === "x86-64-v4" : pinnedHasCpuGate);
+      (effectiveGateMask & x64LevelToFeatureMask(elfMaxCpuLevel)) === x64LevelToFeatureMask(elfMaxCpuLevel);
     if (!gateSuffices) {
       return refuse(
         "elf-missing-cpu-gate",
@@ -2844,11 +3669,876 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
     }
   }
+  if (
+    options.hasCpuGate !== true &&
+    elfRequiredFeatureMask !== 0 &&
+    (effectiveGateMask & elfRequiredFeatureMask) !== elfRequiredFeatureMask
+  ) {
+    const missingBits = (elfRequiredFeatureMask & ~effectiveGateMask) >>> 0;
+    const archKey: "linux-x86_64" | "linux-aarch64" = arch.id === AARCH64_ARCH.id ? "linux-aarch64" : "linux-x86_64";
+    const missingNames = formatFeatureMask(archKey, missingBits);
+    return refuse(
+      "elf-missing-cpu-gate",
+      "ELF requires CPU features [" +
+        (missingNames.length > 0 ? missingNames.join(", ") : "0x" + missingBits.toString(16)) +
+        "] not covered by its pinned startup feature gate",
+      null,
+      "CPU feature gate",
+    );
+  }
 
   return {
     ...base,
     ok: true,
     code: "verified",
     message: "ELF64 image verified",
+  };
+}
+
+const PT_GNU_EH_FRAME = 0x6474e550;
+const DT_NULL = 0;
+const DT_BIND_NOW = 24;
+const DT_FLAGS = 30;
+const DT_FLAGS_1 = 0x6ffffffb;
+const DF_BIND_NOW = 0x8;
+const DF_1_NOW = 0x1;
+const MAX_HARDENING_PHNUM = 1024;
+const MAX_HARDENING_INTERP_BYTES = 256;
+const MAX_HARDENING_DYNAMIC_ENTRIES = 4096;
+const MAX_HARDENING_NOTE_BYTES = 65536;
+
+function u16Le(buf: Uint8Array, off: number): number {
+  return (buf[off] as number) | ((buf[off + 1] as number) << 8);
+}
+
+function u32Le(buf: Uint8Array, off: number): number {
+  return (
+    ((buf[off] as number) |
+      ((buf[off + 1] as number) << 8) |
+      ((buf[off + 2] as number) << 16) |
+      ((buf[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function u64LeSafe(buf: Uint8Array, off: number): number | null {
+  const lo = u32Le(buf, off);
+  const hi = u32Le(buf, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function parseGnuPropertyNoteBytes(
+  image: Uint8Array,
+  start: number,
+  size: number,
+): GnuPropertyResult {
+  if (size > MAX_HARDENING_NOTE_BYTES) {
+    return {
+      ok: false,
+      offset: start,
+      message: `PT_GNU_PROPERTY note (${String(size)} bytes) exceeds ${String(MAX_HARDENING_NOTE_BYTES)}-byte bound`,
+    };
+  }
+  const end = start + size;
+  if (size < 16 || end > image.length || size % 8 !== 0) {
+    return {
+      ok: false,
+      offset: start,
+      message: "PT_GNU_PROPERTY note must be at least 16 bytes, 8-byte aligned, and inside the image",
+    };
+  }
+  let pos = start;
+  let foundPropertyNote = false;
+  let feature1Seen = false;
+  let feature1And = 0xffffffff;
+  let isa1NeededOr = 0;
+  let arm64Feature1Seen = false;
+  let arm64Feature1And = 0xffffffff;
+  while (pos < end) {
+    if (pos + 12 > end) {
+      return { ok: false, offset: pos, message: "truncated Elf64_Nhdr inside PT_GNU_PROPERTY" };
+    }
+    const namesz = u32Le(image, pos);
+    const descsz = u32Le(image, pos + 4);
+    const ntype = u32Le(image, pos + 8);
+    const namePos = pos + 12;
+    if (namesz > end - namePos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note name inside PT_GNU_PROPERTY" };
+    }
+    // ELF64 PT_GNU_PROPERTY aligns header+name to 8 bytes (matching Linux fs/binfmt_elf.c & glibc dl-prop.h).
+    const headerAndNameAligned = Math.ceil((12 + namesz) / 8) * 8;
+    if (headerAndNameAligned > end - pos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
+    const descPos = pos + headerAndNameAligned;
+    if (descsz > end - descPos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
+    const descAligned = Math.ceil(descsz / 8) * 8;
+    if (descAligned > end - descPos) {
+      return { ok: false, offset: pos, message: "truncated note padding inside PT_GNU_PROPERTY" };
+    }
+    const nextNote = descPos + descAligned;
+    const isGnu =
+      namesz === 4 &&
+      (image[namePos] as number) === 0x47 &&
+      (image[namePos + 1] as number) === 0x4e &&
+      (image[namePos + 2] as number) === 0x55 &&
+      (image[namePos + 3] as number) === 0x00;
+    if (isGnu && ntype === NT_GNU_PROPERTY_TYPE_0) {
+      foundPropertyNote = true;
+      let p = descPos;
+      const descEnd = descPos + descsz;
+      while (p < descEnd) {
+        if (p + 8 > descEnd) {
+          return { ok: false, offset: p, message: "truncated GNU property header inside PT_GNU_PROPERTY" };
+        }
+        const prType = u32Le(image, p);
+        const prDatasz = u32Le(image, p + 4);
+        const dataPos = p + 8;
+        if (prDatasz > descEnd - dataPos) {
+          return { ok: false, offset: p, message: "GNU property data runs past note descriptor" };
+        }
+        const step = Math.ceil((8 + prDatasz) / 8) * 8;
+        if (step > descEnd - p) {
+          return { ok: false, offset: p, message: "GNU property padding runs past note descriptor" };
+        }
+        if (prType === GNU_PROPERTY_X86_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_FEATURE_1_AND must have 4-byte payload" };
+          }
+          const bits = u32Le(image, dataPos);
+          feature1Seen = true;
+          feature1And = (feature1And & bits) >>> 0;
+        } else if (prType === GNU_PROPERTY_X86_ISA_1_NEEDED) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_ISA_1_NEEDED must have 4-byte payload" };
+          }
+          isa1NeededOr = (isa1NeededOr | u32Le(image, dataPos)) >>> 0;
+        } else if (prType === GNU_PROPERTY_AARCH64_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_AARCH64_FEATURE_1_AND must have 4-byte payload" };
+          }
+          const bits = u32Le(image, dataPos);
+          arm64Feature1Seen = true;
+          arm64Feature1And = (arm64Feature1And & bits) >>> 0;
+        }
+        p += step;
+      }
+    }
+    pos = nextNote;
+  }
+  if (!foundPropertyNote) {
+    return { ok: false, offset: start, message: "PT_GNU_PROPERTY contains no NT_GNU_PROPERTY_TYPE_0 note" };
+  }
+  const ibt = feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0;
+  const shstk = feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0;
+  const arm64Bti = arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_BTI) !== 0;
+  const arm64Pac = arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_PAC) !== 0;
+  return { ok: true, ibt, shstk, isa1Needed: isa1NeededOr, arm64Bti, arm64Pac };
+}
+
+/**
+ * Audits ELF64 binary hardening invariants (`nx_stack`, `wx`, `guard_gaps`, `cet`/`bti-pac`,
+ * `pie`, `relro`) on static or dynamically linked x86-64 and AArch64 ELF64 images up to
+ * `MAX_HARDENING_IMAGE_BYTES` (64 MiB). Does not verify executable instructions
+ * (`whole_image_verified: false`).
+ */
+export function verifyElfHardening(
+  image: Uint8Array,
+  options: {
+    maxImageBytes?: number;
+    expectedTarget?: string | null;
+    cet?: ElfCetPolicy;
+    btiPac?: ElfCetPolicy;
+    requireGuardGaps?: boolean;
+  } = {},
+): ElfVerifyResult {
+  const maxBytesRaw = options.maxImageBytes ?? MAX_HARDENING_IMAGE_BYTES;
+  const maxBytes =
+    Number.isFinite(maxBytesRaw) && maxBytesRaw >= MAX_IMAGE_BYTES && maxBytesRaw <= MAX_HARDENING_IMAGE_BYTES
+      ? Math.floor(maxBytesRaw)
+      : MAX_HARDENING_IMAGE_BYTES;
+  const sha = "sha256:" + createHash("sha256").update(image).digest("hex");
+  const base: ElfVerifyResult = {
+    ok: false,
+    code: "",
+    message: "",
+    offset: null,
+    bytesHex: null,
+    violatedInvariant: null,
+    whole_image_verified: false,
+    elf: {
+      bytes: image.length,
+      sha256: sha,
+      type: 0,
+      machine: 0,
+      entry: 0,
+      segments: [],
+      regions: [],
+      envelope: {
+        vaddr: 0,
+        file_offset: 0,
+        bytes: 0,
+        sha256: "",
+      },
+      hardening: {
+        wx: false,
+        nx_stack: false,
+        guard_gaps: false,
+        cet_ibt: false,
+        cet_shstk: false,
+        cet_marker_present: false,
+        cet_runtime_enforced: "unverified",
+        entry_endbr64: false,
+        pie: false,
+        relro: "none",
+        has_interp: false,
+        interp: null,
+        has_dynamic: false,
+        has_tls: false,
+      },
+    },
+    syscalls: [],
+  };
+
+  const refuse = (code: string, message: string, offset: number | null, invariant: string): ElfVerifyResult => ({
+    ...base,
+    ok: false,
+    code,
+    message,
+    offset,
+    violatedInvariant: invariant,
+  });
+
+  if (image.length > maxBytes) {
+    return refuse(
+      "elf-layout",
+      "the image is " + String(image.length) + " bytes, past the " + String(maxBytes) + "-byte bound",
+      null,
+      "image bound",
+    );
+  }
+  if (image.length < ELF_HEADER_BYTES) {
+    return refuse("elf-malformed", "the file is shorter than an ELF64 header", 0, "ELF header");
+  }
+  if (
+    (image[0] as number) !== 0x7f ||
+    (image[1] as number) !== 0x45 ||
+    (image[2] as number) !== 0x4c ||
+    (image[3] as number) !== 0x46
+  ) {
+    return refuse("elf-malformed", "the file does not begin with the ELF magic bytes", 0, "ELF header");
+  }
+  if ((image[4] as number) !== 2 || (image[5] as number) !== 1 || (image[6] as number) !== 1) {
+    return refuse("elf-malformed", "only 64-bit little-endian version-1 ELF images are supported", 4, "ELF header");
+  }
+
+  const type = u16Le(image, 16);
+  const machine = u16Le(image, 18);
+  const version = u32Le(image, 20);
+  const entry = u64LeSafe(image, 24);
+  const phoff = u64LeSafe(image, 32);
+  const ehsize = u16Le(image, 52);
+  const phentsize = u16Le(image, 54);
+  const phnum = u16Le(image, 56);
+  base.elf.type = type;
+  base.elf.machine = machine;
+  base.elf.entry = entry ?? 0;
+  base.elf.hardening.pie = type === ET_DYN;
+
+  if (version !== 1 || ehsize !== ELF_HEADER_BYTES || entry === null || phoff === null) {
+    return refuse("elf-malformed", "ELF64 header fields are inconsistent or exceed 2^53", 0, "ELF header");
+  }
+  if (type !== ET_EXEC && type !== ET_DYN) {
+    return refuse("elf-type", "ELF type is " + String(type) + "; expected ET_EXEC (2) or ET_DYN (3)", 16, "ELF type");
+  }
+  const arch =
+    machine === X86_64_ARCH.elfMachine
+      ? X86_64_ARCH
+      : machine === AARCH64_ARCH.elfMachine
+        ? AARCH64_ARCH
+        : null;
+  if (arch === null) {
+    return refuse(
+      "elf-machine",
+      "ELF machine is " + String(machine) + "; expected EM_X86_64 (62) or EM_AARCH64 (183)",
+      18,
+      "ELF machine",
+    );
+  }
+  if (options.expectedTarget !== undefined && options.expectedTarget !== null && arch.id !== options.expectedTarget) {
+    return refuse(
+      "elf-machine",
+      "ELF machine target " + arch.id + " does not match requested --target " + options.expectedTarget,
+      18,
+      "ELF target",
+    );
+  }
+  if (phnum === 0 || phnum > MAX_HARDENING_PHNUM || phentsize !== PROGRAM_HEADER_BYTES) {
+    return refuse(
+      "elf-malformed",
+      "ELF64 program header table has invalid entry size or count (" + String(phnum) + ")",
+      54,
+      "program headers",
+    );
+  }
+  if (phoff > image.length || phnum * PROGRAM_HEADER_BYTES > image.length - phoff) {
+    return refuse("elf-malformed", "program header table runs past the end of the file", phoff, "program headers");
+  }
+
+  type HardeningLoad = {
+    index: number;
+    flags: number;
+    fileOffset: number;
+    vaddr: number;
+    fileSize: number;
+    memorySize: number;
+    align: number;
+  };
+  const segments: SegmentFacts[] = [];
+  const loads: HardeningLoad[] = [];
+  let stackHeader: { at: number; flags: number } | null = null;
+  let propertyHeader: { at: number; flags: number; fileOffset: number; vaddr: number; fileSize: number; memorySize: number; align: number } | null = null;
+  let relroHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
+  let dynamicHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
+  let hasRelro = false;
+
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * PROGRAM_HEADER_BYTES;
+    const pType = u32Le(image, at);
+    const pFlags = u32Le(image, at + 4);
+    const pOffset = u64LeSafe(image, at + 8);
+    const pVaddr = u64LeSafe(image, at + 16);
+    const pFilesz = u64LeSafe(image, at + 32);
+    const pMemsz = u64LeSafe(image, at + 40);
+    const pAlign = u64LeSafe(image, at + 48);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null || pAlign === null) {
+      return refuse("elf-malformed", "program header " + String(index) + " holds a field past 2^53", at, "program headers");
+    }
+    segments.push({
+      index,
+      type: pType,
+      flags: pFlags,
+      perms: permsOf(pFlags),
+      file_offset: pOffset,
+      vaddr: pVaddr,
+      file_size: pFilesz,
+      memory_size: pMemsz,
+      align: pAlign,
+    });
+
+    if (pType === PT_INTERP) {
+      if (base.elf.hardening.has_interp === true) {
+        return refuse("elf-program-header", "the image has more than one PT_INTERP header", at, "program headers");
+      }
+      base.elf.hardening.has_interp = true;
+      if (pFilesz > 0 && pOffset <= image.length && pFilesz <= image.length - pOffset) {
+        const cap = pFilesz < MAX_HARDENING_INTERP_BYTES ? pFilesz : MAX_HARDENING_INTERP_BYTES;
+        let interpStr = "";
+        for (let k = 0; k < cap; k++) {
+          const b = image[pOffset + k] as number;
+          if (b === 0) break;
+          interpStr += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : "?";
+        }
+        base.elf.hardening.interp = interpStr;
+      }
+      continue;
+    }
+    if (pType === PT_DYNAMIC) {
+      if (dynamicHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_DYNAMIC header", at, "program headers");
+      }
+      base.elf.hardening.has_dynamic = true;
+      if (pOffset <= image.length && pFilesz <= image.length - pOffset && pFilesz <= pMemsz) {
+        dynamicHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
+      }
+      continue;
+    }
+    if (pType === PT_TLS) {
+      base.elf.hardening.has_tls = true;
+      continue;
+    }
+    if (pType === PT_GNU_RELRO) {
+      if (relroHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_RELRO header", at, "program headers");
+      }
+      relroHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
+      continue;
+    }
+    if (pType === PT_GNU_STACK) {
+      if (stackHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_STACK header", at, "program headers");
+      }
+      stackHeader = { at, flags: pFlags };
+      continue;
+    }
+    if (pType === PT_LOAD) {
+      loads.push({
+        index,
+        flags: pFlags,
+        fileOffset: pOffset,
+        vaddr: pVaddr,
+        fileSize: pFilesz,
+        memorySize: pMemsz,
+        align: pAlign,
+      });
+      continue;
+    }
+    if (pType === PT_GNU_PROPERTY) {
+      if (propertyHeader !== null) {
+        return refuse("elf-cet", "the image has more than one PT_GNU_PROPERTY header", at, "CET properties");
+      }
+      propertyHeader = {
+        at,
+        flags: pFlags,
+        fileOffset: pOffset,
+        vaddr: pVaddr,
+        fileSize: pFilesz,
+        memorySize: pMemsz,
+        align: pAlign,
+      };
+      continue;
+    }
+    if (
+      pType === PT_NOTE ||
+      pType === PT_PHDR ||
+      pType === PT_GNU_EH_FRAME ||
+      pType >= 0x60000000
+    ) {
+      continue;
+    }
+    return refuse("elf-program-header", "program header " + String(index) + " has unsupported type " + String(pType), at, "program headers");
+  }
+  base.elf.segments = segments;
+
+  // RELRO + BIND_NOW detection from PT_GNU_RELRO + PT_DYNAMIC:
+  // Require PT_GNU_RELRO to be non-empty, file-backed, and strictly contained inside a writable PT_LOAD
+  // with matching VA/file-offset congruence; require PT_DYNAMIC to be strictly contained inside a
+  // readable PT_LOAD with matching VA/file-offset congruence; and require DT_PLTGOT (when present)
+  // to be covered by PT_GNU_RELRO plus BIND_NOW before reporting "full" RELRO.
+  if (
+    relroHeader !== null &&
+    relroHeader.memorySize > 0 &&
+    relroHeader.fileSize > 0 &&
+    relroHeader.fileSize <= relroHeader.memorySize &&
+    relroHeader.fileOffset <= image.length &&
+    relroHeader.fileSize <= image.length - relroHeader.fileOffset &&
+    relroHeader.vaddr <= Number.MAX_SAFE_INTEGER - relroHeader.memorySize
+  ) {
+    const relroStart = relroHeader.vaddr;
+    const relroEnd = relroHeader.vaddr + relroHeader.memorySize;
+    let containedInWritableLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_W) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
+      if (
+        relroStart >= load.vaddr &&
+        relroEnd <= load.vaddr + load.memorySize &&
+        relroHeader.fileOffset >= load.fileOffset &&
+        relroHeader.fileSize <= (load.fileOffset + load.fileSize) - relroHeader.fileOffset &&
+        relroHeader.vaddr - load.vaddr === relroHeader.fileOffset - load.fileOffset
+      ) {
+        containedInWritableLoad = true;
+        break;
+      }
+    }
+    let dynInLoad = false;
+    if (dynamicHeader !== null && dynamicHeader.vaddr <= Number.MAX_SAFE_INTEGER - dynamicHeader.memorySize) {
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
+        if (
+          dynamicHeader.vaddr >= load.vaddr &&
+          dynamicHeader.vaddr + dynamicHeader.memorySize <= load.vaddr + load.memorySize &&
+          dynamicHeader.fileOffset >= load.fileOffset &&
+          dynamicHeader.fileSize <= (load.fileOffset + load.fileSize) - dynamicHeader.fileOffset &&
+          dynamicHeader.vaddr - load.vaddr === dynamicHeader.fileOffset - load.fileOffset
+        ) {
+          dynInLoad = true;
+          break;
+        }
+      }
+    }
+    let bindNow = false;
+    let pltGotVa: number | null = null;
+    let jmpRelVa: number | null = null;
+    let pltRelSz: number | null = null;
+    let pltRelType: number | null = null;
+    let relaVa: number | null = null;
+    let relaSz: number | null = null;
+    let relaEnt: number | null = null;
+    if (dynamicHeader !== null && dynInLoad) {
+      const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
+      for (let i = 0; i < entryCount; i++) {
+        const off = dynamicHeader.fileOffset + i * 16;
+        const tag = u64LeSafe(image, off);
+        const val = u64LeSafe(image, off + 8);
+        if (tag === null) continue;
+        if (tag === DT_NULL) break;
+        if (tag === 2 && val !== null) {
+          // DT_PLTRELSZ
+          pltRelSz = val;
+        } else if (tag === 3 && val !== null) {
+          // DT_PLTGOT
+          pltGotVa = val;
+        } else if (tag === 7 && val !== null) {
+          // DT_RELA
+          relaVa = val;
+        } else if (tag === 8 && val !== null) {
+          // DT_RELASZ
+          relaSz = val;
+        } else if (tag === 9 && val !== null) {
+          // DT_RELAENT
+          relaEnt = val;
+        } else if (tag === 20 && val !== null) {
+          // DT_PLTREL
+          pltRelType = val;
+        } else if (tag === 23 && val !== null) {
+          // DT_JMPREL
+          jmpRelVa = val;
+        } else if (tag === DT_BIND_NOW) {
+          bindNow = true;
+        } else if (tag === DT_FLAGS && val !== null && (val & DF_BIND_NOW) !== 0) {
+          bindNow = true;
+        } else if (tag === DT_FLAGS_1 && val !== null && (val & DF_1_NOW) !== 0) {
+          bindNow = true;
+        }
+      }
+    }
+    // Compute glibc/musl loader-effective RELRO range using the architecture's maximum Linux runtime page size
+    // (64 KiB on AArch64 so 4/16/64 KiB kernels are all covered; 4 KiB on x86-64).
+    // `_dl_protect_relro` calls `mprotect(ALIGN_DOWN(start, page), ALIGN_DOWN(end, page) - ALIGN_DOWN(start, page), PROT_READ)`.
+    // Any sub-page RELRO where `effRelroEnd <= effRelroStart` protects ZERO bytes at runtime!
+    const effectivePageBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+    const effRelroStart = Math.floor(relroStart / effectivePageBytes) * effectivePageBytes;
+    const effRelroEnd = Math.floor(relroEnd / effectivePageBytes) * effectivePageBytes;
+    const hasEffectiveRelro = effRelroEnd > effRelroStart;
+    const dynCovered =
+      dynamicHeader === null ||
+      (dynInLoad &&
+        dynamicHeader.vaddr >= relroStart &&
+        dynamicHeader.vaddr + dynamicHeader.memorySize <= effRelroEnd);
+
+    const resolveRelocTableOffset = (tableVa: number, tableSz: number): number | null => {
+      if (tableSz <= 0 || tableVa > Number.MAX_SAFE_INTEGER - tableSz) return null;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.fileSize) continue;
+        if (tableVa >= load.vaddr && tableVa + tableSz <= load.vaddr + load.fileSize) {
+          const fOff = load.fileOffset + (tableVa - load.vaddr);
+          if (fOff <= image.length && tableSz <= image.length - fOff) {
+            return fOff;
+          }
+        }
+      }
+      return null;
+    };
+
+    const slotInRelro = (slotVa: number): boolean =>
+      slotVa >= relroStart && slotVa <= Number.MAX_SAFE_INTEGER - 8 && slotVa + 8 <= effRelroEnd;
+
+    let gotCovered = true;
+    const hasJmpRel = jmpRelVa !== null || (pltRelSz !== null && pltRelSz > 0);
+    if (pltGotVa !== null) {
+      const headerBytes = hasJmpRel ? 24 : 8;
+      if (
+        pltGotVa < relroStart ||
+        pltGotVa > Number.MAX_SAFE_INTEGER - headerBytes ||
+        pltGotVa + headerBytes > effRelroEnd
+      ) {
+        gotCovered = false;
+      }
+    } else if (hasJmpRel) {
+      gotCovered = false;
+    }
+
+    // Verify EVERY PLT function slot targeted by DT_JMPREL (R_*_JUMP_SLOT) lies inside [relroStart, effRelroEnd).
+    if (gotCovered && hasJmpRel) {
+      const entSize = pltRelType === 17 ? 16 : 24; // DT_REL (17) = 16 B, DT_RELA (7) = 24 B
+      if (
+        jmpRelVa === null ||
+        pltRelSz === null ||
+        pltRelSz <= 0 ||
+        (pltRelType !== null && pltRelType !== 7 && pltRelType !== 17) ||
+        pltRelSz % entSize !== 0
+      ) {
+        gotCovered = false;
+      } else {
+        const count = pltRelSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(jmpRelVa, pltRelSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          for (let i = 0; i < count; i++) {
+            const slotVa = u64LeSafe(image, tableOff + i * entSize);
+            if (slotVa === null || !slotInRelro(slotVa)) {
+              gotCovered = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Verify every GLOB_DAT / JUMP_SLOT entry in DT_RELA also lies inside [relroStart, effRelroEnd).
+    if (gotCovered && relaVa !== null && relaSz !== null && relaSz > 0) {
+      const entSize = relaEnt ?? 24;
+      if (entSize < 24 || relaSz % entSize !== 0) {
+        gotCovered = false;
+      } else {
+        const count = relaSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(relaVa, relaSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          const globDatType = arch.id === X86_64_ARCH.id ? 6 : 1025;
+          const jumpSlotType = arch.id === X86_64_ARCH.id ? 7 : 1026;
+          for (let i = 0; i < count; i++) {
+            const recOff = tableOff + i * entSize;
+            const slotVa = u64LeSafe(image, recOff);
+            const rType = u32Le(image, recOff + 8);
+            if (rType === globDatType || rType === jumpSlotType) {
+              if (slotVa === null || !slotInRelro(slotVa)) {
+                gotCovered = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (containedInWritableLoad && hasEffectiveRelro && dynCovered && gotCovered) {
+      base.elf.hardening.relro = bindNow ? "full" : "partial";
+    } else if (containedInWritableLoad && hasEffectiveRelro) {
+      base.elf.hardening.relro = "partial";
+    }
+  }
+
+  // 1. NX stack check.
+  if (stackHeader === null) {
+    return refuse(
+      "elf-stack",
+      "the image has no PT_GNU_STACK header, so its stack would be executable",
+      phoff,
+      "stack permissions",
+    );
+  }
+  if ((stackHeader.flags & PF_X) !== 0) {
+    return refuse("elf-stack", "the image requests an executable stack", stackHeader.at + 4, "stack permissions");
+  }
+  base.elf.hardening.nx_stack = true;
+
+  if (loads.length === 0) {
+    return refuse("elf-layout", "the image has no PT_LOAD segment", phoff, "segments");
+  }
+
+  // 2. W^X, readability, file bounds, and ELF congruence on all PT_LOAD segments.
+  for (let i = 0; i < loads.length; i++) {
+    const load = loads[i]!;
+    if ((load.fileOffset % arch.pageBytes) !== (load.vaddr % arch.pageBytes)) {
+      return refuse(
+        "elf-segment-unaligned",
+        "segment " + String(load.index) + " is not page-congruent (offset " + String(load.fileOffset) +
+          ", address " + String(load.vaddr) + ")",
+        null,
+        "segments",
+      );
+    }
+    if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
+      return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
+    }
+    if (load.fileOffset > image.length || load.fileSize > image.length - load.fileOffset) {
+      return refuse(
+        "elf-layout",
+        "segment " + String(load.index) + " runs past the " + String(image.length) + "-byte image",
+        null,
+        "segments",
+      );
+    }
+    if (load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) {
+      return refuse("elf-layout", "segment " + String(load.index) + " virtual address range overflows 2^53", null, "segments");
+    }
+    if (load.fileSize > load.memorySize) {
+      return refuse("elf-layout", "segment " + String(load.index) + " has p_filesz larger than p_memsz", null, "segments");
+    }
+    if ((load.flags & PF_R) === 0) {
+      return refuse("elf-wx", "segment " + String(load.index) + " is not readable", null, "segment permissions");
+    }
+    if ((load.flags & PF_W) !== 0 && (load.flags & PF_X) !== 0) {
+      return refuse("elf-wx", "segment " + String(load.index) + " is both writable and executable", null, "segment permissions");
+    }
+    if ((load.flags & PF_X) !== 0 && load.memorySize > load.fileSize) {
+      return refuse(
+        "elf-wx",
+        "executable segment " + String(load.index) + " has p_memsz larger than p_filesz (zero-filled tail in an executable segment)",
+        null,
+        "segment permissions",
+      );
+    }
+  }
+  base.elf.hardening.wx = true;
+
+  // 3. Sorted memory range overlap & guard-gap audit.
+  const byAddress = loads.slice();
+  byAddress.sort((a, b) => a.vaddr - b.vaddr);
+  let hasGuardGaps = true;
+  const guardGapBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+  for (let i = 1; i < byAddress.length; i++) {
+    const previous = byAddress[i - 1]!;
+    const current = byAddress[i]!;
+    if (previous.vaddr + previous.memorySize > current.vaddr) {
+      return refuse(
+        "elf-segment-overlap",
+        "segments " + String(previous.index) + " and " + String(current.index) + " overlap in memory",
+        null,
+        "segments",
+      );
+    }
+    const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    const curMapPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
+    if (curMapPageStart < prevMapPageEnd) {
+      const wxConflict =
+        ((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
+        ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0);
+      return refuse(
+        wxConflict ? "elf-wx" : "elf-segment-overlap",
+        "segments " + String(previous.index) + " and " + String(current.index) +
+          (wxConflict
+            ? " share a mapped page with both writable and executable permissions"
+            : " overlap once rounded to " + String(guardGapBytes) + "-byte pages"),
+        null,
+        wxConflict ? "segment permissions" : "segments",
+      );
+    }
+    const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    const curPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
+    if (curPageStart < prevPageEnd + guardGapBytes) {
+      hasGuardGaps = false;
+      if (options.requireGuardGaps === true) {
+        return refuse(
+          "elf-guard-gap",
+          "segments " + String(previous.index) + " and " + String(current.index) +
+            " lack a " + String(guardGapBytes) + "-byte unmapped guard gap between them",
+          null,
+          "guard pages",
+        );
+      }
+    }
+  }
+  base.elf.hardening.guard_gaps = hasGuardGaps;
+
+  // 4. CET / BTI-PAC GNU property note + entry landing pad audit.
+  // Match Linux kernel & ld.so validation: PT_GNU_PROPERTY must be read-only, 8-byte aligned,
+  // file-backed, non-empty (>= 16 B), and strictly contained inside a readable PT_LOAD segment.
+  if (propertyHeader !== null) {
+    let propInLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
+      if (
+        propertyHeader.fileOffset >= load.fileOffset &&
+        propertyHeader.fileSize <= (load.fileOffset + load.fileSize) - propertyHeader.fileOffset &&
+        propertyHeader.vaddr >= load.vaddr &&
+        propertyHeader.memorySize <= (load.vaddr + load.memorySize) - propertyHeader.vaddr &&
+        propertyHeader.vaddr - load.vaddr === propertyHeader.fileOffset - load.fileOffset
+      ) {
+        propInLoad = true;
+        break;
+      }
+    }
+    if (
+      (propertyHeader.flags & PF_R) === 0 ||
+      (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+      propertyHeader.fileSize < 16 ||
+      propertyHeader.fileSize !== propertyHeader.memorySize ||
+      propertyHeader.align !== 8 ||
+      (propertyHeader.fileOffset % 8) !== 0 ||
+      (propertyHeader.vaddr % 8) !== 0 ||
+      propertyHeader.fileOffset > image.length ||
+      propertyHeader.fileSize > image.length - propertyHeader.fileOffset ||
+      !propInLoad
+    ) {
+      return refuse(
+        "elf-cet",
+        "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and contained inside a read-only PT_LOAD segment",
+        propertyHeader.at,
+        "CET properties",
+      );
+    }
+    const parsedProp = parseGnuPropertyNoteBytes(image, propertyHeader.fileOffset, propertyHeader.fileSize);
+    if (parsedProp.ok === false) {
+      return refuse("elf-cet", parsedProp.message, parsedProp.offset, "CET properties");
+    }
+    base.elf.hardening.cet_ibt = parsedProp.ibt;
+    base.elf.hardening.cet_shstk = parsedProp.shstk;
+    base.elf.hardening.cet_marker_present = parsedProp.ibt && parsedProp.shstk;
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.arm64_bti = parsedProp.arm64Bti;
+      base.elf.hardening.arm64_pac = parsedProp.arm64Pac;
+    }
+  }
+
+  // Locate entry point inside an executable PT_LOAD and inspect landing pad strictly within loaded p_filesz.
+  let entryOffset: number | null = null;
+  let entrySegFileEnd = 0;
+  for (let i = 0; i < loads.length; i++) {
+    const load = loads[i]!;
+    if ((load.flags & PF_X) !== 0 && entry >= load.vaddr && entry < load.vaddr + load.fileSize) {
+      entryOffset = load.fileOffset + (entry - load.vaddr);
+      entrySegFileEnd = load.fileOffset + load.fileSize;
+      break;
+    }
+  }
+  if (entryOffset === null) {
+    return refuse("elf-layout", "entry point 0x" + entry.toString(16) + " does not fall inside an executable PT_LOAD segment", 24, "entry point");
+  }
+  if (arch.id === X86_64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
+    base.elf.hardening.entry_endbr64 =
+      (image[entryOffset] as number) === 0xf3 &&
+      (image[entryOffset + 1] as number) === 0x0f &&
+      (image[entryOffset + 2] as number) === 0x1e &&
+      (image[entryOffset + 3] as number) === 0xfa;
+  } else if (arch.id === AARCH64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
+    const w = u32Le(image, entryOffset);
+    // AArch64 BTI c / j / jc / paciasp / pacibsp landing pads
+    base.elf.hardening.entry_bti =
+      w === 0xd503245f ||
+      w === 0xd503249f ||
+      w === 0xd50324df ||
+      w === 0xd503233f ||
+      w === 0xd503237f;
+  }
+
+  if (options.cet === "required") {
+    if (arch.id !== X86_64_ARCH.id) {
+      return refuse("elf-cet", "--cet required applies only to x86-64 ELF64 images", null, "CET properties");
+    }
+    if (!base.elf.hardening.cet_marker_present) {
+      return refuse("elf-cet", "image lacks GNU_PROPERTY_X86_FEATURE_1_AND (IBT + SHSTK)", null, "CET properties");
+    }
+    if (!base.elf.hardening.entry_endbr64) {
+      return refuse("elf-cet", "entry point does not begin with endbr64", entryOffset, "CET properties");
+    }
+  }
+  if (options.btiPac === "required") {
+    if (arch.id !== AARCH64_ARCH.id) {
+      return refuse("elf-cet", "--bti-pac required applies only to AArch64 ELF64 images", null, "BTI/PAC properties");
+    }
+    if (base.elf.hardening.arm64_bti !== true || base.elf.hardening.arm64_pac !== true) {
+      return refuse("elf-cet", "image lacks GNU_PROPERTY_AARCH64_FEATURE_1_AND (BTI + PAC)", null, "BTI/PAC properties");
+    }
+    if (base.elf.hardening.entry_bti !== true) {
+      return refuse("elf-cet", "entry point does not begin with a BTI/PAC landing pad", entryOffset, "BTI/PAC properties");
+    }
+  }
+
+  return {
+    ...base,
+    ok: true,
+    code: "verified",
+    message: "ELF64 hardening verified (whole_image_verified: false; executable code not statically verified)",
   };
 }

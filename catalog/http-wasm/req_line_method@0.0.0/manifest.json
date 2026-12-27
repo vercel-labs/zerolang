@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "http-wasm/req_line_method",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:3cc2abe7661ff85a65f54f62ecc2aa88ac0e253bb46a3f53bf152e248e3db055",
+    "intent.md": "sha256:f5ce0ab8f423d05f54667783eb68259efd53af05199e005ceb6c826247c9a0e1",
+    "src/wasm32/req_line_method.hex": "sha256:ff0a28a5c053735c44617ebce7d1837458f95697b5e6cf3a0ff70210c13dd6a8",
+    "tests/public.json": "sha256:ad49903de8d6e47406646a662e8d862aa85373ce4991a7bf02ed1cdc90b0492c",
+    "wasm32/convention.md": "sha256:f1b1b964018c7db28cfe7ae3019d1df63dc33a9d3aa251ce3d4592a461443ff7",
+    "wasm32/proof-card.md": "sha256:2871c5fc6f52fe3c5f06a444c5a37551fe9a6e178b11e5c635894d5c992d46bf"
+  },
+  "bundle_digest": "sha256:e79859c0549a1a9d919c7ac75274ab3af8bf579c891db551a1972768b90c6757",
+  "tests_digest": "sha256:81f8b1b0cd08b2e19d299f85cbf891dea15b6968104f2d3c5909bc1e68df938d"
+}

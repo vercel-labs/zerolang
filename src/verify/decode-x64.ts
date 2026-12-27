@@ -73,6 +73,7 @@ type PrefixState = {
   addr32?: boolean;
   csSeg?: boolean;
   extraOp16?: boolean;
+  segPrefix?: "fs" | "gs";
 };
 
 type Operand = {
@@ -253,7 +254,7 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
   if (opName === "movdqa" || opName === "movaps" || opName === "movapd") {
     return 16;
   }
-  if (opName === "movdqu" || opName === "movups" || opName === "movupd") {
+  if (opName === "movdqu" || opName === "movups" || opName === "movupd" || opName === "lddqu") {
     return 1;
   }
   if (opName === "vmovdqu" || opName === "vmovups" || opName === "vmovupd") {
@@ -267,25 +268,46 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";
-  if (opName === "add" || opName === "sub") return "clobber";
+  if (opName === "add" || opName === "sub" || opName === "adc" || opName === "sbb") return "clobber";
   if (opName === "and" || opName === "or" || opName === "xor") return "zero_only";
   if (opName === "inc" || opName === "dec") return "zero_only";
   if (opName === "bsf" || opName === "bsr") return "zero_only";
   if (
     opName === "rol" ||
     opName === "ror" ||
+    opName === "rcl" ||
+    opName === "rcr" ||
     opName === "bt" ||
     opName === "bts" ||
     opName === "btr" ||
     opName === "btc" ||
     opName === "clc" ||
     opName === "stc" ||
+    opName === "cmc" ||
     opName === "cld" ||
     opName === "std" ||
+    opName === "popfq" ||
     opName === "xadd" ||
     opName === "cmpxchg" ||
+    opName === "popcnt" ||
+    opName === "tzcnt" ||
+    opName === "lzcnt" ||
+    opName === "andn" ||
+    opName === "blsi" ||
+    opName === "blsmsk" ||
+    opName === "blsr" ||
     opName === "bzhi" ||
     opName === "bextr" ||
+    opName === "comiss" ||
+    opName === "comisd" ||
+    opName === "ucomiss" ||
+    opName === "ucomisd" ||
+    opName === "vptest" ||
+    opName === "kortestb" ||
+    opName === "kortestw" ||
+    opName === "kortestd" ||
+    opName === "kortestq" ||
+    opName === "syscall" ||
     opName === "scasb" ||
     opName === "scasw" ||
     opName === "scasd" ||
@@ -476,7 +498,7 @@ function decodeAlu(
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
     const writes = name === "cmp" ? [] : [normalizeReg(accName)];
-    const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+    const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
     return readableInsn(offset, cur, aluClass, {
       opName: name,
       dstReg: accName,
@@ -525,7 +547,7 @@ function decodeAlu(
     }
   }
 
-  const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+  const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
   return readableInsn(offset, cur, aluClass, {
     opName: name,
     dstReg: rmIsDest ? rmOperand : regOperand,
@@ -702,6 +724,8 @@ function decodeSseTwoByte(
       // movss xmm, xmm preserves the upper 96 bits of dst (ModRM r/m), while movss m32, xmm stores 4 bytes.
       return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, true, true, true, false, "none");
     }
+    if (op2 === 0x12) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movsldup", 16, false, false, true, false, "none");
+    if (op2 === 0x16) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movshdup", 16, false, false, true, false, "none");
     if (op2 === 0x2a) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
       return decodeSseXmmGpr(cur, offset, pfx, "sse_cvt", "cvtsi2ss", gw, false, widthBytes(gw), true, false);
@@ -763,6 +787,19 @@ function decodeSseTwoByte(
     if (op2 === 0x55) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "andnpd", 16, false, true, true, false, "none");
     if (op2 === 0x56) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "orpd", 16, false, true, true, false, "none");
     if (op2 === 0x57) return decodeSseXmmRm(cur, offset, pfx, "sse_bitwise", "xorpd", 16, false, true, true, false, "none");
+    if (op2 === 0x14) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "unpcklpd", 16, false, true, true, false, "none");
+    if (op2 === 0x15) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "unpckhpd", 16, false, true, true, false, "none");
+    if (op2 === 0x50) return decodeSseXmmGpr(cur, offset, pfx, "sse_fp", "movmskpd", 32, true, 16, false, true);
+    if (op2 === 0x51) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "sqrtpd", 16, false, false, true, false, "none");
+    if (op2 === 0x58) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "addpd", 16, false, true, true, false, "none");
+    if (op2 === 0x59) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "mulpd", 16, false, true, true, false, "none");
+    if (op2 === 0x5a) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "cvtpd2ps", 16, false, false, true, false, "none");
+    if (op2 === 0x5c) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "subpd", 16, false, true, true, false, "none");
+    if (op2 === 0x5d) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "minpd", 16, false, true, true, false, "none");
+    if (op2 === 0x5e) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "divpd", 16, false, true, true, false, "none");
+    if (op2 === 0x5f) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "maxpd", 16, false, true, true, false, "none");
+    if (op2 === 0xc2) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "cmppd", 16, false, true, true, true, "none");
+    if (op2 === 0xc6) return decodeSseXmmRm(cur, offset, pfx, "sse_fp", "shufpd", 16, false, true, true, true, "none");
     if (op2 === 0x5b) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtps2dq", 16, false, false, true, false, "none");
     if (op2 === 0x60) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklbw", 16, false, true, true, false, "none");
     if (op2 === 0x61) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "punpcklwd", 16, false, true, true, false, "none");
@@ -1026,6 +1063,165 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti128", opClass: "avx_broadcast", layout: "bcast128", encoding: "vex", ll: 256 },
   { map: 3, opcode: 0x39, pp: 1, w: 0, mnemonic: "vextracti128", opClass: "avx_extract", layout: "extract", encoding: "vex", ll: 256 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", opClass: "avx_vzero", layout: "vzero", encoding: "vex", ll: 128 },
+  // AVX / AVX2 floating-point, scalar, shuffle, broadcast, and FMA3 forms (VEX-encoded; refused by integer profiles).
+  { map: 1, opcode: 0x10, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 1, w: -1, mnemonic: "vmovupd", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 1, w: -1, mnemonic: "vmovupd", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 2, w: -1, mnemonic: "vmovss", opClass: "avx_fp", layout: "vmov_scalar_load4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x11, pp: 2, w: -1, mnemonic: "vmovss", opClass: "avx_fp", layout: "vmov_scalar_store4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x10, pp: 3, w: -1, mnemonic: "vmovsd", opClass: "avx_fp", layout: "vmov_scalar_load8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x11, pp: 3, w: -1, mnemonic: "vmovsd", opClass: "avx_fp", layout: "vmov_scalar_store8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x28, pp: 0, w: -1, mnemonic: "vmovaps", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 0, w: -1, mnemonic: "vmovaps", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x28, pp: 1, w: -1, mnemonic: "vmovapd", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 1, w: -1, mnemonic: "vmovapd", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x12, pp: 2, w: -1, mnemonic: "vmovsldup", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x12, pp: 3, w: -1, mnemonic: "vmovddup", opClass: "avx_fp", layout: "vec2_ddup", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x16, pp: 2, w: -1, mnemonic: "vmovshdup", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7e, pp: 2, w: -1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vmovq_load", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0xd6, pp: 1, w: -1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vmovq_store", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x14, pp: 0, w: -1, mnemonic: "vunpcklps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x14, pp: 1, w: -1, mnemonic: "vunpcklpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x15, pp: 0, w: -1, mnemonic: "vunpckhps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x15, pp: 1, w: -1, mnemonic: "vunpckhpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x2e, pp: 0, w: -1, mnemonic: "vucomiss", opClass: "avx_fp", layout: "vcomi4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2e, pp: 1, w: -1, mnemonic: "vucomisd", opClass: "avx_fp", layout: "vcomi8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2f, pp: 0, w: -1, mnemonic: "vcomiss", opClass: "avx_fp", layout: "vcomi4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2f, pp: 1, w: -1, mnemonic: "vcomisd", opClass: "avx_fp", layout: "vcomi8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x50, pp: 0, w: -1, mnemonic: "vmovmskps", opClass: "avx_bitmask", layout: "gprfromvec", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x50, pp: 1, w: -1, mnemonic: "vmovmskpd", opClass: "avx_bitmask", layout: "gprfromvec", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x51, pp: 0, w: -1, mnemonic: "vsqrtps", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x51, pp: 1, w: -1, mnemonic: "vsqrtpd", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x51, pp: 2, w: -1, mnemonic: "vsqrtss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x51, pp: 3, w: -1, mnemonic: "vsqrtsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x54, pp: 0, w: -1, mnemonic: "vandps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x54, pp: 1, w: -1, mnemonic: "vandpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x55, pp: 0, w: -1, mnemonic: "vandnps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x55, pp: 1, w: -1, mnemonic: "vandnpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x56, pp: 0, w: -1, mnemonic: "vorps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x56, pp: 1, w: -1, mnemonic: "vorpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x57, pp: 0, w: -1, mnemonic: "vxorps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x57, pp: 1, w: -1, mnemonic: "vxorpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x58, pp: 0, w: -1, mnemonic: "vaddps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x58, pp: 1, w: -1, mnemonic: "vaddpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x58, pp: 2, w: -1, mnemonic: "vaddss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x58, pp: 3, w: -1, mnemonic: "vaddsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x59, pp: 0, w: -1, mnemonic: "vmulps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x59, pp: 1, w: -1, mnemonic: "vmulpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x59, pp: 2, w: -1, mnemonic: "vmulss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x59, pp: 3, w: -1, mnemonic: "vmulsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5c, pp: 0, w: -1, mnemonic: "vsubps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5c, pp: 1, w: -1, mnemonic: "vsubpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5c, pp: 2, w: -1, mnemonic: "vsubss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5c, pp: 3, w: -1, mnemonic: "vsubsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5d, pp: 0, w: -1, mnemonic: "vminps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5d, pp: 1, w: -1, mnemonic: "vminpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5d, pp: 2, w: -1, mnemonic: "vminss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5d, pp: 3, w: -1, mnemonic: "vminsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5e, pp: 0, w: -1, mnemonic: "vdivps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5e, pp: 1, w: -1, mnemonic: "vdivpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5e, pp: 2, w: -1, mnemonic: "vdivss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5e, pp: 3, w: -1, mnemonic: "vdivsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5f, pp: 0, w: -1, mnemonic: "vmaxps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5f, pp: 1, w: -1, mnemonic: "vmaxpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5f, pp: 2, w: -1, mnemonic: "vmaxss", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5f, pp: 3, w: -1, mnemonic: "vmaxsd", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2a, pp: 2, w: -1, mnemonic: "vcvtsi2ss", opClass: "avx_fp", layout: "vcvt_si2fp", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2a, pp: 3, w: -1, mnemonic: "vcvtsi2sd", opClass: "avx_fp", layout: "vcvt_si2fp", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2c, pp: 2, w: -1, mnemonic: "vcvttss2si", opClass: "avx_fp", layout: "vcvt_fp2si4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2c, pp: 3, w: -1, mnemonic: "vcvttsd2si", opClass: "avx_fp", layout: "vcvt_fp2si8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2d, pp: 2, w: -1, mnemonic: "vcvtss2si", opClass: "avx_fp", layout: "vcvt_fp2si4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x2d, pp: 3, w: -1, mnemonic: "vcvtsd2si", opClass: "avx_fp", layout: "vcvt_fp2si8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5a, pp: 0, w: -1, mnemonic: "vcvtps2pd", opClass: "avx_fp", layout: "vec2_widen", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5a, pp: 1, w: -1, mnemonic: "vcvtpd2ps", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5a, pp: 2, w: -1, mnemonic: "vcvtss2sd", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5a, pp: 3, w: -1, mnemonic: "vcvtsd2ss", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0x5b, pp: 0, w: -1, mnemonic: "vcvtdq2ps", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 1, w: -1, mnemonic: "vcvtps2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 2, w: -1, mnemonic: "vcvttps2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 1, w: -1, mnemonic: "vcvttpd2dq", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 2, w: -1, mnemonic: "vcvtdq2pd", opClass: "avx_fp", layout: "vec2_widen", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 3, w: -1, mnemonic: "vcvtpd2dq", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xc2, pp: 0, w: -1, mnemonic: "vcmpps", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xc2, pp: 1, w: -1, mnemonic: "vcmppd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xc2, pp: 2, w: -1, mnemonic: "vcmpss", opClass: "avx_fp", layout: "vec3imm_s4", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0xc2, pp: 3, w: -1, mnemonic: "vcmpsd", opClass: "avx_fp", layout: "vec3imm_s8", encoding: "vex", ll: 128 },
+  { map: 1, opcode: 0xc6, pp: 0, w: -1, mnemonic: "vshufps", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xc6, pp: 1, w: -1, mnemonic: "vshufpd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  // AVX2 FP broadcast, shuffle, blend, round, permute, insert/extract.
+  { map: 2, opcode: 0x18, pp: 1, w: 0, mnemonic: "vbroadcastss", opClass: "avx_fp", layout: "bcast32", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x19, pp: 1, w: 0, mnemonic: "vbroadcastsd", opClass: "avx_fp", layout: "bcast64", encoding: "vex", ll: 256 },
+  { map: 2, opcode: 0x1a, pp: 1, w: 0, mnemonic: "vbroadcastf128", opClass: "avx_fp", layout: "bcast128", encoding: "vex", ll: 256 },
+  { map: 2, opcode: 0x0c, pp: 1, w: 0, mnemonic: "vpermilps", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vpermilpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x04, pp: 1, w: 0, mnemonic: "vpermilps", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x05, pp: 1, w: 0, mnemonic: "vpermilpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x01, pp: 1, w: 1, mnemonic: "vpermpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 256 },
+  { map: 3, opcode: 0x06, pp: 1, w: 0, mnemonic: "vperm2f128", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 256 },
+  { map: 3, opcode: 0x18, pp: 1, w: 0, mnemonic: "vinsertf128", opClass: "avx_fp", layout: "insert128", encoding: "vex", ll: 256 },
+  { map: 3, opcode: 0x19, pp: 1, w: 0, mnemonic: "vextractf128", opClass: "avx_fp", layout: "extract", encoding: "vex", ll: 256 },
+  { map: 3, opcode: 0x02, pp: 1, w: 0, mnemonic: "vpblendd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x0c, pp: 1, w: 0, mnemonic: "vblendps", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vblendpd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x08, pp: 1, w: 0, mnemonic: "vroundps", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x09, pp: 1, w: 0, mnemonic: "vroundpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x0a, pp: 1, w: 0, mnemonic: "vroundss", opClass: "avx_fp", layout: "vec3imm_s4", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x0b, pp: 1, w: 0, mnemonic: "vroundsd", opClass: "avx_fp", layout: "vec3imm_s8", encoding: "vex", ll: 128 },
+  // FMA3 (x86-64-v3) packed and scalar fused multiply-add/subtract.
+  { map: 2, opcode: 0x98, pp: 1, w: 0, mnemonic: "vfmadd132ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x98, pp: 1, w: 1, mnemonic: "vfmadd132pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x99, pp: 1, w: 0, mnemonic: "vfmadd132ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x99, pp: 1, w: 1, mnemonic: "vfmadd132sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 0, mnemonic: "vfmadd213ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 1, mnemonic: "vfmadd213pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xa9, pp: 1, w: 0, mnemonic: "vfmadd213ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xa9, pp: 1, w: 1, mnemonic: "vfmadd213sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 1, mnemonic: "vfmadd231pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xb9, pp: 1, w: 0, mnemonic: "vfmadd231ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xb9, pp: 1, w: 1, mnemonic: "vfmadd231sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 0, mnemonic: "vfmsub132ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 1, mnemonic: "vfmsub132pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9b, pp: 1, w: 0, mnemonic: "vfmsub132ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9b, pp: 1, w: 1, mnemonic: "vfmsub132sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 0, mnemonic: "vfmsub213ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 1, mnemonic: "vfmsub213pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xab, pp: 1, w: 0, mnemonic: "vfmsub213ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xab, pp: 1, w: 1, mnemonic: "vfmsub213sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xba, pp: 1, w: 0, mnemonic: "vfmsub231ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xba, pp: 1, w: 1, mnemonic: "vfmsub231pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xbb, pp: 1, w: 0, mnemonic: "vfmsub231ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xbb, pp: 1, w: 1, mnemonic: "vfmsub231sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 0, mnemonic: "vfnmadd132ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 1, mnemonic: "vfnmadd132pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9d, pp: 1, w: 0, mnemonic: "vfnmadd132ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9d, pp: 1, w: 1, mnemonic: "vfnmadd132sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xac, pp: 1, w: 0, mnemonic: "vfnmadd213ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xac, pp: 1, w: 1, mnemonic: "vfnmadd213pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xad, pp: 1, w: 0, mnemonic: "vfnmadd213ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xad, pp: 1, w: 1, mnemonic: "vfnmadd213sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 0, mnemonic: "vfnmadd231ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 1, mnemonic: "vfnmadd231pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xbd, pp: 1, w: 0, mnemonic: "vfnmadd231ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xbd, pp: 1, w: 1, mnemonic: "vfnmadd231sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 0, mnemonic: "vfnmsub132ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 1, mnemonic: "vfnmsub132pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x9f, pp: 1, w: 0, mnemonic: "vfnmsub132ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0x9f, pp: 1, w: 1, mnemonic: "vfnmsub132sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xae, pp: 1, w: 0, mnemonic: "vfnmsub213ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xae, pp: 1, w: 1, mnemonic: "vfnmsub213pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xaf, pp: 1, w: 0, mnemonic: "vfnmsub213ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xaf, pp: 1, w: 1, mnemonic: "vfnmsub213sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 0, mnemonic: "vfnmsub231ps", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 1, mnemonic: "vfnmsub231pd", opClass: "avx_fma", layout: "vec3_acc", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0xbf, pp: 1, w: 0, mnemonic: "vfnmsub231ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xbf, pp: 1, w: 1, mnemonic: "vfnmsub231sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
+  // BMI2 additional x86-64-v3 integer forms.
+  { map: 2, opcode: 0xf7, pp: 2, w: -1, mnemonic: "sarx", opClass: "bmi", layout: "bmi", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xf7, pp: 3, w: -1, mnemonic: "shrx", opClass: "bmi", layout: "bmi", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xf6, pp: 3, w: -1, mnemonic: "mulx", opClass: "bmi", layout: "bmi_mulx", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0xf0, pp: 3, w: -1, mnemonic: "rorx", opClass: "bmi", layout: "bmi_rorx", encoding: "vex", ll: 128 },
   // BMI integer forms: the destination is reg, the first source is r/m, the index vvvv.
   { map: 2, opcode: 0xf2, pp: 0, w: -1, mnemonic: "andn", opClass: "bmi", layout: "bmi_andn", encoding: "vex", ll: 128 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", opClass: "bmi", layout: "bmi", encoding: "vex", ll: 128 },
@@ -1131,6 +1327,12 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", opClass: "evex_gather", layout: "gather_dd", encoding: "evex", ll: 0 },
+  // AVX-512 VNNI & FP32/FP16 kernel forms (EVEX-encoded).
+  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", opClass: "evex_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x13, pp: 1, w: 0, mnemonic: "vcvtph2ps", opClass: "evex_cvt", layout: "pmovzxwd", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
 ];
 
 /** The legacy or vector register named by a VEX or EVEX ModRM field. */
@@ -1180,6 +1382,7 @@ function decodePopcnt(
     readsRegs: reads,
     writesRegs: [normalizeReg(dest)],
     memAccess: op0.mem === null ? [] : [op0.mem],
+    flagEffect: "clobber",
   });
 }
 
@@ -1236,8 +1439,13 @@ function decodeBitTest(
   for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
     srcReg: src,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    srcSubReg: subRegOf(src, width),
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1284,7 +1492,11 @@ function decodeBitTestImm(
   }
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1409,7 +1621,7 @@ function decodeRepString(
 }
 
 const LOCKED_NAMES: readonly string[] = [
-  "add", "or", "and", "sub", "xor",
+  "add", "or", "adc", "sbb", "and", "sub", "xor",
   "inc", "dec", "not", "neg",
   "bts", "btr", "btc",
   "xadd", "cmpxchg",
@@ -1462,6 +1674,8 @@ function decodeLocked(
   if (form <= 3) {
     if (family === 0x00) return withLock(decodeAlu(cur, offset, pfx, op, "add", true), offset, cur, true);
     if (family === 0x08) return withLock(decodeAlu(cur, offset, pfx, op, "or", true), offset, cur, true);
+    if (family === 0x10) return withLock(decodeAlu(cur, offset, pfx, op, "adc", true), offset, cur, true);
+    if (family === 0x18) return withLock(decodeAlu(cur, offset, pfx, op, "sbb", true), offset, cur, true);
     if (family === 0x20) return withLock(decodeAlu(cur, offset, pfx, op, "and", true), offset, cur, true);
     if (family === 0x28) return withLock(decodeAlu(cur, offset, pfx, op, "sub", true), offset, cur, true);
     if (family === 0x30) return withLock(decodeAlu(cur, offset, pfx, op, "xor", true), offset, cur, true);
@@ -1538,6 +1752,7 @@ function decodeVectorLayout(
   const allowsMask =
     name !== "vpsrldq" &&
     (layout === "vec3" ||
+      layout === "vec3_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
@@ -1556,6 +1771,7 @@ function decodeVectorLayout(
   const allowsZeroing =
     name !== "vpsrldq" &&
     (layout === "vec3" ||
+      layout === "vec3_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
@@ -1590,7 +1806,7 @@ function decodeVectorLayout(
     return readableInsn(offset, cur, opClass, { opName: name, opWidth: ll, writesRegs: zeroed });
   }
 
-  if (layout === "vec3") {
+  if (layout === "vec3" || layout === "vec3_acc") {
     const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
@@ -1598,9 +1814,12 @@ function decodeVectorLayout(
     const src1 = vecReg(st.vvvv, ll);
     const src2 = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
     const reads: string[] = [src1];
+    if (layout === "vec3_acc") {
+      reads.push(dst);
+    }
     if (st.evex && st.aaa !== 0) {
       reads.push(maskName(st.aaa));
-      if (!st.zeroing) reads.push(dst);
+      if (!st.zeroing && layout !== "vec3_acc") reads.push(dst);
     }
     if (src2 !== null) reads.push(src2);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
@@ -1842,6 +2061,299 @@ function decodeVectorLayout(
       memAccess: op0.mem === null ? [] : [op0.mem],
       evexMask: evexMaskVal,
       evexZeroing: evexZeroingVal,
+    });
+  }
+
+  if (layout === "vec2" || layout === "vec2_widen" || layout === "vec2_narrow" || layout === "vec2_ddup") {
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
+    const dstWidth: 128 | 256 | 512 = layout === "vec2_narrow" ? 128 : ll;
+    const srcRegWidth: 128 | 256 | 512 = layout === "vec2_widen" ? 128 : ll;
+    const srcMemBytes =
+      layout === "vec2_widen"
+        ? ll === 256
+          ? 16
+          : 8
+        : layout === "vec2_ddup" && ll === 128
+          ? 8
+          : memBytes;
+    const op0r = readModRM(cur, p, srcMemBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dst = vecReg(op0.reg, dstWidth);
+    const src = op0.mod === 3 ? vecReg(op0.rm, srcRegWidth) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(src);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    const srcMemWidth: 64 | 128 | 256 | 512 =
+      srcMemBytes === 8 ? 64 : srcMemBytes === 16 ? 128 : srcMemBytes === 32 ? 256 : 512;
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src,
+      opWidth: dstWidth,
+      srcWidth: src !== null ? srcRegWidth : srcMemWidth,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vec3_s4" || layout === "vec3_s8") {
+    const sBytes = layout === "vec3_s4" ? 4 : 8;
+    const op0r = readModRM(cur, p, sBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dst = xmmName(op0.reg);
+    const src1 = xmmName(st.vvvv);
+    const src2 = op0.mod === 3 ? xmmName(op0.rm) : null;
+    const reads: string[] = [src1];
+    if (opClass === "avx_fma") reads.push(dst);
+    if (src2 !== null) reads.push(src2);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      opWidth: 128,
+      srcWidth: 128,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vec3imm_s4" || layout === "vec3imm_s8") {
+    const sBytes = layout === "vec3imm_s4" ? 4 : 8;
+    const op0r = readModRM(cur, p, sBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    const dst = xmmName(op0.reg);
+    const src1 = xmmName(st.vvvv);
+    const src2 = op0.mod === 3 ? xmmName(op0.rm) : null;
+    const reads: string[] = [src1];
+    if (src2 !== null) reads.push(src2);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      opWidth: 128,
+      srcWidth: 128,
+      immediate: imm,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (
+    layout === "vmov_scalar_load4" ||
+    layout === "vmov_scalar_load8" ||
+    layout === "vmov_scalar_store4" ||
+    layout === "vmov_scalar_store8"
+  ) {
+    const store = layout === "vmov_scalar_store4" || layout === "vmov_scalar_store8";
+    const sBytes = layout === "vmov_scalar_load4" || layout === "vmov_scalar_store4" ? 4 : 8;
+    const op0r = readModRM(cur, p, sBytes, store ? "write" : "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    if (op0.mod !== 3) {
+      if (st.vvvv !== 0) {
+        return failure("opcode-not-allowed", offset, cur.bytes, `${name} memory form carries no third operand`);
+      }
+      const reg = xmmName(op0.reg);
+      const reads = store ? [reg] : [];
+      const writes = store ? [] : [reg];
+      for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+      return readableInsn(offset, cur, opClass, {
+        opName: name,
+        dstReg: store ? null : reg,
+        srcReg: store ? reg : null,
+        opWidth: 128,
+        srcWidth: 128,
+        readsRegs: reads,
+        writesRegs: writes,
+        memAccess: op0.mem === null ? [] : [op0.mem],
+      });
+    }
+    const dst = store ? xmmName(op0.rm) : xmmName(op0.reg);
+    const src1 = xmmName(st.vvvv);
+    const src2 = store ? xmmName(op0.reg) : xmmName(op0.rm);
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      opWidth: 128,
+      srcWidth: 128,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+    });
+  }
+
+  if (layout === "vmovq_load" || layout === "vmovq_store") {
+    const store = layout === "vmovq_store";
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
+    const op0r = readModRM(cur, p, 8, store ? "write" : "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const reg = xmmName(op0.reg);
+    const rmReg = op0.mod === 3 ? xmmName(op0.rm) : null;
+    const dstReg = store ? rmReg : reg;
+    const srcReg = store ? reg : rmReg;
+    const reads = store ? [reg] : rmReg === null ? [] : [rmReg];
+    const writes = store ? (rmReg === null ? [] : [rmReg]) : [reg];
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg,
+      srcReg,
+      opWidth: 128,
+      srcWidth: 128,
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vcomi4" || layout === "vcomi8") {
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
+    const sBytes = layout === "vcomi4" ? 4 : 8;
+    const op0r = readModRM(cur, p, sBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const reg = xmmName(op0.reg);
+    const rmReg = op0.mod === 3 ? xmmName(op0.rm) : null;
+    const reads: string[] = [reg];
+    if (rmReg !== null) reads.push(rmReg);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: reg,
+      srcReg: rmReg,
+      opWidth: 128,
+      srcWidth: 128,
+      readsRegs: reads,
+      writesRegs: [],
+      flagEffect: "clobber",
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vcvt_si2fp") {
+    const gw: RegisterWidth = st.w ? 64 : 32;
+    const op0r = readModRM(cur, p, widthBytes(gw), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dst = xmmName(op0.reg);
+    const src1 = xmmName(st.vvvv);
+    const src2 = op0.mod === 3 ? regName(op0.rm, gw, true) : null;
+    const reads: string[] = [src1];
+    if (src2 !== null) reads.push(normalizeReg(src2));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      opWidth: 128,
+      srcWidth: gw,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vcvt_fp2si4" || layout === "vcvt_fp2si8") {
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
+    const gw: RegisterWidth = st.w ? 64 : 32;
+    const sBytes = layout === "vcvt_fp2si4" ? 4 : 8;
+    const op0r = readModRM(cur, p, sBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dst = regName(op0.reg, gw, true);
+    const src = op0.mod === 3 ? xmmName(op0.rm) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(src);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src,
+      opWidth: gw,
+      srcWidth: 128,
+      dstSubReg: subRegOf(dst, gw),
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dst)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "bmi_mulx") {
+    const gw: RegisterWidth = st.w ? 64 : 32;
+    const op0r = readModRM(cur, p, widthBytes(gw), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dstHi = regName(op0.reg, gw, true);
+    const dstLo = regName(st.vvvv, gw, true);
+    const src = op0.mod === 3 ? regName(op0.rm, gw, true) : null;
+    const reads: string[] = ["rdx"];
+    if (src !== null) reads.push(normalizeReg(src));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    const writes: string[] = [normalizeReg(dstHi)];
+    if (normalizeReg(dstLo) !== normalizeReg(dstHi)) writes.push(normalizeReg(dstLo));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dstHi,
+      srcReg: src,
+      ctrlReg: dstLo,
+      opWidth: gw,
+      srcWidth: gw,
+      dstSubReg: subRegOf(dstHi, gw),
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "bmi_rorx") {
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third register operand`);
+    }
+    const gw: RegisterWidth = st.w ? 64 : 32;
+    const op0r = readModRM(cur, p, widthBytes(gw), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    const dst = regName(op0.reg, gw, true);
+    const src = op0.mod === 3 ? regName(op0.rm, gw, true) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(normalizeReg(src));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src,
+      opWidth: gw,
+      srcWidth: gw,
+      dstSubReg: subRegOf(dst, gw),
+      immediate: imm,
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dst)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
 
@@ -2579,7 +3091,7 @@ function decodeSseShiftImm(
   });
 }
 
-/** The 0F 38 three-byte map, of which the profile reads pshufb. */
+/** The 0F 38 three-byte map: SSSE3, SSE4.1, and SSE4.2 (`crc32` under `F2`, packed ops under `66`). */
 function decodeThreeByteMap(
   cur: Cursor,
   offset: number,
@@ -2590,14 +3102,111 @@ function decodeThreeByteMap(
   }
   const op3 = cur.bytes[cur.pos] as number;
   cur.pos += 1;
-  if (pfx.op16 && !pfx.rexW && op3 === 0x00) {
-    return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
+  // SSE4.2 `crc32` (`F2 0F 38 F0` r/m8, `F2 0F 38 F1` r/m16|32|64)
+  if (pfx.f2 && !pfx.f3 && (op3 === 0xf0 || op3 === 0xf1)) {
+    if (op3 === 0xf0 && pfx.op16) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "66 prefix is not valid on crc32 r, r/m8");
+    }
+    if (pfx.op16 && pfx.rexW) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "a 66 prefix combined with REX.W is redundant");
+    }
+    const dstWidth: RegisterWidth = pfx.rexW ? 64 : 32;
+    const srcWidth: RegisterWidth = op3 === 0xf0 ? 8 : pfx.rexW ? 64 : pfx.op16 ? 16 : 32;
+    const op0r = readModRM(cur, pfx, widthBytes(srcWidth), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, dstWidth, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, srcWidth, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) {
+      const c = normalizeReg(src);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    for (const r of memRegs(op0.mem)) {
+      const c = normalizeReg(r);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    return readableInsn(offset, cur, "crc32", {
+      opName: "crc32",
+      dstReg: dest,
+      srcReg: src,
+      srcSubReg: src !== null ? subRegOf(src, srcWidth) : null,
+      opWidth: dstWidth,
+      srcWidth,
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+      flagEffect: "none",
+    });
+  }
+  if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0x00) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
+    if (op3 === 0x01) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phaddw", 16, false, true, true, false, "none");
+    if (op3 === 0x02) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phaddd", 16, false, true, true, false, "none");
+    if (op3 === 0x04) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaddubsw", 16, false, true, true, false, "none");
+    if (op3 === 0x05) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phsubw", 16, false, true, true, false, "none");
+    if (op3 === 0x06) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phsubd", 16, false, true, true, false, "none");
+    if (op3 === 0x08) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignb", 16, false, true, true, false, "none");
+    if (op3 === 0x09) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignw", 16, false, true, true, false, "none");
+    if (op3 === 0x0a) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignd", 16, false, true, true, false, "none");
+    if (op3 === 0x17) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "ptest", 16, false, true, false, false, "clobber");
+    if (op3 === 0x1c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsb", 16, false, false, true, false, "none");
+    if (op3 === 0x1d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsw", 16, false, false, true, false, "none");
+    if (op3 === 0x1e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsd", 16, false, false, true, false, "none");
+    if (op3 === 0x20) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbw", 8, false, false, true, false, "none");
+    if (op3 === 0x21) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbd", 4, false, false, true, false, "none");
+    if (op3 === 0x22) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbq", 2, false, false, true, false, "none");
+    if (op3 === 0x23) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxwd", 8, false, false, true, false, "none");
+    if (op3 === 0x24) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxwq", 4, false, false, true, false, "none");
+    if (op3 === 0x25) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxdq", 8, false, false, true, false, "none");
+    if (op3 === 0x29) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqq", 16, false, true, true, false, "none");
+    if (op3 === 0x2b) return decodeSseXmmRm(cur, offset, pfx, "sse_pack", "packusdw", 16, false, true, true, false, "none");
+    if (op3 === 0x30) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbw", 8, false, false, true, false, "none");
+    if (op3 === 0x31) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbd", 4, false, false, true, false, "none");
+    if (op3 === 0x32) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbq", 2, false, false, true, false, "none");
+    if (op3 === 0x33) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxwd", 8, false, false, true, false, "none");
+    if (op3 === 0x34) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxwq", 4, false, false, true, false, "none");
+    if (op3 === 0x35) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxdq", 8, false, false, true, false, "none");
+    if (op3 === 0x37) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpgtq", 16, false, true, true, false, "none");
+    if (op3 === 0x38) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminsb", 16, false, true, true, false, "none");
+    if (op3 === 0x39) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminsd", 16, false, true, true, false, "none");
+    if (op3 === 0x3a) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminuw", 16, false, true, true, false, "none");
+    if (op3 === 0x3b) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminud", 16, false, true, true, false, "none");
+    if (op3 === 0x3c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxsb", 16, false, true, true, false, "none");
+    if (op3 === 0x3d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxsd", 16, false, true, true, false, "none");
+    if (op3 === 0x3e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxuw", 16, false, true, true, false, "none");
+    if (op3 === 0x3f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxud", 16, false, true, true, false, "none");
+    if (op3 === 0x40) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmulld", 16, false, true, true, false, "none");
   }
   return failure(
     "undecodable",
     offset,
     cur.bytes,
     `three-byte opcode 0f 38 ${op3.toString(16)} is not a form this decoder knows`,
+    "unimplemented-opcode",
+  );
+}
+
+/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `pblendw`. */
+function decodeThreeByte3A(
+  cur: Cursor,
+  offset: number,
+  pfx: PrefixState,
+): DecodedInsn | DecodeFailure {
+  if (!need(cur, 1)) {
+    return failure("undecodable", offset, cur.bytes, "truncated three-byte opcode");
+  }
+  const op3 = cur.bytes[cur.pos] as number;
+  cur.pos += 1;
+  if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0x0e) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pblendw", 16, false, true, true, true, "none");
+    if (op3 === 0x0f) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "palignr", 16, false, true, true, true, "none");
+  }
+  return failure(
+    "undecodable",
+    offset,
+    cur.bytes,
+    `three-byte opcode 0f 3a ${op3.toString(16)} is not a form this decoder knows`,
     "unimplemented-opcode",
   );
 }
@@ -2614,6 +3223,12 @@ function decodeTwoByte(
   cur.pos += 1;
 
   if (pfx.f2) {
+    if (op2 === 0x38) {
+      return decodeThreeByteMap(cur, offset, pfx);
+    }
+    if (pfx.op16) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "66 prefix is not allowed on f2 0f forms");
+    }
     if (op2 === 0x10) {
       // movsd xmm, xmm preserves the upper 64 bits of dst, while movsd xmm, m64 zeros them.
       const isReg = need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3;
@@ -2622,6 +3237,9 @@ function decodeTwoByte(
     if (op2 === 0x11) {
       // movsd xmm, xmm preserves the upper 64 bits of dst (ModRM r/m), while movsd m64, xmm stores 8 bytes.
       return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movsd", 8, true, true, true, false, "none");
+    }
+    if (op2 === 0x12) {
+      return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movddup", 8, false, false, true, false, "none");
     }
     if (op2 === 0x2a) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
@@ -2643,6 +3261,13 @@ function decodeTwoByte(
       return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshuflw", 16, false, false, true, true, "none");
     }
     if (op2 === 0xc2) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "cmpsd", 8, false, true, true, true, "none");
+    if (op2 === 0xf0) {
+      if (!need(cur, 1)) return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return failure("opcode-not-allowed", offset, cur.bytes, "lddqu requires a memory operand");
+      }
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "lddqu", 16, false, false, true, false, "none");
+    }
     return failure(
       "undecodable",
       offset,
@@ -2690,11 +3315,14 @@ function decodeTwoByte(
   const width = operandWidth(pfx);
 
   if (op2 === 0x1f) {
-    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes).
+    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes up to 15 bytes).
     const op0r = readModRM(cur, pfx, widthBytes(width), "read");
     if (op0r.ok === false) return op0r;
     if ((op0r.op.reg & 7) !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `two-byte opcode 0f 1f /${op0r.op.reg & 7} is not a form this decoder knows`);
+    }
+    if (cur.pos - offset > 15) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "instruction exceeds 15-byte x86-64 limit");
     }
     return readableInsn(offset, cur, "nop", { opName: "nop" });
   }
@@ -2725,6 +3353,9 @@ function decodeTwoByte(
 
   if (op2 === 0x38) {
     return decodeThreeByteMap(cur, offset, pfx);
+  }
+  if (op2 === 0x3a) {
+    return decodeThreeByte3A(cur, offset, pfx);
   }
 
   // cpuid reads eax and ecx and writes all four general registers, and xgetbv reads ecx
@@ -2771,6 +3402,45 @@ function decodeTwoByte(
   }
   if (op2 === 0xbc || op2 === 0xbd) {
     return decodeBitScan(cur, offset, pfx, op2);
+  }
+  if (op2 === 0xa4 || op2 === 0xa5 || op2 === 0xac || op2 === 0xad) {
+    const isRight = op2 === 0xac || op2 === 0xad;
+    const isImm = op2 === 0xa4 || op2 === 0xac;
+    const width = operandWidth(pfx);
+    const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    let imm: number | null = null;
+    if (isImm) {
+      const got = readImm(cur, 1, false);
+      if (typeof got !== "number") return got;
+      imm = got;
+    }
+    const src = regName(op0.reg, width, pfx.rexPresent);
+    const dst = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(src)];
+    const writes: string[] = [];
+    if (dst !== null) {
+      reads.push(normalizeReg(dst));
+      writes.push(normalizeReg(dst));
+    }
+    if (!isImm) reads.push("rcx");
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "shift_double", {
+      opName: isRight ? "shrd" : "shld",
+      opWidth: width,
+      srcWidth: width,
+      dstReg: dst,
+      srcReg: src,
+      dstSubReg: dst !== null ? subRegOf(dst, width) : null,
+      srcSubReg: subRegOf(src, width),
+      immediate: imm,
+      shiftCountKind: isImm ? "imm" : "reg",
+      readsRegs: reads,
+      writesRegs: writes,
+      flagEffect: "clobber",
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
   }
   if (op2 === 0xa3 || op2 === 0xab || op2 === 0xb3 || op2 === 0xbb) {
     return withLock(decodeBitTest(cur, offset, pfx, op2, pfx.lockPrefix), offset, cur, pfx.lockPrefix);
@@ -2948,6 +3618,7 @@ function decodeGroup1(
   let name = "";
   if (group === 0) name = "add";
   else if (group === 1) name = "or";
+  else if (group === 2) name = "adc";
   else if (group === 3) name = "sbb";
   else if (group === 4) name = "and";
   else if (group === 5) name = "sub";
@@ -2958,7 +3629,7 @@ function decodeGroup1(
       "opcode-not-allowed",
       offset,
       cur.bytes,
-      `group-1 /${group} (adc) is not part of the v1 leaf allowlist`,
+      `group-1 /${group} is not part of the v1 leaf allowlist`,
     );
   }
   if (name === "cmp" && op0.mem !== null) {
@@ -2976,7 +3647,7 @@ function decodeGroup1(
     reads.push(dest);
     if (name !== "cmp") writes.push(dest);
   }
-  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu", {
+  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu", {
     opName: name,
     dstReg: op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null,
     srcReg: null,
@@ -3063,6 +3734,7 @@ function decodeGroup3(
       opName,
       dstReg: null,
       srcReg: source,
+      srcSubReg: source !== null ? subRegOf(source, width) : null,
       opWidth: width,
       srcWidth: width,
       readsRegs: reads,
@@ -3087,6 +3759,35 @@ function decodeIncDec(
   locked: boolean = false,
 ): DecodedInsn | DecodeFailure {
   const byteOp = op === 0xfe;
+  if (!byteOp && cur.pos < cur.bytes.length && (((cur.bytes[cur.pos] as number) >> 3) & 7) === 2) {
+    if (locked || pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        cur.bytes,
+        "group-5 /2 (indirect call) with lock or 16-bit prefix is not allowed",
+      );
+    }
+    const op0r = readModRM(cur, pfx, 8, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const targetReg = op0.mod === 3 ? regName(op0.rm, 64, pfx.rexPresent) : null;
+    const reads = memRegs(op0.mem).map(normalizeReg);
+    if (targetReg !== null) {
+      reads.push(normalizeReg(targetReg));
+    }
+    return readableInsn(offset, cur, "call_indirect", {
+      opName: "call",
+      opWidth: 64,
+      srcWidth: 64,
+      srcReg: targetReg,
+      readsRegs: reads,
+      writesRegs: [],
+      branchKind: "call",
+      branchTarget: null,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
   if (!byteOp && cur.pos < cur.bytes.length && (((cur.bytes[cur.pos] as number) >> 3) & 7) === 4) {
     if (locked || pfx.op16) {
       return failure(
@@ -3201,16 +3902,13 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     }
     const byte = bytes[cur.pos] as number;
     if (byte === 0x66) {
-      if (pfx.f2) {
-        return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
-      }
       if (pfx.rexPresent) {
         return failure("opcode-not-allowed", offset, bytes, "a 66 prefix after REX is not a valid encoding");
       }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
+      }
       if (pfx.op16) {
-        if (pfx.extraOp16) {
-          return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
-        }
         pfx.extraOp16 = true;
       } else {
         pfx.op16 = true;
@@ -3219,8 +3917,11 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       continue;
     }
     if (byte === 0x2e) {
-      if (pfx.csSeg || pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
+      if (pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
         return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
       }
       pfx.csSeg = true;
       cur.pos += 1;
@@ -3235,7 +3936,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       continue;
     }
     if (byte === 0xf2) {
-      if (pfx.f2 || pfx.f3 || pfx.op16 || pfx.rexPresent) {
+      if (pfx.f2 || pfx.f3 || pfx.rexPresent) {
         return failure("opcode-not-allowed", offset, bytes, "the f2 prefix is repeated or follows REX");
       }
       pfx.f2 = true;
@@ -3270,7 +3971,18 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       cur.pos += 1;
       continue;
     }
-    if (byte === 0x26 || byte === 0x36 || byte === 0x3e || byte === 0x64 || byte === 0x65) {
+    if (byte === 0x64 || byte === 0x65) {
+      if (pfx.segPrefix !== undefined || pfx.rexPresent || pfx.csSeg) {
+        return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
+      }
+      pfx.segPrefix = byte === 0x64 ? "fs" : "gs";
+      cur.pos += 1;
+      continue;
+    }
+    if (byte === 0x26 || byte === 0x36 || byte === 0x3e) {
       return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
     }
     break;
@@ -3426,19 +4138,12 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   if (form <= 5) {
     if (family === 0x00) return decodeAlu(cur, offset, pfx, op, "add");
     if (family === 0x08) return decodeAlu(cur, offset, pfx, op, "or");
+    if (family === 0x10) return decodeAlu(cur, offset, pfx, op, "adc");
     if (family === 0x18) return decodeAlu(cur, offset, pfx, op, "sbb");
     if (family === 0x20) return decodeAlu(cur, offset, pfx, op, "and");
     if (family === 0x28) return decodeAlu(cur, offset, pfx, op, "sub");
     if (family === 0x30) return decodeAlu(cur, offset, pfx, op, "xor");
     if (family === 0x38) return decodeAlu(cur, offset, pfx, op, "cmp");
-    if (family === 0x10) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        "adc is not part of the v1 leaf allowlist",
-      );
-    }
   }
 
   if (op === 0x68 || op === 0x6a) {
@@ -3965,6 +4670,11 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     const hasF2 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf2);
     const hasF3 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf3);
     if (hasF2) {
+      if (op2 === 0x38) {
+        const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+        if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
+        if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      }
       if (op2 === 0x2a || op2 === 0x2c || op2 === 0x2d) {
         return shape(true, true, false, true, false, false, false, false);
       }
@@ -3983,7 +4693,10 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       if (
         op2 === 0x10 || op2 === 0x11 || op2 === 0x12 || op2 === 0x13 || op2 === 0x16 || op2 === 0x17 ||
         op2 === 0x28 || op2 === 0x29 || op2 === 0x2e || op2 === 0x2f ||
+        op2 === 0x14 || op2 === 0x15 || op2 === 0x50 || op2 === 0x51 ||
         op2 === 0x54 || op2 === 0x55 || op2 === 0x56 || op2 === 0x57 ||
+        op2 === 0x58 || op2 === 0x59 || op2 === 0x5a || op2 === 0x5c ||
+        op2 === 0x5d || op2 === 0x5e || op2 === 0x5f || op2 === 0xc2 || op2 === 0xc6 ||
         op2 === 0x5b || op2 === 0x67 || op2 === 0x6b || op2 === 0x6c || op2 === 0x6f || op2 === 0x70 ||
         op2 === 0x71 || op2 === 0x73 || op2 === 0x74 || op2 === 0x7f || op2 === 0xd4 ||
         op2 === 0xd6 || op2 === 0xd7 || op2 === 0xdb || op2 === 0xeb || op2 === 0xef ||
@@ -4004,6 +4717,7 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     if (op2 >= 0x40 && op2 <= 0x4f) return shape(true, true, false, true, false, false, false);
     if (op2 === 0xaf) return shape(true, true, false, true, false, false, false);
     if (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) return shape(true, true, false, true, false, false, false);
+    if (op2 === 0xa4 || op2 === 0xa5 || op2 === 0xac || op2 === 0xad) return shape(true, true, false, true, false, false, false);
     if (op2 === 0xa3 || op2 === 0xab || op2 === 0xb3 || op2 === 0xbb) return shape(true, true, false, true, false, false, false);
     if (op2 === 0xba) return shape(true, false, false, true, false, false, false);
     if (op2 === 0xb0 || op2 === 0xb1) return shape(true, true, false, true, op2 === 0xb0, op2 === 0xb0, false);
@@ -4011,7 +4725,14 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     if (op2 >= 0xc8 && op2 <= 0xcf) return shape(false, false, true, true, false, false, false);
     if (op2 === 0xa2) return SHAPE_NONE;
     if (op2 === 0x01) return shape(true, false, false, false, false, false, false);
-    if (op2 === 0x38) return shape(true, true, false, false, false, false, false, true);
+    if (op2 === 0x38) {
+      const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+      if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
+      if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      return shape(true, true, false, false, false, false, false, true);
+    }
+    if (op2 === 0x3a) return shape(true, true, false, false, false, false, false, true);
+    if (op2 === 0xf0) return shape(true, true, false, false, false, false, false, false);
     if (op2 === 0xb6 || op2 === 0xbe) return shape(true, true, false, true, false, true, false);
     if (op2 === 0xb7 || op2 === 0xbf) return shape(true, true, false, true, false, false, false);
     if (op2 === 0x1f) return shape(true, false, false, true, false, false, false);
@@ -4113,7 +4834,7 @@ function opcodePosition(bytes: readonly number[], offset: number): number {
   let pos = offset;
   while (pos < bytes.length) {
     const byte = bytes[pos] as number;
-    if (byte === 0x66 || byte === 0x67 || byte === 0x2e || byte === 0xf3 || byte === 0xf2 || byte === 0xf0 || (byte >= 0x40 && byte <= 0x4f)) {
+    if (byte === 0x66 || byte === 0x67 || byte === 0x2e || byte === 0x64 || byte === 0x65 || byte === 0xf3 || byte === 0xf2 || byte === 0xf0 || (byte >= 0x40 && byte <= 0x4f)) {
       pos += 1;
       continue;
     }
@@ -4127,7 +4848,7 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   let rex = -1;
   while (pos < bytes.length) {
     const byte = bytes[pos] as number;
-    if (byte === 0x66 || byte === 0x67 || byte === 0x2e || byte === 0xf3 || byte === 0xf2 || byte === 0xf0) {
+    if (byte === 0x66 || byte === 0x67 || byte === 0x2e || byte === 0x64 || byte === 0x65 || byte === 0xf3 || byte === 0xf2 || byte === 0xf0) {
       pos += 1;
       continue;
     }
@@ -4195,37 +4916,83 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   return "";
 }
 
-export function decodeLeaf(bytes: readonly number[]): DecodeResult {
-  const insns: DecodedInsn[] = [];
-  let offset = 0;
-  while (offset < bytes.length) {
-    const result = decodeOne(bytes, offset);
-    if ("ok" in result && result.ok === false) {
-      return result;
+export type DecodeOneX64Result = { ok: true; insn: DecodedInsn } | DecodeFailure;
+
+/**
+ * Decodes a single x86-64 instruction starting at `offset` inside `bytes`, applying the same
+ * length, `0x66` prefix, and REX prefix validation as `decodeLeaf`.
+ */
+export function decodeOneX64(bytes: readonly number[], offset: number = 0): DecodeOneX64Result {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
+    return { ok: false, code: "undecodable", offset, bytesHex: "", message: "offset out of range" };
+  }
+  const result = decodeOne(bytes, offset);
+  if ("ok" in result && result.ok === false) {
+    return result;
+  }
+  const insn = result as DecodedInsn;
+  if (insn.length <= 0) {
+    return failure("undecodable", offset, bytes, "zero-length instruction");
+  }
+  if ((bytes[offset] as number) === 0x66) {
+    // The 66 prefix matters only where the operand size follows it, or where it is a
+    // mandatory SSE2 opcode selector.
+    const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
+    if (!shapeHere.widen && !shapeHere.mandatory66) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 66 prefix is not allowed on this instruction",
+      );
     }
-    const insn = result as DecodedInsn;
-    if (insn.length <= 0) {
-      return failure("undecodable", offset, bytes, "zero-length instruction");
-    }
-    if ((bytes[offset] as number) === 0x66) {
-      // The 66 prefix matters only where the operand size follows it, or where it is a
-      // mandatory SSE2 opcode selector.
-      const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
-      if (!shapeHere.widen && !shapeHere.mandatory66) {
+  }
+  const rexProblem = rexPrefixProblem(bytes, offset);
+  if (rexProblem !== "") {
+    return failure("opcode-not-allowed", offset, bytes, rexProblem);
+  }
+  for (let pi = offset; pi < offset + insn.length; pi++) {
+    const pb = bytes[pi] as number;
+    if (pb === 0x64 || pb === 0x65) {
+      if (insn.memAccess.length === 0) {
         return failure(
           "opcode-not-allowed",
           offset,
           bytes,
-          "a 66 prefix is not allowed on this instruction",
+          "segment prefix requires a memory operand",
         );
       }
+      insn.segPrefix = pb === 0x64 ? "fs" : "gs";
+      break;
     }
-    const rexProblem = rexPrefixProblem(bytes, offset);
-    if (rexProblem !== "") {
-      return failure("opcode-not-allowed", offset, bytes, rexProblem);
+    if (pb === 0x66 || pb === 0x67 || pb === 0x2e || pb === 0xf3 || pb === 0xf2 || pb === 0xf0 || (pb >= 0x40 && pb <= 0x4f)) {
+      continue;
     }
+    break;
+  }
+  return { ok: true, insn };
+}
+
+export function decodeLeaf(bytes: readonly number[], maxInsns?: number): DecodeResult {
+  const insns: DecodedInsn[] = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    if (maxInsns !== undefined && insns.length >= maxInsns) {
+      return {
+        ok: false,
+        code: "instruction-budget-exceeded",
+        offset,
+        bytesHex: "",
+        message: `instruction count exceeds ${String(maxInsns)}-instruction budget`,
+      };
+    }
+    const one = decodeOneX64(bytes, offset);
+    if (one.ok === false) {
+      return one;
+    }
+    const insn = one.insn;
     insns.push(insn);
-    offset += insn.length;
+    offset += one.insn.length;
   }
   return { ok: true, insns };
 }
@@ -4253,6 +5020,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "alu", opName: "and", countForm: "any" },
   { opClass: "alu", opName: "or", countForm: "any" },
   { opClass: "alu", opName: "xor", countForm: "any" },
+  { opClass: "adc", opName: "adc", countForm: "any" },
   { opClass: "sbb", opName: "sbb", countForm: "any" },
   { opClass: "incdec", opName: "inc", countForm: "any" },
   { opClass: "incdec", opName: "dec", countForm: "any" },
@@ -4482,7 +5250,51 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
+  { opClass: "sse_pack", opName: "packusdw", countForm: "any" },
   { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any" },
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2 forms
+  { opClass: "sse_mov", opName: "lddqu", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movddup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movsldup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movshdup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "palignr", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pblendw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phaddw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phaddd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaddubsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phsubw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phsubd", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignb", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignw", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminuw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminud", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxuw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxud", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmulld", countForm: "any" },
+  { opClass: "sse_cmp", opName: "ptest", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbw", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxwd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxwq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxdq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbw", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxwd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxwq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxdq", countForm: "any" },
+  { opClass: "crc32", opName: "crc32", countForm: "any" },
 ];
 
 /**

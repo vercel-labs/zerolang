@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 62 69 74 73 65 74 5f 66 69 72 73 74 5f 73 65 74 00 00 ; export "bitset_first_set" func 0
+003a: 0a 36                                                    ; code section
+003c: 01                                                       ; 1 body
+003d: 34                                                       ; body size
+003e: 01 02 7f                                                 ; 2 i32 locals: 2=i, 3=b
+0041: 02 40                                                    ; block $done
+0043: 03 40                                                    ; loop $scan
+0045: 20 02 20 01 4f 0d 01                                     ; i >=u len break $done
+004c: 20 00 20 02 6a 2d 00 00 22 03                            ; b = buf[i]
+0056: 04 40 20 02 41 03 74 20 03 68 6a 0f 0b                   ; if b != 0 return (i << 3) + ctz(b)
+0063: 20 02 41 01 6a 21 02                                     ; i += 1
+006a: 0c 00                                                    ; br $scan
+006c: 0b                                                       ; end loop
+006d: 0b                                                       ; end block
+006e: 41 7f 0f                                                 ; return -1
+0071: 0b                                                       ; end

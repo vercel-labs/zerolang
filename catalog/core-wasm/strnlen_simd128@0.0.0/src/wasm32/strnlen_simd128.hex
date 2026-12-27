@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1c                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 0f 73 74 72 6e 6c 65 6e 5f 73 69 6d 64 31 32 38 00 00       ; export "strnlen_simd128" func 0
+0039: 0a af 01                                                    ; code section
+003c: 01                                                          ; 1 body
+003d: ac 01                                                       ; body size
+003f: 02 04 7f 01 7b                                              ; locals: 2=i, 3=limit, 4=mask, 5=pa, 6=vz(v128)
+0044: 20 01 41 80 20 4b 04 40 20 01 0f 0b                         ; max_len > 4096 -> max_len
+0050: 20 00 41 80 80 04 20 01 6b 4b 04 40 20 01 0f 0b             ; buf OOB -> max_len
+0060: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 06 ; vz = 0
+0074: 20 01 41 70 71 21 03                                        ; limit = max_len & -16
+007b: 02 40                                                       ; block $tail
+007d: 03 40                                                       ; loop $vloop
+007f: 20 02 20 03 4f 0d 01                                        ; i >=u limit break $tail
+0086: 20 00 20 02 6a 22 05 41 f0 ff 03 4b 0d 01                   ; pa = buf+i > 65520 break
+0094: 20 05 fd 00 00 00 20 06 fd 23 fd 64 22 04                   ; mask = bitmask(eq(load(pa), 0))
+00a2: 04 40 20 02 20 04 68 6a 0f 0b                               ; if mask != 0 return i + ctz(mask)
+00ac: 20 02 41 10 6a 21 02                                        ; i += 16
+00b3: 0c 00                                                       ; br $vloop
+00b5: 0b                                                          ; end loop
+00b6: 0b                                                          ; end block
+00b7: 02 40                                                       ; block $done
+00b9: 03 40                                                       ; loop $sloop
+00bb: 20 02 20 01 4f 0d 01                                        ; i >=u max_len break $done
+00c2: 20 00 20 02 6a 22 05 41 80 80 04 4f 0d 01                   ; pa >= 65536 break
+00d0: 20 05 2d 00 00 45 04 40 20 02 0f 0b                         ; if buf[i] == 0 return i
+00dc: 20 02 41 01 6a 21 02                                        ; i += 1
+00e3: 0c 00                                                       ; br $sloop
+00e5: 0b                                                          ; end loop
+00e6: 0b                                                          ; end block
+00e7: 20 01 0f                                                    ; return max_len
+00ea: 0b                                                          ; end

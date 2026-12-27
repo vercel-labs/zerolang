@@ -13,7 +13,8 @@
 import { createHash } from "node:crypto";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { crossCheckForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { decodeSpanMemoized, type SpanDecodeOptions } from "./span-decode-memo.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
@@ -24,11 +25,27 @@ import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import {
+  FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
+  LEAF_PROFILE,
+  SIMD_PROFILE,
+  SSE4_PROFILE,
+  STREAM_PROFILE,
+  profileById,
+  type LeafProfile,
+} from "./isa-profile.ts";
 import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
+import type { VerifyCacheCapability } from "./cache.ts";
+import {
+  buildLeafCachePlan,
+  parseCachedLeafPayload,
+  serializeCachedLeafPayload,
+  validateRoSlicesLive,
+} from "./leaf-cache.ts";
 
 export type InstructionSummary = {
   offset: number;
@@ -115,7 +132,13 @@ function sourceLineAt(source: readonly HexLine[] | null, offset: number): number
 }
 
 export type VerifyLeafWithStatesResult =
-  | { ok: true; result: VerifyResult; insns: DecodedInsn[]; states: FlowState[] }
+  | {
+      ok: true;
+      result: VerifyResult;
+      insns: DecodedInsn[];
+      states: FlowState[];
+      tailCallOffsets?: ReadonlySet<number>;
+    }
   | { ok: false; result: VerifyResult };
 
 export function verifyLeafWithStates(
@@ -135,6 +158,7 @@ export function verifyLeafWithStates(
    * in standalone layout. Any syscall outside this set (or when null) is refused fail-closed.
    */
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
 ): VerifyLeafWithStatesResult {
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
@@ -200,7 +224,13 @@ export function verifyLeafWithStates(
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
 
-  const decoded = decodeForArch(arch, bytes);
+  const decoded = decodeSpanMemoized(
+    decodeOptions?.decodeMemo,
+    arch,
+    decodeOptions?.spanOffset ?? null,
+    bytes,
+    base.leaf.sha256,
+  );
   if (decoded.ok === false) {
     if (arch.id === "linux-aarch64") {
       const reversed = byteReversedWord(bytes, decoded.offset);
@@ -240,13 +270,14 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      // AArch64 `adr` and `br` are admitted ONLY when a JumpTableContext is present and
-      // `verifyStructure` certifies every `br` (and its backing `adr`) as a read-only
-      // constant jump table; `x18` references are still refused immediately.
+      // AArch64 `adr`/`adrp` and `br` are admitted ONLY when a JumpTableContext is present and
+      // `verifyStructure` certifies every `br` (and its backing `adr`/`adrp+add`) as a read-only
+      // constant jump table or every standalone `adr`/`adrp+add` into a verified read-only region;
+      // `x18` references are still refused immediately.
       const deferArm64JumpTable =
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
-        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+        ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
           (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
       if (deferArm64JumpTable) {
         continue;
@@ -399,6 +430,7 @@ export function verifyLeafWithStates(
     result: okResult,
     insns: decoded.insns,
     states: structure.states,
+    tailCallOffsets: structure.tailCallOffsets,
   };
 }
 
@@ -414,7 +446,194 @@ export function verifyLeaf(
   jumpTableCtx: JumpTableContext | null = null,
   abiCtx: ForeignAbiVerifyContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
+  verifyCache: VerifyCacheCapability | null = null,
 ): VerifyResult {
+  // Size limit check always runs before any hashing, decoding, or cache lookup.
+  if (bytes.length > profile.maxLeafBytes) {
+    return verifyLeafWithStates(
+      bytes,
+      profile,
+      callCtx,
+      contract,
+      source,
+      wordOrder,
+      waiverWindows,
+      jumpTableCtx,
+      abiCtx,
+      allowedSyscalls,
+      decodeOptions,
+    ).result;
+  }
+
+  const hasWaivers = waiverWindows !== null && waiverWindows.length > 0;
+  if (verifyCache !== null && hasWaivers) {
+    // Record explicit waiver bypass on capability stats without touching disk.
+    verifyCache.get("", "leaf-v1", { waived: true });
+  }
+
+  const cacheEligible =
+    verifyCache !== null &&
+    !hasWaivers &&
+    waiverWindows === null &&
+    abiCtx === null &&
+    contract === null;
+
+  if (cacheEligible) {
+    const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+    const leafSha256 = digest(bytes);
+    const decoded = decodeSpanMemoized(
+      decodeOptions?.decodeMemo,
+      arch,
+      decodeOptions?.spanOffset ?? null,
+      bytes,
+      leafSha256,
+    );
+    if (decoded.ok) {
+      const plan = buildLeafCachePlan(
+        verifyCache,
+        arch,
+        profile,
+        leafSha256,
+        bytes.length,
+        decoded.insns,
+        wordOrder,
+        callCtx,
+        jumpTableCtx,
+        allowedSyscalls,
+      );
+      if (plan !== null) {
+        const hitRaw = verifyCache.get(plan.key, "leaf-v1");
+        if (hitRaw !== null) {
+          const cached = parseCachedLeafPayload(hitRaw);
+          if (
+            cached !== null &&
+            cached.facts.bytes === bytes.length &&
+            cached.facts.instructions === decoded.insns.length &&
+            validateRoSlicesLive(cached.roSlices, jumpTableCtx)
+          ) {
+            const base: VerifyResult = {
+              ok: false,
+              code: "rejected",
+              message: "",
+              leaf: {
+                bytes: bytes.length,
+                sha256: leafSha256,
+                hex: toHex(bytes),
+                profile: profile.id,
+              },
+              facts: null,
+              instructions: summarize(decoded.insns),
+              oracle: { used: false, name: null, checked: 0 },
+              offset: null,
+              bytesHex: null,
+              violatedInvariant: null,
+              waived: [],
+              disagreements: [],
+              sourceTargets: null,
+              sourceLine: null,
+              intendedLabel: null,
+              intendedOffset: null,
+              actualTarget: null,
+              scope: profileScope(profile.id) === "verify-only" ? "verify-only" : undefined,
+              project_and_prove_supported: profileScope(profile.id) === "verify-only" ? false : undefined,
+              requiredProfile: undefined,
+              reason: undefined,
+            };
+
+            if (source !== null) {
+              const read = readSourceTargets(source, arch);
+              if (read.ok === false) {
+                const bad = read.problem;
+                return {
+                  ...base,
+                  code: bad.code,
+                  message: bad.message,
+                  offset: bad.offset,
+                  violatedInvariant: "source label",
+                  sourceLine: bad.line,
+                  intendedLabel: bad.intendedLabel,
+                  intendedOffset: bad.intendedOffset,
+                  actualTarget: bad.actualTarget,
+                };
+              }
+              base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
+              const tailSet =
+                cached.tailCallOffsets.length > 0 ? new Set<number>(cached.tailCallOffsets) : null;
+              const claim = checkSourceTargets(
+                read.claims,
+                decoded.insns,
+                callCtx === null ? null : callCtx.callerVa,
+                arch,
+                tailSet,
+              );
+              if (claim !== null) {
+                return {
+                  ...base,
+                  code: claim.code,
+                  message: claim.message,
+                  offset: claim.offset,
+                  violatedInvariant: "source target",
+                  sourceLine: claim.line,
+                  intendedLabel: claim.intendedLabel,
+                  intendedOffset: claim.intendedOffset,
+                  actualTarget: claim.actualTarget,
+                };
+              }
+            }
+
+            return {
+              ...base,
+              ok: true,
+              code: "verified",
+              message: "leaf verified",
+              facts: cached.facts,
+              oracle: { used: true, name: cached.oracleName, checked: cached.oracleChecked },
+            };
+          }
+        }
+
+        // Cache miss: verify live, then store ONLY if PASS and unwaived.
+        const liveRes = verifyLeafWithStates(
+          bytes,
+          profile,
+          callCtx,
+          contract,
+          source,
+          wordOrder,
+          waiverWindows,
+          jumpTableCtx,
+          abiCtx,
+          allowedSyscalls,
+          decodeOptions,
+        );
+        if (
+          liveRes.ok &&
+          liveRes.result.ok &&
+          liveRes.result.facts !== null &&
+          liveRes.result.waived.length === 0
+        ) {
+          const tailOffsets: number[] = [];
+          if (liveRes.tailCallOffsets !== undefined) {
+            liveRes.tailCallOffsets.forEach((off: number) => {
+              tailOffsets.push(off);
+            });
+            tailOffsets.sort((a, b) => a - b);
+          }
+          const payload = serializeCachedLeafPayload({
+            facts: liveRes.result.facts,
+            oracleName: liveRes.result.oracle.name,
+            oracleChecked: liveRes.result.oracle.checked,
+            tailCallOffsets: tailOffsets,
+            roSlices: plan.roSlices,
+          });
+          verifyCache.set(plan.key, "leaf-v1", payload);
+        }
+        return liveRes.result;
+      }
+    }
+  }
+
   return verifyLeafWithStates(
     bytes,
     profile,
@@ -426,9 +645,10 @@ export function verifyLeaf(
     jumpTableCtx,
     abiCtx,
     allowedSyscalls,
+    decodeOptions,
   ).result;
 }
 
-export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, STREAM_PROFILE, SIMD_PROFILE, SSE4_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

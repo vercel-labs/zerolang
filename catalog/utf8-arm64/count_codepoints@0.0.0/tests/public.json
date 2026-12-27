@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "ascii_5",
+      "buffers": {
+        "buf": "68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "count": 5
+      }
+    },
+    {
+      "name": "two_byte_e_acute",
+      "buffers": {
+        "buf": "c3a9"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "three_byte_euro",
+      "buffers": {
+        "buf": "e282ac"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "four_byte_emoji",
+      "buffers": {
+        "buf": "f09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "mixed_multibyte",
+      "buffers": {
+        "buf": "68656c6c6fc3a9f09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "count": 7
+      }
+    },
+    {
+      "name": "only_continuations",
+      "buffers": {
+        "buf": "8090a0bf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "boundary_0x7f_0xc0_0xbf",
+      "buffers": {
+        "buf": "7fc0bf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": 2
+      }
+    }
+  ]
+}

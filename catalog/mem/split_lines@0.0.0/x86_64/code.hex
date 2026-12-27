@@ -1,0 +1,32 @@
+; mem/split_lines (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi), rsi = len, rdx = out_spans (write span = rsi * 8, align 8) -> rax = line count
+0000: 31 c0          ; xor eax, eax
+0002: 45 31 c0       ; xor r8d, r8d
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; cmp rcx, rsi
+000a: 73 2d          ; jae 0x39
+000c: 44 0f b6 0c 0f ; movzx r9d, byte ptr [rdi + rcx]
+0011: 41 83 f9 0a    ; cmp r9d, 0xa
+0015: 75 1d          ; jne 0x34
+0017: 48 39 f0       ; cmp rax, rsi
+001a: 73 3b          ; jae 0x57
+001c: 49 89 ca       ; mov r10, rcx
+001f: 4d 29 c2       ; sub r10, r8
+0022: 49 c1 e2 20    ; shl r10, 0x20
+0026: 4d 09 c2       ; or r10, r8
+0029: 4c 89 14 c2    ; mov qword ptr [rdx + rax*8], r10
+002d: 48 ff c0       ; inc rax
+0030: 4c 8d 41 01    ; lea r8, [rcx + 1]
+0034: 48 ff c1       ; inc rcx
+0037: eb ce          ; jmp 0x07
+0039: 49 39 f0       ; cmp r8, rsi
+003c: 73 19          ; jae 0x57
+003e: 48 39 f0       ; cmp rax, rsi
+0041: 73 14          ; jae 0x57
+0043: 49 89 f2       ; mov r10, rsi
+0046: 4d 29 c2       ; sub r10, r8
+0049: 49 c1 e2 20    ; shl r10, 0x20
+004d: 4d 09 c2       ; or r10, r8
+0050: 4c 89 14 c2    ; mov qword ptr [rdx + rax*8], r10
+0054: 48 ff c0       ; inc rax
+0057: c3             ; ret

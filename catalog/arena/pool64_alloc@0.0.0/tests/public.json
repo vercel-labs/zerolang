@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "alloc_first_slot_0",
+      "buffers": {
+        "hdr": "00000000000000000800000000000000ff00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": 0
+      },
+      "post": {
+        "hdr": "01000000000000000800000000000000fe00000000000000"
+      }
+    },
+    {
+      "name": "alloc_middle_slot_3",
+      "buffers": {
+        "hdr": "03000000000000000800000000000000f800000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": 3
+      },
+      "post": {
+        "hdr": "04000000000000000800000000000000f000000000000000"
+      }
+    },
+    {
+      "name": "alloc_last_slot_63",
+      "buffers": {
+        "hdr": "3f0000000000000040000000000000000000000000000080"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": 63
+      },
+      "post": {
+        "hdr": "400000000000000040000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "exhausted_eagain",
+      "buffers": {
+        "hdr": "080000000000000008000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": -11
+      },
+      "post": {
+        "hdr": "080000000000000008000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "zero_cap_einval",
+      "buffers": {
+        "hdr": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      },
+      "post": {
+        "hdr": "000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "corrupt_used_gt_cap_einval",
+      "buffers": {
+        "hdr": "09000000000000000800000000000000ff00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      },
+      "post": {
+        "hdr": "09000000000000000800000000000000ff00000000000000"
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT, runCli } from "./harness.ts";
+import { discoverCatalogBundles } from "./catalog-discovery.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
 import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
@@ -101,13 +102,11 @@ test("instruction-boundary x86-64 ISA scanner agrees with decode-x64.ts on all 9
       }
     }
 
-    // Cross-test across all x86-64 catalog bundles (0 disagreements).
-    const baseline = JSON.parse(
-      readFileSync(join(ROOT, "test", "fixtures", "verifier-baseline.json"), "utf8"),
-    ) as { bundles: { path: string; target: string }[] };
+    // Cross-test across all live x86-64 catalog bundles (0 disagreements).
+    const { native: liveNative } = discoverCatalogBundles(ROOT);
 
     let x64Bundles = 0;
-    for (const b of baseline.bundles) {
+    for (const b of liveNative) {
       if (b.target !== "linux-x86_64") continue;
       x64Bundles += 1;
       const resolvedPaths = resolveSealedRoutinePaths(join(ROOT, b.path));

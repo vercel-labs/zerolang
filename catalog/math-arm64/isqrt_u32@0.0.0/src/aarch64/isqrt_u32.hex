@@ -1,0 +1,67 @@
+0000: e1 03 00 2a ; mov w1, w0
+0004: 07 00 80 d2 ; movz x7, #0
+0008: 06 00 a8 d2 ; movz x6, #0x4000, lsl #16
+000c: 02 00 90 d2 ; movz x2, #0x8000
+0010: 3f 00 06 eb ; cmp x1, x6
+0014: 42 20 87 9a ; csel x2, x2, x7, hs
+0018: 45 10 40 91 ; add x5, x2, #4, lsl #12
+001c: a6 7c 05 9b ; mul x6, x5, x5
+0020: df 00 01 eb ; cmp x6, x1
+0024: a2 90 82 9a ; csel x2, x5, x2, ls
+0028: 45 08 40 91 ; add x5, x2, #2, lsl #12
+002c: a6 7c 05 9b ; mul x6, x5, x5
+0030: df 00 01 eb ; cmp x6, x1
+0034: a2 90 82 9a ; csel x2, x5, x2, ls
+0038: 45 04 40 91 ; add x5, x2, #1, lsl #12
+003c: a6 7c 05 9b ; mul x6, x5, x5
+0040: df 00 01 eb ; cmp x6, x1
+0044: a2 90 82 9a ; csel x2, x5, x2, ls
+0048: 45 00 20 91 ; add x5, x2, #0x800
+004c: a6 7c 05 9b ; mul x6, x5, x5
+0050: df 00 01 eb ; cmp x6, x1
+0054: a2 90 82 9a ; csel x2, x5, x2, ls
+0058: 45 00 10 91 ; add x5, x2, #0x400
+005c: a6 7c 05 9b ; mul x6, x5, x5
+0060: df 00 01 eb ; cmp x6, x1
+0064: a2 90 82 9a ; csel x2, x5, x2, ls
+0068: 45 00 08 91 ; add x5, x2, #0x200
+006c: a6 7c 05 9b ; mul x6, x5, x5
+0070: df 00 01 eb ; cmp x6, x1
+0074: a2 90 82 9a ; csel x2, x5, x2, ls
+0078: 45 00 04 91 ; add x5, x2, #0x100
+007c: a6 7c 05 9b ; mul x6, x5, x5
+0080: df 00 01 eb ; cmp x6, x1
+0084: a2 90 82 9a ; csel x2, x5, x2, ls
+0088: 45 00 02 91 ; add x5, x2, #0x80
+008c: a6 7c 05 9b ; mul x6, x5, x5
+0090: df 00 01 eb ; cmp x6, x1
+0094: a2 90 82 9a ; csel x2, x5, x2, ls
+0098: 45 00 01 91 ; add x5, x2, #0x40
+009c: a6 7c 05 9b ; mul x6, x5, x5
+00a0: df 00 01 eb ; cmp x6, x1
+00a4: a2 90 82 9a ; csel x2, x5, x2, ls
+00a8: 45 80 00 91 ; add x5, x2, #0x20
+00ac: a6 7c 05 9b ; mul x6, x5, x5
+00b0: df 00 01 eb ; cmp x6, x1
+00b4: a2 90 82 9a ; csel x2, x5, x2, ls
+00b8: 45 40 00 91 ; add x5, x2, #0x10
+00bc: a6 7c 05 9b ; mul x6, x5, x5
+00c0: df 00 01 eb ; cmp x6, x1
+00c4: a2 90 82 9a ; csel x2, x5, x2, ls
+00c8: 45 20 00 91 ; add x5, x2, #8
+00cc: a6 7c 05 9b ; mul x6, x5, x5
+00d0: df 00 01 eb ; cmp x6, x1
+00d4: a2 90 82 9a ; csel x2, x5, x2, ls
+00d8: 45 10 00 91 ; add x5, x2, #4
+00dc: a6 7c 05 9b ; mul x6, x5, x5
+00e0: df 00 01 eb ; cmp x6, x1
+00e4: a2 90 82 9a ; csel x2, x5, x2, ls
+00e8: 45 08 00 91 ; add x5, x2, #2
+00ec: a6 7c 05 9b ; mul x6, x5, x5
+00f0: df 00 01 eb ; cmp x6, x1
+00f4: a2 90 82 9a ; csel x2, x5, x2, ls
+00f8: 45 04 00 91 ; add x5, x2, #1
+00fc: a6 7c 05 9b ; mul x6, x5, x5
+0100: df 00 01 eb ; cmp x6, x1
+0104: a0 90 82 9a ; csel x0, x5, x2, ls
+0108: c0 03 5f d6 ; ret

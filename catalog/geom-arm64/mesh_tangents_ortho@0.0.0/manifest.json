@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom-arm64/mesh_tangents_ortho",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:f0f9f5e78e5ba950f7e916df7a0601c2c3f7134d4e3a921bb7245c9961c9e10e",
+    "aarch64/convention.md": "sha256:2e6cc1629d581a2f3ecfe08b487544bbb424dcd43a902fa38908f5c94200b5df",
+    "aarch64/proof-card.md": "sha256:bb1ef4d90ab8313d35c424e743322c2668d64262d8295a30022e36fffd729eb5",
+    "contract.json": "sha256:1bd9e48cdb1804f0342911649a2c2b7943fe6ab69c14dd25a9fbd90d883570c2",
+    "intent.md": "sha256:0bd3fddf47183cb8694cd0cf0c1fde2ab15f2cc12d3eaf0d778f31d97f80dca3",
+    "tests/public.json": "sha256:fa1e68e779225d8a1d9827bd9c22015afe3bc32a6ffe05aab4c6ffe8c46d0943"
+  },
+  "bundle_digest": "sha256:3a4c2db289cdb9a0aaca8d072a1b0d496e56742955472a9f884fb1dc5b770f23",
+  "tests_digest": "sha256:67908c2e99b68441d31bb78e28c8313391763f81b223a04a7001fe725bca3a97"
+}

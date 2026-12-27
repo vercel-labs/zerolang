@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "endian-arm64/bswap_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:69babe3131a662b703769c1518b4ba83a372a6c0d457d21a5d9d04c26007f9af",
+    "aarch64/proof-card.md": "sha256:2632da88b2f9de754ee2d39e31a31a7e66c475a22fe3a511eb490c98922be0a0",
+    "contract.json": "sha256:e3dce217f7efe31e9c81c6603613c2c93b534b3808c8f3440cf1109edbeafbe7",
+    "intent.md": "sha256:4bf90ce66b4e1a7abd3f8cfcfcc065822eb4694a9196beb92090c716d50b5d1a",
+    "src/aarch64/bswap_u64.hex": "sha256:e4a6c09569373637cd963d3963d316f8844144728b93b9a6a2e44188a7b6d21d",
+    "tests/public.json": "sha256:bb785d1f9815344c12207583bb2377755e9c59513d771d6d283b9bf745931c3d"
+  },
+  "bundle_digest": "sha256:f59ff630e4fa2fc448492acb300ef81ca6c855c91861d5dd20d3b8d016c4d8e6",
+  "tests_digest": "sha256:5cdfee041c2290534f953113200ec0a9e3161ab5070923d3f61e4b77c5206e10"
+}

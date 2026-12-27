@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7e 01 7e                               ; (i32, i32, i64) -> i64
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 18                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 0b 68 61 73 68 36 34 5f 66 61 73 74 00 00             ; export "hash64_fast" func 0
+0036: 0a ca 01                                              ; code section
+0039: 01                                                    ; 1 body
+003a: c7 01                                                 ; body size
+003c: 02 03 7f 02 7e                                        ; locals: 3=i(i32), 4=wlim(i32), 5=pa(i32), 6=h(i64), 7=M(i64)
+0041: 42 95 d3 c7 de b5 f2 a9 d2 46 22 07                   ; M = 0xc6a4a7935bd1e995
+004d: 20 01 ad 7e 20 02 85 21 06                            ; h = (len * M) ^ seed
+0056: 20 01 41 80 20 4b 04 40 42 00 0f 0b                   ; guard len >u 4096 yield 0
+0062: 20 00 41 80 80 04 20 01 6b 4b 04 40 42 00 0f 0b       ; guard buf >u 65536 - len yield 0
+0072: 20 01 41 78 71 21 04                                  ; wlim = len & -8
+0079: 02 40                                                 ; block $wdone
+007b: 03 40                                                 ; loop $wloop
+007d: 20 03 20 04 4f 0d 01                                  ; i >=u wlim break $wdone
+0084: 20 00 20 03 6a 22 05 41 f8 ff 03 4b 04 40 42 00 0f 0b ; pa = buf + i; guard pa >u 65528 yield 0
+0096: 20 06 20 05 29 00 00 85 20 07 7e 22 06                ; h = (h ^ mem64[pa]) * M
+00a3: 20 06 42 2f 88 85 20 07 7e 21 06                      ; h = (h ^ (h >> 47)) * M
+00ae: 20 03 41 08 6a 21 03                                  ; i += 8
+00b5: 0c 00                                                 ; br $wloop
+00b7: 0b                                                    ; end loop
+00b8: 0b                                                    ; end block
+00b9: 02 40                                                 ; block $tdone
+00bb: 03 40                                                 ; loop $tloop
+00bd: 20 03 20 01 4f 0d 01                                  ; i >=u len break $tdone
+00c4: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 42 00 0f 0b ; pa = buf + i; guard pa >=u 65536 yield 0
+00d6: 20 06 20 05 31 00 00 85 20 07 7e 21 06                ; h = (h ^ mem8[pa]) * M
+00e3: 20 03 41 01 6a 21 03                                  ; i += 1
+00ea: 0c 00                                                 ; br $tloop
+00ec: 0b                                                    ; end loop
+00ed: 0b                                                    ; end block
+00ee: 20 06 20 06 42 2f 88 85 20 07 7e 22 06                ; h = (h ^ (h >> 47)) * M
+00fb: 20 06 42 2f 88 85 0f                                  ; return h ^ (h >> 47)
+0102: 0b                                                    ; end

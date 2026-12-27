@@ -1,0 +1,21 @@
+0000: 24 ec 7c 92 ; and x4, x1, #0xfffffffffffffff0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 7f 00 04 eb ; vloop: cmp x3, x4
+000c: 02 01 00 54 ; b.hs sloop
+0010: 00 68 e3 3c ; ldr q0, [x0, x3]
+0014: 02 98 20 4e ; cmeq v2.16b, v0.16b, #0
+0018: 42 84 0c 0f ; shrn v2.8b, v2.8h, #4
+001c: 45 00 66 9e ; fmov x5, d2
+0020: 65 00 00 b5 ; cbnz x5, sloop
+0024: 63 40 00 91 ; add x3, x3, #16
+0028: f8 ff ff 17 ; b vloop
+002c: 7f 00 01 eb ; sloop: cmp x3, x1
+0030: e2 00 00 54 ; b.hs ret_max
+0034: 05 68 63 38 ; ldrb w5, [x0, x3]
+0038: 65 00 00 34 ; cbz w5, ret_idx
+003c: 63 04 00 91 ; add x3, x3, #1
+0040: fb ff ff 17 ; b sloop
+0044: e0 03 03 aa ; ret_idx: mov x0, x3
+0048: c0 03 5f d6 ; ret
+004c: e0 03 01 aa ; ret_max: mov x0, x1
+0050: c0 03 5f d6 ; ret

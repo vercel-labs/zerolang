@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7e                                     ; (i32, i32) -> i64
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 63 68 75 6e 6b 5f 73 69 7a 65 5f 70 61 72 73 65 00 00 ; export "chunk_size_parse" func 0
+003a: 0a ad 01                                                 ; code section
+003d: 01                                                       ; 1 body
+003e: aa 01                                                    ; body size
+0040: 02 03 7f 01 7e                                           ; locals: 2=i, 3=c, 4=d, 5=acc(i64)
+0045: 20 01 45 04 40 42 7f 0f 0b                               ; if len == 0 return -1
+004e: 02 40                                                    ; block $done
+0050: 03 40                                                    ; loop $scan
+0052: 20 02 20 01 4f 0d 01                                     ; i >=u len break $done
+0059: 20 00 20 02 6a 2d 00 00 22 03                            ; c = buf[i]
+0063: 41 30 6b 22 04 41 09 4d 04 40 05 20 03 41 20 72 41 e1 00 6b 22 04 41 05 4d 04 40 20 04 41 0a 6a 21 04 05 20 02 45 04 40 42 7f 0f 0b 20 03 41 3b 46 04 40 20 05 0f 0b 20 03 41 0d 46 04 40 20 02 41 01 6a 22 02 20 01 49 04 40 20 00 20 02 6a 2d 00 00 41 0a 46 04 40 20 05 0f 0b 0b 0b 42 7f 0f 0b 0b ; decode digit or terminator
+00c5: 20 02 41 0d 4f 04 40 42 7f 0f 0b                         ; >13 digits -> -1
+00d0: 20 05 42 04 86 20 04 ad 84 21 05                         ; acc = (acc << 4) | d
+00db: 20 02 41 01 6a 21 02                                     ; i += 1
+00e2: 0c 00                                                    ; br $scan
+00e4: 0b                                                       ; end loop
+00e5: 0b                                                       ; end block
+00e6: 42 7f 0f                                                 ; eof without terminator -> -1
+00e9: 0b                                                       ; end

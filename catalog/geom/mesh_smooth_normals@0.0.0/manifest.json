@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/mesh_smooth_normals",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c94e1162d4f7d8cf824a00554b5a269ad034dd84ebc0cd4d76a1b6b94a2bf489",
+    "intent.md": "sha256:e79ed7fa839aa6612b9db86437244589cf46ff66b9193b6b0d550a9cad34aa97",
+    "tests/public.json": "sha256:d1df6556c46665b923e06ee7c166a78c9b166ad42bb773091d2a18423cdc30cc",
+    "x86_64/code.hex": "sha256:acae6601af9a3f6bed4a3059e1d7fa7dac14b9d72a21ab0738494b5d017fda59",
+    "x86_64/convention.md": "sha256:3b75b4c241a46e651d746d3ef114e34e8c9e4937c8418e295034fb11d81106ee",
+    "x86_64/proof-card.md": "sha256:02242aa0a14a200d7c60910cccbb77f2244d70bdff8b71bc34f36846acbc4813"
+  },
+  "bundle_digest": "sha256:4d94c55e1cb457ff4ad1c83d02e74deaf73655e70a33a4ec7e04829faae950cb",
+  "tests_digest": "sha256:cfb734ea3ac8e0294f10168f0b7728b09faf4f0cb243ef1c71bb9a2efbe1ad9a"
+}

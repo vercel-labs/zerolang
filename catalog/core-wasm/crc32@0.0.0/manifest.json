@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/crc32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d2e31704c808f452e731aacb53651e7fcfe1486f70cf8910b043e48f5319def2",
+    "intent.md": "sha256:a1623bff21234ddb937b3af2bd574cf6193241f567557ea795b62fb604cba519",
+    "src/wasm32/crc32.hex": "sha256:22785ab3668e6aaa3e218fd50612c523d6d8ada7ad556155170e6825eeb05b05",
+    "tests/public.json": "sha256:04f02d6043831b9eed9fc40fd31575b35fbed93ca24421d7dfad7f354b7fe596",
+    "wasm32/convention.md": "sha256:bb638fa262e91dc48fca0644681708f9f67c81c0b31dafc98d721773488f60cf",
+    "wasm32/proof-card.md": "sha256:6a73d12ca327b0f4baed95b80ca145621cf48fc59c3f333e7a20e9bb976e5dad"
+  },
+  "bundle_digest": "sha256:474525e49eac231128c7dbbb106266330cb6b77378bba386bcdee875f3ce4114",
+  "tests_digest": "sha256:5a3cb4276feb0c5bbf10c068f4a4d2bd33da74d1f9b22be0b4d3937c12ffc07f"
+}

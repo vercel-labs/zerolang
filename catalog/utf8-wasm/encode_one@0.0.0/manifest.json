@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf8-wasm/encode_one",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7383c52efb957e169c4737ef3c36383329d2a4d823dcaf6946f9a17ca3c40f49",
+    "intent.md": "sha256:aa77b1e45427b62d8a2c1af767cb9c42f8bf23cecd7135edf455f4ac7949eec0",
+    "src/wasm32/encode_one.hex": "sha256:f23afd12c26b8f10a046999a458d31ef3a0ab8ad81e1eb0d48f754a3552e466a",
+    "tests/public.json": "sha256:d79c7616f6e35aab2eec34bf54ffc982a0b708460b8fb04a6e4ac5326e85ed55",
+    "wasm32/convention.md": "sha256:3ad432c32efa8ceeef025a19c6e6e793ea1ca3491697086c94c3cf20c31b6e46",
+    "wasm32/proof-card.md": "sha256:ecd550d51c8ad2ba23d535bf9ef3d98892a355b6acfa120928b3fff44ae782f4"
+  },
+  "bundle_digest": "sha256:843744d300260e55bbcb4f887abad49d844774d066c9d06eb77eb0edb82bcc30",
+  "tests_digest": "sha256:e2f03e42f2c5d85e9dbc609c324fb18e1903267adc659dfc7e823f7c1e193506"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf8-wasm/count_codepoints",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f94d9a7eac55c167b39dd1709a0a7b53ea3ca28cb5638e4f9253e2c2ae0994a8",
+    "intent.md": "sha256:e86406c69bc0b24062175dc56813d575e641f7c8e6506a7afd39399910a7cb0e",
+    "src/wasm32/count_codepoints.hex": "sha256:a26a24f219d99e7bc9974f3db467a430effab3004c8851a13603de2fe6ba0058",
+    "tests/public.json": "sha256:81cee744c37a6fad1a08a8ac6163016349f2b03a5a12b8a3d26af5c13aada1a9",
+    "wasm32/convention.md": "sha256:275143cbd84a2f6f721b556e67e06b40e930d603199f167fc88b2f4a4c97dc22",
+    "wasm32/proof-card.md": "sha256:6a73d12ca327b0f4baed95b80ca145621cf48fc59c3f333e7a20e9bb976e5dad"
+  },
+  "bundle_digest": "sha256:b115b4cba6f0041b1d4455fe9da1c9dcdcad02c8baae5a3dd026ca57a61d8016",
+  "tests_digest": "sha256:8f358fc32d40abdd205c2d75c29f2982c22caa092141914b4eb6e28d886c559c"
+}

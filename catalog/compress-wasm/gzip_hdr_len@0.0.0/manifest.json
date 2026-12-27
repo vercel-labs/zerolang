@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-wasm/gzip_hdr_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5346dc07863b528a13006355b1f43ed17128227f6bc872cecd66458dec956100",
+    "intent.md": "sha256:f2d511f7d5dacc94d6dd59c2895b0e40b0a376f969b1890d14087bb45d0bd192",
+    "src/wasm32/gzip_hdr_len.hex": "sha256:f4ed3f329db4508a847421ca969d07606a3acaf490d5b11411663aa05cd50139",
+    "tests/public.json": "sha256:61c824d2fb7977e1d7cb5627daa9d0c03821f0c765a1ff5af7232a92140e2dbf",
+    "wasm32/convention.md": "sha256:acd0393288b4fa0ea85f04fbf76a9461f9c08dcddda2152b4c3ffa3bece095ee",
+    "wasm32/proof-card.md": "sha256:3d962d27e0f42255df2e55094d4adb9b67f2faff7da9cdb7ccd221ebfa882502"
+  },
+  "bundle_digest": "sha256:b17368065c3c9ea9ee87af8bef5e7728335f4fdd70de1ac0463c20163a257316",
+  "tests_digest": "sha256:abbac27d6b29beb4df06ebfc3ab207b91b8789ee3207f32c0944a500072510b6"
+}

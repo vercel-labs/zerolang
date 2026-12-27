@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-wasm/bitset_first_set",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7a65247d38782c7738d98eef39df399a1943c163bb65f6d7abf63a8d8766d891",
+    "intent.md": "sha256:7f857c05ca0ddc3a65a7ccdd6b9823435dd8d8a19378a735496b4a2e9fd145be",
+    "src/wasm32/bitset_first_set.hex": "sha256:5dbeaf55ee3a8ae0c632c005846a73e31b0eb8694defcb9c8d87ba5d7fb88fed",
+    "tests/public.json": "sha256:8e5efd22a59fa9b30ecbc0634f221bac2f62289921e62174448febd6ad605df1",
+    "wasm32/convention.md": "sha256:f792a24c5d7f49d7736d0ee34810d91f4fcf628937ab7d19e3c5609db9e4f7b1",
+    "wasm32/proof-card.md": "sha256:b845c8b4c161c859384d9ec67edae6e8a35755d5f4822bda3a8a2a3f4a0a6a7a"
+  },
+  "bundle_digest": "sha256:672e625e231703cee922937e10b24496ce0450a47150793cc26d23d1b11220f0",
+  "tests_digest": "sha256:cb6681fb5cc188a1db8aac1887084d76754a6914402c18b8c4687a1c427603bb"
+}

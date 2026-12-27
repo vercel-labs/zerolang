@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-arm64/memchr_neon",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b076cc488c143dc3d91563cdb708573b55227fdd8cf5e9e25a3a265f633e5878",
+    "aarch64/proof-card.md": "sha256:26a0b1dd6aeeeabc49673f1a4fc60040e3e38a636c19bf144828e9c3785e8924",
+    "contract.json": "sha256:7a58e88c0199d9b880e066dc93037db6b43f822d39d9666d05eabcba3a0a51b4",
+    "intent.md": "sha256:ba54036f4ba9074b486a465fc5343fb9b28b5a7282e603b107a581772f0a2b8d",
+    "src/aarch64/memchr_neon.hex": "sha256:5c000dfe817e548aebfbc637bb7478b82782e1a269a6fbbd97f7acbed6de9b64",
+    "tests/public.json": "sha256:e199186d0c8de899e178bf58c8cd6917703111d3e34aa0eef0382c2c9aab55e7"
+  },
+  "bundle_digest": "sha256:11a82fed2c1203332431ebbd551106b23e6fedef24bbaf01ea623af7b1305559",
+  "tests_digest": "sha256:652b50afd93b71b36fa463a5cb9476bfd8885630e10e3ff88a2fe33a9b38ce52"
+}

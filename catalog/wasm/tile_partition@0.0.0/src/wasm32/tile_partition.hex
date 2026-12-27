@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 08                                     ; type section, 8 bytes
+000a: 01 60 03 7f 7f 7f 01 7f                   ; 1 type: (i32, i32, i32) -> (i32)
+0012: 03 02                                     ; function section, 2 bytes
+0014: 01 00                                     ; 1 function, type 0
+0016: 05 04                                     ; memory section, 4 bytes
+0018: 01 01 01 01                               ; 1 memory, min 1, max 1
+001c: 07 17                                     ; export section, 23 bytes
+001e: 02 06 6d 65 6d 6f 72 79 02 00             ; export "memory" -> mem 0
+0028: 0a 74 69 6c 65 5f 62 6f 75 6e 64 00 00    ; export "tile_bound" -> func 0
+0035: 0a 24                                     ; code section, 36 bytes
+0037: 01 22                                     ; 1 body, 34 bytes
+0039: 00                                        ; 0 locals
+003a: 20 02 45 04 40 41 00 0f 0b                ; if nth == 0 return 0
+0043: 20 00 20 02 4f 04 40 20 01 0f 0b          ; if i >=u nth return n
+004e: 20 00 ad 20 01 ad 7e 20 02 ad 80 a7 0b    ; return i32.wrap_i64((u64(i) * u64(n)) / u64(nth))

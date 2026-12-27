@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0",
+      "params": {
+        "h": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "vec_1",
+      "params": {
+        "h": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x514e28b7"
+        }
+      }
+    },
+    {
+      "name": "vec_2",
+      "params": {
+        "h": {
+          "u64": "0x2a"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x87fcd5c"
+        }
+      }
+    },
+    {
+      "name": "vec_3",
+      "params": {
+        "h": {
+          "u64": "0x12345678"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xe37cd1bc"
+        }
+      }
+    },
+    {
+      "name": "vec_4",
+      "params": {
+        "h": {
+          "u64": "0xdeadbeef"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xde5c6a9"
+        }
+      }
+    },
+    {
+      "name": "vec_5",
+      "params": {
+        "h": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x81f16f39"
+        }
+      }
+    }
+  ]
+}

@@ -213,6 +213,15 @@ const STEPS: Step[] = [
   { args: () => ["offset", "propose", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "linux-aarch64", "--at", "0x0c", "--expected", "7f 28 00 71", "--new", "1f 20 03 d5 7f 28 00 71", "--compact"] },
   { args: (dir) => ["audit", "--project", join(dir, "compact-proj"), "--compact"] },
   { args: (dir) => ["revisions", "--project", join(dir, "compact-proj"), "--compact"] },
+  { args: () => ["create", "--help"] },
+  { args: () => ["create", "--help", "--json"] },
+  { args: () => ["catalog", "place", "--help"] },
+  { args: () => ["help", "run-leaf"] },
+  { args: () => ["help", "frobnicate"] },
+  { args: () => ["skills", "list", "--help"] },
+  { args: () => ["coverage", "report", "--help"] },
+  { args: () => ["trace", "--help", "--json"] },
+  { args: () => ["run-elf", "--help", "--json"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

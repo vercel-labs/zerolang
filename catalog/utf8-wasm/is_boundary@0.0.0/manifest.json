@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf8-wasm/is_boundary",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8a09f994affff30845adbb96947b2a9a36af08e53923564b0b5a12ed09ee0fac",
+    "intent.md": "sha256:f1cf8837b83502a962a2ccd88b25c6756907717e6daac1531cd55c6ad6b8a7ed",
+    "proof/wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
+    "spec.json": "sha256:34f4a369a3a4d46f7090e33cf39e131fa0fc5f3b5d18146f15ec3525ebe2361a",
+    "src/wasm32/is_boundary.hex": "sha256:60bcc0cf3fa5ab246478630481d4d66472b5901fb22b2cc131716d29000b9353",
+    "tests/public.json": "sha256:bca6754cb2cfeb98f9c4cfce4f7973edcadf406fba797373a126e188bb632a50",
+    "wasm32/convention.md": "sha256:475f04d6aa7af70c501335f199288dee222ef1227e7e121772359ecef124c2cb",
+    "wasm32/proof-card.md": "sha256:326a4e09fe2c048b7e29084139367da956a5b7d080bf8aa5970c971bb6c24657"
+  },
+  "bundle_digest": "sha256:e7bb80dc0d22ed53e155114bd364804d7c2d650b221e5a84d6d9690ee5595295",
+  "tests_digest": "sha256:bfa3c4988f1067e0457cfe1148b3cf3e80520f4a094ddc0851d4548eca60abd6"
+}

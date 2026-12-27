@@ -1,0 +1,32 @@
+; cli-arm64/getopt_spec_lookup (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = optstr, x1 = len, x2 = flag -> x0 = -1 unknown, 0 no arg, 1 required arg (:), 2 optional arg (::)
+0000: 5f e8 00 71  ; cmp w2, #0x3a
+0004: 60 03 00 54  ; b.eq not_found
+0008: 03 00 80 d2  ; movz x3, #0
+000c: 7f 00 01 eb  ; loop: cmp x3, x1
+0010: 02 03 00 54  ; b.hs not_found
+0014: 04 68 63 38  ; ldrb w4, [x0, x3]
+0018: 9f 00 02 6b  ; cmp w4, w2
+001c: 60 00 00 54  ; b.eq found
+0020: 63 04 00 91  ; add x3, x3, #1
+0024: fa ff ff 17  ; b loop
+0028: 63 04 00 91  ; found: add x3, x3, #1
+002c: 7f 00 01 eb  ; cmp x3, x1
+0030: 82 01 00 54  ; b.hs ret_zero
+0034: 04 68 63 38  ; ldrb w4, [x0, x3]
+0038: 9f e8 00 71  ; cmp w4, #0x3a
+003c: 21 01 00 54  ; b.ne ret_zero
+0040: 63 04 00 91  ; add x3, x3, #1
+0044: 7f 00 01 eb  ; cmp x3, x1
+0048: 02 01 00 54  ; b.hs ret_one
+004c: 04 68 63 38  ; ldrb w4, [x0, x3]
+0050: 9f e8 00 71  ; cmp w4, #0x3a
+0054: a1 00 00 54  ; b.ne ret_one
+0058: 40 00 80 d2  ; movz x0, #2
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 d2  ; ret_zero: movz x0, #0
+0064: c0 03 5f d6  ; ret
+0068: 20 00 80 d2  ; ret_one: movz x0, #1
+006c: c0 03 5f d6  ; ret
+0070: 00 00 80 92  ; not_found: movn x0, #0
+0074: c0 03 5f d6  ; ret

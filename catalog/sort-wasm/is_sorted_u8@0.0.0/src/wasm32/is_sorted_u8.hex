@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                         ; (i32, i32) -> i32
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; 1 func: type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001b: 07 19                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0027: 0c 69 73 5f 73 6f 72 74 65 64 5f 75 38 00 00 ; export "is_sorted_u8" func 0
+0036: 0a 4c                                        ; code section
+0038: 01                                           ; 1 body
+0039: 4a                                           ; body size
+003a: 01 03 7f                                     ; 3 i32 locals: 2=i, 3=prev, 4=cur
+003d: 20 01 41 02 49                               ; len <u 2
+0042: 04 40 41 01 0f 0b                            ; guard len <u 2 yield 1
+0048: 20 00 2d 00 00 21 03                         ; prev = buf[0]
+004f: 41 01 21 02                                  ; i = 1
+0053: 02 40                                        ; block $done
+0055: 03 40                                        ; loop $scan
+0057: 20 02 20 01 4f 0d 01                         ; i >=u len break $done
+005e: 20 00 20 02 6a 2d 00 00 22 04                ; cur = buf[i]
+0068: 20 03 49                                     ; cur <u prev
+006b: 04 40 41 00 0f 0b                            ; unsorted yield 0
+0071: 20 04 21 03                                  ; prev = cur
+0075: 20 02 41 01 6a 21 02                         ; i += 1
+007c: 0c 00                                        ; br $scan
+007e: 0b                                           ; end loop
+007f: 0b                                           ; end block
+0080: 41 01 0f                                     ; yield 1
+0083: 0b                                           ; end

@@ -1,0 +1,19 @@
+; path/count_components (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = count of non-empty '/'-separated components
+0000: 31 c0             ; xor eax, eax
+0002: 31 d2             ; xor edx, edx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 48 39 f2          ; loop: cmp rdx, rsi
+000a: 73 21             ; jae done
+000c: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+0010: 83 f9 2f          ; cmp ecx, 0x2f
+0013: 75 05             ; jne not_slash
+0015: 45 31 c0          ; xor r8d, r8d
+0018: eb 0e             ; jmp next
+001a: 45 85 c0          ; not_slash: test r8d, r8d
+001d: 75 09             ; jnz next
+001f: 48 ff c0          ; inc rax
+0022: 41 b8 01 00 00 00 ; mov r8d, 1
+0028: 48 ff c2          ; next: inc rdx
+002b: eb da             ; jmp loop
+002d: c3                ; done: ret

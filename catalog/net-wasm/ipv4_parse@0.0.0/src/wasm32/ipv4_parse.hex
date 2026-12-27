@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7e                               ; (i32, i32) -> i64
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 17                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0a 69 70 76 34 5f 70 61 72 73 65 00 00             ; export "ipv4_parse" func 0
+0034: 0a c5 01                                           ; code section
+0037: 01                                                 ; 1 body
+0038: c2 01                                              ; body size
+003a: 02 05 7f 01 7e                                     ; locals: 2=i, 3=c, 4=dots, 5=oct, 6=digs, 7=acc(i64)
+003f: 20 01 41 07 49 20 01 41 0f 4b 72 04 40 42 7f 0f 0b ; len < 7 || len > 15 -> -1
+0050: 02 40                                              ; block $done
+0052: 03 40                                              ; loop $scan
+0054: 20 02 20 01 4f 0d 01                               ; i >=u len break $done
+005b: 20 00 20 02 6a 2d 00 00 21 03                      ; c = buf[i]
+0065: 20 02 41 01 6a 21 02                               ; i += 1
+006c: 20 03 41 2e 46 04 40 20 06 45 20 04 41 03 4f 72 04 40 42 7f 0f 0b 20 07 42 08 86 20 05 ad 84 21 07 20 04 41 01 6a 21 04 41 00 21 05 41 00 21 06 05 20 03 41 30 6b 22 03 41 09 4b 04 40 42 7f 0f 0b 20 06 41 00 47 20 05 45 71 20 06 41 03 4f 72 04 40 42 7f 0f 0b 20 05 41 0a 6c 20 03 6a 22 05 41 ff 01 4b 04 40 42 7f 0f 0b 20 06 41 01 6a 21 06 0b ; step dot or digit
+00de: 0c 00                                              ; br $scan
+00e0: 0b                                                 ; end loop
+00e1: 0b                                                 ; end block
+00e2: 20 06 45 20 04 41 03 47 72 04 40 42 7f 0f 0b       ; digs == 0 || dots != 3 -> -1
+00f1: 20 07 42 08 86 20 05 ad 84 0f                      ; return (acc << 8) | oct
+00fb: 0b                                                 ; end

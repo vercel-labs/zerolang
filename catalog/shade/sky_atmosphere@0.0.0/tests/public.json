@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "golden_hour_sky",
+      "buffers": {},
+      "params": {
+        "ray_dir": {
+          "bytes": "cdcc4c3e9a99193ed9ce77bf00000000"
+        },
+        "sun_dir": {
+          "bytes": "9a99993ecdcc4c3e17d96ebf00000000"
+        },
+        "atm_params": {
+          "bytes": "000000000000c84317b751380000803f"
+        }
+      },
+      "coverage": true
+    },
+    {
+      "name": "aerial_perspective",
+      "buffers": {},
+      "params": {
+        "ray_dir": {
+          "bytes": "00000000cdcc4cbd77be7fbf00000000"
+        },
+        "sun_dir": {
+          "bytes": "9a99993ecdcc4c3e17d96ebf00000000"
+        },
+        "atm_params": {
+          "bytes": "00007a450000fa43acc5a73800000000"
+        }
+      },
+      "coverage": true
+    }
+  ]
+}

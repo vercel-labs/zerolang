@@ -1,0 +1,36 @@
+; json/int_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = end offset of RFC 8259 integer prefix -?(0|[1-9][0-9]*), or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 85 f6             ; test rsi, rsi
+0005: 74 4f                ; je err
+0007: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+000a: 83 f9 2d             ; cmp ecx, 0x2d
+000d: 75 08                ; jne first_digit
+000f: 48 ff c0             ; inc rax
+0012: 48 39 f0             ; cmp rax, rsi
+0015: 73 3f                ; jae err
+0017: 0f b6 0c 07          ; first_digit: movzx ecx, byte ptr [rdi + rax]
+001b: 83 f9 30             ; cmp ecx, 0x30
+001e: 75 15                ; jne nz_start
+0020: 48 ff c0             ; inc rax
+0023: 48 39 f0             ; cmp rax, rsi
+0026: 73 35                ; jae done
+0028: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+002c: 83 e9 30             ; sub ecx, 0x30
+002f: 83 f9 0a             ; cmp ecx, 0x0a
+0032: 72 22                ; jb err
+0034: c3                   ; ret
+0035: 83 e9 31             ; nz_start: sub ecx, 0x31
+0038: 83 f9 09             ; cmp ecx, 0x09
+003b: 73 19                ; jae err
+003d: 48 ff c0             ; inc rax
+0040: 48 39 f0             ; loop: cmp rax, rsi
+0043: 73 18                ; jae done
+0045: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0049: 83 e9 30             ; sub ecx, 0x30
+004c: 83 f9 0a             ; cmp ecx, 0x0a
+004f: 73 0c                ; jae done
+0051: 48 ff c0             ; inc rax
+0054: eb ea                ; jmp loop
+0056: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+005d: c3                   ; done: ret

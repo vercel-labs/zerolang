@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "has_dot": 0
+      }
+    },
+    {
+      "name": "lone_dot",
+      "buffers": {
+        "path": "2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "leading_dot",
+      "buffers": {
+        "path": "2e2f612f62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "mid_dot",
+      "buffers": {
+        "path": "612f2e2f62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "buffers": {
+        "path": "612f622f2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "root_dot",
+      "buffers": {
+        "path": "2f2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "dot_trailing_slash",
+      "buffers": {
+        "path": "2e2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "has_dot": 1
+      }
+    },
+    {
+      "name": "dotdot_not_single",
+      "buffers": {
+        "path": "2e2e2f61"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_dot": 0
+      }
+    },
+    {
+      "name": "hidden_not_single",
+      "buffers": {
+        "path": "2e6769742f636f6e666967"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "has_dot": 0
+      }
+    },
+    {
+      "name": "ext_not_single",
+      "buffers": {
+        "path": "612f622e747874"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "has_dot": 0
+      }
+    },
+    {
+      "name": "trailing_dot_in_name",
+      "buffers": {
+        "path": "666f6f2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_dot": 0
+      }
+    }
+  ]
+}

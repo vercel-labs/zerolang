@@ -99,9 +99,14 @@ export type IrUnOp = "neg" | "not" | "bswap";
 export type IrBinOp =
   | "add"
   | "sub"
+  | "adc"
+  | "sbb"
   | "and"
   | "or"
   | "xor"
+  | "bts"
+  | "btr"
+  | "btc"
   | "shl"
   | "shr"
   | "sar"
@@ -183,6 +188,8 @@ export type IrVecExpr =
   | { kind: "vecBroadcastGpr"; width: IrVecWidth; laneBits: 8 | 32 | 64; val: IrExpr }
   /** Zero-extends packed 16-bit lanes in the low half of `a` to 32-bit lanes (`vpmovzxwd`). */
   | { kind: "vecZxwd"; width: IrVecWidth; a: IrVecExpr }
+  /** Unsigned-byte × signed-byte 4-way dot-product accumulate into 32-bit lanes (`vpdpbusd`). */
+  | { kind: "vecDpbusd"; width: IrVecWidth; acc: IrVecExpr; a: IrVecExpr; b: IrVecExpr }
   /** Takes the low (`high: false`) or high (`high: true`) 128 bits of a 256-bit vector. */
   | { kind: "vecExtract128"; a: IrVecExpr; high: boolean };
 
@@ -221,6 +228,7 @@ export type IrExpr =
   | { kind: "maskToGpr"; mask: IrMaskExpr; bits: IrMaskWidth; gprWidth: 32 | 64 }
   | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr }
   | { kind: "popcnt"; width: 16 | 32 | 64; x: IrExpr }
+  | { kind: "crc32"; width: 32 | 64; srcWidth: RegisterWidth; acc: IrExpr; src: IrExpr }
   | { kind: "bitscan"; dir: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
   | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; x: IrExpr }
   | { kind: "tmp"; id: number; width: RegisterWidth };
@@ -240,6 +248,8 @@ export type IrFlagSpec =
   | { kind: "kortest"; bits: IrMaskWidth; a: IrMaskExpr; b: IrMaskExpr }
   | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr; result: IrExpr }
   | { kind: "popcnt"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "carryAlu"; op: "adc" | "sbb"; width: RegisterWidth; lhs: IrExpr; rhs: IrExpr; result: IrExpr }
+  | { kind: "bittest"; width: 16 | 32 | 64; src: IrExpr; bit: IrExpr }
   | { kind: "setFlag"; flag: "cf" | "df"; value: boolean };
 
 export type IrStmt =
@@ -277,6 +287,8 @@ export type IrStmt =
   | { kind: "ret" }
   | { kind: "repneScasb" }
   | { kind: "divU64"; divisor: IrExpr }
+  | { kind: "mulWide"; signed: boolean; width: RegisterWidth; rhs: IrExpr }
+  | { kind: "divWide"; signed: boolean; width: RegisterWidth; divisor: IrExpr }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
   | { kind: "havocReg"; place: IrRegPlace; reason: string }

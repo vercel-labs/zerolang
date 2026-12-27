@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "asc",
+      "buffers": {
+        "buf": "00010202ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "unsigned_hi",
+      "buffers": {
+        "buf": "007f80ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "desc_pair",
+      "buffers": {
+        "buf": "0201"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "sorted": 0
+      }
+    },
+    {
+      "name": "unsorted_end",
+      "buffers": {
+        "buf": "0102030504"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "sorted": 0
+      }
+    },
+    {
+      "name": "unsigned_flip",
+      "buffers": {
+        "buf": "807f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "sorted": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "path/normalize_slashes",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ffaf6aab499b031d58d2c7142cc0da75b538a37b54336b2d3984c43a25e77c1b",
+    "intent.md": "sha256:fcf10e0a1295de703ac4156d053369eb52e2b04b5c26f0c96c9568e3d872e1b2",
+    "tests/public.json": "sha256:c122ca6a79bdcf5d16cb75a47a99767377554d94805f2e3a1e37e816a784e571",
+    "x86_64/code.hex": "sha256:c7ba67b48cfb9f38dfaea281309f880163f4edf53fcf48f850d1bdc6e6cd4036",
+    "x86_64/convention.md": "sha256:357d900c66dc4e3e9ded329e0e98c9d5800f531417504e2d80e391584a56cfd3",
+    "x86_64/proof-card.md": "sha256:aae6810d618dec5da5f08b70e5a670fa4e2eed1e7508447021fec6d258b4118f"
+  },
+  "bundle_digest": "sha256:c7f8dc898aab03763d6e8b8320d6ed85c107618286f8d5f6728089fb4ddb13ed",
+  "tests_digest": "sha256:7282d7cac2049957beeb6935d478223db76f93d7d359c9332b954f10a33448ce"
+}

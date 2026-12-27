@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-wasm/csv_next_field_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:223b4583aa26a616c5aa6a1f54c81469bfa64ccdf99775d1e9154164daa00bda",
+    "intent.md": "sha256:d24dadfd28a34e18a829eaa3fa938faece4343f88c5f5ad658609d0b39c3ba32",
+    "src/wasm32/csv_next_field_len.hex": "sha256:9d2f2eed417290e4436713d8311e0987e17d7bdbe34b7df286a951f4562a2815",
+    "tests/public.json": "sha256:695515268968a6049657994d33dbbfd4536bb889ddc728c3337b977d0482ce34",
+    "wasm32/convention.md": "sha256:c1ed1b832b4bbd89c2b4bba2fd241f0709bbefd54ace9ff3051095f328b33c58",
+    "wasm32/proof-card.md": "sha256:3d962d27e0f42255df2e55094d4adb9b67f2faff7da9cdb7ccd221ebfa882502"
+  },
+  "bundle_digest": "sha256:9574478e94e5be24bb59d707b8095ff005ec9cf0d9621e163e7300d6614a9227",
+  "tests_digest": "sha256:b2258aa5c25687d6010085857b96f118e41e331403feb0eeb1926e0f563aa85a"
+}

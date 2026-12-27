@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -216,4 +216,65 @@ test("bench: a workload slower than its baseline tolerance fails the run", () =>
   assert.ok(slow !== undefined);
   assert.equal(slow.withinTolerance, false);
   assert.match(slow.speedDelta, /× slower$/);
+});
+
+test("bench: --suite rejects invalid values and gates full suite workloads against baseline coverage", () => {
+  const badSuite = spawnSync(
+    process.execPath,
+    [SCRIPT, "--suite", "invalid", "--runtime", "node", "--iterations", "1", "--warmup", "0"],
+    { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(badSuite.status, 2, badSuite.stderr);
+  assert.equal(refusal(badSuite.stderr).error, "usage");
+
+  const defaultOnly = baselineText([
+    workloadEntry("cold-version", "node", 1e6),
+    workloadEntry("verify-leaf-sum", "node", 1e6),
+    workloadEntry("verify-project-pie", "node", 1e6),
+  ]);
+  const fullMissing = withBaseline(defaultOnly, (path) => runRefused(path, ["--suite", "full"]));
+  assert.equal(fullMissing.status, 1, fullMissing.stdout + fullMissing.stderr);
+  const parsed = refusal(fullMissing.stderr);
+  assert.equal(parsed.error, "baseline-coverage");
+  assert.deepEqual(parsed.baselineErrors, [
+    "baseline has no entry for verify-project-multi-range-elf (node)",
+    "baseline has no entry for verify-ocean-wasm (node)",
+    "baseline has no entry for verify-0grep-wasm (node)",
+    "baseline has no entry for verify-catalog-all (node)",
+  ]);
+});
+
+test("bench: --suite full runs all registered workloads cleanly when strict binary is available", (t) => {
+  const distZero = join(ROOT, "dist", "zero");
+  if (!existsSync(distZero)) {
+    t.skip("dist/zero not built");
+    return;
+  }
+  const res = spawnSync(
+    process.execPath,
+    [SCRIPT, "--suite", "full", "--runtime", "strict", "--iterations", "1", "--warmup", "0"],
+    { cwd: ROOT, encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as {
+    ok: boolean;
+    workloads: { workload: string; runtime: string; medianMs: number }[];
+  };
+  assert.equal(report.ok, true);
+  assert.deepEqual(
+    report.workloads.map((w) => w.workload),
+    [
+      "cold-version",
+      "verify-leaf-sum",
+      "verify-project-pie",
+      "verify-project-multi-range-elf",
+      "verify-ocean-wasm",
+      "verify-0grep-wasm",
+      "verify-catalog-all",
+    ],
+  );
+  for (const w of report.workloads) {
+    assert.equal(w.runtime, "strict");
+    assert.ok(w.medianMs > 0, `expected positive medianMs for ${w.workload}`);
+  }
 });

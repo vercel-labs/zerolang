@@ -1,0 +1,31 @@
+; math/smoothstep_f32@0.0.0 — Hermite smoothstep(edge0, edge1, x)
+; ABI: (xmm0=edge0, xmm1=edge1, xmm2=x) -> xmm0=smoothstep in [0, 1]
+; Pure register-only SSE2 (zerolang-simd-v1), 0 stack, 0 rodata.
+; Handles ascending (edge0 < edge1), descending (edge0 > edge1), and degenerate (edge0 == edge1).
+0000: 0f 28 d9       ; movaps xmm3, xmm1 ; edge1
+0003: f3 0f 5c d8    ; subss xmm3, xmm0 ; denom = edge1 - edge0
+0007: f3 0f 5c d0    ; subss xmm2, xmm0 ; num = x - edge0
+000b: 0f 57 c0       ; xorps xmm0, xmm0 ; 0.0
+000e: 0f 2e d8       ; ucomiss xmm3, xmm0 ; denom == 0?
+0011: 75 0f          ; jne non_degen
+; degenerate edge0 == edge1: return (x >= edge0) ? 1.0 : 0.0
+0013: 0f 2e d0       ; ucomiss xmm2, xmm0 ; (x - edge0) < 0?
+0016: 72 3b          ; jb done ; return 0.0
+0018: b8 00 00 80 3f ; mov eax, 0x3f800000 ; 1.0
+001d: 66 0f 6e c0    ; movd xmm0, eax
+0021: c3             ; ret
+; t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+0022: f3 0f 5e d3    ; non_degen: divss xmm2, xmm3 ; t
+0026: f3 0f 5f d0    ; maxss xmm2, xmm0 ; max(t, 0.0)
+002a: b8 00 00 80 3f ; mov eax, 0x3f800000 ; 1.0
+002f: 66 0f 6e c8    ; movd xmm1, eax
+0033: f3 0f 5d d1    ; minss xmm2, xmm1 ; t = clamp(t, 0.0, 1.0)
+; result = t * t * (3.0 - 2.0 * t)
+0037: b8 00 00 40 40 ; mov eax, 0x40400000 ; 3.0
+003c: 66 0f 6e c0    ; movd xmm0, eax
+0040: 0f 28 da       ; movaps xmm3, xmm2 ; t
+0043: f3 0f 58 db    ; addss xmm3, xmm3 ; 2.0 * t
+0047: f3 0f 5c c3    ; subss xmm0, xmm3 ; 3.0 - 2.0 * t
+004b: f3 0f 59 c2    ; mulss xmm0, xmm2 ; t * (3 - 2t)
+004f: f3 0f 59 c2    ; mulss xmm0, xmm2 ; t * t * (3 - 2t)
+0053: c3             ; done: ret

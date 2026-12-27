@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-wasm/opt_short_has",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:075939d27081613766419da7849b2d25b903d2fd9073f063f9db6b1af9493b60",
+    "intent.md": "sha256:9fdcf74cbbf93a879650cabad93e6c1572a63fb7ef4875dbfc2d85f0e2e51fd5",
+    "src/wasm32/opt_short_has.hex": "sha256:cfc3859443c33c68940f5f9df9858598d72ed6ee98e1a8437c6561aa6374ffb9",
+    "tests/public.json": "sha256:f8acc65456f116e3925cb4a5609457a28a5915009f5b848f3cce2dbd570cab67",
+    "wasm32/convention.md": "sha256:59e9ffd52f9ce441125b352a0bdf1541e39cdb14d141f0b627c80edf2c554410",
+    "wasm32/proof-card.md": "sha256:64fc49baec6f436ac31129d62de430729779b8d85f5e23dc7d665b39c7213078"
+  },
+  "bundle_digest": "sha256:4091fe36732ba1f4ff22e65d012b9a8bd24c0322644d3c8caa2e8450d17f9921",
+  "tests_digest": "sha256:c9071b531ac743477cbb9c2a8bafd44332ead118108841670e29feeaf0af79e7"
+}

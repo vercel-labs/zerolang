@@ -74,13 +74,22 @@ There is no parallel source tree, no per-module hex directory, and no build step
   outside a trusted span must land on that span's first byte, because any later entry runs its
   audited path with registers the audit did not describe. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or
-  undeclared site fails closed with `elf-syscall`. Allowed authored sites report
-  `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`. Independently of
-  `allowed_syscalls`, while the image holds a span whose bytes are trusted (the envelope, an
-  audited catalog syscall primitive, or a catalog placement whose bytes match the bundle it
-  names), a span whose bytes the project wrote may contain no indirect jump or indirect call,
-  and no return it cannot vouch for: an unresolved target is chosen at run time and could be a
-  trusted `syscall` instruction. A return is accepted in such a span only when the span is
+  undeclared site fails closed with `elf-syscall`. Allowed authored, pinned `catalog/sys/*`, and
+  startup-envelope sites report exact statically proved `syscall_number` and `syscall_name`
+  fields (pinned `catalog/sys/*` sites without a proved constant or resolving to a permanently
+  forbidden syscall fail closed with `elf-syscall`). Whole-project verification (`zero verify
+  --project`) and project fuzzing (`zero fuzz --project`) keep the legacy `derived_syscalls`
+  array frozen while emitting additive `proved_syscalls` (exact sorted proved syscall names
+  without coarse `side_effect_class` expansion), `required_grants` (required operator grants
+  from the canonical Linux syscall catalog), and `memory_proof` (per-syscall static memory-effect
+  classification). `zero fuzz --project` resolves its default and `tests/fuzz.json` seccomp
+  allowlist through `resolveExecutionPolicy` against `proved_syscalls` and the `fuzz` ceiling,
+  and refuses permanently forbidden syscalls even when supplied via `--allow-syscalls`.
+  Independently of `allowed_syscalls`, while the image holds a span whose bytes are trusted (the
+  envelope, an audited catalog syscall primitive, or a catalog placement whose bytes match the
+  bundle it names), a span whose bytes the project wrote may contain no indirect jump or indirect
+  call, and no return it cannot vouch for: an unresolved target is chosen at run time and could be
+  a trusted `syscall` instruction. A return is accepted in such a span only when the span is
   entered solely via direct `call`/`bl` at offset 0, or is the entry the loader starts with its
   own stack, and its body is held to the rule above: no `syscall`, no call, no memory write, no
   stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
@@ -97,6 +106,14 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
+- On WebAssembly targets (`wasm32-*`, `wasm64-*`), a range may declare `"kind": "data"`
+  alongside `"wasm_data_segment"` (0-based Data section index), `"segment_mode"` (`"active"`
+  or `"passive"`), optional `"access"` (`"read"` or `"read_write"`), and for active segments
+  `"memory_offset"` (and optional `"memory_index"`, default `0`). Passive segments omit or set
+  `"memory_offset": null`. `verifyProject` proves that the full `[file_offset, file_offset +
+  capacity)` span lies inside the decoded Data segment payload, never overlaps any decoded code
+  body, matches the segment mode and active constant initializer offset, respects declared
+  `memory_subregions`, and still runs whole-module `verifyWasmModuleLeaf`.
 - A range's capacity is bounded by the profile the project's `abi` names: the leaf
   profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the v2 function profile
   (`zerolang-func-v2`) reserves 4096 bytes, the SIMD profile
@@ -124,9 +141,11 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
 RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
-`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`cet_ibt`, `cet_shstk`, `cet_marker_present`, `cet_runtime_enforced`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
-when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit (`cet_marker_present`
+is true iff both static note bits are set; `cet_runtime_enforced` is `"unverified"` because static
+ELF verification does not attest runtime kernel/CPU activation): the entries are
 ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
 With `--cet required`, every executable byte offset is scanned for the
 four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
@@ -228,7 +247,7 @@ It binds, at minimum:
 | `app_digest` | digest of the exact accepted image |
 | `intent_digest`, `tests_digest` | digests of the spec the image was accepted against |
 | `parent_digest` | digest of the prior accepted image, or `null` for the first |
-| `verifier` | verifier name and version, plus the policy profile it applied |
+| `verifier` | verifier name and version, policy profile it applied, and optional `build_fingerprint` (omitted when absent) |
 | `target` | ISA and OS profile, e.g. `linux-x86_64` |
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |
@@ -802,10 +821,37 @@ two are different runs with different reports.
   is refused with `fixture-unavailable`.
 - `--allow-syscalls` names the set the guest may issue, either a profile (`elf-static`,
   `leaf`) or a comma- or space-separated list of names. A name the helper does not know is
-  `unknown-syscall`, never a silently dropped entry. With `--elf` the default is the
-  `elf-static` profile, and `leaf` is the four syscalls a leaf may use. This is a declared
-  list, not a proof of what the image calls. Deriving the set from the image belongs to a
-  later phase.
+  `unknown-syscall`, never a silently dropped entry. Permanently forbidden syscalls are
+  always refused fail-closed with `syscall-permanently-forbidden`. With `--elf` the default
+  is the `elf-static` profile, and `leaf` is the four syscalls a leaf may use.
+- `--grant <core-ext|ipc|threads|fs-rw|net>` opts into extended Linux syscall tiers for verified
+  `zero run-elf --project` runs through `resolveExecutionPolicy`, intersecting proved image
+  syscalls with the operator-granted tier allowlists. Passing `--fixture-dir`, `--output-dir`,
+  or `--net` automatically supplies the corresponding `fs-ro`, `fs-rw`, or `net` grant. On Linux,
+  `guest-exec` enforces 64-bit seccomp-BPF argument guards (`native/guest-seccomp-guards.h`)
+  across both named profiles and custom lists: non-exec `mmap`/`mprotect`, read-only
+  `open`/`openat` returning `EROFS` when no `--output-dir` is mounted, safe
+  `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl`/`socket`/`setsockopt` allowlists,
+  `AF_UNIX`-only `socketpair`, thread-only `clone`, and self-process `tgkill`.
+- `--net <none|loopback|loopback-port=G[:H]>` enables isolated loopback networking inside a
+  mandatory `CLONE_NEWNET` namespace (`native/guest-net.h`, always refusing `--allow-no-namespaces`
+  with `net-requires-namespaces`). `loopback-port=G[:H]` binds `127.0.0.1:H` (ephemeral when `H=0`
+  or omitted) before `unshare`, forks a dedicated Landlock-deny-all minimal-seccomp relay child
+  that probes `/proc/self/net/tcp{,6}` for real `TCP_LISTEN` readiness on guest port `G`, emits
+  `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` to `--ready-file` (or
+  `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
+  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
+  enforces kernel socket-memory and backlog bounds (`somaxconn = 4`, `tcp_max_syn_backlog = 4`,
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 16 KiB, `socket` restricted to
+  `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt` trapping `SO_RCVBUF`/`SO_SNDBUF`,
+  `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and delegated cgroup v2 `memory.max`
+  accounting when available; when no memory cgroup is attached, the worst-case kernel socket
+  buffer memory `fds * (backlog + 2) * 2 * (rmem_max + wmem_max)` is deducted from the guest's
+  `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
+  `memory-budget-too-small`).
+- `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
+  under `--net`, defaults to `16` and capped at `32`).
+- `--layout <auto|envelope|standalone>` selects ELF project verification layout for `zero run-elf`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
   `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
@@ -822,6 +868,42 @@ two are different runs with different reports.
   beside the image, so an image cannot supply the ranges that decide whether it passes.
   `--unverified` runs it anyway, as lab work on bytes the verifier would refuse, and that report
   carries `verified: false`. `--project` and `--unverified` together are a usage error.
+
+### Cross-platform (`xplat`) capability policy and OS isolation boundaries
+
+Portable cores targeting `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, `darwin-x86_64`,
+`win32-x86_64`, and `win32-aarch64` map their declared `allowed_host_slots` (33 active Host ABI
+slots) through `resolveXplatCapabilityPolicy` (`src/xplat/capability-policy.ts`):
+
+- **Slot capability tiers:** core slots (`0..7, 9`), extended core (`host_sleep_ns`,
+  `host_sys_info`, `host_user_name` -> `core-ext`), poll/multiplexing (`host_poll_create`,
+  `host_poll_ctl`, `host_poll_wait` -> `ipc`), read-only filesystem metadata/listing (`host_stat`,
+  `host_fstat`, `host_dir_open`, `host_dir_read`, `host_dir_close`, `host_getcwd`, `host_seek` ->
+  `fs-ro`), writable filesystem open/mutation (`host_open`, `host_mkdir`, `host_unlink`,
+  `host_rename`, `host_link`, `host_utimes`, `host_chmod` -> `fs-rw`), and TCP networking
+  (`host_tcp_listen`, `host_tcp_accept`, `host_tcp_connect`, `host_tcp_shutdown` -> `net`).
+- **Linux (`seccomp-bpf+landlock+namespaces`):** On `linux-x86_64`,
+  `deriveLinuxPortableSyscallAllowlist` derives the exact per-slot syscall allowlist, rejects
+  permanently forbidden syscalls, enforces operator grants through `resolveExecutionPolicy` when
+  `enforceGrants` is set, and runs the packed ELF inside `guest-exec` with seccomp-BPF, Landlock,
+  and unprivileged namespaces. `linux-aarch64` fails closed with `target-policy-unsupported` until
+  a verified Linux AArch64 portable shim syscall allowlist exists.
+- **macOS (`hardened-runtime+seatbelt` / `hardened-runtime+rlimits-only`):**
+  `deriveDarwinSeatbeltOptions` and `buildDarwinSeatbeltProfile` derive a least-privilege
+  deny-default Seatbelt profile strictly from `allowed_host_slots` and explicit operator grants:
+  unused directory and loopback network allowances are stripped, read-only filesystem slots
+  receive `(allow file-read* (subpath "..."))` only (never `file-write*`), and ungranted
+  filesystem or network slots under `--sandbox` fail closed with `seatbelt-dir-grant-required`
+  or `seatbelt-net-grant-required`. Native macOS execution requires verified cores with
+  `CS_ADHOC | CS_RUNTIME` Hardened Runtime signatures and rejects lab-trace / entitlements.
+- **Windows (`job-object+acg+force-relocate-no-io-sandbox`):** `guest-exec-win32` enforces a
+  non-admin Job Object (memory/time/process limits), Arbitrary Code Guard (ACG / W^X dynamic code
+  prohibition), and `FORCE_RELOCATE_IMAGES` (ASLR). These are resource, code-integrity, and
+  relocation controls — **not** an OS-level filesystem or network I/O sandbox
+  (`enforcesOsIoSandbox: false`). I/O confinement for Windows portable binaries relies on the
+  verified host-table ABI seam (`verifyWin32X64AbiSeam` / `verifyWin32Arm64AbiSeam`) and static
+  core write-safety (`verifyCore`). Unverified native execution is refused on both macOS and
+  Windows.
 
 ### Crash triage
 
@@ -1183,6 +1265,13 @@ keeps checking the rest of the range, so a violation the exception does not cove
 reported and fails the range, and a range whose every violation is covered reports
 `waived` with the exceptions that waived them.
 
+`zero verify` also accepts `--jobs <N|auto>` (default `1`; `N` in `1..32` or `auto`) to
+verify independent non-waived authored ranges and placed catalog bundles across worker
+threads (clamping to `1` thread on single-core hosts). The parent retains a private copy of
+`app`, checks a post-join SHA-256 of the shared input buffer, and falls back to sequential
+verification on any refusal, worker failure, timeout, or integrity mismatch so results match
+`--jobs 1` byte-for-byte.
+
 A range is analyzed once. The spans its exceptions cover are indexed before that pass and
 looked up as the pass reaches each instruction, so the number of exceptions does not
 multiply the number of analyses. A span waives a violation only when it covers the whole
@@ -1371,4 +1460,93 @@ refused as `cov-empty-target`.
   `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
   `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
   `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
+- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1-draft` remains unsealed until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate trials pass):
+  - `xplat-abi`, `xplat-verify`, `xplat-pack`, `xplat-verify-image`, `xplat-run`, `xplat-test`,
+    and `xplat-qualify` share one uniform command, exit-code (`0` pass, `1` refusal, `2` usage),
+    and JSON/`--compact` surface across Linux, macOS, and Windows (promoted out of `--experimental=xplat`).
+  - `xplat-pack` enforces `verifyCore` + `verifyWriteSafety` (`proved-in-bounds`), writes packed
+    containers atomically (temp file + rename), and binds receipts to `verified_subject_digest`.
+  - `xplat-run --unverified` refuses native execution (`unverified-native-forbidden`) on macOS
+    and Windows targets and directs callers to `--mode emu` (virtual host emulator).
+  - `xplat-qualify` (`schema: "zerolang-xplat-catalog-qualification-v1"`) qualifies existing
+    native `self_verified` catalog bundles in-place under `verifyCore({ entryMode: "leaf" })`
+    and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
+    duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
+    `verify-core` failures fail closed.
+- Verified catalog bundle dependency manifests (`deps.json`, schema `zerolang-deps-v1`) and
+  atomic transitive placement (`zero catalog place --with-deps`):
+  - A catalog bundle may seal an optional `deps.json` in `manifest.json` (`files["deps.json"]`)
+    declaring `{ schema: "zerolang-deps-v1", deps: [{ id, version, bundle_digest[, slot_index] }] }`
+    (at most 64 entries, `slot_index` in `0..63`, no duplicates, no self-dependency). Bundles
+    stay immutable and are copied verbatim; no instruction bytes are rewritten or relocated.
+  - `zero catalog place --with-deps [--dep-range <domain/name>=<range_id>...]` resolves the
+    transitive dependency graph in deterministic topological order (leaves first, root last),
+    fails closed on cycles (`catalog-dep-cycle`), depth `> 16` or count `> 64` (`catalog-dep-limit`),
+    missing bundles (`bundle-unknown`), pinned digest mismatches (`catalog-digest-mismatch`),
+    target mismatches (`catalog-dep-target-mismatch`), digest conflicts (`catalog-dep-conflict`),
+    or insufficient empty code ranges (`capacity-overflow`), reuses already-placed matching
+    dependencies, verifies all ranges, and publishes one atomic revision with additive
+    `placed_deps`.
+  - Without `--with-deps`, `zero catalog place` fails closed with `catalog-dep-missing` when
+    any declared dependency is not already placed in the project. `placementTargets` checks
+    every placed bundle's declared `deps.json` on every verification pass and populates
+    `CallTarget.callees` so inter-range DAG acyclicity enforces bundle dependencies too.
+- Streaming ISA profiles and `zerolang-contract-v2` status/step ABI extensions:
+  - `zerolang-stream-v1` (`linux-x86_64`) branches above `zerolang-func-v3` and
+    `zerolang-stream-arm64-v1` (`linux-aarch64`) branches above `zerolang-func-arm64-v2`,
+    expanding verified input spans to `maxInputBytes = 65536` (`64 KiB`), local stack frames to
+    `maxStackBytes = 1024`, and induction widening to `widenCap = 131072` while keeping all
+    frozen v1/v2/v3 profiles unchanged and admitting no vector opcodes.
+  - `zerolang-contract-v2` accepts optional top-level `status_abi` (`"raw" | "errno" |
+    "library_status_v1"`) and `step_contract` (`{ api_shape, state_reg, state_bytes,
+    state_align, state_version }`). Both fields are refused on `zerolang-contract-v1`.
+  - Under `status_abi: "library_status_v1"`, `abi.returns[0]` must be a signed 64-bit integer
+    whose `min` lies in `-0x100FF..-0x10000` (`-65791..-65536`) and whose `max >= 0`, strictly
+    disjoint from Linux `-errno` (`-4095..-1`). Frozen codes: `STATUS_OK = 0`,
+    `ERR_OVERFLOW = -0x10001`, `ERR_SYNTAX = -0x10002`, `ERR_TRUNCATED = -0x10003`,
+    `ERR_INVALID_ARG = -0x10004`, `ERR_NOT_FOUND = -0x10005`, `ERR_WOULD_BLOCK = -0x10006`,
+    `ERR_AUTH_FAILED = -0x10007`, `ERR_IO = -0x10008`, `STATUS_NEED_INPUT = -0x10009`,
+    `STATUS_HAVE_OUTPUT = -0x1000A`, `STATUS_EOF = -0x1000B`, `STATUS_CANCELLED = -0x1000C`.
+    Full-width 64-bit parsed values travel in a secondary register or caller-owned output pointer.
+  - Under `step_contract`, `api_shape` must be `"sans_io_step"`, `"stateful_init"`, or
+    `"stateful_finish"`, `state_reg` must reference a declared non-nullable `"readwrite"` pointer
+    parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
+    (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
+    `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (starting with
+  `native/app-template-macos.m` for `darwin-aarch64`):
+  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
+    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
+    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Compiled host templates are runtime lab equipment (never guest code), built from audited
+    source with zero third-party dependencies and zero binaries committed to git, pinned by
+    SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
+    and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
+- Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
+  (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
+  - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`
+    (`schema: "zerolang-data-pack-v1"`) declaring `id`, `version`, `format` (`"raw-table" |
+    "tzif-pack" | "ucd-pack" | "cldr-pack" | "lookup-trie"`), `license`, `upstream_source`,
+    and up to `64` binary tables under `data/` (total `<= 16 MiB`, power-of-two `align` in
+    `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
+    that every declared table is sealed in `manifest.json` with matching byte length and
+    SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
+  - `verifyWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`) statically proves that a
+    WebAssembly module's second linear memory (`memidx === 1`) is module-owned, non-shared,
+    32-bit, unexported, bounded to `<= 4` pages (`256 KiB`), and strictly store-free across
+    every function body (refusing scalar/SIMD/atomic stores, `memory.grow`, `memory.fill`,
+    `memory.init`, and `memory.copy` with destination `memidx === 1` while permitting loads
+    and `memory.copy` with source `memidx === 1`).
+- Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
+  dependent-closure inspection (`zero catalog dependents`):
+  - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
+    (at most 4096 entries, unique `bundle_digest`s). A symlinked, group/world-writable, or
+    malformed `yanked.json` always fails closed with `catalog-yanked-invalid`.
+  - Both `zero catalog place` (via `--id` or `--bundle`) and whole-project verification
+    (`resolveBundle` / `placementTargets`) refuse any yanked `bundle_digest` by default with
+    `catalog-bundle-yanked`, reporting `advisory_id`, `reason`, and optional `replaced_by`.
+  - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
+    scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
+    `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
+
 

@@ -59,10 +59,10 @@ test("0grep-slim_teddy_4b_avx512 proves natively on x64-ir-v1 (7/7 AVX-512) and 
     "--solver", hasZ3 ? "z3" : "none",
     "--timeout-ms", "60000",
   ]);
-  assert.equal(res.status, 0, `0grep-slim_teddy_4b_avx512 prove failed: ${res.stdout} ${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-slim_teddy_4b_avx512 prove failed: ${res.stdout} ${res.stderr}`);
   const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string; lowering: string; ir_schema: string };
-  assert.equal(j.ok, true);
-  assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  assert.equal(j.ok, hasZ3);
+  assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
   assert.equal(j.lowering, "x64-ir-v1");
   assert.equal(j.ir_schema, "zerolang-ir-x64-v1");

@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; func section
+0013: 01 00                                                    ; func 0 -> type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 memory, min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory"
+0027: 10 61 73 63 69 69 5f 74 72 69 6d 5f 72 69 67 68 74 00 00 ; export "ascii_trim_right"
+003a: 0a 48                                                    ; code section
+003c: 01                                                       ; 1 body
+003d: 46                                                       ; body size
+003e: 01 03 7f                                                 ; 3 extra locals: i (local 2), idx (local 3), b (local 4)
+0041: 02 40                                                    ; block $done
+0043: 03 40                                                    ; loop $loop
+0045: 20 02 20 01 4f                                           ; i >=u len
+004a: 0d 01                                                    ; exit $done
+004c: 20 01 41 01 6b 20 02 6b 22 03                            ; idx = len - 1 - i
+0056: 20 01 4f 0d 01                                           ; idx >=u len exit $done
+005b: 20 00 20 03 6a 2d 00 00 22 04                            ; b = buf[idx]
+0065: 41 20 47                                                 ; b != 0x20
+0068: 20 04 41 09 6b 41 04 4b 71                               ; && (b - 9) >u 4
+0071: 0d 01                                                    ; exit $done
+0073: 20 02 41 01 6a 21 02                                     ; i += 1
+007a: 0c 00                                                    ; next $loop
+007c: 0b                                                       ; end loop
+007d: 0b                                                       ; end block
+007e: 20 01 20 02 6b                                           ; yield len - i
+0083: 0b                                                       ; end

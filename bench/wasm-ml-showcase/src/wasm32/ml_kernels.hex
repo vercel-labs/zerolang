@@ -1,0 +1,168 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 24                                                                                                 ; type section, 36 bytes (3 function types)
+000a: 03                                                                                                    ; 3 types
+000b: 60 07 7f 7f 7f 7f 7f 7f 7f 01 7f                                                                      ; type 0: gemv_q4_k_q8_k_range(qs, q8, sc, out, r0, r1, nsb) -> status
+0016: 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                                         ; type 1: gemv_q4_0_q8_0_range(w, x, out, r0, r1, nb) -> status
+0020: 60 0a 7f 7f 7f 7f 7f 7f 7f 7f 7f 7f 01 7f                                                             ; type 2: conv2d_3x3_tile_f32(src, w, bias, dst, cin, h, w, cout, y0, y1) -> status
+002e: 02 10                                                                                                 ; import section, 16 bytes
+0030: 01 03 65 6e 76 06 6d 65 6d 6f 72 79 02 01 40 40                                                       ; import "env"."memory": mem min=64 max=64 (4 MiB; flags 0x01 unshared / 0x03 shared)
+0040: 03 04                                                                                                 ; function section, 4 bytes
+0042: 03 00 01 02                                                                                           ; 3 functions: types 0, 1, 2
+0046: 07 45                                                                                                 ; export section, 69 bytes (3 exports)
+0048: 03                                                                                                    ; 3 exports
+0049: 14 67 65 6d 76 5f 71 34 5f 6b 5f 71 38 5f 6b 5f 72 61 6e 67 65 00 00                                  ; "gemv_q4_k_q8_k_range" -> func 0
+0060: 14 67 65 6d 76 5f 71 34 5f 30 5f 71 38 5f 30 5f 72 61 6e 67 65 00 01                                  ; "gemv_q4_0_q8_0_range" -> func 1
+0077: 13 63 6f 6e 76 32 64 5f 33 78 33 5f 74 69 6c 65 5f 66 33 32 00 02                                     ; "conv2d_3x3_tile_f32" -> func 2
+008d: 0a dc 0c                                                                                              ; code section, 1628 bytes
+0090: 03                                                                                                    ; 3 bodies
+0091: e5 04                                                                                                 ; body 0 length, 613 bytes: gemv_q4_k_q8_k_range
+0093: 02 0a 7f 07 7b                                                                                        ; f0_locals (7..16 i32, 17..23 v128)
+0098: 20 04 20 05 4f 04 40 41 00 0f 0b                                                                      ; if r0 >=u r1 return 0
+00a3: 20 06 45 04 40 41 00 0f 0b                                                                            ; if nsb == 0 return 0
+00ac: 20 05 41 80 20 4b 04 40 41 01 0f 0b                                                                   ; if r1 >u 4096 return 1
+00b8: 20 06 41 c0 00 4b 04 40 41 01 0f 0b                                                                   ; if nsb >u 64 return 1
+00c4: 20 06 41 07 74 21 0f                                                                                  ; row_qs = nsb * 128 (<= 8192)
+00cb: 20 06 41 03 74 21 10                                                                                  ; row_sc = nsb * 8 (<= 512)
+00d2: 20 00 41 80 80 80 02 20 05 20 0f 6c 6b 4b 04 40 41 01 0f 0b                                           ; if qs >u 4194304 - r1*row_qs return 1
+00e6: 20 01 41 80 80 80 02 20 06 41 08 74 6b 4b 04 40 41 01 0f 0b                                           ; if q8 >u 4194304 - nsb*256 return 1
+00fa: 20 02 41 80 80 80 02 20 05 20 10 6c 6b 4b 04 40 41 01 0f 0b                                           ; if sc >u 4194304 - r1*row_sc return 1
+010e: 20 03 41 80 80 80 02 20 05 41 02 74 6b 4b 04 40 41 01 0f 0b                                           ; if out >u 4194304 - r1*4 return 1
+0122: 20 04 21 07                                                                                           ; r = r0
+0126: 20 00 20 04 20 0f 6c 6a 21 0a                                                                         ; qp = qs + r0 * row_qs
+0130: 20 02 20 04 20 10 6c 6a 21 0c                                                                         ; sp = sc + r0 * row_sc
+013a: 20 03 20 04 41 02 74 6a 21 0d                                                                         ; op = out + r0 * 4
+0144: 03 40                                                                                                 ; loop r = r0 .. r1 - 1
+0146: 41 00 21 0e 41 00 21 08 20 01 21 0b                                                                   ; acc = 0, sb = 0, xp = q8
+0152: 03 40                                                                                                 ; loop sb = 0 .. nsb - 1
+0154: 41 00 21 09                                                                                           ; c = 0
+0158: 03 40                                                                                                 ; loop c = 0 .. 3 (4 x 64-elem chunks)
+015a: 20 0a 41 e0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if qp >u 4194272 return 1
+0168: 20 0b 41 c0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if xp >u 4194240 return 1
+0176: 20 0c 41 fe ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if sp >u 4194302 return 1
+0184: 20 0a fd 00 00 00 22 11                                                                               ; q0 = v128.load(qp)
+018c: 41 0f fd 0f fd 4e 21 13                                                                               ; lo0 = q0 & 0x0f
+0194: 20 0a fd 00 00 10 22 12                                                                               ; q1 = v128.load(qp + 16)
+019c: 41 0f fd 0f fd 4e 21 14                                                                               ; lo1 = q1 & 0x0f
+01a4: 20 0b fd 00 00 00 21 15                                                                               ; x0 = v128.load(xp)
+01ac: 20 0b fd 00 00 10 21 16                                                                               ; x1 = v128.load(xp + 16)
+01b4: 20 13 fd 89 01 20 15 fd 87 01 fd ba 01                                                                ; vd = dot(ext_lo_u(lo0), ext_lo_s(x0))
+01c1: 20 13 fd 8a 01 20 15 fd 88 01 fd ba 01 fd ae 01                                                       ; vd += dot(ext_hi_u(lo0), ext_hi_s(x0))
+01d1: 20 14 fd 89 01 20 16 fd 87 01 fd ba 01 fd ae 01                                                       ; vd += dot(ext_lo_u(lo1), ext_lo_s(x1))
+01e1: 20 14 fd 8a 01 20 16 fd 88 01 fd ba 01 fd ae 01 21 17                                                 ; vd += dot(ext_hi_u(lo1), ext_hi_s(x1))
+01f3: 20 17 fd 1b 00 20 17 fd 1b 01 6a 20 17 fd 1b 02 6a 20 17 fd 1b 03 6a                                  ; hsum(vd)
+020a: 20 0c 2d 00 00 41 3f 71 6c 20 0e 6a 21 0e                                                             ; acc += (sc[0] & 0x3f) * dot_lo
+0218: 20 11 41 04 fd 6d 21 13                                                                               ; hi0 = i8x16.shr_u(q0, 4)
+0220: 20 12 41 04 fd 6d 21 14                                                                               ; hi1 = i8x16.shr_u(q1, 4)
+0228: 20 0b fd 00 00 20 21 15                                                                               ; x0 = v128.load(xp + 32)
+0230: 20 0b fd 00 00 30 21 16                                                                               ; x1 = v128.load(xp + 48)
+0238: 20 13 fd 89 01 20 15 fd 87 01 fd ba 01                                                                ; vd = dot(ext_lo_u(hi0), ext_lo_s(x0))
+0245: 20 13 fd 8a 01 20 15 fd 88 01 fd ba 01 fd ae 01                                                       ; vd += dot(ext_hi_u(hi0), ext_hi_s(x0))
+0255: 20 14 fd 89 01 20 16 fd 87 01 fd ba 01 fd ae 01                                                       ; vd += dot(ext_lo_u(hi1), ext_lo_s(x1))
+0265: 20 14 fd 8a 01 20 16 fd 88 01 fd ba 01 fd ae 01 21 17                                                 ; vd += dot(ext_hi_u(hi1), ext_hi_s(x1))
+0277: 20 17 fd 1b 00 20 17 fd 1b 01 6a 20 17 fd 1b 02 6a 20 17 fd 1b 03 6a                                  ; hsum(vd)
+028e: 20 0c 2d 00 01 41 3f 71 6c 20 0e 6a 21 0e                                                             ; acc += (sc[1] & 0x3f) * dot_hi
+029c: 20 0a 41 20 6a 21 0a                                                                                  ; qp += 32
+02a3: 20 0b 41 c0 00 6a 21 0b                                                                               ; xp += 64
+02ab: 20 0c 41 02 6a 21 0c                                                                                  ; sp += 2
+02b2: 20 09 41 01 6a 22 09 41 04 49 0d 00 0b                                                                ; c += 1; br_if c <u 4; end
+02bf: 20 08 41 01 6a 22 08 20 06 49 0d 00 0b                                                                ; sb += 1; br_if sb <u nsb; end
+02cc: 20 0d 41 fc ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if op >u 4194300 return 1
+02da: 20 0d 20 0e 36 02 00                                                                                  ; i32.store(op, acc)
+02e1: 20 0d 41 04 6a 21 0d                                                                                  ; op += 4
+02e8: 20 07 41 01 6a 22 07 20 05 49 0d 00 0b                                                                ; r += 1; br_if r <u r1; end
+02f5: 41 00 0b                                                                                              ; return 0, end body 0
+02f8: a2 03                                                                                                 ; body 1 length, 418 bytes: gemv_q4_0_q8_0_range
+02fa: 02 07 7f 08 7b                                                                                        ; f1_locals (6..12 i32, 13..20 v128)
+02ff: 20 03 20 04 4f 04 40 41 00 0f 0b                                                                      ; if r0 >=u r1 return 0
+030a: 20 05 45 04 40 41 00 0f 0b                                                                            ; if nb == 0 return 0
+0313: 20 04 41 80 20 4b 04 40 41 01 0f 0b                                                                   ; if r1 >u 4096 return 1
+031f: 20 05 41 80 04 4b 04 40 41 01 0f 0b                                                                   ; if nb >u 512 return 1
+032b: 20 05 41 04 74 21 0b                                                                                  ; row_w = nb * 16 (<= 8192)
+0332: 20 00 41 80 80 80 02 20 04 20 0b 6c 6b 4b 04 40 41 01 0f 0b                                           ; if w >u 4194304 - r1*row_w return 1
+0346: 20 01 41 80 80 80 02 20 05 41 05 74 6b 4b 04 40 41 01 0f 0b                                           ; if x >u 4194304 - nb*32 return 1
+035a: 20 02 41 80 80 80 02 20 04 41 02 74 6b 4b 04 40 41 01 0f 0b                                           ; if out >u 4194304 - r1*4 return 1
+036e: 41 0f fd 0f 21 0d 41 08 fd 0f 21 0e                                                                   ; vm = splat(0x0f), v8 = splat(8)
+037a: 20 03 21 06                                                                                           ; r = r0
+037e: 20 00 20 03 20 0b 6c 6a 21 08                                                                         ; wp = w + r0 * row_w
+0388: 20 02 20 03 41 02 74 6a 21 0a                                                                         ; op = out + r0 * 4
+0392: 03 40                                                                                                 ; loop r = r0 .. r1 - 1
+0394: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 14                                           ; va = 0
+03a8: 41 00 21 07 20 01 21 09                                                                               ; b = 0, xp = x
+03b0: 03 40                                                                                                 ; loop b = 0 .. nb - 1
+03b2: 20 08 41 f0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if wp >u 4194288 return 1
+03c0: 20 09 41 e0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if xp >u 4194272 return 1
+03ce: 20 08 fd 00 00 00 22 0f 20 0d fd 4e 20 0e fd 71 21 10                                                 ; wl = (load(wp) & 0x0f) - 8
+03e0: 20 0f 41 04 fd 6d 20 0e fd 71 21 11                                                                   ; wh = (w >> 4) - 8
+03ec: 20 09 fd 00 00 00 21 12 20 09 fd 00 00 10 21 13                                                       ; xl = load(xp), xh = load(xp + 16)
+03fc: 20 10 fd 87 01 20 12 fd 87 01 fd ba 01 20 14 fd ae 01                                                 ; va += dot(ext_lo_s(wl), ext_lo_s(xl))
+040e: 20 10 fd 88 01 20 12 fd 88 01 fd ba 01 fd ae 01                                                       ; va += dot(ext_hi_s(wl), ext_hi_s(xl))
+041e: 20 11 fd 87 01 20 13 fd 87 01 fd ba 01 fd ae 01                                                       ; va += dot(ext_lo_s(wh), ext_lo_s(xh))
+042e: 20 11 fd 88 01 20 13 fd 88 01 fd ba 01 fd ae 01 21 14                                                 ; va += dot(ext_hi_s(wh), ext_hi_s(xh))
+0440: 20 08 41 10 6a 21 08                                                                                  ; wp += 16
+0447: 20 09 41 20 6a 21 09                                                                                  ; xp += 32
+044e: 20 07 41 01 6a 22 07 20 05 49 0d 00 0b                                                                ; b += 1; br_if b <u nb; end
+045b: 20 0a 41 fc ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if op >u 4194300 return 1
+0469: 20 0a 20 14 fd 1b 00 20 14 fd 1b 01 6a 20 14 fd 1b 02 6a 20 14 fd 1b 03 6a 36 02 00                   ; i32.store(op, hsum(va))
+0485: 20 0a 41 04 6a 21 0a                                                                                  ; op += 4
+048c: 20 06 41 01 6a 22 06 20 04 49 0d 00 0b                                                                ; r += 1; br_if r <u r1; end
+0499: 41 00 0b                                                                                              ; return 0, end body 1
+049c: ce 04                                                                                                 ; body 2 length, 590 bytes: conv2d_3x3_tile_f32
+049e: 03 10 7f 01 7d 01 7b                                                                                  ; f2_locals (10..25 i32, 26 f32, 27 v128)
+04a5: 20 08 20 09 4f 04 40 41 00 0f 0b                                                                      ; if y0 >=u y1 return 0
+04b0: 20 04 45 04 40 41 00 0f 0b                                                                            ; if cin == 0 return 0
+04b9: 20 07 45 04 40 41 00 0f 0b                                                                            ; if cout == 0 return 0
+04c2: 20 06 45 04 40 41 00 0f 0b                                                                            ; if w == 0 return 0
+04cb: 20 04 41 03 71 04 40 41 01 0f 0b                                                                      ; if (cin & 3) != 0 return 1
+04d6: 20 04 41 c0 00 4b 04 40 41 01 0f 0b                                                                   ; if cin >u 64 return 1
+04e2: 20 07 41 c0 00 4b 04 40 41 01 0f 0b                                                                   ; if cout >u 64 return 1
+04ee: 20 05 41 80 01 4b 04 40 41 01 0f 0b                                                                   ; if h >u 128 return 1
+04fa: 20 06 41 80 01 4b 04 40 41 01 0f 0b                                                                   ; if w >u 128 return 1
+0506: 20 09 20 05 4b 04 40 41 01 0f 0b                                                                      ; if y1 >u h return 1
+0511: 20 04 41 02 74 21 15                                                                                  ; cin_b = cin * 4 (<= 256)
+0518: 20 15 41 09 6c 21 16                                                                                  ; w_oc_b = 9 * cin_b (<= 2304)
+051f: 20 06 20 15 6c 21 19                                                                                  ; row_b = w * cin_b (<= 32768)
+0526: 20 00 41 80 80 80 02 20 05 20 19 6c 6b 4b 04 40 41 01 0f 0b                                           ; if src >u 4194304 - h*row_b return 1
+053a: 20 01 41 80 80 80 02 20 07 20 16 6c 6b 4b 04 40 41 01 0f 0b                                           ; if w_ptr >u 4194304 - cout*w_oc_b return 1
+054e: 20 02 41 80 80 80 02 20 07 41 02 74 6b 4b 04 40 41 01 0f 0b                                           ; if bias >u 4194304 - cout*4 return 1
+0562: 20 03 41 80 80 80 02 20 05 20 06 6c 20 07 6c 41 02 74 6b 4b 04 40 41 01 0f 0b                         ; if dst >u 4194304 - h*w*cout*4 return 1
+057c: 20 08 21 0a                                                                                           ; y = y0
+0580: 20 03 20 08 20 06 6c 20 07 6c 41 02 74 6a 21 14                                                       ; dp = dst + y0 * w * cout * 4
+0590: 03 40                                                                                                 ; loop y = y0 .. y1 - 1
+0592: 41 00 21 0b                                                                                           ; x = 0
+0596: 03 40                                                                                                 ; loop x = 0 .. w - 1
+0598: 41 00 21 0c                                                                                           ; oc = 0
+059c: 03 40                                                                                                 ; loop oc = 0 .. cout - 1
+059e: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 1b                                           ; vacc = 0
+05b2: 20 01 20 0c 20 16 6c 6a 21 13                                                                         ; wp = w_ptr + oc * w_oc_b
+05bc: 41 00 21 0d                                                                                           ; ky = 0
+05c0: 03 40                                                                                                 ; loop ky = 0 .. 2
+05c2: 20 0a 20 0d 6a 41 01 6b 22 0f                                                                         ; iy = y + ky - 1
+05cc: 20 05 49 04 40                                                                                        ; if iy <u h (handles iy == -1 wrap too!)
+05d1: 41 00 21 0e                                                                                           ; kx = 0
+05d5: 03 40                                                                                                 ; loop kx = 0 .. 2
+05d7: 20 0b 20 0e 6a 41 01 6b 22 10                                                                         ; ix = x + kx - 1
+05e1: 20 06 49 04 40                                                                                        ; if ix <u w
+05e6: 20 00 20 0f 20 19 6c 6a 20 10 20 15 6c 6a 21 12                                                       ; sp = src + iy*row_b + ix*cin_b
+05f6: 20 13 20 0d 41 03 6c 20 0e 6a 20 15 6c 6a 21 17                                                       ; w_k_b (cur_wp) = wp + (ky*3 + kx)*cin_b
+0606: 41 00 21 11                                                                                           ; ic = 0
+060a: 03 40                                                                                                 ; loop ic = 0 .. cin - 4 step 4
+060c: 20 12 41 f0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if sp >u 4194288 return 1
+061a: 20 17 41 f0 ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if cur_wp >u 4194288 return 1
+0628: 20 12 fd 00 00 00 20 17 fd 00 00 00 fd e6 01 20 1b fd e4 01 21 1b                                     ; vacc += load(sp) * load(cur_wp)
+063e: 20 12 41 10 6a 21 12                                                                                  ; sp += 16
+0645: 20 17 41 10 6a 21 17                                                                                  ; cur_wp += 16
+064c: 20 11 41 04 6a 22 11 20 04 49 0d 00 0b                                                                ; ic += 4; br_if ic <u cin; end
+0659: 0b                                                                                                    ; end if ix <u w
+065a: 20 0e 41 01 6a 22 0e 41 03 49 0d 00 0b                                                                ; kx += 1; br_if kx <u 3; end
+0667: 0b                                                                                                    ; end if iy <u h
+0668: 20 0d 41 01 6a 22 0d 41 03 49 0d 00 0b                                                                ; ky += 1; br_if ky <u 3; end
+0675: 20 02 20 0c 41 02 74 6a 22 18                                                                         ; tmp = bias + oc * 4
+067f: 41 fc ff ff 01 4b 04 40 41 01 0f 0b                                                                   ; if tmp >u 4194300 return 1
+068b: 20 14 41 fc ff ff 01 4b 04 40 41 01 0f 0b                                                             ; if dp >u 4194300 return 1
+0699: 20 14 20 1b fd 1f 00 20 1b fd 1f 01 92 20 1b fd 1f 02 92 20 1b fd 1f 03 92 20 18 2a 02 00 92 38 02 00 ; f32.store(dp, hsum(vacc) + bias[oc])
+06bb: 20 14 41 04 6a 21 14                                                                                  ; dp += 4
+06c2: 20 0c 41 01 6a 22 0c 20 07 49 0d 00 0b                                                                ; oc += 1; br_if oc <u cout; end
+06cf: 20 0b 41 01 6a 22 0b 20 06 49 0d 00 0b                                                                ; x += 1; br_if x <u w; end
+06dc: 20 0a 41 01 6a 22 0a 20 09 49 0d 00 0b                                                                ; y += 1; br_if y <u y1; end
+06e9: 41 00 0b                                                                                              ; return 0, end body 2

@@ -1,0 +1,195 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc8439_2_1_1",
+      "buffers": {
+        "state": "1111111104030201436f8d9b67452301"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "f4922aeacef81ccb2e478145bbc48158"
+      }
+    },
+    {
+      "name": "zeros",
+      "buffers": {
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "ones",
+      "buffers": {
+        "state": "01000000010000000100000001000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "02000030991881813102030330020003"
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "state": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "fd0f00f078087988effd1001f0fd0f01"
+      }
+    },
+    {
+      "name": "unit_a",
+      "buffers": {
+        "state": "01000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "01000010088880801001010110010001"
+      }
+    },
+    {
+      "name": "unit_b",
+      "buffers": {
+        "state": "00000000010000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "01100010088888881001110110011001"
+      }
+    },
+    {
+      "name": "unit_c",
+      "buffers": {
+        "state": "00000000000000000100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "00100000800008080100100000001000"
+      }
+    },
+    {
+      "name": "unit_d",
+      "buffers": {
+        "state": "00000000000000000000000001000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "00000010080880801000010110000001"
+      }
+    },
+    {
+      "name": "rfc8439_block_col0",
+      "buffers": {
+        "state": "657870610001020308090a0b01000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "db213a2b125ddf39cc16b4e252a9455e"
+      }
+    },
+    {
+      "name": "alt_bits",
+      "buffers": {
+        "state": "aaaaaaaa55555555efbeaddebebafeca"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "state": "6a576aba7a42849def5f514fff6b622b"
+      }
+    }
+  ]
+}

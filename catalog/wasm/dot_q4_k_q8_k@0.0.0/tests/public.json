@@ -1,0 +1,24 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_superblocks_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:0", "i32:0"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "rejects_oversized_and_overlap_without_writing",
+      "mem_writes": [
+        { "offset": 0, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:256", "i32:1024", "i32:2048", "i32:129"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:256", "i32:1024", "i32:0", "i32:1"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 0, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/span_eq",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:df3b7851acd7af8cca0632d68095f9902f9ffa1274cb75e097cb52df2baceb38",
+    "intent.md": "sha256:7c06a9e0e030bb8edcedf89e69706abae5bab3856a673081e3cc79466b6059ad",
+    "src/wasm32/span_eq.hex": "sha256:3eb193588a6b669749d8aa5d8ea0efe5858e940535d4ddfc99fa1ea21d5226b8",
+    "tests/public.json": "sha256:ed4a81aae156e49507260f55a0e4f29f6f980dfb8a0eaa47bddf27b538915641",
+    "wasm32/convention.md": "sha256:8915f724575c63229e49273b11f627acbf6ed0471fded4055ed4ab9514f2acc6",
+    "wasm32/proof-card.md": "sha256:e5b3af9086d2017dabf7bee31adea577669d3f29be11b9c6f2644aae61dc0b40"
+  },
+  "bundle_digest": "sha256:385f05299001670f7b7f535e6ba32bd57c34f73ffaa5def1ff4670dd3354e27f",
+  "tests_digest": "sha256:095ed0ecb07133f182e5c9c6a529e5b88f8a092a56cd8e65beade418045c10b0"
+}

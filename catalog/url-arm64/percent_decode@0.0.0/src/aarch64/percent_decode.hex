@@ -1,0 +1,45 @@
+; url-arm64/percent_decode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable >= len), x1 = src (readable >= len), x2 = len -> x0 = decoded len or -1
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 7f 00 02 eb ; loop: cmp x3, x2
+000c: c2 04 00 54 ; b.hs done
+0010: 25 68 63 38 ; ldrb w5, [x1, x3]
+0014: bf 94 00 71 ; cmp w5, #0x25
+0018: 61 03 00 54 ; b.ne emit
+001c: 63 04 00 91 ; add x3, x3, #1
+0020: 7f 00 02 eb ; cmp x3, x2
+0024: c2 03 00 54 ; b.hs err
+0028: 25 68 63 38 ; ldrb w5, [x1, x3]
+002c: a6 c0 00 51 ; sub w6, w5, #0x30
+0030: df 28 00 71 ; cmp w6, #10
+0034: c3 00 00 54 ; b.lo got_hi
+0038: a5 00 1b 32 ; orr w5, w5, #0x20
+003c: a6 84 01 51 ; sub w6, w5, #0x61
+0040: df 18 00 71 ; cmp w6, #6
+0044: c2 02 00 54 ; b.hs err
+0048: c6 28 00 11 ; add w6, w6, #10
+004c: c6 6c 1c 53 ; got_hi: lsl w6, w6, #4
+0050: 63 04 00 91 ; add x3, x3, #1
+0054: 7f 00 02 eb ; cmp x3, x2
+0058: 22 02 00 54 ; b.hs err
+005c: 25 68 63 38 ; ldrb w5, [x1, x3]
+0060: a7 c0 00 51 ; sub w7, w5, #0x30
+0064: ff 28 00 71 ; cmp w7, #10
+0068: c3 00 00 54 ; b.lo got_lo
+006c: a5 00 1b 32 ; orr w5, w5, #0x20
+0070: a7 84 01 51 ; sub w7, w5, #0x61
+0074: ff 18 00 71 ; cmp w7, #6
+0078: 22 01 00 54 ; b.hs err
+007c: e7 28 00 11 ; add w7, w7, #10
+0080: c5 00 07 2a ; got_lo: orr w5, w6, w7
+0084: 9f 00 02 eb ; emit: cmp x4, x2
+0088: a2 00 00 54 ; b.hs err
+008c: 05 68 24 38 ; strb w5, [x0, x4]
+0090: 84 04 00 91 ; add x4, x4, #1
+0094: 63 04 00 91 ; add x3, x3, #1
+0098: dc ff ff 17 ; b loop
+009c: 00 00 80 92 ; err: movn x0, #0
+00a0: c0 03 5f d6 ; ret
+00a4: e0 03 04 aa ; done: mov x0, x4
+00a8: c0 03 5f d6 ; ret

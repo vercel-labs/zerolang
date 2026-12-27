@@ -252,17 +252,19 @@ test("linux-aarch64 CLI wiring: spec-check, spec-fmt, spec-eval, anatomy discove
       "--dir", bundleDir,
       "--solver", "none",
     ]);
-    assert.equal(emitDir.status, 0, emitDir.stdout + emitDir.stderr);
+    assert.equal(emitDir.status, 1, emitDir.stdout + emitDir.stderr);
     const jEmit = JSON.parse(emitDir.stdout) as {
       ok: boolean;
       verdict: string;
+      code: string;
       target: string;
       profile: string;
       hints_sha256: string | null;
       vc_set_sha256: string;
     };
-    assert.equal(jEmit.ok, true);
-    assert.equal(jEmit.verdict, "EMITTED");
+    assert.equal(jEmit.ok, false);
+    assert.equal(jEmit.verdict, "UNPROVED");
+    assert.equal(jEmit.code, "prove-no-solver");
     assert.equal(jEmit.target, "linux-aarch64");
     assert.equal(jEmit.profile, "zerolang-leaf-arm64-v1");
     assert.notEqual(jEmit.hints_sha256, null);
@@ -885,7 +887,11 @@ test("linux-aarch64 disjoint_pairs: an empty span may alias inside the other spa
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", hexPath, "--spec", conditionalSpec, "--contract", contractPath, "--solver", "none",
     ]);
-    assert.equal(emitted.status, 0, emitted.stdout + emitted.stderr);
+    assert.equal(emitted.status, 1, emitted.stdout + emitted.stderr);
+    const emittedObj = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(emittedObj.ok, false);
+    assert.equal(emittedObj.verdict, "UNPROVED");
+    assert.equal(emittedObj.code, "prove-no-solver");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

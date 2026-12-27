@@ -1,0 +1,84 @@
+{
+  "schema": "zerolang-spec-v1",
+  "secrets": {
+    "params": [
+      {
+        "name": "buf",
+        "scope": "pointee"
+      }
+    ],
+    "returns": [
+      {
+        "name": "written",
+        "classification": "public"
+      }
+    ],
+    "outputs": [],
+    "erase": {
+      "memory": [
+        {
+          "ptr": "buf",
+          "off_bytes": 0,
+          "len_bytes": "len"
+        }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "buf",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "len"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "buf",
+          "off": {
+            "op": "var",
+            "name": "j"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

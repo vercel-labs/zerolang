@@ -168,7 +168,7 @@ test("--allow-syscalls declares exactly the syscalls the guest may issue", () =>
   const refused = run(elfImage({ codeHex: GETPID }));
   assert.equal(refused.outcome, "seccomp");
   assert.deepEqual(refused.syscalls.declared, [
-    "read", "write", "writev", "openat", "close", "lseek", "fstat",
+    "read", "write", "writev", "open", "openat", "close", "lseek", "fstat",
     "dup", "dup2", "dup3", "fcntl", "newfstatat", "getdents64", "readlinkat",
     "mmap", "munmap", "mprotect", "brk",
     "arch_prctl", "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",

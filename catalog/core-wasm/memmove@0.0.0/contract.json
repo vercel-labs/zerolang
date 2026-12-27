@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/memmove",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:ca1d39524e17adb7a501a82d5cc81021af80badaf5237ccf17c4001cce149e06",
+  "code_bytes": 287,
+  "export": "memmove",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "dst",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "src",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "dst_out",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

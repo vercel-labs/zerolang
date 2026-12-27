@@ -1,0 +1,311 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "zero_eof",
+      "buffers": {
+        "buf": "30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "end_offset": 1
+      }
+    },
+    {
+      "name": "zero_comma",
+      "buffers": {
+        "buf": "302c31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "end_offset": 1
+      }
+    },
+    {
+      "name": "neg_zero",
+      "buffers": {
+        "buf": "2d307d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "end_offset": 2
+      }
+    },
+    {
+      "name": "leading_zero_bad",
+      "buffers": {
+        "buf": "3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "neg_leading_zero_bad",
+      "buffers": {
+        "buf": "2d3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "int_eof",
+      "buffers": {
+        "buf": "3132333435"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_offset": 5
+      }
+    },
+    {
+      "name": "neg_int_space",
+      "buffers": {
+        "buf": "2d343220"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": 3
+      }
+    },
+    {
+      "name": "frac_valid",
+      "buffers": {
+        "buf": "332e31343135395d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "end_offset": 7
+      }
+    },
+    {
+      "name": "trailing_dot_bad",
+      "buffers": {
+        "buf": "332e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "leading_dot_bad",
+      "buffers": {
+        "buf": "2e35"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "plus_prefix_bad",
+      "buffers": {
+        "buf": "2b31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "exp_lower",
+      "buffers": {
+        "buf": "31653130"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": 4
+      }
+    },
+    {
+      "name": "exp_upper_plus",
+      "buffers": {
+        "buf": "302e35452b332c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_offset": 6
+      }
+    },
+    {
+      "name": "exp_neg_sign",
+      "buffers": {
+        "buf": "2d31322e3334652d30350a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_offset": 10
+      }
+    },
+    {
+      "name": "exp_missing_digits",
+      "buffers": {
+        "buf": "31652b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "minus_only_bad",
+      "buffers": {
+        "buf": "2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "trailing_alpha_bad",
+      "buffers": {
+        "buf": "313233616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    }
+  ]
+}

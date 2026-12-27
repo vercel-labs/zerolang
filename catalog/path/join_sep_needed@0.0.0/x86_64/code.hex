@@ -1,0 +1,10 @@
+; path/join_sep_needed (linux-x86_64, zerolang-leaf-v1)
+; rdi = base, rsi = len -> rax = 1 if len > 0 and base[len - 1] != '/', else 0
+0000: 31 c0       ; xor eax, eax
+0002: 48 85 f6    ; test rsi, rsi
+0005: 74 0e       ; jz done
+0007: 48 8d 56 ff ; lea rdx, [rsi - 1]
+000b: 0f b6 0c 17 ; movzx ecx, byte ptr [rdi + rdx]
+000f: 83 f9 2f    ; cmp ecx, 0x2f
+0012: 0f 95 c0    ; setne al
+0015: c3          ; done: ret

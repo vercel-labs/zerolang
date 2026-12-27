@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7e                                           ; (i32, i32) -> i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 14                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 07 75 36 34 5f 6d 61 78 00 00                                  ; export "u64_max" func 0
+0031: 0a 66                                                          ; code section
+0033: 01                                                             ; 1 body
+0034: 64                                                             ; body size
+0035: 02 02 7f 02 7e                                                 ; locals: 2=i(i32), 3=pa(i32), 4=best(i64), 5=cur(i64)
+003a: 20 01 41 80 20 4b 04 40 42 00 0f 0b                            ; guard count >u 4096 yield 0
+0046: 20 00 41 80 80 04 20 01 41 03 74 6b 4b 04 40 42 00 0f 0b       ; guard arr >u 65536 - (count << 3) yield 0
+0059: 02 40                                                          ; block $done
+005b: 03 40                                                          ; loop $scan
+005d: 20 02 20 01 4f 0d 01                                           ; i >=u count break $done
+0064: 20 00 20 02 41 03 74 6a 22 03 41 f8 ff 03 4b 04 40 42 00 0f 0b ; pa = arr + (i << 3); guard pa >u 65528 yield 0
+0079: 20 03 29 00 00 22 05                                           ; cur = arr[i]
+0080: 20 04 56                                                       ; cur >u best
+0083: 04 40 20 05 21 04 0b                                           ; best = cur
+008a: 20 02 41 01 6a 21 02                                           ; i += 1
+0091: 0c 00                                                          ; br $scan
+0093: 0b                                                             ; end loop
+0094: 0b                                                             ; end block
+0095: 20 04 0f                                                       ; return best
+0098: 0b                                                             ; end

@@ -1,0 +1,42 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "math-wasm/sat_add_u64",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:fd5b87846785499da031a0a8a7e47b50da749c465c32b33d69cb78d05b6becac",
+  "code_bytes": 79,
+  "export": "sat_add_u64",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "a",
+        "type": "i64"
+      },
+      {
+        "index": 1,
+        "name": "b",
+        "type": "i64"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "sum",
+        "type": "i64"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

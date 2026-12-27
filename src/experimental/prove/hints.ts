@@ -9,11 +9,13 @@
 import { isProofTarget, type ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
-import { parseExprForHints } from "./schema.ts";
-import type { RoutineSpec, SpecExpr, SpecSort, U65 } from "./types.ts";
+import { parseExprForHints, parseExprForHintsAnySort } from "./schema.ts";
+import type { RoutineSpec, SpecExpr, SpecLet, SpecSort, U65 } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
+export const MAX_HINT_LETS = 64;
+export const MAX_HINT_LET_EXPANDED_NODES = 4_096;
 
 export type { ProofTarget };
 
@@ -49,6 +51,7 @@ export type CalleeImplicitParam =
   | { kind: "int"; reg: string; minusReg?: string | null; sort: SpecSort; min: U65 | null; max: U65 | null }
   | {
       kind: "ptr";
+      name?: string;
       reg: string;
       access: "read" | "write" | "readwrite";
       nullable: boolean;
@@ -69,6 +72,21 @@ export type CalleeSummaryHint = {
   stackBytes?: number;
   /** Callee parameter bindings and implicit bounds/pointer preconditions from `calleeSpec.params`. */
   implicitParams?: CalleeImplicitParam[];
+  /** Declared `memory.disjoint_pairs` from the callee's contract that must be proved at each call site. */
+  disjointPairs?: readonly [string, string][];
+};
+
+/** Verified or assumed callee summary bound to a wasm function index. */
+export type WasmCalleeSummaryHint = {
+  funcIndex: number;
+  assumed: boolean;
+  spec: RoutineSpec;
+  specSha256: string;
+  hintsSha256: string | null;
+  paramTypes: ("i32" | "i64")[];
+  resultTypes: ("i32" | "i64")[];
+  paramBindings: { param: string; loc: string }[];
+  retBindings: { result: string; loc: string }[];
 };
 
 export type ProofHints = {
@@ -80,6 +98,8 @@ export type ProofHints = {
   invariants: HintInvariant[];
   /** Verified callee summaries attached programmatically after recursively proving `--callee`/`--callee-tail`. */
   calleeSummaries?: CalleeSummaryHint[];
+  /** Verified or assumed wasm callee summaries attached programmatically from `--callee`. */
+  wasmCalleeSummaries?: WasmCalleeSummaryHint[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
   /**
@@ -96,7 +116,7 @@ export type HintsParseResult =
   | { ok: false; code: string; message: string };
 
 const ALLOWED_ROOT_KEYS: readonly string[] = [
-  "schema", "target", "reg_bindings", "ret_bindings", "ret_exprs", "invariants", "auto_frame", "forall_stride",
+  "schema", "target", "lets", "reg_bindings", "ret_bindings", "ret_exprs", "invariants", "auto_frame", "forall_stride",
 ];
 
 const ALLOWED_INV_KEYS: readonly string[] = [
@@ -389,7 +409,7 @@ export function validateArm64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
-function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
+export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
   if (expr.op === "flag") {
     if (target === "linux-x86_64" && !isValidX64Flag(expr.name)) {
       return `flag '${expr.name}' is not a valid linux-x86_64 flag (expected cf, zf, sf, of)`;
@@ -404,10 +424,11 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
   }
   if (expr.op === "vec_broadcast_eq" || expr.op === "vec_eq" || expr.op === "vec_lane" || expr.op === "vec_lane_sum") {
     if (target === "linux-x86_64") {
-      const m = /^(xmm|ymm)(\d+)$/.exec(expr.reg);
+      const m = /^(xmm|ymm|zmm)(\d+)$/.exec(expr.reg);
       const n = m !== null ? Number.parseInt(m[2] as string, 10) : -1;
-      if (m === null || n < 0 || n > 15) {
-        return `vector register '${expr.reg}' is not a valid x86-64 xmm0..xmm15 or ymm0..ymm15 register`;
+      const maxIdx = m !== null && m[1] === "zmm" ? 31 : 15;
+      if (m === null || n < 0 || n > maxIdx) {
+        return `vector register '${expr.reg}' is not a valid x86-64 xmm0..xmm15, ymm0..ymm15, or zmm0..zmm31 register`;
       }
       if (expr.op === "vec_eq") {
         if (expr.reg.startsWith("xmm") && expr.hex.length !== 32) {
@@ -415,6 +436,16 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
         }
         if (expr.reg.startsWith("ymm") && expr.hex.length !== 64) {
           return `vec_eq on '${expr.reg}' requires 64 hex chars (256 bits)`;
+        }
+        if (expr.reg.startsWith("zmm") && expr.hex.length !== 128) {
+          return `vec_eq on '${expr.reg}' requires 128 hex chars (512 bits)`;
+        }
+      }
+      if (expr.op === "vec_lane") {
+        const totalBits = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
+        const maxLanes = totalBits / expr.laneBits;
+        if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) {
+          return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
         }
       }
     } else if (target === "linux-aarch64") {
@@ -436,10 +467,20 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
       const check = validateArm64LocForSort(expr.name, expr.sort, false);
       if (!check.ok) return check.message;
     } else if (target === "linux-x86_64" && expr.op === "entry_reg") {
-      const isVecByte = expr.sort === "u8" && /^xmm\d+_b\d+$/.test(expr.name);
-      if (!isVecByte) {
+      const isVecLane =
+        (expr.sort === "u8" && /^[xyz]mm([0-9]|[12][0-9]|3[01])_b\d+$/.test(expr.name)) ||
+        (expr.sort === "u64" && /^[xyz]mm([0-9]|[12][0-9]|3[01])_q\d+$/.test(expr.name));
+      if (!isVecLane) {
         const check = validateX64LocForSort(expr.name, expr.sort, false);
         if (!check.ok) return check.message;
+      }
+    } else if (target === "linux-x86_64" && expr.op === "reg") {
+      const validX64 =
+        canonicalX64RegBase(expr.name) !== null ||
+        /^k[0-7]$/.test(expr.name) ||
+        /^[xyz]mm([0-9]|[12][0-9]|3[01])(_[bq]\d+)?$/.test(expr.name);
+      if (!validX64) {
+        return `register '${expr.name}' is not a valid linux-x86_64 register`;
       }
     } else if (
       (target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads") &&
@@ -452,7 +493,7 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
   if (expr.op === "bin" || expr.op === "cmp") {
     return validateHintExprMachineRefs(expr.a, target) ?? validateHintExprMachineRefs(expr.b, target);
   }
-  if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+  if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc" || expr.op === "not") {
     return validateHintExprMachineRefs(expr.x, target);
   }
   if (expr.op === "and" || expr.op === "or") {
@@ -593,6 +634,184 @@ function hasReturn(spec: RoutineSpec, name: string): boolean {
   return false;
 }
 
+function isValidHintLetIdent(name: string): boolean {
+  return /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(name);
+}
+
+function inlineHintLetsWithBudget(
+  expr: SpecExpr,
+  letMap: Map<string, SpecExpr>,
+  budget: { remaining: number },
+): { ok: true; expr: SpecExpr } | { ok: false } {
+  if (budget.remaining <= 0) return { ok: false };
+  budget.remaining -= 1;
+
+  switch (expr.op) {
+    case "let": {
+      const bound = letMap.get(expr.name);
+      if (bound !== undefined) {
+        return inlineHintLetsWithBudget(bound, letMap, budget);
+      }
+      return { ok: true, expr };
+    }
+    case "param":
+    case "result":
+    case "var":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return { ok: true, expr };
+    case "bitnot": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "bitnot", x: x.expr } } : x;
+    }
+    case "not": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "not", x: x.expr } } : x;
+    }
+    case "zext": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } } : x;
+    }
+    case "sext": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "sext", target: expr.target, x: x.expr } } : x;
+    }
+    case "trunc": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "trunc", target: expr.target, x: x.expr } } : x;
+    }
+    case "bin": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "bin", binOp: expr.binOp, a: a.expr, b: b.expr } };
+    }
+    case "cmp": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "cmp", cmpOp: expr.cmpOp, a: a.expr, b: b.expr } };
+    }
+    case "and":
+    case "or": {
+      const outArgs: SpecExpr[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const arg = inlineHintLetsWithBudget(expr.args[i] as SpecExpr, letMap, budget);
+        if (!arg.ok) return arg;
+        outArgs.push(arg.expr);
+      }
+      return { ok: true, expr: { op: expr.op, args: outArgs } };
+    }
+    case "ite": {
+      const c = inlineHintLetsWithBudget(expr.cond, letMap, budget);
+      if (!c.ok) return c;
+      const t = inlineHintLetsWithBudget(expr.thenExpr, letMap, budget);
+      if (!t.ok) return t;
+      const e = inlineHintLetsWithBudget(expr.elseExpr, letMap, budget);
+      if (!e.ok) return e;
+      return { ok: true, expr: { op: "ite", cond: c.expr, thenExpr: t.expr, elseExpr: e.expr } };
+    }
+    case "load": {
+      const off = inlineHintLetsWithBudget(expr.off, letMap, budget);
+      if (!off.ok) return off;
+      return { ok: true, expr: { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: off.expr } };
+    }
+    case "quant": {
+      const lo = inlineHintLetsWithBudget(expr.lo, letMap, budget);
+      if (!lo.ok) return lo;
+      const hi = inlineHintLetsWithBudget(expr.hi, letMap, budget);
+      if (!hi.ok) return hi;
+      const body = inlineHintLetsWithBudget(expr.body, letMap, budget);
+      if (!body.ok) return body;
+      return { ok: true, expr: { op: "quant", quant: expr.quant, varName: expr.varName, lo: lo.expr, hi: hi.expr, body: body.expr } };
+    }
+    case "fold_at": {
+      const index = inlineHintLetsWithBudget(expr.index, letMap, budget);
+      if (!index.ok) return index;
+      return { ok: true, expr: { op: "fold_at", name: expr.name, index: index.expr } };
+    }
+    case "frame_outside": {
+      const off = inlineHintLetsWithBudget(expr.off, letMap, budget);
+      if (!off.ok) return off;
+      const len = inlineHintLetsWithBudget(expr.len, letMap, budget);
+      if (!len.ok) return len;
+      return { ok: true, expr: { op: "frame_outside", ptr: expr.ptr, off: off.expr, len: len.expr } };
+    }
+    case "vec_broadcast_eq": {
+      const value = inlineHintLetsWithBudget(expr.value, letMap, budget);
+      if (!value.ok) return value;
+      return { ok: true, expr: { op: "vec_broadcast_eq", reg: expr.reg, value: value.expr } };
+    }
+    case "fp_bin": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_bin", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr } };
+    }
+    case "fp_fma": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      const c = inlineHintLetsWithBudget(expr.c, letMap, budget);
+      if (!c.ok) return c;
+      return { ok: true, expr: { op: "fp_fma", sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr, c: c.expr } };
+    }
+    case "fp_un": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: x.expr } };
+    }
+    case "fp_cmp": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: a.expr, b: b.expr } };
+    }
+    case "fp_pred": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: x.expr } };
+    }
+    case "fp_cast": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: x.expr } };
+    }
+  }
+}
+
+function expandHintLets(
+  expr: SpecExpr,
+  letMap: Map<string, SpecExpr>,
+  contextLabel: string,
+): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  if (letMap.size === 0) return { ok: true, expr };
+  const budget = { remaining: MAX_HINT_LET_EXPANDED_NODES };
+  const res = inlineHintLetsWithBudget(expr, letMap, budget);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: "hints-too-large",
+      message: `${contextLabel}: hint let expansion exceeds ${String(MAX_HINT_LET_EXPANDED_NODES)} AST nodes`,
+    };
+  }
+  return res;
+}
+
 export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResult {
   const parsed = parseJson(text);
   if (!parsed.ok) {
@@ -618,6 +837,55 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     };
   }
   const target: ProofTarget = targetRaw;
+
+  // Parse optional hint-local `lets` (strictly acyclic declaration order, no shadowing of spec
+  // lets/params/returns, budgeted AST expansion to prevent exponential blowup).
+  const hintLets: SpecLet[] = [];
+  const hintLetMap = new Map<string, SpecExpr>();
+  const rawLets = objGet(root, "lets");
+  if (rawLets !== null) {
+    const lObj = asObj(rawLets);
+    if (lObj === null) {
+      return { ok: false, code: "hints-invalid", message: "lets must be an object" };
+    }
+    if (lObj.keys.length > MAX_HINT_LETS) {
+      return {
+        ok: false,
+        code: "hints-too-large",
+        message: `lets count (${String(lObj.keys.length)}) exceeds cap of ${String(MAX_HINT_LETS)}`,
+      };
+    }
+    const specReserved = new Set<string>();
+    for (let i = 0; i < spec.lets.length; i++) specReserved.add((spec.lets[i] as SpecLet).name);
+    for (let i = 0; i < spec.params.length; i++) specReserved.add((spec.params[i] as RoutineSpec["params"][number]).name);
+    for (let i = 0; i < spec.returns.length; i++) specReserved.add((spec.returns[i] as RoutineSpec["returns"][number]).name);
+
+    for (let i = 0; i < lObj.keys.length; i++) {
+      const name = lObj.keys[i] as string;
+      if (!isValidHintLetIdent(name)) {
+        return { ok: false, code: "hints-invalid", message: `lets key '${name}' must be a valid identifier` };
+      }
+      if (specReserved.has(name) || hintLetMap.has(name)) {
+        return {
+          ok: false,
+          code: "hints-duplicate-let",
+          message: `hint let '${name}' duplicates or shadows a spec symbol or earlier hint let`,
+        };
+      }
+      const checked = parseExprForHintsAnySort(lObj.values[i] as JsonValue, spec, hintLets);
+      if (!checked.ok) {
+        return { ok: false, code: checked.code, message: `lets['${name}']: ${checked.message}` };
+      }
+      const refErr = validateHintExprMachineRefs(checked.expr, target);
+      if (refErr !== null) {
+        return { ok: false, code: "hints-invalid", message: `lets['${name}']: ${refErr}` };
+      }
+      const expanded = expandHintLets(checked.expr, hintLetMap, `lets['${name}']`);
+      if (!expanded.ok) return expanded;
+      hintLets.push({ name, expr: expanded.expr, sort: checked.sort });
+      hintLetMap.set(name, expanded.expr);
+    }
+  }
 
   const regBindings: RegBinding[] = [];
   const rawRegBindings = objGet(root, "reg_bindings");
@@ -1072,13 +1340,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         expectedSort = sr.sort;
         break;
       }
-      const parsedExpr = parseExprForHints(reObj.values[i] as JsonValue, spec, expectedSort ?? "u64");
+      const parsedExpr = parseExprForHints(reObj.values[i] as JsonValue, spec, expectedSort ?? "u64", hintLets);
       if (!parsedExpr.ok) return parsedExpr;
-      const exprRefErr = validateHintExprMachineRefs(parsedExpr.expr, target);
+      const expandedExpr = expandHintLets(parsedExpr.expr, hintLetMap, `ret_exprs['${rname}']`);
+      if (!expandedExpr.ok) return expandedExpr;
+      const exprRefErr = validateHintExprMachineRefs(expandedExpr.expr, target);
       if (exprRefErr !== null) {
         return { ok: false, code: "hints-invalid", message: `ret_exprs['${rname}']: ${exprRefErr}` };
       }
-      retExprs.push({ result: rname, expr: parsedExpr.expr });
+      retExprs.push({ result: rname, expr: expandedExpr.expr });
     }
   }
 
@@ -1135,26 +1405,30 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (rawExpr === null) {
         return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}] missing 'expr'` };
       }
-      const exprRes = parseExprForHints(rawExpr, spec, "bool");
+      const exprRes = parseExprForHints(rawExpr, spec, "bool", hintLets);
       if (!exprRes.ok) {
         return { ok: false, code: exprRes.code, message: `invariants[${String(i)}].expr: ${exprRes.message}` };
       }
-      const exprRefErr = validateHintExprMachineRefs(exprRes.expr, target);
+      const exprExp = expandHintLets(exprRes.expr, hintLetMap, `invariants[${String(i)}].expr`);
+      if (!exprExp.ok) return exprExp;
+      const exprRefErr = validateHintExprMachineRefs(exprExp.expr, target);
       if (exprRefErr !== null) {
         return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].expr: ${exprRefErr}` };
       }
       let ranking: SpecExpr | null = null;
       const rawRank = objGet(item, "ranking");
       if (rawRank !== null && rawRank.kind !== "null") {
-        const rRes = parseExprForHints(rawRank, spec, "u64");
+        const rRes = parseExprForHints(rawRank, spec, "u64", hintLets);
         if (!rRes.ok) {
           return { ok: false, code: rRes.code, message: `invariants[${String(i)}].ranking: ${rRes.message}` };
         }
-        const rankRefErr = validateHintExprMachineRefs(rRes.expr, target);
+        const rankExp = expandHintLets(rRes.expr, hintLetMap, `invariants[${String(i)}].ranking`);
+        if (!rankExp.ok) return rankExp;
+        const rankRefErr = validateHintExprMachineRefs(rankExp.expr, target);
         if (rankRefErr !== null) {
           return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].ranking: ${rankRefErr}` };
         }
-        ranking = rRes.expr;
+        ranking = rankExp.expr;
       }
       let unroll: number | null = null;
       const rawUnroll = objGet(item, "unroll");
@@ -1168,7 +1442,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
         unroll = n;
       }
-      invariants.push(unroll === null ? { label, offset: off, expr: exprRes.expr, ranking } : { label, offset: off, expr: exprRes.expr, ranking, unroll });
+      invariants.push(unroll === null ? { label, offset: off, expr: exprExp.expr, ranking } : { label, offset: off, expr: exprExp.expr, ranking, unroll });
     }
   }
 

@@ -7,19 +7,8 @@
  * the registry does not hold, and checks the experimental commands before the evaluator
  * and the project tool.
  */
-import { runCli, VERSION } from "./cli/commands.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
-import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
-import {
-  HEX_INDEX_COMMANDS,
-  interceptScopedCheck,
-  runHexIndexCommand,
-} from "./hex-index/cli.ts";
-import { serveMcp } from "./mcp/server.ts";
-import {
-  hasProofCoverageFlags,
-  runExperimentalProofCoverage,
-} from "./experimental/prove/coverage-bridge.ts";
+import { maybeRunCommandHelp } from "./cli/command-help.ts";
 import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
@@ -30,6 +19,68 @@ import {
   wantsHelp,
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
+
+const VERSION = "0.18.2";
+const NAME = "zero";
+const TARGET = "linux-x86_64";
+const LEAF_ABI = "zerolang-leaf-v1";
+
+function cliHostPlatform(platform: string, arch: string): string {
+  const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch;
+  return platform + "-" + cpu;
+}
+
+const HEX_INDEX_COMMANDS: readonly string[] = ["index", "search", "slice"];
+const EVALUATOR_COMMANDS: readonly string[] = [
+  "verify",
+  "audit",
+  "verify-leaf",
+  "infer-contract",
+  "symbols",
+  "syscalls-inventory",
+  "verify-wasm-leaf",
+  "verify-elf",
+  "validate-wasm",
+  "wasm-patch-check",
+  "run-leaf",
+  "trace-leaf",
+  "trace",
+  "run-elf",
+  "fuzz",
+  "catalog",
+];
+
+const XPLAT_COMMANDS: readonly string[] = [
+  "xplat-abi",
+  "xplat-verify",
+  "xplat-pack",
+  "xplat-verify-image",
+  "xplat-run",
+  "xplat-test",
+  "xplat-qualify",
+];
+
+async function runPromotedXplatCommand(command: string, rest: readonly string[]): Promise<number> {
+  const mod = await import("./xplat/cli-xplat.ts");
+  const out =
+    command === "xplat-abi"
+      ? mod.runXplatAbiCommand(rest)
+      : command === "xplat-verify"
+        ? mod.runXplatVerifyCommand(rest)
+        : command === "xplat-pack"
+          ? mod.runXplatPackCommand(rest)
+          : command === "xplat-verify-image"
+            ? mod.runXplatVerifyImageCommand(rest)
+            : command === "xplat-run"
+              ? mod.runXplatRunCommand(rest)
+              : command === "xplat-test"
+                ? mod.runXplatTestCommand(rest)
+                : mod.runXplatQualifyCommand(rest);
+  if (out.json !== null) process.stdout.write(out.json + "\n");
+  else if (out.text !== null) process.stdout.write(out.text);
+  if (out.error.length > 0) process.stderr.write(out.error);
+  return out.status;
+}
 
 async function dispatch(argv: readonly string[], features: readonly ExperimentalFeature[]): Promise<number> {
   const command: string = argv.length > 2 ? (argv[2] as string) : "";
@@ -45,7 +96,45 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(run.stderr);
       return run.status;
     }
-    if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
+  }
+  if (command === "--version" || command === "-v" || command === "version") {
+    const wantsJson = argv.slice(3).includes("--json");
+    const platform = cliHostPlatform(process.platform, process.arch);
+    if (wantsJson) {
+      process.stdout.write(
+        JSON.stringify({ name: NAME, version: VERSION, platform, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
+      );
+      return 0;
+    }
+    process.stdout.write(NAME + " " + VERSION + " (" + platform + ")\n");
+    return 0;
+  }
+  const cmdHelp = maybeRunCommandHelp(argv);
+  if (cmdHelp !== null) {
+    process.stdout.write(cmdHelp.stdout);
+    process.stderr.write(cmdHelp.stderr);
+    return cmdHelp.status;
+  }
+  if (features.length > 0) {
+    if (command === "coverage") {
+      const covMod = await import("./experimental/prove/coverage-bridge.ts");
+      if (covMod.hasProofCoverageFlags(argv.slice(3))) {
+        let hasProve = false;
+        for (let i = 0; i < features.length; i++) {
+          if (features[i]!.name === "prove") {
+            hasProve = true;
+            break;
+          }
+        }
+        if (hasProve) {
+          const pRes = covMod.runExperimentalProofCoverage(argv.slice(3));
+          process.stdout.write(pRes.stdout);
+          process.stderr.write(pRes.stderr);
+          return pRes.status;
+        }
+      }
+    }
+    if (command === "lsp") {
       let hasProve = false;
       for (let i = 0; i < features.length; i++) {
         if (features[i]!.name === "prove") {
@@ -54,10 +143,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
         }
       }
       if (hasProve) {
-        const pRes = runExperimentalProofCoverage(argv.slice(3));
-        process.stdout.write(pRes.stdout);
-        process.stderr.write(pRes.stderr);
-        return pRes.status;
+        const lspMod = await import("./experimental/prove/lsp-bridge.ts");
+        return lspMod.runExperimentalProveLsp(argv.slice(3), VERSION);
       }
     }
   }
@@ -68,16 +155,21 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       );
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    return serveMcp(VERSION);
+    const mcpMod = await import("./mcp/server.ts");
+    return mcpMod.serveMcp(VERSION);
   }
   const rest = argv.slice(3);
+  if (XPLAT_COMMANDS.indexOf(command) >= 0) {
+    return runPromotedXplatCommand(command, rest);
+  }
   if (HEX_INDEX_COMMANDS.indexOf(command) >= 0) {
     const unknownFlag = unknownFlagMessage(command, rest);
     if (unknownFlag !== null) {
       process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    const hexRes = runHexIndexCommand(command, rest);
+    const hexMod = await import("./hex-index/cli.ts");
+    const hexRes = hexMod.runHexIndexCommand(command, rest);
     if (hexRes !== null) {
       process.stdout.write(hexRes.stdout);
       process.stderr.write(hexRes.stderr);
@@ -99,7 +191,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    const scopedRes = interceptScopedCheck(command, rest);
+    const hexMod = await import("./hex-index/cli.ts");
+    const scopedRes = hexMod.interceptScopedCheck(command, rest);
     if (scopedRes !== null) {
       process.stdout.write(scopedRes.stdout);
       process.stderr.write(scopedRes.stderr);
@@ -107,9 +200,11 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     }
   }
   if (EVALUATOR_COMMANDS.indexOf(command) >= 0) {
-    return runEvaluator(argv);
+    const evalMod = await import("./evaluator.ts");
+    return evalMod.runEvaluator(argv);
   }
-  return runCli(argv);
+  const cmdMod = await import("./cli/commands.ts");
+  return cmdMod.runCli(argv);
 }
 
 async function main(): Promise<void> {

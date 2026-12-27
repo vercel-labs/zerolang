@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/rle_run_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fc29674c2eeb5ef3af4e470305d9c87516e47d80f9bb7460ae6e36caa413ee14",
+    "aarch64/proof-card.md": "sha256:e76310351f8392c049fdfcd7f539c823b865efa15600bddae37bd770d1b4f964",
+    "contract.json": "sha256:b48b3e3d4915a2f4a1307b82cfe35d00f081e6f0a1fd37147aae96ab2b22e922",
+    "intent.md": "sha256:302906cad5acbd7a059e7168604aedc51043f22cf82078eb3784a322847599d1",
+    "src/aarch64/rle_run_len.hex": "sha256:1488653d5eb872d0e3fd30b3e02825b83478ea4b14abd4e02ec091123f9b4597",
+    "tests/public.json": "sha256:b8a5c7fa41620ef9c610b658118c1ec29b004604b8fca450cdbd4bb048d437eb"
+  },
+  "bundle_digest": "sha256:d222fa191f00af88a03e9deb925f970791bea9eee4e3e86381350d7ca4ba0d2c",
+  "tests_digest": "sha256:a5ef2afbe7ef0848335cafdcb2225139a4f7a9221bcc420321e2e05b3d912e6d"
+}

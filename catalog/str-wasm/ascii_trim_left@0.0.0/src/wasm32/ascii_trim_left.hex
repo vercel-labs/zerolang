@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; func section
+0013: 01 00                                                 ; func 0 -> type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 memory, min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory"
+0027: 0f 61 73 63 69 69 5f 74 72 69 6d 5f 6c 65 66 74 00 00 ; export "ascii_trim_left"
+0039: 0a 36                                                 ; code section
+003b: 01                                                    ; 1 body
+003c: 34                                                    ; body size
+003d: 01 02 7f                                              ; 2 extra locals: i (local 2), b (local 3)
+0040: 02 40                                                 ; block $done
+0042: 03 40                                                 ; loop $loop
+0044: 20 02 20 01 4f                                        ; i >=u len
+0049: 0d 01                                                 ; exit $done
+004b: 20 00 20 02 6a 2d 00 00 22 03                         ; b = buf[i]
+0055: 41 20 47                                              ; b != 0x20
+0058: 20 03 41 09 6b 41 04 4b 71                            ; && (b - 9) >u 4
+0061: 0d 01                                                 ; exit $done
+0063: 20 02 41 01 6a 21 02                                  ; i += 1
+006a: 0c 00                                                 ; next $loop
+006c: 0b                                                    ; end loop
+006d: 0b                                                    ; end block
+006e: 20 02                                                 ; yield i
+0070: 0b                                                    ; end

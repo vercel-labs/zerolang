@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "core-arm64/fmt_i64_dec",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-leaf-arm64-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:6a6b1a4eb29e182b9c8744a7ebbec0ae6161ce050e7f754e0e2f7635f241b1a2",
+  "code_bytes": 172,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "dst",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 21
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "x1",
+        "name": "val",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -9007199254740991,
+        "max": "profile.max_tracked"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "written",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 1,
+        "max": 21
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x1",
+      "x2",
+      "x3",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "flags"
+    ],
+    "preserves": [
+      "x8",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "nested_bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 90
+    }
+  }
+}

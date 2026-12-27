@@ -1,0 +1,42 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "buf-wasm/u64_max",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:fdb426e2bb21bfbbe10f088070ccfd29522a3b1c27dd6813513914fae979c83b",
+  "code_bytes": 153,
+  "export": "u64_max",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "arr",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "count",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "max_val",
+        "type": "i64"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

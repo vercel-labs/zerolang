@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "crypto/ct_gt_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:cad1a00788b30513512b1c6fb1d2ec48353dc62897e5bbe998289e42e78580c3",
+    "intent.md": "sha256:dc8438156838f51df1df2f96a6a1b650ffaa1bc04d4b5b1573d0d7d73bc5eaf3",
+    "tests/public.json": "sha256:d440a99ff8704cc592cc96b850d6ccff6996ef0f197c541a718f7dadb5d11181",
+    "x86_64/code.hex": "sha256:db0bda639c94febbadc15b7c889208bbf05d150955df72cd873eadd8c1c4abab",
+    "x86_64/convention.md": "sha256:89e050184ed0696465acf9768e7f151410e0fe309ea13f90a0cbdadeae47ca22",
+    "x86_64/proof-card.md": "sha256:e7bd96d97bf601c72a9cea9edf4936e8a77c454c3f22ac1e74af364cc0299dce"
+  },
+  "bundle_digest": "sha256:d2db55a5ad502128765f91346e6d2f68d54b73b5a5d254f7f6a2873b1ba42f10",
+  "tests_digest": "sha256:2d00dc5addffeb88a815722b84beb09d5330fede0528c11c35bb8cfff7cc7a41"
+}

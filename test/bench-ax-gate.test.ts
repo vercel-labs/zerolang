@@ -1,17 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  AX_CI_VERDICT_SCHEMA,
   AX_SCORE_SCHEMA,
   AX_SURFACE_SCHEMA,
   compareLinuxAgentSurface,
   computeLinuxAgentSurface,
+  normalizeSurfaceVersion,
   parseRunJsonl,
   scoreAxGateRecords,
+  verifyTier2CiVerdict,
+  type AxCiVerdict,
   type LinuxAgentSurfaceSnapshot,
 } from "../bench/gate-eval/ax-gate.ts";
 import { gatewayExitCode } from "../bench/gate-eval/runner.ts";
@@ -366,4 +370,236 @@ test("AX scorer rejects host_unavailable records, negative/zero-token green metr
   const failWallOn = scoreAxGateRecords(failedWallSet, { controlArm: "before", treatmentArm: "after", compareWall: true });
   assert.equal(failWallOn.ok, false);
   assert.ok(failWallOn.failures.some((f) => f.code === "ax-regression-wall" && f.message.includes("all-attempts")));
+});
+
+test("Tier-1 surface snapshot hashes MCP tools/list and pinned CLI probes and detects drift or schema mismatch", () => {
+  const snap = computeLinuxAgentSurface({ rootDir: ROOT });
+  assert.equal(snap.mcp_tools_count, 11);
+  assert.ok(snap.mcp_tools_list_bytes > 10_000);
+  assert.ok(snap.mcp_tools_list_sha256.startsWith("sha256:"));
+  assert.equal(snap.cli_probes.length, 4);
+
+  // 1-byte MCP tools/list change
+  const mcpAltered: LinuxAgentSurfaceSnapshot = {
+    ...snap,
+    mcp_tools_list_bytes: snap.mcp_tools_list_bytes + 1,
+    mcp_tools_list_sha256: "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    overall_sha256: "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  };
+  const mcpDiff = compareLinuxAgentSurface(snap, mcpAltered);
+  assert.equal(mcpDiff.ok, false);
+  assert.equal(mcpDiff.mcp_tools_changed, true);
+  assert.equal(mcpDiff.mcp_tools_byte_delta, 1);
+  assert.ok(mcpDiff.changed_fields.includes("zero mcp tools/list"));
+
+  // CLI probe change
+  const probeAltered: LinuxAgentSurfaceSnapshot = {
+    ...snap,
+    cli_probes: snap.cli_probes.map((p, idx) =>
+      idx === 0 ? { ...p, sha256: "sha256:4444444444444444444444444444444444444444444444444444444444444444" } : p,
+    ),
+    overall_sha256: "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+  };
+  const probeDiff = compareLinuxAgentSurface(snap, probeAltered);
+  assert.equal(probeDiff.ok, false);
+  assert.ok(probeDiff.changed_fields.includes(`cli-probe:${snap.cli_probes[0]!.name}`));
+
+  // Schema mismatch must fail closed
+  const wrongSchema = {
+    ...snap,
+    schema: "zerolang-ax-surface-v1",
+  } as unknown as LinuxAgentSurfaceSnapshot;
+  const schemaDiff = compareLinuxAgentSurface(wrongSchema, snap);
+  assert.equal(schemaDiff.ok, false);
+  assert.ok(schemaDiff.changed_fields.includes("schema"));
+});
+
+test("Tier-2 CI verdict verification accepts valid passing verdicts and fails closed on every defect", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-ax-verdict-"));
+  try {
+    const snap = computeLinuxAgentSurface({ rootDir: ROOT });
+    const fakeBase: LinuxAgentSurfaceSnapshot = {
+      ...snap,
+      skill_md_bytes: snap.skill_md_bytes - 10,
+      skill_md_sha256: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      overall_sha256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    const basePath = join(dir, "base.json");
+    writeFileSync(basePath, JSON.stringify(fakeBase), "utf8");
+
+    const passingScore = scoreAxGateRecords(makePairedSet(), {
+      controlArm: "before",
+      treatmentArm: "after",
+      compareWall: true,
+    });
+    assert.equal(passingScore.ok, true);
+
+    const validVerdict: AxCiVerdict = {
+      schema: AX_CI_VERDICT_SCHEMA,
+      base_sha: "662970a2",
+      head_sha: "12345678",
+      base_surface_sha256: fakeBase.overall_sha256,
+      head_surface_sha256: snap.overall_sha256,
+      aa_pass: true,
+      raw_jsonl_sha256: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      score: passingScore,
+    };
+
+    const okDirect = verifyTier2CiVerdict(validVerdict, {
+      baseSurfaceSha256: fakeBase.overall_sha256,
+      headSurfaceSha256: snap.overall_sha256,
+      baseSha: "662970a2",
+      headSha: "12345678",
+    });
+    assert.equal(okDirect.ok, true);
+
+    // Negative controls: aa_pass false, compare_wall false, head_sha mismatch, surface mismatch
+    assert.equal(
+      verifyTier2CiVerdict({ ...validVerdict, aa_pass: false }, {
+        baseSurfaceSha256: fakeBase.overall_sha256,
+        headSurfaceSha256: snap.overall_sha256,
+      }).ok,
+      false,
+    );
+    assert.equal(
+      verifyTier2CiVerdict(
+        { ...validVerdict, score: { ...passingScore, compare_wall: false } },
+        { baseSurfaceSha256: fakeBase.overall_sha256, headSurfaceSha256: snap.overall_sha256 },
+      ).ok,
+      false,
+    );
+    assert.equal(
+      verifyTier2CiVerdict(validVerdict, {
+        baseSurfaceSha256: fakeBase.overall_sha256,
+        headSurfaceSha256: snap.overall_sha256,
+        baseSha: "662970a2",
+        headSha: "deadbeef",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      verifyTier2CiVerdict({ ...validVerdict, head_surface_sha256: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }, {
+        baseSurfaceSha256: fakeBase.overall_sha256,
+        headSurfaceSha256: snap.overall_sha256,
+      }).ok,
+      false,
+    );
+
+    // CLI --root and --verdict-dir end-to-end: missing verdict fails closed (exit 1), valid verdict passes (exit 0)
+    const emptyVerdictDir = join(dir, "empty-verdicts");
+    const missingRes = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict-dir", emptyVerdictDir, "--base-sha", "662970a2", "--head-sha", "12345678"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(missingRes.status, 1, missingRes.stdout + missingRes.stderr);
+
+    const verdictPath = join(dir, "verdict.json");
+    writeFileSync(verdictPath, JSON.stringify(validVerdict), "utf8");
+    const passRes = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict", verdictPath, "--base-sha", "662970a2", "--head-sha", "12345678"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(passRes.status, 0, passRes.stdout + passRes.stderr);
+    const out = JSON.parse(passRes.stdout) as { ok: boolean; code: string };
+    assert.equal(out.ok, true);
+    assert.equal(out.code, "tier2-verdict-verified");
+
+    // Checked-in PR verdict workflow: binding via --base-sha + base/head surface digests
+    // succeeds even after committing the verdict file advances git HEAD past verdict.head_sha.
+    const checkedInDir = join(dir, "checked-in-verdicts");
+    mkdirSync(checkedInDir, { recursive: true });
+    writeFileSync(join(checkedInDir, "pr-verdict.json"), JSON.stringify(validVerdict), "utf8");
+    const checkedInPass = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict-dir", checkedInDir, "--base-sha", "662970a2"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(checkedInPass.status, 0, checkedInPass.stdout + checkedInPass.stderr);
+    const checkedInOut = JSON.parse(checkedInPass.stdout) as { ok: boolean; code: string };
+    assert.equal(checkedInOut.ok, true);
+    assert.equal(checkedInOut.code, "tier2-verdict-verified");
+
+    // If the PR base advances or surface drifts, --verdict-dir with --base-sha still fails closed.
+    const wrongBase = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict-dir", checkedInDir, "--base-sha", "deadbeef"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(wrongBase.status, 1, wrongBase.stdout + wrongBase.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AX Tier-1 surface ignores the tool version so a version-only release bump is not a surface change", () => {
+  // The surface snapshot runs the CLI for --help, --help --json, and mcp tools/list. A stable
+  // fake CLI that prints whatever `package.json` says lets us change only the version.
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-ax-version-"));
+  try {
+    const root = join(dir, "root");
+    mkdirSync(join(root, "skills", "zerolang", "references"), { recursive: true });
+    mkdirSync(join(root, "bench", "gate-eval"), { recursive: true });
+    writeFileSync(join(root, "skills", "zerolang", "SKILL.md"), "# skill\n", "utf8");
+    writeFileSync(join(root, "skills", "zerolang", "references", "a.md"), "# ref\n", "utf8");
+    writeFileSync(join(root, "bench", "gate-eval", "manifest.json"), JSON.stringify({ tasks: [] }), "utf8");
+
+    const fakeCli = join(dir, "fake-zero.mjs");
+    const writeFakeCli = (usageNote: string): void => {
+      writeFileSync(
+        fakeCli,
+        `
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const v = JSON.parse(readFileSync("package.json", "utf8")).version;
+const has = (a) => args.includes(a);
+if (args[0] === "mcp") {
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-03-26", serverInfo: { name: "zero", version: v } } }) + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [{ name: "verify", description: "run" }] } }) + "\\n");
+} else if (has("--json")) {
+  process.stdout.write(JSON.stringify({ name: "zero", version: v, commands: ["verify", "run-leaf"] }) + "\\n");
+} else if (has("--help")) {
+  process.stdout.write("zero " + v + ": build and change programs written as hex bytes\\n" + ${JSON.stringify(usageNote)} + "\\n");
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, version: v }) + "\\n");
+}
+`,
+        "utf8",
+      );
+    };
+    const surfaceFor = (version: string, usageNote: string): LinuxAgentSurfaceSnapshot => {
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "zerolang", version }), "utf8");
+      writeFakeCli(usageNote);
+      return computeLinuxAgentSurface({ rootDir: root, zeroCmd: [process.execPath, fakeCli] });
+    };
+
+    const a = surfaceFor("0.18.1", "usage: zero verify");
+    const b = surfaceFor("0.18.2", "usage: zero verify");
+    const bumped = compareLinuxAgentSurface(a, b);
+    assert.equal(bumped.ok, true, `version-only bump must be identical: ${JSON.stringify(bumped.changed_fields)}`);
+    assert.equal(bumped.code, "tier1-identical");
+    assert.equal(bumped.requires_tier2_live, false);
+    assert.equal(a.overall_sha256, b.overall_sha256);
+
+    // A version of a different length (patch rollover to a two-digit patch) is neutral too.
+    const c = surfaceFor("0.18.10", "usage: zero verify");
+    assert.equal(a.overall_sha256, c.overall_sha256);
+
+    // A real surface change still trips the gate.
+    const d = surfaceFor("0.18.2", "usage: zero verify --verbose");
+    const changed = compareLinuxAgentSurface(a, d);
+    assert.equal(changed.ok, false);
+    assert.equal(changed.code, "tier1-surface-changed");
+    assert.equal(changed.requires_tier2_live, true);
+    assert.ok(changed.changed_fields.includes("zero --help"));
+
+    // The normalization is version-scoped: a version that is part of a longer dotted number
+    // is left alone, and other text is untouched.
+    assert.equal(normalizeSurfaceVersion("0.18.10 and 0.18.1", "0.18.1"), "0.18.10 and @VERSION@");
+    assert.equal(normalizeSurfaceVersion("no version here", "0.18.1"), "no version here");
+    assert.equal(normalizeSurfaceVersion("0.18.1", null), "0.18.1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

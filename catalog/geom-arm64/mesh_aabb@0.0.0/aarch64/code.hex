@@ -1,0 +1,85 @@
+0000: 3f 30 00 f1 ; cmp  x1, #12
+0004: a3 00 00 54 ; b.lo #20
+0008: 85 01 80 d2 ; movz x5, #12
+000c: 26 08 c5 9a ; udiv x6, x1, x5
+0010: c6 84 05 9b ; msub x6, x6, x5, x1
+0014: 66 00 00 b4 ; cbz  x6, #12
+0018: 00 00 80 d2 ; movz x0, #0
+001c: c0 03 5f d6 ; ret
+0020: 00 00 40 fd ; ldr  d0, [x0]
+0024: 01 08 40 bd ; ldr  s1, [x0, #8]
+0028: 20 04 14 6e ; mov  v0.s[2], v1.s[0]
+002c: 01 1c a0 4e ; orr  v1.16b, v0.16b, v0.16b
+0030: 02 1c a0 4e ; orr  v2.16b, v0.16b, v0.16b
+0034: 03 1c a0 4e ; orr  v3.16b, v0.16b, v0.16b
+0038: 04 1c a0 4e ; orr  v4.16b, v0.16b, v0.16b
+003c: 05 1c a0 4e ; orr  v5.16b, v0.16b, v0.16b
+0040: 06 1c a0 4e ; orr  v6.16b, v0.16b, v0.16b
+0044: 07 1c a0 4e ; orr  v7.16b, v0.16b, v0.16b
+0048: 24 ec 7c 92 ; and  x4, x1, #0xfffffffffffffff0
+004c: 03 00 80 d2 ; movz x3, #0
+0050: e6 03 01 aa ; mov  x6, x1
+0054: e5 03 03 aa ; mov  x5, x3
+0058: 46 03 00 b4 ; cbz  x6, #104
+005c: 7f 00 04 eb ; cmp  x3, x4
+0060: 02 03 00 54 ; b.hs #96
+0064: 10 68 e3 3c ; ldr  q16, [x0, x3]
+0068: 63 40 00 91 ; add  x3, x3, #16
+006c: 7f 00 04 eb ; cmp  x3, x4
+0070: 82 02 00 54 ; b.hs #80
+0074: 11 68 e3 3c ; ldr  q17, [x0, x3]
+0078: 63 40 00 91 ; add  x3, x3, #16
+007c: 7f 00 04 eb ; cmp  x3, x4
+0080: 02 02 00 54 ; b.hs #64
+0084: 12 68 e3 3c ; ldr  q18, [x0, x3]
+0088: 63 40 00 91 ; add  x3, x3, #16
+008c: 13 62 11 6e ; ext  v19.16b, v16.16b, v17.16b, #12
+0090: 34 42 12 6e ; ext  v20.16b, v17.16b, v18.16b, #8
+0094: 55 22 12 6e ; ext  v21.16b, v18.16b, v18.16b, #4
+0098: 00 f4 b0 4e ; fmin v0.4s, v0.4s, v16.4s
+009c: 84 f4 30 4e ; fmax v4.4s, v4.4s, v16.4s
+00a0: 21 f4 b3 4e ; fmin v1.4s, v1.4s, v19.4s
+00a4: a5 f4 33 4e ; fmax v5.4s, v5.4s, v19.4s
+00a8: 42 f4 b4 4e ; fmin v2.4s, v2.4s, v20.4s
+00ac: c6 f4 34 4e ; fmax v6.4s, v6.4s, v20.4s
+00b0: 63 f4 b5 4e ; fmin v3.4s, v3.4s, v21.4s
+00b4: e7 f4 35 4e ; fmax v7.4s, v7.4s, v21.4s
+00b8: c6 04 00 d1 ; sub  x6, x6, #1
+00bc: e6 ff ff 17 ; b #-104
+00c0: 00 f4 a1 4e ; fmin v0.4s, v0.4s, v1.4s
+00c4: 42 f4 a3 4e ; fmin v2.4s, v2.4s, v3.4s
+00c8: 00 f4 a2 4e ; fmin v0.4s, v0.4s, v2.4s
+00cc: 84 f4 25 4e ; fmax v4.4s, v4.4s, v5.4s
+00d0: c6 f4 27 4e ; fmax v6.4s, v6.4s, v7.4s
+00d4: 84 f4 26 4e ; fmax v4.4s, v4.4s, v6.4s
+00d8: 24 f4 7e 92 ; and  x4, x1, #0xfffffffffffffffc
+00dc: 10 1c a0 4e ; orr  v16.16b, v0.16b, v0.16b
+00e0: 66 00 80 d2 ; movz x6, #3
+00e4: 86 02 00 b4 ; cbz  x6, #80
+00e8: bf 00 04 eb ; cmp  x5, x4
+00ec: 42 02 00 54 ; b.hs #72
+00f0: 03 68 65 b8 ; ldr  w3, [x0, x5]
+00f4: a5 10 00 91 ; add  x5, x5, #4
+00f8: 70 1c 04 4e ; mov  v16.s[0], w3
+00fc: bf 00 04 eb ; cmp  x5, x4
+0100: a2 01 00 54 ; b.hs #52
+0104: 03 68 65 b8 ; ldr  w3, [x0, x5]
+0108: a5 10 00 91 ; add  x5, x5, #4
+010c: 70 1c 0c 4e ; mov  v16.s[1], w3
+0110: bf 00 04 eb ; cmp  x5, x4
+0114: 02 01 00 54 ; b.hs #32
+0118: 03 68 65 b8 ; ldr  w3, [x0, x5]
+011c: a5 10 00 91 ; add  x5, x5, #4
+0120: 70 1c 14 4e ; mov  v16.s[2], w3
+0124: 00 f4 b0 4e ; fmin v0.4s, v0.4s, v16.4s
+0128: 84 f4 30 4e ; fmax v4.4s, v4.4s, v16.4s
+012c: c6 04 00 d1 ; sub  x6, x6, #1
+0130: ed ff ff 17 ; b #-76
+0134: 40 00 00 fd ; str  d0, [x2]
+0138: 01 40 00 6e ; ext  v1.16b, v0.16b, v0.16b, #8
+013c: 41 08 00 bd ; str  s1, [x2, #8]
+0140: 44 c0 00 fc ; stur d4, [x2, #12]
+0144: 85 40 04 6e ; ext  v5.16b, v4.16b, v4.16b, #8
+0148: 45 14 00 bd ; str  s5, [x2, #20]
+014c: 20 00 80 d2 ; movz x0, #1
+0150: c0 03 5f d6 ; ret

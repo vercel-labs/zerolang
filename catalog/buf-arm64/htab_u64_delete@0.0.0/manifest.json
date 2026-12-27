@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-arm64/htab_u64_delete",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9609cc700a36abffdebf754a4d8d8f10e1f06c47a26468a802b7194ed388f46d",
+    "aarch64/proof-card.md": "sha256:4bec3d1aba65a34cc8c0cf02a2d23feeaf2fef408ce90830bfabf847efdc8725",
+    "contract.json": "sha256:ee35bee02e4fef90079176b9ec5843b97f23d0e8c8c3501525bec6dd03cf753b",
+    "intent.md": "sha256:a27abab0014f35a9f4b34f1570fffed42b78143eb6e44ae319c19fb42d5c7735",
+    "src/aarch64/htab_u64_delete.hex": "sha256:1d84ddeb6296b110bec8bca6cb7f48bab991dc1921eff54f396b800732c95229",
+    "tests/public.json": "sha256:60e217712a52f0d4e1eab5b9d33e191820f61fa6a0b2fc5afe8e64ca7c39d414"
+  },
+  "bundle_digest": "sha256:ec96a9ba71536574d1993cdf7f71cf194afac0802238fd8295917adfa1d2c338",
+  "tests_digest": "sha256:22f010b55e3113c5f1df5d055fdb563bd5dd9c6102df060dccf1b776016fa2a8"
+}

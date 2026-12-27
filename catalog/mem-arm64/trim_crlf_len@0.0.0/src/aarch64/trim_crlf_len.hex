@@ -1,0 +1,15 @@
+; mem-arm64/trim_crlf_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1, align 1), x1 = len -> x0 = len without trailing CR/LF
+0000: e2 03 01 aa ; mov x2, x1
+0004: 42 01 00 b4 ; cbz x2, 0x2c
+0008: 42 04 00 d1 ; sub x2, x2, #1
+000c: 5f 00 01 eb ; cmp x2, x1
+0010: e2 00 00 54 ; b.hs 0x2c
+0014: 03 68 62 38 ; ldrb w3, [x0, x2]
+0018: 7f 28 00 71 ; cmp w3, #0xa
+001c: 40 ff ff 54 ; b.eq 0x04
+0020: 7f 34 00 71 ; cmp w3, #0xd
+0024: 00 ff ff 54 ; b.eq 0x04
+0028: 42 04 00 91 ; add x2, x2, #1
+002c: e0 03 02 aa ; mov x0, x2
+0030: c0 03 5f d6 ; ret

@@ -107,7 +107,7 @@ test("check-xplat-isolation confirms src/arm64/emu/ has zero imports from src/xp
   const report = checkXplatIsolation(process.cwd());
   assert.equal(report.ok, true, JSON.stringify(report));
   assert.equal(report.violations.length, 0);
-  assert.equal(report.xplatImporters.length, 0);
+  assert.deepEqual(report.xplatImporters, ["src/cli.ts"]);
 });
 
 test("OS-free portable arch-aarch64 pilots (cat, echo) pass write safety, match Linux x86-64 outputs, and replay deterministically", () => {
@@ -1046,3 +1046,310 @@ test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap
     if (badPathReplay.ok) assert.equal(badPathReplay.outcome, "replay-mismatch");
   }
 });
+
+test("replay refuses host_mem_alloc results that overlap existing mappings or fall outside fresh unmapped range", () => {
+  // Verified AArch64 core:
+  //   x0 = host_mem_alloc(8192)
+  //   if (x0 <= 0) host_exit(1)
+  //   *(u64 *)x0 = 0
+  //   host_exit(0)
+  const allocWriteCode: number[] = [];
+  allocWriteCode.push(...armMovZ(0, 8192));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(4))); // host_mem_alloc(8192)
+  allocWriteCode.push(...armCmpImm(0, 0));
+  const failBrOff = allocWriteCode.length;
+  allocWriteCode.push(...armBcond(0xd, 0)); // b.le fail (patched below)
+  allocWriteCode.push(...armStrU64(31, 0, 0)); // str xzr, [x0]
+  allocWriteCode.push(...armMovZ(0, 0));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(0))); // host_exit(0)
+  const failOff = allocWriteCode.length;
+  allocWriteCode.push(...armMovZ(0, 1));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(0))); // host_exit(1)
+  const patchedBr = armBcond(0xd, failOff - failBrOff);
+  for (let k = 0; k < 4; k++) allocWriteCode[failBrOff + k] = patchedBr[k]!;
+
+  const slots = ["host_exit", "host_mem_alloc"];
+  const liveRun = runArm64PortableEmulated({ coreBytes: allocWriteCode, allowedHostSlots: slots });
+  assert.equal(liveRun.ok, true, liveRun.ok ? "" : liveRun.message);
+  if (!liveRun.ok) return;
+  assert.equal(liveRun.outcome, "exited");
+  assert.equal(liveRun.exitCode, 0);
+
+  // Positive control: legitimate transcript replays cleanly.
+  const okReplay = replayArm64Transcript({ coreBytes: allocWriteCode, allowedHostSlots: slots }, liveRun.transcript);
+  assert.equal(okReplay.ok, true, okReplay.ok ? "" : okReplay.message);
+  if (okReplay.ok) {
+    assert.equal(okReplay.outcome, "exited");
+    assert.equal(okReplay.exitCode, 0);
+  }
+
+  const forgeAllocResult = (resultVa: number): HostCallTranscript => {
+    const entries = liveRun.transcript.entries.map((e, idx) => (idx === 0 ? { ...e, result: resultVa } : e));
+    const base = { ...liveRun.transcript, entries };
+    return { ...base, transcript_sha256: computeTranscriptDigest(base) };
+  };
+
+  // Every overlapping, unaligned, or out-of-range recorded allocation MUST fail closed with replay-mismatch.
+  const badVas: readonly { label: string; va: number }[] = [
+    { label: "read-only HostContext", va: VIRTUAL_HOST_LAYOUT.contextVa },
+    { label: "PERM_NONE shim guard", va: VIRTUAL_HOST_LAYOUT.shimGuardVa },
+    { label: "PERM_NONE stack guard", va: VIRTUAL_HOST_LAYOUT.stackGuardVa },
+    { label: "RX core image", va: VIRTUAL_HOST_LAYOUT.coreVa },
+    { label: "read-only rodata", va: VIRTUAL_HOST_LAYOUT.rodataVa },
+    { label: "partial overlap into HostContext", va: VIRTUAL_HOST_LAYOUT.contextVa - 0x1000 },
+    { label: "unaligned address", va: 0x40000100 },
+    { label: "null page / zero", va: 0 },
+    { label: "below anonymous range", va: 0x1000 },
+    { label: "at anonymous upper bound", va: 0x70000000 },
+    { label: "crosses anonymous upper bound", va: 0x6ffff000 },
+  ];
+  for (const tc of badVas) {
+    const res = replayArm64Transcript({ coreBytes: allocWriteCode, allowedHostSlots: slots }, forgeAllocResult(tc.va));
+    assert.equal(res.ok, true, `${tc.label}: unexpected verifier failure`);
+    if (res.ok) {
+      assert.equal(
+        res.outcome,
+        "replay-mismatch",
+        `expected replay-mismatch for ${tc.label} (0x${tc.va.toString(16)}), got ${res.outcome}: ${res.detail}`,
+      );
+    }
+  }
+
+  // Overlapping a previously allocated live region in the same replay must also be refused.
+  const doubleAllocCode: number[] = [];
+  doubleAllocCode.push(...armMovZ(0, 4096));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(4)));
+  doubleAllocCode.push(...armMovZ(0, 4096));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(4)));
+  doubleAllocCode.push(...armMovZ(0, 0));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(0)));
+
+  const dblRun = runArm64PortableEmulated({ coreBytes: doubleAllocCode, allowedHostSlots: slots });
+  assert.equal(dblRun.ok, true, dblRun.ok ? "" : dblRun.message);
+  if (!dblRun.ok) return;
+  assert.equal(dblRun.outcome, "exited");
+  const firstVa = dblRun.transcript.entries[0]!.result;
+  assert.ok(firstVa > 0);
+  const overlapEntries = dblRun.transcript.entries.map((e, idx) => (idx === 1 ? { ...e, result: firstVa } : e));
+  const overlapBase = { ...dblRun.transcript, entries: overlapEntries };
+  const overlapTranscript: HostCallTranscript = {
+    ...overlapBase,
+    transcript_sha256: computeTranscriptDigest(overlapBase),
+  };
+  const overlapReplay = replayArm64Transcript({ coreBytes: doubleAllocCode, allowedHostSlots: slots }, overlapTranscript);
+  assert.equal(overlapReplay.ok, true);
+  if (overlapReplay.ok) {
+    assert.equal(overlapReplay.outcome, "replay-mismatch");
+  }
+});
+
+test("ctx[64..127] reads strictly zero across virtual host and native Linux x86-64 with argv+env populated", () => {
+  // AArch64 core: OR all 8 qwords in [x0+64 .. x0+120] into x1, check argv_ptr - ctx >= 128, exit 0 iff clean.
+  const ctxZeroArm: number[] = [];
+  ctxZeroArm.push(...armMovZ(1, 0)); // x1 = accumulator = 0
+  for (let off = 64; off < 128; off += 8) {
+    ctxZeroArm.push(...armLdrU64(2, 0, off)); // ldr x2, [x0, #off]
+    // orr x1, x1, x2 -> 0xaa020021
+    ctxZeroArm.push(0x21, 0x00, 0x02, 0xaa);
+  }
+  // Verify argv_ptr >= ctx + 128:
+  ctxZeroArm.push(...armLdrU64(2, 0, 16)); // ldr x2, [x0, #16] (argv_ptr)
+  // sub x3, x2, x0 -> 0xcb000043
+  ctxZeroArm.push(0x43, 0x00, 0x00, 0xcb);
+  // cmp x3, #128 -> subs xzr, x3, #128 (0xf102007f)
+  ctxZeroArm.push(0x7f, 0x00, 0x02, 0xf1);
+  // b.hs +8 (skip setting error) -> 0x54000042
+  ctxZeroArm.push(0x42, 0x00, 0x00, 0x54);
+  ctxZeroArm.push(...armMovZ(1, 99)); // mark argv_ptr < ctx + 128 error
+  // cmp x1, #0 -> b.eq +8 -> exit(0) else exit(1)
+  ctxZeroArm.push(...armCmpImm(1, 0));
+  ctxZeroArm.push(...armBcond(0, 12)); // b.eq ok (skip 2 insns + branch)
+  ctxZeroArm.push(...armMovZ(0, 1));
+  ctxZeroArm.push(...armBl(ctxZeroArm.length, slotOffset(0)));
+  ctxZeroArm.push(...armMovZ(0, 0));
+  ctxZeroArm.push(...armBl(ctxZeroArm.length, slotOffset(0)));
+
+  const armRes = runArm64PortableEmulated({
+    coreBytes: ctxZeroArm,
+    allowedHostSlots: ["host_exit"],
+    argv: ["app", "arg1", "arg2", "arg3"],
+    env: ["FOO=bar", "BAZ=qux"],
+  });
+  assert.equal(armRes.ok, true, armRes.ok ? "" : armRes.message);
+  if (armRes.ok) {
+    assert.equal(armRes.outcome, "exited");
+    assert.equal(armRes.exitCode, 0);
+  }
+
+  // Native Linux x86-64 parity: OR all 8 qwords [rdi+64 .. rdi+120] and exit(0) iff all zero.
+  if (CAN_RUN_LINUX_X64) {
+    const x64Core: number[] = [
+      0x31, 0xc0, // xor eax, eax
+      0x48, 0x0b, 0x47, 0x40, // or rax, [rdi + 0x40]
+      0x48, 0x0b, 0x47, 0x48, // or rax, [rdi + 0x48]
+      0x48, 0x0b, 0x47, 0x50, // or rax, [rdi + 0x50]
+      0x48, 0x0b, 0x47, 0x58, // or rax, [rdi + 0x58]
+      0x48, 0x0b, 0x47, 0x60, // or rax, [rdi + 0x60]
+      0x48, 0x0b, 0x47, 0x68, // or rax, [rdi + 0x68]
+      0x48, 0x0b, 0x47, 0x70, // or rax, [rdi + 0x70]
+      0x48, 0x0b, 0x47, 0x78, // or rax, [rdi + 0x78]
+      0x48, 0x85, 0xc0, // test rax, rax
+      0x0f, 0x95, 0xc0, // setnz al
+      0x0f, 0xb6, 0xff, // movzx edi, dil -> overwrite below: movzx edi, al
+    ];
+    x64Core[x64Core.length - 1] = 0xc0; // movzx edi, al
+    // call host_exit (slot 0 -> offset -16): rel32 = -16 - (x64Core.length + 5)
+    const rel = slotOffset(0) - (x64Core.length + 5);
+    x64Core.push(0xe8, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >> 24) & 0xff);
+    const packed = packLinuxPortableElf({ coreBytes: x64Core, allowedHostSlots: ["host_exit"] });
+    assert.equal(packed.ok, true, packed.ok ? "" : packed.message);
+    if (packed.ok) {
+      const tmp = mkdtempSync(join(tmpdir(), "xplat-ctx128-"));
+      try {
+        const bin = join(tmp, "ctxzero");
+        writeFileSync(bin, packed.image, { mode: 0o755 });
+        const run = spawnSync(bin, ["arg1", "arg2"], { env: { FOO: "bar" } });
+        assert.equal(run.status, 0);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test("virtual host enforces 9-kind handle matrix, poller close, >1024 cycles, and non-wrapping generation retirement", () => {
+  // 1. Matrix checks:
+  //    - dir_open("/") -> x20; host_close(x20) == -EBADF (-9); host_dir_close(x20) == 0
+  //    - open("/f", RDWR|CREAT, 0644) -> x21; host_dir_close(x21) == -EBADF (-9)
+  //    - poll_create() -> x22; poll_ctl(x22, ADD, x21, IN, 1) == -EBADF (-9)
+  //    - host_close(x21) == 0; host_close(x22) == 0; poll_wait(x22, scratch, 4, 0) == -EBADF (-9)
+  const matrixCode: number[] = [];
+  matrixCode.push(...armLdrU64(19, 0, 40)); // x19 = scratch
+  // Write "/\0" at scratch+0 and "/f" at scratch+8
+  matrixCode.push(...armMovZ(1, 0x2f), ...armStrU64(1, 19, 0));
+  matrixCode.push(...armMovZ(1, 0x662f), ...armStrU64(1, 19, 8));
+
+  // x20 = host_dir_open("/", 1)
+  matrixCode.push(...armMovReg(0, 19), ...armMovZ(1, 1));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(15)));
+  matrixCode.push(...armMovReg(20, 0));
+  // host_close(x20) must return -EBADF (-9)
+  matrixCode.push(...armMovReg(0, 20));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(3)));
+  // host_dir_close(x20) must return 0
+  matrixCode.push(...armMovReg(0, 20));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(17)));
+
+  // x21 = host_open("/f", 2, RDWR|CREAT, 0644)
+  matrixCode.push(
+    ...armAddImm(0, 19, 8),
+    ...armMovZ(1, 2),
+    ...armMovZ(2, HOST_OPEN_FLAGS.RDWR | HOST_OPEN_FLAGS.CREAT),
+    ...armMovZ(3, 0o644),
+  );
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(12)));
+  matrixCode.push(...armMovReg(21, 0));
+  // host_dir_close(x21) must return -EBADF (-9)
+  matrixCode.push(...armMovReg(0, 21));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(17)));
+
+  // x22 = host_poll_create()
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(30)));
+  matrixCode.push(...armMovReg(22, 0));
+  // host_poll_ctl(x22, ADD=1, x21 /*file*/, IN=1, 1) must return -EBADF (-9)
+  matrixCode.push(...armMovReg(0, 22), ...armMovZ(1, 1), ...armMovReg(2, 21), ...armMovZ(3, 1), ...armMovZ(4, 1));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(31)));
+
+  // host_close(x21) == 0, host_close(x22) == 0, host_poll_wait(x22, scratch+64, 4, 0) == -EBADF (-9)
+  matrixCode.push(...armMovReg(0, 21));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(3)));
+  matrixCode.push(...armMovReg(0, 22));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(3)));
+  matrixCode.push(...armMovReg(0, 22), ...armAddImm(1, 19, 64), ...armMovZ(2, 4), ...armMovZ(3, 0));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(32)));
+
+  matrixCode.push(...armMovZ(0, 0));
+  matrixCode.push(...armBl(matrixCode.length, slotOffset(0)));
+
+  const matrixSlots = [
+    "host_exit",
+    "host_close",
+    "host_open",
+    "host_dir_open",
+    "host_dir_close",
+    "host_poll_create",
+    "host_poll_ctl",
+    "host_poll_wait",
+  ];
+  const mRes = runArm64PortableEmulated({ coreBytes: matrixCode, allowedHostSlots: matrixSlots });
+  assert.equal(mRes.ok, true, mRes.ok ? "" : mRes.message);
+  if (!mRes.ok) return;
+  assert.equal(mRes.outcome, "exited");
+  assert.equal(mRes.exitCode, 0);
+  const e = mRes.transcript.entries;
+  assert.equal(e[1]!.slotName, "host_close");
+  assert.equal(e[1]!.result, HOST_ERRNO.EBADF, "host_close on DIR must return -EBADF");
+  assert.equal(e[2]!.slotName, "host_dir_close");
+  assert.equal(e[2]!.result, 0, "host_dir_close on DIR must succeed");
+  assert.equal(e[4]!.slotName, "host_dir_close");
+  assert.equal(e[4]!.result, HOST_ERRNO.EBADF, "host_dir_close on FILE must return -EBADF");
+  assert.equal(e[6]!.slotName, "host_poll_ctl");
+  assert.equal(e[6]!.result, HOST_ERRNO.EBADF, "host_poll_ctl on FILE must return -EBADF");
+  assert.equal(e[7]!.slotName, "host_close");
+  assert.equal(e[7]!.result, 0);
+  assert.equal(e[8]!.slotName, "host_close");
+  assert.equal(e[8]!.result, 0, "host_close on POLLER must succeed");
+  assert.equal(e[9]!.slotName, "host_poll_wait");
+  assert.equal(e[9]!.result, HOST_ERRNO.EBADF, "closed POLLER must return -EBADF");
+
+  // 2. >1,024 create/close cycles (1,100 iterations) with strictly monotonic generations on slot 3:
+  const cycleCode: number[] = [];
+  cycleCode.push(...armMovZ(19, 1100)); // loop counter
+  const loopOff = cycleCode.length;
+  cycleCode.push(...armBl(cycleCode.length, slotOffset(30))); // host_poll_create() -> x0
+  cycleCode.push(...armBl(cycleCode.length, slotOffset(3))); // host_close(x0)
+  // subs x19, x19, #1 -> 0xf1000673
+  cycleCode.push(0x73, 0x06, 0x00, 0xf1);
+  // b.ne loopOff
+  cycleCode.push(...armBcond(1, loopOff - cycleCode.length));
+  cycleCode.push(...armMovZ(0, 0));
+  cycleCode.push(...armBl(cycleCode.length, slotOffset(0)));
+
+  const cycleRes = runArm64PortableEmulated({
+    coreBytes: cycleCode,
+    allowedHostSlots: ["host_exit", "host_close", "host_poll_create"],
+    maxTranscriptEntries: 4096,
+  });
+  assert.equal(cycleRes.ok, true, cycleRes.ok ? "" : cycleRes.message);
+  if (!cycleRes.ok) return;
+  assert.equal(cycleRes.outcome, "exited");
+  assert.equal(cycleRes.exitCode, 0);
+  // 1st create = (1 << 16) | 3; 1100th create = (1100 << 16) | 3
+  assert.equal(cycleRes.transcript.entries[0]!.result, (1 << 16) | 3);
+  assert.equal(cycleRes.transcript.entries[1099 * 2]!.result, (1100 << 16) | 3);
+
+  // 3. Non-wrapping permanent retirement at gen=0xFFFF:
+  //    Start at gen=0xFFFE: create #1 -> (0xFFFE<<16)|3, close -> gen=0xFFFF;
+  //    create #2 -> (0xFFFF<<16)|3, close -> slot 3 PERMANENTLY RETIRED;
+  //    create #3 -> (0xFFFE<<16)|4 (slot 4, NEVER wraps slot 3 back to gen=1!).
+  const retireCode: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    retireCode.push(...armBl(retireCode.length, slotOffset(30)));
+    retireCode.push(...armBl(retireCode.length, slotOffset(3)));
+  }
+  retireCode.push(...armMovZ(0, 0));
+  retireCode.push(...armBl(retireCode.length, slotOffset(0)));
+
+  const retireRes = runArm64PortableEmulated({
+    coreBytes: retireCode,
+    allowedHostSlots: ["host_exit", "host_close", "host_poll_create"],
+    initialHandleGen: 0xfffe,
+  });
+  assert.equal(retireRes.ok, true, retireRes.ok ? "" : retireRes.message);
+  if (!retireRes.ok) return;
+  assert.equal(retireRes.outcome, "exited");
+  assert.equal(retireRes.transcript.entries[0]!.result, ((0xfffe << 16) | 3) >>> 0);
+  assert.equal(retireRes.transcript.entries[2]!.result, ((0xffff << 16) | 3) >>> 0);
+  assert.equal(retireRes.transcript.entries[4]!.result, ((0xfffe << 16) | 4) >>> 0);
+});
+

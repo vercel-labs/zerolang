@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mem-arm64/be64_load",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:43684208087bcd5ed5ab1ad291969d669cec07f69df1d3e7f8a617bd974a1000",
+    "aarch64/proof-card.md": "sha256:53fd0364b2a89f16586d4d39d8bdd77a3d05fff5dbea7b5b02af851415de7e75",
+    "contract.json": "sha256:a680ae82fb1a54480f96426a1b142ce390fdd020516290cbb3a965c4b5c89bc7",
+    "intent.md": "sha256:c36cab364487c53b422152b77bff67d081ccf0a9487d6d149c739bb917a3e390",
+    "proof/aarch64/proof.json": "sha256:7a812614ddbef08978c4d278ec25a90cca46342d4f30c2766fabbcb0f0c1b0e5",
+    "spec.json": "sha256:2ae0827a3a8ece7c00186fff706461e5cb587304c12376dcd21c6da037958389",
+    "src/aarch64/be64_load.hex": "sha256:22de253bf9eb8846d3d53403787028a230e5dc4133a0df9d9e2433e596644120",
+    "tests/public.json": "sha256:7d49fafcee9a3e89ad85a296b232da8b258dab8ad1fed541cb7cd8effbb5e7ae"
+  },
+  "bundle_digest": "sha256:999a31db610565feb90fde650b33dc57d3b3c8b8a5e683e345865b4df5efbb23",
+  "tests_digest": "sha256:3c12fc39721e0dfa864f06e7bd82939998b0985fde1f75ad279acaf95d2afdda"
+}

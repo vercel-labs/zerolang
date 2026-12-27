@@ -34,8 +34,10 @@ import {
 
 import {
   HOST_ACTIVE_SLOT_COUNT,
+  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_CONTEXT_LAYOUT,
   HOST_ERRNO,
+  HOST_HANDLE_MAX_GENERATION,
   HOST_HANDLE_TABLE_CAPACITY,
   HOST_MAX_PATH_BYTES,
   HOST_OPEN_FLAGS,
@@ -45,6 +47,7 @@ import {
   HOST_SHUTDOWN_HOW,
   HOST_STAT_LAYOUT,
   HOST_UNLINK_FLAGS,
+  nextHandleGeneration,
   packTaggedHandle,
   resolveAllowedHostSlots,
   slotIndexFromOffset,
@@ -79,6 +82,8 @@ export const VIRTUAL_HOST_LAYOUT = {
 const ARM64_BRK0_BYTES: readonly number[] = [0x00, 0x00, 0x20, 0xd4];
 const DEFAULT_MAX_STEPS = 2_000_000;
 const MAX_ALLOC_CAP = 64 * 1024 * 1024;
+const REPLAY_ALLOC_MIN_VA = 0x40000000;
+const REPLAY_ALLOC_MAX_VA = 0x70000000;
 const MAX_IO_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_POLL_EVENTS = 1024;
@@ -147,6 +152,8 @@ export type VirtualHostRunOptions = {
   readonly maxSteps?: number;
   /** Hard ceiling on allocated VFS backing bytes (default 8 MiB). */
   readonly maxVfsBytes?: number;
+  /** Optional starting handle generation (`1..0xFFFF`, default `1`) for retirement testing. */
+  readonly initialHandleGen?: number;
   /** Hard ceiling on transcript entry count (default 16,384). */
   readonly maxTranscriptEntries?: number;
   /** Hard ceiling on total transcript payload bytes (default 2 MiB). */
@@ -163,6 +170,18 @@ export type VirtualHostRunOptions = {
   readonly sysInfo?: string;
   /** Virtual `host_user_name` text (default `"user"`). */
   readonly userName?: string;
+  /**
+   * Guest memory regions to copy out when the run ends, so a caller can inspect what the
+   * guest rendered rather than only what it wrote to stdout. Read-only observation: the
+   * regions never affect the run, the transcript, or the replay digest.
+   */
+  readonly snapshotRegions?: readonly VirtualMemorySnapshotRegion[];
+};
+
+/** A guest memory range to copy out after a run, in the same order the result reports them. */
+export type VirtualMemorySnapshotRegion = {
+  readonly va: number;
+  readonly length: number;
 };
 
 export type VirtualHostRunResult =
@@ -177,6 +196,8 @@ export type VirtualHostRunResult =
       readonly stderr: Uint8Array;
       readonly transcript: HostCallTranscript;
       readonly detail: string;
+      /** One entry per `snapshotRegions` entry, in that order; empty when a region is unreadable. */
+      readonly snapshots?: readonly Uint8Array[];
     }
   | {
       readonly ok: false;
@@ -270,6 +291,7 @@ type HandleKind = "stdio" | "file" | "dir" | "tcp_listen" | "tcp_conn" | "poll";
 
 type VirtualHandleSlot = {
   active: boolean;
+  retired: boolean;
   gen: number;
   kind: HandleKind;
   inode: VfsInode | null;
@@ -457,7 +479,7 @@ function setupVirtualMachine(opts: VirtualHostRunOptions):
   const env = opts.env ?? [];
 
   const ptrSectionBytes = (argv.length + 1 + env.length + 1) * 8;
-  const strStart = ((64 + ptrSectionBytes + 15) & ~15) >>> 0;
+  const strStart = ((HOST_CONTEXT_EXTENSION_RESERVE_BYTES + ptrSectionBytes + 15) & ~15) >>> 0;
 
   const encodedArgv: Buffer[] = [];
   let totalStrBytes = 0;
@@ -519,7 +541,7 @@ function setupVirtualMachine(opts: VirtualHostRunOptions):
     strCursor += b.length + 1;
   }
 
-  let ptrCursor = 64;
+  let ptrCursor = HOST_CONTEXT_EXTENSION_RESERVE_BYTES;
   const argvArrayVa = VIRTUAL_HOST_LAYOUT.contextVa + ptrCursor;
   for (let i = 0; i < argvPtrs.length; i++) {
     writeU64LE(ctxBuf, ptrCursor, argvPtrs[i]!);
@@ -755,11 +777,20 @@ function executeVirtualHostCore(
   }
   const cwd = "/";
 
+  const initialGen =
+    opts.initialHandleGen !== undefined &&
+    Number.isInteger(opts.initialHandleGen) &&
+    opts.initialHandleGen >= 1 &&
+    opts.initialHandleGen <= HOST_HANDLE_MAX_GENERATION
+      ? opts.initialHandleGen
+      : 1;
+
   const handles: VirtualHandleSlot[] = [];
   for (let i = 0; i < HOST_HANDLE_TABLE_CAPACITY; i++) {
     handles.push({
       active: i <= 2,
-      gen: i <= 2 ? 0 : 1,
+      retired: false,
+      gen: i <= 2 ? 0 : initialGen,
       kind: "stdio",
       inode: null,
       offset: 0,
@@ -790,7 +821,7 @@ function executeVirtualHostCore(
   const allocHandleSlot = (kind: HandleKind): { readonly handle: number; readonly slot: VirtualHandleSlot; readonly idx: number } | null => {
     for (let i = 3; i < HOST_HANDLE_TABLE_CAPACITY; i++) {
       const slot = handles[i]!;
-      if (!slot.active) {
+      if (!slot.active && !slot.retired) {
         slot.active = true;
         slot.kind = kind;
         slot.inode = null;
@@ -811,14 +842,28 @@ function executeVirtualHostCore(
     return null;
   };
 
-  const closeHandleSlot = (rawHandle: number): number => {
-    const unpacked = unpackTaggedHandle(rawHandle >>> 0);
+  const closeHandleSlot = (rawHandle: number, mode: "close" | "dir_close"): number => {
+    const uHandle = rawHandle >>> 0;
+    const unpacked = unpackTaggedHandle(uHandle);
     if (unpacked === null || unpacked.isStdio) return HOST_ERRNO.EBADF;
     const slot = handles[unpacked.idx]!;
-    if (!slot.active || slot.gen !== unpacked.gen) return HOST_ERRNO.EBADF;
+    if (!slot.active || slot.retired || slot.gen !== unpacked.gen) return HOST_ERRNO.EBADF;
+    if (mode === "dir_close") {
+      if (slot.kind !== "dir") return HOST_ERRNO.EBADF;
+    } else {
+      if (slot.kind === "dir" || slot.kind === "stdio") return HOST_ERRNO.EBADF;
+    }
     if (slot.kind === "tcp_listen") {
       listenerByPort.delete(slot.port);
       pendingAcceptsByPort.delete(slot.port);
+    }
+    if (slot.kind === "tcp_listen" || slot.kind === "tcp_conn") {
+      for (let pi = 3; pi < HOST_HANDLE_TABLE_CAPACITY; pi++) {
+        const pSlot = handles[pi]!;
+        if (pSlot.active && pSlot.kind === "poll") {
+          pSlot.pollTargets.delete(uHandle);
+        }
+      }
     }
     if (slot.inode !== null) {
       slot.inode.openRefs -= 1;
@@ -826,8 +871,12 @@ function executeVirtualHostCore(
       slot.inode = null;
     }
     slot.active = false;
-    slot.gen = (slot.gen + 1) & 0xffff;
-    if (slot.gen === 0) slot.gen = 1;
+    const nextGen = nextHandleGeneration(slot.gen);
+    if (nextGen === null) {
+      slot.retired = true;
+    } else {
+      slot.gen = nextGen;
+    }
     slot.rxQueue = [];
     slot.pollTargets.clear();
     return 0;
@@ -877,6 +926,9 @@ function executeVirtualHostCore(
       stderr,
       transcript,
       detail,
+      ...(opts.snapshotRegions === undefined
+        ? {}
+        : { snapshots: opts.snapshotRegions.map((r) => mem.readGuestBytes(r.va, r.length) ?? new Uint8Array(0)) }),
     };
   };
 
@@ -985,7 +1037,7 @@ function executeVirtualHostCore(
             }
           }
         }
-        if (slotIdx === 4 && rec.result > 0) {
+        if (slotIdx === 4 && rec.result >= 0) {
           const reqLen = readGuestLen(cpu, 0);
           if (reqLen === null || reqLen <= 0 || reqLen > MAX_ALLOC_CAP) {
             outcome = "replay-mismatch";
@@ -993,19 +1045,31 @@ function executeVirtualHostCore(
             return finalizeRun();
           }
           const aligned = Math.ceil(reqLen / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
-          if (!mem.mapPages(rec.result, aligned, PERM_R | PERM_W, true)) {
+          if (
+            !Number.isSafeInteger(rec.result) ||
+            rec.result < REPLAY_ALLOC_MIN_VA ||
+            rec.result % EMU_PAGE_SIZE !== 0 ||
+            !Number.isSafeInteger(rec.result + aligned) ||
+            rec.result + aligned > REPLAY_ALLOC_MAX_VA ||
+            !mem.mapFreshPages(rec.result, aligned, PERM_R | PERM_W, true)
+          ) {
             outcome = "replay-mismatch";
-            detail = `replay host_mem_alloc failed to map 0x${rec.result.toString(16)}`;
+            detail = `replay host_mem_alloc refused invalid or overlapping range 0x${rec.result.toString(16)} (${String(aligned)} B)`;
             return finalizeRun();
           }
           liveAllocs.set(rec.result, aligned);
         } else if (slotIdx === 5 && rec.result === 0) {
           const ptr = cpu.getRegAddr(0, false);
+          const reqLen = readGuestLen(cpu, 1);
           const mapped = liveAllocs.get(ptr);
-          if (mapped !== undefined) {
-            mem.unmapPages(ptr, mapped);
-            liveAllocs.delete(ptr);
+          const aligned = reqLen !== null && reqLen > 0 ? Math.ceil(reqLen / EMU_PAGE_SIZE) * EMU_PAGE_SIZE : 0;
+          if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mem_free invalid live allocation 0x${ptr.toString(16)}`;
+            return finalizeRun();
           }
+          mem.unmapPages(ptr, mapped);
+          liveAllocs.delete(ptr);
         }
 
         if (!appendTranscriptEntry(rec)) return finalizeRun();
@@ -1136,8 +1200,10 @@ function executeVirtualHostCore(
             result = HOST_ERRNO.EBADF;
           }
         }
-      } else if (slotIdx === 3 || slotIdx === 17) {
-        result = closeHandleSlot(cpu.getRegLo(0, false));
+      } else if (slotIdx === 3) {
+        result = closeHandleSlot(cpu.getRegLo(0, false), "close");
+      } else if (slotIdx === 17) {
+        result = closeHandleSlot(cpu.getRegLo(0, false), "dir_close");
       } else if (slotIdx === 4) {
         // host_mem_alloc(len): `allocAnonymous` returns `-1` (<= 0) on budget exhaustion -> canonical `-ENOMEM`.
         const reqLen = readGuestLen(cpu, 0);
@@ -1563,7 +1629,7 @@ function executeVirtualHostCore(
           const cli = allocHandleSlot("tcp_conn");
           const srv = cli !== null ? allocHandleSlot("tcp_conn") : null;
           if (cli === null || srv === null) {
-            if (cli !== null) closeHandleSlot(cli.handle);
+            if (cli !== null) closeHandleSlot(cli.handle, "close");
             result = HOST_ERRNO.EMFILE;
           } else {
             cli.slot.peerSlotIdx = srv.idx;
@@ -1591,13 +1657,15 @@ function executeVirtualHostCore(
         const targetH = cpu.getRegLo(2, false);
         const events = cpu.getRegLo(3, false);
         const tag = cpu.getRegLo(4, false);
-        if (pSlot === null || pSlot.kind !== "poll" || resolveHandle(targetH) === null) {
+        const targetSlot = resolveHandle(targetH);
+        const pollableTarget = targetSlot !== null && (targetSlot.kind === "tcp_listen" || targetSlot.kind === "tcp_conn");
+        if (pSlot === null || pSlot.kind !== "poll" || !pollableTarget) {
           result = HOST_ERRNO.EBADF;
         } else if (op === HOST_POLL_OP.ADD || op === HOST_POLL_OP.MOD) {
-          pSlot.pollTargets.set(targetH, { events, tag });
+          pSlot.pollTargets.set(targetH >>> 0, { events, tag });
           result = 0;
         } else if (op === HOST_POLL_OP.DEL) {
-          pSlot.pollTargets.delete(targetH);
+          pSlot.pollTargets.delete(targetH >>> 0);
           result = 0;
         } else {
           result = HOST_ERRNO.EINVAL;

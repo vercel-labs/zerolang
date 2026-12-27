@@ -1,0 +1,277 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "747275"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "true_eof",
+      "buffers": {
+        "buf": "74727565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "literal_kind": 1
+      }
+    },
+    {
+      "name": "true_comma",
+      "buffers": {
+        "buf": "747275652c31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "literal_kind": 1
+      }
+    },
+    {
+      "name": "true_rbrace",
+      "buffers": {
+        "buf": "747275657d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "literal_kind": 1
+      }
+    },
+    {
+      "name": "true_space",
+      "buffers": {
+        "buf": "7472756520"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "literal_kind": 1
+      }
+    },
+    {
+      "name": "true_prefix_bad",
+      "buffers": {
+        "buf": "7472756578"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "false_eof",
+      "buffers": {
+        "buf": "66616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "literal_kind": 2
+      }
+    },
+    {
+      "name": "false_rbrack",
+      "buffers": {
+        "buf": "66616c73655d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "literal_kind": 2
+      }
+    },
+    {
+      "name": "false_lf",
+      "buffers": {
+        "buf": "66616c73650a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "literal_kind": 2
+      }
+    },
+    {
+      "name": "false_short",
+      "buffers": {
+        "buf": "66616c73"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "false_prefix_bad",
+      "buffers": {
+        "buf": "66616c7365686f6f64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "null_eof",
+      "buffers": {
+        "buf": "6e756c6c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "literal_kind": 3
+      }
+    },
+    {
+      "name": "null_colon",
+      "buffers": {
+        "buf": "6e756c6c3a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "literal_kind": 3
+      }
+    },
+    {
+      "name": "null_prefix_bad",
+      "buffers": {
+        "buf": "6e756c6c61626c65"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    },
+    {
+      "name": "uppercase_bad",
+      "buffers": {
+        "buf": "54525545"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "literal_kind": 0
+      }
+    }
+  ]
+}

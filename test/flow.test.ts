@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { emptyFrame, noWritten, sintVal, topVal, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { leafFlow, flowLines, summarizeState } from "../src/verify/flow.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { SIMD_PROFILE } from "../src/verify/isa-profile.ts";
@@ -189,4 +190,60 @@ test("a leaf the verifier refuses for an unsafe access has no state to report", 
       assert.equal(flow.code, verified.code, hex);
     }
   }
+});
+
+test("negative sint(32) registers report zero-extended full-width values while sint(64) stays signed", () => {
+  // End-to-end x86-64: `mov eax, -1 ; ret` zero-extends into rax = 0xffffffff (4294967295).
+  const flow32 = leafFlow(bytesOf("b8 ff ff ff ff c3"));
+  assert.equal(flow32.ok, true);
+  if (flow32.ok) {
+    const retStep = flow32.steps[flow32.steps.length - 1]!;
+    const rax = retStep.state.registers.find((r) => r.name === "rax");
+    assert.deepEqual(rax?.value, { kind: "int", lo: 4294967295, hi: 4294967295, max_minus_len: null });
+    assert.ok(flowLines(retStep.state).includes("rax 4294967295"));
+  }
+
+  // End-to-end x86-64: `mov rax, -1 ; ret` sign-extends to full 64-bit -1.
+  const flow64 = leafFlow(bytesOf("48 c7 c0 ff ff ff ff c3"));
+  assert.equal(flow64.ok, true);
+  if (flow64.ok) {
+    const retStep = flow64.steps[flow64.steps.length - 1]!;
+    const rax = retStep.state.registers.find((r) => r.name === "rax");
+    assert.deepEqual(rax?.value, { kind: "int", lo: -1, hi: -1, max_minus_len: null });
+    assert.ok(flowLines(retStep.state).includes("rax -1"));
+  }
+
+  // Direct summarizeState checks for strictly-negative sint(32), zero-straddling sint(32), and sint(64).
+  const regs: RegVal[] = [];
+  for (let i = 0; i < 16; i++) regs.push(topVal());
+  regs[0] = sintVal(32, -5, -1);     // rax: [2^32 - 5, 2^32 - 1]
+  regs[1] = sintVal(32, -5, 5);      // rcx: straddles 0 -> [0, 2^32 - 1]
+  regs[2] = sintVal(64, -10, -2);    // rdx: full 64-bit [-10, -2]
+  const st: FlowState = {
+    regs,
+    written: noWritten(16),
+    frame: emptyFrame(),
+    flags: null,
+    lengthRegion: "buf",
+    lenLo: 0,
+    lenHi: 4096,
+    regions: [],
+  };
+  const summary = summarizeState(st);
+  assert.deepEqual(
+    summary.registers.find((r) => r.name === "rax")?.value,
+    { kind: "int", lo: 4294967291, hi: 4294967295, max_minus_len: null },
+  );
+  assert.deepEqual(
+    summary.registers.find((r) => r.name === "rcx")?.value,
+    { kind: "int", lo: 0, hi: 4294967295, max_minus_len: null },
+  );
+  assert.deepEqual(
+    summary.registers.find((r) => r.name === "rdx")?.value,
+    { kind: "int", lo: -10, hi: -2, max_minus_len: null },
+  );
+  const lines = flowLines(summary);
+  assert.ok(lines.includes("rax 4294967291..4294967295"));
+  assert.ok(lines.includes("rcx 0..4294967295"));
+  assert.ok(lines.includes("rdx -10..-2"));
 });

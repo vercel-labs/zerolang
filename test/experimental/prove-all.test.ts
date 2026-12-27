@@ -15,12 +15,15 @@ import { test } from "node:test";
 import {
   buildProveDag,
   executeProveAllDag,
+  formatProveAllEventJson,
   loadProveAllManifest,
   PROOF_RECEIPT_SCHEMA,
+  PROVE_ALL_EVENT_SCHEMA,
   PROVE_ALL_MANIFEST_SCHEMA,
   PROVE_ALL_REPORT_SCHEMA,
   type ProveAllRunner,
   type ProveAllSharedOptions,
+  type ProveAllStreamEvent,
   type ProveAllTargetSpec,
 } from "../../src/experimental/prove/index.ts";
 import { ROOT } from "../harness.ts";
@@ -657,6 +660,248 @@ test("live CLI prove-all: --manifest DAG, --no-cache cold mode, warm cache hits,
     const rCycle = runZeroCli(["--experimental=prove", "prove-all", "--manifest", manifestCycle]);
     assert.equal(rCycle.status, 1);
     assert.equal((JSON.parse(rCycle.stdout) as { code: string }).code, "prove-all-cycle");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpCache, { recursive: true, force: true });
+  }
+});
+
+test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines on PROVED, cached, REFUTED, skipped, and error runs", { skip: !HAS_Z3 && !REQUIRE_Z3 }, async () => {
+  if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
+
+  // 1. Unit callback streaming order: start -> wave 0 target_results -> wave 1 target_results -> summary
+  const unitTargets: ProveAllTargetSpec[] = [
+    mkTarget("leaf_ok", []),
+    mkTarget("leaf_bad", []),
+    mkTarget("caller", ["leaf_ok", "leaf_bad"]),
+  ];
+  const unitDag = buildProveDag(unitTargets);
+  assert.equal(unitDag.ok, true);
+  if (!unitDag.ok) return;
+
+  const streamed: ProveAllStreamEvent[] = [];
+  const unitRep = await executeProveAllDag(
+    unitTargets,
+    unitDag,
+    "manifest",
+    baseShared({ jobs: 1 }),
+    async (argv) => {
+      if (argv.some((a) => a.includes("leaf_bad"))) {
+        return {
+          status: 1,
+          report: null,
+          json: JSON.stringify({ ok: false, verdict: "REFUTED", code: "prove-refuted" }),
+          text: null,
+          error: "",
+        };
+      }
+      return {
+        status: 0,
+        report: null,
+        json: JSON.stringify({
+          schema: PROOF_RECEIPT_SCHEMA,
+          ok: true,
+          verdict: "PROVED",
+          code: "ok",
+          cache: { hit: true },
+          vc_set_sha256: "sha256:" + "a".repeat(64),
+          solved_query_set_sha256: "sha256:" + "b".repeat(64),
+          vcs: [{ name: "vc_0", status: "unsat" }],
+        }),
+        text: null,
+        error: "",
+      };
+    },
+    (ev) => {
+      streamed.push(ev);
+      const parsed = JSON.parse(formatProveAllEventJson(ev)) as { schema: string; experimental: string };
+      assert.equal(parsed.schema, PROVE_ALL_EVENT_SCHEMA);
+      assert.equal(parsed.experimental, "prove");
+    },
+  );
+  assert.equal(unitRep.ok, false);
+  assert.equal(streamed.length, 5);
+  assert.equal(streamed[0]?.event, "start");
+  assert.equal(streamed[1]?.event, "target_result");
+  assert.equal(streamed[2]?.event, "target_result");
+  assert.equal(streamed[3]?.event, "target_result");
+  assert.equal(streamed[4]?.event, "summary");
+  if (streamed[1]?.event === "target_result") {
+    assert.equal(streamed[1].id, "leaf_bad");
+    assert.equal(streamed[1].verdict, "REFUTED");
+  }
+  if (streamed[2]?.event === "target_result") {
+    assert.equal(streamed[2].id, "leaf_ok");
+    assert.equal(streamed[2].cache_hit, true);
+  }
+  if (streamed[3]?.event === "target_result") {
+    assert.equal(streamed[3].id, "caller");
+    assert.equal(streamed[3].verdict, "SKIPPED_DEPENDENCY");
+    assert.deepEqual(streamed[3].failed_dependencies, ["leaf_bad"]);
+  }
+
+  // 2. Live CLI --format ndjson (supports ZERO_BIN for compiled dist/zero parity)
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-all-ndjson-"));
+  const tmpCache = mkdtempSync(join(tmpdir(), "zl-prove-all-ndjson-cache-"));
+  try {
+    writeFileSync(join(tmpDir, "id.hex"), "48 89 f8 c3\n", "utf8");
+    writeFileSync(join(tmpDir, "id2.hex"), "48 89 f8 48 83 c0 00 c3\n", "utf8");
+    writeFileSync(join(tmpDir, "id-bad.hex"), "31 c0 c3\n", "utf8");
+    writeFileSync(
+      join(tmpDir, "id.spec.json"),
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+
+    const manifestOk = join(tmpDir, "ok.json");
+    writeFileSync(
+      manifestOk,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [
+          { id: "leaf", depends_on: [], hex: "id.hex", spec: "id.spec.json" },
+          { id: "caller", depends_on: ["leaf"], hex: "id2.hex", spec: "id.spec.json" },
+        ],
+      }),
+      "utf8",
+    );
+
+    // 2a. Cold NDJSON run populating cache
+    const rCold = runZeroCli([
+      "--experimental=prove",
+      "prove-all",
+      "--manifest",
+      manifestOk,
+      "--solver",
+      "z3",
+      "--cache-dir",
+      tmpCache,
+      "--format",
+      "ndjson",
+    ]);
+    assert.equal(rCold.status, 0, rCold.stdout + rCold.stderr);
+    assert.equal(rCold.stderr, "");
+    const coldLines = rCold.stdout.trim().split("\n");
+    assert.equal(coldLines.length, 4);
+    const coldEvents = coldLines.map((ln) => JSON.parse(ln) as ProveAllStreamEvent);
+    assert.equal(coldEvents[0]?.event, "start");
+    assert.equal(coldEvents[1]?.event, "target_result");
+    assert.equal(coldEvents[2]?.event, "target_result");
+    assert.equal(coldEvents[3]?.event, "summary");
+    if (coldEvents[3]?.event === "summary") {
+      assert.equal(coldEvents[3].ok, true);
+      assert.equal(coldEvents[3].proved, 2);
+      assert.equal(coldEvents[3].cache_hits, 0);
+    }
+
+    // 2b. Warm NDJSON run hitting cache (cache_hit: true)
+    const rWarm = runZeroCli([
+      "--experimental=prove",
+      "prove-all",
+      "--manifest",
+      manifestOk,
+      "--solver",
+      "z3",
+      "--cache-dir",
+      tmpCache,
+      "--format",
+      "ndjson",
+    ]);
+    assert.equal(rWarm.status, 0, rWarm.stdout + rWarm.stderr);
+    assert.equal(rWarm.stderr, "");
+    const warmEvents = rWarm.stdout
+      .trim()
+      .split("\n")
+      .map((ln) => JSON.parse(ln) as ProveAllStreamEvent);
+    assert.equal(warmEvents.length, 4);
+    if (warmEvents[1]?.event === "target_result") assert.equal(warmEvents[1].cache_hit, true);
+    if (warmEvents[2]?.event === "target_result") assert.equal(warmEvents[2].cache_hit, true);
+    if (warmEvents[3]?.event === "summary") assert.equal(warmEvents[3].cache_hits, 2);
+
+    // 2c. Mixed PROVED + REFUTED + SKIPPED_DEPENDENCY NDJSON run with zero stderr noise
+    const manifestMixed = join(tmpDir, "mixed.json");
+    writeFileSync(
+      manifestMixed,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [
+          { id: "a_ok", depends_on: [], hex: "id.hex", spec: "id.spec.json" },
+          { id: "b_bad", depends_on: [], hex: "id-bad.hex", spec: "id.spec.json" },
+          { id: "c_caller", depends_on: ["a_ok", "b_bad"], hex: "id.hex", spec: "id.spec.json" },
+        ],
+      }),
+      "utf8",
+    );
+    const rMixed = runZeroCli([
+      "--experimental=prove",
+      "prove-all",
+      "--manifest",
+      manifestMixed,
+      "--solver",
+      "z3",
+      "--cache-dir",
+      tmpCache,
+      "--jobs",
+      "1",
+      "--format",
+      "ndjson",
+    ]);
+    assert.equal(rMixed.status, 1, rMixed.stdout + rMixed.stderr);
+    assert.equal(rMixed.stderr, "");
+    const mixedEvents = rMixed.stdout
+      .trim()
+      .split("\n")
+      .map((ln) => JSON.parse(ln) as ProveAllStreamEvent);
+    assert.equal(mixedEvents.length, 5);
+    assert.equal(mixedEvents[0]?.event, "start");
+    assert.equal(mixedEvents[4]?.event, "summary");
+    if (mixedEvents[4]?.event === "summary") {
+      assert.equal(mixedEvents[4].ok, false);
+      assert.equal(mixedEvents[4].proved, 1);
+      assert.equal(mixedEvents[4].failed, 1);
+      assert.equal(mixedEvents[4].skipped, 1);
+      assert.equal(mixedEvents[4].cache_hits, 1);
+    }
+
+    // 2d. Pre-DAG cycle refusal emits valid NDJSON error event with zero stderr noise
+    const manifestCycle = join(tmpDir, "cycle.json");
+    writeFileSync(
+      manifestCycle,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [
+          { id: "x", depends_on: ["y"], hex: "id.hex", spec: "id.spec.json" },
+          { id: "y", depends_on: ["x"], hex: "id.hex", spec: "id.spec.json" },
+        ],
+      }),
+      "utf8",
+    );
+    const rCycle = runZeroCli([
+      "--experimental=prove",
+      "prove-all",
+      "--manifest",
+      manifestCycle,
+      "--format",
+      "ndjson",
+    ]);
+    assert.equal(rCycle.status, 1);
+    assert.equal(rCycle.stderr, "");
+    const cycleEv = JSON.parse(rCycle.stdout.trim()) as ProveAllStreamEvent;
+    assert.equal(cycleEv.schema, PROVE_ALL_EVENT_SCHEMA);
+    assert.equal(cycleEv.event, "error");
+    if (cycleEv.event === "error") assert.equal(cycleEv.code, "prove-all-cycle");
+
+    // 2e. Invalid --format value returns usage exit 2
+    assert.equal(
+      runZeroCli(["--experimental=prove", "prove-all", "--manifest", manifestOk, "--format", "xml"]).status,
+      2,
+    );
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
     rmSync(tmpCache, { recursive: true, force: true });

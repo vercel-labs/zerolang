@@ -306,13 +306,25 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"statx", SYS_statx},
 #endif
     {"getdents64", SYS_getdents64},
+#ifdef SYS_getdents
+    {"getdents", SYS_getdents},
+#endif
 #ifdef SYS_readlink
     {"readlink", SYS_readlink},
 #endif
     {"readlinkat", SYS_readlinkat},
+#ifdef SYS_access
+    {"access", SYS_access},
+#endif
     {"faccessat", SYS_faccessat},
 #ifdef SYS_faccessat2
     {"faccessat2", SYS_faccessat2},
+#endif
+#ifdef SYS_statfs
+    {"statfs", SYS_statfs},
+#endif
+#ifdef SYS_fstatfs
+    {"fstatfs", SYS_fstatfs},
 #endif
     {"getcwd", SYS_getcwd},
     {"mmap", SYS_mmap},
@@ -322,6 +334,9 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"madvise", SYS_madvise},
 #ifdef SYS_fadvise64
     {"fadvise64", SYS_fadvise64},
+#endif
+#ifdef SYS_pipe
+    {"pipe", SYS_pipe},
 #endif
     {"pipe2", SYS_pipe2},
     {"brk", SYS_brk},
@@ -347,6 +362,9 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"rt_sigprocmask", SYS_rt_sigprocmask},
     {"sigaltstack", SYS_sigaltstack},
     {"clock_gettime", SYS_clock_gettime},
+#ifdef SYS_clock_getres
+    {"clock_getres", SYS_clock_getres},
+#endif
 #ifdef SYS_clock_nanosleep
     {"clock_nanosleep", SYS_clock_nanosleep},
 #endif
@@ -360,21 +378,63 @@ static const syscall_name SYSCALL_NAMES[] = {
 #ifdef SYS_ppoll
     {"ppoll", SYS_ppoll},
 #endif
+#ifdef SYS_select
+    {"select", SYS_select},
+#endif
+#ifdef SYS_pselect6
+    {"pselect6", SYS_pselect6},
+#endif
     {"clone", SYS_clone},
+#ifdef SYS_epoll_create
+    {"epoll_create", SYS_epoll_create},
+#endif
 #ifdef SYS_epoll_create1
     {"epoll_create1", SYS_epoll_create1},
 #endif
 #ifdef SYS_epoll_ctl
     {"epoll_ctl", SYS_epoll_ctl},
 #endif
+#ifdef SYS_epoll_wait
+    {"epoll_wait", SYS_epoll_wait},
+#endif
 #ifdef SYS_epoll_pwait
     {"epoll_pwait", SYS_epoll_pwait},
 #endif
-#ifdef SYS_pipe2
-    {"pipe2", SYS_pipe2},
+#ifdef SYS_epoll_pwait2
+    {"epoll_pwait2", SYS_epoll_pwait2},
+#endif
+#ifdef SYS_eventfd
+    {"eventfd", SYS_eventfd},
 #endif
 #ifdef SYS_eventfd2
     {"eventfd2", SYS_eventfd2},
+#endif
+#ifdef SYS_timerfd_create
+    {"timerfd_create", SYS_timerfd_create},
+#endif
+#ifdef SYS_timerfd_settime
+    {"timerfd_settime", SYS_timerfd_settime},
+#endif
+#ifdef SYS_timerfd_gettime
+    {"timerfd_gettime", SYS_timerfd_gettime},
+#endif
+#ifdef SYS_signalfd
+    {"signalfd", SYS_signalfd},
+#endif
+#ifdef SYS_signalfd4
+    {"signalfd4", SYS_signalfd4},
+#endif
+#ifdef SYS_socketpair
+    {"socketpair", SYS_socketpair},
+#endif
+#ifdef SYS_splice
+    {"splice", SYS_splice},
+#endif
+#ifdef SYS_sendfile
+    {"sendfile", SYS_sendfile},
+#endif
+#ifdef SYS_copy_file_range
+    {"copy_file_range", SYS_copy_file_range},
 #endif
 #ifdef SYS_getrlimit
     {"getrlimit", SYS_getrlimit},
@@ -395,6 +455,7 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"umask", SYS_umask},
 #endif
     {"getpid", SYS_getpid},
+    {"getppid", SYS_getppid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
     {"geteuid", SYS_geteuid},
@@ -407,6 +468,69 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"exit_group", SYS_exit_group},
     {"tgkill", SYS_tgkill},
     {"sched_yield", SYS_sched_yield},
+    /* T2: FS mutation (admitted strictly inside mounted quota-enforced /output tmpfs + Landlock). */
+    {"fsync", SYS_fsync},
+    {"fdatasync", SYS_fdatasync},
+    {"truncate", SYS_truncate},
+    {"ftruncate", SYS_ftruncate},
+    {"chdir", SYS_chdir},
+#ifdef SYS_rename
+    {"rename", SYS_rename},
+#endif
+#ifdef SYS_mkdir
+    {"mkdir", SYS_mkdir},
+#endif
+#ifdef SYS_rmdir
+    {"rmdir", SYS_rmdir},
+#endif
+#ifdef SYS_creat
+    {"creat", SYS_creat},
+#endif
+#ifdef SYS_link
+    {"link", SYS_link},
+#endif
+#ifdef SYS_unlink
+    {"unlink", SYS_unlink},
+#endif
+#ifdef SYS_symlink
+    {"symlink", SYS_symlink},
+#endif
+#ifdef SYS_chmod
+    {"chmod", SYS_chmod},
+#endif
+    {"fchmod", SYS_fchmod},
+    {"mkdirat", SYS_mkdirat},
+    {"unlinkat", SYS_unlinkat},
+    {"renameat", SYS_renameat},
+    {"linkat", SYS_linkat},
+    {"symlinkat", SYS_symlinkat},
+    {"fchmodat", SYS_fchmodat},
+    {"utimensat", SYS_utimensat},
+#ifdef SYS_renameat2
+    {"renameat2", SYS_renameat2},
+#endif
+    /* T5: Networking (admitted strictly with --net loopback / loopback-port and mandatory CLONE_NEWNET). */
+    {"socket", SYS_socket},
+    {"connect", SYS_connect},
+    {"accept", SYS_accept},
+    {"sendto", SYS_sendto},
+    {"recvfrom", SYS_recvfrom},
+    {"sendmsg", SYS_sendmsg},
+    {"recvmsg", SYS_recvmsg},
+    {"shutdown", SYS_shutdown},
+    {"bind", SYS_bind},
+    {"listen", SYS_listen},
+    {"getsockname", SYS_getsockname},
+    {"getpeername", SYS_getpeername},
+    {"setsockopt", SYS_setsockopt},
+    {"getsockopt", SYS_getsockopt},
+    {"accept4", SYS_accept4},
+#ifdef SYS_recvmmsg
+    {"recvmmsg", SYS_recvmmsg},
+#endif
+#ifdef SYS_sendmmsg
+    {"sendmmsg", SYS_sendmmsg},
+#endif
 };
 
 /* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
@@ -467,7 +591,11 @@ static int check_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size
  * declared list and not a proof: nothing here says the image calls only these, and
  * deriving the set from the image belongs to a later phase. */
 static const char *const ELF_SYSCALLS[] = {
-    "read",   "write",   "writev",  "openat", "close",  "lseek",       "fstat",
+    "read",   "write",   "writev",
+#ifdef SYS_open
+    "open",
+#endif
+    "openat", "close",  "lseek",       "fstat",
     "dup",
 #ifdef SYS_dup2
     "dup2",
@@ -631,7 +759,7 @@ static int g_allow_multithread = 0;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
-#define MAX_FILTER_INSNS 512
+#define MAX_FILTER_INSNS 1024
 static struct sock_filter g_filter[MAX_FILTER_INSNS];
 static unsigned short g_filter_len;
 
@@ -645,6 +773,12 @@ static int is_path_metadata_syscall(int nr) {
 #endif
 #ifdef SYS_lstat
     case SYS_lstat:
+#endif
+#ifdef SYS_access
+    case SYS_access:
+#endif
+#ifdef SYS_statfs
+    case SYS_statfs:
 #endif
     case SYS_newfstatat:
 #ifdef SYS_statx
@@ -687,10 +821,18 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
   return 0;
 }
 
-/* Syscalls that create filesystem entries directly. Omitted when chroot runs on a
- * host-backed directory without tmpfs or Landlock so a guest cannot exhaust host inodes. */
+/* T2 filesystem mutation syscalls. Omitted from seccomp whenever no quota-enforced writable
+ * `/output` directory is mounted so guests can never mutate host or root filesystems. */
 static int is_fs_create_syscall(int nr) {
   switch (nr) {
+    case SYS_fsync:
+    case SYS_fdatasync:
+    case SYS_truncate:
+    case SYS_ftruncate:
+    case SYS_chdir:
+    case SYS_fchmod:
+    case SYS_fchmodat:
+    case SYS_utimensat:
 #ifdef SYS_creat
     case SYS_creat:
 #endif
@@ -698,6 +840,20 @@ static int is_fs_create_syscall(int nr) {
     case SYS_mkdir:
 #endif
     case SYS_mkdirat:
+#ifdef SYS_rmdir
+    case SYS_rmdir:
+#endif
+#ifdef SYS_unlink
+    case SYS_unlink:
+#endif
+    case SYS_unlinkat:
+#ifdef SYS_rename
+    case SYS_rename:
+#endif
+    case SYS_renameat:
+#ifdef SYS_renameat2
+    case SYS_renameat2:
+#endif
 #ifdef SYS_mknod
     case SYS_mknod:
 #endif
@@ -710,10 +866,57 @@ static int is_fs_create_syscall(int nr) {
     case SYS_link:
 #endif
     case SYS_linkat:
+#ifdef SYS_chmod
+    case SYS_chmod:
+#endif
       return 1;
     default:
       return 0;
   }
+}
+
+/* T5 networking syscalls. Always require --net != none and mandatory CLONE_NEWNET. */
+static int is_net_syscall(int nr) {
+  switch (nr) {
+    case SYS_socket:
+    case SYS_connect:
+    case SYS_accept:
+    case SYS_sendto:
+    case SYS_recvfrom:
+    case SYS_sendmsg:
+    case SYS_recvmsg:
+    case SYS_shutdown:
+    case SYS_bind:
+    case SYS_listen:
+    case SYS_getsockname:
+    case SYS_getpeername:
+    case SYS_setsockopt:
+    case SYS_getsockopt:
+    case SYS_accept4:
+#ifdef SYS_recvmmsg
+    case SYS_recvmmsg:
+#endif
+#ifdef SYS_sendmmsg
+    case SYS_sendmmsg:
+#endif
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int declared_has_fs_mutation_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_fs_create_syscall(g_declared[i])) return 1;
+  }
+  return 0;
+}
+
+static int declared_has_net_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_net_syscall(g_declared[i])) return 1;
+  }
+  return 0;
 }
 
 /* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
@@ -732,273 +935,23 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 };
 #define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
 
-static uint8_t bpf_jmp_off(size_t target, size_t cur) {
-  if (target <= cur || target - cur - 1 > 255) _exit(120);
-  return (uint8_t)(target - cur - 1);
-}
-
-/* Turn a declared set into one filter:
- *   1. Architecture check (mismatch -> SECCOMP_RET_TRAP).
- *   2. Plain declared syscalls -> SECCOMP_RET_ALLOW.
- *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unconditional, never admitted).
- *   4. Landlock-only path-metadata `EACCES` fallback when `g_is_runtime_profile != 0`.
- *   5. Mandatory argument guards applied to BOTH named profiles AND custom `--allow-syscalls`:
- *      - `mmap` / `mprotect`: trap whenever `(prot & PROT_EXEC) != 0`
- *      - `prctl`: check both 32-bit halves of `args[0]` (`hi == 0` and `lo` in explicit allowlist)
- *      - `tgkill`: check both 32-bit halves of `args[0]` (`tgid`) and `args[1]` (`tid`) equal `self_pid`
- *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
- *   6. Default -> SECCOMP_RET_TRAP.
- */
 #ifndef CLONE_NEWCGROUP
 #define CLONE_NEWCGROUP 0x02000000U
 #endif
 #ifndef CLONE_NEWTIME
 #define CLONE_NEWTIME 0x00000080U
 #endif
-#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND))
+#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND | CLONE_FILES))
 #define CLONE_FORBIDDEN_FLAGS                                                         \
   ((uint32_t)(CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC |           \
               CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \
               CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
 
-static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
-  int plain[MAX_DECLARED];
-  int eacces_meta[MAX_DECLARED];
-  int m = 0;
-  int me = 0;
-  int guard_openat = 0;
-  int guard_open = 0;
-  int guard_mmap = 0;
-  int guard_mprotect = 0;
-  int guard_prctl = 0;
-  int guard_tgkill = 0;
-  int guard_clone = 0;
-  uint32_t open_reject_mask = 0;
-  if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
-  if (!allow_create) {
-    open_reject_mask |= (uint32_t)O_CREAT;
-#ifdef __O_TMPFILE
-    open_reject_mask |= (uint32_t)__O_TMPFILE;
-#endif
-  }
-  for (int i = 0; i < g_declared_count; i++) {
-    int nr = g_declared[i];
-#ifdef SYS_clone3
-    /* Never allow clone3 to create untraced processes; always handled below as ENOSYS. */
-    if (nr == SYS_clone3) continue;
-#endif
-    if (nr == SYS_clone) {
-      guard_clone = 1;
-      continue;
-    }
-    if (!allow_path_meta && is_path_metadata_syscall(nr)) {
-      if (g_is_runtime_profile) eacces_meta[me++] = nr;
-      continue;
-    }
-    if (!allow_create && is_fs_create_syscall(nr)) continue;
-    if (nr == SYS_mmap) {
-      guard_mmap = 1;
-      continue;
-    }
-    if (nr == SYS_mprotect) {
-      guard_mprotect = 1;
-      continue;
-    }
-#ifdef SYS_prctl
-    if (nr == SYS_prctl) {
-      guard_prctl = 1;
-      continue;
-    }
-#endif
-#ifdef SYS_tgkill
-    if (nr == SYS_tgkill) {
-      guard_tgkill = 1;
-      continue;
-    }
-#endif
-    if (open_reject_mask != 0) {
-      if (nr == SYS_openat) {
-        guard_openat = 1;
-        continue;
-      }
-#ifdef SYS_open
-      if (nr == SYS_open) {
-        guard_open = 1;
-        continue;
-      }
-#endif
-    }
-    plain[m++] = nr;
-  }
-#ifdef SYS_clone3
-  int emit_clone3_enosys = 1;
-#else
-  int emit_clone3_enosys = 0;
-#endif
-  /* Precompute exact instruction counts so every tail return index is known cleanly. */
-  size_t body = 4; /* arch check (3) + load nr (1) */
-  body += (size_t)m;
-  body += (size_t)me;
-  if (emit_clone3_enosys) body += 1;
-  if (guard_openat) body += 3;
-  if (guard_open) body += 3;
-  if (guard_mmap) body += 3;
-  if (guard_mprotect) body += 3;
-  /* prctl guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JA trap (1) */
-  if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
-  /* clone guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + AND req (1) + JEQ req (1) + LD lo (1) + JSET forbid (1) = 8 */
-  if (guard_clone) body += 8;
-  /* tgkill guard:
-   * - single-thread: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns
-   * - multi-thread:  JEQ nr (1) + args[0] hi/lo (4) = 5 insns (kernel enforces tid in tgid) */
-  if (guard_tgkill) body += guard_clone ? 5 : 9;
+#include "guest-seccomp-guards.h"
+#include "guest-landlock.h"
+#include "guest-net.h"
 
-  size_t idx_trap = body;
-  size_t idx_allow = body + 1;
-  size_t idx_enosys = body + 2;
-  size_t idx_eacces = body + 3;
-  if (idx_eacces + 1 > MAX_FILTER_INSNS) _exit(120);
-
-  size_t k = 0;
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
-  g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
-
-  for (int i = 0; i < m; i++) {
-    uint8_t jt = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)plain[i], jt, 0);
-  }
-  for (int i = 0; i < me; i++) {
-    uint8_t jt = bpf_jmp_off(idx_eacces, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)eacces_meta[i], jt, 0);
-  }
-#ifdef SYS_clone3
-  if (emit_clone3_enosys) {
-    uint8_t jt = bpf_jmp_off(idx_enosys, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, jt, 0);
-  }
-#endif
-  if (guard_openat) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_openat, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
-  }
-#ifdef SYS_open
-  if (guard_open) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_open, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
-  }
-#endif
-  if (guard_mmap) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mmap, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
-  }
-  if (guard_mprotect) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mprotect, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
-  }
-#ifdef SYS_prctl
-  if (guard_prctl) {
-    uint8_t skip = (uint8_t)(3 + ALLOWED_PRCTL_COUNT + 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_prctl, 0, skip);
-    /* Check high 32-bit word of args[0] == 0 (little-endian: offset + 4). */
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_hi_trap = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_hi_trap);
-    /* Load low 32-bit word of args[0] and compare against explicit PR_* allowlist. */
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    for (size_t p = 0; p < ALLOWED_PRCTL_COUNT; p++) {
-      uint8_t jt = bpf_jmp_off(idx_allow, k);
-      g_filter[k++] =
-          (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_PRCTL_OPTIONS[p], jt, 0);
-    }
-    uint8_t ja_trap = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
-  }
-#endif
-  if (guard_clone) {
-    /* Closed 64-bit thread-only `clone(flags, ...)`: require high 32-bit word == 0,
-     * require CLONE_THREAD | CLONE_VM | CLONE_SIGHAND, and reject namespace/vfork/ptrace
-     * flags. Applied identically to `runtime-go` and custom `--allow-syscalls` lists. */
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone, 0, 7);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_c0 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_c0);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, CLONE_REQUIRED_FLAGS);
-    uint8_t jf_c1 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CLONE_REQUIRED_FLAGS, 0, jf_c1);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    uint8_t jt_c2 = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_c2 = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_FORBIDDEN_FLAGS, jt_c2, jf_c2);
-  }
-#ifdef SYS_tgkill
-  if (guard_tgkill) {
-    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own thread group (`args[0] == self_pid`).
-     * In single-thread mode also pin `args[1] == self_pid`; in multi-thread mode the Linux kernel
-     * enforces that `tid` belongs to `tgid == self_pid`, allowing `SIGURG` preemption between the
-     * guest's own worker threads while still preventing signaling any other host process. */
-    uint8_t skip_tg = guard_clone ? 4 : 8;
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, skip_tg);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_t0 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t0);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    if (guard_clone) {
-      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
-      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t1);
-    } else {
-      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
-      g_filter[k++] =
-          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
-      uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
-      g_filter[k++] =
-          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
-      uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
-    }
-  }
-#endif
-  if (k != idx_trap) _exit(120);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
-  g_filter_len = (unsigned short)k;
-}
+static pid_t g_relay_pid = -1;
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
 /* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
@@ -1138,10 +1091,7 @@ static int install_landlock(int read_fd, int write_fd, long *abi_out) {
   }
   /* The writable output directory allowance, when the caller named one. */
   if (write_fd >= 0) {
-    uint64_t allowed = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
-                       LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_REG |
-                       LANDLOCK_ACCESS_FS_REMOVE_FILE;
-    if (abi >= 3) allowed |= LANDLOCK_ACCESS_FS_TRUNCATE;
+    uint64_t allowed = guest_landlock_output_rights(abi);
     if (open_path_beneath(fd, write_fd, allowed) != 0) {
       close(fd);
       return -2;
@@ -1218,6 +1168,7 @@ typedef struct {
   int root_tmpfs;
   const char *fixture_dir;
   const char *output_dir;
+  uint64_t max_fds;
   uint64_t cpu_ms, rss_bytes, max_virtual_bytes;
   /* Opt-in foreign leaf ABI + relative-VA RODATA layout (zero/NONE for default .hex leaves). */
   int foreign_abi;
@@ -2265,6 +2216,183 @@ static void cleanup_root_dir(const char *root_dir, int made_root, int root_tmpfs
 
 /* ---- the child ------------------------------------------------------- */
 
+#ifndef SYS_mount_setattr
+#define SYS_mount_setattr 442
+#endif
+#ifndef GUEST_AT_RECURSIVE
+#define GUEST_AT_RECURSIVE 0x8000
+#endif
+#ifndef GUEST_MOUNT_ATTR_RDONLY
+#define GUEST_MOUNT_ATTR_RDONLY 0x00000001ULL
+#endif
+
+struct guest_mount_attr {
+  uint64_t attr_set;
+  uint64_t attr_clr;
+  uint64_t propagation;
+  uint64_t userns_fd;
+};
+
+static size_t unescape_mountinfo_path(const char *src, size_t src_len, char *dst, size_t dst_cap) {
+  size_t out = 0;
+  for (size_t i = 0; i < src_len && out + 1 < dst_cap; i++) {
+    if (src[i] == '\\' && i + 3 < src_len &&
+        src[i + 1] >= '0' && src[i + 1] <= '7' &&
+        src[i + 2] >= '0' && src[i + 2] <= '7' &&
+        src[i + 3] >= '0' && src[i + 3] <= '7') {
+      unsigned v = (unsigned)(src[i + 1] - '0') * 64u +
+                   (unsigned)(src[i + 2] - '0') * 8u +
+                   (unsigned)(src[i + 3] - '0');
+      dst[out++] = (char)v;
+      i += 3;
+    } else {
+      dst[out++] = src[i];
+    }
+  }
+  dst[out] = '\0';
+  return out;
+}
+
+static unsigned long mountinfo_vfs_flags(const char *opts, size_t len, int *is_ro_out) {
+  unsigned long flags = 0;
+  int is_ro = 0;
+  size_t i = 0;
+  while (i < len) {
+    size_t start = i;
+    while (i < len && opts[i] != ',') i++;
+    size_t tok_len = i - start;
+    const char *tok = opts + start;
+    if (tok_len == 2 && memcmp(tok, "ro", 2) == 0) is_ro = 1;
+    else if (tok_len == 6 && memcmp(tok, "nosuid", 6) == 0) flags |= MS_NOSUID;
+    else if (tok_len == 5 && memcmp(tok, "nodev", 5) == 0) flags |= MS_NODEV;
+    else if (tok_len == 6 && memcmp(tok, "noexec", 6) == 0) flags |= MS_NOEXEC;
+    else if (tok_len == 7 && memcmp(tok, "noatime", 7) == 0) flags |= MS_NOATIME;
+    else if (tok_len == 10 && memcmp(tok, "nodiratime", 10) == 0) flags |= MS_NODIRATIME;
+    else if (tok_len == 8 && memcmp(tok, "relatime", 8) == 0) flags |= MS_RELATIME;
+    if (i < len && opts[i] == ',') i++;
+  }
+  if (is_ro_out != NULL) *is_ro_out = is_ro;
+  return flags;
+}
+
+static int mount_path_in_tree(const char *mp, const char *target, size_t target_len) {
+  if (strncmp(mp, target, target_len) != 0) return 0;
+  return mp[target_len] == '\0' || mp[target_len] == '/';
+}
+
+/* Walk `/proc/self/mountinfo` for every mount at or under `target`.
+ * When `do_remount` is non-zero, remounts every non-ro matching mount with MS_BIND|MS_REMOUNT|MS_RDONLY
+ * preserving locked VFS flags. When `do_remount` is zero, verifies every matching mount is already `ro`.
+ * Returns 0 on success (with at least `target` itself matched), -1 on any failure (fail closed). */
+static int scan_fixture_mountinfo(const char *target, int do_remount) {
+  size_t target_len = strlen(target);
+  while (target_len > 1 && target[target_len - 1] == '/') target_len--;
+  int fd = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t cap = 65536;
+  char *buf = (char *)malloc(cap);
+  if (buf == NULL) {
+    close(fd);
+    return -1;
+  }
+  size_t total = 0;
+  for (;;) {
+    if (total + 4096 >= cap) {
+      if (cap >= 4 * 1024 * 1024) {
+        free(buf);
+        close(fd);
+        return -1;
+      }
+      cap *= 2;
+      char *nb = (char *)realloc(buf, cap);
+      if (nb == NULL) {
+        free(buf);
+        close(fd);
+        return -1;
+      }
+      buf = nb;
+    }
+    ssize_t n = read(fd, buf + total, cap - 1 - total);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      free(buf);
+      close(fd);
+      return -1;
+    }
+    if (n == 0) break;
+    total += (size_t)n;
+  }
+  close(fd);
+  buf[total] = '\0';
+
+  int saw_root = 0;
+  int ok = 1;
+  const char *p = buf;
+  while (*p != '\0') {
+    const char *nl = strchr(p, '\n');
+    size_t line_len = nl != NULL ? (size_t)(nl - p) : strlen(p);
+    /* mountinfo fields: 0=id 1=parent 2=maj:min 3=root 4=mountpoint 5=vfs_opts ... */
+    const char *fields[6] = {NULL};
+    size_t flens[6] = {0};
+    size_t pos = 0;
+    int nf = 0;
+    while (pos < line_len && nf < 6) {
+      while (pos < line_len && p[pos] == ' ') pos++;
+      size_t start = pos;
+      while (pos < line_len && p[pos] != ' ') pos++;
+      if (pos > start) {
+        fields[nf] = p + start;
+        flens[nf] = pos - start;
+        nf++;
+      }
+    }
+    if (nf >= 6) {
+      char mp[4096];
+      unescape_mountinfo_path(fields[4], flens[4], mp, sizeof mp);
+      if (mount_path_in_tree(mp, target, target_len)) {
+        if (strlen(mp) == target_len && memcmp(mp, target, target_len) == 0) saw_root = 1;
+        int is_ro = 0;
+        unsigned long vfs_flags = mountinfo_vfs_flags(fields[5], flens[5], &is_ro);
+        if (!is_ro) {
+          if (!do_remount) {
+            ok = 0;
+            break;
+          }
+          if (mount(NULL, mp, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | vfs_flags, NULL) != 0) {
+            ok = 0;
+            break;
+          }
+        }
+      }
+    }
+    if (nl == NULL) break;
+    p = nl + 1;
+  }
+  free(buf);
+  return (ok && saw_root) ? 0 : -1;
+}
+
+/* Recursively make `target` and every submount imported by `MS_BIND | MS_REC` read-only.
+ * Uses atomic `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)` on Linux 5.12+, falls back
+ * to remounting every mount in `/proc/self/mountinfo` under `target` on older kernels, and
+ * verifies fail-closed that no mount in the fixture subtree remains writable. */
+static int remount_fixture_tree_ro(const char *target) {
+  struct guest_mount_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.attr_set = GUEST_MOUNT_ATTR_RDONLY;
+  if (syscall(SYS_mount_setattr, AT_FDCWD, target, GUEST_AT_RECURSIVE, &attr, sizeof attr) == 0) {
+    /* Confirm every mount under `target` is read-only when `/proc/self/mountinfo` is accessible;
+     * if mountinfo itself is unavailable, `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)` already
+     * atomically applied `MOUNT_ATTR_RDONLY` across the entire mount subtree in-kernel. */
+    if (access("/proc/self/mountinfo", R_OK) == 0) {
+      return scan_fixture_mountinfo(target, 0);
+    }
+    return 0;
+  }
+  if (scan_fixture_mountinfo(target, 1) != 0) return -1;
+  return scan_fixture_mountinfo(target, 0);
+}
+
 /* Everything the guest is allowed to see is built here, under ptrace, before the first
  * guest instruction. A failure is a setup error: the child leaves with 120 plus a step. */
 static void child_run(const guest_plan *plan) {
@@ -2285,13 +2413,11 @@ static void child_run(const guest_plan *plan) {
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
     if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0) {
-      /* A bind mount takes its source's flags, so the read-only flag has to be set by a second
-       * call; asking for it on the bind itself is ignored by the kernel and would leave a writable
-       * fixture in the guest's root. Where that second call is refused, the mount is taken down
-       * again: the guest then has no fixture, and the run says so instead of running against a
-       * directory it can write to. */
+      /* A recursive bind mount takes its source's flags AND imports every submount under it,
+       * while a plain `MS_BIND | MS_REMOUNT | MS_RDONLY` only covers `target` itself. Make
+       * `target` AND every imported submount read-only (fail-closed) or tear the mount down. */
       if (mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0) {
-        if (mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0) fixture_mounted = 1;
+        if (remount_fixture_tree_ro(target) == 0) fixture_mounted = 1;
         else umount2(target, MNT_DETACH);
       }
     }
@@ -2451,7 +2577,8 @@ static void child_run(const guest_plan *plan) {
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
   set_limit(RLIMIT_AS, as_limit, as_limit);
   set_limit(RLIMIT_FSIZE, fsize_limit, fsize_limit);
-  set_limit(RLIMIT_NOFILE, 8, 8);
+  uint64_t nofile_limit = plan->max_fds >= 8 && plan->max_fds <= 1024 ? plan->max_fds : 8;
+  set_limit(RLIMIT_NOFILE, nofile_limit, nofile_limit);
   set_limit(RLIMIT_STACK, stack_bytes, stack_bytes);
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
 
@@ -2607,7 +2734,7 @@ static void child_run(const guest_plan *plan) {
   /* Rebuild seccomp in the child with the child's own PID so `tgkill` is pinned strictly
    * to the child's single-thread `(tgid, tid)`, and Landlock-only / non-tmpfs guards apply. */
   int allow_path_meta = root_ok ? 1 : 0;
-  int allow_create = (root_ok && !fs_ok && !plan->root_tmpfs) ? 0 : 1;
+  int allow_create = (output_mounted && !(root_ok && !fs_ok && !plan->root_tmpfs)) ? 1 : 0;
   build_filter(allow_path_meta, allow_create, (uint32_t)getpid());
 
   /* The shared page carries addresses and the isolation result. Unmap it from the child
@@ -2761,12 +2888,17 @@ static int cov_edge_cmp(const void *a, const void *b) {
  * The child leads its own process group (see the fork below), so the group kill also ends
  * anything the guest forked for itself. */
 static void kill_and_reap(int pid, run_state *st) {
+  if (g_relay_pid > 0) kill(g_relay_pid, SIGKILL);
   kill(pid, SIGKILL);
   kill(-pid, SIGKILL);
   for (;;) {
     int ws = 0;
     pid_t got = waitpid(-1, &ws, __WALL);
     if (got > 0) {
+      if (g_relay_pid > 0 && got == g_relay_pid) {
+        if (WIFEXITED(ws) || WIFSIGNALED(ws)) g_relay_pid = -1;
+        continue;
+      }
       if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
         if (got == pid) st->status = ws;
         continue;
@@ -3238,6 +3370,7 @@ static int is_single_step_trap(pid_t tid) {
 static void kill_and_reap_threads(thread_table *tt, run_state *st) {
   kill(tt->leader, SIGKILL);
   kill(-tt->leader, SIGKILL);
+  if (g_relay_pid > 0) kill(g_relay_pid, SIGKILL);
   for (int i = 0; i < tt->count; i++) {
     if (tt->tids[i] > 1) kill(tt->tids[i], SIGKILL);
   }
@@ -3245,6 +3378,10 @@ static void kill_and_reap_threads(thread_table *tt, run_state *st) {
     int ws = 0;
     pid_t got = waitpid(-1, &ws, __WALL);
     if (got > 0) {
+      if (g_relay_pid > 0 && got == g_relay_pid) {
+        if (WIFEXITED(ws) || WIFSIGNALED(ws)) g_relay_pid = -1;
+        continue;
+      }
       if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
         if (got == tt->leader && !tt->leader_exited) {
           tt->leader_exited = 1;
@@ -3298,6 +3435,10 @@ static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out
     }
     pid_t r = waitpid(any_tid ? -1 : leader, status, WNOHANG | __WALL);
     if (r > 0) {
+      if (g_relay_pid > 0 && r == g_relay_pid) {
+        if (WIFEXITED(*status) || WIFSIGNALED(*status)) g_relay_pid = -1;
+        continue;
+      }
       if (out_tid != NULL) *out_tid = r;
       return 1;
     }
@@ -4222,10 +4363,40 @@ static uint64_t host_xgetbv0(void) {
   return ((uint64_t)hi << 32) | (uint64_t)lo;
 }
 
+/* Canonical cross-arch CPU feature gate bit positions (lockstep with src/verify/isa-policy.ts). */
+#define X64_FEAT_V2         (1ULL << 0)
+#define X64_FEAT_V3         (1ULL << 1)
+#define X64_FEAT_V4         (1ULL << 2)
+#define X64_FEAT_ADX        (1ULL << 3)
+#define X64_FEAT_AES        (1ULL << 4)
+#define X64_FEAT_PCLMUL     (1ULL << 5)
+#define X64_FEAT_SHA        (1ULL << 6)
+#define X64_FEAT_VNNI       (1ULL << 7)
+#define X64_FEAT_VBMI       (1ULL << 8)
+#define X64_FEAT_VPOPCNTDQ  (1ULL << 9)
+#define X64_FEAT_BITALG     (1ULL << 10)
+#define X64_FEAT_CX16       (1ULL << 11)
+#define X64_FEAT_FSGSBASE   (1ULL << 12)
+
+#define ARM64_FEAT_ASIMD    (1ULL << 0)
+#define ARM64_FEAT_AES      (1ULL << 1)
+#define ARM64_FEAT_PMULL    (1ULL << 2)
+#define ARM64_FEAT_SHA1     (1ULL << 3)
+#define ARM64_FEAT_SHA256   (1ULL << 4)
+#define ARM64_FEAT_CRC32    (1ULL << 5)
+#define ARM64_FEAT_LSE      (1ULL << 6)
+#define ARM64_FEAT_FP16     (1ULL << 7)
+#define ARM64_FEAT_DOTPROD  (1ULL << 8)
+#define ARM64_FEAT_SVE      (1ULL << 9)
+#define ARM64_FEAT_BF16     (1ULL << 10)
+#define ARM64_FEAT_I8MM     (1ULL << 11)
+#define ARM64_FEAT_SVE2     (1ULL << 12)
+
 typedef struct {
   int cmov, cx16, lahf_lm, popcnt, sse3, ssse3, sse4_1, sse4_2;
   int avx, avx2, bmi1, bmi2, f16c, fma, lzcnt, movbe, osxsave, xcr0_ymm;
   int avx512f, avx512bw, avx512cd, avx512dq, avx512vl, xcr0_zmm;
+  int adx, aes, pclmul, sha, vnni, vbmi, vpopcntdq, bitalg, fsgsbase;
 } x64_cpu_caps;
 
 static void probe_x64_caps(x64_cpu_caps *c) {
@@ -4236,6 +4407,7 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     host_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
     c->cmov = (edx & (1u << 15)) != 0;
     c->sse3 = (ecx & (1u << 0)) != 0;
+    c->pclmul = (ecx & (1u << 1)) != 0;
     c->ssse3 = (ecx & (1u << 9)) != 0;
     c->fma = (ecx & (1u << 12)) != 0;
     c->cx16 = (ecx & (1u << 13)) != 0;
@@ -4243,6 +4415,7 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     c->sse4_2 = (ecx & (1u << 20)) != 0;
     c->movbe = (ecx & (1u << 22)) != 0;
     c->popcnt = (ecx & (1u << 23)) != 0;
+    c->aes = (ecx & (1u << 25)) != 0;
     c->osxsave = (ecx & (1u << 27)) != 0;
     c->avx = (ecx & (1u << 28)) != 0;
     c->f16c = (ecx & (1u << 29)) != 0;
@@ -4255,14 +4428,21 @@ static void probe_x64_caps(x64_cpu_caps *c) {
   }
   if (max_basic >= 7) {
     host_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+    c->fsgsbase = (ebx & (1u << 0)) != 0;
     c->bmi1 = (ebx & (1u << 3)) != 0;
     c->avx2 = (ebx & (1u << 5)) != 0;
     c->bmi2 = (ebx & (1u << 8)) != 0;
     c->avx512f = (ebx & (1u << 16)) != 0;
     c->avx512dq = (ebx & (1u << 17)) != 0;
+    c->adx = (ebx & (1u << 19)) != 0;
     c->avx512cd = (ebx & (1u << 28)) != 0;
+    c->sha = (ebx & (1u << 29)) != 0;
     c->avx512bw = (ebx & (1u << 30)) != 0;
     c->avx512vl = (ebx & (1u << 31)) != 0;
+    c->vbmi = (ecx & (1u << 1)) != 0;
+    c->vnni = (ecx & (1u << 11)) != 0;
+    c->bitalg = (ecx & (1u << 12)) != 0;
+    c->vpopcntdq = (ecx & (1u << 14)) != 0;
   }
   host_cpuid(0x80000000u, 0, &max_ext, &ebx, &ecx, &edx);
   if (max_ext >= 0x80000001u) {
@@ -4270,6 +4450,27 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     c->lahf_lm = (ecx & (1u << 0)) != 0;
     c->lzcnt = (ecx & (1u << 5)) != 0;
   }
+}
+
+static uint64_t x64_caps_to_feature_mask(const x64_cpu_caps *c) {
+  uint64_t m = 0;
+  int v2 = c->cmov && c->cx16 && c->lahf_lm && c->popcnt && c->sse3 && c->ssse3 && c->sse4_1 && c->sse4_2;
+  int v3 = v2 && c->avx && c->avx2 && c->bmi1 && c->bmi2 && c->f16c && c->fma && c->lzcnt && c->movbe && c->osxsave && c->xcr0_ymm;
+  int v4 = v3 && c->avx512f && c->avx512bw && c->avx512cd && c->avx512dq && c->avx512vl && c->xcr0_zmm;
+  if (v2) m |= X64_FEAT_V2;
+  if (v3) m |= X64_FEAT_V3;
+  if (v4) m |= X64_FEAT_V4;
+  if (c->adx) m |= X64_FEAT_ADX;
+  if (c->aes) m |= X64_FEAT_AES;
+  if (c->pclmul) m |= X64_FEAT_PCLMUL;
+  if (c->sha) m |= X64_FEAT_SHA;
+  if (c->vnni && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VNNI;
+  if (c->vbmi && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VBMI;
+  if (c->vpopcntdq && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VPOPCNTDQ;
+  if (c->bitalg && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_BITALG;
+  if (c->cx16) m |= X64_FEAT_CX16;
+  if (c->fsgsbase) m |= X64_FEAT_FSGSBASE;
+  return m;
 }
 
 static void append_missing(char *buf, size_t cap, int *count, const char *name) {
@@ -4328,6 +4529,69 @@ static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   return -1;
 }
 
+static int check_host_features(uint64_t required_mask, char *detail, size_t detail_cap) {
+  if (required_mask == 0) return 0;
+  x64_cpu_caps c;
+  probe_x64_caps(&c);
+  uint64_t have = x64_caps_to_feature_mask(&c);
+  uint64_t miss = required_mask & ~have;
+  if (miss == 0) return 0;
+  char missing[256];
+  missing[0] = 0;
+  int n = 0;
+  const struct { uint64_t bit; const char *name; } defs[] = {
+    {X64_FEAT_V2, "v2"}, {X64_FEAT_V3, "v3"}, {X64_FEAT_V4, "v4"},
+    {X64_FEAT_ADX, "adx"}, {X64_FEAT_AES, "aes"}, {X64_FEAT_PCLMUL, "pclmul"},
+    {X64_FEAT_SHA, "sha"}, {X64_FEAT_VNNI, "vnni"}, {X64_FEAT_VBMI, "vbmi"},
+    {X64_FEAT_VPOPCNTDQ, "vpopcntdq"}, {X64_FEAT_BITALG, "bitalg"},
+    {X64_FEAT_CX16, "cx16"}, {X64_FEAT_FSGSBASE, "fsgsbase"},
+  };
+  for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
+    if ((miss & defs[i].bit) != 0) append_missing(missing, sizeof missing, &n, defs[i].name);
+  }
+  if (n == 0) {
+    snprintf(missing, sizeof missing, "0x%llx", (unsigned long long)miss);
+  }
+  snprintf(detail, detail_cap, "missing required CPU features: %s", missing);
+  return -1;
+}
+
+static int parse_required_features(const char *arg, uint64_t *out_mask) {
+  if (arg == NULL || *arg == '\0') { *out_mask = 0; return 0; }
+  if (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X')) {
+    char *end = NULL;
+    unsigned long long val = strtoull(arg, &end, 16);
+    if (end == NULL || *end != '\0') return -1;
+    *out_mask = (uint64_t)val;
+    return 0;
+  }
+  uint64_t mask = 0;
+  const char *p = arg;
+  while (*p != '\0') {
+    while (*p == ',' || *p == ' ') p++;
+    if (*p == '\0') break;
+    const char *s = p;
+    while (*p != '\0' && *p != ',' && *p != ' ') p++;
+    size_t len = (size_t)(p - s);
+    if (len == 2 && strncmp(s, "v2", 2) == 0) mask |= X64_FEAT_V2;
+    else if (len == 2 && strncmp(s, "v3", 2) == 0) mask |= X64_FEAT_V3;
+    else if (len == 2 && strncmp(s, "v4", 2) == 0) mask |= X64_FEAT_V4;
+    else if (len == 3 && strncmp(s, "adx", 3) == 0) mask |= X64_FEAT_ADX;
+    else if (len == 3 && strncmp(s, "aes", 3) == 0) mask |= X64_FEAT_AES;
+    else if (len == 6 && strncmp(s, "pclmul", 6) == 0) mask |= X64_FEAT_PCLMUL;
+    else if (len == 3 && strncmp(s, "sha", 3) == 0) mask |= X64_FEAT_SHA;
+    else if (len == 4 && strncmp(s, "vnni", 4) == 0) mask |= X64_FEAT_VNNI;
+    else if (len == 4 && strncmp(s, "vbmi", 4) == 0) mask |= X64_FEAT_VBMI;
+    else if (len == 9 && strncmp(s, "vpopcntdq", 9) == 0) mask |= X64_FEAT_VPOPCNTDQ;
+    else if (len == 6 && strncmp(s, "bitalg", 6) == 0) mask |= X64_FEAT_BITALG;
+    else if (len == 4 && strncmp(s, "cx16", 4) == 0) mask |= X64_FEAT_CX16;
+    else if (len == 8 && strncmp(s, "fsgsbase", 8) == 0) mask |= X64_FEAT_FSGSBASE;
+    else return -1;
+  }
+  *out_mask = mask;
+  return 0;
+}
+
 static int x64_modrm_extra_bytes(const uint8_t *bytes, uint64_t len, uint64_t pos) {
   if (pos >= len) return -1;
   uint8_t modrm = bytes[pos];
@@ -4361,18 +4625,21 @@ static int scan_x64_required_isa(
     uint64_t len,
     int strict,
     int *out_level,
+    uint64_t *out_feat_mask,
     char *err,
     size_t err_cap) {
   uint64_t pos = 0;
   int level = ISA_LEVEL_V1;
+  uint64_t feat_mask = 0;
   while (pos < len) {
     uint64_t start = pos;
-    int has66 = 0, hasF3 = 0, rexW = 0, pfx_count = 0;
+    int has66 = 0, hasF3 = 0, hasF2 = 0, rexW = 0, pfx_count = 0;
     while (pos < len && pfx_count < 15) {
       uint8_t b = bytes[pos];
       if (b == 0x66) { has66 = 1; pos++; pfx_count++; continue; }
       if (b == 0xf3) { hasF3 = 1; pos++; pfx_count++; continue; }
-      if (b == 0xf2 || b == 0x2e || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 || b == 0xf0 || b == 0x67) {
+      if (b == 0xf2) { hasF2 = 1; pos++; pfx_count++; continue; }
+      if (b == 0x2e || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 || b == 0xf0 || b == 0x67) {
         pos++; pfx_count++; continue;
       }
       break;
@@ -4388,9 +4655,19 @@ static int scan_x64_required_isa(
         level = ISA_LEVEL_V4;
         break;
       }
-      uint8_t map = (uint8_t)(bytes[pos + 1] & 7u);
+      uint8_t p1 = bytes[pos + 1];
+      uint8_t p2 = bytes[pos + 2];
+      uint8_t map = (uint8_t)(p1 & 7u);
+      uint8_t pp = (uint8_t)(p2 & 3u);
+      int evexW = (p2 & 0x80u) != 0;
       uint8_t op = bytes[pos + 4];
       level = ISA_LEVEL_V4;
+      if (map == 2 && pp == 1) {
+        if (op >= 0x50 && op <= 0x53) feat_mask |= X64_FEAT_VNNI;
+        if (!evexW && (op == 0x8d || op == 0x75 || op == 0x7d)) feat_mask |= X64_FEAT_VBMI;
+        if (op == 0x55) feat_mask |= X64_FEAT_VPOPCNTDQ;
+        if (op == 0x54 || op == 0x8f) feat_mask |= X64_FEAT_BITALG;
+      }
       pos += 5;
       int extra = x64_modrm_extra_bytes(bytes, len, pos);
       if (extra < 0) {
@@ -4406,13 +4683,14 @@ static int scan_x64_required_isa(
       continue;
     }
     if (lead == 0xc5 || lead == 0xc4) {
-      uint8_t map = 1, op = 0;
+      uint8_t map = 1, pp = 0, op = 0;
       if (lead == 0xc5) {
         if (pos + 3 > len) {
           if (strict) { snprintf(err, err_cap, "truncated VEX2 at 0x%llx", (unsigned long long)start); return -1; }
           if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
           break;
         }
+        pp = (uint8_t)(bytes[pos + 1] & 3u);
         op = bytes[pos + 2];
         pos += 3;
       } else {
@@ -4422,11 +4700,15 @@ static int scan_x64_required_isa(
           break;
         }
         map = (uint8_t)(bytes[pos + 1] & 0x1fu);
+        pp = (uint8_t)(bytes[pos + 2] & 3u);
         op = bytes[pos + 3];
         pos += 4;
       }
       int req = is_vex_kmask_opcode(map, op) ? ISA_LEVEL_V4 : ISA_LEVEL_V3;
       if (req > level) level = req;
+      if (map == 2 && pp == 1 && op >= 0xdb && op <= 0xdf) feat_mask |= X64_FEAT_AES;
+      else if (map == 3 && pp == 1 && op == 0xdf) feat_mask |= X64_FEAT_AES;
+      else if (map == 3 && pp == 1 && op == 0x44) feat_mask |= X64_FEAT_PCLMUL;
       if (map == 1 && op == 0x77) continue;
       int extra = x64_modrm_extra_bytes(bytes, len, pos);
       if (extra < 0) {
@@ -4461,8 +4743,21 @@ static int scan_x64_required_isa(
           if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A at 0x%llx", (unsigned long long)start); return -1; }
           break;
         }
-        pos++;
-        if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+        uint8_t op3 = bytes[pos++];
+        if (op2 == 0x38 && op3 == 0xf6 && (has66 || hasF3)) {
+          feat_mask |= X64_FEAT_ADX;
+        } else if (op2 == 0x38 && has66 && op3 >= 0xdb && op3 <= 0xdf) {
+          feat_mask |= X64_FEAT_AES;
+        } else if (op2 == 0x3a && has66 && op3 == 0xdf) {
+          feat_mask |= X64_FEAT_AES;
+        } else if (op2 == 0x3a && has66 && op3 == 0x44) {
+          feat_mask |= X64_FEAT_PCLMUL;
+        } else if ((op2 == 0x38 && !has66 && !hasF2 && !hasF3 && op3 >= 0xc8 && op3 <= 0xcd) ||
+                   (op2 == 0x3a && !has66 && !hasF2 && !hasF3 && op3 == 0xcc)) {
+          feat_mask |= X64_FEAT_SHA;
+        } else {
+          if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+        }
         int extra = x64_modrm_extra_bytes(bytes, len, pos);
         if (extra < 0) {
           if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A ModRM at 0x%llx", (unsigned long long)start); return -1; }
@@ -4479,6 +4774,10 @@ static int scan_x64_required_isa(
         if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
       } else if (hasF3 && op2 == 0xb8) {
         if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+      } else if (op2 == 0xc7 && rexW && pos < len && (((bytes[pos] >> 3) & 7u) == 1u)) {
+        feat_mask |= X64_FEAT_CX16;
+      } else if (hasF3 && op2 == 0xae && pos < len && (((bytes[pos] >> 3) & 7u) <= 3u)) {
+        feat_mask |= X64_FEAT_FSGSBASE;
       }
       if (op2 >= 0x80 && op2 <= 0x8f) {
         pos += 4;
@@ -4579,29 +4878,44 @@ static int scan_x64_required_isa(
     break;
   }
   *out_level = level;
+  if (out_feat_mask != NULL) {
+    if (level >= ISA_LEVEL_V2) feat_mask |= X64_FEAT_V2;
+    if (level >= ISA_LEVEL_V3) feat_mask |= X64_FEAT_V3;
+    if (level >= ISA_LEVEL_V4) feat_mask |= X64_FEAT_V4;
+    *out_feat_mask = feat_mask;
+  }
+  return 0;
+}
+
+static uint64_t arm64_pinned_gated_envelope_len(const uint8_t *bytes, uint64_t len) {
+  (void)bytes;
+  (void)len;
   return 0;
 }
 
 static int print_probe_features(void) {
   x64_cpu_caps c;
   probe_x64_caps(&c);
+  uint64_t fmask = x64_caps_to_feature_mask(&c);
   char d[128];
   int has_v2 = check_host_isa(ISA_LEVEL_V2, d, sizeof d) == 0;
   int has_v3 = check_host_isa(ISA_LEVEL_V3, d, sizeof d) == 0;
   int has_v4 = check_host_isa(ISA_LEVEL_V4, d, sizeof d) == 0;
-  printf("{\"ok\":true,\"arch\":\"linux-x86_64\",\"levels\":[\"x86-64-v1\"");
+  printf("{\"ok\":true,\"arch\":\"linux-x86_64\",\"feature_mask\":%llu,\"levels\":[\"x86-64-v1\"",
+         (unsigned long long)fmask);
   if (has_v2) printf(",\"x86-64-v2\"");
   if (has_v3) printf(",\"x86-64-v3\"");
   if (has_v4) printf(",\"x86-64-v4\"");
   printf("],\"features\":[");
   const struct { const char *name; int on; } list[] = {
-    {"abm", c.lzcnt}, {"avx", c.avx}, {"avx2", c.avx2},
+    {"abm", c.lzcnt}, {"adx", c.adx}, {"aes", c.aes}, {"avx", c.avx}, {"avx2", c.avx2},
+    {"avx512_bitalg", c.bitalg}, {"avx512_vbmi", c.vbmi}, {"avx512_vnni", c.vnni}, {"avx512_vpopcntdq", c.vpopcntdq},
     {"avx512bw", c.avx512bw}, {"avx512cd", c.avx512cd}, {"avx512dq", c.avx512dq},
     {"avx512f", c.avx512f}, {"avx512vl", c.avx512vl},
     {"bmi1", c.bmi1}, {"bmi2", c.bmi2}, {"cmov", c.cmov}, {"cx16", c.cx16},
-    {"f16c", c.f16c}, {"fma", c.fma}, {"lahf_lm", c.lahf_lm}, {"lzcnt", c.lzcnt},
-    {"movbe", c.movbe}, {"osxsave", c.osxsave}, {"popcnt", c.popcnt},
-    {"sse3", c.sse3}, {"sse4_1", c.sse4_1}, {"sse4_2", c.sse4_2}, {"ssse3", c.ssse3},
+    {"f16c", c.f16c}, {"fma", c.fma}, {"fsgsbase", c.fsgsbase}, {"lahf_lm", c.lahf_lm}, {"lzcnt", c.lzcnt},
+    {"movbe", c.movbe}, {"osxsave", c.osxsave}, {"pclmul", c.pclmul}, {"popcnt", c.popcnt},
+    {"sha", c.sha}, {"sse3", c.sse3}, {"sse4_1", c.sse4_1}, {"sse4_2", c.sse4_2}, {"ssse3", c.ssse3},
     {"xcr0_ymm", c.xcr0_ymm}, {"xcr0_zmm", c.xcr0_zmm}
   };
   int first = 1;
@@ -4614,6 +4928,45 @@ static int print_probe_features(void) {
   return 0;
 }
 #else
+#define ARM64_FEAT_ASIMD    (1ULL << 0)
+#define ARM64_FEAT_AES      (1ULL << 1)
+#define ARM64_FEAT_PMULL    (1ULL << 2)
+#define ARM64_FEAT_SHA1     (1ULL << 3)
+#define ARM64_FEAT_SHA256   (1ULL << 4)
+#define ARM64_FEAT_CRC32    (1ULL << 5)
+#define ARM64_FEAT_LSE      (1ULL << 6)
+#define ARM64_FEAT_FP16     (1ULL << 7)
+#define ARM64_FEAT_DOTPROD  (1ULL << 8)
+#define ARM64_FEAT_SVE      (1ULL << 9)
+#define ARM64_FEAT_BF16     (1ULL << 10)
+#define ARM64_FEAT_I8MM     (1ULL << 11)
+#define ARM64_FEAT_SVE2     (1ULL << 12)
+
+static uint64_t probe_arm64_feature_mask(void) {
+  uint64_t m = 0;
+#if defined(__aarch64__)
+  unsigned long h1 = getauxval(AT_HWCAP);
+  unsigned long h2 = 0;
+#ifdef AT_HWCAP2
+  h2 = getauxval(AT_HWCAP2);
+#endif
+  if (h1 & (1UL << 1)) m |= ARM64_FEAT_ASIMD;
+  if (h1 & (1UL << 3)) m |= ARM64_FEAT_AES;
+  if (h1 & (1UL << 4)) m |= ARM64_FEAT_PMULL;
+  if (h1 & (1UL << 5)) m |= ARM64_FEAT_SHA1;
+  if (h1 & (1UL << 6)) m |= ARM64_FEAT_SHA256;
+  if (h1 & (1UL << 7)) m |= ARM64_FEAT_CRC32;
+  if (h1 & (1UL << 8)) m |= ARM64_FEAT_LSE;
+  if (h1 & (1UL << 10)) m |= ARM64_FEAT_FP16;
+  if (h1 & (1UL << 20)) m |= ARM64_FEAT_DOTPROD;
+  if (h1 & (1UL << 22)) m |= ARM64_FEAT_SVE;
+  if (h2 & (1UL << 1)) m |= ARM64_FEAT_SVE2;
+  if (h2 & (1UL << 13)) m |= ARM64_FEAT_I8MM;
+  if (h2 & (1UL << 14)) m |= ARM64_FEAT_BF16;
+#endif
+  return m;
+}
+
 static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   (void)required_level;
 #if defined(__aarch64__)
@@ -4629,29 +4982,176 @@ static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   return 0;
 }
 
+static int check_host_features(uint64_t required_mask, char *detail, size_t detail_cap) {
+  if (required_mask == 0) return 0;
+  uint64_t have = probe_arm64_feature_mask();
+  uint64_t miss = required_mask & ~have;
+  if (miss == 0) return 0;
+  snprintf(detail, detail_cap, "missing required AArch64 CPU features (mask 0x%llx)", (unsigned long long)miss);
+  return -1;
+}
+
+static int parse_required_features(const char *arg, uint64_t *out_mask) {
+  if (arg == NULL || *arg == '\0') { *out_mask = 0; return 0; }
+  if (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X')) {
+    char *end = NULL;
+    unsigned long long val = strtoull(arg, &end, 16);
+    if (end == NULL || *end != '\0') return -1;
+    *out_mask = (uint64_t)val;
+    return 0;
+  }
+  uint64_t mask = 0;
+  const char *p = arg;
+  while (*p != '\0') {
+    while (*p == ',' || *p == ' ') p++;
+    if (*p == '\0') break;
+    const char *s = p;
+    while (*p != '\0' && *p != ',' && *p != ' ') p++;
+    size_t len = (size_t)(p - s);
+    if (len == 5 && strncmp(s, "asimd", 5) == 0) mask |= ARM64_FEAT_ASIMD;
+    else if (len == 3 && strncmp(s, "aes", 3) == 0) mask |= ARM64_FEAT_AES;
+    else if (len == 5 && strncmp(s, "pmull", 5) == 0) mask |= ARM64_FEAT_PMULL;
+    else if (len == 4 && strncmp(s, "sha1", 4) == 0) mask |= ARM64_FEAT_SHA1;
+    else if (len == 6 && strncmp(s, "sha256", 6) == 0) mask |= ARM64_FEAT_SHA256;
+    else if (len == 5 && strncmp(s, "crc32", 5) == 0) mask |= ARM64_FEAT_CRC32;
+    else if (len == 3 && strncmp(s, "lse", 3) == 0) mask |= ARM64_FEAT_LSE;
+    else if (len == 4 && strncmp(s, "fp16", 4) == 0) mask |= ARM64_FEAT_FP16;
+    else if (len == 7 && strncmp(s, "dotprod", 7) == 0) mask |= ARM64_FEAT_DOTPROD;
+    else if (len == 3 && strncmp(s, "sve", 3) == 0) mask |= ARM64_FEAT_SVE;
+    else if (len == 4 && strncmp(s, "bf16", 4) == 0) mask |= ARM64_FEAT_BF16;
+    else if (len == 4 && strncmp(s, "i8mm", 4) == 0) mask |= ARM64_FEAT_I8MM;
+    else if (len == 4 && strncmp(s, "sve2", 4) == 0) mask |= ARM64_FEAT_SVE2;
+    else return -1;
+  }
+  *out_mask = mask;
+  return 0;
+}
+
 static int scan_x64_required_isa(
     const uint8_t *bytes,
     uint64_t len,
     int strict,
     int *out_level,
+    uint64_t *out_feat_mask,
     char *err,
     size_t err_cap) {
-  (void)bytes;
-  (void)len;
-  (void)strict;
-  (void)err;
-  (void)err_cap;
+  if (strict && (len & 3u) != 0) {
+    snprintf(err, err_cap, "AArch64 code length is not a multiple of 4");
+    return -1;
+  }
+  uint64_t mask = 0;
+  uint64_t limit = len & ~3ULL;
+  for (uint64_t off = 0; off < limit; off += 4) {
+    uint32_t w = (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8) |
+                 ((uint32_t)bytes[off + 2] << 16) | ((uint32_t)bytes[off + 3] << 24);
+    if (((w >> 25) & 0xfu) == 0x2u) { mask |= ARM64_FEAT_SVE; continue; }
+    if ((w & 0x7fe0e000u) == 0x1ac04000u) { mask |= ARM64_FEAT_CRC32; continue; }
+    if ((w & 0xffffcc00u) == 0x4e284800u) { mask |= ARM64_FEAT_AES; continue; }
+    if ((w & 0xbfe0fc00u) == 0x0ee0e000u) { mask |= ARM64_FEAT_PMULL; continue; }
+    if ((w & 0xff208c00u) == 0x5e000000u || (w & 0xffffec00u) == 0x5e280800u) { mask |= ARM64_FEAT_SHA1; continue; }
+    if ((w & 0xff208c00u) == 0x5e004000u || (w & 0xfffffc00u) == 0x5e282800u) { mask |= ARM64_FEAT_SHA256; continue; }
+    if ((w & 0x3b200c00u) == 0x38200000u || (w & 0x3fa07c00u) == 0x08a07c00u || (w & 0xbfe07c00u) == 0x08207c00u) {
+      mask |= ARM64_FEAT_LSE; continue;
+    }
+    if ((w & 0x9fa0fc00u) == 0x0e809400u || (w & 0x9f80f400u) == 0x0f80e000u) { mask |= ARM64_FEAT_DOTPROD; continue; }
+    if ((w & 0xdfa0f400u) == 0x4e80a400u || (w & 0xbfa0fc00u) == 0x0e809c00u) { mask |= ARM64_FEAT_I8MM; continue; }
+    if ((w & 0xbf60fc00u) == 0x2e40fc00u || (w & 0xbf60fc00u) == 0x2e40ec00u) { mask |= ARM64_FEAT_BF16; continue; }
+    if ((w & 0x5fe0fc00u) == 0x1ee02800u || (w & 0xbf60fc00u) == 0x0e401400u) { mask |= ARM64_FEAT_FP16; continue; }
+  }
   *out_level = ISA_LEVEL_V1;
+  if (out_feat_mask != NULL) *out_feat_mask = mask;
+  return 0;
+}
+
+static const uint8_t ARM64_PIE_GATED_ENVELOPE_PIN[400] = {
+  0xe9, 0x03, 0x40, 0xf9, 0xea, 0x63, 0x29, 0x8b, 0x4a, 0x41, 0x00, 0x91, 0x4b, 0x85, 0x40, 0xf8,
+  0xeb, 0xff, 0xff, 0xb5, 0x0c, 0x00, 0x80, 0xd2, 0x0d, 0x00, 0x80, 0xd2, 0x4e, 0x3d, 0xc1, 0xa8,
+  0xce, 0x00, 0x00, 0xb4, 0xdf, 0x41, 0x00, 0xf1, 0xec, 0x01, 0x8c, 0x9a, 0xdf, 0x69, 0x00, 0xf1,
+  0xed, 0x01, 0x8d, 0x9a, 0xfa, 0xff, 0xff, 0x17, 0x0e, 0x00, 0x80, 0xd2, 0x4c, 0x00, 0x08, 0x36,
+  0xce, 0x01, 0x40, 0xb2, 0x4c, 0x00, 0x18, 0x36, 0xce, 0x01, 0x7f, 0xb2, 0x4c, 0x00, 0x20, 0x36,
+  0xce, 0x01, 0x7e, 0xb2, 0x4c, 0x00, 0x28, 0x36, 0xce, 0x01, 0x7d, 0xb2, 0x4c, 0x00, 0x30, 0x36,
+  0xce, 0x01, 0x7c, 0xb2, 0x4c, 0x00, 0x38, 0x36, 0xce, 0x01, 0x7b, 0xb2, 0x4c, 0x00, 0x40, 0x36,
+  0xce, 0x01, 0x7a, 0xb2, 0x4c, 0x00, 0x50, 0x36, 0xce, 0x01, 0x79, 0xb2, 0x4c, 0x00, 0xa0, 0x36,
+  0xce, 0x01, 0x78, 0xb2, 0x4c, 0x00, 0xb0, 0x36, 0xce, 0x01, 0x77, 0xb2, 0x4d, 0x00, 0x70, 0x36,
+  0xce, 0x01, 0x76, 0xb2, 0x4d, 0x00, 0x68, 0x36, 0xce, 0x01, 0x75, 0xb2, 0x4d, 0x00, 0x08, 0x36,
+  0xce, 0x01, 0x74, 0xb2, 0xe9, 0xff, 0xff, 0xf0, 0x29, 0x01, 0x3c, 0x91, 0x2f, 0x41, 0x40, 0xa9,
+  0xc9, 0x01, 0x0f, 0x8a, 0x3f, 0x01, 0x0f, 0xeb, 0x61, 0x01, 0x00, 0x54, 0x09, 0x40, 0x82, 0xd2,
+  0xff, 0x01, 0x09, 0xea, 0x60, 0x01, 0x00, 0x54, 0x31, 0x50, 0xbf, 0x04, 0x31, 0xfe, 0x44, 0xd3,
+  0x31, 0x06, 0x00, 0xd1, 0x29, 0x00, 0x80, 0xd2, 0x29, 0x21, 0xd1, 0x9a, 0x1f, 0x02, 0x09, 0xea,
+  0x81, 0x00, 0x00, 0x54, 0xc0, 0x0f, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4,
+  0x00, 0x00, 0x80, 0xd2, 0x61, 0x78, 0x00, 0x10, 0x02, 0x00, 0x82, 0xd2, 0xe8, 0x07, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0xe1, 0x03, 0x00, 0xaa, 0x1f, 0x00, 0x00, 0xf1, 0x4a, 0x00, 0x00, 0x54,
+  0x01, 0x00, 0x80, 0xd2, 0x60, 0x77, 0x00, 0x10, 0x3a, 0x00, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa,
+  0x14, 0x00, 0x80, 0xd2, 0x7f, 0x02, 0x00, 0xf1, 0x6a, 0x00, 0x00, 0x54, 0xf3, 0x03, 0x13, 0xcb,
+  0x34, 0x00, 0x80, 0xd2, 0x75, 0x36, 0x01, 0x10, 0x49, 0x01, 0x80, 0x52, 0xa9, 0x02, 0x00, 0x39,
+  0xf6, 0x03, 0x15, 0xaa, 0x4a, 0x01, 0x80, 0xd2, 0x6b, 0x0a, 0xca, 0x9a, 0x6c, 0xcd, 0x0a, 0x9b,
+  0x8c, 0xc1, 0x00, 0x11, 0xac, 0xfe, 0x1f, 0x38, 0xf3, 0x03, 0x0b, 0xaa, 0x73, 0xff, 0xff, 0xb5,
+  0x74, 0x00, 0x00, 0xb4, 0xa9, 0x05, 0x80, 0x52, 0xa9, 0xfe, 0x1f, 0x38, 0x20, 0x00, 0x80, 0xd2,
+  0xe1, 0x03, 0x15, 0xaa, 0xc2, 0x02, 0x15, 0xcb, 0x42, 0x04, 0x00, 0x91, 0x08, 0x08, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4,
+};
+
+static const uint8_t ARM64_PIE_BTI_GATED_ENVELOPE_PIN[404] = {
+  0x5f, 0x24, 0x03, 0xd5, 0xe9, 0x03, 0x40, 0xf9, 0xea, 0x63, 0x29, 0x8b, 0x4a, 0x41, 0x00, 0x91,
+  0x4b, 0x85, 0x40, 0xf8, 0xeb, 0xff, 0xff, 0xb5, 0x0c, 0x00, 0x80, 0xd2, 0x0d, 0x00, 0x80, 0xd2,
+  0x4e, 0x3d, 0xc1, 0xa8, 0xce, 0x00, 0x00, 0xb4, 0xdf, 0x41, 0x00, 0xf1, 0xec, 0x01, 0x8c, 0x9a,
+  0xdf, 0x69, 0x00, 0xf1, 0xed, 0x01, 0x8d, 0x9a, 0xfa, 0xff, 0xff, 0x17, 0x0e, 0x00, 0x80, 0xd2,
+  0x4c, 0x00, 0x08, 0x36, 0xce, 0x01, 0x40, 0xb2, 0x4c, 0x00, 0x18, 0x36, 0xce, 0x01, 0x7f, 0xb2,
+  0x4c, 0x00, 0x20, 0x36, 0xce, 0x01, 0x7e, 0xb2, 0x4c, 0x00, 0x28, 0x36, 0xce, 0x01, 0x7d, 0xb2,
+  0x4c, 0x00, 0x30, 0x36, 0xce, 0x01, 0x7c, 0xb2, 0x4c, 0x00, 0x38, 0x36, 0xce, 0x01, 0x7b, 0xb2,
+  0x4c, 0x00, 0x40, 0x36, 0xce, 0x01, 0x7a, 0xb2, 0x4c, 0x00, 0x50, 0x36, 0xce, 0x01, 0x79, 0xb2,
+  0x4c, 0x00, 0xa0, 0x36, 0xce, 0x01, 0x78, 0xb2, 0x4c, 0x00, 0xb0, 0x36, 0xce, 0x01, 0x77, 0xb2,
+  0x4d, 0x00, 0x70, 0x36, 0xce, 0x01, 0x76, 0xb2, 0x4d, 0x00, 0x68, 0x36, 0xce, 0x01, 0x75, 0xb2,
+  0x4d, 0x00, 0x08, 0x36, 0xce, 0x01, 0x74, 0xb2, 0x09, 0xff, 0xff, 0x90, 0x29, 0x01, 0x3c, 0x91,
+  0x2f, 0x41, 0x40, 0xa9, 0xc9, 0x01, 0x0f, 0x8a, 0x3f, 0x01, 0x0f, 0xeb, 0x61, 0x01, 0x00, 0x54,
+  0x09, 0x40, 0x82, 0xd2, 0xff, 0x01, 0x09, 0xea, 0x60, 0x01, 0x00, 0x54, 0x31, 0x50, 0xbf, 0x04,
+  0x31, 0xfe, 0x44, 0xd3, 0x31, 0x06, 0x00, 0xd1, 0x29, 0x00, 0x80, 0xd2, 0x29, 0x21, 0xd1, 0x9a,
+  0x1f, 0x02, 0x09, 0xea, 0x81, 0x00, 0x00, 0x54, 0xc0, 0x0f, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0x41, 0xf8, 0x0f, 0x10, 0x02, 0x00, 0x82, 0xd2,
+  0xe8, 0x07, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xe1, 0x03, 0x00, 0xaa, 0x1f, 0x00, 0x00, 0xf1,
+  0x4a, 0x00, 0x00, 0x54, 0x01, 0x00, 0x80, 0xd2, 0x40, 0xf7, 0x0f, 0x10, 0x39, 0x00, 0x00, 0x94,
+  0xf3, 0x03, 0x00, 0xaa, 0x14, 0x00, 0x80, 0xd2, 0x7f, 0x02, 0x00, 0xf1, 0x6a, 0x00, 0x00, 0x54,
+  0xf3, 0x03, 0x13, 0xcb, 0x34, 0x00, 0x80, 0xd2, 0x55, 0xb6, 0x10, 0x10, 0x49, 0x01, 0x80, 0x52,
+  0xa9, 0x02, 0x00, 0x39, 0xf6, 0x03, 0x15, 0xaa, 0x4a, 0x01, 0x80, 0xd2, 0x6b, 0x0a, 0xca, 0x9a,
+  0x6c, 0xcd, 0x0a, 0x9b, 0x8c, 0xc1, 0x00, 0x11, 0xac, 0xfe, 0x1f, 0x38, 0xf3, 0x03, 0x0b, 0xaa,
+  0x73, 0xff, 0xff, 0xb5, 0x74, 0x00, 0x00, 0xb4, 0xa9, 0x05, 0x80, 0x52, 0xa9, 0xfe, 0x1f, 0x38,
+  0x20, 0x00, 0x80, 0xd2, 0xe1, 0x03, 0x15, 0xaa, 0xc2, 0x02, 0x15, 0xcb, 0x42, 0x04, 0x00, 0x91,
+  0x08, 0x08, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4,
+};
+
+/* Skip scanning the exact pinned AArch64 gated startup envelope (whose conditional `rdvl`
+ * only runs after `AT_HWCAP` confirms SVE), while still scanning all code after it. */
+static uint64_t arm64_pinned_gated_envelope_len(const uint8_t *bytes, uint64_t len) {
+  if (len >= sizeof(ARM64_PIE_GATED_ENVELOPE_PIN) &&
+      memcmp(bytes, ARM64_PIE_GATED_ENVELOPE_PIN, sizeof(ARM64_PIE_GATED_ENVELOPE_PIN)) == 0) {
+    return (uint64_t)sizeof(ARM64_PIE_GATED_ENVELOPE_PIN);
+  }
+  if (len >= sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN) &&
+      memcmp(bytes, ARM64_PIE_BTI_GATED_ENVELOPE_PIN, sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN)) == 0) {
+    return (uint64_t)sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN);
+  }
   return 0;
 }
 
 static int print_probe_features(void) {
-  int asimd = 1;
-#if defined(__aarch64__)
-  asimd = (getauxval(AT_HWCAP) & (1UL << 1)) != 0;
-#endif
-  printf("{\"ok\":true,\"arch\":\"%s\",\"levels\":[\"armv8-a\"],\"features\":[%s]}\n",
-         GUEST_ARCH_NAME, asimd ? "\"asimd\"" : "");
+  uint64_t fmask = probe_arm64_feature_mask();
+  printf("{\"ok\":true,\"arch\":\"%s\",\"feature_mask\":%llu,\"levels\":[\"armv8-a\"],\"features\":[",
+         GUEST_ARCH_NAME, (unsigned long long)fmask);
+  const struct { const char *name; uint64_t bit; } list[] = {
+    {"aes", ARM64_FEAT_AES}, {"asimd", ARM64_FEAT_ASIMD}, {"bf16", ARM64_FEAT_BF16},
+    {"crc32", ARM64_FEAT_CRC32}, {"dotprod", ARM64_FEAT_DOTPROD}, {"fp16", ARM64_FEAT_FP16},
+    {"i8mm", ARM64_FEAT_I8MM}, {"lse", ARM64_FEAT_LSE}, {"pmull", ARM64_FEAT_PMULL},
+    {"sha1", ARM64_FEAT_SHA1}, {"sha256", ARM64_FEAT_SHA256}, {"sve", ARM64_FEAT_SVE},
+    {"sve2", ARM64_FEAT_SVE2},
+  };
+  int first = 1;
+  for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+    if ((fmask & list[i].bit) == 0) continue;
+    printf("%s\"%s\"", first ? "" : ",", list[i].name);
+    first = 0;
+  }
+  printf("]}\n");
   return 0;
 }
 #endif
@@ -5160,16 +5660,85 @@ static int run_safe_flush_cov(
   return 0;
 }
 
+/* Create an isolated read-only stdin descriptor (anonymous pipe for <= 4096 B, or a sealed
+ * anonymous memfd for larger inputs) so the guest never inherits a host file descriptor or
+ * host inode as fd 0 (preventing fchmod/ftruncate/utimensat on host files). */
+static int open_isolated_stdin_fd(const uint8_t *input, uint64_t input_len) {
+  if (input_len <= 4096) {
+    int p[2] = {-1, -1};
+    if (pipe2(p, O_CLOEXEC) != 0) return -1;
+    uint64_t off = 0;
+    while (off < input_len) {
+      ssize_t n = write(p[1], input + off, (size_t)(input_len - off));
+      if (n <= 0) {
+        if (n < 0 && errno == EINTR) continue;
+        close(p[0]);
+        close(p[1]);
+        return -1;
+      }
+      off += (uint64_t)n;
+    }
+    close(p[1]);
+    return p[0];
+  }
+#ifdef SYS_memfd_create
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef MFD_ALLOW_SEALING
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_GROW 0x0004
+#define F_SEAL_WRITE 0x0008
+#endif
+  int mfd = (int)syscall(SYS_memfd_create, "zerolang-stdin", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (mfd >= 0) {
+    uint64_t off = 0;
+    while (off < input_len) {
+      size_t chunk = (input_len - off) > (1u << 20) ? (1u << 20) : (size_t)(input_len - off);
+      ssize_t n = write(mfd, input + off, chunk);
+      if (n <= 0) {
+        if (n < 0 && errno == EINTR) continue;
+        close(mfd);
+        return -1;
+      }
+      off += (uint64_t)n;
+    }
+    if (lseek(mfd, 0, SEEK_SET) != 0) {
+      close(mfd);
+      return -1;
+    }
+    (void)fcntl(mfd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
+    return mfd;
+  }
+#endif
+  return -1;
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
+  const char *require_features_arg = NULL;
   const char *safe_write_target = NULL, *safe_write_root = NULL, *safe_mkdir_target = NULL;
   const char *safe_flush_stage = NULL, *safe_flush_dest = NULL;
   const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
   const char *dump_input_path = NULL;
   int rw_input = 0;
+  guest_net_cfg net_cfg;
+  memset(&net_cfg, 0, sizeof net_cfg);
+  int ready_fd = -1;
+  const char *ready_file_path = NULL;
+  uint64_t ready_timeout_ms = 5000;
+  uint64_t max_fds = 8;
+  int max_fds_explicit = 0;
 #if GUEST_SUPPORTS_ENTRY_REGS
   uint32_t entry_regs_mask = 0;
   uint32_t entry_regs_relative = 0;
@@ -5273,8 +5842,28 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
+    else if (strcmp(a, "--require-features") == 0) require_features_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
+    else if (strcmp(a, "--net") == 0) {
+      if (guest_net_parse_arg(v, &net_cfg) != 0) return fail(2, "usage", v);
+    }
+    else if (strcmp(a, "--ready-fd") == 0) {
+      uint64_t rfd = 0;
+      if (parse_u64(v, &rfd) != 0 || rfd < 3 || rfd > 1023) return fail(2, "usage", v);
+      ready_fd = (int)rfd;
+    }
+    else if (strcmp(a, "--ready-file") == 0) {
+      ready_file_path = v;
+    }
+    else if (strcmp(a, "--ready-timeout-ms") == 0) {
+      if (parse_u64(v, &ready_timeout_ms) != 0 || ready_timeout_ms < 50 || ready_timeout_ms > 120000)
+        return fail(2, "bad-limit", a);
+    }
+    else if (strcmp(a, "--max-fds") == 0) {
+      if (parse_u64(v, &max_fds) != 0 || max_fds < 8 || max_fds > 1024) return fail(2, "bad-limit", a);
+      max_fds_explicit = 1;
+    }
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
     else if (strcmp(a, "--argv") == 0) {
       if (extra_argc >= MAX_ARGV - 1) return fail(2, "too-many-arguments", "--argv");
@@ -5493,6 +6082,10 @@ int main(int argc, char **argv) {
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
   }
+  uint64_t flag_feat_mask = 0;
+  if (require_features_arg != NULL && parse_required_features(require_features_arg, &flag_feat_mask) != 0) {
+    return fail(2, "usage", require_features_arg);
+  }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
   if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
   if (expected_arch != NULL && strcmp(expected_arch, GUEST_ARCH_NAME) != 0) {
@@ -5528,6 +6121,26 @@ int main(int argc, char **argv) {
       return fail(2, "unknown-syscall", bad_syscall);
   } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
+  }
+  if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
+    return fail(2, "net-grant-required", "networking syscalls require --net loopback or --net loopback-port=<g>[:<h>]");
+  }
+  if (declared_has_fs_mutation_syscall() && output_path == NULL && !g_is_runtime_profile) {
+    return fail(2, "output-dir-required", "filesystem mutation syscalls require --output-dir");
+  }
+  if (net_cfg.mode != GUEST_NET_NONE) {
+    if (!max_fds_explicit) {
+      max_fds = GUEST_NET_DEFAULT_FDS;
+    } else if (max_fds > GUEST_NET_MAX_FDS) {
+      return fail(2, "bad-limit", "--max-fds must be <= 32 when --net is active");
+    }
+  }
+  if (net_cfg.mode != GUEST_NET_NONE && !require_namespaces) {
+    return fail(2, "net-requires-namespaces", "--net requires unprivileged namespaces (refused with --allow-no-namespaces)");
+  }
+  if (ready_file_path != NULL && ready_fd < 0) {
+    ready_fd = open(ready_file_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (ready_fd < 0) return fail(2, "setup", "cannot open --ready-file");
   }
   if (elf_path == NULL) {
     /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
@@ -5593,11 +6206,12 @@ int main(int argc, char **argv) {
       return fail(2, "rss-limit-exceeded", detail);
     }
   }
-  /* Enforce host CPU ISA capability gate: max(flag_isa_level, scanned_level). */
+  /* Enforce host CPU ISA + optional feature capability gate. */
   int scanned_level = ISA_LEVEL_V1;
+  uint64_t scanned_feat_mask = 0;
   char scan_err[160] = {0};
   if (elf_path == NULL) {
-    if (scan_x64_required_isa(code, code_len, !unverified, &scanned_level, scan_err, sizeof scan_err) != 0) {
+    if (scan_x64_required_isa(code, code_len, !unverified, &scanned_level, &scanned_feat_mask, scan_err, sizeof scan_err) != 0) {
       return fail(2, "cpu-scan-undecodable", scan_err);
     }
   } else {
@@ -5612,19 +6226,31 @@ int main(int argc, char **argv) {
       }
       uint64_t seg_end = seg->file_off + seg->file_size;
       if (start_off < seg_end && seg_end <= code_len) {
-        int seg_level = ISA_LEVEL_V1;
-        scan_x64_required_isa(code + start_off, seg_end - start_off, 0, &seg_level, scan_err, sizeof scan_err);
-        if (seg_level > scanned_level) scanned_level = seg_level;
+        if (image.entry >= seg->base && image.entry < seg->base + seg->file_size) {
+          start_off += arm64_pinned_gated_envelope_len(code + start_off, seg_end - start_off);
+        }
+        if (start_off < seg_end) {
+          int seg_level = ISA_LEVEL_V1;
+          uint64_t seg_mask = 0;
+          scan_x64_required_isa(code + start_off, seg_end - start_off, 0, &seg_level, &seg_mask, scan_err, sizeof scan_err);
+          if (seg_level > scanned_level) scanned_level = seg_level;
+          scanned_feat_mask |= seg_mask;
+        }
       }
     }
   }
   int required_level = flag_isa_level > scanned_level ? flag_isa_level : scanned_level;
+  uint64_t required_feat_mask = flag_feat_mask | scanned_feat_mask;
   if (scan_isa_only) {
-    printf("{\"ok\":true,\"isa\":\"%s\"}\n", isa_level_name(required_level));
+    printf("{\"ok\":true,\"isa\":\"%s\",\"features_mask\":%llu}\n",
+           isa_level_name(required_level), (unsigned long long)required_feat_mask);
     return 0;
   }
   char cpu_detail[320] = {0};
   if (check_host_isa(required_level, cpu_detail, sizeof cpu_detail) != 0) {
+    return fail(2, "cpu-feature-missing", cpu_detail);
+  }
+  if (check_host_features(required_feat_mask, cpu_detail, sizeof cpu_detail) != 0) {
     return fail(2, "cpu-feature-missing", cpu_detail);
   }
   /* A breakpoint the caller named has to land on a byte the guest can execute, and that is
@@ -5655,7 +6281,7 @@ int main(int argc, char **argv) {
     if (probe < 0) return fail(2, "output-unreadable", output_path);
     close(probe);
   }
-  int in_fd = open(stdin_path != NULL ? stdin_path : "/dev/null", O_RDONLY);
+  int in_fd = open_isolated_stdin_fd(input, input_len);
   if (in_fd < 0) return fail(2, "setup", "stdin");
 
   void *shared = mmap((void *)(uintptr_t)SHARE_BASE, PAGE, PROT_READ | PROT_WRITE,
@@ -5688,21 +6314,97 @@ int main(int argc, char **argv) {
                cg_reason, probe_landlock_abi() ? "true" : "false");
       return fail(2, "memory-boundary-unavailable", cap_detail);
     }
+  } else if (net_cfg.mode != GUEST_NET_NONE) {
+    /* When delegated cgroup v2 memory control is available, attach networked guests best-effort so
+     * kernel socket/slab memory (kmem) is accounted alongside user RSS under `memory.max`.
+     * Setting `mem_enforcement = MEM_ENFORCE_CGROUP_V2` ensures the child PID is actually attached
+     * via `cgroup_attach_and_verify` and OOM events / leaf cleanup run cleanly. When unavailable,
+     * per-netns somaxconn=4, tcp_rmem/wmem=16KiB, RLIMIT_NOFILE<=32 (default 16), and setsockopt
+     * SO_RCVBUF/SO_SNDBUF traps still bound worst-case kernel socket memory under ~2-4 MiB. */
+    char cg_reason[192] = {0};
+    if (cgroup_create_and_configure(cgroup_root, rss_bytes, &cg, cg_reason, sizeof cg_reason) == 0) {
+      g_active_cg = &cg;
+      atexit(cgroup_atexit_cleanup);
+      mem_enforcement = MEM_ENFORCE_CGROUP_V2;
+    }
   }
 
-  /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
-   * namespace. A host that cannot provide them is a setup error unless the caller said
-   * the run may go ahead without them. */
+  /* When no memory cgroup v2 leaf is attached for a `--net` guest, deduct the worst-case kernel
+   * TCP socket-buffer memory (live sockets, queued unaccepted sockets, paired closed-client
+   * closing/orphan buffers, relay sockets, and TIME_WAIT buckets) directly from the guest's
+   * `RLIMIT_AS` budget and reject the run closed if the remaining user budget is below
+   * `GUEST_NET_MIN_USER_RSS_BYTES` (4 MiB). This guarantees `RLIMIT_AS + kernel_socket_kmem <=
+   * rss_bytes` even with zero cgroup delegation. */
+  uint64_t effective_rss_bytes = rss_bytes;
+  if (net_cfg.mode != GUEST_NET_NONE && mem_enforcement != MEM_ENFORCE_CGROUP_V2) {
+    int has_relay = (net_cfg.mode == GUEST_NET_LOOPBACK_PORT);
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes_ex(max_fds, has_relay);
+    if (rss_bytes <= net_kmem_reserve || rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
+      return fail(2, "memory-budget-too-small",
+                  "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");
+    }
+    effective_rss_bytes = rss_bytes - net_kmem_reserve;
+  }
+
+  /* Before entering the isolated network namespace, bind the optional loopback-port host
+   * listener socket on 127.0.0.1:<host_port> in the host network namespace. */
+  int host_listen_fd = -1;
+  uint16_t bound_host_port = 0;
+  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
+    if (guest_net_bind_host_listener(net_cfg.host_port, &host_listen_fd, &bound_host_port) != 0) {
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "cannot bind loopback host listener port");
+    }
+  }
+
+  /* Create namespaces before fork so the guest is PID 1 of its own PID namespace.
+   * When a loopback-port relay is active, split CLONE_NEWPID after spawning the isolated
+   * relay child so guest exit does not trigger kernel SIGKILL on the draining relay child. */
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
-  long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
-                                    CLONE_NEWUTS | CLONE_NEWPID);
+  int split_pid_ns = net_cfg.mode == GUEST_NET_LOOPBACK_PORT;
+  unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
+                           (split_pid_ns ? 0UL : (unsigned long)CLONE_NEWPID);
+  long ns = syscall(SYS_unshare, ns_flags);
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
+    if (host_listen_fd >= 0) close(host_listen_fd);
     cgroup_cleanup(&cg);
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
   }
   int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
+  if (net_cfg.mode != GUEST_NET_NONE) {
+    if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {
+      if (host_listen_fd >= 0) close(host_listen_fd);
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "failed to initialize loopback interface inside guest netns");
+    }
+    if (guest_net_apply_netns_limits() != 0) {
+      if (host_listen_fd >= 0) close(host_listen_fd);
+      cgroup_cleanup(&cg);
+      return fail(2, "net-limits-unavailable", "failed to enforce per-netns TCP socket buffer and backlog limits");
+    }
+  }
+  int relay_ctl_fd = -1;
+  int relay_ack_fd = -1;
+  uint64_t eff_timeout_ms_pre = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
+  if (split_pid_ns) {
+    uint64_t eff_ready_ms = ready_timeout_ms < eff_timeout_ms_pre ? ready_timeout_ms : eff_timeout_ms_pre;
+    if (guest_net_spawn_relay(host_listen_fd, bound_host_port, net_cfg.guest_port, ready_fd, eff_ready_ms,
+                              &relay_ctl_fd, &relay_ack_fd, &g_relay_pid) != 0) {
+      close(host_listen_fd);
+      host_listen_fd = -1;
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "failed to spawn isolated loopback relay child");
+    }
+    close(host_listen_fd);
+    host_listen_fd = -1;
+    if (syscall(SYS_unshare, CLONE_NEWPID) != 0) {
+      guest_net_stop_relay(&g_relay_pid, &relay_ctl_fd, &relay_ack_fd, ready_fd, "setup", "CLONE_NEWPID failed");
+      cgroup_cleanup(&cg);
+      return fail(2, "namespaces-unavailable", "the guest needs unprivileged PID namespaces");
+    }
+  }
 
   /* An empty root for this run, created after the namespaces so it belongs to them. Back it
    * with a private size- and inode-limited tmpfs when the namespace allows mounting so a
@@ -5885,6 +6587,14 @@ int main(int argc, char **argv) {
       if (read(cg_sync[0], &go, 1) != 1 || go != 'G') _exit(125);
       close(cg_sync[0]);
     }
+    if (host_listen_fd >= 0) {
+      close(host_listen_fd);
+      host_listen_fd = -1;
+    }
+    if (ready_fd >= 0) {
+      close(ready_fd);
+      ready_fd = -1;
+    }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
@@ -5918,9 +6628,15 @@ int main(int argc, char **argv) {
     plan.root_tmpfs = root_tmpfs;
     plan.fixture_dir = fixture_path;
     plan.output_dir = output_staged ? output_stage : NULL;
+    plan.max_fds = max_fds;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
-    plan.rss_bytes = rss_bytes;
-    plan.max_virtual_bytes = max_virtual_bytes_given ? max_virtual_bytes : 0;
+    plan.rss_bytes = effective_rss_bytes;
+    plan.max_virtual_bytes = max_virtual_bytes_given
+        ? (mem_enforcement != MEM_ENFORCE_CGROUP_V2 && net_cfg.mode != GUEST_NET_NONE &&
+                   max_virtual_bytes > effective_rss_bytes
+               ? effective_rss_bytes
+               : max_virtual_bytes)
+        : 0;
     plan.foreign_abi = foreign_abi;
     plan.foreign_sig = foreign_sig;
     plan.caller_stack_bytes = caller_stack_bytes;
@@ -5978,7 +6694,7 @@ int main(int argc, char **argv) {
   run_state st;
   memset(&st, 0, sizeof st);
   st.outcome = OUT_NONE;
-  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? rss_bytes : 0;
+  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? effective_rss_bytes : 0;
   st.out.limit = stdout_cap;
   st.err.limit = stderr_cap;
   /* The capture stops one byte past what the case expects, which is enough to tell a longer write
@@ -6011,6 +6727,17 @@ int main(int argc, char **argv) {
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   kill(-pid, SIGKILL);
+  guest_net_stop_relay(
+      &g_relay_pid,
+      &relay_ctl_fd,
+      &relay_ack_fd,
+      ready_fd,
+      st.timed_out ? "timeout" : OUTCOMES[st.outcome],
+      "guest stopped before listening");
+  if (ready_fd >= 0) {
+    close(ready_fd);
+    ready_fd = -1;
+  }
   /* Read cgroup v2 `memory.events` BEFORE tearing down the transient leaf so OOM attribution
    * is strictly event-based (`oom_kill > 0 || oom_group_kill > 0`) rather than guessed from
    * `SIGKILL` alone. Always remove the transient cgroup before returning on any path. */

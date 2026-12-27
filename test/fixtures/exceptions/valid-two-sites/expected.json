@@ -3,7 +3,7 @@
   "verify": {
     "status": 0,
     "ok": true,
-    "code": "verified",
+    "code": "verified-with-waivers",
     "waived_by": "first-byte",
     "waivers": [
       "first-byte",

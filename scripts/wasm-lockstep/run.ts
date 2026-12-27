@@ -76,7 +76,11 @@ function checkNanMode(v: bigint, mode: ValueCheckMode): boolean {
 }
 
 function runNodeInterp(c: CorpusCase): EngineOutcome {
-  const decoded = decodeWasmModule(c.wasm);
+  const features =
+    c.wasmFeatures !== undefined && c.wasmFeatures.includes("tail-call")
+      ? { tailCall: true as const, relaxedSimd: false as const }
+      : undefined;
+  const decoded = decodeWasmModule(c.wasm, features !== undefined ? { features } : undefined);
   if (!decoded.ok) return { trapped: true, detail: `decode: ${decoded.error}` };
   const instRes = instantiateModule(decoded.module, {
     limits: { fuel: 5_000_000, timeoutMs: 10_000, maxMemoryBytes: 16 * 1024 * 1024, maxCallDepth: 256 },
@@ -116,6 +120,9 @@ function runStrictInterp(strictBin: string, wasmPath: string, c: CorpusCase): En
     "--max-depth",
     "256",
   ];
+  if (c.wasmFeatures !== undefined && c.wasmFeatures.length > 0) {
+    args.push("--wasm-features", c.wasmFeatures.join(","));
+  }
   for (const a of c.args) {
     const formatted = a.type === "i64" ? BigInt.asIntN(64, a.value).toString(10) : String(a.value | 0);
     args.push("--arg", `${a.type}:${formatted}`);
@@ -142,7 +149,7 @@ function runWasmtime(wasmtimeBin: string, wasmPath: string, c: CorpusCase): Engi
   const args: string[] = [
     "run",
     "-W",
-    "threads=y,shared-memory=y,memory64=y",
+    "threads=y,shared-memory=y,memory64=y,tail-call=y",
     "--invoke",
     c.exportName,
     "--",

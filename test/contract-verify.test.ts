@@ -428,18 +428,27 @@ test("a span with no bound in the tracked domain is refused", () => {
 const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
+  { id: "core-arm64/fmt_i64_dec", code: "contract-unsupported" },
   { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
   { id: "core/memchr_sse2", code: "opcode-not-allowed" },
   { id: "core/memcmp_sse2", code: "opcode-not-allowed" },
   { id: "core/sort_u64", code: "contract-unsupported" },
+  { id: "core-arm64/sort_u64", code: "contract-unsupported" },
   { id: "core/strnlen_sse2", code: "opcode-not-allowed" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
+  { id: "geom-arm64/mesh_aabb", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_smooth_normals", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_tangents_accum", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_tangents_ortho", code: "non-monotone-back-edge" },
   { id: "geom/bvh_build_sah", code: "capacity-overflow" },
   { id: "geom/bvh_traverse", code: "capacity-overflow" },
   { id: "geom/grid_traverse", code: "capacity-overflow" },
+  { id: "geom/mesh_aabb", code: "capacity-overflow" },
+  { id: "geom/mesh_smooth_normals", code: "capacity-overflow" },
   { id: "geom/ray_aabb", code: "capacity-overflow" },
+  { id: "geom/ray_heightfield", code: "capacity-overflow" },
   { id: "geom/ray_tri", code: "capacity-overflow" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
   /* The SIMD img bundles declare zerolang-simd-v1, so the v1 leaf profile refuses them.
@@ -451,9 +460,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_aces", code: "opcode-not-allowed" },
   { id: "img/tonemap_agx", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  { id: "img/write_png_stream", code: "capacity-overflow" },
   // The math routines declare zerolang-simd-v1. The v1 leaf profile refuses the ones over
   // its leaf maximum for their size, and the rest by instruction class. The SIMD profile
   // proves them in catalog-3d-math.test.ts.
+  { id: "math/exp_f32", code: "capacity-overflow" },
+  { id: "math/log_f32", code: "capacity-overflow" },
   { id: "math/mat4_lookat", code: "capacity-overflow" },
   { id: "math/mat4_mul", code: "opcode-not-allowed" },
   { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
@@ -461,6 +473,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "math/onb_frisvad", code: "capacity-overflow" },
   { id: "math/pow_f32", code: "capacity-overflow" },
   { id: "math/sincos_f32", code: "capacity-overflow" },
+  { id: "math/smoothstep_f32", code: "opcode-not-allowed" },
   { id: "math/vec3_cross", code: "opcode-not-allowed" },
   { id: "math/vec3_dot", code: "opcode-not-allowed" },
   { id: "math/vec3_norm", code: "opcode-not-allowed" },
@@ -483,9 +496,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/brdf_ggx_sample", code: "capacity-overflow" },
   { id: "shade/brdf_lambert", code: "opcode-not-allowed" },
   { id: "shade/bump_perturb", code: "opcode-not-allowed" },
+  { id: "shade/fbm_ridged_2d", code: "capacity-overflow" },
   { id: "shade/fresnel_schlick", code: "opcode-not-allowed" },
   { id: "shade/mis_power", code: "opcode-not-allowed" },
+  { id: "shade/noise_grad_2d", code: "capacity-overflow" },
   { id: "shade/noise_grad_3d", code: "capacity-overflow" },
+  { id: "shade/sky_atmosphere", code: "capacity-overflow" },
   { id: "shade/sky_nishita", code: "capacity-overflow" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
@@ -538,6 +554,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "http/req_line_method", code: "capacity-overflow" },
   { id: "net/ipv4_parse", code: "capacity-overflow" },
   { id: "time/rfc3339_date_valid", code: "capacity-overflow" },
+  { id: "audio/biquad_filter_stereo", code: "capacity-overflow" },
+  { id: "audio/f32_to_s16_stereo", code: "opcode-not-allowed" },
+  { id: "audio/mix_add_gain_f32", code: "opcode-not-allowed" },
+  { id: "phys/aabb2d_overlap_mtv", code: "capacity-overflow" },
+  { id: "phys/verlet_step_2d", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

@@ -1,0 +1,115 @@
+; adler32_avx2(rdi = buf, rsi = len) -> eax = (s2 << 16) | s1
+; Hand-authored AVX2 machine code for zerolang-avx2-v1 (no compiler, no assembler)
+0000: 48 83 ec 20                   ; sub rsp, 32
+0004: 48 b8 20 1f 1e 1d 1c 1b 1a 19 ; movabs rax, 0x191a1b1c1d1e1f20  ; weights [32..25]
+000e: 48 89 04 24                   ; mov [rsp], rax
+0012: 48 b8 18 17 16 15 14 13 12 11 ; movabs rax, 0x1112131415161718  ; weights [24..17]
+001c: 48 89 44 24 08                ; mov [rsp+8], rax
+0021: 48 b8 10 0f 0e 0d 0c 0b 0a 09 ; movabs rax, 0x090a0b0c0d0e0f10  ; weights [16..9]
+002b: 48 89 44 24 10                ; mov [rsp+16], rax
+0030: 48 b8 08 07 06 05 04 03 02 01 ; movabs rax, 0x0102030405060708  ; weights [8..1]
+003a: 48 89 44 24 18                ; mov [rsp+24], rax
+003f: c5 fe 6f 0c 24                ; vmovdqu ymm1, [rsp]
+0044: 48 83 c4 20                   ; add rsp, 32
+0048: 41 ba 01 00 00 00             ; mov r10d, 1
+004e: 45 31 db                      ; xor r11d, r11d
+0051: 31 c9                         ; xor ecx, ecx
+0053: 49 89 f0                      ; mov r8, rsi
+0056: 49 83 e0 e0                   ; and r8, -32
+005a: 41 b9 80 00 00 00             ; mov r9d, 128
+0060: c5 fd ef c0                   ; vpxor ymm0, ymm0, ymm0
+0064: c5 e5 ef db                   ; vpxor ymm3, ymm3, ymm3
+0068: c5 cd ef f6                   ; vpxor ymm6, ymm6, ymm6
+006c: c4 c1 79 6e ea                ; vmovd xmm5, r10d
+; avx_loop:
+0071: 4c 39 c1                      ; cmp rcx, r8
+0074: 0f 83 c5 00 00 00             ; jae avx_flush (+197 -> 013f)
+007a: c5 fe 6f 24 0f                ; vmovdqu ymm4, [rdi+rcx]
+007f: c5 cd fe f5                   ; vpaddd ymm6, ymm6, ymm5
+0083: c5 dd f6 f8                   ; vpsadbw ymm7, ymm4, ymm0
+0087: c5 d5 fe ef                   ; vpaddd ymm5, ymm5, ymm7
+008b: c4 e2 5d 04 e1                ; vpmaddubsw ymm4, ymm4, ymm1
+0090: c5 dd 61 f8                   ; vpunpcklwd ymm7, ymm4, ymm0
+0094: c5 dd 69 e0                   ; vpunpckhwd ymm4, ymm4, ymm0
+0098: c5 e5 fe df                   ; vpaddd ymm3, ymm3, ymm7
+009c: c5 e5 fe dc                   ; vpaddd ymm3, ymm3, ymm4
+00a0: 48 83 c1 20                   ; add rcx, 32
+00a4: 41 ff c9                      ; dec r9d
+00a7: 0f 85 8d 00 00 00             ; jnz skip_flush (+141 -> 013a)
+00ad: c5 cd 72 f6 05                ; vpslld ymm6, ymm6, 5
+00b2: c5 e5 fe de                   ; vpaddd ymm3, ymm3, ymm6
+00b6: c4 e3 7d 39 ef 01             ; vextracti128 xmm7, ymm5, 1
+00bc: c5 c1 fe fd                   ; vpaddd xmm7, xmm7, xmm5
+00c0: c5 f9 70 e7 ee                ; vpshufd xmm4, xmm7, 0xee
+00c5: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+00c9: c5 f9 70 e7 55                ; vpshufd xmm4, xmm7, 0x55
+00ce: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+00d2: c4 c1 79 7e fa                ; vmovd r10d, xmm7
+00d7: c4 e3 7d 39 df 01             ; vextracti128 xmm7, ymm3, 1
+00dd: c5 c1 fe fb                   ; vpaddd xmm7, xmm7, xmm3
+00e1: c5 f9 70 e7 ee                ; vpshufd xmm4, xmm7, 0xee
+00e6: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+00ea: c5 f9 70 e7 55                ; vpshufd xmm4, xmm7, 0x55
+00ef: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+00f3: c5 f9 7e f8                   ; vmovd eax, xmm7
+00f7: 41 01 c3                      ; add r11d, eax
+00fa: ba 71 80 07 80                ; mov edx, 0x80078071
+00ff: 44 89 d0                      ; mov eax, r10d
+0102: 48 0f af c2                   ; imul rax, rdx
+0106: 48 c1 e8 2f                   ; shr rax, 47
+010a: 69 c0 f1 ff 00 00             ; imul eax, eax, 65521
+0110: 41 29 c2                      ; sub r10d, eax
+0113: 44 89 d8                      ; mov eax, r11d
+0116: 48 0f af c2                   ; imul rax, rdx
+011a: 48 c1 e8 2f                   ; shr rax, 47
+011e: 69 c0 f1 ff 00 00             ; imul eax, eax, 65521
+0124: 41 29 c3                      ; sub r11d, eax
+0127: c5 e5 ef db                   ; vpxor ymm3, ymm3, ymm3
+012b: c5 cd ef f6                   ; vpxor ymm6, ymm6, ymm6
+012f: c4 c1 79 6e ea                ; vmovd xmm5, r10d
+0134: 41 b9 80 00 00 00             ; mov r9d, 128
+; skip_flush:
+013a: e9 32 ff ff ff                ; jmp avx_loop (-206 -> 0071)
+; avx_flush:
+013f: c5 cd 72 f6 05                ; vpslld ymm6, ymm6, 5
+0144: c5 e5 fe de                   ; vpaddd ymm3, ymm3, ymm6
+0148: c4 e3 7d 39 ef 01             ; vextracti128 xmm7, ymm5, 1
+014e: c5 c1 fe fd                   ; vpaddd xmm7, xmm7, xmm5
+0152: c5 f9 70 e7 ee                ; vpshufd xmm4, xmm7, 0xee
+0157: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+015b: c5 f9 70 e7 55                ; vpshufd xmm4, xmm7, 0x55
+0160: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+0164: c4 c1 79 7e fa                ; vmovd r10d, xmm7
+0169: c4 e3 7d 39 df 01             ; vextracti128 xmm7, ymm3, 1
+016f: c5 c1 fe fb                   ; vpaddd xmm7, xmm7, xmm3
+0173: c5 f9 70 e7 ee                ; vpshufd xmm4, xmm7, 0xee
+0178: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+017c: c5 f9 70 e7 55                ; vpshufd xmm4, xmm7, 0x55
+0181: c5 c1 fe fc                   ; vpaddd xmm7, xmm7, xmm4
+0185: c5 f9 7e f8                   ; vmovd eax, xmm7
+0189: 41 01 c3                      ; add r11d, eax
+; tail_loop:
+018c: 48 39 f1                      ; cmp rcx, rsi
+018f: 73 0f                         ; jae final_reduce (+15 -> 01a0)
+0191: 0f b6 04 0f                   ; movzx eax, byte [rdi+rcx]
+0195: 41 01 c2                      ; add r10d, eax
+0198: 45 01 d3                      ; add r11d, r10d
+019b: 48 ff c1                      ; inc rcx
+019e: eb ec                         ; jmp tail_loop (-20 -> 018c)
+; final_reduce:
+01a0: ba 71 80 07 80                ; mov edx, 0x80078071
+01a5: 44 89 d0                      ; mov eax, r10d
+01a8: 48 0f af c2                   ; imul rax, rdx
+01ac: 48 c1 e8 2f                   ; shr rax, 47
+01b0: 69 c0 f1 ff 00 00             ; imul eax, eax, 65521
+01b6: 41 29 c2                      ; sub r10d, eax
+01b9: 44 89 d8                      ; mov eax, r11d
+01bc: 48 0f af c2                   ; imul rax, rdx
+01c0: 48 c1 e8 2f                   ; shr rax, 47
+01c4: 69 c0 f1 ff 00 00             ; imul eax, eax, 65521
+01ca: 41 29 c3                      ; sub r11d, eax
+01cd: 44 89 d8                      ; mov eax, r11d
+01d0: c1 e0 10                      ; shl eax, 16
+01d3: 44 09 d0                      ; or eax, r10d
+01d6: c5 f8 77                      ; vzeroupper
+01d9: c3                            ; ret

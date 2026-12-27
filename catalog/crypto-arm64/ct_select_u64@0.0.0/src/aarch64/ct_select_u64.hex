@@ -1,0 +1,6 @@
+0000: 1f 00 00 f1 ; cmp x0, #0
+0004: 20 10 82 9a ; csel x0, x1, x2, ne
+0008: 01 00 80 d2 ; movz x1, #0
+000c: 02 00 80 d2 ; movz x2, #0
+0010: ff 03 1f eb ; cmp xzr, xzr
+0014: c0 03 5f d6 ; ret

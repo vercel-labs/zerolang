@@ -1,0 +1,15 @@
+; json/depth_delta (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (0..255) -> rax = +1 for '{'/'[', -1 for '}'/']', else 0
+0000: b8 01 00 00 00       ; mov eax, 1
+0005: 83 ff 7b             ; cmp edi, 0x7b
+0008: 74 19                ; je done
+000a: 83 ff 5b             ; cmp edi, 0x5b
+000d: 74 14                ; je done
+000f: 83 ff 7d             ; cmp edi, 0x7d
+0012: 74 08                ; je ret_neg
+0014: 83 ff 5d             ; cmp edi, 0x5d
+0017: 74 03                ; je ret_neg
+0019: 31 c0                ; xor eax, eax
+001b: c3                   ; ret
+001c: 48 c7 c0 ff ff ff ff ; ret_neg: mov rax, -1
+0023: c3                   ; done: ret

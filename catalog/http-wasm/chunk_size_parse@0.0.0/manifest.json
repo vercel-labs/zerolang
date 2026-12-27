@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "http-wasm/chunk_size_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2dab12d96f35e813a3b633bd6598c1776421ba9bceee40a623e11bfaac6dea6b",
+    "intent.md": "sha256:9c90066d680eef3afde26a0a1997abaf0e84867a9fdec9003a8a5fabc4a3dddd",
+    "src/wasm32/chunk_size_parse.hex": "sha256:95e9d44090957ddc36765e152c57d347318115b015069d43a47d30edfd67b4b9",
+    "tests/public.json": "sha256:21705621630d458cf09b00165b4eeb8d77ba1358d5c33d01045d2604d0a4f7e7",
+    "wasm32/convention.md": "sha256:d18e58ff739830a4d91be1fa6bb0385ff31a413d177f66331421b60ffd4229b2",
+    "wasm32/proof-card.md": "sha256:94c47ac1c94a0e1274249575c8632de12dd65e9d562d9eb3740be709b343c5c0"
+  },
+  "bundle_digest": "sha256:49b9ce0a76a7a5c7645121180ef512cfb059aa9eed931cd98e7f76e8b1da3504",
+  "tests_digest": "sha256:48a1dd8f986ab7083b4dfc927f2a08111aaec68b156b5d50343634a4ece656ec"
+}

@@ -507,7 +507,11 @@ test("differential check against V8 across all Core, SIMD, NaN, and trap corpus 
 
   for (const c of corpus) {
     // Run our interpreter
-    const dec = decodeWasmModule(c.wasm);
+    const features =
+      c.wasmFeatures !== undefined && c.wasmFeatures.includes("tail-call")
+        ? { tailCall: true as const, relaxedSimd: false as const }
+        : undefined;
+    const dec = decodeWasmModule(c.wasm, features !== undefined ? { features } : undefined);
     assert.equal(dec.ok, true, `${c.id}: decode failed`);
     if (!dec.ok) continue;
 
@@ -590,6 +594,7 @@ test("interpreter compiles under scriptc --strict and matches Node byte-for-byte
       "trap/i64_div_s_overflow",
       "trap/mem_oob_ea_overflow",
       "trap/indirect_sig_mismatch",
+      "tail-call/deep-recursion-2000",
     ]);
 
     let idx = 0;
@@ -598,6 +603,9 @@ test("interpreter compiles under scriptc --strict and matches Node byte-for-byte
       const wasmPath = join(tempDir, `case-${idx++}.wasm`);
       writeFileSync(wasmPath, c.wasm);
       const args: string[] = ["--wasm", wasmPath, "--invoke", c.exportName, "--profile"];
+      if (c.wasmFeatures !== undefined && c.wasmFeatures.length > 0) {
+        args.push("--wasm-features", c.wasmFeatures.join(","));
+      }
       for (const a of c.args) args.push("--arg", `${a.type}:${a.value.toString(10)}`);
 
       const nodeRun = spawnSync(process.execPath, [join(ROOT, "src/wasm/interp/runner.ts"), ...args], {

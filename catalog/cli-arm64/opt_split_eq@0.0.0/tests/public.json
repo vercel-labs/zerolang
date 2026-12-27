@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "index": -1
+      }
+    },
+    {
+      "name": "no_eq",
+      "buffers": {
+        "arg": "2d2d766572626f7365"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "index": -1
+      }
+    },
+    {
+      "name": "only_eq",
+      "buffers": {
+        "arg": "3d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "eq_first",
+      "buffers": {
+        "arg": "3d76616c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "eq_last",
+      "buffers": {
+        "arg": "6b65793d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "index": 3
+      }
+    },
+    {
+      "name": "key_eq_val",
+      "buffers": {
+        "arg": "484f4d453d2f746d70"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "index": 4
+      }
+    },
+    {
+      "name": "multiple_eq_returns_first",
+      "buffers": {
+        "arg": "613d623d63"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "index": 1
+      }
+    },
+    {
+      "name": "long_flag_eq",
+      "buffers": {
+        "arg": "2d2d6f75743d2f6465762f6e756c6c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "index": 5
+      }
+    }
+  ]
+}

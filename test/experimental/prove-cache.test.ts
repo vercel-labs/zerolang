@@ -399,8 +399,8 @@ test("live CLI proof cache: hit skips solver, --no-cache bypasses, --solver none
       ],
       30_000,
     );
-    assert.equal(rEmit.status, 0, rEmit.stderr);
-    assert.equal(readdirSync(tmpEmitted).length, 0, "--solver none EMITTED must never be cached");
+    assert.equal(rEmit.status, 1, rEmit.stderr);
+    assert.equal(readdirSync(tmpEmitted).length, 0, "--solver none UNPROVED must never be cached");
 
     // 5. wasm32 prove caches with resolved wasm function index and hits on second run
     const wasmArgs = [

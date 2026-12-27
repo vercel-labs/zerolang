@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/im2col_tile_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d5a26aec5fd1e94ec5e0aa949fb6318553db9f0a30567ac03e40431ec1d5a0f4",
+    "intent.md": "sha256:61d553c25bf7d4e3af44c119c14a0915dd8f65731b17d42c407034de785c1204",
+    "src/wasm32/im2col_tile_f32.hex": "sha256:d37f4159655ba3c6e63ca9bf943fd741b9d6c85112f626a7ef59d911fb0e66b8",
+    "tests/public.json": "sha256:e7b7082375b7dcac9733c0bdaf9ce9ddc197f32d2370c2f93b602455431eaf80",
+    "wasm32/convention.md": "sha256:5f332cfd99e011e2ba016c5270175f87efdcfcfd731c31ff6c68ddb9ce2d8458",
+    "wasm32/proof-card.md": "sha256:850047d67fca71c01accebe747979b2de9b60001acde4f23306dfd215f60836f"
+  },
+  "bundle_digest": "sha256:035beadcc47668f5cff6ebddc6ea35255405a2d003e21f10896dd0f6a607e110",
+  "tests_digest": "sha256:a397c6bd972ca4281f7e902ff2ac40ca8b13d6418486803721c3216ef58c5880"
+}

@@ -1,3 +1,53 @@
 {
-  "cases": []
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mmap_guarded_rejects_wx_prot",
+      "params": {
+        "addr": 0,
+        "length": 4096,
+        "prot": 7,
+        "flags": 34,
+        "fd": {
+          "u64": "0xffffffffffffffff"
+        },
+        "offset": 0
+      },
+      "returns": {
+        "mapped_addr": -22
+      }
+    },
+    {
+      "name": "mmap_guarded_rejects_zero_length",
+      "params": {
+        "addr": 0,
+        "length": 0,
+        "prot": 3,
+        "flags": 34,
+        "fd": {
+          "u64": "0xffffffffffffffff"
+        },
+        "offset": 0
+      },
+      "returns": {
+        "mapped_addr": -22
+      }
+    },
+    {
+      "name": "mmap_guarded_rejects_write_exec_prot",
+      "params": {
+        "addr": 0,
+        "length": 4096,
+        "prot": 6,
+        "flags": 34,
+        "fd": {
+          "u64": "0xffffffffffffffff"
+        },
+        "offset": 0
+      },
+      "returns": {
+        "mapped_addr": -22
+      }
+    }
+  ]
 }

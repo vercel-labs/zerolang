@@ -125,6 +125,19 @@ export const HOST_CONTEXT_LAYOUT = {
   reservedOffset: 56,
 } as const;
 
+/**
+ * Minimum byte offset from `HostContext` base where host-placed `argv[]`/`envp[]` tables
+ * may begin. Bytes `64..127` are strictly zero-initialized in base `host-abi-v1` and
+ * reserved for profile extensions (such as `HostAppInfo` in `app-v1`).
+ */
+export const HOST_CONTEXT_EXTENSION_RESERVE_BYTES = 128;
+
+/**
+ * Maximum 16-bit handle generation (`0xFFFF`). Once a slot at `HOST_HANDLE_MAX_GENERATION`
+ * is closed, that slot index is permanently retired and never wraps back to `1`.
+ */
+export const HOST_HANDLE_MAX_GENERATION = 0xffff;
+
 export const HOST_STAT_LAYOUT = {
   sizeBytes: 48,
   sizeOffset: 0,
@@ -188,6 +201,131 @@ export function unpackTaggedHandle(handle: number): UnpackedTaggedHandle | null 
   }
   if (gen === 0) return null;
   return { gen, idx, isStdio: false };
+}
+
+/**
+ * Advances a handle slot's 16-bit generation on close without wrapping.
+ * Returns the next generation in `2..0xFFFF`, or `null` when the slot has reached
+ * `HOST_HANDLE_MAX_GENERATION` and must be permanently retired.
+ */
+export function nextHandleGeneration(currentGen: number): number | null {
+  if (!Number.isInteger(currentGen) || currentGen < 1 || currentGen >= HOST_HANDLE_MAX_GENERATION) {
+    return null;
+  }
+  return currentGen + 1;
+}
+
+/** Canonical 9-kind handle taxonomy across base `host-abi-v1` and profile extensions. */
+export type HostHandleKind =
+  | "stdio"
+  | "file"
+  | "dir"
+  | "tcp_listen"
+  | "tcp_conn"
+  | "poller"
+  | "window"
+  | "audio"
+  | "gpu";
+
+export type HostHandleMatrixEntry = {
+  readonly kind: HostHandleKind;
+  readonly createdBy: readonly string[];
+  readonly permittedSlots: readonly string[];
+  readonly disposedBy: string | null;
+};
+
+export const HOST_HANDLE_KINDS: readonly HostHandleKind[] = [
+  "stdio",
+  "file",
+  "dir",
+  "tcp_listen",
+  "tcp_conn",
+  "poller",
+  "window",
+  "audio",
+  "gpu",
+];
+
+/**
+ * Frozen slot-by-kind handle operation matrix.
+ * Operations outside `permittedSlots` for a handle's kind must fail closed with `-EBADF`.
+ */
+export const HOST_HANDLE_MATRIX: readonly HostHandleMatrixEntry[] = [
+  {
+    kind: "stdio",
+    createdBy: ["_start"],
+    permittedSlots: ["host_read", "host_write", "host_fstat"],
+    disposedBy: null,
+  },
+  {
+    kind: "file",
+    createdBy: ["host_open"],
+    permittedSlots: ["host_read", "host_write", "host_fstat", "host_seek", "host_close"],
+    disposedBy: "host_close",
+  },
+  {
+    kind: "dir",
+    createdBy: ["host_dir_open"],
+    permittedSlots: ["host_dir_read", "host_dir_close"],
+    disposedBy: "host_dir_close",
+  },
+  {
+    kind: "tcp_listen",
+    createdBy: ["host_tcp_listen"],
+    permittedSlots: ["host_tcp_accept", "host_poll_ctl", "host_close"],
+    disposedBy: "host_close",
+  },
+  {
+    kind: "tcp_conn",
+    createdBy: ["host_tcp_accept", "host_tcp_connect"],
+    permittedSlots: ["host_read", "host_write", "host_tcp_shutdown", "host_poll_ctl", "host_close"],
+    disposedBy: "host_close",
+  },
+  {
+    kind: "poller",
+    createdBy: ["host_poll_create"],
+    permittedSlots: ["host_poll_ctl", "host_poll_wait", "host_close"],
+    disposedBy: "host_close",
+  },
+  {
+    kind: "window",
+    createdBy: ["host_win_create"],
+    permittedSlots: [
+      "host_win_destroy",
+      "host_win_get_info",
+      "host_win_present",
+      "host_win_set_title",
+      "host_win_set_mode",
+      "host_input_poll",
+      "host_timer_wait_until",
+      "host_dialog_open",
+      "host_dialog_save",
+    ],
+    disposedBy: "host_win_destroy",
+  },
+  {
+    kind: "audio",
+    createdBy: ["host_audio_open"],
+    permittedSlots: ["host_audio_write", "host_audio_status", "host_audio_close"],
+    disposedBy: "host_audio_close",
+  },
+  {
+    kind: "gpu",
+    createdBy: ["host_gpu_init"],
+    permittedSlots: ["host_gpu_submit", "host_gpu_readback", "host_gpu_destroy"],
+    disposedBy: "host_gpu_destroy",
+  },
+];
+
+/** Returns true iff `slotName` is permitted on a handle of kind `kind`. */
+export function isHandleSlotPermitted(kind: HostHandleKind, slotName: string): boolean {
+  for (let i = 0; i < HOST_HANDLE_MATRIX.length; i++) {
+    const entry = HOST_HANDLE_MATRIX[i]!;
+    if (entry.kind === kind) {
+      return entry.permittedSlots.includes(slotName);
+    }
+  }
+  return false;
 }
 
 export type HostSlotTier = "core" | "fs" | "net";
@@ -404,4 +542,51 @@ export function computeHostAbiSummaryDigest(): string {
     })),
   });
   return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export type HostAbiSealReadinessResult =
+  | { readonly ok: true; readonly readyToSeal: true; readonly message: string }
+  | { readonly ok: false; readonly readyToSeal: false; readonly code: string; readonly message: string };
+
+/**
+ * Plan v3 §9.2 seal gate: `host-abi-v1` remains unsealed (`HOST_ABI_SEALED === false`,
+ * `HOST_ABI_VERSION === "host-abi-v1-draft"`) until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate
+ * trials are measured (`status === "measured"`), pass with zero failures, and all 5 v1
+ * native CI cells are green.
+ */
+export function evaluateHostAbiSealReadiness(input: {
+  readonly manifestStatus: "not_measured" | "measured";
+  readonly scoreOk: boolean;
+  readonly failureCount: number;
+  readonly allNativeCellsGreen: boolean;
+}): HostAbiSealReadinessResult {
+  if (input.manifestStatus !== "measured") {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "fresh-agent-gate-unmeasured",
+      message: "cannot seal host-abi-v1 until live L0/L1/M/W Fresh-Agent Gate trials are measured",
+    };
+  }
+  if (!input.scoreOk || input.failureCount > 0) {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "fresh-agent-gate-failed",
+      message: `cannot seal host-abi-v1: Fresh-Agent Gate has ${String(input.failureCount)} failure(s)`,
+    };
+  }
+  if (!input.allNativeCellsGreen) {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "native-ci-cells-not-green",
+      message: "cannot seal host-abi-v1 until all 5 v1 native CI cells are green",
+    };
+  }
+  return {
+    ok: true,
+    readyToSeal: true,
+    message: "all Plan v3 §9.2 seal prerequisites satisfied",
+  };
 }

@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "underflow_0_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "equal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:12345",
+            "i64:12345"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "normal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i64:58"
+          ],
+          "expected": "i64:42"
+        }
+      ]
+    },
+    {
+      "name": "max_minus_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:1"
+          ],
+          "expected": "i64:-2"
+        }
+      ]
+    },
+    {
+      "name": "max_minus_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:-1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "underflow_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:-1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "high_bit",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:1"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ]
+    },
+    {
+      "name": "high_bit_underflow",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807",
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "minus_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-2401053089206453570",
+            "i64:0"
+          ],
+          "expected": "i64:-2401053089206453570"
+        }
+      ]
+    }
+  ]
+}

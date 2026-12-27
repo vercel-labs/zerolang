@@ -32,11 +32,14 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   clobberBelowRsp,
+  clearRegRelationsFor,
   copyState,
   flagsMention,
   intVal,
   isInt,
   isPtr,
+  isSInt,
+  isSyntheticRoRegionId,
   markWritten,
   normalizeState,
   ptrBases,
@@ -50,8 +53,10 @@ import {
   type FlagFact,
   type FlowState,
   type RegVal,
+  type RegionState,
 } from "./domain.ts";
-import { REG64, type LeafProfile } from "./isa-profile.ts";
+import { arm64ProfileById } from "./isa-arm64.ts";
+import { REG64, profileById, type LeafProfile } from "./isa-profile.ts";
 import { recursiveCycleParticipants } from "./recursion.ts";
 
 export type CallTarget = {
@@ -845,6 +850,26 @@ function applyContractCall(
     }
   }
 
+  const calleeProfile =
+    arch.id === "linux-aarch64"
+      ? arm64ProfileById(contract.isa_profile)
+      : profileById(contract.isa_profile);
+  if (calleeProfile === null) {
+    return {
+      ok: false,
+      violation: badCall(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `${label} to ${contract.id}@${contract.version} names unknown ISA profile "${contract.isa_profile}" for ${arch.id}`,
+        target,
+        `known ISA profile for ${arch.id}`,
+        `callee profile is "${contract.isa_profile}"`,
+        `declare a valid ${arch.id} ISA profile on ${contract.id}@${contract.version}`,
+      ),
+    };
+  }
+
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
@@ -870,9 +895,26 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
-      const maxAllowed = evalIntLimit(param.max, profile);
+      const calleeMax = evalIntLimit(param.max, calleeProfile);
+      const callerMax = evalIntLimit(param.max, profile);
+      const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
-      if (!isInt(val)) {
+      let lo: number;
+      let hi: number;
+      if (isInt(val)) {
+        lo = val.lo;
+        hi = val.hi;
+      } else if (
+        param.signed &&
+        isSInt(val) &&
+        (param.width === 64
+          ? val.width === 64
+          : param.width === 32 &&
+            (val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)))
+      ) {
+        lo = val.lo;
+        hi = val.hi;
+      } else {
         return {
           ok: false,
           violation: badCall(
@@ -887,17 +929,17 @@ function applyContractCall(
           ),
         };
       }
-      if (val.lo < param.min || val.hi > maxAllowed) {
+      if (lo < param.min || hi > maxAllowed) {
         return {
           ok: false,
           violation: badCall(
             "contract-precondition-failed",
             insn,
             `${label} precondition`,
-            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(lo)}, ${String(hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
             target,
             `${param.reg} (${param.name}): int [${String(param.min)}, ${maxLabel}]`,
-            `${param.reg}: int [${String(val.lo)}, ${String(val.hi)}]`,
+            `${param.reg}: int [${String(lo)}, ${String(hi)}]`,
             `add an explicit range guard on ${param.reg} branching to an error path when ${param.reg} < ${String(param.min)} or ${param.reg} > ${maxLabel}`,
           ),
         };
@@ -1098,8 +1140,8 @@ function applyContractCall(
         if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
           continue;
         }
-        if (baseA !== baseB) {
-          if (!basesDeclaredDisjoint(callerContract, baseA, baseB)) {
+        if (baseA !== baseB || isSyntheticRoRegionId(baseA)) {
+          if (baseA === baseB || !basesDeclaredDisjoint(callerContract, baseA, baseB)) {
             return {
               ok: false,
               violation: badCall(
@@ -1133,8 +1175,27 @@ function applyContractCall(
             ),
           };
         }
+        // For a multi-base pointer (`bases.length > 1`), `val.offHi` is bounded using the
+        // smallest candidate allocation (`minLenHi - span.lo`), which under-approximates
+        // possible interior offsets inside any larger candidate allocation `baseA`/`baseB`.
+        // Bound each multi-base pointer by that candidate allocation's own full span so an
+        // interior pointer into a larger allocation can never wrongly pass `disjoint_pairs`.
+        let effOffLoA = valA.offLo;
+        let effOffHiA = valA.offHi;
+        if (basesA.length > 1) {
+          const regA = regionLength(state, baseA, arch);
+          effOffLoA = 0;
+          effOffHiA = regA === null ? Infinity : Math.max(valA.offHi, regA.lenHi);
+        }
+        let effOffLoB = valB.offLo;
+        let effOffHiB = valB.offHi;
+        if (basesB.length > 1) {
+          const regB = regionLength(state, baseB, arch);
+          effOffLoB = 0;
+          effOffHiB = regB === null ? Infinity : Math.max(valB.offHi, regB.lenHi);
+        }
         const disjoint =
-          valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
+          effOffHiA + spanA.hi <= effOffLoB || effOffHiB + spanB.hi <= effOffLoA;
         if (!disjoint) {
           return {
             ok: false,
@@ -1142,10 +1203,10 @@ function applyContractCall(
               "aliasing-unproven",
               insn,
               "pointer disjointness",
-              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}) may overlap ${regB} [${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               target,
               `non-overlapping spans for (${regA}, ${regB})`,
-              `${regA}=[${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}), ${regB}=[${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${regA}=[${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}), ${regB}=[${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               `separate the offsets of ${regA} and ${regB} so their spans do not overlap, use distinct regions, or call an overlap-safe routine such as memmove`,
             ),
           };
@@ -1156,6 +1217,21 @@ function applyContractCall(
 
   // 5. Postcondition state update
   const next = copyState(state);
+  // Every relational fact that names a register this call rewrites is gone: the copy above carried
+  // the caller's relations across a boundary the callee either clobbered or answered in. Clearing
+  // here covers the plain call, the tail call, and the IR transfer, which all come through this
+  // function, and it covers the return registers as well as `abi.clobbers`.
+  let rewritten = 0;
+  const noteRewritten = (name: string): void => {
+    const idx = archGprIndex(arch, name);
+    if (idx >= 0 && idx < 32) rewritten |= 1 << idx;
+  };
+  for (const name of insn.writesRegs) noteRewritten(name);
+  for (const reg of contract.abi.clobbers) noteRewritten(reg);
+  for (const ret of contract.abi.returns) noteRewritten(ret.reg);
+  for (let r = 0; r < 32; r++) {
+    if ((rewritten & (1 << r)) !== 0) clearRegRelationsFor(next, r);
+  }
   next.flags = flagsAfterCall(contract, state.flags);
   // The call itself writes the return address at [rsp-8] and the callee may use the red
   // zone under it, so every value a store left below this rsp is gone.
@@ -1193,7 +1269,7 @@ function applyContractCall(
       } else if (ret.max === "profile.max_tracked") {
         hi = ret.width < 64 && !ret.signed ? Math.pow(2, ret.width) - 1 : Infinity;
       } else {
-        hi = evalIntLimit(ret.max, profile);
+        hi = evalIntLimit(ret.max, calleeProfile);
       }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
@@ -1220,6 +1296,12 @@ function applyContractCall(
       // accesses, call preconditions, disjointness checks, and return postconditions check
       // every candidate allocation's own permissions and bounds instead of collapsing them
       // onto one base.
+      //
+      // A `region: "rodata"` return may point into a static read-only segment (for example
+      // an AArch64 `adr`/`adrp+add` constant), even when a read parameter admits both
+      // `"rodata"` and a writable caller region such as `"scratch"`. Always include a
+      // dedicated read-only static region for `"rodata"` returns so argument provenance
+      // can never make a returned read-only constant appear writable.
       const sources = pointerReturnSources(state, contract, ret.region, arch);
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
@@ -1229,7 +1311,70 @@ function applyContractCall(
       let lenHi = Infinity;
       let maxLenHi = 0;
       let minBaseAlign = Infinity;
-      if (sources.length === 0) {
+      const isStaticRoReturn = ret.region === "rodata";
+      const candidateBases: string[] = [];
+      let allRelated = true;
+      let allUnitScale = true;
+      for (const source of sources) {
+        if (source.lenLo > source.lenHi) {
+          validBounds = false;
+        }
+        if (source.lenHi < lenHi) {
+          lenHi = source.lenHi;
+        }
+        if (source.lenHi > maxLenHi) {
+          maxLenHi = source.lenHi;
+        }
+        if (source.baseAlign < minBaseAlign) {
+          minBaseAlign = source.baseAlign;
+        }
+        if (!source.related) {
+          allRelated = false;
+        }
+        if (source.scale !== 1 || source.bias !== 0) {
+          allUnitScale = false;
+        }
+        if (candidateBases.indexOf(source.base) < 0) {
+          candidateBases.push(source.base);
+        }
+      }
+      let syntheticCapExceeded = false;
+      if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+        // Dedupe synthetic static read-only regions by proven byte length rather than per call
+        // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
+        // across flow states. Unreferenced / excess regions are pruned and capped at 16.
+        // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
+        // when `sources` exist, give the synthetic read-only candidate length `lenHi`
+        // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
+        // still enforces `disp + width <= span.lo` while keeping full unknown interior
+        // offsets for disjointness checks on every argument-derived candidate).
+        const baseStaticLen = sources.length > 0 ? lenHi : span.lo;
+        if (Number.isFinite(baseStaticLen) && baseStaticLen >= span.lo) {
+          // Intern synthetic read-only return regions by exact static length (and cap count)
+          // so repeated calls share one immutable region instead of growing state quadratically.
+          const internedId = internSyntheticRoRegion(next, baseStaticLen);
+          if (internedId !== null) {
+            if (candidateBases.indexOf(internedId) < 0) {
+              candidateBases.unshift(internedId);
+            }
+            if (sources.length === 0) {
+              lenHi = baseStaticLen;
+              maxLenHi = baseStaticLen;
+            } else if (baseStaticLen < lenHi) {
+              lenHi = baseStaticLen;
+            }
+            minBaseAlign = 1;
+            allRelated = false;
+            allUnitScale = false;
+          } else {
+            // Synthetic region cap exceeded: fail closed to unknown (`topVal`) without falling
+            // back to any caller region identity (such as a caller `rodata` parameter).
+            syntheticCapExceeded = true;
+            validBounds = false;
+          }
+        }
+      }
+      if (!syntheticCapExceeded && sources.length === 0 && candidateBases.length === 0) {
         const own = regionLength(state, ret.region, arch);
         if (own !== null) {
           retBase = ret.region;
@@ -1240,37 +1385,14 @@ function applyContractCall(
           maxLenHi = own.lenHi;
           minBaseAlign = regionBaseAlign(state, ret.region);
         }
-      } else {
-        const candidateBases: string[] = [];
-        let allRelated = true;
-        let allUnitScale = true;
-        for (const source of sources) {
-          if (source.lenLo > source.lenHi) {
-            validBounds = false;
-          }
-          if (source.lenHi < lenHi) {
-            lenHi = source.lenHi;
-          }
-          if (source.lenHi > maxLenHi) {
-            maxLenHi = source.lenHi;
-          }
-          if (source.baseAlign < minBaseAlign) {
-            minBaseAlign = source.baseAlign;
-          }
-          if (!source.related) {
-            allRelated = false;
-          }
-          if (source.scale !== 1 || source.bias !== 0) {
-            allUnitScale = false;
-          }
-          candidateBases.push(source.base);
-        }
+      } else if (!syntheticCapExceeded && candidateBases.length > 0) {
         retBase = candidateBases[0] as string;
         retBases = candidateBases.length > 1 ? candidateBases : undefined;
         retRelated = allRelated;
         retUnitScale = allUnitScale;
       }
       if (
+        !syntheticCapExceeded &&
         retBase !== null &&
         validBounds &&
         !ret.nullable &&
@@ -1302,6 +1424,8 @@ function applyContractCall(
     }
   }
 
+  pruneDeadSyntheticRoRegions(next);
+
   return {
     ok: true,
     state: normalizeState(next),
@@ -1309,6 +1433,95 @@ function applyContractCall(
   };
 }
 
+
+const SYNTHETIC_RO_RETURN_PREFIX = "rodata#ret_";
+const MAX_SYNTHETIC_RO_REGIONS = 16;
+
+function collectLiveRegionIds(state: FlowState): Set<string> {
+  const live = new Set<string>();
+  const addVal = (v: RegVal | undefined): void => {
+    if (v === undefined || v.tag !== "ptr") return;
+    live.add(v.base);
+    if (v.bases !== undefined) {
+      for (let i = 0; i < v.bases.length; i++) live.add(v.bases[i]!);
+    }
+  };
+  for (let i = 0; i < state.regs.length; i++) addVal(state.regs[i]);
+  for (const slot of state.frame.slots.values()) {
+    if (slot.kind === "spill") addVal(slot.value);
+  }
+  if (state.frame.callerSlots !== undefined) {
+    for (const cs of state.frame.callerSlots.values()) {
+      if (cs.initialized) addVal(cs.value);
+    }
+  }
+  return live;
+}
+
+/**
+ * Drops dead synthetic `rodata#ret_*` regions no longer referenced by any live register or
+ * frame spill slot in `state`, preserving structural sharing when nothing is pruned.
+ */
+function pruneDeadSyntheticRoRegions(state: FlowState): void {
+  let hasSynthetic = false;
+  for (let i = 0; i < state.regions.length; i++) {
+    if (state.regions[i]!.id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) {
+      hasSynthetic = true;
+      break;
+    }
+  }
+  if (!hasSynthetic) return;
+  const live = collectLiveRegionIds(state);
+  let dropCount = 0;
+  for (let i = 0; i < state.regions.length; i++) {
+    const id = state.regions[i]!.id;
+    if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX) && !live.has(id)) {
+      dropCount += 1;
+    }
+  }
+  if (dropCount === 0) return;
+  const kept: RegionState[] = [];
+  for (let i = 0; i < state.regions.length; i++) {
+    const r = state.regions[i]!;
+    if (!r.id.startsWith(SYNTHETIC_RO_RETURN_PREFIX) || live.has(r.id)) {
+      kept.push(r);
+    }
+  }
+  state.regions = kept;
+}
+
+function internSyntheticRoRegion(state: FlowState, staticLen: number): string | null {
+  const staticRoId = SYNTHETIC_RO_RETURN_PREFIX + String(staticLen);
+  let syntheticCount = 0;
+  for (let ri = 0; ri < state.regions.length; ri++) {
+    const id = state.regions[ri]!.id;
+    if (id === staticRoId) return staticRoId;
+    if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) syntheticCount += 1;
+  }
+  if (syntheticCount >= MAX_SYNTHETIC_RO_REGIONS) {
+    pruneDeadSyntheticRoRegions(state);
+    syntheticCount = 0;
+    for (let ri = 0; ri < state.regions.length; ri++) {
+      const id = state.regions[ri]!.id;
+      if (id === staticRoId) return staticRoId;
+      if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) syntheticCount += 1;
+    }
+    if (syntheticCount >= MAX_SYNTHETIC_RO_REGIONS) return null;
+  }
+  // Copy-on-write so sibling states sharing `state.regions` stay immutable.
+  const nextRegions = state.regions.slice();
+  nextRegions.push({
+    id: staticRoId,
+    lenLo: staticLen,
+    lenHi: staticLen,
+    writable: false,
+    related: false,
+    drivers: [],
+    baseAlign: 1,
+  });
+  state.regions = nextRegions;
+  return staticRoId;
+}
 
 /**
  * The caller regions a pointer return may actually name, resolved through the arguments

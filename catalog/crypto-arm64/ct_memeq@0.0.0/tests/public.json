@@ -1,0 +1,235 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "a": "",
+        "b": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "eq_1",
+      "buffers": {
+        "a": "42",
+        "b": "42"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 1
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "ne_1",
+      "buffers": {
+        "a": "42",
+        "b": "43"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 1
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "eq_4",
+      "buffers": {
+        "a": "deadbeef",
+        "b": "deadbeef"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "ne_first",
+      "buffers": {
+        "a": "00adbeef",
+        "b": "deadbeef"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "ne_last",
+      "buffers": {
+        "a": "deadbeef",
+        "b": "deadbeee"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "eq_16",
+      "buffers": {
+        "a": "00112233445566778899aabbccddeeff",
+        "b": "00112233445566778899aabbccddeeff"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "ne_mid_16",
+      "buffers": {
+        "a": "00112233445566778899aabbccddeeff",
+        "b": "00112233445566768899aabbccddeeff"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "zeros_8",
+      "buffers": {
+        "a": "0000000000000000",
+        "b": "0000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "ff_vs_00",
+      "buffers": {
+        "a": "ffffffff",
+        "b": "00000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "equal": 0
+      }
+    }
+  ]
+}

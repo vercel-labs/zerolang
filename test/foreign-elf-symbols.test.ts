@@ -444,16 +444,18 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       "--solver",
       "none",
     ]);
-    assert.equal(proveRes.status, 0, proveRes.stderr + proveRes.stdout);
+    assert.equal(proveRes.status, 1, proveRes.stderr + proveRes.stdout);
     const proveJson = JSON.parse(proveRes.stdout) as {
       ok: boolean;
       verdict: string;
+      code: string;
       target: string;
       subject: { image_sha256: string; slice_offset: number; slice_length: number };
       elf_symbol: { symbol: string; vaddr: number; file_offset: number; verification_subject_digest: string };
     };
-    assert.equal(proveJson.ok, true);
-    assert.equal(proveJson.verdict, "EMITTED");
+    assert.equal(proveJson.ok, false);
+    assert.equal(proveJson.verdict, "UNPROVED");
+    assert.equal(proveJson.code, "prove-no-solver");
     assert.equal(proveJson.target, "linux-aarch64");
     assert.equal(proveJson.elf_symbol.symbol, "ret42");
     assert.match(proveJson.elf_symbol.verification_subject_digest, /^sha256:[0-9a-f]{64}$/);
@@ -487,13 +489,17 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       "--solver",
       "none",
     ]);
-    assert.equal(highVaProve.status, 0, highVaProve.stderr + highVaProve.stdout);
+    assert.equal(highVaProve.status, 1, highVaProve.stderr + highVaProve.stdout);
     const highVaJson = JSON.parse(highVaProve.stdout) as {
       ok: boolean;
+      verdict: string;
+      code: string;
       subject: { slice_offset: number; slice_length: number };
       elf_symbol: { vaddr: number; file_offset: number };
     };
-    assert.equal(highVaJson.ok, true);
+    assert.equal(highVaJson.ok, false);
+    assert.equal(highVaJson.verdict, "UNPROVED");
+    assert.equal(highVaJson.code, "prove-no-solver");
     assert.equal(highVaJson.elf_symbol.vaddr, 0x401000);
     assert.notEqual(highVaJson.elf_symbol.vaddr, highVaJson.elf_symbol.file_offset);
     assert.equal(highVaJson.subject.slice_offset, highVaJson.elf_symbol.file_offset);
@@ -1014,13 +1020,17 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
       "--solver",
       "none",
     ]);
-    assert.equal(hiRealRes.status, 0, hiRealRes.stdout + hiRealRes.stderr);
+    assert.equal(hiRealRes.status, 1, hiRealRes.stdout + hiRealRes.stderr);
     const hiRealJson = JSON.parse(hiRealRes.stdout) as {
       ok: boolean;
+      verdict: string;
+      code: string;
       subject: { slice_offset: number; slice_length: number };
       elf_symbol: { vaddr: number; file_offset: number };
     };
-    assert.equal(hiRealJson.ok, true);
+    assert.equal(hiRealJson.ok, false);
+    assert.equal(hiRealJson.verdict, "UNPROVED");
+    assert.equal(hiRealJson.code, "prove-no-solver");
     assert.equal(hiRealJson.elf_symbol.vaddr, 0x401000);
     assert.equal(hiRealJson.elf_symbol.file_offset, 0x1000);
     assert.equal(hiRealJson.subject.slice_offset, 0x1000);
@@ -1068,10 +1078,11 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
       "--solver",
       "none",
     ]);
-    assert.equal(goodRes.status, 0, goodRes.stderr + goodRes.stdout);
-    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(goodJson.ok, true);
-    assert.equal(goodJson.verdict, "EMITTED");
+    assert.equal(goodRes.status, 1, goodRes.stderr + goodRes.stdout);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(goodJson.ok, false);
+    assert.equal(goodJson.verdict, "UNPROVED");
+    assert.equal(goodJson.code, "prove-no-solver");
   });
 });
 
@@ -1480,5 +1491,59 @@ test("security: verify-leaf --elf with a rodata-bearing contract validates RIP-r
       "0x1008",
     ]);
     assert.equal(overrideRes.status, 2, "--rodata-hex must not override ELF PT_LOAD segments");
+  });
+});
+
+test("security: a leaf returning a verified rodata address satisfies only a full-width unsigned integer return", () => {
+  /* Code at VA 0x1000: `lea rax, [rip + 0xff9]; ret` -> target VA 0x2000, the real PT_LOAD R segment. */
+  const realLeaX64 = [0x48, 0x8d, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0xc3];
+  const makeContract = (max: unknown): Record<string, unknown> => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_return",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 8,
+    rodata: { sha256: "sha256:" + "1".repeat(64), bytes: 16, align: 8 },
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "rax", name: "val", kind: "int", signed: false, width: 64, min: 0, max }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  withTempDir((dir) => {
+    const elfPath = join(dir, "rodata-return.elf");
+    writeFileSync(
+      elfPath,
+      buildSyntheticElf({
+        codeBytes: realLeaX64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "rodata_addr", vaddr: 0x1000, size: realLeaX64.length }],
+      }),
+    );
+
+    // An address in a verified read-only region is an unsigned 64-bit value: a full-width return admits it.
+    const widePath = join(dir, "wide.json");
+    writeFileSync(widePath, JSON.stringify(makeContract("profile.max_u64")));
+    const wide = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "rodata_addr", "--contract", widePath]);
+    assert.equal(wide.status, 0, `a full-width unsigned return must admit a verified rodata address; got: ${wide.stdout}`);
+
+    // The same address is NOT provably inside a narrower bound, so a bounded return still fails closed.
+    const boundedPath = join(dir, "bounded.json");
+    writeFileSync(boundedPath, JSON.stringify(makeContract(4096)));
+    const bounded = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "rodata_addr", "--contract", boundedPath]);
+    assert.equal(bounded.status, 1, `a bounded integer return must still refuse an address; got: ${bounded.stdout}`);
+    const boundedJson = JSON.parse(bounded.stdout) as { ok: boolean; code: string };
+    assert.equal(boundedJson.ok, false);
+    assert.equal(boundedJson.code, "return-value");
   });
 });

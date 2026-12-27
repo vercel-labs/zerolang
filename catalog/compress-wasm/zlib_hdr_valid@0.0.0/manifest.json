@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-wasm/zlib_hdr_valid",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b3d03e70a177b405359beac3d507505ad0635fa359b3527d786c1d5bc6401ac5",
+    "intent.md": "sha256:53193ae5f46623043e671b8414e9ed62f7b3967c5a3c4ecf04b095c898e97e34",
+    "src/wasm32/zlib_hdr_valid.hex": "sha256:9c0ca53cd41137f94f992f935ca0fbb323229fd50cc3ba676996389f58bf1521",
+    "tests/public.json": "sha256:e91f34ffcf4c0e40292ef5f4a11508a53aeafe03bee6c913900ad92ce393b56e",
+    "wasm32/convention.md": "sha256:de81c4470ed0e0c54534f3a5471d79b8573ed2a658343e6d2dd8b07f5a33f891",
+    "wasm32/proof-card.md": "sha256:ecd550d51c8ad2ba23d535bf9ef3d98892a355b6acfa120928b3fff44ae782f4"
+  },
+  "bundle_digest": "sha256:4abb4f815ae5198a462d059d5d0799d78e1d32989507b6153ecbfbb29438ee00",
+  "tests_digest": "sha256:ac272b9d630a465fec7c613b232b0a00a925c88744279f91fab0e350880d6ed3"
+}

@@ -5,7 +5,7 @@
  * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
  * oversized inputs fail closed and compile statically under `scriptc --strict`.
  */
-import { CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
+import { PROVE_CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
 import {
   MAX_JSON_CHARS,
   asArr,
@@ -19,7 +19,10 @@ import {
   type JsonValue,
 } from "../../catalog/json.ts";
 import { validateContract, type ContractParam, type ContractReturn, type RoutineContract, type SpanExpr } from "../../catalog/schema.ts";
+import { parseProfileSpec } from "../../verify/isa-policy.ts";
 import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
+import { f32BitsFromNumber, f64BitsFromNumber, type FpRoundingMode } from "./fp-ieee.ts";
+import type { FpEnvAssumption, FpEnvRegister } from "./fp-smt.ts";
 import {
   MAX_SPEC_DEPTH,
   PROOF_RECEIPT_LEGACY_SCHEMA,
@@ -27,6 +30,10 @@ import {
   SPEC_SCHEMA,
   type RoutineSpec,
   type SpecBinaryOp,
+  type SpecFpBinOp,
+  type SpecFpCmpOp,
+  type SpecFpPredOp,
+  type SpecFpUnOp,
   type SpecByteSpanRef,
   type SpecCmpOp,
   type SpecExpr,
@@ -134,16 +141,70 @@ export function parseU65String(text: string): U65 | null {
 export function fitsSort(v: U65, sort: SpecSort): boolean {
   if (sort === "bool") return false;
   if (sort === "u8") return v.bit64 === 0 && v.hi === 0 && v.lo <= 0xff;
-  if (sort === "u32") return v.bit64 === 0 && v.hi === 0;
-  if (sort === "u64") return v.bit64 === 0;
+  if (sort === "u32" || sort === "f32") return v.bit64 === 0 && v.hi === 0;
+  if (sort === "u64" || sort === "f64") return v.bit64 === 0;
   return v.bit64 === 0 || v.bit64 === 1;
 }
 
 function parseSort(raw: string): SpecSort | null {
-  if (raw === "u8" || raw === "u32" || raw === "u64" || raw === "u65" || raw === "bool") {
+  if (raw === "u8" || raw === "u32" || raw === "u64" || raw === "u65" || raw === "bool" || raw === "f32" || raw === "f64") {
     return raw;
   }
   return null;
+}
+
+function isFpSort(sort: SpecSort): sort is "f32" | "f64" {
+  return sort === "f32" || sort === "f64";
+}
+
+function parseFpRoundingMode(raw: string | null): FpRoundingMode | null {
+  if (raw === null || raw === "RNE") return "RNE";
+  if (raw === "RTZ" || raw === "RTP" || raw === "RTN") return raw;
+  return null;
+}
+
+function parseFpLiteralBits(sort: "f32" | "f64", vNode: JsonValue): { ok: true; u: U65; raw: string } | { ok: false; message: string } {
+  if (vNode.kind === "num") {
+    const bits = sort === "f32" ? f32BitsFromNumber(vNode.value) : f64BitsFromNumber(vNode.value);
+    return { ok: true, u: { lo: bits.lo, hi: bits.hi, bit64: 0 }, raw: String(vNode.value) };
+  }
+  if (vNode.kind === "str") {
+    const s = vNode.value.trim();
+    if (s.startsWith("0x") || s.startsWith("0X")) {
+      const parsed = parseU65String(s);
+      if (parsed === null || !fitsSort(parsed, sort)) {
+        return { ok: false, message: `hex bit pattern '${s}' does not fit ${sort}` };
+      }
+      return { ok: true, u: parsed, raw: s };
+    }
+    if (s === "NaN" || s === "+NaN" || s === "-NaN") {
+      return sort === "f32"
+        ? { ok: true, u: { lo: 0x7fc00000, hi: 0, bit64: 0 }, raw: s }
+        : { ok: true, u: { lo: 0, hi: 0x7ff80000, bit64: 0 }, raw: s };
+    }
+    if (s === "Inf" || s === "+Inf" || s === "Infinity" || s === "+Infinity") {
+      return sort === "f32"
+        ? { ok: true, u: { lo: 0x7f800000, hi: 0, bit64: 0 }, raw: s }
+        : { ok: true, u: { lo: 0, hi: 0x7ff00000, bit64: 0 }, raw: s };
+    }
+    if (s === "-Inf" || s === "-Infinity") {
+      return sort === "f32"
+        ? { ok: true, u: { lo: 0xff800000, hi: 0, bit64: 0 }, raw: s }
+        : { ok: true, u: { lo: 0, hi: 0xfff00000, bit64: 0 }, raw: s };
+    }
+    if (s === "-0" || s === "-0.0") {
+      return sort === "f32"
+        ? { ok: true, u: { lo: 0x80000000, hi: 0, bit64: 0 }, raw: s }
+        : { ok: true, u: { lo: 0, hi: 0x80000000, bit64: 0 }, raw: s };
+    }
+    const n = Number(s);
+    if (!Number.isFinite(n)) {
+      return { ok: false, message: `invalid ${sort} literal '${s}'` };
+    }
+    const bits = sort === "f32" ? f32BitsFromNumber(n) : f64BitsFromNumber(n);
+    return { ok: true, u: { lo: bits.lo, hi: bits.hi, bit64: 0 }, raw: s };
+  }
+  return { ok: false, message: `${sort} literal requires a JSON number, decimal string, or 0x... bit-pattern string` };
 }
 
 function checkAllowedKeys(obj: JsonObject, allowed: readonly string[], ctx: string): string | null {
@@ -297,7 +358,11 @@ function importContractSignature(
     disjointPairs.push([a, b]);
   }
 
-  const redZoneBytes = contract.isa_profile === "zerolang-leaf-v1" && contract.abi.stack_bytes === 0 ? 128 : 0;
+  const parsedProfile = parseProfileSpec(contract.isa_profile);
+  const redZoneBytes =
+    parsedProfile !== null && parsedProfile.base === LEAF_PROFILE.id && contract.abi.stack_bytes === 0
+      ? LEAF_PROFILE.redZoneBytes
+      : 0;
   return {
     ok: true,
     params,
@@ -336,6 +401,12 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
         return { ok: false, code: "spec-type-error", message: `int param '${name}' sort must be u8, u32, or u64` };
       }
       out.push({ name, kind: "int", sort: sRaw, min: null, max: null });
+    } else if (kind === "float") {
+      const sRaw = asString(objGet(obj, "sort"));
+      if (sRaw !== "f32" && sRaw !== "f64") {
+        return { ok: false, code: "spec-type-error", message: `float param '${name}' sort must be f32 or f64` };
+      }
+      out.push({ name, kind: "float", sort: sRaw });
     } else if (kind === "ptr") {
       const eRaw = asString(objGet(obj, "elem")) ?? "u8";
       if (eRaw !== "u8" && eRaw !== "u64") {
@@ -364,7 +435,7 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
         spanParam !== null ? { op: "param", name: spanParam } : fixedSpan !== null ? { op: "const", value: fixedSpan } : null;
       out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable });
     } else {
-      return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int' or 'ptr'` };
+      return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int', 'float', or 'ptr'` };
     }
   }
   return { ok: true, params: out };
@@ -553,8 +624,8 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const reg = asString(objGet(obj, "reg"));
     const hex = asString(objGet(obj, "hex"));
     if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_eq.reg must be a vector register string" };
-    if (hex === null || (hex.length !== 32 && hex.length !== 64) || !/^[0-9a-fA-F]+$/.test(hex)) {
-      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit) or 64 (256-bit) hex characters" };
+    if (hex === null || (hex.length !== 32 && hex.length !== 64 && hex.length !== 128) || !/^[0-9a-fA-F]+$/.test(hex)) {
+      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit), 64 (256-bit), or 128 (512-bit) hex characters" };
     }
     return { ok: true, expr: { op: "vec_eq", reg, hex: hex.toLowerCase() }, sort: "bool" };
   }
@@ -574,7 +645,7 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (lb !== 8 && lb !== 16 && lb !== 32 && lb !== 64) {
       return { ok: false, code: "hints-invalid", message: "vec_lane.lane_bits must be 8, 16, 32, or 64" };
     }
-    const totalBits = reg.startsWith("ymm") ? 256 : 128;
+    const totalBits = reg.startsWith("zmm") ? 512 : reg.startsWith("ymm") ? 256 : 128;
     const maxLanes = totalBits / lb;
     if (!Number.isInteger(idx) || idx < 0 || idx >= maxLanes) {
       return { ok: false, code: "hints-invalid", message: `vec_lane.index must be in [0, ${String(maxLanes - 1)}]` };
@@ -634,7 +705,7 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (name === null) return { ok: false, code: "spec-invalid", message: "param.name must be string" };
     const p = lookupParam(env.params, name);
     if (p === null) return { ok: false, code: "spec-unknown-ident", message: `unknown parameter '${name}'` };
-    return { ok: true, expr: { op: "param", name }, sort: p.kind === "int" ? p.sort : "u64" };
+    return { ok: true, expr: { op: "param", name }, sort: p.kind === "int" || p.kind === "float" ? p.sort : "u64" };
   }
 
   if (op === "result") {
@@ -704,6 +775,11 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
       if (b === null) return { ok: false, code: "spec-type-error", message: "bool literal requires boolean v" };
       return { ok: true, expr: { op: "lit", sort: "bool", raw: b ? "true" : "false", value: u65Zero(), boolValue: b }, sort: "bool" };
     }
+    if (isFpSort(sort)) {
+      const fpLit = parseFpLiteralBits(sort, vNode);
+      if (!fpLit.ok) return { ok: false, code: "spec-type-error", message: fpLit.message };
+      return { ok: true, expr: { op: "lit", sort, raw: fpLit.raw, value: fpLit.u, boolValue: false }, sort };
+    }
     let parsed: U65 | null = null;
     let raw = "";
     if (vNode.kind === "num") {
@@ -748,21 +824,21 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     return { ok: true, expr: { op: "bitnot", x: x.expr }, sort: x.sort };
   }
 
-  if (op === "zext") {
-    const bad = checkAllowedKeys(obj, ["op", "target", "x"], "zext");
+  if (op === "zext" || op === "sext") {
+    const bad = checkAllowedKeys(obj, ["op", "target", "x"], op);
     if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
     const target = asString(objGet(obj, "target"));
     if (target !== "u32" && target !== "u64" && target !== "u65") {
-      return { ok: false, code: "spec-type-error", message: "zext.target must be u32, u64, or u65" };
+      return { ok: false, code: "spec-type-error", message: `${op}.target must be u32, u64, or u65` };
     }
     const xVal = objGet(obj, "x");
-    if (xVal === null) return { ok: false, code: "spec-invalid", message: "zext requires 'x'" };
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'x'` };
     const x = parseAndCheckExpr(xVal, env, depth + 1);
     if (!x.ok) return x;
     if (!isBvSort(x.sort) || sortBits(x.sort) >= sortBits(target)) {
-      return { ok: false, code: "spec-type-error", message: `zext cannot widen ${x.sort} to ${target}` };
+      return { ok: false, code: "spec-type-error", message: `${op} cannot widen ${x.sort} to ${target}` };
     }
-    return { ok: true, expr: { op: "zext", target, x: x.expr }, sort: target };
+    return { ok: true, expr: op === "zext" ? { op: "zext", target, x: x.expr } : { op: "sext", target, x: x.expr }, sort: target };
   }
 
   if (op === "trunc") {
@@ -940,6 +1016,149 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     return { ok: true, expr: { op: "frame_outside", ptr, off: off.expr, len: len.expr }, sort: "bool" };
   }
 
+  if (
+    op === "fp_add" || op === "fp_sub" || op === "fp_mul" ||
+    op === "fp_div" || op === "fp_min" || op === "fp_max"
+  ) {
+    const bad = checkAllowedKeys(obj, ["op", "a", "b", "rm"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const rmNode = objGet(obj, "rm");
+    const rmRaw = rmNode === null ? null : asString(rmNode);
+    if (rmNode !== null && rmRaw === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be a string` };
+    const rm = parseFpRoundingMode(rmRaw);
+    if (rm === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be RNE, RTZ, RTP, or RTN` };
+    const aVal = objGet(obj, "a");
+    const bVal = objGet(obj, "b");
+    if (aVal === null || bVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'a' and 'b'` };
+    const a = parseAndCheckExpr(aVal, env, depth + 1);
+    if (!a.ok) return a;
+    const b = parseAndCheckExpr(bVal, env, depth + 1);
+    if (!b.ok) return b;
+    if (!isFpSort(a.sort) || a.sort !== b.sort) {
+      return { ok: false, code: "spec-type-error", message: `${op} requires matching f32/f64 sorts, got ${a.sort} and ${b.sort}` };
+    }
+    return { ok: true, expr: { op: "fp_bin", fpOp: op as SpecFpBinOp, sort: a.sort, rm, a: a.expr, b: b.expr }, sort: a.sort };
+  }
+
+  if (op === "fp_fma") {
+    const bad = checkAllowedKeys(obj, ["op", "a", "b", "c", "rm"], "fp_fma");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const rmNode = objGet(obj, "rm");
+    const rmRaw = rmNode === null ? null : asString(rmNode);
+    if (rmNode !== null && rmRaw === null) return { ok: false, code: "spec-invalid", message: "fp_fma.rm must be a string" };
+    const rm = parseFpRoundingMode(rmRaw);
+    if (rm === null) return { ok: false, code: "spec-invalid", message: "fp_fma.rm must be RNE, RTZ, RTP, or RTN" };
+    const aVal = objGet(obj, "a");
+    const bVal = objGet(obj, "b");
+    const cVal = objGet(obj, "c");
+    if (aVal === null || bVal === null || cVal === null) return { ok: false, code: "spec-invalid", message: "fp_fma requires 'a', 'b', and 'c'" };
+    const a = parseAndCheckExpr(aVal, env, depth + 1);
+    if (!a.ok) return a;
+    const b = parseAndCheckExpr(bVal, env, depth + 1);
+    if (!b.ok) return b;
+    const c = parseAndCheckExpr(cVal, env, depth + 1);
+    if (!c.ok) return c;
+    if (!isFpSort(a.sort) || a.sort !== b.sort || a.sort !== c.sort) {
+      return { ok: false, code: "spec-type-error", message: `fp_fma requires matching f32/f64 sorts, got ${a.sort}, ${b.sort}, ${c.sort}` };
+    }
+    return { ok: true, expr: { op: "fp_fma", sort: a.sort, rm, a: a.expr, b: b.expr, c: c.expr }, sort: a.sort };
+  }
+
+  if (op === "fp_neg" || op === "fp_abs" || op === "fp_sqrt") {
+    const bad = checkAllowedKeys(obj, ["op", "x", "rm"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const rmNode = objGet(obj, "rm");
+    const rmRaw = rmNode === null ? null : asString(rmNode);
+    if (rmNode !== null && rmRaw === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be a string` };
+    const rm = parseFpRoundingMode(rmRaw);
+    if (rm === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be RNE, RTZ, RTP, or RTN` };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'x'` };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (!isFpSort(x.sort)) return { ok: false, code: "spec-type-error", message: `${op} requires f32 or f64, got ${x.sort}` };
+    return { ok: true, expr: { op: "fp_un", fpOp: op as SpecFpUnOp, sort: x.sort, rm, x: x.expr }, sort: x.sort };
+  }
+
+  if (
+    op === "fp_eq" || op === "fp_lt" || op === "fp_le" ||
+    op === "fp_gt" || op === "fp_ge" || op === "fp_bit_eq"
+  ) {
+    const bad = checkAllowedKeys(obj, ["op", "a", "b"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const aVal = objGet(obj, "a");
+    const bVal = objGet(obj, "b");
+    if (aVal === null || bVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'a' and 'b'` };
+    const a = parseAndCheckExpr(aVal, env, depth + 1);
+    if (!a.ok) return a;
+    const b = parseAndCheckExpr(bVal, env, depth + 1);
+    if (!b.ok) return b;
+    if (!isFpSort(a.sort) || a.sort !== b.sort) {
+      return { ok: false, code: "spec-type-error", message: `${op} requires matching f32/f64 sorts, got ${a.sort} and ${b.sort}` };
+    }
+    return { ok: true, expr: { op: "fp_cmp", cmpOp: op as SpecFpCmpOp, sort: a.sort, a: a.expr, b: b.expr }, sort: "bool" };
+  }
+
+  if (
+    op === "fp_is_nan" || op === "fp_is_inf" || op === "fp_is_zero" ||
+    op === "fp_is_normal" || op === "fp_is_subnormal" || op === "fp_is_finite"
+  ) {
+    const bad = checkAllowedKeys(obj, ["op", "x"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'x'` };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (!isFpSort(x.sort)) return { ok: false, code: "spec-type-error", message: `${op} requires f32 or f64, got ${x.sort}` };
+    const predMap: Record<string, SpecFpPredOp> = {
+      fp_is_nan: "is_nan",
+      fp_is_inf: "is_inf",
+      fp_is_zero: "is_zero",
+      fp_is_normal: "is_normal",
+      fp_is_subnormal: "is_subnormal",
+      fp_is_finite: "is_finite",
+    };
+    return { ok: true, expr: { op: "fp_pred", pred: predMap[op] as SpecFpPredOp, sort: x.sort, x: x.expr }, sort: "bool" };
+  }
+
+  if (op === "fp_from_bv" || op === "fp_to_bv" || op === "fp_to_fp") {
+    const bad = checkAllowedKeys(obj, ["op", "x", "to", "rm"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const rmNode = objGet(obj, "rm");
+    const rmRaw = rmNode === null ? null : asString(rmNode);
+    if (rmNode !== null && rmRaw === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be a string` };
+    const rm = parseFpRoundingMode(rmRaw);
+    if (rm === null) return { ok: false, code: "spec-invalid", message: `${op}.rm must be RNE, RTZ, RTP, or RTN` };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'x'` };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    const toRaw = asString(objGet(obj, "to"));
+    if (op === "fp_from_bv") {
+      if (x.sort !== "u32" && x.sort !== "u64") {
+        return { ok: false, code: "spec-type-error", message: `fp_from_bv requires u32 or u64 input, got ${x.sort}` };
+      }
+      const toSort: "f32" | "f64" = x.sort === "u32" ? "f32" : "f64";
+      if (toRaw !== null && toRaw !== toSort) {
+        return { ok: false, code: "spec-type-error", message: `fp_from_bv on ${x.sort} must target ${toSort}` };
+      }
+      return { ok: true, expr: { op: "fp_cast", kind: "from_bv", fromSort: x.sort, toSort, rm, x: x.expr }, sort: toSort };
+    }
+    if (op === "fp_to_bv") {
+      if (!isFpSort(x.sort)) {
+        return { ok: false, code: "spec-type-error", message: `fp_to_bv requires f32 or f64 input, got ${x.sort}` };
+      }
+      const toSort: "u32" | "u64" = x.sort === "f32" ? "u32" : "u64";
+      if (toRaw !== null && toRaw !== toSort) {
+        return { ok: false, code: "spec-type-error", message: `fp_to_bv on ${x.sort} must target ${toSort}` };
+      }
+      return { ok: true, expr: { op: "fp_cast", kind: "to_bv", fromSort: x.sort, toSort, rm, x: x.expr }, sort: toSort };
+    }
+    if (!isFpSort(x.sort)) return { ok: false, code: "spec-type-error", message: `fp_to_fp requires f32 or f64 input, got ${x.sort}` };
+    if (toRaw !== "f32" && toRaw !== "f64") return { ok: false, code: "spec-type-error", message: "fp_to_fp requires 'to': 'f32' or 'f64'" };
+    return { ok: true, expr: { op: "fp_cast", kind: "to_fp", fromSort: x.sort, toSort: toRaw, rm, x: x.expr }, sort: toRaw };
+  }
+
   return { ok: false, code: "spec-invalid", message: `unknown expression op '${op}'` };
 }
 
@@ -1098,7 +1317,7 @@ function parseAndValidateSecrets(
           };
         }
       }
-    } else {
+    } else if (param.kind === "ptr") {
       if ((scope === "pointee" || scope === "both") && param.access === "write") {
         return {
           ok: false,
@@ -1320,9 +1539,16 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (root === null) {
     return fail("spec-invalid", "spec root must be a JSON object");
   }
-  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets"], "spec root");
+  const badRoot = checkAllowedKeys(root, ["schema", "func", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets", "fp_env"], "spec root");
   if (badRoot !== null) {
     return fail("spec-invalid", badRoot);
+  }
+  const funcVal = objGet(root, "func");
+  if (funcVal !== null) {
+    const funcStr = asString(funcVal);
+    if (funcStr === null || funcStr.length === 0 || funcStr.length > 128) {
+      return fail("spec-invalid", "func must be a non-empty string of at most 128 characters");
+    }
   }
   const schema = asString(objGet(root, "schema"));
   if (schema !== SPEC_SCHEMA) {
@@ -1515,6 +1741,55 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     secrets = secRes.secrets;
   }
 
+  let fpEnv: FpEnvAssumption | null = null;
+  const fpEnvVal = objGet(root, "fp_env");
+  if (fpEnvVal !== null) {
+    const feObj = asObj(fpEnvVal);
+    if (feObj === null) return fail("spec-invalid", "fp_env must be an object");
+    const badFe = checkAllowedKeys(
+      feObj,
+      ["register", "rounding_mode", "flush_to_zero", "denormals_are_zero", "exceptions_masked"],
+      "fp_env",
+    );
+    if (badFe !== null) return fail("spec-invalid", badFe);
+    const regRaw = asString(objGet(feObj, "register")) ?? "wasm-canonical";
+    if (regRaw !== "MXCSR" && regRaw !== "FPCR" && regRaw !== "wasm-canonical") {
+      return fail("spec-invalid", "fp_env.register must be 'MXCSR', 'FPCR', or 'wasm-canonical'");
+    }
+    const rmVal = objGet(feObj, "rounding_mode");
+    const rmRaw = rmVal === null ? null : asString(rmVal);
+    const rm = parseFpRoundingMode(rmRaw);
+    if ((rmVal !== null && rmRaw === null) || rm === null) {
+      return fail("spec-invalid", "fp_env.rounding_mode must be 'RNE', 'RTZ', 'RTP', or 'RTN'");
+    }
+    const ftzVal = objGet(feObj, "flush_to_zero");
+    const dazVal = objGet(feObj, "denormals_are_zero");
+    const maskVal = objGet(feObj, "exceptions_masked");
+    const ftz = ftzVal === null ? false : asBool(ftzVal);
+    const daz = dazVal === null ? false : asBool(dazVal);
+    const masked = maskVal === null ? true : asBool(maskVal);
+    if (ftz === null || daz === null || masked === null) {
+      return fail("spec-invalid", "fp_env boolean flags must be booleans");
+    }
+    if (ftz || daz) {
+      return fail("spec-unsupported-fp-env", "QF_FPBV proofs require IEEE-754 non-flushing mode (flush_to_zero=false, denormals_are_zero=false)");
+    }
+    if (!masked) {
+      // The native FP lowering models masked-exception IEEE-754 arithmetic (e.g. `divss` by zero
+      // yields ±inf, not a fault); it never emits the trap/fault obligations an unmasked
+      // environment would require. Fail closed rather than risk proving trapping FP ops as a
+      // normal return under an `exceptions_masked: false` assumption.
+      return fail("spec-unsupported-fp-env", "QF_FPBV proofs require masked FP exceptions (exceptions_masked=true)");
+    }
+    fpEnv = {
+      register: regRaw as FpEnvRegister,
+      rounding_mode: rm,
+      flush_to_zero: ftz,
+      denormals_are_zero: daz,
+      exceptions_masked: masked,
+    };
+  }
+
   return {
     ok: true,
     spec: {
@@ -1527,6 +1802,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       requires,
       ensures,
       secrets,
+      fpEnv,
       stackBytes,
       redZoneBytes,
       disjointPairs,
@@ -1535,15 +1811,17 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   };
 }
 
-export function parseExprForHints(
+export function parseExprForHintsAnySort(
   val: JsonValue,
   spec: RoutineSpec,
-  expectedSort: SpecSort,
-): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  extraLets?: readonly SpecLet[],
+): { ok: true; expr: SpecExpr; sort: SpecSort } | { ok: false; code: string; message: string } {
+  const combinedLets: SpecLet[] =
+    extraLets !== undefined && extraLets.length > 0 ? [...spec.lets, ...extraLets] : spec.lets;
   const env: TypeEnv = {
     params: spec.params,
     returns: spec.returns,
-    lets: spec.lets,
+    lets: combinedLets,
     folds: spec.folds,
     vars: [],
     allowResult: false,
@@ -1552,7 +1830,16 @@ export function parseExprForHints(
     accSort: null,
     elemSort: null,
   };
-  const checked = parseAndCheckExpr(val, env, 0);
+  return parseAndCheckExpr(val, env, 0);
+}
+
+export function parseExprForHints(
+  val: JsonValue,
+  spec: RoutineSpec,
+  expectedSort: SpecSort,
+  extraLets?: readonly SpecLet[],
+): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  const checked = parseExprForHintsAnySort(val, spec, extraLets);
   if (!checked.ok) return checked;
   if (checked.sort !== expectedSort) {
     return { ok: false, code: "hints-type-error", message: `hint expression has sort '${checked.sort}', expected '${expectedSort}'` };
@@ -1626,7 +1913,14 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
+  const vForLowering = asString(objGet(root, "verdict"));
+  const pmForLowering = asString(objGet(root, "proof_mode"));
+  const isStaticTaintLowering =
+    lowering === "static-taint-v1" &&
+    vForLowering === "SIDE_CHANNEL_PROVED" &&
+    pmForLowering === "side-channel";
   if (
+    !isStaticTaintLowering &&
     lowering !== "x64-ir-v1" &&
     lowering !== "arm64-v1" &&
     lowering !== "wasm32-v1" &&
@@ -1719,6 +2013,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "subject",
   "path_coverage",
   "seal",
+  "message",
+  "hint",
   "experimental",
   "concurrency_model",
   "shared_memory",
@@ -1728,6 +2024,11 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "entry_abi_granted",
   "ptr_align",
   "host_memory_model_unverified",
+  "ownership_partition_sha256",
+  "rely_guarantee_sha256",
+  "assumptions",
+  "assumed_callees",
+  "assumption_ledger",
 ];
 
 const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
@@ -1739,6 +2040,9 @@ const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
   "entry_abi_granted",
   "ptr_align",
   "host_memory_model_unverified",
+  "ownership_partition_sha256",
+  "rely_guarantee_sha256",
+  "assumptions",
 ];
 
 function isSha256Digest(s: string | null): boolean {
@@ -1784,7 +2088,7 @@ const VALID_QUERY_ROLES = new Set<string>([
   "callee_entailment",
 ]);
 
-const VALID_CT_MODELS = new Set<string>(CT_MODEL_IDS);
+const VALID_CT_MODELS = new Set<string>(PROVE_CT_MODEL_IDS);
 
 /**
  * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
@@ -1836,13 +2140,33 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
     return { ok: false, code: "receipt-invalid", message: `invalid proof_mode '${String(proofMode)}'` };
   }
-  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED", "EMITTED"]);
-  const failVerdicts = new Set<string>(["REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
+  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED", "CONDITIONAL_PROVED"]);
+  const failVerdicts = new Set<string>(["UNPROVED", "EMITTED", "REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
   if (okVal && !okVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=true incompatible with verdict '${verdict}'` };
   }
   if (!okVal && !failVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
+  }
+  const isStaticTaintReceipt =
+    proofMode === "side-channel" &&
+    verdict === "SIDE_CHANNEL_PROVED" &&
+    solver === "not_applicable" &&
+    solverMode === "not_applicable";
+  if (
+    okVal &&
+    (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
+    (solver === "none" || solverMode === "none" || solver === "not_applicable" || solverMode === "not_applicable")
+  ) {
+    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not '${String(solver)}'` };
+  }
+  const msgVal = objGet(root, "message");
+  if (msgVal !== null && msgVal.kind !== "str") {
+    return { ok: false, code: "receipt-invalid", message: "message must be a string" };
+  }
+  const hintVal = objGet(root, "hint");
+  if (hintVal !== null && hintVal.kind !== "str") {
+    return { ok: false, code: "receipt-invalid", message: "hint must be a string" };
   }
   if (!isNonNegInt(objGet(root, "code_bytes"), 1)) {
     return { ok: false, code: "receipt-invalid", message: "code_bytes must be an integer >= 1" };
@@ -1870,13 +2194,24 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable digest field" };
   }
-  if (solver !== "none" && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solver !== "none" &&
+    solver !== "z3" &&
+    solver !== "bitwuzla" &&
+    solver !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver '${String(solver)}'` };
   }
   if (!isNullableString(objGet(root, "solver_version"))) {
     return { ok: false, code: "receipt-invalid", message: "solver_version must be a string or null" };
   }
-  if (solverMode !== "none" && solverMode !== "single" && solverMode !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solverMode !== "none" &&
+    solverMode !== "single" &&
+    solverMode !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver_mode '${String(solverMode)}'` };
   }
   const secSolverVal = objGet(root, "secondary_solver");
@@ -2237,11 +2572,63 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     const ea = asBool(objGet(root, "entry_abi_granted"));
     const pa = objGet(root, "ptr_align");
     const hm = asBool(objGet(root, "host_memory_model_unverified"));
-    if (cm !== "single-thread-atomics" && cm !== "interference-havoc") {
+    if (
+      cm !== "single-thread-atomics" &&
+      cm !== "interference-havoc" &&
+      cm !== "disjoint-regions" &&
+      cm !== "rely-guarantee"
+    ) {
       return {
         ok: false,
         code: "receipt-invalid",
-        message: `threads lowering requires concurrency_model 'single-thread-atomics' or 'interference-havoc', got '${String(cm)}'`,
+        message: `threads lowering requires concurrency_model 'single-thread-atomics', 'interference-havoc', 'disjoint-regions', or 'rely-guarantee', got '${String(cm)}'`,
+      };
+    }
+    const isConditionalCm = cm === "disjoint-regions" || cm === "rely-guarantee";
+    if (isConditionalCm) {
+      if (okVal && verdict !== "CONDITIONAL_PROVED") {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' with ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+        };
+      }
+      if (!isSha256Digest(asString(objGet(root, "ownership_partition_sha256")))) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' requires sha256 ownership_partition_sha256`,
+        };
+      }
+      if (cm === "rely-guarantee" && !isSha256Digest(asString(objGet(root, "rely_guarantee_sha256")))) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: "concurrency_model 'rely-guarantee' requires sha256 rely_guarantee_sha256",
+        };
+      }
+      const assumpArr = asArr(objGet(root, "assumptions"));
+      if (assumpArr === null || assumpArr.length === 0) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' requires non-empty assumptions array`,
+        };
+      }
+      for (let i = 0; i < assumpArr.length; i++) {
+        if (asString(assumpArr[i] ?? null) === null) {
+          return {
+            ok: false,
+            code: "receipt-invalid",
+            message: `assumptions[${String(i)}] must be a string`,
+          };
+        }
+      }
+    } else if (verdict === "CONDITIONAL_PROVED") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `verdict 'CONDITIONAL_PROVED' is only valid for disjoint-regions or rely-guarantee concurrency models`,
       };
     }
     if (sm === null) {
@@ -2269,10 +2656,99 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
     }
   } else {
+    const acNode = objGet(root, "assumed_callees");
+    let hasAssumedCallees = false;
+    if (acNode !== null) {
+      const acArr = asArr(acNode);
+      if (acArr === null || acArr.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: "assumed_callees must be a non-empty array when present" };
+      }
+      for (let i = 0; i < acArr.length; i++) {
+        const entry = asObj(acArr[i] ?? null);
+        if (entry === null) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}] must be an object` };
+        }
+        for (let k = 0; k < entry.keys.length; k++) {
+          const ek = entry.keys[k] as string;
+          if (ek !== "func_index" && ek !== "spec_sha256" && ek !== "hints_sha256") {
+            return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}]: unknown property '${ek}'` };
+          }
+        }
+        if (!isNonNegInt(objGet(entry, "func_index"), 0)) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].func_index must be an integer >= 0` };
+        }
+        if (!isSha256Digest(asString(objGet(entry, "spec_sha256")))) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].spec_sha256 must be a sha256 digest` };
+        }
+        if (!isNullableSha256(objGet(entry, "hints_sha256"))) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].hints_sha256 must be null or a sha256 digest` };
+        }
+      }
+      hasAssumedCallees = true;
+    }
+    if (hasAssumedCallees && okVal && verdict !== "CONDITIONAL_PROVED") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `receipt with assumed_callees and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+      };
+    }
+    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees",
+      };
+    }
     for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {
       const k = THREADS_ONLY_RECEIPT_KEYS[i] as string;
       if (objGet(root, k) !== null) {
         return { ok: false, code: "receipt-invalid", message: `field '${k}' is only allowed on wasm*-threads-v1 lowerings` };
+      }
+    }
+  }
+
+  const ledgerVal = objGet(root, "assumption_ledger");
+  if (ledgerVal !== null) {
+    const ledgerArr = asArr(ledgerVal);
+    if (ledgerArr === null || ledgerArr.length === 0) {
+      return { ok: false, code: "receipt-invalid", message: "assumption_ledger must be a non-empty array" };
+    }
+    for (let i = 0; i < ledgerArr.length; i++) {
+      const entry = asObj(ledgerArr[i] ?? null);
+      if (entry === null) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}] must be an object` };
+      }
+      const badEntry = checkAllowedKeys(
+        entry,
+        ["id", "category", "attested", "summary"],
+        `assumption_ledger[${String(i)}]`,
+      );
+      if (badEntry !== null) return { ok: false, code: "receipt-invalid", message: badEntry };
+      const eid = asString(objGet(entry, "id"));
+      const ecat = asString(objGet(entry, "category"));
+      const eattested = asBool(objGet(entry, "attested"));
+      const esum = asString(objGet(entry, "summary"));
+      if (eid === null || eid.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].id must be a non-empty string` };
+      }
+      if (
+        ecat !== "platform" &&
+        ecat !== "model_exclusion" &&
+        ecat !== "hardware_timing" &&
+        ecat !== "fp_env"
+      ) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `assumption_ledger[${String(i)}].category must be platform, model_exclusion, hardware_timing, or fp_env`,
+        };
+      }
+      if (eattested === null) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].attested must be a boolean` };
+      }
+      if (esum === null || esum.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].summary must be a non-empty string` };
       }
     }
   }

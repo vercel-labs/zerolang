@@ -4,7 +4,7 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -32,10 +32,26 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import {
+  crossCheckForArch,
+  decodeForArch,
+  decodeOracleForArch,
+  defaultProfileForArch,
+} from "../arch/dispatch.ts";
 import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
+import { runTraceElf } from "../trace/trace-elf.ts";
+import { aggregateHotIps, runGuestProf } from "../host/guest-prof.ts";
+import {
+  defaultDiffTimeoutMs,
+  diffProjectRevisionRuns,
+  parseDiffCasesFile,
+  readFileBounded,
+  runDifferentialOracle,
+  type DiffCaseInput,
+  type ProjectRevCaseOutcome,
+} from "../test/diff.ts";
 import {
   checkReceipt,
   digestBuffer,
@@ -81,6 +97,10 @@ import {
   rangeBoundsFor,
   rangeBytes,
   testsDigest,
+  MAX_IMAGE_BYTES,
+  isSafeRangeId,
+  rangeOverlap,
+  resolveProjectAllowedSyscallsArg,
   trapByteForTarget,
   usedBytes,
   type Project,
@@ -91,6 +111,11 @@ import { checkArm64Offsets } from "../arm64/hex-tools.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmImmediate,
+} from "../wasm/decode.ts";
 import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
@@ -103,8 +128,10 @@ import {
   parseThreadCountsList,
   parseWasmThreadArgSpec,
   runWasmThreadsDeterminismTest,
+  runWasmThreadsDporTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
 import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
@@ -124,15 +151,23 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
-  envelopeEntryPlacementProblem,
   catalogRoot,
+  checkBundleNotYanked,
+  checkTrustedPosixEntry,
+  createCatalogSnapshotRegistry,
+  envelopeEntryPlacementProblem,
   leafAbiProblem,
   placeInto,
   placementTargets,
+  planDepPlacements,
   readBundle,
+  readBundleDeps,
   resolveBundle,
+  resolveBundleDepGraph,
+  type PlannedDepPlacement,
   type PlacementProblem,
 } from "../catalog/place.ts";
+import { findCatalogDependents } from "../catalog/yanked.ts";
 import { showCatalogRoutine } from "../catalog/search.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import {
@@ -145,8 +180,14 @@ import {
   type TestCase,
 } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
-import { runLint } from "../lint/lint.ts";
+import { lintDecodedBytes, reportJson as lintReportJson, runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
@@ -157,7 +198,12 @@ import {
   inspectImageEnvelope,
   MAX_BSS_BYTES_USAGE,
   parseMaxBssBytes,
+  resolveProjectRangeVa,
+  verifyElf,
+  type AuthoredRange,
   type CatalogRange,
+  type DataRange,
+  type ElfLayout,
 } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import {
@@ -169,7 +215,27 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import {
+  analyzeLayoutSamples,
+  DEFAULT_LAYOUT_OFFSETS,
+  DEFAULT_LAYOUT_REPEATS,
+  DEFAULT_THRESHOLD_PCT,
+  MAX_LAYOUT_FILE_BYTES,
+  MAX_LAYOUT_REPEATS,
+  parseLayoutOffsets,
+  parseLayoutSamplesJson,
+  runLeafLayoutSweep,
+} from "../profile/layout-sensitivity.ts";
+import {
+  analyzeSchedEvents,
+  DEFAULT_STALL_THRESHOLD_US,
+  MAX_SCHED_FILE_BYTES,
+  parseSchedTrace,
+} from "../profile/sched-diag.ts";
+import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
+import { resolveLspWasmTarget } from "../lsp/handlers.ts";
+import type { WasmTargetId } from "../wasm/types.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
@@ -178,10 +244,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.18.0";
+export const VERSION = "0.18.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.18.0";
+export const VERIFIER_VERSION = "0.18.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -217,6 +283,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "lint-offsets",
   "fmt",
   "lint",
+  "disassemble",
   "index",
   "search",
   "slice",
@@ -284,7 +351,8 @@ export const USAGE = [
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
-  "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero verify-leaf (--hex \"<hex>\" | --file <path> | --elf <path> --symbol <name>) [--calls <json>] [--json]",
+  "                                          verify one leaf from hex bytes or an ELF64 function symbol",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
@@ -293,6 +361,8 @@ export const USAGE = [
   "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
   "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
+  "  zero disassemble (--file <path> | --hex <hex> | --elf <path> --symbol <name>) [--target <id>] [--base <hex>] [--raw]",
+  "                                          disassemble hex bytes or an ELF64 function symbol with dual-decoder cross-check",
   "  zero index --file <path> [--target <id>] [--base <hex>] [--raw [--limit <n>]]",
   "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
   "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...] [--raw]",
@@ -332,8 +402,8 @@ export const USAGE = [
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
   "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
-  "  zero symbols --elf <path> [--match <substring>] [--json]",
-  "                                          list function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
+  "  zero symbols --elf <path> [--match <substring>] [--extract <name> [--symbol-va <va>] [--out <file>] [--raw]] [--json]",
+  "                                          list or extract function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -401,6 +471,23 @@ function flagValues(args: Args, name: string): string[] {
     }
   }
   return out;
+}
+
+function parseWasmFeaturesFromArgs(args: Args): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (const flag of args.flags) {
+    if (flag.name === "wasm-features") {
+      if (flag.value === null) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      values.push(flag.value);
+    }
+  }
+  return parseWasmFeaturesFlags(values);
 }
 
 /** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
@@ -583,6 +670,9 @@ function rangeRecords(project: Project): RangeRecord[] {
       digest: digestBytes(used),
       allowed_edges: range.allowed_edges,
     };
+    if (range.kind === "data") {
+      record.kind = "data";
+    }
     if (range.catalog !== undefined) {
       record.bundle = {
         id: range.catalog.id,
@@ -777,7 +867,7 @@ export type RangeVerifyOutcome = {
  * checked the base receipt, range table equality, and byte identity outside `editedRange`.
  */
 export function incrementalScopeFor(receipt: Receipt, project: Project, editedRange: RangeSpec): string | null {
-  if (editedRange.catalog !== undefined) {
+  if (editedRange.catalog !== undefined || editedRange.kind === "data") {
     return null;
   }
   const profile = projectProfile(project);
@@ -822,6 +912,7 @@ export function verifyRangesScoped(
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
   allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
+  allowedSyscalls?: readonly string[],
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
   if (isWasmTarget(target)) {
@@ -855,7 +946,8 @@ export function verifyRangesScoped(
       }
     }
   }
-  const placed = placementTargets(app, ranges);
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const placed = placementTargets(app, ranges, catalogRegistry);
   if (placed.ok === false) {
     return {
       refusal: {
@@ -876,7 +968,7 @@ export function verifyRangesScoped(
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return {
           refusal: {
@@ -904,8 +996,159 @@ export function verifyRangesScoped(
       }
     }
   }
+  // Any declared data range must be proven non-executable before being excluded from
+  // instruction verification: on ELF64 images via whole-image `verifyElf` (disjoint from
+  // all PF_X segment pages), and on non-ELF images only as zero-initialized scaffolding
+  // alongside at least one verified code range.
+  const dataRanges: DataRange[] = [];
+  let codeRangeCount = 0;
+  for (const range of ranges) {
+    if (range.kind === "data") {
+      dataRanges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+      });
+    } else {
+      codeRangeCount += 1;
+    }
+  }
+  let effectiveAllowedSyscallsByRange = allowedSyscallsByRange;
+  if (dataRanges.length > 0) {
+    if (codeRangeCount === 0) {
+      return {
+        refusal: {
+          code: "data-range-unproved",
+          message: "project declares only data ranges with no verified executable code range",
+          offset: null,
+          bytesHex: null,
+          violatedInvariant: "data range non-executability",
+        },
+        verifiedRanges,
+      };
+    }
+    if (hasElfMagic(app)) {
+      const authoredForElf: AuthoredRange[] = [];
+      const catalogForElf: CatalogRange[] = [];
+      const pinnedForElf: string[] = [];
+      for (const range of ranges) {
+        if (range.kind === "data") continue;
+        authoredForElf.push({
+          range_id: range.range_id,
+          file_offset: range.file_offset,
+          capacity: range.capacity,
+          used_length: range.used_length,
+          allowed_edges: range.allowed_edges,
+        });
+        if (range.catalog !== undefined) {
+          const resolved = resolveBundle(range.catalog);
+          if (resolved.ok === false) {
+            return {
+              refusal: {
+                code: resolved.code,
+                message: resolved.message,
+                offset: null,
+                bytesHex: null,
+                violatedInvariant: "catalog placement",
+              },
+              verifiedRanges,
+            };
+          }
+          catalogForElf.push({
+            range_id: range.range_id,
+            file_offset: range.file_offset,
+            capacity: range.capacity,
+            used_length: range.used_length,
+            verification_mode: resolved.contract.verification_mode,
+            side_effect_class: resolved.contract.memory.side_effect_class,
+          });
+          pinnedForElf.push(range.range_id);
+        }
+      }
+      const elfArch = archById(target) ?? DEFAULT_ARCH;
+      const elfLayout: ElfLayout = inspectedEnv.kind === "pinned" ? "envelope" : "standalone";
+      const elfVerdict = verifyElf(app, {
+        ranges: authoredForElf,
+        catalog: catalogForElf,
+        dataRanges,
+        pinnedCatalog: pinnedForElf,
+        layout: elfLayout,
+        arch: elfArch,
+        profile,
+        allowedSyscalls,
+      });
+      if (elfVerdict.ok === false) {
+        return {
+          refusal: {
+            code: elfVerdict.code,
+            message: elfVerdict.message,
+            offset: elfVerdict.offset,
+            bytesHex: null,
+            violatedInvariant: elfVerdict.violatedInvariant,
+          },
+          verifiedRanges,
+        };
+      }
+      if (
+        effectiveAllowedSyscallsByRange === null &&
+        elfLayout === "standalone" &&
+        allowedSyscalls !== undefined &&
+        allowedSyscalls.length > 0
+      ) {
+        const syscallRanges: SyscallOffsetRange[] = [];
+        for (const r of ranges) {
+          if (r.kind === "data") continue;
+          syscallRanges.push({
+            range_id: r.range_id,
+            file_offset: r.file_offset,
+            used_length: r.used_length,
+          });
+        }
+        effectiveAllowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.syscalls);
+      }
+    } else {
+      for (const dr of dataRanges) {
+        const drEnd = dr.file_offset + dr.capacity;
+        if (drEnd > app.length) {
+          return {
+            refusal: {
+              code: "image-truncated",
+              message:
+                "data range " + dr.range_id + " ends at " + String(drEnd) +
+                ", past the image's " + String(app.length) + " bytes",
+              offset: dr.file_offset,
+              bytesHex: null,
+              violatedInvariant: "data range non-executability",
+            },
+            verifiedRanges,
+          };
+        }
+        for (let b = dr.file_offset; b < drEnd; b++) {
+          if ((app[b] as number) !== 0) {
+            return {
+              refusal: {
+                code: "data-range-unproved",
+                message:
+                  "data range " + dr.range_id +
+                  " holds non-zero bytes without a verified ELF64 image proving it is non-executable",
+                offset: b,
+                bytesHex: null,
+                violatedInvariant: "data range non-executability",
+              },
+              verifiedRanges,
+            };
+          }
+        }
+      }
+    }
+  }
   for (const range of ranges) {
     if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
+      continue;
+    }
+    if (range.kind === "data") {
+      // Non-executable container/ELF-header/rodata ranges are never decoded as instructions.
       continue;
     }
     const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte, target);
@@ -922,12 +1165,25 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
+    const callerVaRes = resolveProjectRangeVa(app, range.file_offset, used.length);
+    if (callerVaRes.ok === false) {
+      return {
+        refusal: {
+          code: callerVaRes.code,
+          message: callerVaRes.message,
+          offset: range.file_offset,
+          bytesHex: null,
+          violatedInvariant: "range layout",
+        },
+        verifiedRanges,
+      };
+    }
     const result = verifyLeaf(
       used,
       profile,
       {
         callerRangeId: range.range_id,
-        callerVa: range.file_offset,
+        callerVa: callerVaRes.vaddr,
         targets: placed.targets,
       },
       null,
@@ -936,7 +1192,7 @@ export function verifyRangesScoped(
       null,
       null,
       null,
-      allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
+      effectiveAllowedSyscallsByRange !== null ? (effectiveAllowedSyscallsByRange.get(range.range_id) ?? null) : null,
     );
     if (result.ok === false) {
       const refusal: RangeRefusal = {
@@ -965,8 +1221,18 @@ function verifyRanges(
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
   allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
+  allowedSyscalls?: readonly string[],
 ): RangeRefusal | null {
-  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target, allowedSyscallsByRange).refusal;
+  return verifyRangesScoped(
+    app,
+    ranges,
+    placementsTrusted,
+    null,
+    profile,
+    target,
+    allowedSyscallsByRange,
+    allowedSyscalls,
+  ).refusal;
 }
 
 /**
@@ -1096,6 +1362,9 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
+    if (range.kind === "data") {
+      return { ok: false, code: "range-not-executable", message: "cannot execute data range " + range.range_id };
+    }
     const ran = runCases(usedBytes(app, range), project.tests, project.file.target, projectProfile(project).id);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
@@ -1177,7 +1446,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
@@ -1385,9 +1654,30 @@ function createCommand(args: Args): number {
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
-  const first = ranges[0] as RangeSpec;
+  let firstCodeRange: RangeSpec | null = null;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges[i]!.kind !== "data") {
+      firstCodeRange = ranges[i]!;
+      break;
+    }
+  }
+  if (firstCodeRange === null) {
+    return refuse("project-invalid", "project must declare at least one executable code range");
+  }
+  const first = firstCodeRange;
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
+  }
+  const allowSyscallsArg = flagValue(args, "allow-syscalls");
+  let initialAllowedSyscalls: string[] | undefined = undefined;
+  if (allowSyscallsArg !== null) {
+    const resolvedSys = resolveProjectAllowedSyscallsArg(allowSyscallsArg, shaped.target);
+    if (resolvedSys.ok === false) {
+      return usageError(resolvedSys.message);
+    }
+    if (resolvedSys.syscalls !== null) {
+      initialAllowedSyscalls = resolvedSys.syscalls;
+    }
   }
   if (isWasmTarget(shaped.target)) {
     return refuse(
@@ -1411,7 +1701,9 @@ function createCommand(args: Args): number {
     }
   }
   for (const range of ranges) {
-    range.used_length = 0;
+    if (range.kind !== "data") {
+      range.used_length = 0;
+    }
   }
   first.used_length = leaf.length;
   const trapByte = trapByteForTarget(shaped.target);
@@ -1419,6 +1711,13 @@ function createCommand(args: Args): number {
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
     app.push(shapedArch !== null ? trapByteAt(shapedArch, i) : trapByte);
+  }
+  for (const range of ranges) {
+    if (range.kind === "data") {
+      for (let i = 0; i < range.capacity; i++) {
+        app[range.file_offset + i] = 0;
+      }
+    }
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1456,6 +1755,9 @@ function createCommand(args: Args): number {
   }
 
   const file: ProjectFile = { schema: PROJECT_SCHEMA, target: shaped.target, abi: shaped.abi, ranges };
+  if (initialAllowedSyscalls !== undefined) {
+    file.allowed_syscalls = initialAllowedSyscalls;
+  }
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
   } catch (error) {
@@ -1620,6 +1922,9 @@ function observeCommand(args: Args): number {
       used_length: record.used_length,
       allowed_edges: record.allowed_edges.slice(),
     };
+    if (record.kind === "data") {
+      range.kind = "data";
+    }
     if (record.bundle !== undefined) {
       spec.catalog = {
         id: record.bundle.id,
@@ -1628,6 +1933,12 @@ function observeCommand(args: Args): number {
       };
     }
     acceptedRanges.push(spec);
+  }
+  if (isWasmTarget(revision.sealed.receipt.target)) {
+    return refuse(
+      "target-not-implemented",
+      "observe is not supported for WebAssembly target " + revision.sealed.receipt.target,
+    );
   }
   const receiptArch = archById(revision.sealed.receipt.target);
   const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
@@ -1729,9 +2040,13 @@ function rangeFlow(
   if (placed.ok === false) {
     return { ok: false, code: placed.code, message: placed.message, offset: null };
   }
+  const callerVaRes = resolveProjectRangeVa(app, range.file_offset, bytes.length);
+  if (callerVaRes.ok === false) {
+    return { ok: false, code: callerVaRes.code, message: callerVaRes.message, offset: range.file_offset };
+  }
   const report = leafFlow(bytes, profile, null, {
     callerRangeId: range.range_id,
-    callerVa: range.file_offset,
+    callerVa: callerVaRes.vaddr,
     targets: placed.targets,
   });
   if (report.ok === false) {
@@ -1803,8 +2118,15 @@ function lintOffsetsCommand(args: Args): number {
     target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
   const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
   const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("lint-offsets: " + parsedWasmFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedWasmFeatures.features)) {
+    return usageError("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedWasmFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -1852,17 +2174,613 @@ function offsetNumber(text: string): number | null {
 }
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lintElfSymbolCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+  if (hasFlag(args, "file")) {
+    return usageError("lint: pass either --file or --elf, not both");
+  }
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("lint --elf requires an ELF file path");
+  }
+  const symbolArg = flagValue(args, "symbol");
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("lint --elf requires --symbol <name>");
+  }
+  let symbolVa: number | null = null;
+  const vaRaw = flagValue(args, "symbol-va");
+  if (vaRaw !== null) {
+    const parsedVa = /^0x[0-9a-fA-F]+$/.test(vaRaw)
+      ? parseInt(vaRaw.slice(2), 16)
+      : /^[0-9]+$/.test(vaRaw)
+        ? parseInt(vaRaw, 10)
+        : NaN;
+    if (!Number.isSafeInteger(parsedVa) || parsedVa < 0) {
+      return usageError(`invalid --symbol-va value: ${vaRaw}`);
+    }
+    symbolVa = parsedVa;
+  }
+  const read = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfPath} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsedElf = parseForeignElf(read.bytes);
+  if (parsedElf.ok === false) {
+    const obj = { ok: false, code: parsedElf.code, message: parsedElf.message };
+    emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const targetArg = flagValue(args, "target");
+  if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+    return usageError(`--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`);
+  }
+  const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+  if (resolved.ok === false) {
+    emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+    return EXIT_REJECTED;
+  }
+  const sym = resolved.resolved;
+  const arch = archById(sym.target) ?? DEFAULT_ARCH;
+  const outcome = lintDecodedBytes(sym.codeBytes, arch, sym.vaddr, `${elfPath}#${sym.symbol}`, sym.symbol);
+  if (outcome.ok === false) {
+    const errObj = { ok: false, code: outcome.code, message: outcome.message, line: outcome.line, file: `${elfPath}#${sym.symbol}` };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  if (compact) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "lint-clean",
+        file: outcome.report.file,
+        problems: [],
+        advisories: outcome.report.advisories.length,
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: outcome.report.file,
+      problem_count: outcome.report.problems.length,
+      problems: outcome.report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
+  emit(JSON.stringify(lintReportJson(outcome.report), null, 2));
+  return outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REJECTED;
+}
+
+type DisassembleElfSymbolInfo = {
+  name: string;
+  vaddr: string;
+  file_offset: number;
+  size: number;
+  elf_type: string;
+  code_sha256: string;
+  elf_sha256: string;
+};
+
+type DisassembleInsnEntry = {
+  offset: number;
+  address: string;
+  length: number;
+  bytesHex: string;
+  mnemonic: string;
+  operands: string;
+  text: string;
+};
+
+function formatRebasedHex(value: number): string {
+  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
+}
+
+function rebaseBranchOperands(operands: string, rebasedTarget: number): string {
+  const targetText = formatRebasedHex(rebasedTarget);
+  const comma = operands.lastIndexOf(", ");
+  if (comma === -1) return targetText;
+  return operands.slice(0, comma + 2) + targetText;
+}
+
+function formatWasmImmediate(imm: WasmImmediate): string {
+  switch (imm.kind) {
+    case "none":
+      return "";
+    case "blocktype":
+      if (imm.blockType.kind === "empty") return "";
+      if (imm.blockType.kind === "valtype") return `(result ${imm.blockType.valType})`;
+      return `(type ${String(imm.blockType.typeIndex)})`;
+    case "u32":
+      return String(imm.value);
+    case "i32":
+      return String(imm.value);
+    case "i64": {
+      if (imm.hi === 0) return String(imm.lo >>> 0);
+      if (imm.hi === 0xffffffff && (imm.lo & 0x80000000) !== 0) {
+        return String(imm.lo | 0);
+      }
+      const hiHex = (imm.hi >>> 0).toString(16).padStart(8, "0");
+      const loHex = (imm.lo >>> 0).toString(16).padStart(8, "0");
+      return "0x" + (hiHex + loHex).replace(/^0+/, "");
+    }
+    case "f32":
+      return "0x" + (imm.bits >>> 0).toString(16).padStart(8, "0");
+    case "f64": {
+      const hiHex = (imm.hi >>> 0).toString(16).padStart(8, "0");
+      const loHex = (imm.lo >>> 0).toString(16).padStart(8, "0");
+      return "0x" + hiHex + loHex;
+    }
+    case "br_table": {
+      const cap = imm.targets.length < 64 ? imm.targets.length : 64;
+      const parts: string[] = [];
+      for (let i = 0; i < cap; i++) parts.push(String(imm.targets[i]));
+      if (imm.targets.length > cap) parts.push("...");
+      parts.push(String(imm.defaultTarget));
+      return parts.join(" ");
+    }
+    case "call_indirect":
+      return `type=${String(imm.typeIndex)} table=${String(imm.tableIndex)}`;
+    case "select_typed":
+      return imm.valTypes.join(" ");
+    case "memarg": {
+      const offStr =
+        imm.offsetHi === 0
+          ? String(imm.offset >>> 0)
+          : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
+      return `align=${String(imm.align)} offset=${offStr}`;
+    }
+    case "memarg_lane": {
+      const offStr =
+        imm.offsetHi === 0
+          ? String(imm.offset >>> 0)
+          : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
+      return `align=${String(imm.align)} offset=${offStr} lane=${String(imm.lane)}`;
+    }
+    case "mem_zero":
+      return "0";
+    case "mem_copy":
+      return "0 0";
+    case "mem_init":
+      return `${String(imm.dataIndex)} 0`;
+    case "u32_pair":
+      return `${String(imm.first)} ${String(imm.second)}`;
+    case "reftype":
+      return imm.refType;
+    case "v128": {
+      const hex: string[] = [];
+      for (let i = 0; i < imm.bytes.length; i++) {
+        hex.push((imm.bytes[i] as number).toString(16).padStart(2, "0"));
+      }
+      return "0x" + hex.join("");
+    }
+    case "shuffle":
+      return imm.lanes.join(" ");
+    case "lane":
+      return String(imm.lane);
+  }
+}
+
+/** `zero disassemble`: read-only disassembly of hex bytes, an ELF64 symbol, or a WebAssembly module. */
+function disassembleCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+  const raw = hasFlag(args, "raw");
+
+  const hexArg = flagValue(args, "hex");
+  const fileArg = flagValue(args, "file");
+  const elfArg = flagValue(args, "elf");
+  const wasmArg = flagValue(args, "wasm");
+  const symbolArg = flagValue(args, "symbol");
+  const symbolVaRaw = flagValue(args, "symbol-va");
+  const funcArg = flagValue(args, "func");
+  const targetArg = flagValue(args, "target");
+  const baseRaw = flagValue(args, "base");
+
+  const inputCount =
+    (hexArg !== null ? 1 : 0) +
+    (fileArg !== null ? 1 : 0) +
+    (elfArg !== null ? 1 : 0) +
+    (wasmArg !== null ? 1 : 0);
+  if (inputCount === 0) {
+    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, or --wasm <path>");
+  }
+  if (inputCount > 1) {
+    return usageError("disassemble: pass only one of --hex, --file, --elf, or --wasm");
+  }
+  if (elfArg === null && (symbolArg !== null || symbolVaRaw !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>");
+  }
+  if (wasmArg === null && funcArg !== null) {
+    return usageError("--func requires --wasm <path>");
+  }
+
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
+      return usageError("disassemble --wasm requires a valid .wasm file path");
+    }
+    if (funcArg !== null && (funcArg.length === 0 || funcArg.length > 4096 || funcArg.indexOf("\0") >= 0)) {
+      return usageError("disassemble --func requires a valid function name or index");
+    }
+    const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+    if (parsedWasmFeatures.ok === false) {
+      return usageError(parsedWasmFeatures.message);
+    }
+    try {
+      if (lstatSync(wasmArg).isSymbolicLink()) {
+        return usageError(`${wasmArg} must not be a symbolic link`);
+      }
+    } catch {
+      // let readWasmFileBounded report unreadable
+    }
+    const read = readWasmFileBounded(wasmArg, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_DECODE_MODULE_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const decoded = decodePrimaryWasmModule(read.bytes, { simd: true, features: parsedWasmFeatures.features });
+    if (decoded.ok === false) {
+      const obj = {
+        ok: false,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+        bytesHex: decoded.bytesHex,
+      };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    const mod = decoded.module;
+    const wasmSha256 = "sha256:" + createHash("sha256").update(read.bytes).digest("hex");
+    const exportByFunc = new Map<number, string>();
+    for (let i = 0; i < mod.exports.length; i++) {
+      const exp = mod.exports[i]!;
+      if (exp.kind === "func" && !exportByFunc.has(exp.index)) {
+        exportByFunc.set(exp.index, exp.name);
+      }
+    }
+
+    let selectedFuncIndex: number | null = null;
+    if (funcArg !== null) {
+      const resolvedSel = resolveWasmDefinedFuncSelector(mod, funcArg);
+      if (resolvedSel.ok === false) {
+        const obj = { ok: false, code: resolvedSel.code, message: resolvedSel.message };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      selectedFuncIndex = resolvedSel.funcIndex;
+    }
+
+    const MAX_DISASM_WASM_INSNS = 65536;
+    const MAX_DISASM_WASM_OUTPUT_BYTES = 8 * 1024 * 1024;
+    const functions: {
+      func_index: number;
+      name: string;
+      body_offset: number;
+      body_size: number;
+    }[] = [];
+    const instructions: {
+      func_index: number;
+      offset: number;
+      length: number;
+      bytes: string;
+      mnemonic: string;
+      operands: string;
+      category: string;
+    }[] = [];
+    const rawLines: string[] = [];
+    let funcMatched = false;
+    let truncated = false;
+    let approxOutputBytes = 0;
+
+    for (let ci = 0; ci < mod.codes.length; ci++) {
+      const body = mod.codes[ci]!;
+      if (selectedFuncIndex !== null && body.funcIndex !== selectedFuncIndex) continue;
+      funcMatched = true;
+      const rawName = exportByFunc.get(body.funcIndex) ?? `func_${String(body.funcIndex)}`;
+      const safeFnName = rawName.replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 256);
+      functions.push({
+        func_index: body.funcIndex,
+        name: safeFnName,
+        body_offset: body.bodyOffset,
+        body_size: body.bodySize,
+      });
+      approxOutputBytes += safeFnName.length + 64;
+      if (raw) {
+        rawLines.push(`; func ${safeFnName} (#${String(body.funcIndex)}) offset=0x${body.bodyOffset.toString(16)} size=${String(body.bodySize)}`);
+      }
+      for (let k = 0; k < body.insns.length; k++) {
+        if (instructions.length >= MAX_DISASM_WASM_INSNS || approxOutputBytes >= MAX_DISASM_WASM_OUTPUT_BYTES) {
+          truncated = true;
+          break;
+        }
+        const insn = body.insns[k]!;
+        const operands = formatWasmImmediate(insn.imm);
+        instructions.push({
+          func_index: body.funcIndex,
+          offset: insn.offset,
+          length: insn.length,
+          bytes: insn.bytesHex,
+          mnemonic: insn.mnemonic,
+          operands,
+          category: insn.category,
+        });
+        approxOutputBytes += insn.bytesHex.length + insn.mnemonic.length + operands.length + 80;
+        if (raw) {
+          const text = operands.length > 0 ? `${insn.mnemonic} ${operands}` : insn.mnemonic;
+          rawLines.push(
+            `${insn.offset.toString(16).padStart(6, "0")}: ${insn.bytesHex.padEnd(20, " ")} ${text}`,
+          );
+        }
+      }
+      if (truncated) break;
+    }
+
+    if (selectedFuncIndex !== null && !funcMatched) {
+      const obj = { ok: false, code: "wasm-unknown-func", message: `defined function #${String(selectedFuncIndex)} not found in ${wasmArg}` };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+
+    if (raw) {
+      emit(rawLines.join("\n"));
+      return EXIT_OK;
+    }
+    const payload = {
+      ok: true,
+      code: "disassembled",
+      target: "wasm32",
+      wasm_sha256: wasmSha256,
+      func_count: functions.length,
+      count: instructions.length,
+      truncated,
+      functions,
+      instructions,
+    };
+    emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+    return EXIT_OK;
+  }
+
+  let explicitBase: number | null = null;
+  if (baseRaw !== null) {
+    const parsedBase = offsetNumber(baseRaw);
+    if (parsedBase === null) {
+      return usageError(`invalid --base value: ${baseRaw}`);
+    }
+    explicitBase = parsedBase;
+  }
+
+  let bytes: number[] = [];
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  let baseAddr = 0;
+  let elfSymbol: DisassembleElfSymbolInfo | null = null;
+
+  if (elfArg !== null) {
+    if (elfArg.length === 0) {
+      return usageError("disassemble --elf requires an ELF file path");
+    }
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("disassemble --elf requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaRaw !== null) {
+      const parsedVa = offsetNumber(symbolVaRaw);
+      if (parsedVa === null) {
+        return usageError(`invalid --symbol-va value: ${symbolVaRaw}`);
+      }
+      symbolVa = parsedVa;
+    }
+    const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "elf-too-large",
+          message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedElf = parseForeignElf(read.bytes);
+    if (parsedElf.ok === false) {
+      const obj = { ok: false, code: parsedElf.code, message: parsedElf.message };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+      return usageError(`--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`);
+    }
+    const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+    if (resolved.ok === false) {
+      emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+      return EXIT_REJECTED;
+    }
+    const sym = resolved.resolved;
+    arch = archById(sym.target) ?? DEFAULT_ARCH;
+    bytes = sym.codeBytes.slice();
+    baseAddr = explicitBase !== null ? explicitBase : sym.vaddr;
+    elfSymbol = {
+      name: sym.symbol,
+      vaddr: "0x" + sym.vaddr.toString(16),
+      file_offset: sym.fileOffset,
+      size: sym.size,
+      elf_type: sym.elfType,
+      code_sha256: sym.codeSha256,
+      elf_sha256: sym.elfSha256,
+    };
+  } else {
+    if (targetArg !== null) {
+      const resolvedArch = archById(targetArg);
+      if (resolvedArch === null) {
+        return usageError("unknown target: " + targetArg + " (supported: linux-x86_64, linux-aarch64)");
+      }
+      arch = resolvedArch;
+    }
+    let text = "";
+    if (hexArg !== null) {
+      text = hexArg;
+    } else if (fileArg !== null) {
+      if (fileArg.length === 0) {
+        return usageError("disassemble --file requires a path");
+      }
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (err) {
+        return usageError("cannot read " + fileArg + ": " + String(err));
+      }
+    }
+    const parsedHex = parseHexInput(text);
+    if (parsedHex.ok === false) {
+      const errObj = {
+        ok: false,
+        code: parsedHex.error.code,
+        message: parsedHex.error.message,
+        line: parsedHex.error.line,
+      };
+      emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+      return EXIT_REJECTED;
+    }
+    bytes = parsedHex.bytes;
+    baseAddr = explicitBase !== null ? explicitBase : 0;
+  }
+
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) {
+    const errObj = {
+      ok: false,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const cc = crossCheckForArch(arch, bytes, decoded.insns);
+  if (cc.ok === false) {
+    const errObj = {
+      ok: false,
+      code: cc.code,
+      message: cc.message,
+      disagreements: cc.disagreements,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const oracle = decodeOracleForArch(arch, bytes);
+  if (oracle.ok === false) {
+    const errObj = {
+      ok: false,
+      code: "decoder-disagreement",
+      message: oracle.message,
+      offset: oracle.offset,
+      bytesHex: oracle.bytesHex,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  const instructions: DisassembleInsnEntry[] = [];
+  for (let i = 0; i < oracle.insns.length; i++) {
+    const insn = oracle.insns[i]!;
+    const dec = decoded.insns[i];
+    const addr = baseAddr + insn.offset;
+    const operands =
+      baseAddr !== 0 && dec !== undefined && dec.branchTarget !== null
+        ? rebaseBranchOperands(insn.operands, baseAddr + dec.branchTarget)
+        : insn.operands;
+    const text = operands.length > 0 ? insn.mnemonic + " " + operands : insn.mnemonic;
+    instructions.push({
+      offset: insn.offset,
+      address: "0x" + addr.toString(16),
+      length: insn.length,
+      bytesHex: insn.bytesHex,
+      mnemonic: insn.mnemonic,
+      operands,
+      text,
+    });
+  }
+
+  if (raw) {
+    const lines: string[] = [];
+    for (let i = 0; i < instructions.length; i++) {
+      const entry = instructions[i]!;
+      const addrHex = (baseAddr + entry.offset).toString(16).padStart(4, "0");
+      const bytesPadded = entry.bytesHex.padEnd(24, " ");
+      lines.push("0x" + addrHex + ": " + bytesPadded + " " + entry.text);
+    }
+    emit(lines.join("\n"));
+    return EXIT_OK;
+  }
+
+  const payload = {
+    ok: true,
+    code: "disassembled",
+    target: arch.id,
+    base: "0x" + baseAddr.toString(16),
+    bytes: bytes.length,
+    sha256: digestBytes(bytes),
+    count: instructions.length,
+    instructions,
+    elf_symbol: elfSymbol,
+  };
+  emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+  return EXIT_OK;
+}
+
 function lspCommand(args: Args): number {
   const target = flagValue(args, "target");
   let arch: ArchDescriptor = DEFAULT_ARCH;
+  let wasmTarget: WasmTargetId | null = null;
   if (target !== null) {
-    const resolved = archById(target);
-    if (resolved === null) {
-      return usageError("unknown target: " + target + " (supported: linux-x86_64, linux-aarch64)");
+    const resolvedWasm = resolveLspWasmTarget(target);
+    if (resolvedWasm !== null) {
+      wasmTarget = resolvedWasm;
+    } else {
+      const resolved = archById(target);
+      if (resolved === null) {
+        return usageError(
+          "unknown target: " + target +
+          " (supported: linux-x86_64, linux-aarch64, wasm32, wasm64, wasm32-core, wasm32-wasi, wasm32-browser, wasm32-threads, wasm32-browser-threads, wasm64-core, wasm64-wasi, wasm64-browser, wasm64-threads, wasm64-browser-threads)",
+        );
+      }
+      arch = resolved;
     }
-    arch = resolved;
   }
-  return runLspServer(VERSION, arch);
+  return runLspServer(VERSION, arch, undefined, wasmTarget);
 }
 
 function editCommand(args: Args): number {
@@ -1976,13 +2894,16 @@ function editCommand(args: Args): number {
     scope,
     projectProfile(project),
     project.file.target,
+    null,
+    project.file.allowed_syscalls,
   );
   if (verified.refusal !== null) {
     emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
-  const published = publish(project, key, nextApp, range.range_id, base);
+  const publishRangeId = range.kind === "data" ? caseRangeId(project.file.ranges) : range.range_id;
+  const published = publish(project, key, nextApp, publishRangeId, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
@@ -2174,14 +3095,17 @@ function writeCommand(args: Args): number {
 
   const trapByte = trapByteForTarget(project.file.target);
   const writeArch = archById(project.file.target);
+  const isDataWrite = range.kind === "data";
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
     nextApp[range.file_offset + i] =
       i < leaf.length
         ? (leaf[i] as number)
-        : writeArch !== null
-          ? trapByteAt(writeArch, i - leaf.length)
-          : trapByte;
+        : isDataWrite
+          ? 0
+          : writeArch !== null
+            ? trapByteAt(writeArch, i - leaf.length)
+            : trapByte;
   }
   // One range moves. Every byte outside it is still the byte the accepted revision holds.
   let changedOutside = false;
@@ -2205,6 +3129,9 @@ function writeCommand(args: Args): number {
         used_length: leaf.length,
         allowed_edges: entry.allowed_edges,
       };
+      if (entry.kind === "data") {
+        moved.kind = "data";
+      }
       if (entry.catalog !== undefined) {
         moved.catalog = entry.catalog;
       }
@@ -2215,7 +3142,16 @@ function writeCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
-  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
+  const verified = verifyRangesScoped(
+    nextApp,
+    nextRanges,
+    true,
+    scope,
+    projectProfile(project),
+    project.file.target,
+    null,
+    project.file.allowed_syscalls,
+  );
   if (verified.refusal !== null) {
     emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
@@ -2302,7 +3238,8 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(written.code, written.message);
   }
-  const published = publish(nextProject, key, nextApp, range.range_id, base);
+  const publishRangeId = range.kind === "data" ? caseRangeId(nextRanges) : range.range_id;
+  const published = publish(nextProject, key, nextApp, publishRangeId, base);
   if (published.ok === false) {
     restoreProjectText(project.dir, previousText);
     restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
@@ -2516,6 +3453,11 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
     if (left.used_length !== right.used_length) {
       return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
     }
+    const leftKind = left.kind === "data" ? "data" : "code";
+    const rightKind = right.kind === "data" ? "data" : "code";
+    if (leftKind !== rightKind) {
+      return name + " has kind " + leftKind + ", the authenticated revision has " + rightKind;
+    }
     const leftEdges = edgeListRefusal(name + " in the project", left.allowed_edges, left.capacity);
     if (leftEdges !== null) {
       return leftEdges;
@@ -2556,8 +3498,244 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
 const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
   "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
   "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
-  "abort-on-trap", "main-thread-no-wait", "detect-races",
+  "abort-on-trap", "main-thread-no-wait", "detect-races", "explore-races", "max-schedules",
 ];
+
+const DIFF_TEST_ONLY_FLAGS: readonly string[] = [
+  "rev-a", "rev-b", "a", "b", "input", "input-file", "cases-file",
+  "unverified", "allow-cmd-oracle", "target", "max-cases",
+];
+
+type LoadedDiffRevision =
+  | { ok: true; label: string; rangeBytes: number[] }
+  | { ok: false; code: string; message: string };
+
+function loadProjectDiffRevision(
+  project: Project,
+  range: RangeSpec,
+  key: string,
+  exceptionsText: string | null,
+  spec: string,
+): LoadedDiffRevision {
+  if (spec === "working") {
+    return {
+      ok: true,
+      label: "working",
+      rangeBytes: usedBytes(project.app, range),
+    };
+  }
+  const digest = spec === "current" ? currentDigest(project.dir) : spec;
+  if (digest === null) {
+    return { ok: false, code: "revision-missing", message: "project has no published current revision to diff against" };
+  }
+  const rev = loadRevision(project.dir, digest);
+  if (rev.ok === false) return { ok: false, code: rev.code, message: rev.message };
+  const checked = checkReceipt(
+    rev.sealed,
+    { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exceptionsText },
+    key,
+  );
+  if (checked.ok === false) return { ok: false, code: "receipt-untrusted", message: checked.message };
+  let off = range.file_offset;
+  let len = range.used_length;
+  for (let i = 0; i < rev.sealed.receipt.ranges.length; i++) {
+    const rr = rev.sealed.receipt.ranges[i]!;
+    if (rr.range_id === range.range_id) {
+      off = rr.file_offset;
+      len = rr.used_length;
+      break;
+    }
+  }
+  const slice: number[] = [];
+  for (let i = 0; i < len && off + i < rev.app.length; i++) {
+    slice.push(rev.app[off + i] as number);
+  }
+  return {
+    ok: true,
+    label: digest,
+    rangeBytes: slice,
+  };
+}
+
+function testDiffCommand(args: Args, compact: boolean): number {
+  const opA = flagValue(args, "a");
+  const opB = flagValue(args, "b");
+  const revAArg = flagValue(args, "rev-a");
+  const revBArg = flagValue(args, "rev-b");
+
+  if ((opA !== null) !== (opB !== null)) {
+    return usageError("test --diff: pass both --a <operand> and --b <operand> for oracle mode");
+  }
+  if (opA !== null && opB !== null) {
+    if (revAArg !== null || revBArg !== null) {
+      return usageError("test --diff: --rev-a/--rev-b cannot be combined with --a/--b");
+    }
+    const timeoutMs = defaultDiffTimeoutMs(flagValue(args, "timeout-ms"));
+    if (timeoutMs === null) {
+      return usageError("test --diff: --timeout-ms must be in [100, 30000]");
+    }
+    let maxCases = 1024;
+    const rawMax = flagValue(args, "max-cases");
+    if (rawMax !== null) {
+      const n = Number(rawMax);
+      if (!Number.isSafeInteger(n) || n < 1 || n > 1024) {
+        return usageError("test --diff: --max-cases must be an integer in [1, 1024]");
+      }
+      maxCases = n;
+    }
+
+    const casesFile = flagValue(args, "cases-file");
+    const inputArg = flagValue(args, "input");
+    const inputFileArg = flagValue(args, "input-file");
+    let cases: DiffCaseInput[] = [];
+    if (casesFile !== null) {
+      if (inputArg !== null || inputFileArg !== null) {
+        return usageError("test --diff: pass only one of --cases-file, --input, or --input-file");
+      }
+      const parsed = parseDiffCasesFile(casesFile, maxCases);
+      if (parsed.ok === false) return usageError(parsed.message);
+      cases = parsed.cases;
+    } else if (inputFileArg !== null) {
+      if (inputArg !== null) {
+        return usageError("test --diff: pass only one of --input or --input-file");
+      }
+      const bounded = readFileBounded(inputFileArg, 1024 * 1024);
+      if (bounded.ok === false) {
+        return usageError("test --diff: --input-file: " + bounded.detail);
+      }
+      cases = [{ name: "input-file", stdinHex: Buffer.from(bounded.bytes).toString("hex"), args: [] }];
+    } else if (inputArg !== null) {
+      const cleanHex = inputArg.startsWith("hex:") ? inputArg.slice(4) : null;
+      if (cleanHex !== null) {
+        const compactHex = cleanHex.replace(/[\s_]/g, "");
+        if (compactHex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(compactHex)) {
+          return usageError("test --diff: --input hex:... must contain valid hex bytes");
+        }
+        cases = [{ name: "input", stdinHex: compactHex.toLowerCase(), args: [] }];
+      } else {
+        cases = [{ name: "input", stdinHex: Buffer.from(inputArg, "utf8").toString("hex"), args: [] }];
+      }
+    } else {
+      cases = [{ name: "empty", stdinHex: "", args: [] }];
+    }
+
+    const reply = runDifferentialOracle({
+      operandA: opA,
+      operandB: opB,
+      projectDir: flagValue(args, "project"),
+      unverified: hasFlag(args, "unverified"),
+      allowCmdOracle: hasFlag(args, "allow-cmd-oracle"),
+      targetArch: flagValue(args, "target") ?? DEFAULT_ARCH_ID,
+      timeoutMs,
+      maxCases,
+      cases,
+      mcpMode: process.env["ZERO_MCP_MODE"] === "1",
+    });
+    if (reply.status === "usage") {
+      process.stderr.write(JSON.stringify({ ok: false, code: reply.code, message: reply.message }) + "\n");
+      return EXIT_USAGE;
+    }
+    if (reply.status === "refused") {
+      emit(JSON.stringify({ ok: false, code: reply.code, message: reply.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (compact) {
+      emit(JSON.stringify({
+        schema: reply.report.schema,
+        mode: reply.report.mode,
+        ok: reply.report.ok,
+        code: reply.report.code,
+        total: reply.report.total,
+        matched: reply.report.matched,
+        mismatched: reply.report.mismatched,
+        first_mismatch: reply.report.first_mismatch,
+      }));
+      return reply.report.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    emit(JSON.stringify(reply.report, null, 2));
+    return reply.report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  // Mode A: project revision diff (`--rev-a` default `current`, `--rev-b` default `working`)
+  const loaded = loadForCommand(args);
+  if (loaded.ok === false) return loaded.status;
+  const project = loaded.project;
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") return refuse("suite-invalid", suite.message);
+  if (suite.kind === "empty") return refuse("diff-empty-suite", "project has no public test cases to diff");
+
+  const wanted = flagValue(args, "range");
+  const chosen =
+    wanted === null
+      ? project.file.ranges.length > 0
+        ? (project.file.ranges[0] as RangeSpec)
+        : null
+      : findRange(project, wanted);
+  if (chosen === null) {
+    return refuse("range-unknown", wanted === null ? "this project has no ranges" : "no range named " + wanted);
+  }
+  const range = chosen;
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+
+  const specA = revAArg ?? "current";
+  const specB = revBArg ?? "working";
+  const resolvedA = loadProjectDiffRevision(project, range, key, exRes.text, specA);
+  if (resolvedA.ok === false) return refuse(resolvedA.code, resolvedA.message);
+  const resolvedB = loadProjectDiffRevision(project, range, key, exRes.text, specB);
+  if (resolvedB.ok === false) return refuse(resolvedB.code, resolvedB.message);
+
+  const profile = projectProfile(project);
+  const ranA = runCases(resolvedA.rangeBytes, project.tests, project.file.target, profile.id);
+  if (ranA.ok === false && ranA.code !== "case-failed") {
+    return refuse(ranA.code, "rev-a: " + ranA.message);
+  }
+  const ranB = runCases(resolvedB.rangeBytes, project.tests, project.file.target, profile.id);
+  if (ranB.ok === false && ranB.code !== "case-failed") {
+    return refuse(ranB.code, "rev-b: " + ranB.message);
+  }
+
+  const casesA: ProjectRevCaseOutcome[] = [];
+  for (let i = 0; i < ranA.results.length; i++) {
+    const r = ranA.results[i]!;
+    casesA.push({ name: r.name, ok: r.ok, detail: r.detail });
+  }
+  const casesB: ProjectRevCaseOutcome[] = [];
+  for (let i = 0; i < ranB.results.length; i++) {
+    const r = ranB.results[i]!;
+    casesB.push({ name: r.name, ok: r.ok, detail: r.detail });
+  }
+
+  const report = diffProjectRevisionRuns({
+    range: range.range_id,
+    revA: resolvedA.label,
+    revB: resolvedB.label,
+    bytesA: resolvedA.rangeBytes,
+    bytesB: resolvedB.rangeBytes,
+    casesA,
+    casesB,
+  });
+  if (compact) {
+    emit(JSON.stringify({
+      schema: report.schema,
+      mode: report.mode,
+      ok: report.ok,
+      code: report.code,
+      range: report.range,
+      rev_a: report.rev_a,
+      rev_b: report.rev_b,
+      bytes_identical: report.bytes_identical,
+      summary: report.summary,
+    }));
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  emit(JSON.stringify(report, null, 2));
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
 
 const NON_WASM_TEST_FLAGS: readonly string[] = [
   "project", "range", "scripts", "dir", "coverage", "coverage-dir",
@@ -2748,6 +3926,45 @@ function testWasmThreadsCommand(args: Args): number {
     maxMemoryBytes = parsedMem;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("test --threads: " + parsedWasmFeatures.message);
+  }
+
+  if (hasFlag(args, "explore-races")) {
+    let maxSchedules: number | undefined = undefined;
+    const maxSchedRaw = flagValue(args, "max-schedules");
+    if (maxSchedRaw !== null) {
+      if (!/^[0-9]+$/.test(maxSchedRaw)) {
+        return usageError("--max-schedules must be a positive integer");
+      }
+      const n = Number(maxSchedRaw);
+      if (!Number.isSafeInteger(n) || n < 1 || n > 1024) {
+        return usageError("--max-schedules must be an integer in [1, 1024]");
+      }
+      maxSchedules = n;
+    }
+    const dporReport = runWasmThreadsDporTest(rawBytes, {
+      threadCounts: parsedCounts.counts,
+      exportName,
+      args: argSpecs.length > 0 ? argSpecs : undefined,
+      memoryWrites,
+      memDump,
+      nsPerStep,
+      fuel,
+      timeoutMs,
+      maxMemoryBytes,
+      abortOnTrap: hasFlag(args, "abort-on-trap"),
+      mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
+      detectRaces: true,
+      exploreRaces: true,
+      maxSchedules,
+      features: parsedWasmFeatures.features,
+    });
+    emit(JSON.stringify(dporReport, null, 2));
+    return dporReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
   const report = runWasmThreadsDeterminismTest(rawBytes, {
     threadCounts: parsedCounts.counts,
     exportName,
@@ -2764,6 +3981,7 @@ function testWasmThreadsCommand(args: Args): number {
     abortOnTrap: hasFlag(args, "abort-on-trap"),
     mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
     detectRaces: hasFlag(args, "detect-races"),
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -2788,11 +4006,24 @@ function testCommand(args: Args): number {
   }
   const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
+  const wantDiff = hasFlag(args, "diff");
   const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
   if (testMode.explicitCompact && (wantThreads || wantScripts || wantCovFlag)) {
     return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
   }
   const compact = testMode.compact && !wantThreads && !wantScripts && !wantCovFlag;
+  if (wantDiff) {
+    if (wantThreads || wantScripts || wantCovFlag) {
+      return usageError("test --diff cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+    }
+    return testDiffCommand(args, compact);
+  }
+  for (let i = 0; i < DIFF_TEST_ONLY_FLAGS.length; i++) {
+    const flag = DIFF_TEST_ONLY_FLAGS[i] as string;
+    if (hasFlag(args, flag)) {
+      return usageError("test: --" + flag + " requires --diff");
+    }
+  }
   if (wantThreads) {
     return testWasmThreadsCommand(args);
   }
@@ -2946,6 +4177,7 @@ function testCommand(args: Args): number {
     profile,
     project.file.target,
     allowedSyscallsByRange,
+    project.file.allowed_syscalls,
   );
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
@@ -2963,7 +4195,12 @@ function testCommand(args: Args): number {
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
   if (wanted === null) {
-    chosen = project.file.ranges.length > 0 ? (project.file.ranges[0] as RangeSpec) : null;
+    for (const r of project.file.ranges) {
+      if (r.kind !== "data") {
+        chosen = r;
+        break;
+      }
+    }
   } else {
     chosen = findRange(project, wanted);
     if (chosen === null) {
@@ -2971,7 +4208,10 @@ function testCommand(args: Args): number {
     }
   }
   if (chosen === null) {
-    return refuse("range-unknown", "this project has no ranges");
+    return refuse("range-unknown", "this project has no executable code ranges");
+  }
+  if (chosen.kind === "data") {
+    return refuse("range-not-executable", "cannot execute data range " + chosen.range_id);
   }
   const range = chosen;
   /* The chosen range is where the public cases enter, so a placement standing there has to
@@ -3014,7 +4254,7 @@ function testCommand(args: Args): number {
       recorded_cases: recorded,
       executed: false,
       cases: [],
-      message: "every range verifies; the project has no public cases to run",
+      message: "0 cases ran: every range verifies, but the project has no public cases to run",
     }, null, 2));
     return EXIT_OK;
   }
@@ -3177,6 +4417,7 @@ function receiptCommand(args: Args): number {
   // would report bytes the verifier never saw as verified.
   const trapByte = trapByteForTarget(project.file.target);
   for (const range of revision.sealed.receipt.ranges) {
+    if (range.kind === "data") continue;
     const slack = slackRefusal(
       revision.app,
       range.range_id,
@@ -3238,6 +4479,9 @@ function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
       used_length: record.used_length,
       allowed_edges: record.allowed_edges,
     };
+    if (record.kind === "data") {
+      range.kind = "data";
+    }
     if (record.bundle !== undefined) {
       range.catalog = {
         id: record.bundle.id,
@@ -3362,6 +4606,14 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") {
+      process.stdout.write(
+        "Usage: zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--with-deps] [--dep-range <id>=<range>...] [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
+      );
+      return EXIT_OK;
+    }
+  }
   const unknownFlag = unknownFlagMessage("catalog place", args);
   if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
@@ -3374,11 +4626,30 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   const idArg = flagValue(parsed, "id");
   const catalogDirArg = flagValue(parsed, "catalog-dir");
   const rangeId = flagValue(parsed, "range");
+  const withDeps = hasFlag(parsed, "with-deps");
+  const depRangeRaw = flagValues(parsed, "dep-range");
   if (projectArg === null || rangeId === null || (bundleArg === null && idArg === null)) {
     return usageError("catalog place needs --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>");
   }
   if (bundleArg !== null && idArg !== null) {
     return usageError("catalog place takes either --bundle <dir> or --id <domain/name[@ver]>, not both");
+  }
+  if (depRangeRaw.length > 0 && !withDeps) {
+    return usageError("--dep-range requires --with-deps");
+  }
+  const explicitDepRanges = new Map<string, string>();
+  for (let i = 0; i < depRangeRaw.length; i++) {
+    const spec = depRangeRaw[i]!;
+    const eq = spec.indexOf("=");
+    if (eq <= 0 || eq === spec.length - 1 || spec.indexOf("=", eq + 1) >= 0) {
+      return usageError(`invalid --dep-range "${spec}"; expected <domain/name>=<range_id>`);
+    }
+    const depId = spec.slice(0, eq);
+    const depTargetRange = spec.slice(eq + 1);
+    if (explicitDepRanges.has(depId)) {
+      return usageError(`duplicate --dep-range mapping for ${depId}`);
+    }
+    explicitDepRanges.set(depId, depTargetRange);
   }
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -3407,6 +4678,53 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   const bundle = readBundle(resolvedBundleDir);
   if (bundle.ok === false) {
     return refuse(bundle.code, bundle.message);
+  }
+  const activeCatalogRoot =
+    catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+  const yankedActive = checkBundleNotYanked(activeCatalogRoot, bundle.bundle_digest);
+  if (yankedActive !== null) {
+    return refuse(yankedActive.code, yankedActive.message);
+  }
+  const slashIdx = bundle.id.indexOf("/");
+  const expectedDomain = slashIdx > 0 ? bundle.id.slice(0, slashIdx) : "";
+  const expectedLeafDir = slashIdx > 0 ? `${bundle.id.slice(slashIdx + 1)}@${bundle.version}` : "";
+  const trustedAncestorCatalog = (bdir: string): string | null => {
+    if (expectedDomain.length === 0 || expectedLeafDir.length === 0) return null;
+    const absBdir = resolve(bdir);
+    if (basename(absBdir) !== expectedLeafDir) return null;
+    const domDir = dirname(absBdir);
+    if (basename(domDir) !== expectedDomain) return null;
+    const catDir = dirname(domDir);
+    if (catDir === domDir || catDir === dirname(catDir)) return null;
+    if (checkTrustedPosixEntry(domDir, "dir").ok === false) return null;
+    if (checkTrustedPosixEntry(catDir, "dir").ok === false) return null;
+    return catDir;
+  };
+  const bundleParentCatalog = trustedAncestorCatalog(resolvedBundleDir);
+  if (bundleParentCatalog !== null && bundleParentCatalog !== activeCatalogRoot) {
+    const yankedBundleCat = checkBundleNotYanked(bundleParentCatalog, bundle.bundle_digest);
+    if (yankedBundleCat !== null) {
+      return refuse(yankedBundleCat.code, yankedBundleCat.message);
+    }
+  }
+  let realBundleDir: string | null = null;
+  try {
+    realBundleDir = realpathSync(resolvedBundleDir);
+  } catch {
+    realBundleDir = null;
+  }
+  if (realBundleDir !== null) {
+    const realParentCatalog = trustedAncestorCatalog(realBundleDir);
+    if (
+      realParentCatalog !== null &&
+      realParentCatalog !== activeCatalogRoot &&
+      realParentCatalog !== bundleParentCatalog
+    ) {
+      const yankedRealCat = checkBundleNotYanked(realParentCatalog, bundle.bundle_digest);
+      if (yankedRealCat !== null) {
+        return refuse(yankedRealCat.code, yankedRealCat.message);
+      }
+    }
   }
   const key = readEvaluatorKey();
   if (key === null) {
@@ -3440,19 +4758,86 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     return refuse("receipt-untrusted", drift);
   }
 
-  const placed = placeInto(project.app, range, bundle);
+  if (range.kind === "data") {
+    return refuse("project-invalid", "cannot place a catalog bundle into data range " + range.range_id);
+  }
+
+  let depPlan: readonly PlannedDepPlacement[] = [];
+  if (withDeps) {
+    const depGraph = resolveBundleDepGraph(bundle, { catalogDir: catalogDirArg });
+    if (depGraph.ok === false) {
+      return refuse(depGraph.code, depGraph.message);
+    }
+    const planned = planDepPlacements(project.file.ranges, range.range_id, depGraph.order, explicitDepRanges);
+    if (planned.ok === false) {
+      return refuse(planned.code, planned.message);
+    }
+    depPlan = planned.plan;
+  } else {
+    const directDeps = readBundleDeps(bundle.dir, bundle.id, bundle.version);
+    if (directDeps.ok === false) {
+      return refuse(directDeps.code, directDeps.message);
+    }
+    for (let di = 0; di < directDeps.deps.length; di++) {
+      const dep = directDeps.deps[di]!;
+      let matched = false;
+      for (let ri = 0; ri < project.file.ranges.length; ri++) {
+        const r = project.file.ranges[ri]!;
+        if (r.catalog !== undefined && r.catalog.id === dep.id && r.catalog.version === dep.version) {
+          if (r.catalog.bundle_digest !== dep.bundle_digest) {
+            return refuse(
+              "catalog-digest-mismatch",
+              `dependency ${dep.id}@${dep.version} in range ${r.range_id} has digest ${r.catalog.bundle_digest}, expected ${dep.bundle_digest}`,
+            );
+          }
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return refuse(
+          "catalog-dep-missing",
+          `bundle ${bundle.id}@${bundle.version} requires ${dep.id}@${dep.version} (${dep.bundle_digest}), which is not placed in this project; re-run with --with-deps`,
+        );
+      }
+    }
+  }
+
+  let workingApp: number[] = project.app.slice();
+  const updatedByRangeId = new Map<string, RangeSpec>();
+  for (let pi = 0; pi < depPlan.length; pi++) {
+    const item = depPlan[pi]!;
+    if (item.reused) continue;
+    const depPlaced = placeInto(workingApp, item.range, item.bundle);
+    if (depPlaced.ok === false) {
+      return refuse(depPlaced.code, depPlaced.message);
+    }
+    workingApp = depPlaced.app;
+    updatedByRangeId.set(item.range.range_id, depPlaced.range);
+  }
+  const placed = placeInto(workingApp, range, bundle);
   if (placed.ok === false) {
     return refuse(placed.code, placed.message);
   }
+  updatedByRangeId.set(range.range_id, placed.range);
   const nextRanges: RangeSpec[] = [];
   for (const entry of project.file.ranges) {
-    nextRanges.push(entry.range_id === range.range_id ? placed.range : entry);
+    const repl = updatedByRangeId.get(entry.range_id);
+    nextRanges.push(repl !== undefined ? repl : entry);
   }
   const catalogField = catalogRangesField(project.file.catalog_ranges, nextRanges);
   if (catalogField.ok === false) {
     return refuse(catalogField.code, catalogField.message);
   }
-  const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
+  const refusal = verifyRanges(
+    placed.app,
+    nextRanges,
+    true,
+    projectProfile(project),
+    project.file.target,
+    null,
+    project.file.allowed_syscalls,
+  );
   if (refusal !== null) {
     emit(formatRangeRefusal(refusal));
     return EXIT_REJECTED;
@@ -3493,6 +4878,38 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     abiReturns.push(`${r.reg}:${r.name}(${r.kind})`);
   }
   if (placeMode.compact) {
+    if (depPlan.length > 0) {
+      const placedDepsCompact: {
+        readonly bundle: string;
+        readonly range: string;
+        readonly offset: number;
+        readonly reused: boolean;
+      }[] = [];
+      for (let pi = 0; pi < depPlan.length; pi++) {
+        const item = depPlan[pi]!;
+        placedDepsCompact.push({
+          bundle: item.bundle.id + "@" + item.bundle.version,
+          range: item.range.range_id,
+          offset: item.range.file_offset,
+          reused: item.reused,
+        });
+      }
+      emit(JSON.stringify({
+        ok: true,
+        revision: published.digest,
+        range: range.range_id,
+        offset: range.file_offset,
+        bundle: bundle.id + "@" + bundle.version,
+        used_length: bundle.bytes.length,
+        capacity: range.capacity,
+        summary: bundle.summary,
+        params: abiParams,
+        returns: abiReturns,
+        clobbers: bundle.contract.abi.clobbers,
+        placed_deps: placedDepsCompact,
+      }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       revision: published.digest,
@@ -3506,6 +4923,46 @@ export function catalogPlaceCommand(args: readonly string[]): number {
       returns: abiReturns,
       clobbers: bundle.contract.abi.clobbers,
     }));
+    return EXIT_OK;
+  }
+  if (depPlan.length > 0) {
+    const placedDepsFull: {
+      readonly id: string;
+      readonly version: string;
+      readonly digest: string;
+      readonly range: string;
+      readonly offset: number;
+      readonly used_length: number;
+      readonly capacity: number;
+      readonly reused: boolean;
+    }[] = [];
+    for (let pi = 0; pi < depPlan.length; pi++) {
+      const item = depPlan[pi]!;
+      placedDepsFull.push({
+        id: item.bundle.id,
+        version: item.bundle.version,
+        digest: item.bundle.bundle_digest,
+        range: item.range.range_id,
+        offset: item.range.file_offset,
+        used_length: item.bundle.bytes.length,
+        capacity: item.range.capacity,
+        reused: item.reused,
+      });
+    }
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset: range.file_offset,
+      bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
+      used_length: bundle.bytes.length,
+      capacity: range.capacity,
+      summary: bundle.summary,
+      params: abiParams,
+      returns: abiReturns,
+      clobbers: bundle.contract.abi.clobbers,
+      placed_deps: placedDepsFull,
+    }, null, 2));
     return EXIT_OK;
   }
   emit(JSON.stringify({
@@ -3524,13 +4981,59 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
+export function catalogDependentsCommand(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") {
+      process.stdout.write(
+        "Usage: zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
+      );
+      return EXIT_OK;
+    }
+  }
+  const unknownFlag = unknownFlagMessage("catalog dependents", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
+  const parsed = parseArgs(args);
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const digestArg = flagValue(parsed, "digest");
+  const idArg = flagValue(parsed, "id");
+  const catalogDirArg = flagValue(parsed, "catalog-dir");
+  if ((digestArg === null && idArg === null) || (digestArg !== null && idArg !== null)) {
+    return usageError("catalog dependents requires exactly one of --digest <sha256:...> or --id <domain/name[@ver]>");
+  }
+  if (digestArg !== null && !/^sha256:[0-9a-f]{64}$/.test(digestArg)) {
+    return usageError("invalid --digest value; expected sha256:<64 lowercase hex>");
+  }
+  const catBase =
+    catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+  const report = findCatalogDependents(catBase, { digest: digestArg, id: idArg });
+  if (report.ok === false) {
+    return refuse(report.code, report.message);
+  }
+  if (mode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      query_kind: report.query_kind,
+      query: report.query,
+      yanked: report.yanked !== null ? report.yanked.advisory_id : null,
+      direct: report.direct_dependents.map((d) => `${d.id}@${d.version}`),
+      transitive: report.transitive_dependents.map((d) => `${d.id}@${d.version}`),
+    }));
+    return EXIT_OK;
+  }
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
 /**
  * The range a project's public cases address: the first one the author wrote. A placed
  * range runs the bundle's own ABI, so a leaf test case does not apply to it.
  */
 function caseRangeId(ranges: readonly RangeSpec[]): string | null {
   for (const range of ranges) {
-    if (range.catalog === undefined) {
+    if (range.catalog === undefined && range.kind !== "data") {
       return range.range_id;
     }
   }
@@ -3632,6 +5135,30 @@ function wasmProfileCommand(args: Args): number {
     argValues.push(parsed);
   }
 
+  const argvValues = flagValues(args, "argv");
+  const fixtureDir = flagValue(args, "fixture-dir");
+  let wasiTestSeed: number | null = null;
+  const seedText = flagValue(args, "wasi-test-seed");
+  if (seedText !== null) {
+    const parsed = offsetNumber(seedText);
+    if (parsed === null) return usageError("invalid --wasi-test-seed value: " + seedText);
+    wasiTestSeed = parsed;
+  }
+  let stdoutCap: number | undefined;
+  const stdoutCapText = flagValue(args, "stdout-cap");
+  if (stdoutCapText !== null) {
+    const parsed = offsetNumber(stdoutCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stdout-cap value (must be 0..65536): " + stdoutCapText);
+    stdoutCap = parsed;
+  }
+  let stderrCap: number | undefined;
+  const stderrCapText = flagValue(args, "stderr-cap");
+  if (stderrCapText !== null) {
+    const parsed = offsetNumber(stderrCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stderr-cap value (must be 0..65536): " + stderrCapText);
+    stderrCap = parsed;
+  }
+
   const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
@@ -3674,6 +5201,11 @@ function wasmProfileCommand(args: Args): number {
     sourceMap = framed.map;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("profile --wasm: " + parsedWasmFeatures.message);
+  }
+
   const report = profileWasmModule(read.bytes, wasmPath, {
     exportName,
     args: argValues,
@@ -3684,14 +5216,424 @@ function wasmProfileCommand(args: Args): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    features: parsedWasmFeatures.features,
+    argv: argvValues,
+    fixtureDir,
+    wasiTestSeed,
+    stdoutCap,
+    stderrCap,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function layoutCheckProfileCommand(args: Args): number {
+  let thresholdPct = DEFAULT_THRESHOLD_PCT;
+  const thresholdRaw = flagValue(args, "threshold-pct");
+  if (thresholdRaw !== null) {
+    if (!/^[0-9]+(?:\.[0-9]+)?$/.test(thresholdRaw)) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    const parsed = Number(thresholdRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    thresholdPct = parsed;
+  }
+
+  const layoutInput = flagValue(args, "layout-input");
+  if (layoutInput !== null) {
+    const readRes = readHexFileBounded(layoutInput, MAX_LAYOUT_FILE_BYTES);
+    if (readRes.ok === false) {
+      return usageError("cannot read " + layoutInput + ": " + readRes.message);
+    }
+    const parsed = parseLayoutSamplesJson(readRes.text);
+    if (parsed.ok === false) {
+      emit(JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    const report = analyzeLayoutSamples(parsed.groups, { mode: "samples", thresholdPct });
+    emit(JSON.stringify(report, null, 2));
+    return EXIT_OK;
+  }
+
+  const file = flagValue(args, "file");
+  if (file === null || file.length === 0) {
+    return usageError("profile --layout-check needs --layout-input <samples.json> or --file <leaf.hex>");
+  }
+
+  let offsets: readonly number[] = DEFAULT_LAYOUT_OFFSETS;
+  const offsetsRaw = flagValue(args, "layout-offsets");
+  if (offsetsRaw !== null) {
+    const parsedOffsets = parseLayoutOffsets(offsetsRaw);
+    if (parsedOffsets.ok === false) {
+      return usageError("invalid --layout-offsets: " + parsedOffsets.message);
+    }
+    offsets = parsedOffsets.offsets;
+  }
+
+  let repeats = DEFAULT_LAYOUT_REPEATS;
+  const repeatsRaw = flagValue(args, "repeats");
+  if (repeatsRaw !== null) {
+    const parsedRepeats = /^[0-9]{1,4}$/.test(repeatsRaw) ? Number(repeatsRaw) : null;
+    if (parsedRepeats === null || !Number.isSafeInteger(parsedRepeats) || parsedRepeats < 1 || parsedRepeats > MAX_LAYOUT_REPEATS) {
+      return usageError(`invalid --repeats value: ${repeatsRaw} (must be 1..${String(MAX_LAYOUT_REPEATS)})`);
+    }
+    repeats = parsedRepeats;
+  }
+
+  const readHex = readHexFileBounded(file, MAX_LAYOUT_FILE_BYTES);
+  if (readHex.ok === false) {
+    return usageError("cannot read " + file + ": " + readHex.message);
+  }
+  const framed = parseHexWithMap(readHex.text, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  let stdinBytes = new Uint8Array(0);
+  const stdinHex = flagValue(args, "stdin-hex");
+  const stdinText = flagValue(args, "stdin");
+  if (stdinHex !== null) {
+    const hexParsed = parseWasmHexCompact(stdinHex);
+    if (hexParsed === null) {
+      return usageError("invalid --stdin-hex bytes");
+    }
+    stdinBytes = new Uint8Array(hexParsed);
+  } else if (stdinText !== null) {
+    stdinBytes = new TextEncoder().encode(stdinText);
+  }
+
+  const codeBytes = new Uint8Array(framed.map.bytes);
+  const targetArch = flagValue(args, "target") ?? undefined;
+  const requireNamespaces = !hasFlag(args, "no-namespaces");
+  const sweep = runLeafLayoutSweep(codeBytes, stdinBytes, {
+    offsets,
+    repeats,
+    thresholdPct,
+    targetArch,
+    requireNamespaces,
+  });
+  emit(JSON.stringify(sweep, null, 2));
+  return sweep.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function schedProfileCommand(args: Args): number {
+  const schedPath = flagValue(args, "sched-input");
+  if (schedPath === null || schedPath.length === 0) {
+    return usageError("profile --sched-input needs a trace file path");
+  }
+  const workerFilter = flagValue(args, "worker-filter");
+  let stallThresholdUs = DEFAULT_STALL_THRESHOLD_US;
+  const stallRaw = flagValue(args, "stall-threshold-us");
+  if (stallRaw !== null) {
+    const parsed = /^[0-9]{1,9}$/.test(stallRaw) ? Number(stallRaw) : null;
+    if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 1) {
+      return usageError("invalid --stall-threshold-us value: " + stallRaw);
+    }
+    stallThresholdUs = parsed;
+  }
+  const readRes = readHexFileBounded(schedPath, MAX_SCHED_FILE_BYTES);
+  if (readRes.ok === false) {
+    return usageError("cannot read " + schedPath + ": " + readRes.message);
+  }
+  const parsed = parseSchedTrace(readRes.text);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.code,
+      message: parsed.message,
+      line: parsed.line ?? null,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = analyzeSchedEvents(parsed.events, parsed.format, {
+    workerFilter,
+    stallThresholdUs,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
+function traceElfCommand(args: Args): number {
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("trace-elf needs --elf <path>");
+  }
+  const targetRaw = flagValue(args, "target");
+  let targetArch: "linux-x86_64" | "linux-aarch64" | null = null;
+  if (targetRaw !== null) {
+    if (targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") {
+      targetArch = targetRaw;
+    } else {
+      return usageError("trace-elf supports --target linux-x86_64 or linux-aarch64");
+    }
+  }
+  let maxSteps: number | undefined = undefined;
+  const msText = flagValue(args, "max-steps");
+  if (msText !== null) {
+    const n = /^[0-9]+$/.test(msText) ? Number(msText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 0) return usageError("invalid --max-steps value: " + msText);
+    maxSteps = n;
+  }
+  let stackWords: number | undefined = undefined;
+  const swText = flagValue(args, "stack-words");
+  if (swText !== null) {
+    const n = /^[0-9]+$/.test(swText) ? Number(swText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 0) return usageError("invalid --stack-words value: " + swText);
+    stackWords = n;
+  }
+  let timeoutMs: number | undefined = undefined;
+  const toText = flagValue(args, "timeout-ms");
+  if (toText !== null) {
+    const n = /^[0-9]+$/.test(toText) ? Number(toText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --timeout-ms value: " + toText);
+    timeoutMs = n;
+  }
+  let rssBytes: number | undefined = undefined;
+  const rssText = flagValue(args, "rss-bytes");
+  if (rssText !== null) {
+    const n = /^[0-9]+$/.test(rssText) ? Number(rssText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --rss-bytes value: " + rssText);
+    rssBytes = n;
+  }
+  let cpuMs: number | undefined = undefined;
+  const cpuText = flagValue(args, "cpu-ms");
+  if (cpuText !== null) {
+    const n = /^[0-9]+$/.test(cpuText) ? Number(cpuText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --cpu-ms value: " + cpuText);
+    cpuMs = n;
+  }
+  let stdinBytes: Uint8Array | undefined = undefined;
+  const stdinFile = flagValue(args, "stdin");
+  const stdinHex = flagValue(args, "stdin-hex");
+  if (stdinFile !== null && stdinHex !== null) {
+    return usageError("pass at most one of --stdin and --stdin-hex");
+  }
+  if (stdinFile !== null) {
+    try {
+      stdinBytes = readFileSync(stdinFile);
+    } catch (error) {
+      return usageError("cannot read --stdin " + stdinFile + ": " + (error as Error).message);
+    }
+  } else if (stdinHex !== null) {
+    const cleaned = stdinHex.replace(/\s+/g, "").toLowerCase();
+    if (!/^[0-9a-f]*$/.test(cleaned) || (cleaned.length & 1) !== 0) {
+      return usageError("invalid --stdin-hex value");
+    }
+    const buf = new Uint8Array(cleaned.length / 2);
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+    }
+    stdinBytes = buf;
+  }
+
+  const report = runTraceElf({
+    elfPath,
+    projectDir: flagValue(args, "project"),
+    unverified: hasFlag(args, "unverified"),
+    targetArch,
+    allowSyscalls: flagValue(args, "allow-syscalls"),
+    argv: flagValues(args, "arg"),
+    stdin: stdinBytes,
+    breaks: flagValues(args, "break"),
+    watches: flagValues(args, "watch"),
+    breakSyscalls: flagValues(args, "break-syscall"),
+    stepFrom: flagValue(args, "step-from"),
+    maxSteps,
+    peeks: flagValues(args, "peek"),
+    stackWords,
+    timeoutMs,
+    cpuMs,
+    rssBytes,
+    fullSteps: hasFlag(args, "full-steps"),
+    predictions: flagValues(args, "predict"),
+  });
+
+  emit(JSON.stringify(report, null, 2));
+  if (report.ok === false) {
+    return report.usage === true ? EXIT_USAGE : EXIT_REJECTED;
+  }
+  return report.predictionsPassed ? EXIT_OK : EXIT_REJECTED;
+}
+
+function elfProfileCommand(args: Args): number {
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("profile --elf needs a path to an ELF64 executable");
+  }
+  let elfBytes: Uint8Array;
+  try {
+    elfBytes = readFileSync(elfPath);
+  } catch (error) {
+    return usageError("cannot read " + elfPath + ": " + (error as Error).message);
+  }
+  const targetRaw = flagValue(args, "target");
+  let targetArch: "linux-x86_64" | "linux-aarch64" = DEFAULT_ARCH.id as "linux-x86_64" | "linux-aarch64";
+  if (targetRaw !== null) {
+    if (targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") {
+      targetArch = targetRaw;
+    } else {
+      return usageError("profile --elf supports --target linux-x86_64 or linux-aarch64");
+    }
+  } else if (elfBytes.length >= 20) {
+    const machine = (elfBytes[18]! | (elfBytes[19]! << 8)) >>> 0;
+    if (machine === 183) targetArch = "linux-aarch64";
+    else if (machine === 62) targetArch = "linux-x86_64";
+  }
+
+  let sampleHz = 1000;
+  const hzText = flagValue(args, "sample-hz");
+  if (hzText !== null) {
+    const n = /^[0-9]+$/.test(hzText) ? Number(hzText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --sample-hz value: " + hzText);
+    sampleHz = n;
+  }
+  let sampleEvery = 16;
+  const everyText = flagValue(args, "sample-every");
+  if (everyText !== null) {
+    const n = /^[0-9]+$/.test(everyText) ? Number(everyText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --sample-every value: " + everyText);
+    sampleEvery = n;
+  }
+  let maxSamples = 16384;
+  const maxSText = flagValue(args, "max-samples");
+  if (maxSText !== null) {
+    const n = /^[0-9]+$/.test(maxSText) ? Number(maxSText) : NaN;
+    if (!Number.isSafeInteger(n)) return usageError("invalid --max-samples value: " + maxSText);
+    maxSamples = n;
+  }
+  let top = PROFILE_TOP;
+  const topText = flagValue(args, "top");
+  if (topText !== null) {
+    const n = /^[0-9]+$/.test(topText) ? Number(topText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --top value: " + topText);
+    top = n;
+  }
+  let timeoutMs = 5000;
+  const toText = flagValue(args, "timeout-ms");
+  if (toText !== null) {
+    const n = /^[0-9]+$/.test(toText) ? Number(toText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --timeout-ms value: " + toText);
+    timeoutMs = n;
+  }
+
+  let stdinBytes: Uint8Array | undefined = undefined;
+  const stdinFile = flagValue(args, "stdin");
+  const stdinHex = flagValue(args, "stdin-hex");
+  if (stdinFile !== null && stdinHex !== null) {
+    return usageError("pass at most one of --stdin and --stdin-hex");
+  }
+  if (stdinFile !== null) {
+    try {
+      stdinBytes = readFileSync(stdinFile);
+    } catch (error) {
+      return usageError("cannot read --stdin " + stdinFile + ": " + (error as Error).message);
+    }
+  } else if (stdinHex !== null) {
+    const cleaned = stdinHex.replace(/\s+/g, "").toLowerCase();
+    if (!/^[0-9a-f]*$/.test(cleaned) || (cleaned.length & 1) !== 0) {
+      return usageError("invalid --stdin-hex value");
+    }
+    const buf = new Uint8Array(cleaned.length / 2);
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+    }
+    stdinBytes = buf;
+  }
+
+  const allowSyscalls = flagValue(args, "allow-syscalls") ?? "elf-static";
+  const argvVals = flagValues(args, "arg");
+  const res = runGuestProf({
+    elf: elfBytes,
+    argv: argvVals,
+    stdin: stdinBytes,
+    targetArch,
+    allowSyscalls,
+    limits: { timeoutMs },
+    sampleHz,
+    sampleEvery,
+    maxSamples,
+  });
+
+  if (res.error.length > 0) {
+    emit(JSON.stringify({ ok: false, code: res.error, message: res.detail, backend: res.backend }, null, 2));
+    return res.error === "usage" ? EXIT_USAGE : EXIT_REJECTED;
+  }
+
+  const hexFile = flagValue(args, "file");
+  let mapped: ReturnType<typeof profileWithMap> | null = null;
+  if (hexFile !== null) {
+    let hexText: string;
+    try {
+      hexText = readFileSync(hexFile, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + hexFile + ": " + (error as Error).message);
+    }
+    const framed = parseHexWithMap(hexText, hexFile);
+    if (framed.ok === false) {
+      emit(JSON.stringify({
+        ok: false,
+        code: framed.error.code,
+        message: framed.error.message,
+        line: framed.error.line,
+      }, null, 2));
+      return EXIT_REJECTED;
+    }
+    let loadVa = 0;
+    const loadVaText = flagValue(args, "load-va");
+    if (loadVaText !== null) {
+      const parsedVa = parseHexValue(loadVaText);
+      if (parsedVa === null) return usageError("invalid --load-va value: " + loadVaText);
+      loadVa = parsedVa;
+    } else {
+      const parsedEntry = parseHexValue(res.entry);
+      if (parsedEntry !== null) loadVa = parsedEntry;
+    }
+    mapped = profileWithMap(framed.map, res.samples, loadVa, top);
+  }
+
+  emit(JSON.stringify({
+    ok: res.ok,
+    code: res.ok ? "elf-profiled" : "elf-profile-failed",
+    elf: elfPath,
+    arch: res.arch,
+    backend: res.backend,
+    pmuMode: res.pmuMode,
+    outcome: res.outcome,
+    exitCode: res.exitCode,
+    signal: res.signal,
+    seccompSyscall: res.seccompSyscall,
+    seccompSyscallName: res.seccompSyscallName,
+    elapsedNs: res.elapsedNs,
+    counters: res.counters,
+    loadBias: res.loadBias,
+    entry: res.entry,
+    sampleCount: res.samples.length,
+    hotIps: aggregateHotIps(res.samples, top),
+    ...(mapped !== null ? { mapped } : {}),
+  }, null, 2));
+  return res.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function profileCommand(args: Args): number {
+  if (hasFlag(args, "layout-check")) {
+    return layoutCheckProfileCommand(args);
+  }
+  if (flagValue(args, "sched-input") !== null) {
+    return schedProfileCommand(args);
+  }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
+  }
+  if (flagValue(args, "elf") !== null) {
+    return elfProfileCommand(args);
   }
   const file = flagValue(args, "file");
   const perfPath = flagValue(args, "perf-input");
@@ -4010,6 +5952,7 @@ function projectAbiCommand(parsed: Args): number {
   }
   for (let i = 0; i < project.file.ranges.length; i++) {
     const r = project.file.ranges[i]!;
+    if (r.kind === "data") continue;
     if (r.capacity > bounds.maxBytes) {
       return refuse(
         "capacity-overflow",
@@ -4030,6 +5973,9 @@ function projectAbiCommand(parsed: Args): number {
   if (project.file.memory_subregions !== undefined) {
     updated.memory_subregions = project.file.memory_subregions;
   }
+  if (project.file.allowed_syscalls !== undefined) {
+    updated.allowed_syscalls = project.file.allowed_syscalls;
+  }
   writeFileSync(projectPath(dir), JSON.stringify(updated, null, 2) + "\n", "utf8");
   const abiPayload = {
     ok: true,
@@ -4040,6 +5986,252 @@ function projectAbiCommand(parsed: Args): number {
     abi: nextAbi,
   };
   emit(abiMode.compact ? JSON.stringify(abiPayload) : JSON.stringify(abiPayload, null, 2));
+  return EXIT_OK;
+}
+
+function projectRangeCommand(parsed: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) return usageError(mode.detail);
+  const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
+  const rangeId = flagValue(parsed, "add");
+  const offsetRaw = flagValue(parsed, "offset");
+  const capacityRaw = flagValue(parsed, "capacity");
+  const kindRaw = flagValue(parsed, "kind") ?? "code";
+  if (dir === null || rangeId === null || offsetRaw === null || capacityRaw === null) {
+    return usageError("project-range requires --project <dir> --add <range_id> --offset <n> --capacity <n> [--kind code|data]");
+  }
+  if (!isSafeRangeId(rangeId)) {
+    return usageError(`range id "${rangeId}" must start with an ASCII letter or digit and use only letters, digits, ., _, or -`);
+  }
+  if (kindRaw !== "code" && kindRaw !== "data") {
+    return usageError(`unknown --kind "${kindRaw}"; expected "code" or "data"`);
+  }
+  const fileOffset = Number(offsetRaw);
+  const capacity = Number(capacityRaw);
+  if (!Number.isSafeInteger(fileOffset) || fileOffset < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) {
+    return usageError("--offset must be a non-negative integer and --capacity must be a positive integer");
+  }
+  const loaded = loadProject(dir);
+  if (loaded.ok === false) return refuse(loaded.code, loaded.message);
+  const project = loaded.project;
+  if (authorReceiptPresent(dir)) {
+    return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and retry");
+  }
+  const bounds = rangeBoundsFor(project.file.target, project.file.abi);
+  if (bounds.ok === false) return refuse(bounds.code, bounds.message);
+  if (kindRaw === "code" && capacity > bounds.maxBytes) {
+    return refuse(
+      "capacity-overflow",
+      `range ${rangeId} capacity ${String(capacity)} exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit (upgrade ABI with zero project-abi --abi zerolang-module-v1 for up to 16384 B)`,
+    );
+  }
+  if (fileOffset + capacity > MAX_IMAGE_BYTES) {
+    return refuse("capacity-overflow", `range ${rangeId} ends at ${String(fileOffset + capacity)}, past the ${String(MAX_IMAGE_BYTES)}-byte image bound`);
+  }
+
+  const nextRange: RangeSpec =
+    kindRaw === "data"
+      ? { range_id: rangeId, file_offset: fileOffset, capacity, used_length: capacity, allowed_edges: [], kind: "data" }
+      : { range_id: rangeId, file_offset: fileOffset, capacity, used_length: 0, allowed_edges: [] };
+  const nextRanges: RangeSpec[] = [];
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    nextRanges.push(project.file.ranges[i]!);
+  }
+  nextRanges.push(nextRange);
+  const overlap = rangeOverlap(nextRanges);
+  if (overlap !== null) return refuse(overlap.code, overlap.message);
+
+  const unsafeImg = workingImageProblem(dir);
+  if (unsafeImg !== null) return refuse(unsafeImg.code, unsafeImg.message);
+
+  // Build the updated app image: extend if needed, and zero-initialize new data ranges so
+  // non-executable data slots never start with trap-instruction padding (`0xCC`). On an
+  // existing ELF image, preserve existing bytes (e.g. ELF header / program headers / rodata)
+  // so adding a data range never zeroes out the ELF header or bypasses `verifyElf`.
+  const isElf = hasElfMagic(project.app);
+  const needed = fileOffset + capacity;
+  const nextApp: number[] = project.app.slice();
+  if (needed > project.app.length) {
+    const arch = archById(project.file.target);
+    const trapByte = trapByteForTarget(project.file.target);
+    for (let i = project.app.length; i < needed; i++) {
+      const inData = kindRaw === "data" && i >= fileOffset;
+      nextApp.push(inData ? 0 : arch !== null ? trapByteAt(arch, i) : trapByte);
+    }
+  }
+  if (kindRaw === "data" && !isElf) {
+    for (let i = fileOffset; i < needed; i++) {
+      nextApp[i] = 0;
+    }
+  }
+
+  const updated: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: nextRanges,
+  };
+  if (project.file.catalog_ranges !== undefined) updated.catalog_ranges = project.file.catalog_ranges;
+  if (project.file.memory_subregions !== undefined) updated.memory_subregions = project.file.memory_subregions;
+  if (project.file.allowed_syscalls !== undefined) updated.allowed_syscalls = project.file.allowed_syscalls;
+
+  // When the project has an authenticated revision store, authenticate the accepted base
+  // revision (image bytes, receipt, target/abi, range table, and criteria) and statically
+  // verify the updated image before publishing a new revision.
+  const current = currentDigest(dir);
+  let revisionDigest: string | null = null;
+  if (current !== null) {
+    const evaluatorKey = openEvaluatorKey();
+    if (evaluatorKey.ok === false) return refuse(evaluatorKey.code, evaluatorKey.message);
+    const accepted = loadRevision(dir, current);
+    if (accepted.ok === false) return refuse(accepted.code, accepted.message);
+    if (sameBytes(project.app, accepted.app) === false) {
+      return refuse("stale-base", "the working image is not revision " + current);
+    }
+    const acceptedIntent = accepted.intent === null ? project.intent : accepted.intent;
+    const acceptedTests = accepted.tests === null ? project.tests : accepted.tests;
+    const exRes = projectExceptionsText(dir);
+    if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+    const authenticated = checkReceipt(
+      accepted.sealed,
+      { app: accepted.app, intent: acceptedIntent, tests: acceptedTests, exceptions: exRes.text },
+      evaluatorKey.key,
+    );
+    if (authenticated.ok === false) {
+      return refuse("receipt-untrusted", authenticated.message);
+    }
+    if (
+      accepted.sealed.receipt.target !== project.file.target ||
+      accepted.sealed.receipt.abi !== project.file.abi
+    ) {
+      return refuse(
+        "receipt-untrusted",
+        "project target/abi (" + project.file.target + "/" + project.file.abi +
+          ") does not match accepted revision (" + accepted.sealed.receipt.target + "/" +
+          accepted.sealed.receipt.abi + ")",
+      );
+    }
+    const rangeDrift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+    if (rangeDrift !== null) {
+      return refuse("receipt-untrusted", rangeDrift);
+    }
+    if (accepted.intent !== null && project.intent !== accepted.intent) {
+      return refuse("receipt-untrusted", "intent.md is not the text the accepted revision recorded");
+    }
+    if (accepted.tests !== null && project.tests !== accepted.tests) {
+      return refuse("receipt-untrusted", "tests/public.json is not the file the accepted revision recorded");
+    }
+
+    const firstCodeRangeId = caseRangeId(nextRanges);
+    if (firstCodeRangeId === null) {
+      return refuse("project-invalid", "project must declare at least one executable code range");
+    }
+    const updatedProject: Project = {
+      dir,
+      file: updated,
+      intent: acceptedIntent,
+      tests: acceptedTests,
+      app: nextApp,
+    };
+    const verifyRefusal = verifyRanges(
+      nextApp,
+      nextRanges,
+      true,
+      projectProfile(updatedProject),
+      updated.target,
+      null,
+      updated.allowed_syscalls,
+    );
+    if (verifyRefusal !== null) {
+      emit(formatRangeRefusal(verifyRefusal));
+      return EXIT_REJECTED;
+    }
+    const previousText = readProjectText(dir);
+    const written = writeProjectFile(dir, updated);
+    if (written !== null) return refuse(written.code, written.message);
+    const published = publish(updatedProject, evaluatorKey.key, nextApp, firstCodeRangeId, current);
+    if (published.ok === false) {
+      restoreProjectText(dir, previousText);
+      return refuse(published.code, published.message);
+    }
+    revisionDigest = published.digest;
+  } else {
+    const updatedProject: Project = {
+      dir,
+      file: updated,
+      intent: project.intent,
+      tests: project.tests,
+      app: nextApp,
+    };
+    const verifyRefusal = verifyRanges(
+      nextApp,
+      nextRanges,
+      false,
+      projectProfile(updatedProject),
+      updated.target,
+      null,
+      updated.allowed_syscalls,
+    );
+    if (verifyRefusal !== null) {
+      emit(formatRangeRefusal(verifyRefusal));
+      return EXIT_REJECTED;
+    }
+    if (needed > project.app.length || (kindRaw === "data" && !isElf)) {
+      const appWritten = writeWorkingImage(dir, nextApp);
+      if (appWritten !== null) return refuse(appWritten.code, appWritten.message);
+    }
+    const written = writeProjectFile(dir, updated);
+    if (written !== null) return refuse(written.code, written.message);
+  }
+
+  const payload = {
+    ok: true,
+    code: "project-range-added",
+    project: dir,
+    range: nextRange,
+    ranges: nextRanges.length,
+    revision: revisionDigest,
+  };
+  emit(mode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+  return EXIT_OK;
+}
+
+function projectSyscallsCommand(parsed: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) return usageError(mode.detail);
+  const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
+  const allowRaw = flagValue(parsed, "allow-syscalls");
+  if (dir === null || allowRaw === null) {
+    return usageError("project-syscalls requires --project <dir> --allow-syscalls <list|elf-static|none>");
+  }
+  const loaded = loadProject(dir);
+  if (loaded.ok === false) return refuse(loaded.code, loaded.message);
+  const project = loaded.project;
+  const resolved = resolveProjectAllowedSyscallsArg(allowRaw, project.file.target);
+  if (resolved.ok === false) return usageError(resolved.message);
+
+  const updated: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: project.file.ranges,
+  };
+  if (project.file.catalog_ranges !== undefined) updated.catalog_ranges = project.file.catalog_ranges;
+  if (project.file.memory_subregions !== undefined) updated.memory_subregions = project.file.memory_subregions;
+  if (resolved.syscalls !== null) {
+    updated.allowed_syscalls = resolved.syscalls;
+  }
+  const written = writeProjectFile(dir, updated);
+  if (written !== null) return refuse(written.code, written.message);
+
+  const payload = {
+    ok: true,
+    code: "project-syscalls-updated",
+    project: dir,
+    target: project.file.target,
+    allowed_syscalls: resolved.syscalls ?? [],
+  };
+  emit(mode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;
 }
 
@@ -4104,7 +6296,13 @@ export function runCli(argv: readonly string[]): number {
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
-  if (command === "lint") return runLint(args.slice(1));
+  if (command === "lint") {
+    if (hasFlag(parsed, "elf") || hasFlag(parsed, "symbol") || hasFlag(parsed, "symbol-va")) {
+      return lintElfSymbolCommand(parsed);
+    }
+    return runLint(args.slice(1));
+  }
+  if (command === "disassemble") return disassembleCommand(parsed);
   if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
@@ -4113,6 +6311,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
+  if (command === "trace-elf") return traceElfCommand(parsed);
   if (command === "pack") return packCommand(parsed);
   if (command === "skills") {
     return skillsCommand({ positionals: parsed.positionals, flags: parsed.flags, json: wantsJson });
@@ -4122,6 +6321,12 @@ export function runCli(argv: readonly string[]): number {
   }
   if (command === "project-abi") {
     return projectAbiCommand(parsed);
+  }
+  if (command === "project-range") {
+    return projectRangeCommand(parsed);
+  }
+  if (command === "project-syscalls") {
+    return projectSyscallsCommand(parsed);
   }
   if (command === "offset") {
     return offsetCommand({

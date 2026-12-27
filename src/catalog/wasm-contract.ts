@@ -14,7 +14,12 @@ import {
 import type { WasmDecodedModule } from "../wasm/decode.ts";
 import type { WasmEntryAbiPrecondition, WasmLeafFacts } from "../wasm/verify-leaf.ts";
 import {
+  EMPTY_WASM_FEATURES,
+  WASM_FEATURE_NAMES,
   WASM_PAGE_BYTES,
+  normalizeWasmFeatures,
+  type WasmFeatureName,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmMemoryType,
   type WasmProfile,
@@ -60,6 +65,8 @@ export type WasmRoutineContract = {
   isa_profile: WasmProfileId;
   verification_mode: "self_verified";
   worker_only: boolean;
+  /** Optional opt-in WebAssembly features required by this routine (omitted when none). */
+  wasm_features?: WasmFeatureName[];
   code_sha256: string;
   code_bytes: number;
   export: string;
@@ -190,6 +197,7 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       "isa_profile",
       "verification_mode",
       "worker_only",
+      "wasm_features",
       "code_sha256",
       "code_bytes",
       "export",
@@ -243,6 +251,35 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
   const workerOnly = workerOnlyRaw === null ? false : asBool(workerOnlyRaw);
   if (workerOnly === null) {
     errors.push({ path: "worker_only", message: "worker_only must be a boolean" });
+  }
+
+  const wasmFeaturesRaw = objGet(root, "wasm_features");
+  let wasmFeatures: WasmFeatureName[] | undefined = undefined;
+  if (wasmFeaturesRaw !== null) {
+    const arr = asArr(wasmFeaturesRaw);
+    if (arr === null) {
+      errors.push({ path: "wasm_features", message: "wasm_features must be an array of WebAssembly feature names" });
+    } else if (arr.length === 0) {
+      errors.push({ path: "wasm_features", message: "wasm_features must be omitted when empty" });
+    } else {
+      const seen = new Set<string>();
+      const list: WasmFeatureName[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const name = asString(arr[i]!);
+        if (name === null || (WASM_FEATURE_NAMES as readonly string[]).indexOf(name) < 0) {
+          errors.push({
+            path: `wasm_features[${String(i)}]`,
+            message: `unknown wasm_features entry (expected one of ${WASM_FEATURE_NAMES.join(", ")})`,
+          });
+        } else if (seen.has(name)) {
+          errors.push({ path: `wasm_features[${String(i)}]`, message: `duplicate wasm_features entry "${name}"` });
+        } else {
+          seen.add(name);
+          list.push(name as WasmFeatureName);
+        }
+      }
+      if (list.length > 0) wasmFeatures = list;
+    }
   }
 
   const codeSha = asString(objGet(root, "code_sha256"));
@@ -461,6 +498,7 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       isa_profile: validProfile,
       verification_mode: "self_verified",
       worker_only: workerOnly === true,
+      ...(wasmFeatures !== undefined ? { wasm_features: wasmFeatures } : {}),
       code_sha256: codeSha as string,
       code_bytes: codeBytes as number,
       export: exportName as string,
@@ -488,6 +526,16 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
  * `abi.entry_preconditions` receive `{ kind: "none" }` so every entry parameter starts
  * unrestricted and memory accesses must prove their own bounds.
  */
+/** Convert a contract's optional `wasm_features` list into a canonical `WasmFeatureSet`. */
+export function contractWasmFeatures(contract: WasmRoutineContract): WasmFeatureSet {
+  const list = contract.wasm_features;
+  if (list === undefined || list.length === 0) return EMPTY_WASM_FEATURES;
+  return normalizeWasmFeatures({
+    tailCall: list.indexOf("tail-call") >= 0,
+    relaxedSimd: list.indexOf("relaxed-simd") >= 0,
+  });
+}
+
 export function deriveWasmEntryPrecondition(contract: WasmRoutineContract): WasmEntryAbiPrecondition {
   const ep = contract.abi.entry_preconditions;
   if (ep === undefined) {
@@ -509,6 +557,7 @@ function stripHostFunctionImports(profile: WasmProfile): WasmProfile {
       kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
       allowWasi: false,
       allowedModules: [],
+      ...(profile.imports.allowUnsharedMemoryImport === true ? { allowUnsharedMemoryImport: true } : {}),
       ...(profile.imports.allowSharedMemoryImport === true ? { allowSharedMemoryImport: true } : {}),
     },
   };

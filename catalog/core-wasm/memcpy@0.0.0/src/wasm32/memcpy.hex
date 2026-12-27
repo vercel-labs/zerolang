@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 13                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 06 6d 65 6d 63 70 79 00 00                            ; export "memcpy" func 0
+0031: 0a 79                                                 ; code section
+0033: 01                                                    ; 1 body
+0034: 77                                                    ; body size
+0035: 01 03 7f                                              ; 3 i32 locals: 3=i, 4=pd, 5=ps
+0038: 20 02 41 80 20 4b 04 40 41 00 0f 0b                   ; guard len >u 4096 yield 0
+0044: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; guard dst >u 65536 - len yield 0
+0054: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; guard src >u 65536 - len yield 0
+0064: 02 40                                                 ; block $done
+0066: 03 40                                                 ; loop $copy
+0068: 20 03 20 02 4f 0d 01                                  ; i >=u len break $done
+006f: 20 00 20 03 6a 22 04 41 80 80 04 4f 04 40 41 00 0f 0b ; pd = dst + i; guard pd >=u 65536 yield 0
+0081: 20 01 20 03 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; ps = src + i; guard ps >=u 65536 yield 0
+0093: 20 04 20 05 2d 00 00 3a 00 00                         ; mem[pd] = mem[ps]
+009d: 20 03 41 01 6a 21 03                                  ; i += 1
+00a4: 0c 00                                                 ; br $copy
+00a6: 0b                                                    ; end loop
+00a7: 0b                                                    ; end block
+00a8: 20 00 0f                                              ; return dst
+00ab: 0b                                                    ; end

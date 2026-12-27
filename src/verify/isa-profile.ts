@@ -18,7 +18,15 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { DecodedInsn, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
-import { lookupX64FormPolicy, profileAdmits } from "./isa-policy.ts";
+import {
+  deriveX64FormKeyFromDecoded,
+  formAdmittedByProfile,
+  isFormDeniedByProfile,
+  lookupX64FormPolicy,
+  parseProfileSpec,
+  requiredProfileSpecForForm,
+  sideEffectsForProfileFeatures,
+} from "./isa-policy.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
 
@@ -162,6 +170,48 @@ export const FUNC_V2_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const FUNC_V3_PROFILE: LeafProfile = {
+  id: "zerolang-func-v3",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-func-v3",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const STREAM_PROFILE: LeafProfile = {
+  id: "zerolang-stream-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-stream-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 65536,
+  maxStackBytes: 1024,
+  maxFrameBytes: 1024,
+  maxLocalBytes: 1024,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 export const SIMD_PROFILE: LeafProfile = {
   id: "zerolang-simd-v1",
   target: X86_64_ARCH.id,
@@ -204,6 +254,27 @@ export const MODULE_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const SSE4_PROFILE: LeafProfile = {
+  id: "zerolang-sse4-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-sse4-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 export const AVX2_PROFILE: LeafProfile = {
   id: "zerolang-avx2-v1",
   target: X86_64_ARCH.id,
@@ -229,6 +300,27 @@ export const AVX512_PROFILE: LeafProfile = {
   id: "zerolang-avx512-v1",
   target: X86_64_ARCH.id,
   abi: "zerolang-avx512-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const KERNEL_AVX512_PROFILE: LeafProfile = {
+  id: "zerolang-kernel-avx512-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-kernel-avx512-v1",
   maxLeafBytes: 4096,
   maxInputBytes: 4096,
   maxStackBytes: 512,
@@ -309,6 +401,20 @@ export function commonProfileRefusal(insn: PolicyInsn, profileName: string): Pol
       message: `${insn.opName} with a 32-bit address-size override is not allowed in ${profileName}`,
     };
   }
+  if (insn.segPrefix !== undefined) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} with ${insn.segPrefix}: segment prefix is not allowed in ${profileName}`,
+    };
+  }
+  if (insn.opClass === "nop_66") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `66-prefixed nop is not allowed in ${profileName}`,
+    };
+  }
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const isImm = insn.immediate !== null && insn.immediate !== undefined;
     const isMem = insn.memAccess !== undefined && insn.memAccess.length > 1;
@@ -323,25 +429,58 @@ export function commonProfileRefusal(insn: PolicyInsn, profileName: string): Pol
   return null;
 }
 
+function baseX64ProfileById(baseId: string): LeafProfile | null {
+  if (baseId === LEAF_PROFILE.id || baseId === "zerolang-catalog-v1") {
+    return LEAF_PROFILE;
+  }
+  if (baseId === FUNC_V2_PROFILE.id) {
+    return FUNC_V2_PROFILE;
+  }
+  if (baseId === FUNC_V3_PROFILE.id) {
+    return FUNC_V3_PROFILE;
+  }
+  if (baseId === STREAM_PROFILE.id) {
+    return STREAM_PROFILE;
+  }
+  if (baseId === SIMD_PROFILE.id) {
+    return SIMD_PROFILE;
+  }
+  if (baseId === MODULE_PROFILE.id) {
+    return MODULE_PROFILE;
+  }
+  if (baseId === SSE4_PROFILE.id) {
+    return SSE4_PROFILE;
+  }
+  if (baseId === AVX2_PROFILE.id) {
+    return AVX2_PROFILE;
+  }
+  if (baseId === AVX512_PROFILE.id) {
+    return AVX512_PROFILE;
+  }
+  if (baseId === KERNEL_AVX512_PROFILE.id) {
+    return KERNEL_AVX512_PROFILE;
+  }
+  return null;
+}
+
 function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, profileId);
-  if (common !== null) return common;
-  if (insn.lockPrefix === true) {
-    const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64" || baseX64ProfileById(parsed.base) === null) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: isLeafV1
-        ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
-        : `${insn.opName} under a lock prefix is not allowed in ${profileId}`,
+      message: `unknown ISA profile "${profileId}"`,
     };
   }
+  const common = commonProfileRefusal(insn, profileId);
+  if (common !== null) return common;
+  const isLeafV1 = parsed.base === "zerolang-leaf-v1" || parsed.base === "zerolang-catalog-v1";
   if (insn.opClass === "syscall") {
     return {
       ok: false,
       code: REFUSAL_CODE,
       message:
-        profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1"
+        isLeafV1 && parsed.features.length === 0
           ? "syscall: raw system calls are not part of the leaf ABI"
           : `syscall: raw system calls are not part of the ${profileId} profile`,
     };
@@ -349,7 +488,7 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const pushed = insn.opClass === "push";
     const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
+    if (isLeafV1) {
       if (CALLEE_SAVED.indexOf(reg) < 0) {
         return {
           ok: false,
@@ -368,23 +507,44 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
       };
     }
   }
-  const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
-  const allowlistLabel = isLeafV1 ? "v1 leaf" : profileId;
-  const entry = lookupX64FormPolicy(insn);
-  if (entry === null || entry.verifyProfileMin === null) {
+  const allowlistLabel = isLeafV1 && parsed.features.length === 0 ? "v1 leaf" : profileId;
+  const formKey = insn.formKey ?? deriveX64FormKeyFromDecoded(insn);
+  if (isFormDeniedByProfile(profileId, formKey)) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
+      message: `${insn.opName} is denied by ${profileId}`,
       requiredProfile: null,
     };
   }
-  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
+  const entry = lookupX64FormPolicy(insn);
+  if (entry === null || entry.verifyProfileMin === null) {
+    const message =
+      insn.lockPrefix === true
+        ? isLeafV1 && parsed.features.length === 0
+          ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
+          : `${insn.opName} under a lock prefix is not allowed in ${profileId}`
+        : `${insn.opName} is not part of the ${allowlistLabel} allowlist`;
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
-      requiredProfile: entry.verifyProfileMin,
+      message,
+      requiredProfile: null,
+    };
+  }
+  if (!formAdmittedByProfile(profileId, entry, formKey)) {
+    const reqSpec = requiredProfileSpecForForm(entry);
+    const message =
+      insn.lockPrefix === true
+        ? isLeafV1 && parsed.features.length === 0
+          ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
+          : `${insn.opName} under a lock prefix is not allowed in ${profileId}`
+        : `${insn.opName} is not part of the ${allowlistLabel} allowlist`;
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message,
+      requiredProfile: reqSpec,
     };
   }
   return { ok: true };
@@ -414,11 +574,31 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
 }
 
 /**
+ * The zerolang-func-v3 allowlist policy: `zerolang-func-v2` scalar integer functions
+ * plus 32-bit and 64-bit `bswap`.
+ */
+export function funcV3ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-func-v3", insn);
+}
+
+/**
+ * The zerolang-stream-v1 allowlist policy: `zerolang-func-v3` scalar integer functions
+ * with 64 KiB verified streaming spans and 1 KiB local stack frames.
+ */
+export function streamProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-stream-v1", insn);
+}
+
+/**
  * The zerolang-module-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and
  * SSE2 instructions for module-sized ranges up to 64 KiB.
  */
 export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return x64FormTableVerdict("zerolang-module-v1", insn);
+}
+
+export function sse4ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-sse4-v1", insn);
 }
 
 export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
@@ -431,50 +611,30 @@ export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
 
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
 export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
-    return leafProfileVerdict(insn);
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64" || baseX64ProfileById(parsed.base) === null) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `unknown ISA profile "${profileId}"`,
+    };
   }
-  if (profileId === "zerolang-func-v2") {
-    return funcV2ProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-simd-v1") {
-    return simdProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-module-v1") {
-    return moduleProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-avx2-v1") {
-    return avx2ProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-avx512-v1") {
-    return avx512ProfileVerdict(insn);
-  }
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `unknown ISA profile "${profileId}"`,
-  };
+  return x64FormTableVerdict(parsed.features.length === 0 ? profileId : parsed.canonicalId, insn);
 }
 
-/** Resolves a profile object by its identifier, or null when unknown. */
+/** Resolves a profile object by its identifier (including `+feature` specs), or null when unknown. */
 export function profileById(profileId: string): LeafProfile | null {
-  if (profileId === LEAF_PROFILE.id || profileId === "zerolang-catalog-v1") {
-    return LEAF_PROFILE;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64") {
+    return null;
   }
-  if (profileId === FUNC_V2_PROFILE.id) {
-    return FUNC_V2_PROFILE;
-  }
-  if (profileId === SIMD_PROFILE.id) {
-    return SIMD_PROFILE;
-  }
-  if (profileId === MODULE_PROFILE.id) {
-    return MODULE_PROFILE;
-  }
-  if (profileId === AVX2_PROFILE.id) {
-    return AVX2_PROFILE;
-  }
-  if (profileId === AVX512_PROFILE.id) {
-    return AVX512_PROFILE;
-  }
-  return null;
+  const base = baseX64ProfileById(parsed.base);
+  if (base === null) return null;
+  if (parsed.features.length === 0) return base;
+  return {
+    ...base,
+    id: parsed.canonicalId,
+    abi: parsed.canonicalId,
+    allowedSideEffects: sideEffectsForProfileFeatures(base.allowedSideEffects, parsed.features),
+  };
 }

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "dns-arm64/name_eq_ci",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b8da8d63df6576a01fb8ee55377ee02658b15af38b3b3a0ce9d4b6f1ba779b80",
+    "aarch64/proof-card.md": "sha256:084d3cf70a2ad13684b84a66547d4c48d24901b61dcb51d58586cf45d6e5ab1c",
+    "contract.json": "sha256:579175c964982a96245da1dc9d3bd4ce7e2cc4197592d37a70cc1593472ee7d1",
+    "intent.md": "sha256:fb7655480afe9c67f094d35b44de044c9ed95fc008c53c9544b4e961177bfa79",
+    "src/aarch64/name_eq_ci.hex": "sha256:605d635a1dc5b8d48b7e78a83ec55fb6b054b0194024617d58d8356cc930079e",
+    "tests/public.json": "sha256:7d49fc971e2a644585339ecc088e3f971ed821ff8ee458b2cfefd59a75e633e3"
+  },
+  "bundle_digest": "sha256:e0d8285d5fbc36692770dde9ca1d76ed514ea6ec3ffd4571e2ca7864e5753aaf",
+  "tests_digest": "sha256:07602b59d672e19befa04c69e7b59bce0cfac1a80d761ffdb218c23db6e72156"
+}

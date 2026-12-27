@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "crypto-wasm/chacha20_qr",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:32c029c16298a9b4f2b66e3bef7a449bd20c022556d72d3815aef3562751dbbc",
+  "code_bytes": 202,
+  "export": "chacha20_qr",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "state",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "ok",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

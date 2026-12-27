@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "0d0a0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "exact_eoh",
+      "buffers": {
+        "buf": "0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "body_offset": 4
+      }
+    },
+    {
+      "name": "request_with_body",
+      "buffers": {
+        "buf": "474554202f20485454502f312e310d0a486f73743a20610d0a0d0a424f4459"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 31
+        },
+        "len": 31
+      },
+      "returns": {
+        "body_offset": 27
+      }
+    },
+    {
+      "name": "double_eoh_returns_first",
+      "buffers": {
+        "buf": "410d0a0d0a420d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "body_offset": 5
+      }
+    },
+    {
+      "name": "cr_overlap_cr_lf_cr_lf",
+      "buffers": {
+        "buf": "0d0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "body_offset": 5
+      }
+    },
+    {
+      "name": "cr_lf_cr_cr_lf_cr_lf",
+      "buffers": {
+        "buf": "0d0a0d0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "body_offset": 7
+      }
+    },
+    {
+      "name": "lf_only_rejected",
+      "buffers": {
+        "buf": "486f73743a20610a0a424f4459"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "single_crlf_rejected",
+      "buffers": {
+        "buf": "474554202f20485454502f312e310d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "split_crlf_space_crlf",
+      "buffers": {
+        "buf": "410d0a200d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "cr_cr_cr_cr",
+      "buffers": {
+        "buf": "0d0d0d0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "body_offset": -1
+      }
+    },
+    {
+      "name": "trailing_eoh",
+      "buffers": {
+        "buf": "486f73743a206578616d706c652e636f6d0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "body_offset": 21
+      }
+    }
+  ]
+}

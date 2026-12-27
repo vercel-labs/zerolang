@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 7a 6c 69 62 5f 68 64 72 5f 76 61 6c 69 64 00 00             ; export "zlib_hdr_valid" func 0
+0038: 0a 5d                                                          ; code section
+003a: 01                                                             ; 1 body
+003b: 5b                                                             ; body size
+003c: 01 02 7f                                                       ; 2 i32 locals: 2=cmf, 3=flg
+003f: 20 01 41 02 49 04 40 41 00 0f 0b                               ; len < 2 -> 0
+004a: 20 00 2d 00 00 22 02                                           ; cmf = buf[0]
+0051: 41 0f 71 41 08 47 20 02 41 04 76 41 07 4b 72 04 40 41 00 0f 0b ; CM!=8 || CINFO>7 -> 0
+0066: 20 00 2d 00 01 22 03                                           ; flg = buf[1]
+006d: 20 02 41 08 74 72 41 1f 70 04 40 41 00 0f 0b                   ; ((cmf<<8)|flg)%31 != 0 -> 0
+007c: 20 03 41 20 71 45 04 40 41 02 0f 0b                            ; !FDICT -> 2
+0088: 20 01 41 06 49 04 40 41 00 0f 0b                               ; len < 6 -> 0
+0093: 41 06 0f                                                       ; return 6
+0096: 0b                                                             ; end

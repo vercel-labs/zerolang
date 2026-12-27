@@ -7,6 +7,7 @@
     "install",
     "getting-started",
     "writing-a-program",
+    "speed-up-hot-loop",
     "---Specification---",
     "program-format",
     "verifier",

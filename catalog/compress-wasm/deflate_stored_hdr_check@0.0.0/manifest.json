@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-wasm/deflate_stored_hdr_check",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:63d70262c01883e97f42ec8f58fae365964a9ec702dd4fae042d37d7f6f43d14",
+    "intent.md": "sha256:9948800d5d10a5f46aa38482a83e9e1e213015d5eab69cf99007ae64c52112ab",
+    "src/wasm32/deflate_stored_hdr_check.hex": "sha256:aca31ada80e0c33eaf260ec4fc1e8f8c13167de709703c0b89ee7c03ce5e1a2b",
+    "tests/public.json": "sha256:2286610c3bd543618ab447b0596b0802f011e0074ff1df76a2af1d94095569b8",
+    "wasm32/convention.md": "sha256:49628904ea2480d277b51c9b2238ac013cf63a878686c01fb3a1147f69dd1b8d",
+    "wasm32/proof-card.md": "sha256:139627adb5aeabab2980eb024e86a21c60a12a4ea6fb6e1c50c84718e10c98dc"
+  },
+  "bundle_digest": "sha256:4c2a1c6edf5ffb3d649ecd0e6074ac606aaf4024d4025622eb93349c66135a4d",
+  "tests_digest": "sha256:4d771fce887f63cf4427e5b3e8710140f85ac4b5fa7a33b2eae224964ac3658e"
+}

@@ -1,0 +1,16 @@
+; path/has_ctrl_or_nul (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if any byte is ASCII control (0x00..0x1f or 0x7f), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 13          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 20       ; cmp eax, 0x20
+000e: 72 0d          ; jb ret_one
+0010: 83 f8 7f       ; cmp eax, 0x7f
+0013: 74 08          ; je ret_one
+0015: 48 ff c1       ; inc rcx
+0018: eb e8          ; jmp loop
+001a: 31 c0          ; ret_zero: xor eax, eax
+001c: c3             ; ret
+001d: b8 01 00 00 00 ; ret_one: mov eax, 1
+0022: c3             ; ret

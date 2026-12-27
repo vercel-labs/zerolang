@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nil_version_0",
+      "buffers": { "buf": "00000000000000000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 0 }
+    },
+    {
+      "name": "v1_time_based",
+      "buffers": { "buf": "c232ab00941411ec8000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 1 }
+    },
+    {
+      "name": "v4_rfc9562_example",
+      "buffers": { "buf": "919108f752d143209bacf847db4148a8" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 4 }
+    },
+    {
+      "name": "v5_sha1_name",
+      "buffers": { "buf": "2ed6657de927568b95e12665a8aea6a2" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 5 }
+    },
+    {
+      "name": "v6_reordered_time",
+      "buffers": { "buf": "1ec9414c232a6b00b3c89e6bdeced846" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 6 }
+    },
+    {
+      "name": "v7_rfc9562_example",
+      "buffers": { "buf": "017f22e279b07cc398c4dc0c0c07398f" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 7 }
+    },
+    {
+      "name": "v8_custom",
+      "buffers": { "buf": "320c3d4dc0008b628888888888888888" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 8 }
+    },
+    {
+      "name": "max_uuid_version_15",
+      "buffers": { "buf": "ffffffffffffffffffffffffffffffff" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 15 }
+    },
+    {
+      "name": "low_nibble_ignored",
+      "buffers": { "buf": "0000000000000f000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "version": 0 }
+    },
+    {
+      "name": "unaligned_offset_1",
+      "buffers": { "buf": "ff017f22e279b07cc398c4dc0c0c07398faa" },
+      "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 } },
+      "returns": { "version": 7 }
+    }
+  ]
+}

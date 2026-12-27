@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "crypto-wasm/ct_memzero",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:158f41ccdb9ba783ac466a5a333431bbb8532fb1e7588e5efa494149ea17373b",
+    "intent.md": "sha256:e2e37402a4ef22830baaf10415e04af7b96fdb20a6405eaf82ae485cce915cf5",
+    "src/wasm32/ct_memzero.hex": "sha256:f700b97e933f4b9b925450352dce3da88a0ddbdd6c8a250bf50fb856786c698e",
+    "tests/public.json": "sha256:244169b9ece8f8a8de4d230bbd25dab7c6a771f8fe7a0278118cd988488e339e",
+    "wasm32/convention.md": "sha256:e80086c2e76a65f29fdf59403de47505b1ebe06fc21b3fc7846f011e99587172",
+    "wasm32/proof-card.md": "sha256:dce3eba3b1cefef62f1ba1f68d7231ff21cd541b077a4b0fe7791ec8bc8ae44e"
+  },
+  "bundle_digest": "sha256:8ac0852789439e14d79382abee5522b75790d803590c21098bddb445d1aae72a",
+  "tests_digest": "sha256:703c655c7a98add2218484b38f2e2f537843ce274a95481bca1666ef01cc9a64"
+}

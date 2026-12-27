@@ -1,0 +1,13 @@
+0000: 42 1c 00 12 ; and w2, w2, #0xff
+0004: e3 03 01 aa ; mov x3, x1
+0008: 23 01 00 b4 ; loop: cbz x3, not_found
+000c: 63 04 00 d1 ; sub x3, x3, #1
+0010: 7f 00 01 eb ; cmp x3, x1
+0014: c2 00 00 54 ; b.hs not_found
+0018: 04 68 63 38 ; ldrb w4, [x0, x3]
+001c: 9f 00 02 6b ; cmp w4, w2
+0020: 41 ff ff 54 ; b.ne loop
+0024: e0 03 03 aa ; mov x0, x3
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 92 ; not_found: movn x0, #0
+0030: c0 03 5f d6 ; ret

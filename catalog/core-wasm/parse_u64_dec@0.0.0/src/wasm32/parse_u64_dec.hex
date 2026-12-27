@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 08                                                                                              ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                            ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                              ; function section
+0014: 01 00                                                                                              ; 1 func: type 0
+0016: 05 04                                                                                              ; memory section
+0018: 01 01 01 01                                                                                        ; 1 mem: min=1 max=1
+001c: 07 1a                                                                                              ; export section
+001e: 02                                                                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0028: 0d 70 61 72 73 65 5f 75 36 34 5f 64 65 63 00 00                                                    ; export "parse_u64_dec" func 0
+0038: 0a f4 01                                                                                           ; code section
+003b: 01                                                                                                 ; 1 body
+003c: f1 01                                                                                              ; body size
+003e: 02 03 7f 02 7e                                                                                     ; locals: 3=i(i32), 4=d(i32), 5=pa(i32), 6=acc(i64), 7=lim(i64)
+0043: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                                                ; guard len >u 4096 yield -1
+004f: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                                                    ; guard buf >u 65536 - len yield -1
+005f: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                                                             ; guard out_ptr >u 65524 yield -1
+006c: 20 01 45 04 40 20 02 42 00 37 00 00 20 02 41 00 36 00 08 41 01 0f 0b                               ; if len == 0 write (0, 0) return 1
+0083: 42 99 b3 e6 cc 99 b3 e6 cc 19 21 07                                                                ; lim = UINT64_MAX / 10
+008f: 02 40                                                                                              ; block $done
+0091: 03 40                                                                                              ; loop $scan
+0093: 20 03 20 01 4f 0d 01                                                                               ; i >=u len break $done
+009a: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b                                              ; pa = buf + i; guard pa >=u 65536
+00ac: 20 05 2d 00 00 41 30 6b 22 04                                                                      ; d = mem[pa] - '0'
+00b6: 41 09 4b 04 40 20 02 42 00 37 00 00 20 02 20 03 36 00 08 41 02 0f 0b                               ; if d >u 9 return 2
+00cd: 20 06 20 07 56 04 40 20 02 42 00 37 00 00 20 02 20 03 36 00 08 41 03 0f 0b                         ; if acc >u lim return 3
+00e6: 20 06 20 07 51 04 40 20 04 41 05 4b 04 40 20 02 42 00 37 00 00 20 02 20 03 36 00 08 41 03 0f 0b 0b ; if acc == lim && d > 5 return 3
+0107: 20 06 42 0a 7e 20 04 ad 7c 21 06                                                                   ; acc = acc * 10 + d
+0112: 20 03 41 01 6a 21 03                                                                               ; i += 1
+0119: 0c 00                                                                                              ; br $scan
+011b: 0b                                                                                                 ; end loop
+011c: 0b                                                                                                 ; end block
+011d: 20 02 20 06 37 00 00                                                                               ; store acc at out_ptr+0
+0124: 20 02 20 01 36 00 08                                                                               ; store len at out_ptr+8
+012b: 41 00 0f                                                                                           ; return 0
+012e: 0b                                                                                                 ; end

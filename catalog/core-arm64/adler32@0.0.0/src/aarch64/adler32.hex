@@ -1,0 +1,29 @@
+0000: 61 03 00 b4 ; cbz x1, ret_seed
+0004: 44 3c 00 12 ; and w4, w2, #0xffff
+0008: 45 7c 10 53 ; lsr w5, w2, #16
+000c: 26 fe 9f 52 ; movz w6, #0xfff1
+0010: 9f 00 06 6b ; cmp w4, w6
+0014: 43 00 00 54 ; b.lo red_s2
+0018: 84 00 06 4b ; sub w4, w4, w6
+001c: bf 00 06 6b ; red_s2: cmp w5, w6
+0020: 43 00 00 54 ; b.lo init_i
+0024: a5 00 06 4b ; sub w5, w5, w6
+0028: 03 00 80 d2 ; init_i: movz x3, #0
+002c: 7f 00 01 eb ; loop: cmp x3, x1
+0030: 82 01 00 54 ; b.hs done
+0034: 07 68 63 38 ; ldrb w7, [x0, x3]
+0038: 84 00 07 0b ; add w4, w4, w7
+003c: 9f 00 06 6b ; cmp w4, w6
+0040: 43 00 00 54 ; b.lo skip1
+0044: 84 00 06 4b ; sub w4, w4, w6
+0048: a5 00 04 0b ; skip1: add w5, w5, w4
+004c: bf 00 06 6b ; cmp w5, w6
+0050: 43 00 00 54 ; b.lo skip2
+0054: a5 00 06 4b ; sub w5, w5, w6
+0058: 63 04 00 91 ; skip2: add x3, x3, #1
+005c: f4 ff ff 17 ; b loop
+0060: a5 3c 10 53 ; done: lsl w5, w5, #16
+0064: a0 00 04 2a ; orr w0, w5, w4
+0068: c0 03 5f d6 ; ret
+006c: e0 03 02 2a ; ret_seed: mov w0, w2
+0070: c0 03 5f d6 ; ret

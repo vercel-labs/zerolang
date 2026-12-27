@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { resolveAttestedSolverExecutable } from "./attestation.ts";
+import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "./fp-smt.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -356,7 +357,7 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   while (stack.length > 0) {
     const node = stack.pop() as SExpr;
     if (node.kind === "atom") {
-      if (node.text === "Int" || node.text === "Real") return false;
+      if (node.text === "Int" || node.text === "Real" || node.text === "fp.to_ieee_bv") return false;
       continue;
     }
     if (node.items.length > 0) {
@@ -689,6 +690,9 @@ export function resolveSolverExecutable(
 ): string | null {
   if (opts === undefined) {
     const attested = resolveAttestedSolverExecutable(bin);
+    if (attested.error !== null) {
+      return null;
+    }
     if (attested.trusted && attested.path !== null) {
       return attested.path;
     }
@@ -785,18 +789,21 @@ function probeBinary(bin: ActiveSolver): string | null {
   return trimmed.length > 0 ? trimmed : bin;
 }
 
+export const SOLVER_INSTALL_HINT =
+  "Install z3 (e.g. `apt install z3`, `brew install z3`, or `pip install z3-solver`) or bitwuzla and ensure it is on PATH, or pass `--solver z3|bitwuzla`.";
+
 export function resolveSolver(choice: SolverChoice): SolverInfo {
   if (choice === "z3") {
     const v = probeBinary("z3");
     if (v === null) {
-      return { ok: false, code: "solver-not-found", message: "z3 executable not found on PATH" };
+      return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "z3", version: v };
   }
   if (choice === "bitwuzla") {
     const v = probeBinary("bitwuzla");
     if (v === null) {
-      return { ok: false, code: "solver-not-found", message: "bitwuzla executable not found on PATH" };
+      return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "bitwuzla", version: v };
   }
@@ -804,7 +811,11 @@ export function resolveSolver(choice: SolverChoice): SolverInfo {
   if (zv !== null) return { ok: true, solver: "z3", version: zv };
   const bv = probeBinary("bitwuzla");
   if (bv !== null) return { ok: true, solver: "bitwuzla", version: bv };
-  return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
+  return {
+    ok: false,
+    code: "solver-not-found",
+    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+  };
 }
 
 /**
@@ -821,8 +832,13 @@ export function resolveSolverPlan(
   const probe = probeFn ?? probeBinary;
   const cores = parallelism !== undefined ? parallelism : availableParallelism();
   const canRace = cores >= 2;
-  const zv = probe("z3");
-  const bv = probe("bitwuzla");
+  // Only probe the solvers the plan can actually use. Never execute a second solver from PATH
+  // just to "discover" it when it won't run for this choice: with `--solver z3` (no crosscheck)
+  // probing bitwuzla would execute an unpinned PATH binary even when z3 is pinned and trusted.
+  const needZ3 = choice !== "bitwuzla" || crosscheck;
+  const needBv = choice !== "z3" || crosscheck;
+  const zv = needZ3 ? probe("z3") : null;
+  const bv = needBv ? probe("bitwuzla") : null;
 
   if (choice === "portfolio") {
     if (zv === null || bv === null) {
@@ -830,7 +846,7 @@ export function resolveSolverPlan(
       return {
         ok: false,
         code: "solver-not-found",
-        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing})`,
+        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
       };
     }
     // Only race side by side when 2+ cores are available; on 1 core fall back to single z3 so two solvers never contend.
@@ -860,7 +876,7 @@ export function resolveSolverPlan(
       return {
         ok: false,
         code: "solver-not-found",
-        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing})`,
+        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
       };
     }
     if (choice === "z3") {
@@ -880,11 +896,15 @@ export function resolveSolverPlan(
   }
 
   if (choice === "z3") {
-    if (zv === null) return { ok: false, code: "solver-not-found", message: "z3 executable not found on PATH" };
+    if (zv === null) {
+      return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+    }
     return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
   }
   if (choice === "bitwuzla") {
-    if (bv === null) return { ok: false, code: "solver-not-found", message: "bitwuzla executable not found on PATH" };
+    if (bv === null) {
+      return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+    }
     return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
   }
   if (zv !== null && bv !== null && canRace) {
@@ -896,7 +916,11 @@ export function resolveSolverPlan(
   if (bv !== null) {
     return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
   }
-  return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
+  return {
+    ok: false,
+    code: "solver-not-found",
+    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+  };
 }
 
 function runSmt2ExactBudget(
@@ -922,11 +946,12 @@ function runSmt2ExactBudget(
   }
   const args = solverArgv(solver, effectiveMs, rlimit);
 
+  const effectiveSmt2 = upgradeSmtLogicForFp(smt2);
   const t0 = Date.now();
   const res = spawnSync(exe, args, {
     cwd: tmpdir(),
     env: solverSpawnEnv(),
-    input: smt2,
+    input: effectiveSmt2,
     encoding: "utf8",
     timeout: effectiveMs + HARD_KILL_GRACE_MS,
     maxBuffer: MAX_SOLVER_OUTPUT_BYTES,
@@ -1082,7 +1107,7 @@ export function startSmt2Async(
       child.stdin.on("error", () => {
         // EPIPE when solver exits early before consuming stdin
       });
-      child.stdin.end(smt2);
+      child.stdin.end(upgradeSmtLogicForFp(smt2));
     }
 
     child.on("error", (err: Error) => {
@@ -1365,6 +1390,9 @@ function checkBv64LinearExpr(
  * bit-width, quantifier, or 8-bit arithmetic/comparison appears.
  */
 function tryConvertQfBvToQfAuflia(smt: string): string | null {
+  if (smtUsesFloatingPointTheory(smt)) {
+    return null;
+  }
   if (
     /\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend|forall|exists|let)\b/.test(
       smt,

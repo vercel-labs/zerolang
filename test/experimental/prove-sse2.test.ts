@@ -315,10 +315,11 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
     if (k.profileFlag !== null) baseArgs.push("--profile", k.profileFlag);
 
     const emitted = runZero([...baseArgs, "--solver", "none"]);
-    assert.equal(emitted.status, 0, `${k.name} emit failed: ${emitted.stdout}${emitted.stderr}`);
+    assert.equal(emitted.status, 1, `${k.name} emit failed: ${emitted.stdout}${emitted.stderr}`);
     const rec = JSON.parse(emitted.stdout) as Record<string, unknown>;
-    assert.equal(rec["ok"], true);
-    assert.equal(rec["verdict"], "EMITTED");
+    assert.equal(rec["ok"], false);
+    assert.equal(rec["verdict"], "UNPROVED");
+    assert.equal(rec["code"], "prove-no-solver");
     assert.equal(rec["profile"], "zerolang-simd-v1");
     assert.ok("code_va" in rec && "rodata_va" in rec && "rodata_offset" in rec && "rodata_bytes" in rec && "rodata_sha256" in rec && "elf_segment_align" in rec);
 

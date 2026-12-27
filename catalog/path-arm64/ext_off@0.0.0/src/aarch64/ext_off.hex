@@ -1,0 +1,21 @@
+0000: e2 03 01 aa  ; mov x2, x1
+0004: 42 02 00 b4  ; scan: cbz x2, ret_neg1
+0008: 42 04 00 d1  ; sub x2, x2, #1
+000c: 5f 00 01 eb  ; cmp x2, x1
+0010: e2 01 00 54  ; b.hs ret_neg1
+0014: 04 68 62 38  ; ldrb w4, [x0, x2]
+0018: 9f bc 00 71  ; cmp w4, #0x2f
+001c: 80 01 00 54  ; b.eq ret_neg1
+0020: 9f b8 00 71  ; cmp w4, #0x2e
+0024: 01 ff ff 54  ; b.ne scan
+0028: 22 01 00 b4  ; chk_dot: cbz x2, ret_neg1
+002c: 42 04 00 d1  ; sub x2, x2, #1
+0030: 5f 00 01 eb  ; cmp x2, x1
+0034: c2 00 00 54  ; b.hs ret_neg1
+0038: 04 68 62 38  ; ldrb w4, [x0, x2]
+003c: 9f bc 00 71  ; cmp w4, #0x2f
+0040: 60 00 00 54  ; b.eq ret_neg1
+0044: 40 04 00 91  ; add x0, x2, #1
+0048: c0 03 5f d6  ; ret
+004c: 00 00 80 92  ; ret_neg1: movn x0, #0
+0050: c0 03 5f d6  ; ret

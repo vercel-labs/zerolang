@@ -19,6 +19,13 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import {
+  isPermanentlyForbiddenSyscall,
+  resolveExecutionPolicy,
+  type OperatorGrantId,
+  type RunnerBackendKind,
+} from "../verify/syscall-catalog.ts";
+import { deriveProvedSyscallSummary } from "../verify/syscalls.ts";
 import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
@@ -63,7 +70,7 @@ import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
-import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { runForeignSymbolFuzz, runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -78,6 +85,7 @@ import {
   DEFAULT_WASM_FUZZ_SHOW,
   runWasmFuzz,
 } from "../wasm/fuzz.ts";
+import { parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { parseHexSource } from "../verify/parse-hex.ts";
 import {
   lineAtOffset,
@@ -1234,14 +1242,18 @@ type ElfOutput = {
   hwHits: HitOutput[];
   hwHitsTruncated: boolean;
   verified: boolean;
+  unverified_execution: boolean;
   wallUs: number;
   memoryEnforcement?: MemoryEnforcementMode;
   source: SourceContext | null;
 };
 
 const ELF_USAGE: readonly string[] = [
-  "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
-  "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "  run-elf --elf FILE [--project DIR] [--layout auto|envelope|standalone]",
+  "          [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
+  "          [--fixture-dir DIR] [--output-dir DIR]",
+  "          [--net none|loopback|loopback-port=G[:H]] [--max-fds N] [--ready-file FILE] [--ready-timeout-ms N]",
+  "          [--grant core-ext|ipc|threads|fs-rw|net] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
@@ -1249,8 +1261,8 @@ const ELF_USAGE: readonly string[] = [
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
   "  The image is verified against the project --project names, and an image the verifier",
-  "  refuses never runs. A run with no --project is refused before it starts. --unverified",
-  "  runs an image with no verification, for lab work, and says so in the report.",
+  "  refuses never runs. A run with no --project is refused before it starts. --unsafe-skip-verify",
+  "  (deprecated alias: --unverified) runs an image with no verification, for lab work, and says so in the report.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
   "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
@@ -1263,7 +1275,14 @@ export type ElfOptions = {
   stdin: Uint8Array;
   fixtureDir: string | null;
   outputDir: string | null;
+  net: string;
+  maxFds: number | null;
+  readyFile: string | null;
+  readyTimeoutMs: number | null;
+  layout: "auto" | "envelope" | "standalone";
   allowSyscalls: string;
+  allowSyscallsExplicit: boolean;
+  grants: OperatorGrantId[];
   limits: GuestLimits;
   maxCode: number;
   maxInput: number;
@@ -1307,7 +1326,14 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     stdin: new Uint8Array(0),
     fixtureDir: null,
     outputDir: null,
+    net: "none",
+    maxFds: null,
+    readyFile: null,
+    readyTimeoutMs: null,
+    layout: "auto",
     allowSyscalls: DEFAULT_SYSCALLS,
+    allowSyscallsExplicit: false,
+    grants: [],
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
       cpuMs: DEFAULT_LIMITS.cpuMs,
@@ -1343,7 +1369,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.timings = true;
       continue;
     }
-    if (flag === "--unverified") {
+    if (flag === "--unverified" || flag === "--unsafe-skip-verify") {
       options.unverified = true;
       continue;
     }
@@ -1389,8 +1415,60 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.fixtureDir = value;
     } else if (flag === "--output-dir") {
       options.outputDir = value;
+    } else if (flag === "--net") {
+      const okNet =
+        value === "none" ||
+        value === "loopback" ||
+        /^loopback-port=[1-9][0-9]{0,4}(:[0-9]{1,5})?$/.test(value);
+      if (!okNet) {
+        return {
+          options: null,
+          error: "usage",
+          detail: "--net must be none, loopback, or loopback-port=<guest_port>[:<host_port>]",
+        };
+      }
+      options.net = value;
+    } else if (flag === "--max-fds") {
+      const parsedFds = Number(value);
+      if (!Number.isInteger(parsedFds) || parsedFds < 8 || parsedFds > 1024) {
+        return { options: null, error: "usage", detail: "--max-fds must be an integer in [8, 1024]" };
+      }
+      options.maxFds = parsedFds;
+    } else if (flag === "--ready-file") {
+      options.readyFile = value;
+    } else if (flag === "--ready-timeout-ms") {
+      const parsedMs = Number(value);
+      if (!Number.isInteger(parsedMs) || parsedMs < 50 || parsedMs > 120_000) {
+        return { options: null, error: "usage", detail: "--ready-timeout-ms must be an integer in [50, 120000]" };
+      }
+      options.readyTimeoutMs = parsedMs;
+    } else if (flag === "--layout") {
+      if (value !== "auto" && value !== "envelope" && value !== "standalone") {
+        return { options: null, error: "usage", detail: "--layout must be auto, envelope, or standalone" };
+      }
+      options.layout = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+      options.allowSyscallsExplicit = true;
+    } else if (flag === "--grant") {
+      const tokens = value.split(/[,\s]+/);
+      let added = 0;
+      for (let ti = 0; ti < tokens.length; ti++) {
+        const tok = tokens[ti]!.trim();
+        if (tok === "") continue;
+        if (tok !== "core-ext" && tok !== "ipc" && tok !== "threads" && tok !== "fs-rw" && tok !== "net") {
+          return {
+            options: null,
+            error: "usage",
+            detail: "unsupported --grant '" + tok + "' (expected core-ext, ipc, threads, fs-rw, or net)",
+          };
+        }
+        if (options.grants.indexOf(tok) < 0) options.grants.push(tok);
+        added += 1;
+      }
+      if (added === 0) {
+        return { options: null, error: "usage", detail: "--grant requires one of: core-ext, ipc, threads, fs-rw, net" };
+      }
     } else if (flag === "--source") {
       if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
       options.sourcePath = value;
@@ -1434,7 +1512,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     return {
       options: null,
       error: "usage",
-      detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
+      detail: "--project verifies the image against a project, and --unsafe-skip-verify (--unverified) runs it without verification. Pass one, not both",
     };
   }
   const elfOutMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
@@ -1499,6 +1577,59 @@ function runElfCommand(args: readonly string[]): number {
     return image ? EXIT_FAIL : EXIT_USAGE;
   }
   const options: ElfOptions = parsed.options;
+  const NAMED_SYSCALL_PROFILES: readonly string[] = [
+    "elf-static",
+    "leaf",
+    "runtime-libc",
+    "runtime-go",
+    "runtime-rust",
+  ];
+  let effectiveAllowSyscalls: string = options.allowSyscalls;
+  let explicitCustomList: string[] | undefined = undefined;
+  if (options.allowSyscallsExplicit && NAMED_SYSCALL_PROFILES.indexOf(options.allowSyscalls) < 0) {
+    const tokens = options.allowSyscalls.split(/[,\s]+/);
+    explicitCustomList = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!.trim();
+      if (tok === "") continue;
+      if (isPermanentlyForbiddenSyscall(tok)) {
+        process.stderr.write(
+          JSON.stringify({
+            ok: false,
+            error: "syscall-permanently-forbidden",
+            detail: 'syscall "' + tok + '" is permanently forbidden',
+            usage: ELF_USAGE,
+          }) + "\n",
+        );
+        return EXIT_FAIL;
+      }
+      explicitCustomList.push(tok);
+    }
+  }
+
+  if (options.net !== "none" && options.maxFds !== null && options.maxFds > 32) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "bad-limit",
+        detail: "--max-fds must be <= 32 when --net is active",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+  if (options.net !== "none" && !options.requireNamespaces) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "net-requires-namespaces",
+        detail: "--net requires unprivileged namespaces and cannot be combined with --allow-no-namespaces",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+
   let verified: boolean = false;
   const projectDir: string | null = options.projectDir;
   if (!options.unverified) {
@@ -1520,8 +1651,18 @@ function runElfCommand(args: readonly string[]): number {
      * project is named by the caller and never read from beside the image: an image must
      * not supply the ranges that decide whether it passes. */
     const image: number[] = Array.from(options.elf as Uint8Array);
+    const loadedPre = loadProject(projectDir);
+    const resolvedLayout: "envelope" | "standalone" | undefined =
+      options.layout !== "auto"
+        ? options.layout
+        : loadedPre.ok &&
+            loadedPre.project.file.abi === "zerolang-func-v2" &&
+            loadedPre.project.file.ranges.length > 0
+          ? "standalone"
+          : undefined;
     const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir, {
       maxBssBytes: options.maxBssBytes,
+      layout: resolvedLayout,
     });
     if (verdict.status === "usage") {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: verdict.message, usage: ELF_USAGE }) + "\n");
@@ -1536,6 +1677,48 @@ function runElfCommand(args: readonly string[]): number {
       return EXIT_FAIL;
     }
     verified = true;
+
+    const loadedForPolicy = loadProject(projectDir);
+    const targetArch: "linux-x86_64" | "linux-aarch64" =
+      loadedForPolicy.ok && loadedForPolicy.project.file.target === "linux-aarch64"
+        ? "linux-aarch64"
+        : "linux-x86_64";
+    const runnerKind: RunnerBackendKind = isArm64EmuBackend(targetArch) ? "arm64-emu" : "guest-exec";
+    const provedSummary = deriveProvedSyscallSummary(verdict.report.syscalls);
+    const operatorGrants: OperatorGrantId[] = options.grants.slice();
+    if (options.fixtureDir !== null && operatorGrants.indexOf("fs-ro") < 0) {
+      operatorGrants.push("fs-ro");
+    }
+    if (options.outputDir !== null && operatorGrants.indexOf("fs-rw") < 0) {
+      operatorGrants.push("fs-rw");
+    }
+    if (options.net !== "none" && operatorGrants.indexOf("net") < 0) {
+      operatorGrants.push("net");
+    }
+    const policy = resolveExecutionPolicy({
+      command: "run-elf",
+      arch: targetArch,
+      runner: runnerKind,
+      provedSyscalls: provedSummary.proved_syscalls,
+      operatorGrants,
+      explicitAllowSyscalls: explicitCustomList ?? null,
+    });
+    if (policy.ok === false) {
+      process.stderr.write(
+        JSON.stringify({
+          ok: false,
+          error: policy.code,
+          detail: policy.message,
+          missingGrants: policy.missingGrants,
+        }) + "\n",
+      );
+      return EXIT_FAIL;
+    }
+    if (explicitCustomList !== undefined) {
+      effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
+    } else if (!options.allowSyscallsExplicit && operatorGrants.length > 0 && policy.effectiveSyscalls.length > 0) {
+      effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
+    }
   }
   const scriptCovDir: string =
     verified && projectDir !== null && process.env["ZERO_COVERAGE_DIR"] !== undefined
@@ -1572,8 +1755,12 @@ function runElfCommand(args: readonly string[]): number {
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
     outputDir: options.outputDir,
+    net: options.net !== "none" ? options.net : undefined,
+    maxFds: options.maxFds ?? undefined,
+    readyFile: options.readyFile ?? undefined,
+    readyTimeoutMs: options.readyTimeoutMs ?? undefined,
     unverified: !verified,
-    allowSyscalls: options.allowSyscalls,
+    allowSyscalls: effectiveAllowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
     maxInput: options.maxInput,
@@ -1671,6 +1858,7 @@ function runElfCommand(args: readonly string[]): number {
           stderrTruncated: run.stderrTruncated,
           source,
           verified,
+          unverified_execution: !verified,
         }) + "\n",
       );
     }
@@ -1705,8 +1893,9 @@ function runElfCommand(args: readonly string[]): number {
     hwSlots: run.hwSlots,
     hwHits: hitsWithSource(run.hwHits, options.sourcePath),
     hwHitsTruncated: run.hwHitsTruncated,
-    /* Whether the verifier accepted the image before it ran. False under --unverified. */
+    /* Whether the verifier accepted the image before it ran. False under --unsafe-skip-verify / --unverified. */
     verified,
+    unverified_execution: !verified,
     wallUs: options.timings ? run.wallUs : 0,
     source,
   };
@@ -1770,6 +1959,10 @@ function wasmFuzzCommand(args: readonly string[]): number {
   let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
   let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
   const seedPaths: string[] = [];
+  const wasmFeatureArgs: string[] = [];
+  const argv: string[] = [];
+  let fixtureDir: string | null = null;
+  let wasiTestSeed: number | null = null;
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -1847,10 +2040,33 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null || n < 1) return failUsage("--max-depth must be >= 1");
       maxCallDepth = n;
+    } else if (flag === "--wasm-features") {
+      const v = takeVal();
+      if (v === null) return failUsage("--wasm-features requires a feature list (e.g. tail-call)");
+      wasmFeatureArgs.push(v);
+    } else if (flag === "--fixture-dir") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--fixture-dir requires a directory path");
+      fixtureDir = v;
+    } else if (flag === "--argv") {
+      const v = takeVal();
+      if (v === null) return failUsage("--argv requires a value");
+      argv.push(v);
+    } else if (flag === "--wasi-test-seed") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
+      wasiTestSeed = n;
     } else {
       return failUsage("unknown flag " + flag);
     }
   }
+
+  const parsedFeatures = parseWasmFeaturesFlags(wasmFeatureArgs);
+  if (parsedFeatures.ok === false) {
+    return failUsage(parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
 
   if (wasmPath === "") {
     return failUsage("fuzz --wasm needs a .wasm file path");
@@ -1902,6 +2118,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
     exportName,
     sourcePath,
     sourceMap,
+    features: wasmFeatures,
     seed,
     iterations,
     seeds,
@@ -1912,6 +2129,9 @@ function wasmFuzzCommand(args: readonly string[]): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    argv: argv.length > 0 ? argv : undefined,
+    fixtureDir,
+    wasiTestSeed,
   });
   if (result.kind === "refusal") {
     const refusal: { ok: boolean; code: string; message: string; line?: number } = {
@@ -2060,12 +2280,260 @@ function projectFuzzCommand(args: readonly string[]): number {
   return result.report.ok ? EXIT_OK : EXIT_FAIL;
 }
 
+function hasSymbolFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--symbol" || a.startsWith("--symbol=")) return true;
+  }
+  return false;
+}
+
+function parseHexOrDecAddr(raw: string): number | null {
+  const s = raw.trim();
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 13 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    const n = parseInt(hex, 16);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return readCount(s);
+}
+
+const FOREIGN_FUZZ_MAX_ITERATIONS = 100_000;
+const FOREIGN_FUZZ_MAX_SEEDS = 64;
+const FOREIGN_FUZZ_MAX_SHOW = 4096;
+const FOREIGN_FUZZ_MAX_TIMEOUT_MS = 600_000;
+const FOREIGN_FUZZ_MAX_RSS_BYTES = 1024 * 1024 * 1024;
+const FOREIGN_FUZZ_MAX_STDOUT_CAP = 16 * 1024 * 1024;
+
+function foreignSymbolFuzzCommand(args: readonly string[]): number {
+  let elfPath: string | null = null;
+  let symbol: string | null = null;
+  let symbolVa: number | null = null;
+  let target: string | null = null;
+  let profile: string | null = null;
+  let abi: string | null = null;
+  let signature: string | null = null;
+  let callerStackBytes = 0;
+  let iterations: number = FUZZ_ITERATIONS;
+  let seed = 1;
+  let maxInput = 4096;
+  let show: number = FUZZ_SHOW;
+  let shrink = true;
+  let requireNamespaces = true;
+  const seedPaths: string[] = [];
+  const limits: GuestLimits = {
+    timeoutMs: FUZZ_TIMEOUT_MS,
+    cpuMs: FUZZ_CPU_MS,
+    rssBytes: DEFAULT_LIMITS.rssBytes,
+    stdoutCap: DEFAULT_LIMITS.stdoutCap,
+    stderrCap: DEFAULT_LIMITS.stderrCap,
+  };
+
+  for (let i = 1; i < args.length; i++) {
+    const rawFlag: string = args[i] as string;
+    if (rawFlag === "--json") continue;
+    if (rawFlag === "--no-shrink") {
+      shrink = false;
+      continue;
+    }
+    if (rawFlag === "--allow-no-namespaces") {
+      requireNamespaces = false;
+      continue;
+    }
+    let flag: string = rawFlag;
+    let value: string;
+    const eqIdx = rawFlag.indexOf("=");
+    if (rawFlag.startsWith("--") && eqIdx > 2) {
+      flag = rawFlag.slice(0, eqIdx);
+      value = rawFlag.slice(eqIdx + 1);
+    } else {
+      if (i + 1 >= args.length) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag + " needs a value", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      value = args[++i] as string;
+    }
+    if (flag === "--elf") {
+      elfPath = value;
+    } else if (flag === "--symbol") {
+      symbol = value;
+    } else if (flag === "--symbol-va") {
+      const parsedVa = parseHexOrDecAddr(value);
+      if (parsedVa === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "invalid --symbol-va " + value, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      symbolVa = parsedVa;
+    } else if (flag === "--target") {
+      target = value;
+    } else if (flag === "--profile") {
+      profile = value;
+    } else if (flag === "--abi") {
+      abi = value;
+    } else if (flag === "--signature") {
+      signature = value;
+    } else if (flag === "--caller-stack-bytes") {
+      const n = readCount(value);
+      if (n === null || n > 4096 || n % 8 !== 0) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "invalid-caller-stack-bytes", detail: "invalid --caller-stack-bytes " + value, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      callerStackBytes = n;
+    } else if (flag === "--iterations") {
+      const n = readCount(value);
+      if (n === null || n < 1 || n > FOREIGN_FUZZ_MAX_ITERATIONS) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--iterations must be in [1, ${String(FOREIGN_FUZZ_MAX_ITERATIONS)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      iterations = n;
+    } else if (flag === "--seed") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--seed must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seed = n;
+    } else if (flag === "--max-input") {
+      const n = readCount(value);
+      if (n === null || n > ELF_DEFAULT_MAX_INPUT) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--max-input must be in [0, ${String(ELF_DEFAULT_MAX_INPUT)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxInput = n;
+    } else if (flag === "--show") {
+      const n = readCount(value);
+      if (n === null || n > FOREIGN_FUZZ_MAX_SHOW) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--show must be in [0, ${String(FOREIGN_FUZZ_MAX_SHOW)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      show = n;
+    } else if (flag === "--stdin-seed") {
+      if (value.length === 0 || value.indexOf("\0") >= 0) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "invalid --stdin-seed path", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      if (seedPaths.length >= FOREIGN_FUZZ_MAX_SEEDS) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `at most ${String(FOREIGN_FUZZ_MAX_SEEDS)} --stdin-seed flags are allowed`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seedPaths.push(value);
+    } else if (flag === "--timeout-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1 || n > FOREIGN_FUZZ_MAX_TIMEOUT_MS) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--timeout-ms must be in [1, ${String(FOREIGN_FUZZ_MAX_TIMEOUT_MS)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.timeoutMs = n;
+    } else if (flag === "--cpu-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1 || n > FOREIGN_FUZZ_MAX_TIMEOUT_MS) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--cpu-ms must be in [1, ${String(FOREIGN_FUZZ_MAX_TIMEOUT_MS)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.cpuMs = n;
+    } else if (flag === "--rss-bytes") {
+      const n = readByteLimit(value, FOREIGN_FUZZ_MAX_RSS_BYTES);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--rss-bytes must be in [1, ${String(FOREIGN_FUZZ_MAX_RSS_BYTES)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.rssBytes = n;
+    } else if (flag === "--stdout-cap") {
+      const n = readCount(value);
+      if (n === null || n > FOREIGN_FUZZ_MAX_STDOUT_CAP) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: `--stdout-cap must be in [0, ${String(FOREIGN_FUZZ_MAX_STDOUT_CAP)}]`, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.stdoutCap = n;
+    } else {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "unknown flag " + flag, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+  }
+
+  if (elfPath === null || elfPath.length === 0 || elfPath.indexOf("\0") >= 0) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "fuzz --symbol requires --elf FILE", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+  if (symbol === null || symbol.length === 0 || symbol.length > 4096 || symbol.indexOf("\0") >= 0) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol requires a valid symbol name (1..4096 bytes)", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+
+  const seeds: number[][] = [];
+  for (let sIdx = 0; sIdx < seedPaths.length; sIdx++) {
+    const sp = seedPaths[sIdx] as string;
+    const readSeed = readRegularFileBounded(sp, maxInput);
+    if (readSeed.ok === false) {
+      if (readSeed.kind === "too-large") {
+        process.stderr.write(JSON.stringify({ ok: false, error: "input-too-large", detail: sp, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_FAIL;
+      }
+      process.stderr.write(JSON.stringify({ ok: false, error: "seed-unreadable", detail: sp, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    seeds.push(Array.from(readSeed.bytes));
+  }
+
+  const readElf = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (readElf.ok === false) {
+    if (readElf.kind === "too-large") {
+      process.stderr.write(JSON.stringify({ ok: false, error: "elf-too-large", detail: elfPath, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_FAIL;
+    }
+    process.stderr.write(JSON.stringify({ ok: false, error: "elf-unreadable", detail: readElf.detail, usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+
+  const result = runForeignSymbolFuzz({
+    elf: readElf.bytes,
+    elfPath,
+    symbol,
+    symbolVa,
+    target,
+    profile,
+    abi,
+    signature,
+    callerStackBytes,
+    limits,
+    maxInput,
+    requireNamespaces,
+    seed,
+    iterations,
+    seeds,
+    show,
+    shrink,
+  });
+  if (result.kind === "refusal") {
+    if (result.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: result.error, detail: result.detail, usage: FUZZ_USAGE }) + "\n");
+    } else {
+      process.stdout.write(JSON.stringify({ ok: false, error: result.error, detail: result.detail }) + "\n");
+    }
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
 function fuzzCommand(args: readonly string[]): number {
   if (hasProjectFuzzFlag(args)) {
+    if (hasSymbolFuzzFlag(args)) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol cannot be combined with --project", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
     return projectFuzzCommand(args);
   }
   if (hasWasmFuzzFlag(args)) {
+    if (hasSymbolFuzzFlag(args)) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol cannot be combined with --wasm", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
     return wasmFuzzCommand(args);
+  }
+  if (hasSymbolFuzzFlag(args)) {
+    return foreignSymbolFuzzCommand(args);
   }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {

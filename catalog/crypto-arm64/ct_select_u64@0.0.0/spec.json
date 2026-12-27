@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-spec-v1",
+  "secrets": {
+    "params": [
+      {
+        "name": "cond",
+        "scope": "value"
+      },
+      {
+        "name": "a",
+        "scope": "value"
+      },
+      {
+        "name": "b",
+        "scope": "value"
+      }
+    ],
+    "returns": [
+      {
+        "name": "selected",
+        "classification": "secret"
+      }
+    ],
+    "outputs": [],
+    "erase": {
+      "memory": []
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "selected"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ne",
+          "a": {
+            "op": "param",
+            "name": "cond"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "param",
+          "name": "a"
+        },
+        "else": {
+          "op": "param",
+          "name": "b"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 06                                                                ; type section
+000a: 01 60 01 7f 01 7f                                                    ; (i32) -> i32
+0010: 03 02                                                                ; func section
+0012: 01 00                                                                ; func 0 -> type 0
+0014: 07 18                                                                ; export section
+0016: 01                                                                   ; 1 export
+0017: 14 65 78 69 74 5f 73 74 61 74 75 73 5f 66 72 6f 6d 5f 65 72 72 00 00 ; export "exit_status_from_err"
+002e: 0a 41                                                                ; code section
+0030: 01                                                                   ; 1 body
+0031: 3f                                                                   ; body size
+0032: 00                                                                   ; 0 extra locals
+0033: 20 00 45                                                             ; status == 0
+0036: 04 40 41 00 0f 0b                                                    ; guard when 0 yield 0
+003c: 20 00 41 ff 01 4d                                                    ; status <=u 255
+0042: 04 40 20 00 0f 0b                                                    ; guard when <=u 255 yield status
+0048: 20 00 41 7e 46                                                       ; status == -2
+004d: 04 40 41 02 0f 0b                                                    ; guard when -2 yield 2
+0053: 20 00 41 73 46                                                       ; status == -13
+0058: 04 40 41 fe 00 0f 0b                                                 ; guard when -13 yield 126
+005f: 20 00 41 f8 07 6a                                                    ; status + 1016 (0x3f8 signed LEB = f8 07)
+0065: 41 0f 4d                                                             ; <=u 15
+0068: 04 40 41 02 0f 0b                                                    ; guard when -1016..-1001 yield 2
+006e: 41 01                                                                ; yield 1
+0070: 0b                                                                   ; end

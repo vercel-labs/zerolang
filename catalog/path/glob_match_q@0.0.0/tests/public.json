@@ -1,0 +1,235 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "pat": "",
+        "text": ""
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 0
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "exact_lit",
+      "buffers": {
+        "pat": "7372632f612e7273",
+        "text": "7372632f612e7273"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 8
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "lit_mismatch",
+      "buffers": {
+        "pat": "7372632f612e7273",
+        "text": "7372632f622e7273"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 8
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "q_matches_char",
+      "buffers": {
+        "pat": "613f63",
+        "text": "616263"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "q_rejects_slash",
+      "buffers": {
+        "pat": "613f63",
+        "text": "612f63"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "all_q_match",
+      "buffers": {
+        "pat": "3f3f3f3f",
+        "text": "74657374"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "all_q_reject_slash",
+      "buffers": {
+        "pat": "3f3f3f3f",
+        "text": "74652f74"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "q_with_explicit_slash",
+      "buffers": {
+        "pat": "6469722f66696c653f2e747874",
+        "text": "6469722f66696c65372e747874"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 13
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "q_matches_q_literal",
+      "buffers": {
+        "pat": "3f",
+        "text": "3f"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 1
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "mismatch_after_q",
+      "buffers": {
+        "pat": "3f6263",
+        "text": "616264"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "text": {
+          "buffer": "text",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "matched": 0
+      }
+    }
+  ]
+}

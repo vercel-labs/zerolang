@@ -26,13 +26,22 @@ import {
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { wasmSlotSlackProblem } from "./slot.ts";
-import { validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import type { BrowserHostImportSpec } from "./host-imports.ts";
+import {
+  isBrowserHostImportsProfile,
+  resolveEffectiveAllowMemoryGrow,
+  validateWasmImportForProfile,
+  validateWasmMemoryLimits,
+} from "./targets.ts";
 import {
   WASM64_SPEC_MAX_PAGES_HI,
   WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLimits,
   type WasmProfile,
@@ -69,16 +78,17 @@ const SINGLE_EXTERNREF: readonly number[] = [VAL_EXTERNREF];
 type FuncSig = {
   readonly params: readonly number[];
   readonly results: readonly number[];
+  readonly resultsSigId: number;
 };
 
-const EMPTY_SIG: FuncSig = { params: EMPTY_TYPES, results: EMPTY_TYPES };
-const SINGLE_I32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I32 };
-const SINGLE_I64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I64 };
-const SINGLE_F32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F32 };
-const SINGLE_F64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F64 };
-const SINGLE_V128_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_V128 };
-const SINGLE_FUNCREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_FUNCREF };
-const SINGLE_EXTERNREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_EXTERNREF };
+const EMPTY_SIG: FuncSig = { params: EMPTY_TYPES, results: EMPTY_TYPES, resultsSigId: -1 };
+const SINGLE_I32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I32, resultsSigId: -1 };
+const SINGLE_I64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I64, resultsSigId: -1 };
+const SINGLE_F32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F32, resultsSigId: -1 };
+const SINGLE_F64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F64, resultsSigId: -1 };
+const SINGLE_V128_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_V128, resultsSigId: -1 };
+const SINGLE_FUNCREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_FUNCREF, resultsSigId: -1 };
+const SINGLE_EXTERNREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_EXTERNREF, resultsSigId: -1 };
 
 type GlobalSig = {
   type: number;
@@ -106,6 +116,14 @@ export type WasmValidateOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory and `0xfe` opcodes). Defaults to profile.threads === true (false when unprofiled). */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
+  /** Opt in to LLVM-style non-shared memories without an explicit max limit when `memory.grow` is forbidden (`min <= profile.memory.maxPages`). */
+  allowUnboundedMemory?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -134,6 +152,8 @@ export type WasmModuleFacts = {
   usesSharedMemory: boolean;
   usesAtomics: boolean;
   allPaddedSizes: boolean;
+  /** Emitted only when the module contains `return_call` or `return_call_indirect`. */
+  usesTailCalls?: true;
 };
 
 export type WasmValidateResult = {
@@ -170,11 +190,15 @@ type ValidatorCtx = {
   tables: TableSig[];
   memCount: number;
   mem0Is64: boolean;
+  mem0IsShared: boolean;
+  mem0HasExplicitMax: boolean;
+  hasProfile: boolean;
   dataCount: number;
   hasDataCount: boolean;
   elemCount: number;
   declaredFuncs: Set<number>;
   allowSimd: boolean;
+  allowRelaxedSimd: boolean;
   allowThreads: boolean;
   allowMemoryGrow: boolean;
   maxStackDepthLimit: number | null;
@@ -187,6 +211,7 @@ type ValidatorCtx = {
   usesSimd: boolean;
   usesMemoryGrow: boolean;
   usesAtomics: boolean;
+  usesTailCalls: boolean;
 };
 
 function valTypeName(code: number): string {
@@ -225,7 +250,7 @@ function singleResultSig(valType: number): FuncSig | null {
   return null;
 }
 
-function toFuncSig(ft: WasmFuncType): FuncSig {
+function toFuncSig(ft: WasmFuncType, resultsIntern: Map<string, number>): FuncSig {
   let params: readonly number[] = EMPTY_TYPES;
   if (ft.params.length > 0) {
     const arr: number[] = [];
@@ -235,14 +260,22 @@ function toFuncSig(ft: WasmFuncType): FuncSig {
     params = arr;
   }
   let results: readonly number[] = EMPTY_TYPES;
+  let resultsKey = "";
   if (ft.results.length > 0) {
     const arr: number[] = [];
     for (let i = 0; i < ft.results.length; i++) {
-      arr.push(valTypeCode(ft.results[i] as WasmValType));
+      const code = valTypeCode(ft.results[i] as WasmValType);
+      arr.push(code);
     }
     results = arr;
+    resultsKey = arr.join(",");
   }
-  return { params, results };
+  let resultsSigId = resultsIntern.get(resultsKey);
+  if (resultsSigId === undefined) {
+    resultsSigId = resultsIntern.size;
+    resultsIntern.set(resultsKey, resultsSigId);
+  }
+  return { params, results, resultsSigId };
 }
 
 function typeListEqual(a: readonly number[], b: readonly number[]): boolean {
@@ -1055,6 +1088,29 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       return;
     }
 
+    // Opt-in Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD, 0xfd 0x100..0x113)
+    if (ctx.allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+      if (sub >= 0x101 && sub <= 0x104) {
+        // Unary relaxed trunc: (v128) -> (v128)
+        popExpect(VAL_V128, insn);
+        if (failure === null) pushVal(VAL_V128, insn);
+        return;
+      }
+      if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+        // Binary relaxed swizzle / min / max / q15mulr / dot_i16x8: (v128, v128) -> (v128)
+        popExpect(VAL_V128, insn);
+        popExpect(VAL_V128, insn);
+        if (failure === null) pushVal(VAL_V128, insn);
+        return;
+      }
+      // Ternary relaxed madd/nmadd (0x105..0x108), laneselect (0x109..0x10c), dot_add (0x113): (v128, v128, v128) -> (v128)
+      popExpect(VAL_V128, insn);
+      popExpect(VAL_V128, insn);
+      popExpect(VAL_V128, insn);
+      if (failure === null) pushVal(VAL_V128, insn);
+      return;
+    }
+
     fail("wasm-unknown-opcode", `unknown 0xfd SIMD sub-opcode ${String(sub)}`, insn);
   };
 
@@ -1299,6 +1355,55 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       popVals(sig.params, insn);
       if (failure !== null) break;
       pushVals(sig.results, insn);
+    } else if (op === 0x12) {
+      if (insn.imm.kind !== "u32") {
+        fail("wasm-invalid-immediate", "expected func index for return_call", insn);
+        break;
+      }
+      const callee = ctx.funcs[insn.imm.value];
+      if (callee === undefined) {
+        fail("wasm-unknown-func", `unknown function index ${String(insn.imm.value)}`, insn);
+        break;
+      }
+      if (!chargeWork(1 + callee.results.length, insn)) break;
+      if (callee.resultsSigId !== fnSig.resultsSigId) {
+        fail("wasm-type-mismatch", "type mismatch: return_call callee result types do not match caller function return types", insn);
+        break;
+      }
+      ctx.usesTailCalls = true;
+      popVals(callee.params, insn);
+      if (failure !== null) break;
+      setUnreachable();
+    } else if (op === 0x13) {
+      if (insn.imm.kind !== "call_indirect") {
+        fail("wasm-invalid-immediate", "expected return_call_indirect immediate", insn);
+        break;
+      }
+      const sig = ctx.types[insn.imm.typeIndex];
+      if (sig === undefined) {
+        fail("wasm-unknown-type", `unknown type index ${String(insn.imm.typeIndex)}`, insn);
+        break;
+      }
+      const tbl = ctx.tables[insn.imm.tableIndex];
+      if (tbl === undefined) {
+        fail("wasm-unknown-table", `unknown table index ${String(insn.imm.tableIndex)}`, insn);
+        break;
+      }
+      if (tbl.elemType !== VAL_FUNCREF) {
+        fail("wasm-type-mismatch", "return_call_indirect requires a funcref table", insn);
+        break;
+      }
+      if (!chargeWork(1 + sig.results.length, insn)) break;
+      if (sig.resultsSigId !== fnSig.resultsSigId) {
+        fail("wasm-type-mismatch", "type mismatch: return_call_indirect callee result types do not match caller function return types", insn);
+        break;
+      }
+      ctx.usesTailCalls = true;
+      popExpect(VAL_I32, insn);
+      if (failure !== null) break;
+      popVals(sig.params, insn);
+      if (failure !== null) break;
+      setUnreachable();
     } else if (op === 0x1a) {
       popVal(insn);
     } else if (op === 0x1b) {
@@ -1420,12 +1525,16 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       pushVal(ctx.mem0Is64 ? VAL_I64 : VAL_I32, insn);
     } else if (op === 0x40) {
       ctx.usesMemoryGrow = true;
-      if (!ctx.allowMemoryGrow) {
+      if (!ctx.allowMemoryGrow || ctx.mem0IsShared) {
         fail("memory-grow-disallowed", "memory.grow is disallowed by profile", insn);
         break;
       }
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
+        break;
+      }
+      if (ctx.hasProfile && !ctx.mem0HasExplicitMax) {
+        fail("memory-grow-unbounded", "memory.grow requires an explicit memory maximum limit", insn);
         break;
       }
       const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
@@ -1880,7 +1989,44 @@ export function validateDecodedWasmModule(
     };
   }
   const allowThreads = threadsRes.allowThreads;
-  const allowMemoryGrow = profile !== null ? profile.memory.allowMemoryGrow : true;
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && (profile === null || !isBrowserHostImportsProfile(profile))) {
+    return {
+      ok: false,
+      code: "host-imports-disallowed",
+      message:
+        profile === null
+          ? "browser --host-imports-file requires a wasm32-browser or wasm64-browser profile"
+          : `profile ${profile.id} does not support browser --host-imports-file`,
+      section: "import",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const allowUnboundedMemory = options.allowUnboundedMemory === true;
+  if (allowUnboundedMemory && options.allowBoundedMemoryGrow === true) {
+    return {
+      ok: false,
+      code: "memory-grow-unbounded",
+      message: "cannot combine allowUnboundedMemory with allowBoundedMemoryGrow",
+      section: "memory",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const allowMemoryGrow = allowUnboundedMemory
+    ? false
+    : profile !== null
+      ? resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)
+      : true;
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
     options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
@@ -1954,6 +2100,7 @@ export function validateDecodedWasmModule(
 
   // Types section.
   const types: FuncSig[] = [];
+  const resultsIntern = new Map<string, number>();
   for (let i = 0; i < mod.types.length; i++) {
     const ft = mod.types[i]!;
     workRemaining -= 1 + ft.params.length + ft.results.length;
@@ -1997,7 +2144,7 @@ export function validateDecodedWasmModule(
         }
       }
     }
-    types.push(toFuncSig(ft));
+    types.push(toFuncSig(ft, resultsIntern));
   }
 
   // Imports section.
@@ -2007,12 +2154,14 @@ export function validateDecodedWasmModule(
   const tables: TableSig[] = [];
   let memCount = 0;
   let mem0Is64 = false;
+  let mem0IsShared = false;
+  let mem0HasExplicitMax = false;
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile);
+      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports, allowUnboundedMemory);
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,
@@ -2053,18 +2202,34 @@ export function validateDecodedWasmModule(
       if (profile !== null) {
         const memCheck = validateWasmMemoryLimits(lim, profile);
         if (memCheck.ok === false) {
-          return failRes({
-            code: memCheck.code,
-            message: memCheck.message,
-            section: "import",
-            funcIndex: null,
-            offset: null,
-            bytesHex: null,
-          });
+          const allowNoMax =
+            allowUnboundedMemory &&
+            !allowMemoryGrow &&
+            profile.threads !== true &&
+            lim.max === null &&
+            lim.shared !== true &&
+            (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
+            (lim.minHi ?? 0) === 0 &&
+            lim.min >= 0 &&
+            lim.min <= profile.memory.maxPages;
+          if (!allowNoMax) {
+            return failRes({
+              code: memCheck.code,
+              message: memCheck.message,
+              section: "import",
+              funcIndex: null,
+              offset: null,
+              bytesHex: null,
+            });
+          }
         }
       }
       if (lim.shared === true) usesSharedMemory = true;
-      if (memCount === 0) mem0Is64 = lim.memory64 === true;
+      if (memCount === 0) {
+        mem0Is64 = lim.memory64 === true;
+        mem0IsShared = lim.shared === true;
+        mem0HasExplicitMax = lim.max !== null;
+      }
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -2185,18 +2350,34 @@ export function validateDecodedWasmModule(
     if (profile !== null) {
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
-        return failRes({
-          code: memCheck.code,
-          message: memCheck.message,
-          section: "memory",
-          funcIndex: null,
-          offset: null,
-          bytesHex: null,
-        });
+        const allowNoMax =
+          allowUnboundedMemory &&
+          !allowMemoryGrow &&
+          profile.threads !== true &&
+          lim.max === null &&
+          lim.shared !== true &&
+          (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
+          (lim.minHi ?? 0) === 0 &&
+          lim.min >= 0 &&
+          lim.min <= profile.memory.maxPages;
+        if (!allowNoMax) {
+          return failRes({
+            code: memCheck.code,
+            message: memCheck.message,
+            section: "memory",
+            funcIndex: null,
+            offset: null,
+            bytesHex: null,
+          });
+        }
       }
     }
     if (lim.shared === true) usesSharedMemory = true;
-    if (memCount === 0) mem0Is64 = lim.memory64 === true;
+    if (memCount === 0) {
+      mem0Is64 = lim.memory64 === true;
+      mem0IsShared = lim.shared === true;
+      mem0HasExplicitMax = lim.max !== null;
+    }
     memCount += 1;
   }
 
@@ -2510,11 +2691,15 @@ export function validateDecodedWasmModule(
     tables,
     memCount,
     mem0Is64,
+    mem0IsShared,
+    mem0HasExplicitMax,
+    hasProfile: profile !== null,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,
     declaredFuncs,
     allowSimd,
+    allowRelaxedSimd: options.features?.relaxedSimd === true,
     allowThreads,
     allowMemoryGrow,
     maxStackDepthLimit: profile !== null ? profile.maxStackDepth : null,
@@ -2527,6 +2712,7 @@ export function validateDecodedWasmModule(
     usesSimd,
     usesMemoryGrow: false,
     usesAtomics: false,
+    usesTailCalls: false,
   };
 
   for (let i = 0; i < mod.codes.length; i++) {
@@ -2594,6 +2780,7 @@ export function validateDecodedWasmModule(
       usesSharedMemory,
       usesAtomics: ctx.usesAtomics,
       allPaddedSizes,
+      ...(ctx.usesTailCalls ? { usesTailCalls: true as const } : {}),
     },
     oracle: { used: false, name: null, checked: 0 },
     disagreements: [],
@@ -2609,6 +2796,22 @@ export function validateWasmModuleBytes(
   bytes: readonly number[],
   options: WasmValidateOptions = {},
 ): WasmValidateResult {
+  const features = normalizeWasmFeatures(options.features);
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      section: null,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
@@ -2648,7 +2851,7 @@ export function validateWasmModuleBytes(
     };
   }
 
-  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -2670,7 +2873,7 @@ export function validateWasmModuleBytes(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {

@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "zero_rejected",
+      "buffers": {
+        "arg": "30"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "all_zeros_rejected",
+      "buffers": {
+        "arg": "30303030"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "min_port",
+      "buffers": {
+        "arg": "31"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "port": 1
+      }
+    },
+    {
+      "name": "leading_zeros_80",
+      "buffers": {
+        "arg": "30303830"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": 80
+      }
+    },
+    {
+      "name": "https_443",
+      "buffers": {
+        "arg": "343433"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": 443
+      }
+    },
+    {
+      "name": "dev_8080",
+      "buffers": {
+        "arg": "38303830"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": 8080
+      }
+    },
+    {
+      "name": "max_port",
+      "buffers": {
+        "arg": "3635353335"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "port": 65535
+      }
+    },
+    {
+      "name": "overflow_65536",
+      "buffers": {
+        "arg": "3635353336"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "overflow_large",
+      "buffers": {
+        "arg": "393939393939"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "plus_rejected",
+      "buffers": {
+        "arg": "2b3830"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": -1
+      }
+    },
+    {
+      "name": "alpha_rejected",
+      "buffers": {
+        "arg": "383061"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": -1
+      }
+    }
+  ]
+}

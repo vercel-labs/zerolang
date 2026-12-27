@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7e 7e 01 7e                      ; (i64, i64) -> i64
+0011: 03 02                                     ; function section
+0013: 01 00                                     ; 1 func: type 0
+0015: 05 04                                     ; memory section
+0017: 01 01 01 01                               ; 1 mem: min=1 max=1
+001b: 07 18                                     ; export section
+001d: 02                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0027: 0b 73 61 74 5f 61 64 64 5f 75 36 34 00 00 ; export "sat_add_u64" func 0
+0035: 0a 18                                     ; code section
+0037: 01                                        ; 1 body
+0038: 16                                        ; body size
+0039: 01 01 7e                                  ; 1 i64 local: 2=s
+003c: 20 00 20 01 7c 21 02                      ; s = a + b
+0043: 42 7f 20 02 20 02 20 00 54 1b 0f          ; select(-1, s, s <u a)
+004e: 0b                                        ; end

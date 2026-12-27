@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/abs_diff_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5af263aaf9e1bd8a4156ed1526388c595d22f7e05e70074b72a504bd5218735e",
+    "aarch64/proof-card.md": "sha256:69ae9f4803526cad589c8c411f2f30166c460f4bd0503512bf27e527fa90c9b5",
+    "contract.json": "sha256:f2a8099e71b8e3ee54ff6f10cd03aba906249bfe50cfcdc18285516b3e63e1a7",
+    "intent.md": "sha256:e8f0335c553ed3c14606018197212702f49ef5fa14b118d0e944ba04cb439e8d",
+    "src/aarch64/abs_diff_u64.hex": "sha256:92737e917f10b21cd798e3ed7052ebfdcf3e433a3bfcea09ccb36118c309294a",
+    "tests/public.json": "sha256:62649f176cf55d90a586e4134615320bf835a1127858516e669e6bb7c0b682ba"
+  },
+  "bundle_digest": "sha256:941eb96d1ba1a67076933b0681be167cbbdbab6ae4d688c1ae803632dab143ef",
+  "tests_digest": "sha256:0a0bd2b86c10fee5e5435cc7a4a034a3c4d079e4c0aa1e6dcb3382c4e07f3495"
+}

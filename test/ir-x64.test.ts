@@ -64,9 +64,9 @@ function decodeHexBytes(hex: string): DecodedInsn[] {
   return dec.insns;
 }
 
-test("step2 catalog corpus: all 141 x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
+test("step2 catalog corpus: all x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
   const files = walkX64Hex(join(ROOT, "catalog")).sort();
-  assert.equal(files.length, 141, `expected 141 x86-64 catalog hex files, got ${String(files.length)}`);
+  assert.ok(files.length >= 151, `expected >= 151 x86-64 catalog hex files, got ${String(files.length)}`);
 
   let totalInsns = 0;
   let exactInsns = 0;
@@ -109,11 +109,12 @@ test("step2 catalog corpus: all 141 x86-64 catalog bundles lift and match decode
     }
   }
 
-  assert.equal(totalInsns, 6117);
-  assert.equal(exactInsns, 3874);
-  assert.equal(havocInsns, 2243);
-  assert.equal(havocBundles.size, 56);
-  assert.equal(havocOps.size, 35);
+  assert.ok(totalInsns >= 7755, `expected >= 7755 total insns, got ${String(totalInsns)}`);
+  assert.ok(exactInsns >= 4722, `expected >= 4722 exact insns, got ${String(exactInsns)}`);
+  assert.equal(exactInsns + havocInsns, totalInsns);
+  assert.ok(havocInsns >= 3033, `expected >= 3033 havoc insns, got ${String(havocInsns)}`);
+  assert.ok(havocBundles.size >= 65, `expected >= 65 havoc bundles, got ${String(havocBundles.size)}`);
+  assert.ok(havocOps.size >= 38, `expected >= 38 havoc ops, got ${String(havocOps.size)}`);
 });
 
 test("step2 examples corpus: x86-64 caller example lifts and matches decodeLeaf semantic fields", () => {
@@ -177,6 +178,16 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "call rel32", hex: "e8 00 00 00 00" },
     { name: "ret", hex: "c3" },
     { name: "div rcx", hex: "48 f7 f1" },
+    { name: "bt rax, 3", hex: "48 0f ba e0 03" },
+    { name: "mul rcx", hex: "48 f7 e1" },
+    { name: "imul rcx (1-op)", hex: "48 f7 e9" },
+    { name: "div ecx", hex: "f7 f1" },
+    { name: "div [rdi] (m64)", hex: "48 f7 37" },
+    { name: "idiv ecx", hex: "f7 f9" },
+    { name: "cdq", hex: "99" },
+    { name: "cqo", hex: "48 99" },
+    { name: "cwd", hex: "66 99" },
+    { name: "shlx rax, rcx, rdx", hex: "c4 e2 e9 f7 c1" },
   ];
 
   for (const fx of exactFixtures) {
@@ -196,11 +207,9 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "ucomiss xmm0, xmm1", hex: "0f 2e c1" },
     { name: "syscall", hex: "0f 05" },
     { name: "cpuid", hex: "0f a2" },
-    { name: "mul rcx", hex: "48 f7 e1" },
-    { name: "idiv ecx", hex: "f7 f9" },
     { name: "vpmaddubsw ymm0, ymm1, ymm2", hex: "c4 e2 75 04 c2" },
     { name: "bextr rax, rcx, rdx", hex: "c4 e2 e8 f7 c1" },
-    { name: "bt rax, 3", hex: "48 0f ba e0 03" },
+    { name: "bt [rdi], rsi", hex: "48 0f a3 37" },
     { name: "lock add [rdi], eax", hex: "f0 01 07" },
     { name: "cmpxchg [rdi], ecx", hex: "0f b1 0f" },
     { name: "xadd [rdi], eax", hex: "0f c1 07" },

@@ -14,8 +14,8 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Command succeeded (`PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `EMITTED`, or `--clear-cache`) |
-| `1` | Proof refuted, vacuous, unknown, solver error, verifier or side-channel failure, unmodeled instruction, or input refusal |
+| `0` | Command succeeded (`PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, or `--clear-cache`) |
+| `1` | Proof unproved (`--solver none` or zero VCs checked), refuted, vacuous, unknown, solver error, verifier or side-channel failure, unmodeled instruction, or input refusal |
 | `2` | Usage error (printed as one JSON line `{"ok":false,"code":"usage","message":"..."}` on stderr) |
 
 ## `zerolang-proof-receipt-v2` fields
@@ -25,10 +25,10 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `schema` | `"zerolang-proof-receipt-v2"` | Frozen receipt schema version |
 | `lowering` | `"x64-ir-v1" \| "arm64-v1" \| "wasm32-v1" \| "wasm64-v1" \| "wasm32-threads-v1" \| "wasm64-threads-v1"` | Target SMT lowering version |
 | `ir_schema` | `"zerolang-ir-x64-v1" \| null` | IR schema identifier (`"zerolang-ir-x64-v1"` on `x64-ir-v1`, `null` on `arm64-v1`, `wasm32-v1`, `wasm64-v1`, `wasm32-threads-v1`, and `wasm64-threads-v1`) |
-| `ok` | `boolean` | `true` iff `verdict` is `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, or `EMITTED` |
-| `verdict` | string | One of `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `EMITTED`, `REFUTED`, `VACUOUS`, `UNKNOWN`, `ERROR` |
+| `ok` | `boolean` | `true` iff `verdict` is `PROVED`, `FUNCTIONAL_PROVED`, or `SIDE_CHANNEL_PROVED` |
+| `verdict` | string | One of `PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, `UNPROVED`, `REFUTED`, `VACUOUS`, `UNKNOWN`, `ERROR` |
 | `target` | `"linux-x86_64" \| "linux-aarch64" \| "wasm32" \| "wasm64" \| "wasm32-threads" \| "wasm64-threads"` | Target architecture |
-| `code` | string | `"ok"` on success, or stable failure code (`prove-refuted`, `prove-vacuous`, `prove-unknown`, `prove-solver-disagreement`) |
+| `code` | string | `"ok"` on success, or stable failure code (`prove-no-solver`, `prove-no-vcs-checked`, `prove-refuted`, `prove-vacuous`, `prove-unknown`, `prove-solver-disagreement`) |
 | `proof_mode` | `"full" \| "functional" \| "side-channel"` | Proof mode selected via `--mode` |
 | `profile` | string | Static verifier profile ID or `"smt-only"` |
 | `code_bytes` | integer | Routine slice byte length (`>= 1`) |

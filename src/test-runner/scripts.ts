@@ -37,6 +37,12 @@ import {
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
+import {
+  CACHE_DIR_ENV,
+  CACHE_KEY_PATH_ENV,
+  defaultVerifyCacheDir,
+  verifyCacheKeyPath,
+} from "../verify/safe-cache-io.ts";
 
 const CLEAN_ENV_ALLOWLIST: readonly string[] = [
   "PATH",
@@ -750,6 +756,36 @@ export function runProjectTestScripts(
       seatbeltDenyPaths.push(envReal);
       seatbeltDenyPaths.push(dirname(envReal));
     }
+  }
+  // Deny author test scripts access to the verify cache directory and cache HMAC key on macOS Seatbelt.
+  const verifyCacheKey = verifyCacheKeyPath();
+  seatbeltDenyPaths.push(verifyCacheKey);
+  seatbeltDenyPaths.push(dirname(verifyCacheKey));
+  const verifyCacheKeyReal = resolvePathOrNearestAncestor(verifyCacheKey);
+  if (verifyCacheKeyReal !== verifyCacheKey) {
+    seatbeltDenyPaths.push(verifyCacheKeyReal);
+    seatbeltDenyPaths.push(dirname(verifyCacheKeyReal));
+  }
+  const defaultCacheDir = defaultVerifyCacheDir();
+  if (defaultCacheDir !== null) {
+    seatbeltDenyPaths.push(defaultCacheDir);
+    const cacheReal = resolvePathOrNearestAncestor(defaultCacheDir);
+    if (cacheReal !== defaultCacheDir) {
+      seatbeltDenyPaths.push(cacheReal);
+    }
+  }
+  const envCacheDir = process.env[CACHE_DIR_ENV];
+  if (envCacheDir !== undefined && envCacheDir.length > 0) {
+    seatbeltDenyPaths.push(envCacheDir);
+    const envCacheReal = resolvePathOrNearestAncestor(envCacheDir);
+    if (envCacheReal !== envCacheDir) {
+      seatbeltDenyPaths.push(envCacheReal);
+    }
+  }
+  const envCacheKey = process.env[CACHE_KEY_PATH_ENV];
+  if (envCacheKey !== undefined && envCacheKey.length > 0) {
+    seatbeltDenyPaths.push(envCacheKey);
+    seatbeltDenyPaths.push(dirname(envCacheKey));
   }
 
   // Prepare and validate coverage output BEFORE probeOsSandbox:

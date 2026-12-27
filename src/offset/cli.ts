@@ -23,6 +23,7 @@ import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/sou
 import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
 import { isWasm32Target, isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -263,23 +264,39 @@ export function offsetCommand(args: OffsetArgs): number {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
+  const wasmFeatureValues: string[] = [];
+  for (const f of args.flags) {
+    if (f.name === "wasm-features") {
+      if (f.value === null) return usageError("offset: --wasm-features requires a feature list (e.g. tail-call)");
+      wasmFeatureValues.push(f.value);
+    }
+  }
+  const parsedWasmFeatures = parseWasmFeaturesFlags(wasmFeatureValues);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("offset: " + parsedWasmFeatures.message);
+  }
   const effectiveTarget = targetFlag ?? projectTarget;
   const isWasm64 =
     effectiveTarget === "wasm64" ||
     effectiveTarget === "wasm64-threads" ||
     (effectiveTarget !== null && isWasm64Target(effectiveTarget));
-  if (
+  const isWasmEffective =
     effectiveTarget === "wasm32" ||
     effectiveTarget === "wasm32-threads" ||
     isWasm64 ||
-    (effectiveTarget !== null && isWasmTarget(effectiveTarget))
-  ) {
+    (effectiveTarget !== null && isWasmTarget(effectiveTarget));
+  if (!isWasmEffective && hasAnyWasmFeature(parsedWasmFeatures.features)) {
+    return usageError("offset: --wasm-features requires a WebAssembly --target");
+  }
+  if (isWasmEffective) {
     const wasmProp = proposeWasmOffsets(
       window.bytes,
       at - window.window_offset,
       expected,
       replacement,
       effectiveTarget,
+      true,
+      parsedWasmFeatures.features,
     );
     if (wasmProp.ok === false) {
       return refuse(wasmProp.code, wasmProp.message, wasmProp.offset);

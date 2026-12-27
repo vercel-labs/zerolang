@@ -1,0 +1,46 @@
+0000: 3f 1c 00 f1 ; cmp x1, #7
+0004: 63 05 00 54 ; b.lo fail
+0008: 3f 3c 00 f1 ; cmp x1, #15
+000c: 28 05 00 54 ; b.hi fail
+0010: 02 00 80 d2 ; movz x2, #0
+0014: 03 00 80 d2 ; movz x3, #0
+0018: 04 00 80 52 ; movz w4, #0
+001c: 05 00 80 52 ; movz w5, #0
+0020: 06 00 80 52 ; movz w6, #0
+0024: 5f 00 01 eb ; loop: cmp x2, x1
+0028: 82 03 00 54 ; b.hs eof
+002c: 07 68 62 38 ; ldrb w7, [x0, x2]
+0030: 42 04 00 91 ; add x2, x2, #1
+0034: ff b8 00 71 ; cmp w7, #0x2e
+0038: e0 01 00 54 ; b.eq got_dot
+003c: e7 c0 00 51 ; sub w7, w7, #0x30
+0040: ff 24 00 71 ; cmp w7, #9
+0044: 68 03 00 54 ; b.hi fail
+0048: 46 00 00 34 ; cbz w6, first_dig
+004c: 25 03 00 34 ; cbz w5, fail
+0050: df 0c 00 71 ; first_dig: cmp w6, #3
+0054: e2 02 00 54 ; b.hs fail
+0058: a5 78 1f 53 ; lsl w5, w5, #1
+005c: a5 08 05 0b ; add w5, w5, w5, lsl #2
+0060: a5 00 07 0b ; add w5, w5, w7
+0064: bf fc 03 71 ; cmp w5, #255
+0068: 48 02 00 54 ; b.hi fail
+006c: c6 04 00 11 ; add w6, w6, #1
+0070: ed ff ff 17 ; b loop
+0074: e6 01 00 34 ; got_dot: cbz w6, fail
+0078: 9f 0c 00 71 ; cmp w4, #3
+007c: a2 01 00 54 ; b.hs fail
+0080: 63 dc 78 d3 ; lsl x3, x3, #8
+0084: 63 00 05 aa ; orr x3, x3, x5
+0088: 84 04 00 11 ; add w4, w4, #1
+008c: 05 00 80 52 ; movz w5, #0
+0090: 06 00 80 52 ; movz w6, #0
+0094: e4 ff ff 17 ; b loop
+0098: c6 00 00 34 ; eof: cbz w6, fail
+009c: 9f 0c 00 71 ; cmp w4, #3
+00a0: 81 00 00 54 ; b.ne fail
+00a4: 63 dc 78 d3 ; lsl x3, x3, #8
+00a8: 60 00 05 aa ; orr x0, x3, x5
+00ac: c0 03 5f d6 ; ret
+00b0: 00 00 80 92 ; fail: movn x0, #0
+00b4: c0 03 5f d6 ; ret

@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { runXplatVerifyCommand } from "../src/xplat/cli-xplat.ts";
 
 import {
   HOST_ABI_SEALED,
@@ -20,6 +24,7 @@ import {
   hostSlotByIndex,
   hostSlotByName,
   hostSlotByOffset,
+  packLinuxPortableElf,
   packTaggedHandle,
   resolveAllowedHostSlots,
   slotIndexFromOffset,
@@ -251,6 +256,7 @@ test("verifyCore catches post-call clobbered GPR, XMM, YMM, ZMM, opmask k1, and 
     isa: "x86_64",
     bytes: [0xc5, 0xf5, 0xef, 0xc9, ...x64Call(4, slotOffset(6)), 0xc5, 0xfd, 0x6f, 0xc1, 0xc3],
     allowedHostSlots: ["host_clock_mono_ns"],
+    cpuLevel: "x86-64-v3",
   });
   assert.equal(clobYmm.ok, false);
   if (!clobYmm.ok) assert.equal(clobYmm.code, "core-clobbered-reg-read");
@@ -260,6 +266,7 @@ test("verifyCore catches post-call clobbered GPR, XMM, YMM, ZMM, opmask k1, and 
     isa: "x86_64",
     bytes: [...x64Call(0, slotOffset(6)), 0x62, 0xf1, 0xfd, 0x49, 0x6f, 0xc1, 0xc3],
     allowedHostSlots: ["host_clock_mono_ns"],
+    cpuLevel: "x86-64-v4",
   });
   assert.equal(clobZmmK.ok, false);
   if (!clobZmmK.ok) assert.equal(clobZmmK.code, "core-clobbered-reg-read");
@@ -442,6 +449,88 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   assert.equal(nonSpLdrX30.ok, false);
   if (!nonSpLdrX30.ok) assert.equal(nonSpLdrX30.code, "core-callee-saved-clobbered");
 
+  // Internal wrapper calling a `ptr_w` host slot (`host_read`) MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x0): push rbx; mov ebx, 1; mov rsi, rsp; mov edx, 8; call wrapper (0x16); pop rbx; ret
+  // wrapper (0x16): call -0x20 (host_read -> rel32 = -0x20 - 0x1b = -0x3b = 0xffffffc5); ret
+  const wrapperPtrW = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0x48, 0x89, 0xe6,             // 0x06: mov rsi, rsp
+      0xba, 0x08, 0x00, 0x00, 0x00, // 0x09: mov edx, 8
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x0e: call +3 -> 0x16 (wrapper)
+      0x5b,                         // 0x13: pop rbx
+      0xc3,                         // 0x14: ret
+      0x90,                         // 0x15: nop
+      0xe8, 0xc5, 0xff, 0xff, 0xff, // 0x16: call -0x3b -> -0x20 (host_read)
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: ["host_read"],
+  });
+  assert.equal(wrapperPtrW.ok, false);
+  if (!wrapperPtrW.ok) assert.equal(wrapperPtrW.code, "core-callee-saved-clobbered");
+
+  // Internal x86-64 helper writing above its entry RSP into caller's saved `rbx` slot (`[rsp + 8]`)
+  // MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x00): push rbx; mov ebx, 1; call helper (0x0e); pop rbx; ret
+  // helper (0x0e): mov [rsp + 8], rdi; ret
+  const x64HelperSpAbove = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x89, 0x7c, 0x24, 0x08, // 0x0e: mov [rsp + 8], rdi (overwrites caller's saved rbx!)
+      0xc3,                         // 0x13: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpAbove.ok, false);
+  if (!x64HelperSpAbove.ok) assert.equal(x64HelperSpAbove.code, "core-callee-saved-clobbered");
+
+  // Same with local stack allocation: helper allocates 16 B then writes at `[rsp + 24]` (above entry RSP).
+  const x64HelperSpSubAbove = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x83, 0xec, 0x10,       // 0x0e: sub rsp, 16
+      0x48, 0x89, 0x7c, 0x24, 0x18, // 0x12: mov [rsp + 24], rdi (overwrites caller's saved rbx!)
+      0x48, 0x83, 0xc4, 0x10,       // 0x17: add rsp, 16
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpSubAbove.ok, false);
+  if (!x64HelperSpSubAbove.ok) assert.equal(x64HelperSpSubAbove.code, "core-callee-saved-clobbered");
+
+  // Positive control: helper writing strictly inside its own local frame `[rsp + 8]` after `sub rsp, 16` preserves caller saves.
+  const x64HelperSpLocalOk = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x83, 0xec, 0x10,       // 0x0e: sub rsp, 16
+      0x48, 0x89, 0x7c, 0x24, 0x08, // 0x12: mov [rsp + 8], rdi (strictly inside helper's own 16 B frame)
+      0x48, 0x83, 0xc4, 0x10,       // 0x17: add rsp, 16
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpLocalOk.ok, true, x64HelperSpLocalOk.ok ? "" : x64HelperSpLocalOk.message);
+
   // Security Review (3b): AArch64 non-SP aliased `str x0, [x0]` must clear saved stack slots so ldp cannot forge preserved x30.
   const aliasedStrArm = verifyCore({
     isa: "aarch64",
@@ -456,6 +545,80 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   });
   assert.equal(aliasedStrArm.ok, false);
   if (!aliasedStrArm.ok) assert.equal(aliasedStrArm.code, "core-callee-saved-clobbered");
+
+  // ARM64 helper writing at/above its entry SP (`str x0, [sp, #0]`) into caller's saved `x29`/`x30`
+  // MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x00): stp x29, x30, [sp, #-16]!; bl helper (0x10); ldp x29, x30, [sp], #16; ret
+  // helper (0x10): str x0, [sp, #0]; ret
+  const arm64HelperSpAbove = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xe0, 0x03, 0x00, 0xf9, // 0x10: str x0, [sp, #0] (overwrites caller's saved x29!)
+      0xc0, 0x03, 0x5f, 0xd6, // 0x14: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpAbove.ok, false);
+  if (!arm64HelperSpAbove.ok) assert.equal(arm64HelperSpAbove.code, "core-callee-saved-clobbered");
+
+  // Same with helper local stack allocation (`sub sp, sp, #16; str x0, [sp, #16]; add sp, sp, #16; ret`).
+  const arm64HelperSpSubAbove = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xff, 0x43, 0x00, 0xd1, // 0x10: sub sp, sp, #16
+      0xe0, 0x0b, 0x00, 0xf9, // 0x14: str x0, [sp, #16] (overwrites caller's saved x29!)
+      0xff, 0x43, 0x00, 0x91, // 0x18: add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpSubAbove.ok, false);
+  if (!arm64HelperSpSubAbove.ok) assert.equal(arm64HelperSpSubAbove.code, "core-callee-saved-clobbered");
+
+  // Positive control: ARM64 helper writing strictly inside its own 16 B local frame (`[sp, #8]`) preserves caller saves.
+  const arm64HelperSpLocalOk = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xff, 0x43, 0x00, 0xd1, // 0x10: sub sp, sp, #16
+      0xe0, 0x07, 0x00, 0xf9, // 0x14: str x0, [sp, #8] (strictly inside helper's own 16 B frame)
+      0xff, 0x43, 0x00, 0x91, // 0x18: add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpLocalOk.ok, true, arm64HelperSpLocalOk.ok ? "" : arm64HelperSpLocalOk.message);
+
+  // Many staggered internal entries sharing a long NOP suffix must fail closed on work budget
+  // without quadratic memory retention across entries.
+  const entryCount = 400;
+  const sharedNops = 1500;
+  const mainBytes: number[] = [];
+  const callAreaLen = entryCount * 5 + 1; // 400 * `call rel32` (5 B each) + `ret` (1 B)
+  for (let i = 0; i < entryCount; i++) {
+    const callOff = i * 5;
+    const targetOff = callAreaLen + i;
+    mainBytes.push(...x64Call(callOff, targetOff));
+  }
+  mainBytes.push(0xc3);
+  for (let i = 0; i < entryCount + sharedNops; i++) {
+    mainBytes.push(0x90);
+  }
+  mainBytes.push(0xc3);
+  const budgetRes = verifyCore({ isa: "x86_64", bytes: mainBytes, allowedHostSlots: [] });
+  assert.equal(budgetRes.ok, false, "quadratic shared-suffix entries must fail closed on work budget");
+  if (!budgetRes.ok) assert.equal(budgetRes.code, "core-work-budget-exceeded");
 });
 
 test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR writes, enforces AArch64 d8-d15 preservation, and defines arithmetic flags", () => {
@@ -698,9 +861,9 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
   assert.equal(armSubsNgcsOk.ok, true, armSubsNgcsOk.ok ? "" : armSubsNgcsOk.message);
 });
 
-test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
+test("read-only Phase 2 audit covers all 27 existing Linux x86-64 examples with zero early decode stops", () => {
   const summary = auditLinuxExamples(join(ROOT, "examples"));
-  assert.equal(summary.examplesAudited, 26);
+  assert.equal(summary.examplesAudited, 27);
   assert.equal(summary.totalRedZoneAccesses, 0);
   assert.equal(summary.totalIndirectBranches, 0);
   assert.ok(summary.totalRawSyscalls >= 190);
@@ -718,4 +881,605 @@ test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with 
   assert.equal(pingpong.fitsPortableStackCeiling, true);
   assert.ok(pingpong.retCount > 0); // helper leaves use ret
   assert.ok(pingpong.postSyscallClobberHazards > 0);
+});
+
+test("verifyCore x86-64 scalar XMM lane tracking accepts scalar-only consumers and refuses packed reads of uninitialized upper lanes", () => {
+  // Positive: `sqrtss xmm9, xmm0; movaps xmm10, xmm9; mulss xmm0, xmm10; ret` only reads lane 0 (:s0).
+  const scalarOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9
+      0xf3, 0x41, 0x0f, 0x59, 0xc2, // mulss xmm0, xmm10
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(scalarOk.ok, true, scalarOk.ok ? "" : scalarOk.message);
+
+  // Positive: `cvtsi2ss xmm11, edi; addss xmm0, xmm11; ret`.
+  const cvtOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x2a, 0xdf, // cvtsi2ss xmm11, edi
+      0xf3, 0x41, 0x0f, 0x58, 0xc3, // addss xmm0, xmm11
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cvtOk.ok, true, cvtOk.ok ? "" : cvtOk.message);
+
+  // Negative 1: packed `addps xmm0, xmm9` after `sqrtss xmm9, xmm0` reads undefined upper 96 bits -> MUST refuse.
+  const packedBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x41, 0x0f, 0x58, 0xc1,       // addps xmm0, xmm9 (reads full 128-bit xmm9!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(packedBad.ok, false);
+  if (!packedBad.ok) assert.equal(packedBad.code, "core-clobbered-reg-read");
+
+  // Negative 2: `movaps xmm10, xmm9` preserves scalar-only definedness, so `addps xmm0, xmm10` MUST refuse.
+  const copyPackedBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9
+      0x41, 0x0f, 0x58, 0xc2,       // addps xmm0, xmm10 (reads undefined upper lanes!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(copyPackedBad.ok, false);
+  if (!copyPackedBad.ok) assert.equal(copyPackedBad.code, "core-clobbered-reg-read");
+
+  // Negative 3: `movaps xmm10, xmm9` when xmm9 has NO defined lanes MUST refuse.
+  const copyUndefBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0x45, 0x0f, 0x28, 0xd1,       // movaps xmm10, xmm9 (xmm9 completely undefined!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(copyUndefBad.ok, false);
+  if (!copyUndefBad.ok) assert.equal(copyUndefBad.code, "core-clobbered-reg-read");
+
+  // Negative 4: self-aliased `movss xmm9, xmm9` on undefined xmm9 MUST refuse.
+  const selfMovssBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x45, 0x0f, 0x10, 0xc9, // movss xmm9, xmm9 (reads undefined xmm9:s0!)
+      0xf3, 0x41, 0x0f, 0x58, 0xc1, // addss xmm0, xmm9
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(selfMovssBad.ok, false);
+  if (!selfMovssBad.ok) assert.equal(selfMovssBad.code, "core-clobbered-reg-read");
+
+  // Negative 5: self-aliased `sqrtss xmm9, xmm9` on undefined xmm9 MUST refuse.
+  const selfSqrtssBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x45, 0x0f, 0x51, 0xc9, // sqrtss xmm9, xmm9 (reads undefined xmm9:s0!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(selfSqrtssBad.ok, false);
+  if (!selfSqrtssBad.ok) assert.equal(selfSqrtssBad.code, "core-clobbered-reg-read");
+
+  // Negative 6: post-call clobbered `movsd xmm1, xmm1` MUST refuse.
+  const postCallSelfMovsdBad = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      ...x64Call(0, slotOffset(6)),        // 0: call host_clock_mono_ns (clobbers xmm1)
+      0xf2, 0x0f, 0x10, 0xc9,              // 5: movsd xmm1, xmm1 (reads clobbered xmm1:d0!)
+      0xc3,                                // 9: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallSelfMovsdBad.ok, false);
+  if (!postCallSelfMovsdBad.ok) assert.equal(postCallSelfMovsdBad.code, "core-clobbered-reg-read");
+});
+
+test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer stores and refuses stack-aliased or memory-loaded bases", () => {
+  // Positive: `push rbx; mov rbx, rdi; mov dword ptr [rbx], 1; pop rbx; ret` with `nonStackPtrRegs: ["rdi"]`.
+  const nonStackOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                     // push rbx
+      0x48, 0x89, 0xfb,                         // mov rbx, rdi
+      0xc7, 0x03, 0x01, 0x00, 0x00, 0x00,       // mov dword ptr [rbx], 1
+      0x5b,                                     // pop rbx
+      0xc3,                                     // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(nonStackOk.ok, true, nonStackOk.ok ? "" : nonStackOk.message);
+
+  // Negative 1: without `nonStackPtrRegs`, same store MUST clear saved slots fail-closed.
+  const noHintBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0x53,                                     // push rbx
+      0x48, 0x89, 0xfb,                         // mov rbx, rdi
+      0xc7, 0x03, 0x01, 0x00, 0x00, 0x00,       // mov dword ptr [rbx], 1
+      0x5b,                                     // pop rbx
+      0xc3,                                     // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(noHintBad.ok, false);
+  if (!noHintBad.ok) assert.equal(noHintBad.code, "core-callee-saved-clobbered");
+
+  // Negative 2: `mov rbx, rsp; mov qword ptr [rbx], 0` MUST clear saved slots even with `nonStackPtrRegs: ["rdi"]`.
+  const rspAliasBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xe3,                               // mov rbx, rsp
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(rspAliasBad.ok, false);
+  if (!rspAliasBad.ok) assert.equal(rspAliasBad.code, "core-callee-saved-clobbered");
+
+  // Negative 3: 64-bit pointer loaded from memory (`mov rbx, [rdi]; mov qword ptr [rbx], 0`) MUST fail closed.
+  const memLoadPtrBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x8b, 0x1f,                               // mov rbx, qword ptr [rdi]
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(memLoadPtrBad.ok, false);
+  if (!memLoadPtrBad.ok) assert.equal(memLoadPtrBad.code, "core-callee-saved-clobbered");
+
+  // Negative 4: negative displacement `[rbx - 8]` through a caller pointer can step below entry RSP
+  // into the local saved-slot frame -> MUST invalidate savedSlots.
+  const negDispStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0xc7, 0x43, 0xf8, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx - 8], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negDispStoreBad.ok, false);
+  if (!negDispStoreBad.ok) assert.equal(negDispStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 5: `sub rbx, 8; mov qword ptr [rbx], 0` steps backward -> MUST invalidate.
+  const subPtrStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0x83, 0xeb, 0x08,                         // sub rbx, 8
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(subPtrStoreBad.ok, false);
+  if (!subPtrStoreBad.ok) assert.equal(subPtrStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 6: `lea rbx, [rdi - 8]; mov qword ptr [rbx], 0` steps backward -> MUST invalidate.
+  const negLeaStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x8d, 0x5f, 0xf8,                         // lea rbx, [rdi - 8]
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negLeaStoreBad.ok, false);
+  if (!negLeaStoreBad.ok) assert.equal(negLeaStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 7: negative 64-bit integer index `mov rax, -8; mov [rbx + rax], 0` -> MUST invalidate.
+  const negIdxStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0xc7, 0xc0, 0xf8, 0xff, 0xff, 0xff,       // mov rax, -8
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negIdxStoreBad.ok, false);
+  if (!negIdxStoreBad.ok) assert.equal(negIdxStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 8: 64-bit `shl` wraparound on an unsigned int index -> MUST invalidate.
+  const shlWrapStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    nonStackIntRegs: ["rsi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0x89, 0xf0,                               // mov rax, rsi
+      0x48, 0xc1, 0xe0, 0x20,                         // shl rax, 32 (could set sign bit / wrap!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(shlWrapStoreBad.ok, false);
+  if (!shlWrapStoreBad.ok) assert.equal(shlWrapStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 9: repeated 64-bit `add rax, rax` wraps a 32-bit unsigned value past 2^64 into a negative index -> MUST invalidate.
+  const repeatedAdds: number[] = [];
+  for (let k = 0; k < 33; k++) repeatedAdds.push(0x48, 0x01, 0xc0); // 33x `add rax, rax`
+  const repeatedAddWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xff, 0xff, 0xff, 0xff,                   // mov eax, 0xffffffff
+      ...repeatedAdds,                                // wraps past 2^64 -> negative 64-bit offset!
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(repeatedAddWrapBad.ok, false);
+  if (!repeatedAddWrapBad.ok) assert.equal(repeatedAddWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 10: repeated 64-bit `shl rax, 5` chains past 64 bits -> MUST invalidate.
+  const chainedShlWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xf8, 0xff, 0xff, 0xff,                   // mov eax, 0xfffffff8
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5 (exceeds 64 bits -> negative!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(chainedShlWrapBad.ok, false);
+  if (!chainedShlWrapBad.ok) assert.equal(chainedShlWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 11: unbounded loop `add rax, 0x7fffffff` wraps past 2^64 -> MUST invalidate.
+  const loopAddWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x31, 0xc0,                                     // xor eax, eax
+      0x48, 0x05, 0xff, 0xff, 0xff, 0x7f,             // loop: add rax, 0x7fffffff (6 B)
+      0xff, 0xc9,                                     // dec ecx (2 B)
+      0x75, 0xf6,                                     // jnz loop (-10 B)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(loopAddWrapBad.ok, false);
+  if (!loopAddWrapBad.ok) assert.equal(loopAddWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 12: three-operand `imul rax, rsi, -8` produces a negative offset even when old `rax == 0` -> MUST invalidate.
+  const imul3NegImmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    nonStackIntRegs: ["rsi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x31, 0xc0,                                     // xor eax, eax (old dst bound = 0)
+      0x48, 0x6b, 0xc6, 0xf8,                         // imul rax, rsi, -8 (signed negative immediate!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(imul3NegImmBad.ok, false);
+  if (!imul3NegImmBad.ok) assert.equal(imul3NegImmBad.code, "core-callee-saved-clobbered");
+
+  // Negative 13: `shr rax, 64` masks count by `& 63` to 0 (hardware no-op), so repeated `add rax, rax; shr rax, 64` wraps -> MUST invalidate.
+  const maskedShrLoopBytes: number[] = [];
+  for (let k = 0; k < 33; k++) {
+    maskedShrLoopBytes.push(0x48, 0x01, 0xc0);       // add rax, rax
+    maskedShrLoopBytes.push(0x48, 0xc1, 0xe8, 0x40); // shr rax, 64 (masked to 0 on x86-64!)
+  }
+  const maskedShrWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xff, 0xff, 0xff, 0xff,                   // mov eax, 0xffffffff
+      ...maskedShrLoopBytes,
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(maskedShrWrapBad.ok, false);
+  if (!maskedShrWrapBad.ok) assert.equal(maskedShrWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 14: memory `bts`/`btr`/`btc [rbx], rax` adds a signed bit offset (`rax >> 3`) to
+  // the nominal base address and can overwrite saved stack slots -> MUST invalidate savedSlots.
+  for (const [label, opByte] of [
+    ["bts", 0xab],
+    ["btr", 0xb3],
+    ["btc", 0xbb],
+  ] as const) {
+    const bitTestStoreBad = verifyCore({
+      isa: "x86_64",
+      entryMode: "leaf",
+      nonStackPtrRegs: ["rdi"],
+      bytes: [
+        0x53,                                     // push rbx
+        0x48, 0x89, 0xfb,                         // mov rbx, rdi
+        0x48, 0xc7, 0xc0, 0xc0, 0xff, 0xff, 0xff, // mov rax, -64 (bit offset -> -8 bytes!)
+        0x48, 0x0f, opByte, 0x03,                 // bts/btr/btc qword ptr [rbx], rax
+        0x5b,                                     // pop rbx
+        0xc3,                                     // ret
+      ],
+      allowedHostSlots: [],
+    });
+    assert.equal(bitTestStoreBad.ok, false, `${label} [rbx], rax with negative bit offset must invalidate savedSlots`);
+    if (!bitTestStoreBad.ok) assert.equal(bitTestStoreBad.code, "core-callee-saved-clobbered");
+  }
+
+  // Negative 15: 8-bit and 16-bit partial-register writes leave upper bits of `rax` untouched,
+  // so a negative 64-bit offset (`mov rax, -8`) survives `mov al, 0` / `mov ax, 0` / `mov al, [rdi]` /
+  // `sete al` / `movzx ax, [rdi]` -> MUST drop provenance and invalidate savedSlots.
+  for (const [label, partialInsn] of [
+    ["mov al, 0", [0xb0, 0x00]],
+    ["mov ax, 0", [0x66, 0xb8, 0x00, 0x00]],
+    ["mov al, [rdi]", [0x8a, 0x07]],
+    ["cmp+sete al", [0x39, 0xff, 0x0f, 0x94, 0xc0]],
+    ["movzx ax, [rdi]", [0x66, 0x0f, 0xb6, 0x07]],
+  ] as const) {
+    const partialWriteBad = verifyCore({
+      isa: "x86_64",
+      entryMode: "leaf",
+      nonStackPtrRegs: ["rdi"],
+      bytes: [
+        0x53,                                           // push rbx
+        0x48, 0x89, 0xfb,                               // mov rbx, rdi
+        0x48, 0xc7, 0xc0, 0xf8, 0xff, 0xff, 0xff,       // mov rax, -8 (upper bits all 1s!)
+        ...partialInsn,                                 // partial 8/16-bit write leaves upper bits negative!
+        0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+        0x5b,                                           // pop rbx
+        0xc3,                                           // ret
+      ],
+      allowedHostSlots: [],
+    });
+    assert.equal(partialWriteBad.ok, false, `${label} after mov rax,-8 must drop provenance and invalidate savedSlots`);
+    if (!partialWriteBad.ok) assert.equal(partialWriteBad.code, "core-callee-saved-clobbered");
+  }
+});
+
+test("verifyCore enforces closed per-instruction CPU level and feature allowlists across x86-64 and AArch64", () => {
+  // 1. AVX2 (`vpxor ymm0, ymm0, ymm0; vpaddd ymm0, ymm0, ymm0; ret`): refused at v1 & v2, accepted at v3.
+  const avx2Core = [0xc5, 0xfd, 0xef, 0xc0, 0xc5, 0xfd, 0xfe, 0xc0, 0xc3];
+  const rAvx2Default = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [] });
+  assert.equal(rAvx2Default.ok, false);
+  if (!rAvx2Default.ok) assert.equal(rAvx2Default.code, "core-cpu-level-exceeded");
+
+  const rAvx2V2 = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rAvx2V2.ok, false);
+  if (!rAvx2V2.ok) assert.equal(rAvx2V2.code, "core-cpu-level-exceeded");
+
+  const rAvx2V3 = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rAvx2V3.ok, true, rAvx2V3.ok ? "" : rAvx2V3.message);
+  if (rAvx2V3.ok) assert.equal(rAvx2V3.cpuLevel, "x86-64-v3");
+
+  // 2. x86-64-v2 (`popcnt rax, rdi; ret`): refused at v1, accepted at v2.
+  const popcntCore = [0xf3, 0x48, 0x0f, 0xb8, 0xc7, 0xc3];
+  const rPopV1 = verifyCore({ isa: "x86_64", bytes: popcntCore, allowedHostSlots: [] });
+  assert.equal(rPopV1.ok, false);
+  if (!rPopV1.ok) assert.equal(rPopV1.code, "core-cpu-level-exceeded");
+
+  const rPopV2 = verifyCore({ isa: "x86_64", bytes: popcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rPopV2.ok, true, rPopV2.ok ? "" : rPopV2.message);
+
+  // 3. BMI1 / x86-64-v3 (`tzcnt rax, rdi; ret`): refused at v1 & v2, accepted at v3.
+  const tzcntCore = [0xf3, 0x48, 0x0f, 0xbc, 0xc7, 0xc3];
+  const rTzV2 = verifyCore({ isa: "x86_64", bytes: tzcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rTzV2.ok, false);
+  if (!rTzV2.ok) assert.equal(rTzV2.code, "core-cpu-level-exceeded");
+
+  const rTzV3 = verifyCore({ isa: "x86_64", bytes: tzcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rTzV3.ok, true, rTzV3.ok ? "" : rTzV3.message);
+
+  // 4. EVEX / x86-64-v4 (`vpxorq zmm0, zmm0, zmm0; ret`): refused at v3, accepted at v4.
+  const avx512Core = [0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc0, 0xc3];
+  const r512V3 = verifyCore({ isa: "x86_64", bytes: avx512Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(r512V3.ok, false);
+  if (!r512V3.ok) assert.equal(r512V3.code, "core-cpu-level-exceeded");
+
+  const r512V4 = verifyCore({ isa: "x86_64", bytes: avx512Core, allowedHostSlots: [], cpuLevel: "x86-64-v4" });
+  assert.equal(r512V4.ok, true, r512V4.ok ? "" : r512V4.message);
+
+  // 5. SSSE3 (`pxor xmm0, xmm0; pshufb xmm0, xmm0; ret`): requires x86-64-v2, refused at v1, accepted at v2!
+  const ssse3Core = [0x66, 0x0f, 0xef, 0xc0, 0x66, 0x0f, 0x38, 0x00, 0xc0, 0xc3];
+  const rSsse3V1 = verifyCore({ isa: "x86_64", bytes: ssse3Core, allowedHostSlots: [] });
+  assert.equal(rSsse3V1.ok, false);
+  if (!rSsse3V1.ok) assert.equal(rSsse3V1.code, "core-cpu-level-exceeded");
+
+  const rSsse3V2 = verifyCore({ isa: "x86_64", bytes: ssse3Core, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rSsse3V2.ok, true, rSsse3V2.ok ? "" : rSsse3V2.message);
+
+  // 6. Optional AArch64 HWCAP feature (ARMv8.1 LSE `ldadd x1, x2, [x0]; ret`): refused at armv8.0-a!
+  const armLse = [0x02, 0x00, 0x21, 0xf8, 0xc0, 0x03, 0x5f, 0xd6];
+  const rArmLse = verifyCore({ isa: "aarch64", bytes: armLse, allowedHostSlots: [] });
+  assert.equal(rArmLse.ok, false);
+  if (!rArmLse.ok) assert.equal(rArmLse.code, "core-cpu-feature-disallowed");
+
+  // 7. Unknown / cross-ISA cpuLevel rejected fail-closed.
+  const rBadX64 = verifyCore({ isa: "x86_64", bytes: [0x31, 0xc0, 0xc3], allowedHostSlots: [], cpuLevel: "armv8.0-a" });
+  assert.equal(rBadX64.ok, false);
+  if (!rBadX64.ok) assert.equal(rBadX64.code, "core-unknown-cpu-level");
+
+  const rBadArm = verifyCore({ isa: "aarch64", bytes: [0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rBadArm.ok, false);
+  if (!rBadArm.ok) assert.equal(rBadArm.code, "core-unknown-cpu-level");
+
+  // 8. Baseline x86-64-v1 SSE2 (`pxor xmm0, xmm0; ret`) and armv8.0-a NEON (`eor v0.16b, v0.16b, v0.16b; ret`) pass!
+  const rSse2 = verifyCore({ isa: "x86_64", bytes: [0x66, 0x0f, 0xef, 0xc0, 0xc3], allowedHostSlots: [] });
+  assert.equal(rSse2.ok, true, rSse2.ok ? "" : rSse2.message);
+
+  const rNeon = verifyCore({ isa: "aarch64", bytes: [0x00, 0xe4, 0x00, 0x4f, 0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [] });
+  assert.equal(rNeon.ok, true, rNeon.ok ? "" : rNeon.message);
+
+  // 9. packLinuxPortableElf refuses AVX2 at default x86-64-v1 AND refuses unsupported v3 pack without runtime CPUID gate.
+  const rPackAvxDefault = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [] });
+  assert.equal(rPackAvxDefault.ok, false);
+  if (!rPackAvxDefault.ok) assert.equal(rPackAvxDefault.code, "core-cpu-level-exceeded");
+
+  const rPackV3 = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rPackV3.ok, false);
+  if (!rPackV3.ok) assert.equal(rPackV3.code, "pack-cpu-level-unsupported");
+
+  // 10. CLI `xplat-verify` defaults to x86-64-v1 (refusing AVX2) and admits AVX2 with `--cpu-level x86-64-v3`
+  //     binding `cpu_level` into `verified_subject_digest`.
+  const tmpDir = mkdtempSync(join(tmpdir(), "xplat-cpu-level-"));
+  try {
+    const avxHexPath = join(tmpDir, "avx2.hex");
+    writeFileSync(avxHexPath, "c5 fd ef c0 c5 fd fe c0 c3\n");
+    const cliDefault = runXplatVerifyCommand(["--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf"]);
+    assert.equal(cliDefault.status, 1);
+    assert.equal(JSON.parse(cliDefault.json ?? "{}").code, "core-cpu-level-exceeded");
+
+    const cliV3 = runXplatVerifyCommand([
+      "--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf", "--cpu-level", "x86-64-v3",
+    ]);
+    assert.equal(cliV3.status, 0, cliV3.json ?? cliV3.error);
+    const v3Json = JSON.parse(cliV3.json ?? "{}");
+    assert.equal(v3Json.ok, true);
+    assert.equal(v3Json.cpu_level, "x86-64-v3");
+
+    const cliV4 = runXplatVerifyCommand([
+      "--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf", "--cpu-level", "x86-64-v4",
+    ]);
+    assert.equal(cliV4.status, 0, cliV4.json ?? cliV4.error);
+    const v4Json = JSON.parse(cliV4.json ?? "{}");
+    assert.equal(v4Json.cpu_level, "x86-64-v4");
+    assert.notEqual(v3Json.verified_subject_digest, v4Json.verified_subject_digest);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("security review: partial XMM copy invalidates wider YMM and ZMM definedness aliases", () => {
+  // 1. AVX2 (x86-64-v3): define ymm2, define only lane 0 of xmm9 via sqrtss, copy xmm9 -> xmm2 via movaps,
+  //    then read ymm2 via vpaddd -> MUST refuse because bits [127:32] of ymm2 are now undefined!
+  const partialYmmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v3",
+    bytes: [
+      0xc5, 0xed, 0xef, 0xd2,       // vpxor ymm2, ymm2, ymm2 (defines xmm2, ymm2, zmm2)
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0 (defines ONLY xmm9:s0)
+      0x41, 0x0f, 0x28, 0xd1,       // movaps xmm2, xmm9 (partial XMM copy -> must invalidate ymm2/zmm2!)
+      0xc5, 0xed, 0xfe, 0xc2,       // vpaddd ymm0, ymm2, ymm2 (reads full ymm2!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(partialYmmBad.ok, false, "partial XMM copy must invalidate YMM definedness");
+  if (!partialYmmBad.ok) assert.equal(partialYmmBad.code, "core-clobbered-reg-read");
+
+  // 2. AVX-512 (x86-64-v4): same check for ZMM definedness alias.
+  const partialZmmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v4",
+    bytes: [
+      0x62, 0xf1, 0xed, 0x48, 0xef, 0xd2, // vpxorq zmm2, zmm2, zmm2 (defines xmm2, ymm2, zmm2)
+      0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc0, // vpxorq zmm0, zmm0, zmm0 (defines zmm0)
+      0xf3, 0x44, 0x0f, 0x51, 0xc8,       // sqrtss xmm9, xmm0 (defines ONLY xmm9:s0)
+      0x41, 0x0f, 0x28, 0xd1,             // movaps xmm2, xmm9 (partial XMM copy -> must invalidate zmm2!)
+      0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc2, // vpxorq zmm0, zmm0, zmm2 (reads full zmm2!)
+      0xc3,                               // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(partialZmmBad.ok, false, "partial XMM copy must invalidate ZMM definedness");
+  if (!partialZmmBad.ok) assert.equal(partialZmmBad.code, "core-clobbered-reg-read");
+
+  // 3. Positive control: full 128-bit XMM copy (`xorps xmm9, xmm9; movaps xmm2, xmm9`) preserves defined ymm2.
+  const fullCopyYmmOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v3",
+    bytes: [
+      0xc5, 0xed, 0xef, 0xd2,       // vpxor ymm2, ymm2, ymm2
+      0x45, 0x0f, 0x57, 0xc9,       // xorps xmm9, xmm9 (defines full 128-bit xmm9)
+      0x41, 0x0f, 0x28, 0xd1,       // movaps xmm2, xmm9 (legacy SSE preserves upper 128 bits of ymm2)
+      0xc5, 0xed, 0xfe, 0xc2,       // vpaddd ymm0, ymm2, ymm2
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(fullCopyYmmOk.ok, true, fullCopyYmmOk.ok ? "" : fullCopyYmmOk.message);
 });

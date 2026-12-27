@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 08                                                    ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                  ; (i32, i32, i32) -> i32
+0012: 03 02                                                    ; function section
+0014: 01 00                                                    ; 1 func: type 0
+0016: 05 04                                                    ; memory section
+0018: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001c: 07 13                                                    ; export section
+001e: 02                                                       ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0028: 06 6d 65 6d 63 6d 70 00 00                               ; export "memcmp" func 0
+0031: 0a 8d 01                                                 ; code section
+0034: 01                                                       ; 1 body
+0035: 8a 01                                                    ; body size
+0037: 01 05 7f                                                 ; 5 i32 locals: 3=i, 4=av, 5=bv, 6=pa, 7=pb
+003a: 20 02 41 80 20 4b 04 40 41 80 7e 0f 0b                   ; guard len >u 4096 yield -256
+0047: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 80 7e 0f 0b       ; guard a >u 65536 - len yield -256
+0058: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 80 7e 0f 0b       ; guard b >u 65536 - len yield -256
+0069: 02 40                                                    ; block $done
+006b: 03 40                                                    ; loop $scan
+006d: 20 03 20 02 4f 0d 01                                     ; i >=u len break $done
+0074: 20 00 20 03 6a 22 06 41 80 80 04 4f 04 40 41 80 7e 0f 0b ; pa = a + i; guard pa >=u 65536 yield -256
+0087: 20 01 20 03 6a 22 07 41 80 80 04 4f 04 40 41 80 7e 0f 0b ; pb = b + i; guard pb >=u 65536 yield -256
+009a: 20 06 2d 00 00 22 04                                     ; av = mem[pa]
+00a1: 20 07 2d 00 00 22 05                                     ; bv = mem[pb]
+00a8: 47                                                       ; av != bv
+00a9: 04 40 20 04 20 05 6b 0f 0b                               ; return av - bv
+00b2: 20 03 41 01 6a 21 03                                     ; i += 1
+00b9: 0c 00                                                    ; br $scan
+00bb: 0b                                                       ; end loop
+00bc: 0b                                                       ; end block
+00bd: 41 00 0f                                                 ; return 0
+00c0: 0b                                                       ; end

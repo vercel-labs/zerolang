@@ -1,0 +1,21 @@
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: 80 01 00 54  ; b.eq ret_zero
+0008: 1f fc 03 71  ; cmp w0, #255
+000c: 89 01 00 54  ; b.ls ret_self
+0010: 1f 08 00 31  ; cmn w0, #2
+0014: 80 01 00 54  ; b.eq ret_two
+0018: 1f 34 00 31  ; cmn w0, #13
+001c: 80 01 00 54  ; b.eq ret_126
+0020: 01 e0 0f 11  ; add w1, w0, #1016
+0024: 3f 3c 00 71  ; cmp w1, #15
+0028: e9 00 00 54  ; b.ls ret_two
+002c: 20 00 80 d2  ; movz x0, #1
+0030: c0 03 5f d6  ; ret
+0034: 00 00 80 d2  ; ret_zero: movz x0, #0
+0038: c0 03 5f d6  ; ret
+003c: 00 1c 00 12  ; ret_self: and w0, w0, #0xff
+0040: c0 03 5f d6  ; ret
+0044: 40 00 80 d2  ; ret_two: movz x0, #2
+0048: c0 03 5f d6  ; ret
+004c: c0 0f 80 d2  ; ret_126: movz x0, #126
+0050: c0 03 5f d6  ; ret

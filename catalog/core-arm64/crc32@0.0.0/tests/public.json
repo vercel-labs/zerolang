@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_zero_seed",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 0
+      }
+    },
+    {
+      "name": "empty_nonzero_seed",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": 305419896
+      },
+      "returns": {
+        "crc": 305419896
+      }
+    },
+    {
+      "name": "single_zero",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 3523407757
+      }
+    },
+    {
+      "name": "single_ff",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 4278190080
+      }
+    },
+    {
+      "name": "check_value_123456789",
+      "buffers": {
+        "buf": "313233343536373839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 3421780262
+      }
+    },
+    {
+      "name": "png_iend",
+      "buffers": {
+        "buf": "49454e44"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 2923585666
+      }
+    },
+    {
+      "name": "png_ihdr_1x1",
+      "buffers": {
+        "buf": "4948445200000001000000010802000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17,
+        "seed": 0
+      },
+      "returns": {
+        "crc": 2423739358
+      }
+    },
+    {
+      "name": "streaming_continue",
+      "buffers": {
+        "buf": "3536373839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "seed": 2615402659
+      },
+      "returns": {
+        "crc": 3421780262
+      }
+    }
+  ]
+}

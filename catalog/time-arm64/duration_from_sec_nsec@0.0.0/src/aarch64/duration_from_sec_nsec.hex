@@ -1,0 +1,13 @@
+0000: 22 41 9f d2 ; movz x2, #0xfa09
+0004: 42 70 a9 f2 ; movk x2, #0x4b82, lsl #16
+0008: 82 00 c0 f2 ; movk x2, #0x0004, lsl #32
+000c: 1f 00 02 eb ; cmp x0, x2
+0010: e8 00 00 54 ; b.hi sat
+0014: 03 40 99 d2 ; movz x3, #0xca00
+0018: 43 73 a7 f2 ; movk x3, #0x3b9a, lsl #16
+001c: 00 7c 03 9b ; mul x0, x0, x3
+0020: 23 00 00 11 ; add w3, w1, #0
+0024: 00 00 03 ab ; adds x0, x0, x3
+0028: 43 00 00 54 ; b.cc done
+002c: 00 00 80 92 ; sat: movn x0, #0
+0030: c0 03 5f d6 ; done: ret

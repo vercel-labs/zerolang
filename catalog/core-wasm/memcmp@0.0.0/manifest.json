@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/memcmp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6819b3097e20b709732c2fb43fa7c13183cb47982054b1e44df15e7252c08c89",
+    "intent.md": "sha256:27037d16755788c3e77cd03d47e431b63cfe2782761afcaf41f9829cabe10eaf",
+    "src/wasm32/memcmp.hex": "sha256:21feece4cec5a6c1bd8b8f95a7581fb60b0627f5f98fe99db397fa5afd6f5f4c",
+    "tests/public.json": "sha256:e3d209e76d3a4941dc994edd06dce0cb10c6b4c1990f622f5e6f23835b6cfc44",
+    "wasm32/convention.md": "sha256:a998f4661f62e4592bd7737e2e299ef629f81fe1e38d6787f9fca869d9e2d2e5",
+    "wasm32/proof-card.md": "sha256:b38100b8ed5d029dc4e057ece047f352cbc5a39e379b6c4ba7ab64f14687688b"
+  },
+  "bundle_digest": "sha256:be324faa8ab4c972dbd88d3a62190b7b5d01cdac7e7e04e3873be5eef9559adc",
+  "tests_digest": "sha256:70df6e91957355571eb752f3535a281355a6700310e3f55542272bb66527d941"
+}

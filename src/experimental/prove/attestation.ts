@@ -88,7 +88,105 @@ export type ProofThreadsSealFields = {
   entry_abi_granted: boolean;
   ptr_align: number;
   host_memory_model_unverified: boolean;
+  /** SHA-256 of the ownership partition JSON (required & sealed for disjoint-regions / rely-guarantee). */
+  ownership_partition_sha256?: string | null;
+  /** SHA-256 of the rely-guarantee JSON (required & sealed for rely-guarantee). */
+  rely_guarantee_sha256?: string | null;
+  /** Explicit external host/concurrency premises sealed for CONDITIONAL_PROVED receipts. */
+  assumptions?: readonly string[];
 };
+
+export type ProofAssumedCalleeSeal = {
+  func_index: number;
+  spec_sha256: string;
+  hints_sha256: string | null;
+};
+
+export type ProofAssumptionCategory =
+  | "platform"
+  | "model_exclusion"
+  | "hardware_timing"
+  | "fp_env";
+
+export type ProofAssumptionEntry = {
+  readonly id: string;
+  readonly category: ProofAssumptionCategory;
+  readonly attested: boolean;
+  readonly summary: string;
+};
+
+/**
+ * Builds the canonical 4-category assumption ledger for a proof receipt,
+ * surfacing model exclusions, platform/JIT assumptions, hardware timing
+ * unattested modes, and floating-point environment assumptions.
+ */
+export function buildProofAssumptionLedger(input: {
+  target: string;
+  sideChannelChecked: boolean;
+  fpModel: string | null;
+}): ProofAssumptionEntry[] {
+  const entries: ProofAssumptionEntry[] = [
+    {
+      id: "speculation_unmodeled",
+      category: "model_exclusion",
+      attested: false,
+      summary: "Transient and speculative microarchitectural execution is outside the ISA proof model.",
+    },
+  ];
+  const isWasm =
+    input.target === "wasm32" ||
+    input.target === "wasm64" ||
+    input.target === "wasm32-threads" ||
+    input.target === "wasm64-threads";
+  const isWasmThreads = input.target === "wasm32-threads" || input.target === "wasm64-threads";
+
+  if (isWasm) {
+    entries.push({
+      id: "wasm_host_jit_unverified",
+      category: "platform",
+      attested: false,
+      summary: "Proof covers Wasm bytecode semantics; host runtime JIT lowering is not verified.",
+    });
+    if (isWasmThreads) {
+      entries.push({
+        id: "wasm_host_memory_model_unverified",
+        category: "platform",
+        attested: false,
+        summary: "Host runtime shared-memory ordering guarantees are assumed, not verified.",
+      });
+    }
+  }
+
+  if (input.sideChannelChecked) {
+    if (isWasm) {
+      entries.push({
+        id: "wasm_host_jit_erasure_unverified",
+        category: "hardware_timing",
+        attested: false,
+        summary: "Host Wasm JIT register allocation, timing preservation, and secret erasure are outside the Wasm proof model.",
+      });
+    } else {
+      entries.push({
+        id: "cpu_timing_mode_unattested",
+        category: "hardware_timing",
+        attested: false,
+        summary: "Hardware constant-time mode (DOITM / FEAT_DIT) is not attested at runtime.",
+      });
+    }
+  }
+
+  if (input.fpModel === "ieee") {
+    entries.push({
+      id: "fp_env_default_rne_unattested",
+      category: "fp_env",
+      attested: false,
+      summary: "IEEE-754 proof assumes default caller MXCSR/FPCR environment without unmodeled FTZ/DAZ or trap overrides.",
+    });
+  }
+
+  entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return entries;
+}
 
 export type ProofSealPayload = {
   schema: string;
@@ -116,6 +214,8 @@ export type ProofSealPayload = {
   subject: ProofSubject;
   path_coverage: ProofPathCoverage;
   threads?: ProofThreadsSealFields | null;
+  assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
+  assumption_ledger?: readonly ProofAssumptionEntry[] | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -307,6 +407,26 @@ export function hashBinaryFileSha256(
  * or `~/.zerolang/solvers.json`. Refuses symlinks, non-regular files, and on POSIX
  * files owned by another user or writable by group/others.
  */
+function getMcpWorkspaceDirs(): string[] {
+  const out: string[] = [];
+  const a = process.env["ZERO_MCP_WORKSPACE_DIR"] ?? null;
+  if (a !== null && a.trim().length > 0) out.push(a.trim());
+  const b = process.env[MCP_WORKSPACE_DIR_ENV] ?? null;
+  if (b !== null && b.trim().length > 0 && out.indexOf(b.trim()) < 0) out.push(b.trim());
+  return out;
+}
+
+function isInsideAnyWorkspaceDir(targetAbs: string, targetReal: string, cwdAbs: string, cwdReal: string): boolean {
+  if (isWithinRoot(targetAbs, cwdAbs) || isWithinRoot(targetReal, cwdReal)) return true;
+  const wsDirs = getMcpWorkspaceDirs();
+  for (let i = 0; i < wsDirs.length; i++) {
+    const exclAbs = resolve(wsDirs[i] as string);
+    const exclReal = safeRealpath(exclAbs);
+    if (isWithinRoot(targetAbs, exclAbs) || isWithinRoot(targetReal, exclReal)) return true;
+  }
+  return false;
+}
+
 export function loadTrustedSolverConfig(
   explicitPath?: string | null,
 ): { ok: true; config: TrustedSolverConfig | null } | { ok: false; message: string } {
@@ -331,6 +451,17 @@ export function loadTrustedSolverConfig(
       return { ok: false, message: "ZEROLANG_SOLVER_CONFIG not readable: " + cfgPath };
     }
     return { ok: true, config: null };
+  }
+
+  const cwdAbs = resolve(process.cwd());
+  const cwdReal = safeRealpath(cwdAbs);
+  const cfgAbs = resolve(cfgPath);
+  const cfgReal = safeRealpath(cfgAbs);
+  if (isInsideAnyWorkspaceDir(cfgAbs, cfgReal, cwdAbs, cwdReal)) {
+    return {
+      ok: false,
+      message: "refusing solver config located inside workspace-controlled directory: " + cfgPath,
+    };
   }
 
   let fd = -1;
@@ -533,6 +664,19 @@ export function resolveAttestedSolverExecutable(
   }
   const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
   if (pin !== null) {
+    const cwdAbs = resolve(process.cwd());
+    const cwdReal = safeRealpath(cwdAbs);
+    const pinAbs = resolve(pin.path);
+    const pinReal = safeRealpath(pinAbs);
+    if (isInsideAnyWorkspaceDir(pinAbs, pinReal, cwdAbs, cwdReal)) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: null,
+        trusted: false,
+        error: "refusing pinned solver binary inside workspace-controlled directory: " + pin.path,
+      };
+    }
     const hashed = hashBinaryFileSha256(pin.path);
     if (hashed.ok === false) {
       return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
@@ -644,6 +788,20 @@ function canonicalSideChannelJson(sc: SideChannelReceipt): string {
 }
 
 function canonicalThreadsJson(t: ProofThreadsSealFields): string {
+  let extra = "";
+  if (t.ownership_partition_sha256 !== undefined) {
+    extra += ',"ownership_partition_sha256":' + (t.ownership_partition_sha256 === null ? "null" : JSON.stringify(t.ownership_partition_sha256));
+  }
+  if (t.rely_guarantee_sha256 !== undefined) {
+    extra += ',"rely_guarantee_sha256":' + (t.rely_guarantee_sha256 === null ? "null" : JSON.stringify(t.rely_guarantee_sha256));
+  }
+  if (t.assumptions !== undefined) {
+    const aParts: string[] = [];
+    for (let i = 0; i < t.assumptions.length; i++) {
+      aParts.push(JSON.stringify(t.assumptions[i] as string));
+    }
+    extra += ',"assumptions":[' + aParts.join(",") + "]";
+  }
   return (
     "{" +
     '"concurrency_model":' + JSON.stringify(t.concurrency_model) + "," +
@@ -654,6 +812,7 @@ function canonicalThreadsJson(t: ProofThreadsSealFields): string {
     '"entry_abi_granted":' + (t.entry_abi_granted ? "true" : "false") + "," +
     '"ptr_align":' + String(t.ptr_align) + "," +
     '"host_memory_model_unverified":' + (t.host_memory_model_unverified ? "true" : "false") +
+    extra +
     "}"
   );
 }
@@ -671,6 +830,50 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.threads !== undefined && p.threads !== null
       ? ',"threads":' + canonicalThreadsJson(p.threads)
       : "";
+  let assumedPart = "";
+  if (p.assumed_callees !== undefined && p.assumed_callees !== null && p.assumed_callees.length > 0) {
+    const sorted = [...p.assumed_callees].sort((a, b) => {
+      if (a.func_index !== b.func_index) return a.func_index - b.func_index;
+      if (a.spec_sha256 !== b.spec_sha256) return a.spec_sha256 < b.spec_sha256 ? -1 : 1;
+      const ah = a.hints_sha256 ?? "";
+      const bh = b.hints_sha256 ?? "";
+      return ah < bh ? -1 : ah > bh ? 1 : 0;
+    });
+    const parts: string[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i] as ProofAssumedCalleeSeal;
+      parts.push(
+        '{"func_index":' +
+          String(c.func_index) +
+          ',"spec_sha256":' +
+          q(c.spec_sha256) +
+          ',"hints_sha256":' +
+          qn(c.hints_sha256) +
+          "}",
+      );
+    }
+    assumedPart = ',"assumed_callees":[' + parts.join(",") + "]";
+  }
+  let ledgerPart = "";
+  if (p.assumption_ledger !== undefined && p.assumption_ledger !== null && p.assumption_ledger.length > 0) {
+    const sortedLedger = [...p.assumption_ledger].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const lParts: string[] = [];
+    for (let i = 0; i < sortedLedger.length; i++) {
+      const e = sortedLedger[i] as ProofAssumptionEntry;
+      lParts.push(
+        '{"id":' +
+          q(e.id) +
+          ',"category":' +
+          q(e.category) +
+          ',"attested":' +
+          (e.attested ? "true" : "false") +
+          ',"summary":' +
+          q(e.summary) +
+          "}",
+      );
+    }
+    ledgerPart = ',"assumption_ledger":[' + lParts.join(",") + "]";
+  }
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -706,6 +909,8 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"infeasible_arms":' + armsJson(pc.infeasible_arms) +
       ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
     threadsPart +
+    assumedPart +
+    ledgerPart +
     "}"
   );
 }

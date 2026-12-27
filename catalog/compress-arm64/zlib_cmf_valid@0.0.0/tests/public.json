@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_invalid",
+      "params": {
+        "cmf": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "cinfo_0_deflate",
+      "params": {
+        "cmf": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cinfo_3_deflate",
+      "params": {
+        "cmf": 56
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cinfo_7_deflate_standard",
+      "params": {
+        "cmf": 120
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cinfo_8_reserved",
+      "params": {
+        "cmf": 136
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "cinfo_15_reserved",
+      "params": {
+        "cmf": 248
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_method_7",
+      "params": {
+        "cmf": 119
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_method_9",
+      "params": {
+        "cmf": 121
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "gzip_magic",
+      "params": {
+        "cmf": 31
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "cmf": 255
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

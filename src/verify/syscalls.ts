@@ -24,10 +24,17 @@
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
+import {
+  grantRequiredForTier,
+  isPermanentlyForbiddenSyscall,
+  lookupSyscallCatalog,
+  type OperatorGrantId,
+} from "./syscall-catalog.ts";
 
 function archNormalizeReg(arch: ArchDescriptor, name: string): string {
   return arch.id === "linux-aarch64" ? arm64NormalizeReg(name) : normalizeReg(name);
@@ -35,6 +42,7 @@ function archNormalizeReg(arch: ArchDescriptor, name: string): string {
 
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
+export const INT80_BYTES_HEX: string = "cd 80";
 export const MAX_ALLOWED_SYSCALLS: number = 128;
 
 /**
@@ -47,6 +55,8 @@ export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "ex
 const SYSCALL_FIRST: number = 0x0f;
 const SYSCALL_SECOND: number = 0x05;
 const SYSENTER_SECOND: number = 0x34;
+const INT80_FIRST: number = 0xcd;
+const INT80_SECOND: number = 0x80;
 
 /** Where one run of executable bytes came from. */
 export type ImageSpanKind = "envelope" | "authored" | "catalog" | "padding";
@@ -82,7 +92,7 @@ export type SyscallSite = {
   /** File offset of the syscall instruction bytes. */
   file_offset: number;
   bytes_hex: string;
-  encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
+  encoding: "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
   allowed: boolean;
   side_effect_class: string | null;
   /** Proved constant syscall number when checked against a project `allowed_syscalls` allowlist. */
@@ -665,7 +675,8 @@ export type AllowedSyscallsValidation =
 
 /**
  * Validates a project's declared `allowed_syscalls` list against the target architecture's
- * canonical Linux syscall table. Fails closed on unknown names, duplicates, or oversized lists.
+ * canonical Linux syscall table. Fails closed on permanently forbidden syscalls, unknown
+ * names, duplicates, or oversized lists.
  */
 export function validateAllowedSyscalls(
   names: readonly string[],
@@ -683,6 +694,12 @@ export function validateAllowedSyscalls(
   const out: string[] = [];
   for (let i = 0; i < names.length; i++) {
     const name = names[i] as string;
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return {
+        ok: false,
+        message: 'syscall "' + name + '" is permanently forbidden in allowed_syscalls',
+      };
+    }
     if (name.length === 0 || linuxSyscallNumberForName(arch, name) === null) {
       return {
         ok: false,
@@ -796,11 +813,27 @@ function writesRegisterValue(arch: ArchDescriptor, canonicalReg: string, insn: D
  * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
  * (on AArch64) zero writes to `x30`. Only plain `ret` encodings are accepted.
  */
-function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
+function isPureReturnSafeBody(
+  insns: readonly DecodedInsn[],
+  arch: ArchDescriptor,
+  isSafeDirectCall?: (relTarget: number) => boolean,
+  forbidIndirectBranch: boolean = false,
+): boolean {
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.opClass === "syscall" || insn.branchKind === "call") {
+    if (insn.opClass === "syscall") {
       return false;
+    }
+    if (insn.branchKind === "call") {
+      if (
+        arch.id !== "linux-x86_64" ||
+        isSafeDirectCall === undefined ||
+        insn.branchTarget === null ||
+        isSafeDirectCall(insn.branchTarget) === false
+      ) {
+        return false;
+      }
+      continue;
     }
     if (isReturnInsn(insn)) {
       if (arch.id === "linux-x86_64") {
@@ -808,13 +841,22 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
           return false;
         }
       } else if (arch.id === "linux-aarch64") {
-        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+        const isPlainRet = insn.opName === "ret" && insn.srcReg === "x30";
+        const isPacRet = insn.opName === "retaa" || insn.opName === "retab";
+        if (!isPlainRet && !isPacRet) {
           return false;
         }
       } else {
         return false;
       }
       continue;
+    }
+    if (
+      forbidIndirectBranch &&
+      insn.opClass === "branch" &&
+      insn.branchTarget === null
+    ) {
+      return false;
     }
     if (arch.id === "linux-x86_64") {
       if (insn.opClass === "string" || insn.stackDelta !== 0) {
@@ -830,7 +872,16 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
         return false;
       }
     } else if (arch.id === "linux-aarch64") {
-      if (writesRegister(arch, "x30", insn)) {
+      // PAC sign/authenticate instructions (`paciasp`/`pacibsp`/`autiasp`/`autibsp`) preserve
+      // entry `x30` identity (verified by strict PAC pairing + stack balance); any other write
+      // to `x30` (including `xpaclri`, `adr x30`, `mov x30`, `ldr x30`, or `bl`) could forge
+      // an arbitrary return target (e.g. a certified switch dispatch instruction).
+      const isPacSignOrAuth =
+        insn.opName === "paciasp" ||
+        insn.opName === "pacibsp" ||
+        insn.opName === "autiasp" ||
+        insn.opName === "autibsp";
+      if (!isPacSignOrAuth && writesRegister(arch, "x30", insn)) {
         return false;
       }
     } else {
@@ -1137,6 +1188,132 @@ function isTrustedSpan(span: SyscallSpan): boolean {
   return span.kind === "envelope" || (span.kind === "catalog" && span.audited);
 }
 
+type CertifiedJumpReachability = {
+  readonly maxCertifiedRel: number;
+  readonly indexOf: ReadonlyMap<number, number>;
+  readonly canReach: Uint8Array;
+};
+
+/**
+ * Precomputes O(1) interior-entry reachability to any certified indirect jump offset in
+ * `certifiedRels` once per span via a single O(N) reverse-CFG BFS.
+ */
+function buildCertifiedJumpReachability(
+  insns: readonly DecodedInsn[],
+  certifiedRels: ReadonlySet<number>,
+): CertifiedJumpReachability {
+  let maxCertifiedRel = -1;
+  for (const r of certifiedRels) {
+    if (r > maxCertifiedRel) maxCertifiedRel = r;
+  }
+  const n = insns.length;
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+  const preds: number[][] = new Array<number[]>(n);
+  for (let i = 0; i < n; i++) {
+    preds[i] = [];
+  }
+  for (let i = 0; i < n; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.branchTarget !== null) {
+      const tIdx = indexOf.get(insn.branchTarget);
+      if (tIdx !== undefined) {
+        preds[tIdx]!.push(i);
+      }
+    }
+    const stops =
+      insn.terminates ||
+      insn.branchKind === "jmp" ||
+      insn.opClass === "jmp_indirect" ||
+      isReturnInsn(insn);
+    if (stops === false && i + 1 < n) {
+      preds[i + 1]!.push(i);
+    }
+  }
+  const canReach = new Uint8Array(n);
+  const queue: number[] = [];
+  for (const r of certifiedRels) {
+    const idx = indexOf.get(r);
+    if (idx !== undefined && canReach[idx] === 0) {
+      canReach[idx] = 1;
+      queue.push(idx);
+    }
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const idx = queue[q]!;
+    const pList = preds[idx]!;
+    for (let p = 0; p < pList.length; p++) {
+      const predIdx = pList[p]!;
+      if (canReach[predIdx] === 0) {
+        canReach[predIdx] = 1;
+        queue.push(predIdx);
+      }
+    }
+  }
+  return { maxCertifiedRel, indexOf, canReach };
+}
+
+/**
+ * Returns true if entering a span at interior instruction offset `startRel > 0` lands on or
+ * before any certified indirect jump offset, or can reach one via intra-span control flow.
+ */
+function reachesCertifiedJump(
+  info: CertifiedJumpReachability,
+  startRel: number,
+): boolean {
+  if (startRel <= info.maxCertifiedRel) {
+    return true;
+  }
+  const startIdx = info.indexOf.get(startRel);
+  if (startIdx === undefined) {
+    return true;
+  }
+  return info.canReach[startIdx] === 1;
+}
+
+/**
+ * Decodes an AArch64 pinned startup envelope word-by-word when the full-span leaf decoder
+ * rejects an SVE feature-probe instruction (such as `rdvl` in `op0 === 0b0010`).
+ *
+ * Every undecoded 32-bit word is accepted ONLY if it falls strictly inside the A64 SVE
+ * encoding space (`((word >>> 25) & 0xf) === 0x2`), which contains zero branches, calls,
+ * returns, or exception-generating instructions; any other undecoded word fails closed (`null`).
+ */
+function decodeArm64GatedEnvelopeWords(
+  arch: ArchDescriptor,
+  bytes: readonly number[],
+): DecodedInsn[] | null {
+  if (arch.id !== "linux-aarch64" || bytes.length === 0 || bytes.length % 4 !== 0) {
+    return null;
+  }
+  const out: DecodedInsn[] = [];
+  for (let off = 0; off < bytes.length; off += 4) {
+    const b0 = bytes[off] as number;
+    const b1 = bytes[off + 1] as number;
+    const b2 = bytes[off + 2] as number;
+    const b3 = bytes[off + 3] as number;
+    const dec = decodeForArch(arch, [b0, b1, b2, b3]);
+    if (dec.ok) {
+      if (dec.insns.length !== 1) return null;
+      const insn = dec.insns[0] as DecodedInsn;
+      out.push({
+        ...insn,
+        offset: off,
+        branchTarget: insn.branchTarget !== null ? insn.branchTarget + off : null,
+      });
+    } else {
+      const word = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+      const op0 = (word >>> 25) & 0xf;
+      if (op0 !== 0x2) {
+        return null;
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
@@ -1146,6 +1323,9 @@ function analyzeAuthoredSyscalls(
   arch: ArchDescriptor,
   entryVaddr: number | undefined,
   proveConstants: boolean,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
+  decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1153,6 +1333,8 @@ function analyzeAuthoredSyscalls(
   const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const decodedExternal: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const allDecoded: { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }[] = [];
+  const untrustedIndirectSites: { span: SyscallSpan; insn: DecodedInsn }[] = [];
+  const certifiedRelsBySpan = new Map<string, Set<number>>();
   /* A trusted span holds an audited syscall site, so an unresolved transfer is worth refusing
    * even when no authored syscall is allowed: the transfer can land on that site with the
    * registers the audit never described. An image with no trusted span has no such site. */
@@ -1169,24 +1351,35 @@ function analyzeAuthoredSyscalls(
     if (span.kind === "padding") {
       continue;
     }
-    const decoded = decodeForArch(arch, span.bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
+    let spanInsns: readonly DecodedInsn[];
     if (decoded.ok === false) {
-      /* An audit-free image is already refused at the image layer for bytes that do not decode,
-       * so the structural pass records the span as opaque and refuses only a branch into it. */
-      if (proveConstants) {
-        return {
-          provedBySpan,
-          globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
-        };
+      const envFallback =
+        span.kind === "envelope" && arch.id === "linux-aarch64"
+          ? decodeArm64GatedEnvelopeWords(arch, span.bytes)
+          : null;
+      if (envFallback !== null) {
+        spanInsns = envFallback;
+      } else {
+        /* An audit-free image is already refused at the image layer for bytes that do not decode,
+         * so the structural pass records the span as opaque and refuses only a branch into it. */
+        if (proveConstants) {
+          return {
+            provedBySpan,
+            globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
+          };
+        }
+        opaqueSpans.add(span.span_id);
+        allDecoded.push({ span, insns: [], firstRetOffset: null });
+        continue;
       }
-      opaqueSpans.add(span.span_id);
-      allDecoded.push({ span, insns: [], firstRetOffset: null });
-      continue;
+    } else {
+      spanInsns = decoded.insns;
     }
     const starts = new Set<number>();
     let firstRetOffset: number | null = null;
-    for (let i = 0; i < decoded.insns.length; i++) {
-      const insn = decoded.insns[i] as DecodedInsn;
+    for (let i = 0; i < spanInsns.length; i++) {
+      const insn = spanInsns[i] as DecodedInsn;
       starts.add(insn.offset);
       if (isIndirectControlFlow(insn)) {
         if (proveConstants) {
@@ -1201,49 +1394,207 @@ function analyzeAuthoredSyscalls(
          * at run time: a jump, call, or return can land on an audited catalog primitive's or
          * the envelope's syscall instruction with whatever registers the caller set, which is
          * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
-         * and their own interior is reachable only through themselves, so they keep theirs. */
+         * and their own interior is reachable only through themselves, so they keep theirs.
+         * A constant jump table certified post-flow by `certifyJumpTablesSelfContained` is proved
+         * only for entry at offset 0 of its span, so we record the site here and validate below
+         * that no cross-span branch, entry point, or allowed edge enters the span interior on,
+         * before, or reaching any certified indirect jump before granting the exemption. */
+        if (
+          insn.opClass === "jmp_indirect" &&
+          certifiedIndirectJumpOffsets !== undefined &&
+          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset)
+        ) {
+          let rels = certifiedRelsBySpan.get(span.span_id);
+          if (rels === undefined) {
+            rels = new Set<number>();
+            certifiedRelsBySpan.set(span.span_id, rels);
+          }
+          rels.add(insn.offset);
+        }
         if (hasTrustedSpan && isTrustedSpan(span) === false) {
-          return {
-            provedBySpan,
-            globalBlockReason:
-              "indirect control flow at offset " + String(span.file_offset + insn.offset) +
-              " in " + span.kind + " " + span.span_id +
-              " could enter a catalog or envelope syscall site at an interior offset",
-          };
+          untrustedIndirectSites.push({ span, insn });
         }
       }
       if (firstRetOffset === null && isReturnInsn(insn)) {
         firstRetOffset = insn.offset;
       }
     }
-    allDecoded.push({ span, insns: decoded.insns, firstRetOffset });
+    allDecoded.push({ span, insns: spanInsns, firstRetOffset });
     startsBySpan.set(span.span_id, starts);
     if (span.kind === "authored") {
-      decodedAuthored.push({ span, insns: decoded.insns, starts });
+      decodedAuthored.push({ span, insns: spanInsns, starts });
     } else {
-      decodedExternal.push({ span, insns: decoded.insns, starts });
+      decodedExternal.push({ span, insns: spanInsns, starts });
     }
   }
 
-  /* A return instruction transfers control to an address this scan does not see. The risk
-   * exists whenever there is an authored syscall a return could enter with a bypassed constant,
-   * and whenever a trusted span holds an audited syscall site a return could enter with
-   * registers the audit never described. Only an image with neither can skip the check. */
-  if (proveConstants || hasTrustedSpan) {
-    // Enforce return-target soundness: any return instruction can transfer control to an
-    // attacker-chosen syscall site (bypassing constant setup, or the audited entry) unless its
-    // entire span is entered exclusively via direct `call`/`bl` at offset 0 and never modifies
-    // the return address (`[rsp]` on x86-64, `x30` on AArch64).
+  /* Jump-table certification assumes entry at offset 0 of the span. Any interior entry (`rel > 0`)
+   * from another span, the ELF entry point, or `allowed_edges` that lands on, before, or can
+   * reach a certified indirect jump bypasses the proved bounds/base setup (and could preload
+   * the branch register with a trusted syscall site). Revoke the syscall exemption and refuse
+   * such interior entries fail-closed. */
+  const effectiveCertified = new Set<number>(certifiedIndirectJumpOffsets ?? []);
+  if (certifiedRelsBySpan.size > 0) {
+    const revokeSpanCert = (dstSpan: SyscallSpan, certRels: ReadonlySet<number>): void => {
+      for (const r of certRels) {
+        effectiveCertified.delete(dstSpan.file_offset + r);
+      }
+    };
+    type CertifiedTargetSpan = {
+      readonly span: SyscallSpan;
+      readonly certRels: ReadonlySet<number>;
+      readonly starts: ReadonlySet<number>;
+      readonly reachability: CertifiedJumpReachability;
+    };
+    const certifiedTargets: CertifiedTargetSpan[] = [];
+    for (let d = 0; d < allDecoded.length; d++) {
+      const dst = allDecoded[d]!;
+      const certRels = certifiedRelsBySpan.get(dst.span.span_id);
+      if (certRels === undefined) continue;
+      const reachability = buildCertifiedJumpReachability(dst.insns, certRels);
+      certifiedTargets.push({
+        span: dst.span,
+        certRels,
+        starts: startsBySpan.get(dst.span.span_id) as Set<number>,
+        reachability,
+      });
+      if (
+        entryVaddr !== undefined &&
+        entryVaddr > dst.span.vaddr &&
+        entryVaddr < dst.span.vaddr + dst.span.bytes.length
+      ) {
+        const rel = entryVaddr - dst.span.vaddr;
+        if (reachesCertifiedJump(reachability, rel)) {
+          revokeSpanCert(dst.span, certRels);
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "entry point enters " + dst.span.kind + " " + dst.span.span_id +
+              " at interior offset +" + String(rel) + " reaching a certified indirect jump",
+          };
+        }
+      }
+      const edges = dst.span.allowed_edges;
+      if (edges !== undefined) {
+        for (let e = 0; e < edges.length; e++) {
+          const edge = edges[e] as number;
+          if (edge > 0 && reachesCertifiedJump(reachability, edge)) {
+            revokeSpanCert(dst.span, certRels);
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "allowed edge +" + String(edge) + " in " + dst.span.kind + " " + dst.span.span_id +
+                " enters interior offset reaching a certified indirect jump",
+            };
+          }
+        }
+      }
+    }
+    certifiedTargets.sort((a, b) => a.span.vaddr - b.span.vaddr);
+    const findCertifiedTarget = (va: number): CertifiedTargetSpan | null => {
+      let lo = 0;
+      let hi = certifiedTargets.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const cand = certifiedTargets[mid]!;
+        if (va < cand.span.vaddr) {
+          hi = mid - 1;
+        } else if (va >= cand.span.vaddr + cand.span.bytes.length) {
+          lo = mid + 1;
+        } else {
+          return cand;
+        }
+      }
+      return null;
+    };
+    for (let s = 0; s < allDecoded.length; s++) {
+      const src = allDecoded[s]!;
+      for (let i = 0; i < src.insns.length; i++) {
+        const insn = src.insns[i] as DecodedInsn;
+        if (insn.branchTarget === null) continue;
+        const targetVa = src.span.vaddr + insn.branchTarget;
+        const dst = findCertifiedTarget(targetVa);
+        if (dst === null || src.span.span_id === dst.span.span_id) continue;
+        const rel = targetVa - dst.span.vaddr;
+        if (rel === 0) continue;
+        if (dst.starts.has(rel) === false) {
+          revokeSpanCert(dst.span, dst.certRels);
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "branch at offset " + String(src.span.file_offset + insn.offset) +
+              " targets interior offset +" + String(rel) + " of " + dst.span.kind + " " + dst.span.span_id,
+          };
+        }
+        if (reachesCertifiedJump(dst.reachability, rel)) {
+          revokeSpanCert(dst.span, dst.certRels);
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "branch at offset " + String(src.span.file_offset + insn.offset) +
+              " enters " + dst.span.kind + " " + dst.span.span_id +
+              " at interior offset +" + String(rel) + " reaching a certified indirect jump",
+          };
+        }
+      }
+    }
+  }
+  for (let i = 0; i < untrustedIndirectSites.length; i++) {
+    const site = untrustedIndirectSites[i]!;
+    const isCertifiedIntraSpanJump =
+      site.insn.opClass === "jmp_indirect" &&
+      effectiveCertified.has(site.span.file_offset + site.insn.offset);
+    if (!isCertifiedIntraSpanJump) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "indirect control flow at offset " + String(site.span.file_offset + site.insn.offset) +
+          " in " + site.span.kind + " " + site.span.span_id +
+          " could enter a catalog or envelope syscall site at an interior offset",
+      };
+    }
+  }
+
+  /* A return instruction transfers control to an address this scan does not see. Enforce
+   * return-target soundness unconditionally on every architecture (both x86-64 and AArch64):
+   * - On x86-64, a forged return can land on mid-instruction operand bytes (e.g. hidden `int 0x80`)
+   *   or a stack-writing span can `jmp`/fall-through into a pure `ret` span.
+   * - On AArch64, overwriting `x30` and executing `ret` can jump directly to any aligned
+   *   instruction, including a certified switch's indirect-dispatch `br xN` (bypassing bounds checks).
+   * Therefore, every span containing a return must preserve the hardware return address (`[rsp]`
+   * on x86-64, `x30` on AArch64), AND every transitive non-call predecessor reaching it via
+   * cross-span jumps or fallthrough must also leave the return address untouched. */
+  {
     const hasCallToStart = new Set<string>();
     const hasUnsafeReturnEntry = new Set<string>();
+    const nonCallPreds = new Map<string, Set<string>>();
+    const decodedById = new Map<string, { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }>();
+    const addNonCallPred = (dstId: string, srcId: string): void => {
+      let set = nonCallPreds.get(dstId);
+      if (set === undefined) {
+        set = new Set<string>();
+        nonCallPreds.set(dstId, set);
+      }
+      set.add(srcId);
+    };
     /* The program entry is recorded apart from an entry some transfer creates: the loader
      * starts it with the initial stack (`argc` on x86-64, `x30` on AArch64), so a pure body
      * keeps whatever that stack holds, which is never an address in this image. */
     const hasEntryPoint = new Set<string>();
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
+      decodedById.set(item.span.span_id, item);
       if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
-        hasUnsafeReturnEntry.add(item.span.span_id);
+        const onlyEntryStart =
+          !proveConstants &&
+          !hasTrustedSpan &&
+          entryVaddr !== undefined &&
+          entryVaddr === item.span.vaddr &&
+          item.span.allowed_edges.length === 1 &&
+          item.span.allowed_edges[0] === 0;
+        if (!onlyEntryStart) {
+          hasUnsafeReturnEntry.add(item.span.span_id);
+        }
       }
       if (
         entryVaddr !== undefined &&
@@ -1251,6 +1602,21 @@ function analyzeAuthoredSyscalls(
         entryVaddr < item.span.vaddr + item.span.bytes.length
       ) {
         hasEntryPoint.add(item.span.span_id);
+      }
+    }
+    const decodedByStartVaddr = new Map<
+      number,
+      { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null } | null
+    >();
+    const fallthroughNextBySpan = new Map<string, string>();
+    for (let s = 0; s < allDecoded.length; s++) {
+      const item = allDecoded[s]!;
+      const startVa = item.span.vaddr;
+      if (decodedByStartVaddr.has(startVa)) {
+        // Ambiguous overlapping start VA fails closed.
+        decodedByStartVaddr.set(startVa, null);
+      } else {
+        decodedByStartVaddr.set(startVa, item);
       }
     }
     const byVaddr = allDecoded.slice();
@@ -1264,6 +1630,8 @@ function analyzeAuthoredSyscalls(
           last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
         if (stopsFallthrough === false) {
           hasUnsafeReturnEntry.add(curr.span.span_id);
+          addNonCallPred(curr.span.span_id, prev.span.span_id);
+          fallthroughNextBySpan.set(prev.span.span_id, curr.span.span_id);
         }
       }
     }
@@ -1287,10 +1655,102 @@ function analyzeAuthoredSyscalls(
             hasCallToStart.add(dst.span.span_id);
           } else {
             hasUnsafeReturnEntry.add(dst.span.span_id);
+            addNonCallPred(dst.span.span_id, src.span.span_id);
           }
         }
       }
     }
+    const pureSpanCache = new Map<string, boolean>();
+    const pureCalleeCache = new Map<string, boolean>();
+    const pureVisiting = new Set<string>();
+    const isSpanPureReturnSafe = (spanId: string, asCallee: boolean = false): boolean => {
+      const cache = asCallee ? pureCalleeCache : pureSpanCache;
+      const cached = cache.get(spanId);
+      if (cached !== undefined) return cached;
+      if (pureVisiting.has(spanId)) return false;
+      const rec = decodedById.get(spanId);
+      if (rec === undefined) {
+        cache.set(spanId, false);
+        return false;
+      }
+      pureVisiting.add(spanId);
+      let ok = isPureReturnSafeBody(
+        rec.insns,
+        arch,
+        (relTarget: number): boolean => {
+          const targetVa = rec.span.vaddr + relTarget;
+          const dst = decodedByStartVaddr.get(targetVa);
+          if (dst === undefined || dst === null) return false;
+          if (dst.span.span_id === rec.span.span_id) return false;
+          if (isTrustedSpan(dst.span)) return false;
+          const verifiedTarget =
+            (dst.span.kind === "catalog" && dst.span.pinned === true) ||
+            dst.span.kind === "authored";
+          if (!verifiedTarget) return false;
+          return isSpanPureReturnSafe(dst.span.span_id, true);
+        },
+        asCallee,
+      );
+      if (ok && asCallee) {
+        // A callee executed before the caller's `ret` must not escape via an interior,
+        // unmapped, or unsafe cross-span jump, nor fall through into an unsafe/unmapped region.
+        const spanEndVa = rec.span.vaddr + rec.span.bytes.length;
+        for (let i = 0; i < rec.insns.length; i++) {
+          const insn = rec.insns[i] as DecodedInsn;
+          if (insn.branchKind === "call" || insn.branchTarget === null) continue;
+          const targetVa = rec.span.vaddr + insn.branchTarget;
+          if (targetVa >= rec.span.vaddr && targetVa < spanEndVa) continue;
+          const dst = decodedByStartVaddr.get(targetVa);
+          if (
+            dst === undefined ||
+            dst === null ||
+            isTrustedSpan(dst.span) ||
+            !isSpanPureReturnSafe(dst.span.span_id, true)
+          ) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          const last = rec.insns.length > 0 ? (rec.insns[rec.insns.length - 1] as DecodedInsn) : null;
+          const stopsFallthrough =
+            last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
+          if (!stopsFallthrough) {
+            const nextId = fallthroughNextBySpan.get(rec.span.span_id);
+            const nextRec = nextId !== undefined ? decodedById.get(nextId) : undefined;
+            if (
+              nextId === undefined ||
+              nextRec === undefined ||
+              isTrustedSpan(nextRec.span) ||
+              !isSpanPureReturnSafe(nextId, true)
+            ) {
+              ok = false;
+            }
+          }
+        }
+      }
+      pureVisiting.delete(spanId);
+      cache.set(spanId, ok);
+      return ok;
+    };
+    const allNonCallPredsPure = (startSpanId: string): string | null => {
+      const visited = new Set<string>([startSpanId]);
+      const queue: string[] = [startSpanId];
+      while (queue.length > 0) {
+        const cur = queue.pop() as string;
+        const preds = nonCallPreds.get(cur);
+        if (preds === undefined) continue;
+        for (const predId of preds) {
+          if (visited.has(predId)) continue;
+          visited.add(predId);
+          if (!isSpanPureReturnSafe(predId)) {
+            return predId;
+          }
+          queue.push(predId);
+        }
+      }
+      return null;
+    };
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
       if (item.firstRetOffset === null) {
@@ -1345,21 +1805,25 @@ function analyzeAuthoredSyscalls(
         const called: boolean = hasCallToStart.has(item.span.span_id);
         const reachedByTransfer: boolean = hasUnsafeReturnEntry.has(item.span.span_id);
         if (called === false && reachedByTransfer === false) {
-          /* Nothing transfers here. The program entry is the one exception: it runs once from
-           * the loader's stack, and the return below only reads it. */
-          if (hasEntryPoint.has(item.span.span_id) === false) {
+          /* Nothing transfers here unless an opaque span could target it. The program entry is
+           * the one exception: it runs once from the loader's stack, and the return below only
+           * reads it. Never skip return-target safety checks when any opaque span exists. */
+          if (hasEntryPoint.has(item.span.span_id) === false && opaqueSpans.size === 0) {
             continue;
           }
-          callOnlyEntry = true;
+          callOnlyEntry = hasEntryPoint.has(item.span.span_id);
         } else {
           callOnlyEntry = called && reachedByTransfer === false;
         }
       }
-      /* The body rule is the same with and without an allowlist: a return is only sound in a
-       * call-only span that cannot touch the return address, so the span may not call, write
-       * memory or the stack pointer, or issue a syscall. */
-      const pureBody: boolean = isPureReturnSafeBody(item.insns, arch);
-      if (callOnlyEntry === false || pureBody === false) {
+      /* The body rule is the same with and without an allowlist: a return is only sound when
+       * the span cannot touch the return address AND (for syscall-free images) every non-call
+       * cross-span jump/fallthrough predecessor reaching it also leaves the return slot untouched. */
+      const pureBody: boolean = isSpanPureReturnSafe(item.span.span_id);
+      const requireCallOnly = proveConstants || hasTrustedSpan;
+      const unsafePredId = !requireCallOnly ? allNonCallPredsPure(item.span.span_id) : null;
+      const nonCallEntryUnsafe = !requireCallOnly && unsafePredId !== null;
+      if ((requireCallOnly && callOnlyEntry === false) || pureBody === false || nonCallEntryUnsafe) {
         return {
           provedBySpan,
           globalBlockReason:
@@ -1367,7 +1831,11 @@ function analyzeAuthoredSyscalls(
             " in " + item.span.kind + " " + item.span.span_id +
             (proveConstants
               ? " prevents proving constant syscall numbers"
-              : " could enter a catalog or envelope syscall site at an interior offset"),
+              : hasTrustedSpan
+                ? " could enter a catalog or envelope syscall site at an interior offset"
+                : unsafePredId !== null
+                  ? " is reachable via non-call jump/fallthrough from " + unsafePredId + " which may modify the return address"
+                  : " could transfer control to an unverified return target"),
         };
       }
     }
@@ -1402,6 +1870,17 @@ function analyzeAuthoredSyscalls(
         }
         leaders.add(edge);
       }
+    }
+    if (entryVaddr !== undefined && entryVaddr > item.span.vaddr && entryVaddr < item.span.vaddr + item.span.bytes.length) {
+      const entryRel = entryVaddr - item.span.vaddr;
+      if (item.starts.has(entryRel) === false) {
+        return {
+          provedBySpan,
+          globalBlockReason:
+            "e_entry targets interior offset +" + String(entryRel) + " of authored " + item.span.span_id,
+        };
+      }
+      leaders.add(entryRel);
     }
     leadersBySpan.set(item.span.span_id, leaders);
   }
@@ -1458,6 +1937,19 @@ function analyzeAuthoredSyscalls(
 
   for (let s = 0; s < decodedExternal.length; s++) {
     const ext = decodedExternal[s]!;
+    if (
+      isTrustedSpan(ext.span) &&
+      entryVaddr !== undefined &&
+      entryVaddr > ext.span.vaddr &&
+      entryVaddr < ext.span.vaddr + ext.span.bytes.length
+    ) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "e_entry enters " + ext.span.kind + " " + ext.span.span_id +
+          " at +" + String(entryVaddr - ext.span.vaddr) + " instead of its entry",
+      };
+    }
     const err = recordBranchTargets(ext.span, ext.insns);
     if (err !== null) {
       return { provedBySpan, globalBlockReason: err };
@@ -1537,6 +2029,126 @@ function analyzeAuthoredSyscalls(
 }
 
 /**
+ * Proves exact constant syscall numbers for every decoded `syscall` / `svc #0` site inside
+ * trusted spans (the pinned startup envelope and audited `catalog/sys/*` primitives) along
+ * intra-span basic blocks. Because external code may enter a trusted span only at offset 0
+ * (enforced by `analyzeAuthoredSyscalls`), every site's reaching `rax` / `x8` value is
+ * determined strictly by intra-span basic-block leaders.
+ */
+function proveTrustedSpanSyscalls(
+  ordered: readonly SyscallSpan[],
+  arch: ArchDescriptor,
+  decodeMemo?: SpanDecodeMemo,
+): Map<string, Map<number, number | null>> {
+  const provedTrusted = new Map<string, Map<number, number | null>>();
+  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  for (let s = 0; s < ordered.length; s++) {
+    const span = ordered[s]!;
+    if (allowsRawSyscall(span) === false) continue;
+    const dec = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
+    if (dec.ok === false) continue;
+    const insns = dec.insns;
+    const leaders = new Set<number>();
+    leaders.add(0);
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.branchTarget !== null) {
+        if (insn.branchTarget >= 0 && insn.branchTarget < span.bytes.length) {
+          leaders.add(insn.branchTarget);
+        }
+      }
+      if (
+        (insn.branchKind === "jmp" ||
+          isReturnInsn(insn) ||
+          insn.branchKind === "call" ||
+          insn.opClass === "syscall" ||
+          insn.terminates) &&
+        i + 1 < insns.length
+      ) {
+        leaders.add((insns[i + 1] as DecodedInsn).offset);
+      }
+    }
+    const proved = new Map<number, number | null>();
+    let trackedConst: number | null = null;
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (leaders.has(insn.offset)) {
+        trackedConst = null;
+      }
+      if (insn.opClass === "syscall") {
+        proved.set(insn.offset, trackedConst);
+        trackedConst = null;
+        continue;
+      }
+      trackedConst = nextSyscallConst(arch, syscallReg, insn, trackedConst);
+    }
+    provedTrusted.set(span.span_id, proved);
+  }
+  return provedTrusted;
+}
+
+export type CatalogProvedSite = {
+  readonly offset: number;
+  readonly syscall_number: number;
+  readonly syscall_name: string;
+};
+
+export type CatalogBundleSyscallProof =
+  | { readonly ok: true; readonly sites: CatalogProvedSite[]; readonly summary: ProvedSyscallSummary }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Proves exact constant syscall numbers for a single catalog bundle's machine-code bytes
+ * (reusing the same intra-span basic-block constant tracker as `syscallPolicy`).
+ */
+export function proveCatalogBundleSyscalls(
+  bytes: readonly number[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): CatalogBundleSyscallProof {
+  const span: SyscallSpan = {
+    span_id: "catalog-bundle",
+    kind: "catalog",
+    file_offset: 0,
+    vaddr: 0,
+    bytes,
+    audited: true,
+    pinned: true,
+    side_effect_class: "syscall:audit",
+  };
+  const map = proveTrustedSpanSyscalls([span], arch).get("catalog-bundle");
+  if (map === undefined) {
+    return { ok: false, message: "failed to decode catalog bundle for " + arch.id };
+  }
+  const sites: CatalogProvedSite[] = [];
+  const syntheticSites: SyscallSite[] = [];
+  for (const [offset, num] of map.entries()) {
+    if (num === null) {
+      return { ok: false, message: "unproved syscall number at offset " + String(offset) };
+    }
+    const name = linuxSyscallNameForNumber(arch, num);
+    if (name === null) {
+      return { ok: false, message: "unknown syscall number " + String(num) + " at offset " + String(offset) };
+    }
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return { ok: false, message: 'permanently forbidden syscall "' + name + '" at offset ' + String(offset) };
+    }
+    sites.push({ offset, syscall_number: num, syscall_name: name });
+    syntheticSites.push({
+      span_id: "catalog-bundle",
+      span_kind: "catalog",
+      file_offset: offset,
+      bytes_hex: "",
+      encoding: arch.id === "linux-aarch64" ? "svc" : "syscall",
+      allowed: true,
+      side_effect_class: "syscall:" + name,
+      syscall_number: num,
+      syscall_name: name,
+    });
+  }
+  return { ok: true, sites, summary: deriveProvedSyscallSummary(syntheticSites) };
+}
+
+/**
  * Applies the syscall policy across the executable spans of one image, in file order.
  * Adjacent spans are scanned as concatenated runs so a two-byte `0f 05` or `0f 34`
  * split across a range boundary cannot escape detection.
@@ -1547,6 +2159,9 @@ export function syscallPolicy(
   arch: ArchDescriptor = DEFAULT_ARCH,
   allowedSyscalls?: readonly string[],
   entryVaddr?: number,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
+  decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1583,7 +2198,15 @@ export function syscallPolicy(
    * any authored syscall. The constant-number proof only matters when authored syscalls are
    * allowed. */
   const analysis: AuthoredSyscallAnalysis =
-    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0);
+    analyzeAuthoredSyscalls(
+      ordered,
+      arch,
+      entryVaddr,
+      allowedSet.size > 0,
+      certifiedIndirectJumpOffsets,
+      decodeMemo,
+      standaloneMode,
+    );
   if (analysis.globalBlockReason !== null) {
     return {
       ok: false,
@@ -1596,36 +2219,39 @@ export function syscallPolicy(
     };
   }
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
 
-  // Partition sorted spans into maximal runs that are contiguous in the file and in
-  // memory, and scan each run's concatenated bytes while tracking which span owns each
-  // byte. Two ranges that touch in the file but sit in different load segments are not
-  // adjacent when the image runs, so a pair split across them is not an encoding.
+  // Partition spans sorted by virtual address into maximal runs that are contiguous in
+  // virtual memory, and scan each run's concatenated bytes while tracking which span and
+  // file offset own each byte. Two executable segments that sit at non-adjacent file offsets
+  // still execute back-to-back when mapped adjacently in virtual memory, so scanning in
+  // virtual-address order catches any `syscall`, `sysenter`, `int 0x80`, or `svc` split
+  // across segment boundaries.
+  const vaddrOrdered = ordered.slice().sort((a, b) => a.vaddr - b.vaddr || a.file_offset - b.file_offset);
   let idx = 0;
-  while (idx < ordered.length) {
-    const firstSpan = ordered[idx] as SyscallSpan;
-    const runStart = firstSpan.file_offset;
+  while (idx < vaddrOrdered.length) {
+    const firstSpan = vaddrOrdered[idx] as SyscallSpan;
     const runBytes: number[] = [];
     const runOwners: SyscallSpan[] = [];
-    let runEnd = runStart;
+    const runFileOffsets: number[] = [];
     let runEndVaddr = firstSpan.vaddr;
 
-    while (idx < ordered.length) {
-      const span = ordered[idx] as SyscallSpan;
-      if (runBytes.length > 0 && (span.file_offset !== runEnd || span.vaddr !== runEndVaddr)) {
+    while (idx < vaddrOrdered.length) {
+      const span = vaddrOrdered[idx] as SyscallSpan;
+      if (runBytes.length > 0 && span.vaddr !== runEndVaddr) {
         break;
       }
       for (let b = 0; b < span.bytes.length; b++) {
         runBytes.push(span.bytes[b] as number);
         runOwners.push(span);
+        runFileOffsets.push(span.file_offset + b);
       }
-      runEnd = span.file_offset + span.bytes.length;
       runEndVaddr = span.vaddr + span.bytes.length;
       idx++;
     }
 
     if (arch.id === "linux-aarch64") {
-      const step = firstSpan.vaddr % 4 === 0 && runStart % 4 === 0 ? 4 : 1;
+      const step = firstSpan.vaddr % 4 === 0 ? 4 : 1;
       for (let i = 0; i + 3 < runBytes.length; i += step) {
         const b0 = runBytes[i] as number;
         const b1 = runBytes[i + 1] as number;
@@ -1642,7 +2268,7 @@ export function syscallPolicy(
           firstOwner !== (runOwners[i + 1] as SyscallSpan) ||
           firstOwner !== (runOwners[i + 2] as SyscallSpan) ||
           firstOwner !== lastOwner;
-        const fileOffset = runStart + i;
+        const fileOffset = runFileOffsets[i] as number;
         const hex = toHex([b0, b1, b2, b3]);
         const encoding: "svc" | "hvc" | "smc" =
           masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
@@ -1653,6 +2279,38 @@ export function syscallPolicy(
         let provedNum: number | null | undefined = undefined;
         let provedName: string | null | undefined = undefined;
         let denyReason: string | null = null;
+
+        if (allowed === true) {
+          const localOff = fileOffset - firstOwner.file_offset;
+          const trustedMap = provedTrustedBySpan.get(firstOwner.span_id);
+          if (trustedMap !== undefined && trustedMap.has(localOff)) {
+            const num = trustedMap.get(localOff) ?? null;
+            provedNum = num;
+            provedName = num !== null ? linuxSyscallNameForNumber(arch, num) : null;
+            if (provedName !== null && isPermanentlyForbiddenSyscall(provedName)) {
+              allowed = false;
+              denyReason =
+                'audited span ' + describeSpan(firstOwner) + ' at image offset ' + String(fileOffset) +
+                ' issues permanently forbidden syscall "' + provedName + '"';
+            } else if (
+              firstOwner.kind === "catalog" &&
+              firstOwner.pinned === true &&
+              (num === null || provedName === null)
+            ) {
+              allowed = false;
+              denyReason =
+                "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+                " has unproved syscall number (must be a statically proved constant in " + syscallRegName + ")";
+            }
+          } else if (firstOwner.kind === "catalog" && firstOwner.pinned === true) {
+            provedNum = null;
+            provedName = null;
+            allowed = false;
+            denyReason =
+              "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+              " has svc bytes that do not start a decoded svc instruction";
+          }
+        }
 
         if (
           allowed === false &&
@@ -1738,17 +2396,46 @@ export function syscallPolicy(
     }
 
     for (let i = 0; i + 1 < runBytes.length; i++) {
-      if ((runBytes[i] as number) !== SYSCALL_FIRST) {
-        continue;
-      }
+      const first = runBytes[i] as number;
       const second = runBytes[i + 1] as number;
-      if (second !== SYSCALL_SECOND && second !== SYSENTER_SECOND) {
+      const isInt80 = first === INT80_FIRST && second === INT80_SECOND;
+      const isSyscallOrSysenter = first === SYSCALL_FIRST && (second === SYSCALL_SECOND || second === SYSENTER_SECOND);
+      if (!isInt80 && !isSyscallOrSysenter) {
         continue;
       }
       const firstOwner = runOwners[i] as SyscallSpan;
       const secondOwner = runOwners[i + 1] as SyscallSpan;
       const straddles = firstOwner !== secondOwner;
-      const fileOffset = runStart + i;
+      const fileOffset = runFileOffsets[i] as number;
+
+      if (isInt80) {
+        sites.push({
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: INT80_BYTES_HEX,
+          encoding: "int80",
+          allowed: false,
+          side_effect_class: null,
+        });
+        if (refusal === null) {
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
+            : "in " + describeSpan(firstOwner);
+          refusal = {
+            ok: false,
+            code: "elf-syscall",
+            message:
+              "compat syscall interrupt int 0x80 (" + INT80_BYTES_HEX + ") at image offset " +
+              String(fileOffset) + " " + where + "; no zerolang image may contain it",
+            offset: fileOffset,
+            bytesHex: INT80_BYTES_HEX,
+            violatedInvariant: "syscall policy",
+            sites,
+          };
+        }
+        continue;
+      }
 
       if (second === SYSCALL_SECOND) {
         let allowed = straddles === false && allowsRawSyscall(firstOwner);
@@ -1756,6 +2443,38 @@ export function syscallPolicy(
         let provedNum: number | null | undefined = undefined;
         let provedName: string | null | undefined = undefined;
         let denyReason: string | null = null;
+
+        if (allowed === true) {
+          const localOff = fileOffset - firstOwner.file_offset;
+          const trustedMap = provedTrustedBySpan.get(firstOwner.span_id);
+          if (trustedMap !== undefined && trustedMap.has(localOff)) {
+            const num = trustedMap.get(localOff) ?? null;
+            provedNum = num;
+            provedName = num !== null ? linuxSyscallNameForNumber(arch, num) : null;
+            if (provedName !== null && isPermanentlyForbiddenSyscall(provedName)) {
+              allowed = false;
+              denyReason =
+                'audited span ' + describeSpan(firstOwner) + ' at image offset ' + String(fileOffset) +
+                ' issues permanently forbidden syscall "' + provedName + '"';
+            } else if (
+              firstOwner.kind === "catalog" &&
+              firstOwner.pinned === true &&
+              (num === null || provedName === null)
+            ) {
+              allowed = false;
+              denyReason =
+                "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+                " has unproved syscall number (must be a statically proved constant in " + syscallRegName + ")";
+            }
+          } else if (firstOwner.kind === "catalog" && firstOwner.pinned === true) {
+            provedNum = null;
+            provedName = null;
+            allowed = false;
+            denyReason =
+              "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+              " has raw syscall bytes that do not start a decoded syscall instruction";
+          }
+        }
 
         if (
           allowed === false &&
@@ -1960,6 +2679,99 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
   return out;
 }
 
+export type SyscallMemoryProofKind = SyscallMemoryEffect["kind"];
+
+/**
+ * Additive exact-proved syscall summary emitted alongside the frozen legacy `derived_syscalls`
+ * array. Derived strictly from statically proved constant syscall numbers across all allowed
+ * sites (authored, pinned `catalog/sys/*`, and pinned startup envelope), never from coarse
+ * `side_effect_class` expansion.
+ */
+export type ProvedSyscallSummary = {
+  /** Sorted, deduplicated canonical Linux syscall names statically proved in the image. */
+  readonly proved_syscalls: string[];
+  /** Sorted, deduplicated operator grants required to run `proved_syscalls` on Linux (`core-ext`, `fs-ro`, `fs-rw`, `ipc`, `threads`, `net`). */
+  readonly required_grants: OperatorGrantId[];
+  /** Per-syscall static memory-effect classification for every name in `proved_syscalls`. */
+  readonly memory_proof: Record<string, SyscallMemoryProofKind>;
+  /** Sorted proved syscalls whose tier is unavailable on the Linux runner (`guest-exec`). */
+  readonly unavailable_syscalls: string[];
+  /** True when `clone` is present, indicating native concurrency unmodeled by the single-threaded verifier. */
+  readonly native_threads_unmodeled?: boolean;
+};
+
+/**
+ * Computes exact `proved_syscalls`, `required_grants`, `memory_proof`, and `unavailable_syscalls`
+ * from verified `SyscallSite` records without widening coarse `side_effect_class` aliases.
+ */
+export function deriveProvedSyscallSummary(sites: readonly SyscallSite[]): ProvedSyscallSummary {
+  const proved: string[] = [];
+  const pushProved = (name: string): void => {
+    if (name.length > 0 && proved.indexOf(name) < 0) proved.push(name);
+  };
+  let hasEnvelopeSite = false;
+  let hasProvedEnvelopeSite = false;
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i]!;
+    if (!site.allowed) continue;
+    if (site.span_kind === "envelope") {
+      hasEnvelopeSite = true;
+      if (typeof site.syscall_name === "string" && site.syscall_name.length > 0) {
+        hasProvedEnvelopeSite = true;
+        pushProved(site.syscall_name);
+      }
+      continue;
+    }
+    if (typeof site.syscall_name === "string" && site.syscall_name.length > 0) {
+      pushProved(site.syscall_name);
+    }
+  }
+  if (hasEnvelopeSite && !hasProvedEnvelopeSite) {
+    for (let j = 0; j < ENVELOPE_PROVED_SYSCALLS.length; j++) {
+      pushProved(ENVELOPE_PROVED_SYSCALLS[j] as string);
+    }
+  }
+  proved.sort();
+
+  const requiredGrants: OperatorGrantId[] = [];
+  const unavailable: string[] = [];
+  const memoryProof: Record<string, SyscallMemoryProofKind> = {};
+  for (let i = 0; i < proved.length; i++) {
+    const name = proved[i] as string;
+    const rec = lookupSyscallCatalog(name);
+    if (rec !== null) {
+      const grant = grantRequiredForTier(rec.tier);
+      if (grant !== null && requiredGrants.indexOf(grant) < 0) {
+        requiredGrants.push(grant);
+      }
+      if (rec.guestExec !== "supported" && unavailable.indexOf(name) < 0) {
+        unavailable.push(name);
+      }
+    } else if (unavailable.indexOf(name) < 0) {
+      unavailable.push(name);
+    }
+    memoryProof[name] = classifySyscallMemoryEffect(name).kind;
+  }
+  requiredGrants.sort();
+  unavailable.sort();
+
+  const hasClone = proved.indexOf("clone") >= 0;
+  return hasClone
+    ? {
+        proved_syscalls: proved,
+        required_grants: requiredGrants,
+        memory_proof: memoryProof,
+        unavailable_syscalls: unavailable,
+        native_threads_unmodeled: true,
+      }
+    : {
+        proved_syscalls: proved,
+        required_grants: requiredGrants,
+        memory_proof: memoryProof,
+        unavailable_syscalls: unavailable,
+      };
+}
+
 export type SyscallOffsetRange = {
   readonly range_id: string;
   readonly file_offset: number;
@@ -1972,20 +2784,23 @@ export type SyscallOffsetRange = {
  * is refused fail-closed.
  */
 export type SyscallMemoryEffect =
-  | { readonly kind: "no_mem_write" }
+  | { readonly kind: "no_mem" }
+  | { readonly kind: "read_buf_len"; readonly bufArg: number; readonly lenArg: number }
   | { readonly kind: "write_buf_len"; readonly bufArg: number; readonly lenArg: number }
-  | { readonly kind: "write_memory_havoc" }
+  | { readonly kind: "unproven_mem" }
   | { readonly kind: "unknown" };
 
 /**
- * Classifies the guest-memory write effects of a proved canonical Linux syscall name.
+ * Classifies the guest-memory access effects of a proved canonical Linux syscall name.
  *
- * - `"no_mem_write"`: never writes guest userspace memory (e.g. `write`, `exit_group`, `close`).
- * - `"write_buf_len"`: writes only into `[arg[bufArg], arg[bufArg] + arg[lenArg])`; frame facts
- *   survive only when that buffer is proven inside a writable non-stack data region, otherwise
- *   all frame/memory facts are havoc'd.
- * - `"write_memory_havoc"`: writes guest memory via struct/out-param pointers (e.g. `gettimeofday`,
- *   `recvfrom`, `stat`, `readv`); unconditionally havocs all frame/memory facts.
+ * - `"no_mem"`: pure scalar syscall that never reads or writes guest userspace memory
+ *   (e.g. `exit_group`, `close`, `getpid`, `lseek`).
+ * - `"read_buf_len"`: reads only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
+ *   verification requires proving that span in bounds inside a readable declared region.
+ * - `"write_buf_len"`: writes only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
+ *   verification requires proving that span in bounds inside a writable declared region.
+ * - `"unproven_mem"`: touches guest memory via structs, paths, iovecs, or out-params whose
+ *   bounds cannot be proved in a declared region by standalone verification; refused fail-closed.
  * - `"unknown"`: address-space, signal, polymorphic, or unmodeled syscalls (`mmap`, `mprotect`,
  *   `ioctl`, `prctl`, `clone`, `execve`, etc.); refused fail-closed.
  */
@@ -1993,11 +2808,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
   switch (name) {
     case "exit":
     case "exit_group":
-    case "write":
-    case "pwrite64":
-    case "writev":
-    case "sendto":
-    case "sendmsg":
     case "close":
     case "lseek":
     case "fsync":
@@ -2006,6 +2816,44 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "dup2":
     case "dup3":
     case "shutdown":
+    case "fchmod":
+    case "ftruncate":
+    case "getpid":
+    case "getppid":
+    case "getuid":
+    case "geteuid":
+    case "getgid":
+    case "getegid":
+    case "gettid":
+    case "umask":
+    case "sched_yield":
+    case "socket":
+    case "listen":
+    case "epoll_create":
+    case "epoll_create1":
+    case "eventfd":
+    case "eventfd2":
+    case "timerfd_create":
+    case "tgkill":
+      return { kind: "no_mem" };
+
+    case "write":
+    case "pwrite64":
+      return { kind: "read_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "read":
+    case "pread64":
+    case "getdents":
+    case "getdents64":
+      return { kind: "write_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "getrandom":
+    case "getcwd":
+      return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
+
+    case "writev":
+    case "sendto":
+    case "sendmsg":
     case "open":
     case "openat":
     case "creat":
@@ -2025,58 +2873,23 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "symlink":
     case "symlinkat":
     case "chmod":
-    case "fchmod":
     case "fchmodat":
     case "truncate":
-    case "ftruncate":
     case "utimensat":
-    case "getpid":
-    case "getppid":
-    case "getuid":
-    case "geteuid":
-    case "getgid":
-    case "getegid":
-    case "gettid":
-    case "umask":
-    case "sched_yield":
-    case "socket":
     case "bind":
-    case "listen":
     case "connect":
     case "setsockopt":
-    case "epoll_create":
-    case "epoll_create1":
     case "epoll_ctl":
-    case "eventfd":
-    case "eventfd2":
-    case "timerfd_create":
     case "signalfd":
     case "signalfd4":
-    case "kill":
-    case "tkill":
-    case "tgkill":
-      return { kind: "no_mem_write" };
-
-    case "read":
-    case "pread64":
-    case "getdents":
-    case "getdents64":
     case "readlink":
-      return { kind: "write_buf_len", bufArg: 1, lenArg: 2 };
-
-    case "getrandom":
-    case "getcwd":
-      return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
-
     case "readlinkat":
-      return { kind: "write_buf_len", bufArg: 2, lenArg: 3 };
-
     case "gettimeofday":
     case "clock_gettime":
     case "clock_getres":
     case "nanosleep":
     case "clock_nanosleep":
-    case "sendmmsg": // writes `msg_len` back into each `struct mmsghdr` element
+    case "sendmmsg":
     case "recvfrom":
     case "recvmsg":
     case "recvmmsg":
@@ -2104,8 +2917,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "epoll_wait":
     case "epoll_pwait":
     case "epoll_pwait2":
-    case "wait4":
-    case "waitid":
     case "getrlimit":
     case "setrlimit":
     case "prlimit64":
@@ -2115,7 +2926,7 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "splice":
     case "copy_file_range":
     case "futex":
-      return { kind: "write_memory_havoc" };
+      return { kind: "unproven_mem" };
 
     default:
       return { kind: "unknown" };

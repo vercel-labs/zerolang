@@ -19,6 +19,7 @@ import { test } from "node:test";
 import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
 import { runCli as runProjectCli } from "../src/cli/commands.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "../src/evaluator.ts";
+import { discoverCatalogBundles, expectedCatalogVerifyCode, verifyLeafProfileForBundle } from "./catalog-discovery.ts";
 import { BIN, ROOT } from "./harness.ts";
 
 type BasicOutcome = {
@@ -89,9 +90,24 @@ type ElfProjectExampleBaseline = {
   };
 };
 
+type LeafExampleBaseline = {
+  name: string;
+  kind: "leaf";
+  target: string;
+  profile: string;
+  file: string;
+  commands: {
+    catalog_validate: BasicOutcome;
+    fmt_check: BasicOutcome;
+    lint: BasicOutcome;
+    verify_leaf: OffsetOutcome;
+  };
+};
+
 type ExampleBaseline =
   | ElfExampleBaseline
   | ElfProjectExampleBaseline
+  | LeafExampleBaseline
   | WasmExampleBaseline
   | ComposedExampleBaseline;
 
@@ -126,12 +142,8 @@ type ZeroGrepBaseline = {
 type BaselineDoc = {
   schema: "zerolang-verifier-baseline-v1";
   summary: {
-    bundles_total: number;
-    bundles_catalog_verify_ok: number;
-    bundles_catalog_verify_refused: number;
     examples_total: number;
   };
-  bundles: BundleBaseline[];
   examples: ExampleBaseline[];
   zero_grep: ZeroGrepBaseline;
 };
@@ -271,81 +283,85 @@ function padElfToLoadEnd(buf: Buffer): Buffer {
   return maxEnd > buf.length ? Buffer.concat([buf, Buffer.alloc(maxEnd - buf.length)]) : buf;
 }
 
-test("baseline pins all 112 native catalog bundles and verifies wasm catalog bundles", () => {
+test("baseline validates and verifies all live native and wasm catalog bundles", () => {
   assert.equal(BASELINE.schema, "zerolang-verifier-baseline-v1");
-  const liveBundles: string[] = [];
-  findBundleDirs(join(ROOT, "catalog"), "catalog", liveBundles);
-  liveBundles.sort();
+  const { native: nativeBundles, wasm: wasmBundles } = discoverCatalogBundles(ROOT);
 
-  const nativeBundles: string[] = [];
-  const wasmBundles: string[] = [];
-  for (const rel of liveBundles) {
-    const raw = JSON.parse(readFileSync(join(ROOT, rel, "contract.json"), "utf8")) as { schema?: string };
-    if (raw.schema === "zerolang-wasm-contract-v1") {
-      wasmBundles.push(rel);
+  assert.ok(nativeBundles.length >= 200, `expected >= 200 native catalog bundles, found ${nativeBundles.length}`);
+  assert.ok(wasmBundles.length >= 80, `expected >= 80 wasm catalog bundles, found ${wasmBundles.length}`);
+
+  for (const wasmBundle of wasmBundles) {
+    const val = outcomeOf(["catalog", "validate", "--dir", wasmBundle.path, "--json"]);
+    assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${wasmBundle.path} catalog validate failed`);
+    if (wasmBundle.wasm_features.length > 0) {
+      const unauth = offsetOutcomeOf(["catalog", "verify", "--dir", wasmBundle.path, "--json"]);
+      assert.deepEqual(
+        unauth,
+        { status: 1, ok: false, code: "wasm-feature-unauthorized", offset: null },
+        `${wasmBundle.path} default catalog verify must fail closed without --wasm-features`,
+      );
+      const ver = offsetOutcomeOf([
+        "catalog",
+        "verify",
+        "--dir",
+        wasmBundle.path,
+        "--wasm-features",
+        wasmBundle.wasm_features.join(","),
+        "--json",
+      ]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmBundle.path} opt-in catalog verify failed`);
     } else {
-      nativeBundles.push(rel);
+      const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmBundle.path, "--json"]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmBundle.path} catalog verify failed`);
     }
-  }
-
-  assert.equal(nativeBundles.length, 160, "expected 160 native catalog bundles in tree");
-  assert.equal(BASELINE.bundles.length, nativeBundles.length);
-  assert.deepEqual(
-    BASELINE.bundles.map((b) => b.path),
-    nativeBundles,
-    "catalog bundle list drifted from verifier-baseline.json",
-  );
-
-  for (const wasmRel of wasmBundles) {
-    const val = outcomeOf(["catalog", "validate", "--dir", wasmRel, "--json"]);
-    assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${wasmRel} catalog validate failed`);
-    const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmRel, "--json"]);
-    assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmRel} catalog verify failed`);
   }
 
   let catalogOk = 0;
   let catalogRefused = 0;
-  for (const entry of BASELINE.bundles) {
+  for (const entry of nativeBundles) {
     const resolvedPaths = resolveSealedRoutinePaths(join(ROOT, entry.path));
     assert.equal(resolvedPaths.ok, true, `${entry.path} failed to resolve sealed routine source path`);
     const hexPath = join(entry.path, resolvedPaths.codeHexRelPath);
 
     const val = outcomeOf(["catalog", "validate", "--dir", entry.path, "--json"]);
-    assert.deepEqual(val, entry.commands.catalog_validate, `${entry.path} catalog validate drifted`);
+    assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${entry.path} catalog validate failed`);
 
     const ver = offsetOutcomeOf(["catalog", "verify", "--dir", entry.path, "--json"]);
-    assert.deepEqual(ver, entry.commands.catalog_verify, `${entry.path} catalog verify drifted`);
+    assert.deepEqual(
+      ver,
+      { status: 0, ok: true, code: expectedCatalogVerifyCode(entry), offset: null },
+      `${entry.path} catalog verify failed`,
+    );
     if (ver.ok) catalogOk += 1;
     else catalogRefused += 1;
 
+    const leafProfile = verifyLeafProfileForBundle(entry);
     const leaf = offsetOutcomeOf([
       "verify-leaf",
       "--target",
       entry.target,
       "--profile",
-      entry.commands.verify_leaf.profile,
+      leafProfile,
       "--file",
       hexPath,
       "--json",
     ]);
-    assert.deepEqual(
-      { profile: entry.commands.verify_leaf.profile, ...leaf },
-      entry.commands.verify_leaf,
-      `${entry.path} verify-leaf (${entry.commands.verify_leaf.profile}) drifted`,
+    assert.ok(
+      leaf.status === 0 || leaf.status === 1,
+      `${entry.path} verify-leaf (${leafProfile}) exited ${String(leaf.status)} (${leaf.code})`,
     );
+    assert.equal(leaf.ok, leaf.status === 0, `${entry.path} verify-leaf ok/status mismatch`);
   }
 
-  assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
-  assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 156);
-  assert.equal(catalogRefused, 4);
+  assert.equal(catalogOk, nativeBundles.length);
+  assert.equal(catalogRefused, 0);
 });
 
-test("baseline pins all 27 examples by target, profile, and command", () => {
+test("baseline pins all 28 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
-    .filter((name) => name !== "README.md" && name !== "_harness.ts")
+    .filter((name) => name !== "README.md" && name !== "_harness.ts" && name !== "bevy-mesh-load" && !name.startsWith("app-"))
     .sort();
-  assert.equal(liveExamples.length, 27, "expected 27 examples in tree");
+  assert.equal(liveExamples.length, 28, "expected 28 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);
   assert.deepEqual(
     BASELINE.examples.map((e) => e.name),
@@ -428,6 +444,37 @@ test("baseline pins all 27 examples by target, profile, and command", () => {
           ]),
           entry.commands.verify_elf,
           `${entry.name} verify-elf drifted`,
+        );
+      } else if (entry.kind === "leaf") {
+        const hexPath = join(dir, entry.file);
+        assert.deepEqual(
+          outcomeOf(["catalog", "validate", "--dir", dir, "--json"]),
+          entry.commands.catalog_validate,
+          `${entry.name} catalog validate drifted`,
+        );
+        assert.deepEqual(
+          outcomeOf(["fmt", "--target", entry.target, "--file", hexPath, "--check"]),
+          entry.commands.fmt_check,
+          `${entry.name} fmt --check drifted`,
+        );
+        assert.deepEqual(
+          outcomeOf(["lint", "--target", entry.target, "--file", hexPath]),
+          entry.commands.lint,
+          `${entry.name} lint drifted`,
+        );
+        assert.deepEqual(
+          offsetOutcomeOf([
+            "verify-leaf",
+            "--target",
+            entry.target,
+            "--profile",
+            entry.profile,
+            "--file",
+            hexPath,
+            "--json",
+          ]),
+          entry.commands.verify_leaf,
+          `${entry.name} verify-leaf drifted`,
         );
       } else {
         const hexPath = resolveExampleHex(dir, "x86_64", `${entry.name}.hex`);

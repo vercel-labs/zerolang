@@ -13,13 +13,13 @@ import { X86_64_ARCH, archNormalizeReg } from "../arch/descriptor.ts";
 import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
 import { deriveX64FormKeyFromDecoded, deriveX64FormKeyFromOracle } from "./isa-policy.ts";
-import { ORACLE_NAME, decodeWithOracle } from "./oracle-x64.ts";
+import { ORACLE_NAME, decodeOneWithOracle, decodeWithOracle } from "./oracle-x64.ts";
 
 export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
-  field: "count" | "offset" | "length" | "class" | "operands" | "formKey";
+  field: "count" | "offset" | "length" | "class" | "operands" | "formKey" | "branchTarget";
   ours: string | number;
   oracle: string | number;
 };
@@ -34,6 +34,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "movsx", prefixes: ["movsx", "movsxd"] },
   { opClass: "lea", prefixes: ["lea"] },
   { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
+  { opClass: "adc", prefixes: ["adc"] },
   { opClass: "sbb", prefixes: ["sbb"] },
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },
@@ -61,7 +62,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "movaps", "movups", "movapd", "movupd", "movss", "movsd",
       "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
-      "movmskps", "movdqa", "movdqu", "movd", "movq",
+      "movmskps", "movdqa", "movdqu", "movd", "movq", "lddqu",
     ],
   },
   {
@@ -73,6 +74,9 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
       "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+      "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
+      "pabsb", "pabsw", "pabsd",
+      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld",
     ],
   },
   {
@@ -81,7 +85,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   },
   {
     opClass: "sse_cmp",
-    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd"],
+    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq", "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq", "ptest"],
   },
   {
     opClass: "sse_shuffle",
@@ -89,6 +93,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw",
     ],
   },
   {
@@ -101,9 +106,12 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
       "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+      "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
     ],
   },
-  { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb"] },
+  { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  { opClass: "crc32", prefixes: ["crc32"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
   { opClass: "popcnt", prefixes: ["popcnt"] },
@@ -151,15 +159,58 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
     ],
   },
-  { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
+  { opClass: "avx_bitmask", prefixes: ["vpmovmskb", "vmovmskps", "vmovmskpd"] },
   { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  {
+    opClass: "avx_fp",
+    prefixes: [
+      "vmovups", "vmovupd", "vmovaps", "vmovapd", "vmovss", "vmovsd",
+      "vmovlps", "vmovlpd", "vmovhps", "vmovhpd", "vmovhlps", "vmovlhps",
+      "vmovsldup", "vmovshdup", "vmovddup",
+      "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vaddss", "vaddsd", "vsubps", "vsubpd", "vsubss", "vsubsd",
+      "vmulps", "vmulpd", "vmulss", "vmulsd", "vdivps", "vdivpd", "vdivss", "vdivsd",
+      "vminps", "vminpd", "vminss", "vminsd", "vmaxps", "vmaxpd", "vmaxss", "vmaxsd",
+      "vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd",
+      "vcomiss", "vcomisd", "vucomiss", "vucomisd",
+      "vcmpps", "vcmppd", "vcmpss", "vcmpsd",
+      "vcvtsi2ss", "vcvtsi2sd", "vcvttss2si", "vcvttsd2si", "vcvtss2si", "vcvtsd2si",
+      "vcvtss2sd", "vcvtsd2ss", "vcvtps2pd", "vcvtpd2ps",
+      "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtdq2pd", "vcvtpd2dq", "vcvttpd2dq",
+      "vunpcklps", "vunpcklpd", "vunpckhps", "vunpckhpd",
+      "vshufps", "vshufpd", "vblendps", "vblendpd", "vpblendd",
+      "vroundps", "vroundpd", "vroundss", "vroundsd",
+      "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
+      "vpermilps", "vpermilpd", "vperm2f128", "vpermq", "vpermpd",
+      "vinsertf128", "vextractf128",
+    ],
+  },
+  {
+    opClass: "avx_fma",
+    prefixes: [
+      "vfmadd132", "vfmadd213", "vfmadd231",
+      "vfmsub132", "vfmsub213", "vfmsub231",
+      "vfnmadd132", "vfnmadd213", "vfnmadd231",
+      "vfnmsub132", "vfnmsub213", "vfnmsub231",
+    ],
+  },
+  { opClass: "shift_double", prefixes: ["shld", "shrd"] },
+  {
+    opClass: "sse_fp",
+    prefixes: [
+      "addpd", "mulpd", "subpd", "divpd", "minpd", "maxpd", "sqrtpd",
+      "cvtpd2ps", "cmppd", "shufpd", "unpcklpd", "unpckhpd", "movmskpd",
+    ],
+  },
   { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx"] },
+  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
-  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
+  { opClass: "evex_fp_arith", prefixes: ["vmulps", "vfmadd231ps"] },
+  { opClass: "evex_cvt", prefixes: ["vcvtph2ps", "vcvtdq2ps"] },
   { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsrldq", "vpsllvd"] },
   { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
   { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
@@ -177,11 +228,11 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
-export function classOfMnemonic(mnemonic: string, opClass: string): string {
-  const lower = mnemonic.toLowerCase();
-  if (lower.length === 0) {
-    return opClass;
-  }
+const CLASS_OF_MNEMONIC_MEMO: Map<string, Map<string, string>> = new Map();
+const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
+let classOfMnemonicMemoSize = 0;
+
+function computeClassOfMnemonic(lower: string, opClass: string): string {
   let bestClass = lower;
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
@@ -205,6 +256,29 @@ export function classOfMnemonic(mnemonic: string, opClass: string): string {
     }
   }
   return bestClass;
+}
+
+export function classOfMnemonic(mnemonic: string, opClass: string): string {
+  if (mnemonic.length === 0) {
+    return opClass;
+  }
+  let byOpClass = CLASS_OF_MNEMONIC_MEMO.get(mnemonic);
+  if (byOpClass !== undefined) {
+    const cached = byOpClass.get(opClass);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+  const result = computeClassOfMnemonic(mnemonic.toLowerCase(), opClass);
+  if (classOfMnemonicMemoSize < MAX_MNEMONIC_MEMO_ENTRIES) {
+    if (byOpClass === undefined) {
+      byOpClass = new Map<string, string>();
+      CLASS_OF_MNEMONIC_MEMO.set(mnemonic, byOpClass);
+    }
+    byOpClass.set(opClass, result);
+    classOfMnemonicMemoSize += 1;
+  }
+  return result;
 }
 
 type RegSpelling = { name: string; canonical: string; byte: boolean };
@@ -410,7 +484,14 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
       out.push({ offset: mine.offset, field: "length", ours: mine.length, oracle: theirs.length });
       continue;
     }
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass === "nop_66"
+            ? "nop"
+            : mine.opClass;
     const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
     if (theirClass !== expectedClass) {
       out.push({
@@ -454,6 +535,41 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
     }
   }
   return out;
+}
+
+/**
+ * Cross-checks a single primary-decoded x86-64 instruction at `offset` inside `bytes`
+ * against the independent oracle decoder without slicing `bytes`.
+ */
+export function crossCheckOneX64(
+  bytes: readonly number[],
+  offset: number,
+  ours: DecodedInsn,
+): CrossCheckResult {
+  const disassembled = decodeOneWithOracle(bytes, offset);
+  if (disassembled.ok === false) {
+    return {
+      ok: false,
+      code: "oracle-failed",
+      message:
+        "the second decoder could not decode the leaf at offset " +
+        String(disassembled.offset) +
+        ": " +
+        disassembled.message,
+      disagreements: [],
+    };
+  }
+  const disagreements = compareWithOracle([ours], [disassembled.insn]);
+  if (disagreements.length > 0) {
+    const first = disagreements[0] as Disagreement;
+    return {
+      ok: false,
+      code: "decoder-disagreement",
+      message: `decoders disagree at offset ${first.offset} on ${first.field}: ours ${first.ours}, oracle ${first.oracle}`,
+      disagreements,
+    };
+  }
+  return { ok: true, oracle: ORACLE_NAME, checked: 1 };
 }
 
 export function crossCheck(bytes: readonly number[], ours: readonly DecodedInsn[]): CrossCheckResult {

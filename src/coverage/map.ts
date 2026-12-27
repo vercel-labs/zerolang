@@ -13,19 +13,30 @@ import { createHash } from "node:crypto";
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
-import { placedRangeProblem, placementTargets, resolveBundle } from "../catalog/place.ts";
+import {
+  createCatalogSnapshotRegistry,
+  placedRangeProblem,
+  placementTargets,
+  resolveBundle,
+} from "../catalog/place.ts";
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { buildCfg } from "../verify/cfg.ts";
+import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import { hasElfMagic, type ElfLayout } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { discoverJumpTables } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
-import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmInsn as PrimaryWasmInsn,
+} from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 import {
   COVERAGE_MAP_SCHEMA,
@@ -582,10 +593,13 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     };
   }
 
-  if (hasElfMagic(project.app)) {
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const elfProvedDataRanges = hasElfMagic(project.app);
+  if (elfProvedDataRanges) {
     const verdict = verifyElfAgainstProject(project.app, project.dir, {
       layout: options.layout ?? "envelope",
       maxBssBytes: options.maxBssBytes,
+      catalogRegistry,
     });
     if (verdict.status === "refused") {
       return {
@@ -602,7 +616,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       return { ok: false, code: "project-invalid", message: verdict.message, offset: null };
     }
   } else {
-    const placed = placementTargets(project.app, project.file.ranges);
+    const placed = placementTargets(project.app, project.file.ranges, catalogRegistry);
     if (placed.ok === false) {
       return { ok: false, code: placed.code, message: placed.message, offset: null };
     }
@@ -611,9 +625,18 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       if (range.catalog !== undefined) continue;
       const bytes = usedBytes(project.app, range);
       if (bytes.length === 0) continue;
+      const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+      if (callerVaRes.ok === false) {
+        return {
+          ok: false,
+          code: callerVaRes.code,
+          message: callerVaRes.message,
+          offset: range.file_offset,
+        };
+      }
       const res = verifyLeaf(bytes, profile, {
         callerRangeId: range.range_id,
-        callerVa: range.file_offset,
+        callerVa: callerVaRes.vaddr,
         targets: placed.targets,
       });
       if (res.ok === false) {
@@ -633,6 +656,11 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
 
   for (let i = 0; i < project.file.ranges.length; i++) {
     const range = project.file.ranges[i] as RangeSpec;
+    // Only exclude `kind: "data"` from coverage when an ELF layout proved the range non-executable;
+    // raw images have no segment permissions, so every range counts as code.
+    if (elfProvedDataRanges && range.kind === "data") {
+      continue;
+    }
     if (rangeFilter !== null && range.range_id !== rangeFilter) {
       continue;
     }
@@ -641,7 +669,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     let catalogPin: CatalogPinInfo | null = null;
 
     if (range.catalog !== undefined) {
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return { ok: false, code: resolved.code, message: resolved.message, offset: range.file_offset };
       }
@@ -732,7 +760,10 @@ export function buildWasmCoverageMap(
   target: string,
   name: string,
   sourceMap: ByteSourceMap | null = null,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  funcSelector: string | null = null,
 ): CoverageMapResult {
+  const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
     return { ok: false, code: "cov-target-unsupported", message: "unsupported WebAssembly target " + target, offset: null };
   }
@@ -757,8 +788,39 @@ export function buildWasmCoverageMap(
     byteList.push(wasmBytes[i] as number);
   }
 
-  // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
-  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile });
+  const isMem64 = isWasm64Target(target);
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
+  if (primary.ok === false) {
+    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
+  }
+
+  // Resolve optional `--func` selector ONCE via the shared resolver before verifying, so
+  // verifier and coverage map are guaranteed to target the exact same function index.
+  let selectedFuncIndex: number | null = null;
+  if (funcSelector !== null && funcSelector.length > 0) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(primary.module, funcSelector);
+    if (resolvedSel.ok === false) {
+      return {
+        ok: false,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
+        offset: null,
+      };
+    }
+    selectedFuncIndex = resolvedSel.funcIndex;
+  }
+
+  const verified =
+    selectedFuncIndex !== null
+      ? verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+          funcSelector: selectedFuncIndex,
+        })
+      : verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+        });
   if (verified.ok === false) {
     return {
       ok: false,
@@ -768,12 +830,7 @@ export function buildWasmCoverageMap(
     };
   }
 
-  const isMem64 = isWasm64Target(target);
-  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64 });
-  if (primary.ok === false) {
-    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
-  }
-  const interp = decodeInterpWasmModule(wasmBytes);
+  const interp = decodeInterpWasmModule(wasmBytes, { features: normFeatures });
   if (interp.ok === false) {
     return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
   }
@@ -826,6 +883,9 @@ export function buildWasmCoverageMap(
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
     const pBody = primary.module.codes[ci]!;
+    if (selectedFuncIndex !== null && pBody.funcIndex !== selectedFuncIndex) {
+      continue;
+    }
     const iBody = interp.module.codes[ci]!;
     if (pBody.insns.length !== iBody.insns.length) {
       return {

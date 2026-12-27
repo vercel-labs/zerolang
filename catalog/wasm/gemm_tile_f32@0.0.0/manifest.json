@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/gemm_tile_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b3429a78b1cd6bf8a31273ba6e20e277d39482a322c3c0f79d8a8795fc1aa398",
+    "intent.md": "sha256:1a9dd3dd7f5141316becc750994dbdb20d66078c05a5bdd41bc012baaf03b9b6",
+    "src/wasm32/gemm_tile_f32.hex": "sha256:fcd45abb2daf63046112fad5c8da37a23e6d9de3b24dca34b45f4a0ec63af31a",
+    "tests/public.json": "sha256:abf9c31bf0910bd9191eb457707eaa8a5f4a9f0ebae778aa25887ddff2b0f9fb",
+    "wasm32/convention.md": "sha256:dc539e8f1b0db7f3010de94d2c42558a8ef9a88758785a5197743133338d2f98",
+    "wasm32/proof-card.md": "sha256:98f0b6e360e47eb0f49dff8937f24e75286745b85de5de8594abc9b2a55d6b22"
+  },
+  "bundle_digest": "sha256:9ef361c2d141723e70dc48e4d9dac4a578c39137196b59bf591a0764d5662927",
+  "tests_digest": "sha256:de557b96a623472a5a3b6e717bfc8bf200d6c1f942f45d27d5b338e28f523dcc"
+}

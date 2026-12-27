@@ -1,0 +1,31 @@
+; path-arm64/filename_valid_posix (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = name, x1 = len -> x0 = 1 if 1<=len<=255, no NUL or '/', and not "." or "..", else 0
+0000: 61 03 00 b4  ; cbz x1, fail
+0004: 3f fc 03 f1  ; cmp x1, #255
+0008: 28 03 00 54  ; b.hi fail
+000c: 3f 04 00 f1  ; cmp x1, #1
+0010: 81 00 00 54  ; b.ne chk2
+0014: 03 00 40 39  ; ldrb w3, [x0, #0]
+0018: 7f b8 00 71  ; cmp w3, #0x2e
+001c: 80 02 00 54  ; b.eq fail
+0020: 3f 08 00 f1  ; chk2: cmp x1, #2
+0024: e1 00 00 54  ; b.ne scan
+0028: 03 00 40 39  ; ldrb w3, [x0, #0]
+002c: 7f b8 00 71  ; cmp w3, #0x2e
+0030: 81 00 00 54  ; b.ne scan
+0034: 03 04 40 39  ; ldrb w3, [x0, #1]
+0038: 7f b8 00 71  ; cmp w3, #0x2e
+003c: 80 01 00 54  ; b.eq fail
+0040: 02 00 80 d2  ; scan: movz x2, #0
+0044: 5f 00 01 eb  ; loop: cmp x2, x1
+0048: e2 00 00 54  ; b.hs ok
+004c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0050: e3 00 00 34  ; cbz w3, fail
+0054: 7f bc 00 71  ; cmp w3, #0x2f
+0058: a0 00 00 54  ; b.eq fail
+005c: 42 04 00 91  ; add x2, x2, #1
+0060: f9 ff ff 17  ; b loop
+0064: 20 00 80 d2  ; ok: movz x0, #1
+0068: c0 03 5f d6  ; ret
+006c: 00 00 80 d2  ; fail: movz x0, #0
+0070: c0 03 5f d6  ; ret

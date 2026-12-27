@@ -565,6 +565,9 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
         if (rs !== 31) return failAt(bytes, offset, "exclusive load with Rs != 31");
         return okInsn(bytes, offset, (o0 === 1 ? "ldaxr" : "ldxr") + sfx, gpr(rd, is64, false) + ", " + base);
       }
+      if (rs !== 31 && (rs === rd || rs === rn)) {
+        return failAt(bytes, offset, "constrained unpredictable exclusive store (Rs overlaps Rt or Rn)");
+      }
       return okInsn(bytes, offset, (o0 === 1 ? "stlxr" : "stxr") + sfx, gpr(rs, false, false) + ", " + gpr(rd, is64, false) + ", " + base);
     }
     if (o2 === 0 && o1 === 1) {
@@ -582,6 +585,9 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
       if (lBit === 1) {
         if (rs !== 31 || rd === rt2) return failAt(bytes, offset, "invalid ldxp");
         return okInsn(bytes, offset, o0 === 1 ? "ldaxp" : "ldxp", gpr(rd, is64, false) + ", " + gpr(rt2, is64, false) + ", " + base);
+      }
+      if (rs !== 31 && (rs === rd || rs === rt2 || rs === rn)) {
+        return failAt(bytes, offset, "constrained unpredictable pair exclusive store (Rs overlaps Rt, Rt2, or Rn)");
       }
       return okInsn(
         bytes,

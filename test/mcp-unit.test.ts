@@ -581,10 +581,11 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
       no_cache: true,
     }),
   );
-  assert.equal(proveRes.status, 0);
+  assert.equal(proveRes.status, 1);
   const proveJson = JSON.parse(proveRes.stdout) as JsonObject;
-  assert.equal(proveJson["ok"], true);
-  assert.equal(proveJson["verdict"], "EMITTED");
+  assert.equal(proveJson["ok"], false);
+  assert.equal(proveJson["verdict"], "UNPROVED");
+  assert.equal(proveJson["code"], "prove-no-solver");
   assert.equal(proveJson["experimental"], "prove");
 
   // Flag-shaped file path stays a literal file path, never triggers Usage help text
@@ -727,10 +728,11 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
           no_cache: true,
         }),
       );
-      assert.equal(pRes.status, 0, ctModel + " prove: " + pRes.stdout + pRes.stderr);
+      assert.equal(pRes.status, 1, ctModel + " prove: " + pRes.stdout + pRes.stderr);
       const pJson = JSON.parse(pRes.stdout) as JsonObject;
-      assert.equal(pJson["ok"], true);
-      assert.equal(pJson["verdict"], "EMITTED");
+      assert.equal(pJson["ok"], false);
+      assert.equal(pJson["verdict"], "UNPROVED");
+      assert.equal(pJson["code"], "prove-no-solver");
       assert.equal(pJson["target"], "wasm64");
     }
 
@@ -761,10 +763,11 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
         no_cache: true,
       }),
     );
-    assert.equal(archRes.status, 0, "arch=wasm64 prove: " + archRes.stdout + archRes.stderr);
+    assert.equal(archRes.status, 1, "arch=wasm64 prove: " + archRes.stdout + archRes.stderr);
     const archJson = JSON.parse(archRes.stdout) as JsonObject;
-    assert.equal(archJson["ok"], true);
-    assert.equal(archJson["verdict"], "EMITTED");
+    assert.equal(archJson["ok"], false);
+    assert.equal(archJson["verdict"], "UNPROVED");
+    assert.equal(archJson["code"], "prove-no-solver");
     assert.equal(archJson["target"], "wasm64");
   } finally {
     rmSync(dir, { recursive: true, force: true });

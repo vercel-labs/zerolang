@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 09                                                 ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                 ; function section
+0015: 01 00                                                 ; 1 func: type 0
+0017: 05 04                                                 ; memory section
+0019: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001d: 07 14                                                 ; export section
+001f: 02                                                    ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0029: 07 73 70 61 6e 5f 65 71 00 00                         ; export "span_eq" func 0
+0033: 0a 8c 01                                              ; code section
+0036: 01                                                    ; 1 body
+0037: 89 01                                                 ; body size
+0039: 01 03 7f                                              ; 3 i32 locals: 4=i, 5=pa, 6=pb
+003c: 20 01 20 03 47 04 40 41 00 0f 0b                      ; if a_len != b_len return 0
+0047: 20 01 41 80 20 4b 04 40 41 00 0f 0b                   ; guard a_len >u 4096 yield 0
+0053: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b       ; guard a_ptr >u 65536 - a_len yield 0
+0063: 20 02 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b       ; guard b_ptr >u 65536 - a_len yield 0
+0073: 02 40                                                 ; block $done
+0075: 03 40                                                 ; loop $scan
+0077: 20 04 20 01 4f 0d 01                                  ; i >=u a_len break $done
+007e: 20 00 20 04 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; pa = a_ptr + i; guard pa >=u 65536 yield 0
+0090: 20 02 20 04 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b ; pb = b_ptr + i; guard pb >=u 65536 yield 0
+00a2: 20 05 2d 00 00 20 06 2d 00 00 47                      ; mem[pa] != mem[pb]
+00ad: 04 40 41 00 0f 0b                                     ; mismatch return 0
+00b3: 20 04 41 01 6a 21 04                                  ; i += 1
+00ba: 0c 00                                                 ; br $scan
+00bc: 0b                                                    ; end loop
+00bd: 0b                                                    ; end block
+00be: 41 01 0f                                              ; return 1
+00c1: 0b                                                    ; end

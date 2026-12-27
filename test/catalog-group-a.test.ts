@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -114,7 +114,9 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
     assert.equal(report.id, spec.id);
     assert.equal(report.version, spec.version);
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 6);
+    const expectedFiles =
+      6 + (existsSync(join(dir, "spec.json")) ? 1 : 0) + (existsSync(join(dir, "proof", "x86_64", "proof.json")) ? 1 : 0);
+    assert.equal(report.checkedFiles, expectedFiles);
     assert.deepEqual(report.errors, []);
 
     const contractRes = runCli(["catalog", "validate", "--contract", join(dir, "contract.json"), "--json"]);

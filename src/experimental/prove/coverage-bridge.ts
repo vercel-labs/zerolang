@@ -26,6 +26,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import { dirname, join, resolve } from "node:path";
 
 import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
 
 function asNum(v: JsonValue | null): number | null {
   return v !== null && v.kind === "num" && Number.isSafeInteger(v.value) ? v.value : null;
@@ -51,6 +52,8 @@ import { loadProject, testsDigest } from "../../project/project.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
   verifyProofReceiptSeal,
+  type ProofAssumptionEntry,
+  type ProofAssumedCalleeSeal,
   type ProofPathArm,
   type ProofPathCoverage,
   type ProofSealPayload,
@@ -121,7 +124,7 @@ export type ProofOverlayOptions = {
   imageByteLength?: number | null;
 };
 
-function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
+export function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
   const obj = asObj(v);
   if (obj === null) return null;
   const checked = asBool(objGet(obj, "checked"));
@@ -264,7 +267,7 @@ function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | 
   };
 }
 
-function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields | null {
+export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields | null {
   const cm = asString(objGet(root, "concurrency_model"));
   if (cm === null) return null;
   const sm = asBool(objGet(root, "shared_memory"));
@@ -277,6 +280,41 @@ function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields |
   if (sm === null || ac === null || ps === null || bc === null || ea === null || pa === null || hm === null) {
     return null;
   }
+  let ownSha: string | null | undefined = undefined;
+  const rawOwnSha = objGet(root, "ownership_partition_sha256");
+  if (rawOwnSha !== null) {
+    if (rawOwnSha.kind === "null") {
+      ownSha = null;
+    } else {
+      const s = asString(rawOwnSha);
+      if (s === null) return null;
+      ownSha = s;
+    }
+  }
+  let rgSha: string | null | undefined = undefined;
+  const rawRgSha = objGet(root, "rely_guarantee_sha256");
+  if (rawRgSha !== null) {
+    if (rawRgSha.kind === "null") {
+      rgSha = null;
+    } else {
+      const s = asString(rawRgSha);
+      if (s === null) return null;
+      rgSha = s;
+    }
+  }
+  let parsedAssumptions: readonly string[] | undefined = undefined;
+  const rawAssumptions = objGet(root, "assumptions");
+  if (rawAssumptions !== null) {
+    const arr = asArr(rawAssumptions);
+    if (arr === null) return null;
+    const assumptions: string[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = asString(arr[i] ?? null);
+      if (s === null) return null;
+      assumptions.push(s);
+    }
+    parsedAssumptions = assumptions;
+  }
   return {
     concurrency_model: cm,
     shared_memory: sm,
@@ -286,7 +324,98 @@ function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields |
     entry_abi_granted: ea,
     ptr_align: pa,
     host_memory_model_unverified: hm,
+    ...(ownSha !== undefined ? { ownership_partition_sha256: ownSha } : {}),
+    ...(rgSha !== undefined ? { rely_guarantee_sha256: rgSha } : {}),
+    ...(parsedAssumptions !== undefined ? { assumptions: parsedAssumptions } : {}),
   };
+}
+
+/**
+ * Extracts and validates `assumption_ledger` from a receipt object for seal verification.
+ * Returns `{ ok: true, ledger: null }` when absent and `{ ok: false }` when malformed or empty.
+ */
+export function parseAssumptionLedgerFromReceipt(
+  root: JsonObject,
+): { ok: true; ledger: ProofAssumptionEntry[] | null } | { ok: false; message: string } {
+  const node = objGet(root, "assumption_ledger");
+  if (node === null) return { ok: true, ledger: null };
+  const arr = asArr(node);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "receipt assumption_ledger must be a non-empty array" };
+  }
+  const out: ProofAssumptionEntry[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const eo = asObj(arr[i] ?? null);
+    if (eo === null) {
+      return { ok: false, message: `receipt assumption_ledger[${String(i)}] must be an object` };
+    }
+    const eid = asString(objGet(eo, "id"));
+    const ecat = asString(objGet(eo, "category"));
+    const eattested = asBool(objGet(eo, "attested"));
+    const esum = asString(objGet(eo, "summary"));
+    if (
+      eid === null ||
+      eid.length === 0 ||
+      (ecat !== "platform" &&
+        ecat !== "model_exclusion" &&
+        ecat !== "hardware_timing" &&
+        ecat !== "fp_env") ||
+      eattested === null ||
+      esum === null ||
+      esum.length === 0
+    ) {
+      return { ok: false, message: `receipt assumption_ledger[${String(i)}] has invalid fields` };
+    }
+    out.push({
+      id: eid,
+      category: ecat,
+      attested: eattested,
+      summary: esum,
+    });
+  }
+  return { ok: true, ledger: out };
+}
+
+/**
+ * Extracts and validates `assumed_callees` from a receipt object for seal verification
+ * and conditional-proof classification. Returns `{ ok: true, callees: null }` when absent,
+ * `{ ok: false }` when malformed or empty.
+ */
+export function parseAssumedCalleesFromReceipt(
+  root: JsonObject,
+): { ok: true; callees: ProofAssumedCalleeSeal[] | null } | { ok: false; message: string } {
+  const node = objGet(root, "assumed_callees");
+  if (node === null) return { ok: true, callees: null };
+  const arr = asArr(node);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "assumed_callees must be a non-empty array when present" };
+  }
+  const out: ProofAssumedCalleeSeal[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const obj = asObj(arr[i] ?? null);
+    if (obj === null) {
+      return { ok: false, message: `assumed_callees[${String(i)}] must be an object` };
+    }
+    const fi = asNum(objGet(obj, "func_index"));
+    const specSha = asString(objGet(obj, "spec_sha256"));
+    const hintsNode = objGet(obj, "hints_sha256");
+    if (fi === null || !Number.isInteger(fi) || fi < 0) {
+      return { ok: false, message: `assumed_callees[${String(i)}].func_index must be a non-negative integer` };
+    }
+    if (specSha === null || !/^sha256:[0-9a-f]{64}$/.test(specSha)) {
+      return { ok: false, message: `assumed_callees[${String(i)}].spec_sha256 must be a sha256 digest` };
+    }
+    let hintsSha: string | null = null;
+    if (hintsNode === null || hintsNode.kind === "null") {
+      hintsSha = null;
+    } else if (hintsNode.kind === "str" && /^sha256:[0-9a-f]{64}$/.test(hintsNode.value)) {
+      hintsSha = hintsNode.value;
+    } else {
+      return { ok: false, message: `assumed_callees[${String(i)}].hints_sha256 must be null or a sha256 digest` };
+    }
+    out.push({ func_index: fi, spec_sha256: specSha, hints_sha256: hintsSha });
+  }
+  return { ok: true, callees: out };
 }
 
 function readBoundedFileBytes(
@@ -337,7 +466,7 @@ function targetMatchesReceipt(mapTarget: string, receiptTarget: string): boolean
   return false;
 }
 
-function extractProofSubject(root: JsonObject): ProofSubject | null {
+export function extractProofSubject(root: JsonObject): ProofSubject | null {
   const so = asObj(objGet(root, "subject"));
   if (so === null) return null;
   const img = asString(objGet(so, "image_sha256"));
@@ -362,7 +491,7 @@ function extractProofSubject(root: JsonObject): ProofSubject | null {
   };
 }
 
-function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
+export function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
   const po = asObj(objGet(root, "path_coverage"));
   if (po === null) return null;
   const mode = asString(objGet(po, "mode"));
@@ -398,7 +527,7 @@ function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
   return { mode, feasible_insns, feasible_arms, infeasible_arms, unknown_arms };
 }
 
-function checkCompleteVcs(root: JsonObject): { ok: true } | { ok: false; reason: string } {
+export function checkCompleteVcs(root: JsonObject): { ok: true } | { ok: false; reason: string } {
   const vcs = asArr(objGet(root, "vcs"));
   if (vcs === null || vcs.length === 0) return { ok: false, reason: "missing-vcs" };
   let proofCount = 0;
@@ -538,10 +667,31 @@ export function buildProofCoverageOverlay(
     }
     const overlay = routineOverlays.get(matchedRoutine.range_id)!;
 
-    // Rule 3: profile !== smt-only and valid verdict check (SIDE_CHANNEL_PROVED still must pass
+    // Rule 3: profile !== smt-only, active solver ran, and valid verdict check (SIDE_CHANNEL_PROVED still must pass
     // spec binding, solver trust, non-cached check, and HMAC seal verification below!)
+    const receiptSolver = asString(objGet(root, "solver"));
+    const receiptSolverMode = asString(objGet(root, "solver_mode"));
+    if (receiptSolver === "none" || receiptSolverMode === "none") {
+      audits.push({ path: pPath, status: "rejected", reason: "no-solver-ran", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     if (profile === "smt-only") {
       audits.push({ path: pPath, status: "rejected", reason: "smt-only-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
+    const receiptConcurrencyModel = asString(objGet(root, "concurrency_model"));
+    const parsedAssumed = parseAssumedCalleesFromReceipt(root);
+    if (!parsedAssumed.ok) {
+      audits.push({ path: pPath, status: "rejected", reason: "invalid-assumed-callees", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
+    const receiptAssumedCallees = parsedAssumed.callees;
+    if (
+      verdict === "CONDITIONAL_PROVED" ||
+      isConditionalConcurrencyModel(receiptConcurrencyModel) ||
+      (receiptAssumedCallees !== null && receiptAssumedCallees.length > 0)
+    ) {
+      audits.push({ path: pPath, status: "rejected", reason: "conditional-proof-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
     const isSideChannelOnly = verdict === "SIDE_CHANNEL_PROVED";
@@ -598,6 +748,12 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedLedger = parseAssumptionLedgerFromReceipt(root);
+    if (!parsedLedger.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const threadsSeal = parseThreadsSealFromReceipt(root);
     const sealPayload: ProofSealPayload = {
       schema: asString(objGet(root, "schema")) ?? "",
@@ -625,6 +781,8 @@ export function buildProofCoverageOverlay(
       subject,
       path_coverage: pathCoverage,
       threads: threadsSeal,
+      assumed_callees: receiptAssumedCallees,
+      assumption_ledger: parsedLedger.ledger,
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

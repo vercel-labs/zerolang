@@ -488,5 +488,6 @@ test("PR 1 fail-closed gates refuse wasm64 across every unimplemented consumer (
   );
   const pv = verifyProject({ projectDir: fakeProjDir, verifierVersion: "test" });
   assert.equal(pv.ok, false);
-  assert.equal(pv.code, "target-not-implemented", pv.message);
+  assert.notEqual(pv.code, "target-not-implemented", pv.message);
+  assert.equal(pv.code, "memory-limit-exceeded", pv.message);
 });

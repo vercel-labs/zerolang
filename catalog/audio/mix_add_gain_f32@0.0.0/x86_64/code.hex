@@ -1,0 +1,12 @@
+0000: 48 89 f8             ; mov rax,rdi
+0003: 48 85 d2             ; test rdx,rdx
+0006: 74 1d                ; je 0x25
+0008: 31 c9                ; xor ecx,ecx
+000a: f3 0f 10 0c 8e       ; movss xmm1,DWORD PTR [rsi+rcx*4]
+000f: f3 0f 59 c8          ; mulss xmm1,xmm0
+0013: f3 0f 58 0c 8f       ; addss xmm1,DWORD PTR [rdi+rcx*4]
+0018: f3 0f 11 0c 8f       ; movss DWORD PTR [rdi+rcx*4],xmm1
+001d: 48 ff c1             ; inc rcx
+0020: 48 39 d1             ; cmp rcx,rdx
+0023: 72 e5                ; jb 0x0a
+0025: c3                   ; ret

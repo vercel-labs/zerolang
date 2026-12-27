@@ -268,6 +268,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: catalog-tarball
+          path: dist-assets
+
+      - uses: actions/download-artifact@v4
+        with:
           name: release-notes
           path: notes
 
@@ -276,7 +281,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l
-          sha256sum zero-* guest-exec-* > CHECKSUMS.txt
+          sha256sum zero-* guest-exec-* catalog.tar.gz > CHECKSUMS.txt
           cat CHECKSUMS.txt
           sha256sum -c CHECKSUMS.txt
 
@@ -307,6 +312,11 @@ jobs:
           pattern: guest-exec-*
           path: dist-assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalog-tarball
+          path: dist-assets
 
       - uses: actions/download-artifact@v4
         with:

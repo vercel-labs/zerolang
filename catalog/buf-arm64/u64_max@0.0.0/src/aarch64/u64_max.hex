@@ -1,0 +1,12 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 5f 00 01 eb ; loop: cmp x2, x1
+000c: e2 00 00 54 ; b.hs done
+0010: 04 78 62 f8 ; ldr x4, [x0, x2, lsl #3]
+0014: 9f 00 03 eb ; cmp x4, x3
+0018: 49 00 00 54 ; b.ls next
+001c: e3 03 04 aa ; mov x3, x4
+0020: 42 04 00 91 ; next: add x2, x2, #1
+0024: f9 ff ff 17 ; b loop
+0028: e0 03 03 aa ; done: mov x0, x3
+002c: c0 03 5f d6 ; ret

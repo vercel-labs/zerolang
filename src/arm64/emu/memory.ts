@@ -76,6 +76,8 @@ export class EmuMemory {
   public timedOut: boolean = false;
   /** Page indices originally mapped as executable image code (`fileOffset !== null`). */
   public readonly verifiedExecPages: Set<number> = new Set<number>();
+  /** Page indices originally mapped as immutable guard pages (`PERM_NONE`). */
+  public readonly guardPages: Set<number> = new Set<number>();
   /** Executable pages whose protections or mappings were modified at runtime (mprotect/munmap/mmap). */
   public readonly taintedExecPages: Set<number> = new Set<number>();
   /** Set to true when any executable image page is re-protected writable/unmapped/remapped or a writable page becomes executable. */
@@ -105,7 +107,44 @@ export class EmuMemory {
       for (let i = 0; i < numPages; i++) {
         this.verifiedExecPages.add(startPage + i);
       }
+    } else if (perms === PERM_NONE && size > 0) {
+      const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+      const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+      for (let i = 0; i < numPages; i++) {
+        this.guardPages.add(startPage + i);
+      }
     }
+  }
+
+  /**
+   * Returns true when `[base, base + size)` overlaps any originally mapped executable image page
+   * or immutable guard page. Iterates the smaller set so huge ranges complete in bounded time.
+   */
+  public overlapsProtectedPage(base: number, size: number): boolean {
+    if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
+      return false;
+    }
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    if (numPages <= 0) return false;
+    const endPage: number = startPage + numPages;
+    const protectedCount: number = this.verifiedExecPages.size + this.guardPages.size;
+    if (numPages <= protectedCount) {
+      for (let i = 0; i < numPages; i++) {
+        const idx: number = startPage + i;
+        if (this.verifiedExecPages.has(idx) || this.guardPages.has(idx)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const idx of this.verifiedExecPages) {
+      if (idx >= startPage && idx < endPage) return true;
+    }
+    for (const idx of this.guardPages) {
+      if (idx >= startPage && idx < endPage) return true;
+    }
+    return false;
   }
 
   /** Returns true when `addr` lies on an untainted executable page and no runtime code tampering occurred. */
@@ -113,6 +152,15 @@ export class EmuMemory {
     if (this.execCodeTampered) return false;
     const idx: number = Math.floor(addr / EMU_PAGE_SIZE);
     return !this.taintedExecPages.has(idx);
+  }
+
+  /** Reads one byte at `addr` without mutating fault state or firing watchpoints, or `-1`. */
+  public peekByte(addr: number): number {
+    if (addr < 0 || !Number.isSafeInteger(addr)) return -1;
+    const idx: number = Math.floor(addr / EMU_PAGE_SIZE);
+    const page = this.pages.get(idx);
+    if (page === undefined || (page.perms & PERM_R) === 0 || page.data.length < EMU_PAGE_SIZE) return -1;
+    return page.data[addr & EMU_PAGE_MASK] as number;
   }
 
   /** Reads the 4-byte little-endian instruction word at `addr` without mutating fault state, or `-1`. */
@@ -133,6 +181,44 @@ export class EmuMemory {
 
   public hasPage(pageIndex: number): boolean {
     return this.pages.has(pageIndex);
+  }
+
+  /**
+   * Maps `[base, base + size)` strictly into fresh, currently-unmapped, page-aligned pages.
+   * Refuses without modifying any page if any page in the range is already mapped (including
+   * read-only or `PERM_NONE` guard pages) or if arguments are not page-aligned safe integers.
+   */
+  public mapFreshPages(base: number, size: number, perms: number, countTowardsRss: boolean = true): boolean {
+    if (
+      !Number.isSafeInteger(base) ||
+      !Number.isSafeInteger(size) ||
+      base < EMU_PAGE_SIZE ||
+      size <= 0 ||
+      base % EMU_PAGE_SIZE !== 0 ||
+      size % EMU_PAGE_SIZE !== 0 ||
+      !Number.isSafeInteger(base + size)
+    ) {
+      return false;
+    }
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = size / EMU_PAGE_SIZE;
+    const maxPages: number = Math.ceil(this.maxBytes / EMU_PAGE_SIZE);
+    if (numPages <= 0 || numPages > maxPages + 64) {
+      return false;
+    }
+    if (countTowardsRss && perms !== PERM_NONE && numPages > maxPages) {
+      return false;
+    }
+    for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
+      if (this.pages.has(startPage + i)) {
+        return false;
+      }
+    }
+    return this.mapPages(base, size, perms, countTowardsRss);
   }
 
   /** Maps `[base, base + size)` (page-aligned) with `perms`. Guard pages (`PERM_NONE`) allocate no backing data beyond a shared zero sentinel. */
@@ -322,10 +408,13 @@ export class EmuMemory {
           break;
         }
       }
-      if (free) break;
+      if (free) {
+        if (candidate + aligned > 0x70000000) return -1;
+        break;
+      }
       if (candidate >= 0x70000000) return -1;
     }
-    if (!this.mapPages(candidate, aligned, perms, true)) {
+    if (!this.mapFreshPages(candidate, aligned, perms, true)) {
       return -1;
     }
     this.mmapCursor = candidate + aligned + EMU_PAGE_SIZE; // Leave a 1-page gap.

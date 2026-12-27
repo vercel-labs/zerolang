@@ -516,7 +516,7 @@ test("Gate 0 live Z3: exact millisecond timeout (-t:<ms>) and CLI solved_queries
   assert.equal(nv.reduction_checked, false);
   assert.equal(nv.solved_query_digests[0], nv.sha256);
 
-  // 3. `--solver none` (EMITTED) records 0 solved queries and null digest
+  // 3. `--solver none` (UNPROVED, exit 1) records 0 solved queries and null digest
   const emitRes = runZero([
     "--experimental=prove", "prove",
     "--hex", join(FIXTURES, "0grep-is_ascii_word_byte.hex"),
@@ -524,9 +524,11 @@ test("Gate 0 live Z3: exact millisecond timeout (-t:<ms>) and CLI solved_queries
     "--hints", join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json"),
     "--solver", "none",
   ]);
-  assert.equal(emitRes.status, 0, emitRes.stdout + emitRes.stderr);
-  const ej = JSON.parse(emitRes.stdout) as { verdict: string; solved_query_set_sha256: string | null; solved_queries: unknown[] };
-  assert.equal(ej.verdict, "EMITTED");
+  assert.equal(emitRes.status, 1, emitRes.stdout + emitRes.stderr);
+  const ej = JSON.parse(emitRes.stdout) as { ok: boolean; verdict: string; code: string; solved_query_set_sha256: string | null; solved_queries: unknown[] };
+  assert.equal(ej.ok, false);
+  assert.equal(ej.verdict, "UNPROVED");
+  assert.equal(ej.code, "prove-no-solver");
   assert.equal(ej.solved_query_set_sha256, null);
   assert.equal(ej.solved_queries.length, 0);
 });

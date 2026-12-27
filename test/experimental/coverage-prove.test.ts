@@ -21,12 +21,15 @@ import { buildCovRawFile, computeCovRawRunId, serializeCovRawFile } from "../../
 import { buildProjectCoverageMap, buildWasmCoverageMap } from "../../src/coverage/map.ts";
 import {
   buildEntryWitnessPathCoverage,
+  buildProofAssumptionLedger,
   buildProofSubject,
   computeProofReceiptSeal,
   routineOnlyPathCoverage,
+  type ProofAssumptionEntry,
   type ProofPathCoverage,
   type ProofSealPayload,
 } from "../../src/experimental/prove/attestation.ts";
+import { buildProofCoverageOverlay } from "../../src/experimental/prove/coverage-bridge.ts";
 import { PROOF_RECEIPT_SCHEMA } from "../../src/experimental/prove/types.ts";
 import { loadProject, testsDigest } from "../../src/project/project.ts";
 import { KEY_PATH_ENV, openEvaluatorKey } from "../../src/receipt/key.ts";
@@ -82,6 +85,7 @@ function makeSignedReceipt(opts: {
   profile?: string;
   solverTrusted?: boolean;
   cacheHit?: boolean;
+  assumptionLedger?: readonly ProofAssumptionEntry[];
 }): string {
   const lowering =
     opts.target === "linux-x86_64"
@@ -153,6 +157,7 @@ function makeSignedReceipt(opts: {
     side_channel: sideChannel,
     subject,
     path_coverage: opts.pathCoverage,
+    ...(opts.assumptionLedger !== undefined ? { assumption_ledger: opts.assumptionLedger } : {}),
   };
   const seal = opts.key !== null ? computeProofReceiptSeal(payload, opts.key) : null;
   return JSON.stringify({
@@ -228,6 +233,7 @@ function makeSignedReceipt(opts: {
     side_channel: sideChannel,
     subject,
     path_coverage: opts.pathCoverage,
+    ...(opts.assumptionLedger !== undefined ? { assumption_ledger: opts.assumptionLedger } : {}),
     seal,
   });
 }
@@ -808,7 +814,7 @@ test("security regression: proof-aware --min-covered gate refuses truncated, cra
           complete: overrides.complete,
           truncated: overrides.truncated,
           saturated: false,
-          tool_version: "0.18.0",
+          tool_version: "0.18.2",
           backend: "arm64-emu-fuzz",
         },
         entries: [{ range_id: routine.range_id, test_entries: 0, fuzz_entries: 5 }],
@@ -958,5 +964,71 @@ test("security regression: proof-aware --min-covered gate refuses truncated, cra
     const okGateJson = JSON.parse(okGate.stdout) as { ok: boolean; code: string };
     assert.equal(okGateJson.ok, true);
     assert.equal(okGateJson.code, "ok");
+  });
+});
+
+test("regression: coverage bridge accepts sealed receipts carrying assumption_ledger and rejects tampered assumption_ledger", () => {
+  withTempKey((work, key) => {
+    const wasmPath = join(work, "dup.wasm");
+    writeFileSync(wasmPath, WASM32_TWO_IDENTICAL);
+    const mapRes = buildWasmCoverageMap(WASM32_TWO_IDENTICAL, "wasm32-core", wasmPath);
+    assert.equal(mapRes.ok, true);
+    if (!mapRes.ok) throw new Error("unreachable");
+    const r0 = mapRes.map.routines[0]!;
+    const specPath = join(work, "spec.json");
+    const specText = JSON.stringify({ schema: "zerolang-spec-v1", spec: "ledger-cov" });
+    writeFileSync(specPath, specText, "utf8");
+    const specSha = "sha256:" + createHash("sha256").update(specText, "utf8").digest("hex");
+
+    const ledger = buildProofAssumptionLedger({
+      target: "wasm32",
+      sideChannelChecked: false,
+      fpModel: null,
+    });
+    const goodPath = join(work, "good-ledger.receipt.json");
+    const goodJson = makeSignedReceipt({
+      target: "wasm32",
+      imageSha256: mapRes.map.image_sha256,
+      sliceOffset: r0.file_offset,
+      sliceLength: r0.used_length,
+      wasmFuncIndex: 0,
+      specSha256: specSha,
+      pathCoverage: buildEntryWitnessPathCoverage({
+        feasibleInsns: r0.insns.map((x) => x.image_offset),
+        feasibleArms: [],
+        infeasibleArms: [],
+        unknownArms: [],
+      }),
+      key,
+      assumptionLedger: ledger,
+    });
+    writeFileSync(goodPath, goodJson, "utf8");
+
+    const okMerged = buildProofCoverageOverlay(mapRes.map, {
+      proofPaths: [goodPath],
+      specPath,
+      evaluatorKey: key,
+    });
+    assert.equal(okMerged.ok, true);
+    if (!okMerged.ok) throw new Error("unreachable");
+    assert.equal(okMerged.overlay.audits[0]?.status, "proved", `expected proved, got ${JSON.stringify(okMerged.overlay.audits[0])}`);
+    assert.equal(okMerged.overlay.routines.get(r0.range_id)?.routine_spec_proved, true);
+
+    // Negative: tampering `assumption_ledger` without resealing MUST lose gate-grade credit.
+    const tampered = JSON.parse(goodJson) as Record<string, unknown>;
+    tampered.assumption_ledger = ledger.map((e) => ({ ...e, attested: true }));
+    const badPath = join(work, "bad-ledger.receipt.json");
+    writeFileSync(badPath, JSON.stringify(tampered), "utf8");
+
+    const badMerged = buildProofCoverageOverlay(mapRes.map, {
+      proofPaths: [badPath],
+      specPath,
+      evaluatorKey: key,
+    });
+    assert.equal(badMerged.ok, true);
+    if (!badMerged.ok) throw new Error("unreachable");
+    assert.equal(badMerged.overlay.audits[0]?.status, "claimed");
+    assert.equal(badMerged.overlay.audits[0]?.reason, "unsealed-or-invalid-seal");
+    assert.equal(badMerged.overlay.routines.get(r0.range_id)?.routine_spec_proved, false);
   });
 });

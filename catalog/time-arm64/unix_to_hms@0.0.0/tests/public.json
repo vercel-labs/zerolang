@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "midnight", "buffers": {}, "params": { "sec_of_day": 0 }, "returns": { "packed": 0 } },
+    { "name": "00_00_01", "buffers": {}, "params": { "sec_of_day": 1 }, "returns": { "packed": 1 } },
+    { "name": "00_01_00", "buffers": {}, "params": { "sec_of_day": 60 }, "returns": { "packed": 256 } },
+    { "name": "01_00_00", "buffers": {}, "params": { "sec_of_day": 3600 }, "returns": { "packed": 65536 } },
+    { "name": "noon", "buffers": {}, "params": { "sec_of_day": 43200 }, "returns": { "packed": 786432 } },
+    { "name": "14_35_42", "buffers": {}, "params": { "sec_of_day": 52542 }, "returns": { "packed": 926506 } },
+    { "name": "23_59_59", "buffers": {}, "params": { "sec_of_day": 86399 }, "returns": { "packed": 1522491 } }
+  ]
+}

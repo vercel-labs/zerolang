@@ -43,7 +43,7 @@ test("0grep-count_lf_sse2 proves natively on x64-ir-v1 with verified scalar tail
     "--json",
     ...(hasZ3 ? ["--solver", "z3", "--timeout-ms", "45000"] : ["--solver", "none"]),
   ]);
-  assert.equal(res.status, 0, `0grep-count_lf_sse2 failed: ${res.stdout}\n${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-count_lf_sse2 failed: ${res.stdout}\n${res.stderr}`);
   const j = JSON.parse(res.stdout) as {
     ok: boolean;
     verdict: string;
@@ -62,7 +62,8 @@ test("0grep-count_lf_sse2 proves natively on x64-ir-v1 with verified scalar tail
       }
     }
   } else {
-    assert.equal(j.verdict, "EMITTED");
+    assert.equal(j.ok, false);
+    assert.equal(j.verdict, "UNPROVED");
   }
 
   if (hasZ3) {

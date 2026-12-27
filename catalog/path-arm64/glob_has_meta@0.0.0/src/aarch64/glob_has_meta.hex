@@ -1,0 +1,28 @@
+; path-arm64/glob_has_meta (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pat, x1 = len -> x0 = 1 if pat has any unescaped glob meta ('*', '?', '[', ']'), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 62 02 00 54  ; b.hs ret_zero
+0010: 04 68 62 38  ; ldrb w4, [x0, x2]
+0014: 63 00 00 b4  ; cbz x3, not_esc
+0018: 03 00 80 d2  ; movz x3, #0
+001c: 0d 00 00 14  ; b next
+0020: 9f 70 01 71  ; not_esc: cmp w4, #0x5c
+0024: 61 00 00 54  ; b.ne chk_meta
+0028: 23 00 80 d2  ; movz x3, #1
+002c: 09 00 00 14  ; b next
+0030: 9f a8 00 71  ; chk_meta: cmp w4, #0x2a
+0034: 60 01 00 54  ; b.eq ret_one
+0038: 9f fc 00 71  ; cmp w4, #0x3f
+003c: 20 01 00 54  ; b.eq ret_one
+0040: 9f 6c 01 71  ; cmp w4, #0x5b
+0044: e0 00 00 54  ; b.eq ret_one
+0048: 9f 74 01 71  ; cmp w4, #0x5d
+004c: a0 00 00 54  ; b.eq ret_one
+0050: 42 04 00 91  ; next: add x2, x2, #1
+0054: ed ff ff 17  ; b loop
+0058: 00 00 80 d2  ; ret_zero: movz x0, #0
+005c: c0 03 5f d6  ; ret
+0060: 20 00 80 d2  ; ret_one: movz x0, #1
+0064: c0 03 5f d6  ; ret

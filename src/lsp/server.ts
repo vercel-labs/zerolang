@@ -22,6 +22,7 @@
 import { readSync, writeSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
+import type { WasmTargetId } from "../wasm/types.ts";
 import {
   analyze,
   applyChange,
@@ -35,6 +36,10 @@ import {
   offsetPreviewAtMap,
   PREVIEW_COMMAND,
   referencesAtMap,
+  resolveLspWasmTarget,
+  wasmDiagnosticsFromMap,
+  wasmHoverAtMap,
+  wasmTargetForDocument,
   type Diagnostic,
   type Document,
   type Hover,
@@ -45,6 +50,17 @@ import {
   type Position,
   type Range,
 } from "./handlers.ts";
+import { parseHexWithMap } from "../verify/source-map.ts";
+import {
+  completionItemJson,
+  completionsAtPosition,
+  documentSymbolJson,
+  documentSymbolsForMap,
+  fixWasmSizesCodeAction,
+  formatDocumentEdits,
+  quickFixActionJson,
+  textEditJson,
+} from "./editor-features.ts";
 import {
   encodeFrame,
   errorResponse,
@@ -60,10 +76,51 @@ import {
   type JsonValue,
 } from "./protocol.ts";
 
+export const PROVE_RANGE_COMMAND = "zero.proveRange";
+
+/**
+ * Optional read-only proof integration hook injected exclusively by `src/cli.ts` when
+ * `--experimental=prove` is opted in. `src/lsp/` never imports `src/experimental/`.
+ */
+export type LspProofHook = {
+  diagnosticsForDocument(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
+  ): Diagnostic[];
+  hoverSummaryForPosition(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    position: Position,
+    arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
+  ): string | null;
+  onDidSave(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
+  ): Diagnostic[];
+  onDidClose(uri: string): void;
+  proveRange(
+    uri: string,
+    text: string | null,
+    line: number | null,
+    arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
+  ): JsonObject;
+};
+
 export type ServerState = {
   documents: Map<string, Document>;
   shutdownRequested: boolean;
   arch?: ArchDescriptor;
+  wasmTarget?: WasmTargetId | null;
+  proofHook?: LspProofHook;
 };
 
 function serverArch(state: ServerState): ArchDescriptor {
@@ -246,7 +303,7 @@ function documentMap(document: Document): ByteSourceMap | null {
 }
 
 /** Sends the diagnostics for one open document, if the document is open. */
-function publishFor(state: ServerState, uri: string, write: Writer): void {
+function publishFor(state: ServerState, uri: string, write: Writer, saved = false): void {
   const document = state.documents.get(uri);
   if (document === undefined) {
     write(JSON.stringify(notification("textDocument/publishDiagnostics", {
@@ -256,10 +313,30 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
     })));
     return;
   }
+  const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
   const docArch = archForDocument(document.text, serverArch(state));
-  const analysis = analyze(document.text, uri, docArch);
-  document.map = analysis.map;
-  const diagnostics = diagnosticsFromAnalysis(document.text, analysis, docArch).map(diagnosticJson);
+  let docMap: ByteSourceMap | null;
+  let allDiags: Diagnostic[];
+  if (docWasmTarget !== null) {
+    const framed = parseHexWithMap(document.text, uri);
+    docMap = framed.ok ? framed.map : null;
+    document.map = docMap;
+    allDiags = wasmDiagnosticsFromMap(document.text, docMap, framed.ok ? null : framed.error, docWasmTarget);
+  } else {
+    const analysis = analyze(document.text, uri, docArch);
+    docMap = analysis.map;
+    document.map = docMap;
+    allDiags = diagnosticsFromAnalysis(document.text, analysis, docArch);
+  }
+  if (state.proofHook !== undefined) {
+    const proofDiags = saved
+      ? state.proofHook.onDidSave(uri, document.text, docMap, docArch, docWasmTarget)
+      : state.proofHook.diagnosticsForDocument(uri, document.text, docMap, docArch, docWasmTarget);
+    for (let i = 0; i < proofDiags.length; i++) {
+      allDiags.push(proofDiags[i] as Diagnostic);
+    }
+  }
+  const diagnostics = allDiags.map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -267,7 +344,27 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
   })));
 }
 
-function initializeResult(version: string): JsonObject {
+function initializeResult(version: string, hasProofHook = false): JsonObject {
+  if (hasProofHook) {
+    return {
+      capabilities: {
+        textDocumentSync: {
+          openClose: true,
+          change: 2,
+          save: { includeText: true },
+        },
+        hoverProvider: true,
+        definitionProvider: true,
+        referencesProvider: true,
+        codeActionProvider: true,
+        documentFormattingProvider: true,
+        documentSymbolProvider: true,
+        completionProvider: { triggerCharacters: [";", ":", " "] },
+        executeCommandProvider: { commands: [PREVIEW_COMMAND, PROVE_RANGE_COMMAND] },
+      },
+      serverInfo: { name: SERVER_NAME, version },
+    };
+  }
   return {
     capabilities: {
       textDocumentSync: 2,
@@ -275,6 +372,9 @@ function initializeResult(version: string): JsonObject {
       definitionProvider: true,
       referencesProvider: true,
       codeActionProvider: true,
+      documentFormattingProvider: true,
+      documentSymbolProvider: true,
+      completionProvider: { triggerCharacters: [";", ":", " "] },
       executeCommandProvider: { commands: [PREVIEW_COMMAND] },
     },
     serverInfo: { name: SERVER_NAME, version },
@@ -313,13 +413,20 @@ export function handleMessage(
       const initOpts = field(params, "initializationOptions");
       const targetName = stringField(initOpts, "target");
       if (targetName !== null) {
-        const resolved = archById(targetName);
-        if (resolved === null) {
-          return fail(INVALID_PARAMS, "unknown target: " + targetName);
+        const resolvedWasm = resolveLspWasmTarget(targetName);
+        if (resolvedWasm !== null) {
+          state.wasmTarget = resolvedWasm;
+          state.arch = DEFAULT_ARCH;
+        } else {
+          const resolved = archById(targetName);
+          if (resolved === null) {
+            return fail(INVALID_PARAMS, "unknown target: " + targetName);
+          }
+          state.arch = resolved;
+          state.wasmTarget = null;
         }
-        state.arch = resolved;
       }
-      write(JSON.stringify(resultResponse(id, initializeResult(version))));
+      write(JSON.stringify(resultResponse(id, initializeResult(version, state.proofHook !== undefined))));
       return null;
     }
     if (method === "shutdown") {
@@ -334,9 +441,29 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "hover needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const hover = document === undefined
-        ? null
-        : hoverAtMap(documentMap(document), position, archForDocument(document.text, serverArch(state)));
+      let hover: Hover | null = null;
+      if (document !== undefined) {
+        const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
+        const docArch = archForDocument(document.text, serverArch(state));
+        const map = documentMap(document);
+        hover = docWasmTarget !== null ? wasmHoverAtMap(map, position, docWasmTarget) : hoverAtMap(map, position, docArch);
+        if (state.proofHook !== undefined) {
+          const proofSummary = state.proofHook.hoverSummaryForPosition(uri, document.text, map, position, docArch, docWasmTarget);
+          if (proofSummary !== null && proofSummary.length > 0) {
+            if (hover !== null) {
+              hover = {
+                contents: { kind: "markdown", value: hover.contents.value + "\n\n---\n\n" + proofSummary },
+                range: hover.range,
+              };
+            } else {
+              hover = {
+                contents: { kind: "markdown", value: proofSummary },
+                range: { start: { line: position.line, character: 0 }, end: { line: position.line, character: 1 } },
+              };
+            }
+          }
+        }
+      }
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -378,16 +505,88 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const actions: JsonValue[] = [];
       if (document !== undefined) {
-        const docArch = archForDocument(document.text, serverArch(state));
-        for (const action of codeActionsAtMap(documentMap(document), uri, range, docArch)) {
-          actions.push(codeActionJson(action));
+        const map = documentMap(document);
+        const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
+        if (docWasmTarget === null) {
+          const docArch = archForDocument(document.text, serverArch(state));
+          for (const action of codeActionsAtMap(map, uri, range, docArch)) {
+            actions.push(codeActionJson(action));
+          }
+        }
+        const fixSizes = fixWasmSizesCodeAction(uri, document.text, map);
+        if (fixSizes !== null) {
+          actions.push(quickFixActionJson(fixSizes));
         }
       }
       write(JSON.stringify(resultResponse(id, actions)));
       return null;
     }
+    if (method === "textDocument/formatting") {
+      const uri = readUri(params);
+      if (uri === null) {
+        return fail(INVALID_PARAMS, "formatting needs a textDocument uri");
+      }
+      const document = state.documents.get(uri);
+      const edits: JsonValue[] = [];
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const edit of formatDocumentEdits(document.text, documentMap(document), docArch)) {
+          edits.push(textEditJson(edit));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, edits)));
+      return null;
+    }
+    if (method === "textDocument/documentSymbol") {
+      const uri = readUri(params);
+      if (uri === null) {
+        return fail(INVALID_PARAMS, "documentSymbol needs a textDocument uri");
+      }
+      const document = state.documents.get(uri);
+      const symbols: JsonValue[] = [];
+      if (document !== undefined) {
+        for (const sym of documentSymbolsForMap(document.text, documentMap(document))) {
+          symbols.push(documentSymbolJson(sym));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, symbols)));
+      return null;
+    }
+    if (method === "textDocument/completion") {
+      const uri = readUri(params);
+      const position = readPosition(field(params, "position"));
+      if (uri === null || position === null) {
+        return fail(INVALID_PARAMS, "completion needs a textDocument uri and a position");
+      }
+      const document = state.documents.get(uri);
+      const items: JsonValue[] = [];
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const item of completionsAtPosition(document.text, documentMap(document), position, docArch)) {
+          items.push(completionItemJson(item));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, items)));
+      return null;
+    }
     if (method === "workspace/executeCommand") {
       const command = stringField(params, "command");
+      if (command === PROVE_RANGE_COMMAND && state.proofHook !== undefined) {
+        const list = field(params, "arguments");
+        const first = Array.isArray(list) && list.length > 0 ? (list[0] as JsonValue) : undefined;
+        const reqUri = stringField(first, "uri");
+        if (reqUri === null || reqUri.length === 0) {
+          return fail(INVALID_PARAMS, "proveRange takes {uri, line?}");
+        }
+        const line = integerField(first, "line");
+        const document = state.documents.get(reqUri);
+        const docText = document !== undefined ? document.text : null;
+        const docWasmTarget = document !== undefined ? wasmTargetForDocument(document.text, state.wasmTarget ?? null) : (state.wasmTarget ?? null);
+        const docArch = document !== undefined ? archForDocument(document.text, serverArch(state)) : serverArch(state);
+        const payload = state.proofHook.proveRange(reqUri, docText, line, docArch, docWasmTarget);
+        write(JSON.stringify(resultResponse(id, payload)));
+        return null;
+      }
       if (command !== PREVIEW_COMMAND) {
         return fail(INVALID_PARAMS, "unknown command: " + (command === null ? "(none)" : command));
       }
@@ -413,7 +612,7 @@ export function handleMessage(
       return null;
     }
     if (method === "textDocument/didOpen" || method === "textDocument/didChange" ||
-      method === "textDocument/didClose") {
+      method === "textDocument/didSave" || method === "textDocument/didClose") {
       return fail(INVALID_REQUEST, method + " is a notification");
     }
     if (method === "exit" || method === "initialized") {
@@ -466,12 +665,33 @@ export function handleMessage(
     publishFor(state, uri, write);
     return null;
   }
+  if (method === "textDocument/didSave") {
+    const uri = readUri(params);
+    if (uri === null) {
+      return null;
+    }
+    const current = state.documents.get(uri);
+    const savedText = stringField(params, "text");
+    if (current !== undefined) {
+      if (savedText !== null && savedText !== current.text) {
+        state.documents.set(uri, { uri, text: savedText, version: current.version });
+      }
+      publishFor(state, uri, write, true);
+    } else if (savedText !== null) {
+      state.documents.set(uri, { uri, text: savedText, version: 0 });
+      publishFor(state, uri, write, true);
+    }
+    return null;
+  }
   if (method === "textDocument/didClose") {
     const uri = readUri(params);
     if (uri === null) {
       return null;
     }
     state.documents.delete(uri);
+    if (state.proofHook !== undefined) {
+      state.proofHook.onDidClose(uri);
+    }
     publishFor(state, uri, write);
     return null;
   }
@@ -493,8 +713,19 @@ function parseBody(body: string): JsonObject | null {
  * Serves the process's stdin and stdout until an `exit` notification or the end of input.
  * One process-wide server, started once by the `lsp` command.
  */
-export function runLspServer(version: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
-  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false, arch };
+export function runLspServer(
+  version: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+  proofHook?: LspProofHook,
+  wasmTarget: WasmTargetId | null = null,
+): number {
+  const state: ServerState = {
+    documents: new Map<string, Document>(),
+    shutdownRequested: false,
+    arch,
+    wasmTarget,
+    ...(proofHook !== undefined ? { proofHook } : {}),
+  };
   let buffer: Buffer = Buffer.alloc(0);
 
   const write: Writer = (payload: string) => {

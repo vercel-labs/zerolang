@@ -1410,6 +1410,9 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           srcWidth: opWidth,
         });
       }
+      if (rs !== 31 && (rs === rt || rs === rn)) {
+        return fail("undecodable", offset, bytes, "constrained unpredictable exclusive store (Rs overlaps Rt or Rn)");
+      }
       const wsName = arm64GprName(rs, false, false);
       const opName = (o0 === 1 ? "stlxr" : "stxr") + sizeSuffix;
       return makeInsn(offset, bytes, "atomic", opName, {
@@ -1472,6 +1475,14 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           opWidth,
           srcWidth: opWidth,
         });
+      }
+      if (rs !== 31 && (rs === rt || rs === rt2 || rs === rn)) {
+        return fail(
+          "undecodable",
+          offset,
+          bytes,
+          "constrained unpredictable pair exclusive store (Rs overlaps Rt, Rt2, or Rn)",
+        );
       }
       const wsName = arm64GprName(rs, false, false);
       return makeInsn(offset, bytes, "atomic", o0 === 1 ? "stlxp" : "stxp", {
@@ -3037,7 +3048,7 @@ export function decodeArm64Word(word: number, offset: number, bytes: readonly nu
  * Decodes a byte sequence as fixed 4-byte little-endian AArch64 instructions.
  * Fails closed on unaligned lengths, reserved bits, or unrecognized words.
  */
-export function decodeArm64Leaf(bytes: readonly number[]): DecodeResult {
+export function decodeArm64Leaf(bytes: readonly number[], maxInsns?: number): DecodeResult {
   if ((bytes.length & 3) !== 0) {
     const alignedOffset = bytes.length - (bytes.length & 3);
     return fail(
@@ -3049,6 +3060,14 @@ export function decodeArm64Leaf(bytes: readonly number[]): DecodeResult {
   }
   const insns: DecodedInsn[] = [];
   for (let offset = 0; offset < bytes.length; offset += 4) {
+    if (maxInsns !== undefined && insns.length >= maxInsns) {
+      return fail(
+        "instruction-budget-exceeded",
+        offset,
+        bytes,
+        `instruction count exceeds ${String(maxInsns)}-instruction budget`,
+      );
+    }
     const word = readArm64Word(bytes, offset);
     const result = decodeArm64Word(word, offset, bytes);
     if ("ok" in result && result.ok === false) {

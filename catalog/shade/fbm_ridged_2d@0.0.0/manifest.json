@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/fbm_ridged_2d",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:24ef0bca1dd68704d3b4f5a75c5b17f1ac94651041dab5f985af0934dc566604",
+    "intent.md": "sha256:d64277a2462fbd4a4120d5c30343e67312341741fd37e0af39e46e512715f588",
+    "tests/public.json": "sha256:1e62d92b713dfa323a146025bc332f6ad7ed3bdceba8f606ab90a5f19b037dbe",
+    "x86_64/code.hex": "sha256:5e50d00fb2019b671383ee4c76e13051ec0a7fd1ed9cd2bf0fddd6c0ca324dac",
+    "x86_64/convention.md": "sha256:6fad75af6c6262c59154f71e2ff342e3d1e7a8c7aee5334f654eadac19edd22d",
+    "x86_64/proof-card.md": "sha256:6f580041ddfac019c0168a921bde01eb8d7bc9fac91db7a16482da15b4a673d3"
+  },
+  "bundle_digest": "sha256:396979267b5d2ab2d38bcf7a457b582e199973598c4b434cd50a900cabc9900d",
+  "tests_digest": "sha256:5986f266cbae8fa75eb30fb0614c45f4f931d0a8664a4bcf19c1d29f635179c4"
+}

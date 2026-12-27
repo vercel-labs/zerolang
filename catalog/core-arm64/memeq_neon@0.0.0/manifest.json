@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-arm64/memeq_neon",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:67aebf696ac7c1afdf4c1d4ec1b3e1d5bedf77f32c1ac9eaf3730588a275f377",
+    "aarch64/proof-card.md": "sha256:26a0b1dd6aeeeabc49673f1a4fc60040e3e38a636c19bf144828e9c3785e8924",
+    "contract.json": "sha256:a42b81f701ad3cf27a3d52af827093ab4c694b0941a8e33a7db09df85267f348",
+    "intent.md": "sha256:a01b9a8d22eafc1f165dad1e0ead66ff42f666def6963b66d918432e47531486",
+    "src/aarch64/memeq_neon.hex": "sha256:ae95b37a9ab290a2674378040999ce95117a827e39642741899ce9e5466e231b",
+    "tests/public.json": "sha256:6cbdcdfddce830aec6ec4364db3e5f30f85527463e8c2ddfaf4b128b08f18103"
+  },
+  "bundle_digest": "sha256:6280942aaebe14b37773ea3a7c762df6cd57490ce07abd5e22c77c15ba19a009",
+  "tests_digest": "sha256:175ffe59fa347cce6aa8b7bd60ba988f90f9fa5b582bf6b4ef39eacefe0cb4f7"
+}

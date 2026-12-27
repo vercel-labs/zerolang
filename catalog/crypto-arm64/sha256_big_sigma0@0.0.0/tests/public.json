@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0_0x0",
+      "params": {
+        "x": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "vec_1_0x1",
+      "params": {
+        "x": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x40080400"
+        }
+      }
+    },
+    {
+      "name": "vec_2_0xffffffff",
+      "params": {
+        "x": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffff"
+        }
+      }
+    },
+    {
+      "name": "vec_3_0x6a09e667",
+      "params": {
+        "x": {
+          "u64": "0x6a09e667"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xce20b47e"
+        }
+      }
+    },
+    {
+      "name": "vec_4_0x510e527f",
+      "params": {
+        "x": {
+          "u64": "0x510e527f"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x7ef0e1a9"
+        }
+      }
+    },
+    {
+      "name": "vec_5_0xdeadbeef",
+      "params": {
+        "x": {
+          "u64": "0xdeadbeef"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xb62e25ac"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; func section
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 memory, min=1 max=1
+001b: 07 17                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory"
+0027: 0a 65 6e 63 6f 64 65 5f 6f 6e 65 00 00             ; export "encode_one"
+0034: 0a e3 01                                           ; code section
+0037: 01                                                 ; 1 body
+0038: e0 01                                              ; body size
+003a: 00                                                 ; 0 extra locals
+003b: 20 00 41 fc ff 03 4b                               ; dst >u 65532
+0042: 04 40 41 7f 0f 0b                                  ; guard dst >u 65532 yield -1
+0048: 20 01 41 ff 00 4d                                  ; cp <=u 0x7f
+004e: 04 40                                              ; guard 1-byte
+0050: 20 00 20 01 3a 00 00                               ; dst[0] = cp
+0057: 41 01 0f                                           ; yield 1
+005a: 0b                                                 ; end guard
+005b: 20 01 41 ff 0f 4d                                  ; cp <=u 0x7ff
+0061: 04 40                                              ; guard 2-byte
+0063: 20 00 20 01 41 06 76 41 c0 01 72 3a 00 00          ; dst[0] = (cp >> 6) | 0xc0
+0071: 20 00 20 01 41 3f 71 41 80 01 72 3a 00 01          ; dst[1] = (cp & 0x3f) | 0x80
+007f: 41 02 0f                                           ; yield 2
+0082: 0b                                                 ; end guard
+0083: 20 01 41 ff ff 03 4d                               ; cp <=u 0xffff
+008a: 04 40                                              ; guard 3-byte
+008c: 20 01 41 0b 76 41 1b 46                            ; (cp >> 11) == 0x1b (surrogate)
+0094: 04 40 41 7f 0f 0b                                  ; guard surrogate yield -1
+009a: 20 00 20 01 41 0c 76 41 e0 01 72 3a 00 00          ; dst[0] = (cp >> 12) | 0xe0
+00a8: 20 00 20 01 41 06 76 41 3f 71 41 80 01 72 3a 00 01 ; dst[1]
+00b9: 20 00 20 01 41 3f 71 41 80 01 72 3a 00 02          ; dst[2]
+00c7: 41 03 0f                                           ; yield 3
+00ca: 0b                                                 ; end guard
+00cb: 20 01 41 ff ff c3 00 4b                            ; cp >u 0x10ffff (0x10ffff signed LEB = ff ff 43)
+00d3: 04 40 41 7f 0f 0b                                  ; guard > 0x10ffff yield -1
+00d9: 20 00 20 01 41 12 76 41 f0 01 72 3a 00 00          ; dst[0] = (cp >> 18) | 0xf0
+00e7: 20 00 20 01 41 0c 76 41 3f 71 41 80 01 72 3a 00 01 ; dst[1]
+00f8: 20 00 20 01 41 06 76 41 3f 71 41 80 01 72 3a 00 02 ; dst[2]
+0109: 20 00 20 01 41 3f 71 41 80 01 72 3a 00 03          ; dst[3]
+0117: 41 04                                              ; yield 4
+0119: 0b                                                 ; end

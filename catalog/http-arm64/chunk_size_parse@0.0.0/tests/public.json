@@ -1,0 +1,260 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "zero_crlf",
+      "buffers": {
+        "buf": "300d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "chunk_size": 0
+      }
+    },
+    {
+      "name": "lower_hex",
+      "buffers": {
+        "buf": "31610d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "chunk_size": 26
+      }
+    },
+    {
+      "name": "upper_hex",
+      "buffers": {
+        "buf": "46460d0a626f6479"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "chunk_size": 255
+      }
+    },
+    {
+      "name": "mixed_hex_ext",
+      "buffers": {
+        "buf": "3166343b6578743d310d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "chunk_size": 500
+      }
+    },
+    {
+      "name": "leading_zeros_ok",
+      "buffers": {
+        "buf": "303030610d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "chunk_size": 10
+      }
+    },
+    {
+      "name": "max_13_digits",
+      "buffers": {
+        "buf": "666666666666666666666666660d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "chunk_size": 4503599627370495
+      }
+    },
+    {
+      "name": "overflow_14_digits",
+      "buffers": {
+        "buf": "31303030303030303030303030300d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "missing_crlf",
+      "buffers": {
+        "buf": "3161"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "cr_only",
+      "buffers": {
+        "buf": "31610d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "lf_only",
+      "buffers": {
+        "buf": "31610a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "cr_bad_follow",
+      "buffers": {
+        "buf": "31610d78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "semi_without_digits",
+      "buffers": {
+        "buf": "3b6578740d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "leading_space_bad",
+      "buffers": {
+        "buf": "2031300d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    },
+    {
+      "name": "non_hex_bad",
+      "buffers": {
+        "buf": "31670d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "chunk_size": -1
+      }
+    }
+  ]
+}

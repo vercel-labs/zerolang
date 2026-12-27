@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_ok",
+      "params": {
+        "status": 0
+      },
+      "returns": {
+        "exit_code": 0
+      }
+    },
+    {
+      "name": "pos_1",
+      "params": {
+        "status": 1
+      },
+      "returns": {
+        "exit_code": 1
+      }
+    },
+    {
+      "name": "pos_42",
+      "params": {
+        "status": 42
+      },
+      "returns": {
+        "exit_code": 42
+      }
+    },
+    {
+      "name": "pos_255",
+      "params": {
+        "status": 255
+      },
+      "returns": {
+        "exit_code": 255
+      }
+    },
+    {
+      "name": "pos_256_clamped",
+      "params": {
+        "status": 256
+      },
+      "returns": {
+        "exit_code": 1
+      }
+    },
+    {
+      "name": "enoent_neg2",
+      "params": {
+        "status": 4294967294
+      },
+      "returns": {
+        "exit_code": 2
+      }
+    },
+    {
+      "name": "eacces_neg13",
+      "params": {
+        "status": 4294967283
+      },
+      "returns": {
+        "exit_code": 126
+      }
+    },
+    {
+      "name": "domain_min_neg1016",
+      "params": {
+        "status": 4294966280
+      },
+      "returns": {
+        "exit_code": 2
+      }
+    },
+    {
+      "name": "domain_max_neg1001",
+      "params": {
+        "status": 4294966295
+      },
+      "returns": {
+        "exit_code": 2
+      }
+    },
+    {
+      "name": "domain_above_neg1000",
+      "params": {
+        "status": 4294966296
+      },
+      "returns": {
+        "exit_code": 1
+      }
+    },
+    {
+      "name": "domain_below_neg1017",
+      "params": {
+        "status": 4294966279
+      },
+      "returns": {
+        "exit_code": 1
+      }
+    },
+    {
+      "name": "other_errno_neg1",
+      "params": {
+        "status": 4294967295
+      },
+      "returns": {
+        "exit_code": 1
+      }
+    }
+  ]
+}

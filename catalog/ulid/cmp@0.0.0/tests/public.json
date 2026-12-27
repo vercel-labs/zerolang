@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "equal_ulids", "buffers": { "a": "017f22e279b07cc398c4dc0c0c07398f", "b": "017f22e279b07cc398c4dc0c0c07398f" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "order": { "u64": "0x0" } } },
+    { "name": "lt_earlier_ts", "buffers": { "a": "017f22e279afffffffffffffffffffff", "b": "017f22e279b000000000000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "order": { "u64": "0xffffffffffffffff" } } },
+    { "name": "gt_later_rand", "buffers": { "a": "017f22e279b000000000000000000002", "b": "017f22e279b000000000000000000001" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "order": { "u64": "0x1" } } },
+    { "name": "unsigned_byte_0x80_gt_0x7f", "buffers": { "a": "80000000000000000000000000000000", "b": "7fffffffffffffffffffffffffffffff" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "order": { "u64": "0x1" } } }
+  ]
+}

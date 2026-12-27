@@ -1,0 +1,225 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "30000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "31000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "nine",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x9"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "39000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "ten",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0xa"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "61000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "fifteen",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0xf"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "66000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "sixteen",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x10"
+        }
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "31300000000000000000000000000000"
+      }
+    },
+    {
+      "name": "deadbeef",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0xdeadbeef"
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "64656164626565660000000000000000"
+      }
+    },
+    {
+      "name": "all_digits",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x123456789abcdef"
+        }
+      },
+      "returns": {
+        "written": 15
+      },
+      "post": {
+        "dst": "31323334353637383961626364656600"
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "written": 16
+      },
+      "post": {
+        "dst": "38303030303030303030303030303030"
+      }
+    },
+    {
+      "name": "uint64_max",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "val": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "written": 16
+      },
+      "post": {
+        "dst": "66666666666666666666666666666666"
+      }
+    }
+  ]
+}

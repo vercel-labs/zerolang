@@ -7,7 +7,10 @@
  * dependencies.
  */
 import {
+  normalizeRelaxedSimdMode,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
+  type RelaxedSimdMode,
   type WasmFuncType,
 } from "../types.ts";
 import type {
@@ -158,8 +161,11 @@ import {
   type BreakpointSpec,
   type DebugHooks,
   type FrameSnapshot,
+  type HostCallMeter,
   type HostFunc,
+  type HostFuncResult,
   type HostGlobal,
+  type HostMeterResult,
   type ImportEntry,
   type InstantiateOptions,
   type InterferenceOptions,
@@ -326,6 +332,7 @@ export type WasmInstance = {
   module: WasmModule;
   limits: RuntimeLimits;
   hooks: DebugHooks | null;
+  relaxedSimdMode: RelaxedSimdMode;
   hostFuncs: (HostFunc | null)[];
   moduleTypes: NumericFuncType[];
   funcTypes: NumericFuncType[];
@@ -416,13 +423,32 @@ function funcTypesEqual(a: NumericFuncType, b: NumericFuncType): boolean {
   return true;
 }
 
-function findImport(imports: ImportEntry[] | null, mod: string, name: string): ImportEntry | null {
-  if (imports === null) return null;
+function buildImportIndex(imports: ImportEntry[] | null): Map<string, Map<string, ImportEntry>> | null {
+  if (imports === null || imports.length === 0) return null;
+  const byMod = new Map<string, Map<string, ImportEntry>>();
   for (let i = 0; i < imports.length; i++) {
     const entry = imports[i] as ImportEntry;
-    if (entry.module === mod && entry.name === name) return entry;
+    let modMap = byMod.get(entry.module);
+    if (modMap === undefined) {
+      modMap = new Map<string, ImportEntry>();
+      byMod.set(entry.module, modMap);
+    }
+    if (!modMap.has(entry.name)) {
+      modMap.set(entry.name, entry);
+    }
   }
-  return null;
+  return byMod;
+}
+
+function lookupImport(
+  index: Map<string, Map<string, ImportEntry>> | null,
+  mod: string,
+  name: string,
+): ImportEntry | null {
+  if (index === null) return null;
+  const modMap = index.get(mod);
+  if (modMap === undefined) return null;
+  return modMap.get(name) ?? null;
 }
 
 function evalConstExpr(expr: ConstInsn[], globals: RuntimeGlobal[]): WasmValue | null {
@@ -483,7 +509,16 @@ export function instantiateModule(
   mod: WasmModule,
   options: InstantiateOptions | null = null,
 ): InstantiateResult {
-  const validated = validateWasmModule(mod);
+  const featErr = unsupportedWasmFeatureMessage(options !== null ? options.features : null);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      error: "wasm-feature-unsupported",
+      detail: featErr,
+      trap: null,
+    };
+  }
+  const validated = validateWasmModule(mod, options !== null ? options.features : null);
   if (!validated.ok) {
     return {
       ok: false,
@@ -508,10 +543,19 @@ export function instantiateModule(
   const tables: RuntimeTable[] = [];
   let totalTableElements = 0;
 
-  // 1. Resolve imports.
+  // 1. Resolve imports in O(N + M) time and charge import linking against bounded fuel budgets.
+  if (limits.fuel >= 0 && mod.imports.length > limits.fuel) {
+    return {
+      ok: false,
+      error: "fuel-exhausted",
+      detail: `module declares ${String(mod.imports.length)} imports, exceeding fuel budget ${String(limits.fuel)}`,
+      trap: null,
+    };
+  }
+  const importIndex = buildImportIndex(imports);
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i] as WasmModule["imports"][number];
-    const provided = findImport(imports, imp.module, imp.name);
+    const provided = lookupImport(importIndex, imp.module, imp.name);
     if (provided === null) {
       return {
         ok: false,
@@ -907,6 +951,7 @@ export function instantiateModule(
     module: mod,
     limits,
     hooks,
+    relaxedSimdMode: normalizeRelaxedSimdMode(options !== null ? options.relaxedSimdMode : null),
     hostFuncs,
     moduleTypes,
     funcTypes,
@@ -1139,10 +1184,13 @@ function makeCallFrame(
   body: WasmFuncBody,
   fnType: NumericFuncType,
   argStackStart: number,
+  stackBase: number = argStackStart,
+  freedLocals: number = 0,
 ): CallFrame | null {
   const paramCount = fnType.params.length;
   const totalLocals = paramCount + body.localCount;
-  if (totalLocals > inst.limits.maxValueStack || inst.activeLocals + totalLocals > inst.limits.maxValueStack) {
+  const netActiveLocals = Math.max(0, inst.activeLocals - freedLocals);
+  if (totalLocals > inst.limits.maxValueStack || netActiveLocals + totalLocals > inst.limits.maxValueStack) {
     return null;
   }
   const localTag = new Uint8Array(totalLocals);
@@ -1171,7 +1219,7 @@ function makeCallFrame(
     body,
     pc: 0,
     returnArity: fnType.results.length,
-    stackBase: argStackStart,
+    stackBase,
     localTag,
     localA,
     localB,
@@ -1182,7 +1230,7 @@ function makeCallFrame(
         kind: 2,
         targetPc: body.insns.length,
         arity: fnType.results.length,
-        stackHeight: argStackStart,
+        stackHeight: stackBase,
       },
     ],
   };
@@ -1719,24 +1767,29 @@ export function step(inst: WasmInstance): StepResult {
         break;
 
       case 0x10: // call
-      case 0x11: {
-        // call_indirect
+      case 0x11: // call_indirect
+      case 0x12: // return_call
+      case 0x13: {
+        // return_call_indirect
+        const isTail = op === 0x12 || op === 0x13;
+        const isIndirect = op === 0x11 || op === 0x13;
+        const savedSp = inst.sp;
         let calleeIdx = insn.immA;
-        if (op === 0x11) {
+        if (isIndirect) {
           const wantType = inst.moduleTypes[insn.immA] as NumericFuncType;
           const tbl = inst.tables[insn.immB];
           inst.sp -= 1;
           const elemIdx = inst.valA[inst.sp] as number;
           if (tbl === undefined || elemIdx >= tbl.len) {
-            return makeTrap(inst, frame, insn, "out-of-bounds-table-access", `call_indirect index ${elemIdx} out of bounds`);
+            return makeTrap(inst, frame, insn, "out-of-bounds-table-access", `${isTail ? "return_call_indirect" : "call_indirect"} index ${elemIdx} out of bounds`);
           }
           if ((tbl.b[elemIdx] as number) === 0) {
-            return makeTrap(inst, frame, insn, "undefined-element", `call_indirect table slot ${elemIdx} is null`);
+            return makeTrap(inst, frame, insn, "undefined-element", `${isTail ? "return_call_indirect" : "call_indirect"} table slot ${elemIdx} is null`);
           }
           calleeIdx = tbl.a[elemIdx] as number;
           const gotType = inst.funcTypes[calleeIdx];
           if (gotType === undefined || !funcTypesEqual(wantType, gotType)) {
-            return makeTrap(inst, frame, insn, "indirect-call-type-mismatch", `call_indirect signature mismatch at slot ${elemIdx}`);
+            return makeTrap(inst, frame, insn, "indirect-call-type-mismatch", `${isTail ? "return_call_indirect" : "call_indirect"} signature mismatch at slot ${elemIdx}`);
           }
         }
 
@@ -1769,15 +1822,45 @@ export function step(inst: WasmInstance): StepResult {
             inst.hooks.onCall({
               callerFunc: frame.funcIndex,
               calleeFunc: calleeIdx,
-              callDepth: inst.frames.length + 1,
+              callDepth: isTail ? inst.frames.length : inst.frames.length + 1,
               byteOffset: insn.byteOffset,
               isHost: true,
               stepIndex,
+              ...(isTail ? { tail: true as const } : {}),
             });
           }
           const mem0 = inst.memories.length > 0 ? (inst.memories[0] as RuntimeMemory).bytes : null;
-          const hostRes = hostFn.call(hostArgs, mem0);
+          const chargeHostFuel: HostCallMeter = (units: number, opName: string): HostMeterResult => {
+            if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+              return {
+                ok: false,
+                reason: "timeout",
+                detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during host call ${opName}`,
+              };
+            }
+            const cost = units > 0 ? Math.ceil(units) : 0;
+            if (cost === 0) return { ok: true };
+            if (inst.fuelRemaining >= 0) {
+              if (cost > inst.fuelRemaining) {
+                inst.fuelConsumed += inst.fuelRemaining;
+                inst.fuelRemaining = 0;
+                return {
+                  ok: false,
+                  reason: "out-of-fuel",
+                  detail: `fuel exhausted during host call ${opName} after ${inst.fuelConsumed} units`,
+                };
+              }
+              inst.fuelRemaining -= cost;
+            }
+            inst.fuelConsumed += cost;
+            return { ok: true };
+          };
+          const hostRes: HostFuncResult = hostFn.call(hostArgs, mem0, chargeHostFuel);
           if (!hostRes.ok) {
+            if (hostRes.stop !== undefined) {
+              inst.sp = savedSp;
+              return makeStop(inst, frame, insn, hostRes.stop, hostRes.detail, null, null);
+            }
             return makeTrap(inst, frame, insn, hostRes.trap, hostRes.detail);
           }
           if (hostRes.values.length !== calleeType.results.length) {
@@ -1788,6 +1871,12 @@ export function step(inst: WasmInstance): StepResult {
             if (v.tag !== calleeType.results[i]) {
               return makeTrap(inst, frame, insn, "host-trap", `host call return ${i} type mismatch`);
             }
+          }
+          if (isTail) {
+            inst.sp = frame.stackBase;
+          }
+          for (let i = 0; i < hostRes.values.length; i++) {
+            const v = hostRes.values[i] as WasmValue;
             if (!pushVal(inst, v.tag, v.a, v.b, v.c, v.d)) {
               return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
             }
@@ -1800,7 +1889,50 @@ export function step(inst: WasmInstance): StepResult {
               stepIndex,
             });
           }
-          frame.pc += 1;
+          if (isTail) {
+            returnedVals = returnFromFrame(inst, frame);
+          } else {
+            frame.pc += 1;
+          }
+        } else if (isTail) {
+          const localIdx = calleeIdx - inst.module.importedFuncCount;
+          const calleeBody = inst.module.codes[localIdx] as WasmFuncBody;
+          const pCount = calleeType.params.length;
+          const argStart = inst.sp - pCount;
+          const calleeFrame = makeCallFrame(
+            inst,
+            calleeIdx,
+            calleeBody,
+            calleeType,
+            argStart,
+            frame.stackBase,
+            frame.localTag.length,
+          );
+          if (calleeFrame === null) {
+            return makeTrap(inst, frame, insn, "call-stack-exhausted", "callee local count exceeds frame allocation budget");
+          }
+          if (inst.hooks !== null && inst.hooks.onReturn !== null) {
+            inst.hooks.onReturn({
+              funcIndex: frame.funcIndex,
+              callDepth: inst.frames.length - 1,
+              fuelConsumed: inst.fuelConsumed,
+              stepIndex,
+            });
+          }
+          inst.activeLocals = Math.max(0, inst.activeLocals - frame.localTag.length) + calleeFrame.localTag.length;
+          inst.sp = frame.stackBase;
+          inst.frames[inst.frames.length - 1] = calleeFrame;
+          if (inst.hooks !== null && inst.hooks.onCall !== null) {
+            inst.hooks.onCall({
+              callerFunc: execFunc,
+              calleeFunc: calleeIdx,
+              callDepth: inst.frames.length,
+              byteOffset: calleeBody.codeOffset,
+              isHost: false,
+              stepIndex,
+              tail: true,
+            });
+          }
         } else {
           if (inst.frames.length >= inst.limits.maxCallDepth) {
             return makeTrap(inst, frame, insn, "call-stack-exhausted", `call depth limit (${inst.limits.maxCallDepth}) reached`);
@@ -3690,7 +3822,7 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     inst.sp = bSlot;
   }
 
-  const resKind = execSimdCoreOp(sub, shift);
+  const resKind = execSimdCoreOp(sub, shift, inst.relaxedSimdMode);
   if (resKind < 0) {
     return { trap: "unreachable", detail: `unhandled SIMD sub-opcode ${sub}` };
   }

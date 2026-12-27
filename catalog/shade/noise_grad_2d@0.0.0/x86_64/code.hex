@@ -1,0 +1,201 @@
+; shade/noise_grad_2d@0.0.0 — C2 quintic 2D gradient noise with exact analytic derivatives
+; ABI: (xmm0 = p (vec4f: lane0=x, lane1=y), rdi = seed (u32))
+; -> xmm0 = (val, dval/dx, dval/dy, 0.0)
+; Pure register-only SSE2 (zerolang-simd-v1), 0 stack, 0 rodata.
+; Corner hash: h = ((ix*374761393 + iy*668265263 + seed*1442695041) ^ (>>13)) * 1274126177
+; Gradient per corner: gx = ((h & 255) - 128) * (1/128), gy = (((h >> 8) & 255) - 128) * (1/128)
+; Quintic fade: u(f) = f^3*(f*(6f - 15) + 10), du(f) = 30*f^2*(f - 1)^2
+;
+; Registers:
+; r8d  = ix (floor(x)), r9d = iy (floor(y)), r10d = seed * 1442695041
+; ecx  = corner counter 0..3
+; xmm0 = fx, xmm1 = fy, xmm2 = ux, xmm3 = uy, xmm4 = dux, xmm5 = duy
+; xmm6 = val_acc, xmm7 = gx_acc, xmm8 = gy_acc, xmm9 = 1.0
+; xmm10..xmm15 = corner scratch
+
+; unpack fy = p.y -> xmm1; floor(x) -> r8d, floor(y) -> r9d
+0000: 66 0f 70 c8 55       ; pshufd xmm1, xmm0, 0x55 ; fy = p.y
+0005: f3 0f 2c c0          ; cvttss2si eax, xmm0 ; trunc(x)
+0009: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+000d: 0f 2e c2             ; ucomiss xmm0, xmm2 ; x < trunc(x)?
+0010: 73 02                ; jae fx_ok
+0012: ff c8                ; dec eax
+0014: 41 89 c0             ; fx_ok: mov r8d, eax ; ix
+0017: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+001b: f3 0f 5c c2          ; subss xmm0, xmm2 ; fx in [0, 1)
+
+001f: f3 0f 2c c1          ; cvttss2si eax, xmm1 ; trunc(y)
+0023: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+0027: 0f 2e ca             ; ucomiss xmm1, xmm2 ; y < trunc(y)?
+002a: 73 02                ; jae fy_ok
+002c: ff c8                ; dec eax
+002e: 41 89 c1             ; fy_ok: mov r9d, eax ; iy
+0031: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+0035: f3 0f 5c ca          ; subss xmm1, xmm2 ; fy in [0, 1)
+
+; r10d = seed * 0x55fdc781 (1442695041); xmm9 = 1.0
+0039: 44 69 d7 81 c7 fd 55 ; imul r10d, edi, 0x55fdc781
+0040: b8 00 00 80 3f       ; mov eax, 0x3f800000 ; 1.0
+0045: 66 44 0f 6e c8       ; movd xmm9, eax
+
+; ux = fx^3 * (fx * (6*fx - 15) + 10) -> xmm2
+; dux = 30 * fx^2 * (fx - 1)^2 -> xmm4
+004a: b8 00 00 c0 40       ; mov eax, 0x40c00000 ; 6.0
+004f: 66 0f 6e d0          ; movd xmm2, eax
+0053: f3 0f 59 d0          ; mulss xmm2, xmm0 ; 6*fx
+0057: b8 00 00 70 41       ; mov eax, 0x41700000 ; 15.0
+005c: 66 0f 6e d8          ; movd xmm3, eax
+0060: f3 0f 5c d3          ; subss xmm2, xmm3 ; 6*fx - 15
+0064: f3 0f 59 d0          ; mulss xmm2, xmm0 ; fx*(6*fx - 15)
+0068: b8 00 00 20 41       ; mov eax, 0x41200000 ; 10.0
+006d: 66 0f 6e d8          ; movd xmm3, eax
+0071: f3 0f 58 d3          ; addss xmm2, xmm3 ; fx*(6*fx - 15) + 10
+0075: 0f 28 d8             ; movaps xmm3, xmm0 ; fx
+0078: f3 0f 59 d8          ; mulss xmm3, xmm0 ; fx^2
+007c: f3 0f 59 d3          ; mulss xmm2, xmm3 ; * fx^2
+0080: f3 0f 59 d0          ; mulss xmm2, xmm0 ; ux -> xmm2
+
+0084: 0f 28 e0             ; movaps xmm4, xmm0 ; fx
+0087: f3 41 0f 5c e1       ; subss xmm4, xmm9 ; fx - 1
+008c: f3 0f 59 e4          ; mulss xmm4, xmm4 ; (fx - 1)^2
+0090: f3 0f 59 e3          ; mulss xmm4, xmm3 ; fx^2*(fx - 1)^2
+0094: b8 00 00 f0 41       ; mov eax, 0x41f00000 ; 30.0
+0099: 66 0f 6e d8          ; movd xmm3, eax
+009d: f3 0f 59 e3          ; mulss xmm4, xmm3 ; dux -> xmm4
+
+; uy = fy^3 * (fy * (6*fy - 15) + 10) -> xmm3
+; duy = 30 * fy^2 * (fy - 1)^2 -> xmm5
+00a1: b8 00 00 c0 40       ; mov eax, 0x40c00000 ; 6.0
+00a6: 66 0f 6e d8          ; movd xmm3, eax
+00aa: f3 0f 59 d9          ; mulss xmm3, xmm1 ; 6*fy
+00ae: b8 00 00 70 41       ; mov eax, 0x41700000 ; 15.0
+00b3: 66 0f 6e e8          ; movd xmm5, eax
+00b7: f3 0f 5c dd          ; subss xmm3, xmm5 ; 6*fy - 15
+00bb: f3 0f 59 d9          ; mulss xmm3, xmm1 ; fy*(6*fy - 15)
+00bf: b8 00 00 20 41       ; mov eax, 0x41200000 ; 10.0
+00c4: 66 0f 6e e8          ; movd xmm5, eax
+00c8: f3 0f 58 dd          ; addss xmm3, xmm5 ; fy*(6*fy - 15) + 10
+00cc: 0f 28 e9             ; movaps xmm5, xmm1 ; fy
+00cf: f3 0f 59 e9          ; mulss xmm5, xmm1 ; fy^2
+00d3: f3 0f 59 dd          ; mulss xmm3, xmm5 ; * fy^2
+00d7: f3 0f 59 d9          ; mulss xmm3, xmm1 ; uy -> xmm3
+
+00db: 0f 28 f1             ; movaps xmm6, xmm1 ; fy
+00de: f3 41 0f 5c f1       ; subss xmm6, xmm9 ; fy - 1
+00e3: f3 0f 59 f6          ; mulss xmm6, xmm6 ; (fy - 1)^2
+00e7: f3 0f 59 ee          ; mulss xmm5, xmm6 ; fy^2*(fy - 1)^2
+00eb: b8 00 00 f0 41       ; mov eax, 0x41f00000 ; 30.0
+00f0: 66 0f 6e f0          ; movd xmm6, eax
+00f4: f3 0f 59 ee          ; mulss xmm5, xmm6 ; duy -> xmm5
+
+; zero accumulators: xmm6=val, xmm7=gx, xmm8=gy; ecx = 0..3
+00f8: 0f 57 f6             ; xorps xmm6, xmm6
+00fb: 0f 57 ff             ; xorps xmm7, xmm7
+00fe: 45 0f 57 c0          ; xorps xmm8, xmm8
+0102: 31 c9                ; xor ecx, ecx
+
+0104: 83 f9 04             ; loop: cmp ecx, 4
+0107: 0f 83 1b 01 00 00    ; jae done
+
+; corner_x = ecx & 1, corner_y = (ecx >> 1) & 1
+010d: 89 c8                ; mov eax, ecx
+010f: 83 e0 01             ; and eax, 1 ; corner_x
+0112: 89 ca                ; mov edx, ecx
+0114: c1 ea 01             ; shr edx, 1 ; corner_y
+
+; hash = ((ix+corner_x)*0x165667b1 + (iy+corner_y)*0x27d4eb2f + r10d)
+0117: 44 01 c0             ; add eax, r8d ; ix + corner_x
+011a: 69 c0 b1 67 56 16    ; imul eax, eax, 0x165667b1
+0120: 44 01 ca             ; add edx, r9d ; iy + cy
+0123: 69 d2 2f eb d4 27    ; imul edx, edx, 0x27d4eb2f
+0129: 01 d0                ; add eax, edx
+012b: 44 01 d0             ; add eax, r10d
+012e: 89 c2                ; mov edx, eax
+0130: c1 ea 0d             ; shr edx, 13
+0133: 31 d0                ; xor eax, edx
+0135: 69 c0 61 9f f1 4b    ; imul eax, eax, 0x4bf19f61
+
+; gx = ((h & 255) - 128) * (1/128) -> xmm11
+; gy = (((h >> 8) & 255) - 128) * (1/128) -> xmm12
+013b: ba 00 00 00 3c       ; mov edx, 0x3c000000 ; 1/128
+0140: 66 44 0f 6e d2       ; movd xmm10, edx
+0145: 89 c2                ; mov edx, eax
+0147: 81 e2 ff 00 00 00    ; and edx, 0xff
+014d: 81 ea 80 00 00 00    ; sub edx, 128
+0153: f3 44 0f 2a da       ; cvtsi2ss xmm11, edx
+0158: f3 45 0f 59 da       ; mulss xmm11, xmm10 ; gx
+
+015d: c1 e8 08             ; shr eax, 8
+0160: 25 ff 00 00 00       ; and eax, 0xff
+0165: 2d 80 00 00 00       ; sub eax, 128
+016a: f3 44 0f 2a e0       ; cvtsi2ss xmm12, eax
+016f: f3 45 0f 59 e2       ; mulss xmm12, xmm10 ; gy
+
+; cx branch: xmm13 = dx = fx - cx, xmm14 = wx, xmm15 = dwx
+0174: f6 c1 01             ; test cl, 1
+0177: 75 18                ; jne cx_one
+0179: 44 0f 28 e8          ; movaps xmm13, xmm0 ; fx
+017d: 45 0f 28 f1          ; movaps xmm14, xmm9 ; 1.0
+0181: f3 44 0f 5c f2       ; subss xmm14, xmm2 ; 1 - ux
+0186: 45 0f 57 ff          ; xorps xmm15, xmm15
+018a: f3 44 0f 5c fc       ; subss xmm15, xmm4 ; -dux
+018f: eb 11                ; jmp cx_done
+0191: 44 0f 28 e8          ; cx_one: movaps xmm13, xmm0
+0195: f3 45 0f 5c e9       ; subss xmm13, xmm9 ; fx - 1
+019a: 44 0f 28 f2          ; movaps xmm14, xmm2 ; ux
+019e: 44 0f 28 fc          ; movaps xmm15, xmm4 ; +dux
+
+; dot_x = gx * delta_x -> xmm13; then compute delta_y in xmm10 and dot = dot_x + gy * delta_y -> xmm13
+01a2: f3 45 0f 59 eb       ; cx_done: mulss xmm13, xmm11 ; gx * delta_x
+01a7: 44 0f 28 d1          ; movaps xmm10, xmm1 ; dy = fy
+01ab: f6 c1 02             ; test cl, 2
+01ae: 74 05                ; je dy_done
+01b0: f3 45 0f 5c d1       ; subss xmm10, xmm9 ; dy = fy - 1
+01b5: f3 45 0f 59 d4       ; dy_done: mulss xmm10, xmm12 ; gy * dy
+01ba: f3 45 0f 58 ea       ; addss xmm13, xmm10 ; dot -> xmm13
+
+; now fold gx term BEFORE reusing xmm11/xmm15:
+; tx = gx * wx + dot * dwx -> xmm11
+01bf: f3 45 0f 59 de       ; mulss xmm11, xmm14 ; gx * wx
+01c4: f3 45 0f 59 fd       ; mulss xmm15, xmm13 ; dot * dwx
+01c9: f3 45 0f 58 df       ; addss xmm11, xmm15 ; tx -> xmm11 (xmm15 now free!)
+
+; cy branch: xmm10 = wy, xmm15 = dwy
+01ce: f6 c1 02             ; test cl, 2
+01d1: 75 14                ; jne cy_one
+01d3: 45 0f 28 d1          ; movaps xmm10, xmm9 ; 1.0
+01d7: f3 44 0f 5c d3       ; subss xmm10, xmm3 ; 1 - uy
+01dc: 45 0f 57 ff          ; xorps xmm15, xmm15
+01e0: f3 44 0f 5c fd       ; subss xmm15, xmm5 ; -duy
+01e5: eb 08                ; jmp cy_done
+01e7: 44 0f 28 d3          ; cy_one: movaps xmm10, xmm3 ; uy
+01eb: 44 0f 28 fd          ; movaps xmm15, xmm5 ; +duy
+
+; accumulate:
+; gx_acc += tx * wy
+; gy_acc += (gy * wy + dot * dwy) * wx
+; val_acc += dot * wx * wy
+01ef: f3 45 0f 59 da       ; cy_done: mulss xmm11, xmm10 ; tx * wy
+01f4: f3 41 0f 58 fb       ; addss xmm7, xmm11 ; gx_acc += tx * wy
+
+01f9: f3 45 0f 59 e2       ; mulss xmm12, xmm10 ; gy * wy
+01fe: f3 45 0f 59 fd       ; mulss xmm15, xmm13 ; dot * dwy
+0203: f3 45 0f 58 e7       ; addss xmm12, xmm15 ; gy*wy + dot*dwy
+0208: f3 45 0f 59 e6       ; mulss xmm12, xmm14 ; * wx
+020d: f3 45 0f 58 c4       ; addss xmm8, xmm12 ; gy_acc += ...
+
+0212: f3 45 0f 59 ee       ; mulss xmm13, xmm14 ; dot * wx
+0217: f3 45 0f 59 ea       ; mulss xmm13, xmm10 ; dot * wx * wy
+021c: f3 41 0f 58 f5       ; addss xmm6, xmm13 ; val_acc += ...
+
+0221: ff c1                ; inc ecx
+0223: e9 dc fe ff ff       ; jmp loop
+
+; pack xmm0 = (val, gx, gy, 0.0)
+0228: 0f 28 c6             ; done: movaps xmm0, xmm6 ; lane0 = val
+022b: 0f 14 c7             ; unpcklps xmm0, xmm7 ; (val, gx, _, _)
+022e: 0f 57 c9             ; xorps xmm1, xmm1 ; 0.0
+0231: 41 0f 14 c8          ; unpcklps xmm1, xmm8 ; (0, gy, _, _)
+0235: 66 0f 70 c9 01       ; pshufd xmm1, xmm1, 0x01 ; (gy, 0, 0, 0)
+023a: 0f 16 c1             ; movlhps xmm0, xmm1 ; (val, gx, gy, 0.0)
+023d: c3                   ; ret

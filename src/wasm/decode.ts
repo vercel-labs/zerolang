@@ -19,10 +19,15 @@ import {
   WASM_MAGIC,
   WASM_PADDED_U32_LEB_BYTES,
   WASM_VERSION,
+  normalizeWasmFeatures,
+  requiredWasmFeatureForOpcode,
   sectionName,
+  unsupportedWasmFeatureMessage,
   valTypeFromCode,
   type WasmExport,
   type WasmExportKind,
+  type WasmFeatureName,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmGlobalType,
   type WasmImport,
@@ -94,6 +99,8 @@ export type WasmDecodeFailure = {
   offset: number;
   bytesHex: string;
   message: string;
+  /** Opt-in feature required to accept the refused opcode, omitted for non-feature errors. */
+  requiredFeature?: WasmFeatureName;
 };
 
 export type WasmInsnDecodeOptions = {
@@ -102,6 +109,8 @@ export type WasmInsnDecodeOptions = {
   memory64?: boolean;
   /** Decode WebAssembly threads & atomics (`0xfe` prefix opcodes). Defaults to false. */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -186,6 +195,74 @@ export type WasmDecodedModule = {
   data: WasmDecodedDataSegment[];
 };
 
+export type ResolveWasmFuncResult =
+  | { ok: true; funcIndex: number; codeIndex: number }
+  | { ok: false; code: "wasm-unknown-func" | "wasm-ambiguous-func"; message: string };
+
+/**
+ * Resolves a defined WebAssembly function selector (export name or numeric function index)
+ * identically across verification, coverage mapping, and disassembly.
+ *
+ * Fails closed (`wasm-ambiguous-func`) whenever a numeric selector matches an export whose
+ * target function index differs from the numeric index.
+ */
+export function resolveWasmDefinedFuncSelector(
+  mod: WasmDecodedModule,
+  selector: string | number,
+): ResolveWasmFuncResult {
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") importedFuncs += 1;
+  }
+  const definedStart = importedFuncs;
+  const definedEnd = importedFuncs + mod.codes.length;
+
+  if (typeof selector === "number") {
+    if (!Number.isSafeInteger(selector) || selector < definedStart || selector >= definedEnd) {
+      return {
+        ok: false,
+        code: "wasm-unknown-func",
+        message: `function "${String(selector)}" is not a defined function in this module`,
+      };
+    }
+    return { ok: true, funcIndex: selector, codeIndex: selector - importedFuncs };
+  }
+
+  const isNumeric = /^[0-9]+$/.test(selector);
+  const numericIdx = isNumeric ? Number(selector) : -1;
+  const numericValid =
+    isNumeric && Number.isSafeInteger(numericIdx) && numericIdx >= definedStart && numericIdx < definedEnd;
+
+  let exportIdx = -1;
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind === "func" && exp.name === selector) {
+      exportIdx = exp.index;
+      break;
+    }
+  }
+  const exportValid = exportIdx >= definedStart && exportIdx < definedEnd;
+
+  if (isNumeric && exportIdx >= 0 && exportIdx !== numericIdx) {
+    return {
+      ok: false,
+      code: "wasm-ambiguous-func",
+      message: `numeric function selector "${selector}" is ambiguous: matches both function index ${String(numericIdx)} and export "${selector}" (function ${String(exportIdx)})`,
+    };
+  }
+  if (numericValid) {
+    return { ok: true, funcIndex: numericIdx, codeIndex: numericIdx - importedFuncs };
+  }
+  if (exportValid) {
+    return { ok: true, funcIndex: exportIdx, codeIndex: exportIdx - importedFuncs };
+  }
+  return {
+    ok: false,
+    code: "wasm-unknown-func",
+    message: `function "${selector}" is not a defined function in this module`,
+  };
+}
+
 export const MAX_DECODE_MODULE_BYTES: number = 16 * 1024 * 1024;
 export const MAX_FUNC_LOCALS: number = 50_000;
 export const MAX_MODULE_LOCALS: number = 262_144;
@@ -203,6 +280,8 @@ export type WasmModuleDecodeOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory limits and `0xfe` opcodes). Defaults to false. */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Skip formatting per-instruction hex strings (`bytesHex: ""`) when callers do not display hex. */
   skipBytesHex?: boolean;
   /** Enforce module byte, local count, instruction count, and block nesting caps (default true). */
@@ -235,6 +314,7 @@ type Cursor = {
   skipBytesHex: boolean;
   memory64: boolean;
   threads: boolean;
+  features: WasmFeatureSet;
   budget: DecodeBudget;
 };
 
@@ -266,10 +346,21 @@ function fail(
   offset: number,
   message: string,
   spanLen: number = 1,
+  requiredFeature?: WasmFeatureName,
 ): WasmDecodeFailure {
   const safeOffset = offset < 0 ? 0 : offset;
   const cappedLen = spanLen < 0 ? 0 : spanLen > MAX_FAIL_HEX_BYTES ? MAX_FAIL_HEX_BYTES : spanLen;
   const end = safeOffset + cappedLen > bytes.length ? bytes.length : safeOffset + cappedLen;
+  if (requiredFeature !== undefined) {
+    return {
+      ok: false,
+      code,
+      offset: safeOffset,
+      bytesHex: sliceHexSource(bytes, safeOffset, end),
+      message,
+      requiredFeature,
+    };
+  }
   return {
     ok: false,
     code,
@@ -1207,6 +1298,34 @@ function simdLaneInfo(op: number): { mnemonic: string; maxLane: number; hasMemAr
   }
 }
 
+/**
+ * Opt-in WebAssembly Relaxed SIMD (`0xfd 0x100..0x113`) mnemonics, pinned to the W3C
+ * Candidate Recommendation Draft of 11 December 2026 (WebAssembly Core 3.0 §§4.3.5.10,
+ * 4.3.6.8-4.3.6.9, post-WebAssembly/spec#2311). Decoded only when `features.relaxedSimd === true`.
+ */
+const RELAXED_SIMD_MNEMONICS: readonly string[] = [
+  "i8x16.relaxed_swizzle",             // 0x100
+  "i32x4.relaxed_trunc_f32x4_s",       // 0x101
+  "i32x4.relaxed_trunc_f32x4_u",       // 0x102
+  "i32x4.relaxed_trunc_f64x2_s_zero",  // 0x103
+  "i32x4.relaxed_trunc_f64x2_u_zero",  // 0x104
+  "f32x4.relaxed_madd",                // 0x105
+  "f32x4.relaxed_nmadd",               // 0x106
+  "f64x2.relaxed_madd",                // 0x107
+  "f64x2.relaxed_nmadd",               // 0x108
+  "i8x16.relaxed_laneselect",          // 0x109
+  "i16x8.relaxed_laneselect",          // 0x10a
+  "i32x4.relaxed_laneselect",          // 0x10b
+  "i64x2.relaxed_laneselect",          // 0x10c
+  "f32x4.relaxed_min",                 // 0x10d
+  "f32x4.relaxed_max",                 // 0x10e
+  "f64x2.relaxed_min",                 // 0x10f
+  "f64x2.relaxed_max",                 // 0x110
+  "i16x8.relaxed_q15mulr_s",           // 0x111
+  "i16x8.relaxed_dot_i8x16_i7x16_s",   // 0x112
+  "i32x4.relaxed_dot_i8x16_i7x16_add_s", // 0x113
+];
+
 function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal<WasmInsn> {
   if (allowSimd === false) {
     return fail(cur.bytes, "simd-disallowed", start, `SIMD prefix 0xfd disallowed at offset ${String(start)}`);
@@ -1307,7 +1426,20 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
     return { ok: true, value: makeInsn(cur, start, 0xfd, op, plain, "simd", true, { kind: "none" }) };
   }
 
-  return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfd SIMD sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+  if (cur.features.relaxedSimd === true && op >= 0x100 && op <= 0x113) {
+    const rName = RELAXED_SIMD_MNEMONICS[op - 0x100] as string;
+    return { ok: true, value: makeInsn(cur, start, 0xfd, op, rName, "simd", true, { kind: "none" }) };
+  }
+
+  const reqFeat = requiredWasmFeatureForOpcode(0xfd, op);
+  return fail(
+    cur.bytes,
+    "wasm-unknown-opcode",
+    start,
+    `unknown 0xfd SIMD sub-opcode ${String(op)} at offset ${String(start)}`,
+    cur.pos - start,
+    reqFeat !== null ? reqFeat : undefined,
+  );
 }
 
 const ATOMIC_MEMARG_MNEMONICS: readonly (string | null)[] = [
@@ -1414,17 +1546,17 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
     return { ok: true, value: makeInsn(cur, start, op, null, "br_table", "control", false, { kind: "br_table", targets, defaultTarget: def.value }) };
   }
   if (op === 0x0f) return { ok: true, value: makeInsn(cur, start, op, null, "return", "control", false, { kind: "none" }) };
-  if (op === 0x10) {
+  if (op === 0x10 || (op === 0x12 && cur.features.tailCall)) {
     const fn = readU32(cur);
     if (fn.ok === false) return fn;
-    return { ok: true, value: makeInsn(cur, start, op, null, "call", "control", false, { kind: "u32", value: fn.value }) };
+    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x12 ? "return_call" : "call", "control", false, { kind: "u32", value: fn.value }) };
   }
-  if (op === 0x11) {
+  if (op === 0x11 || (op === 0x13 && cur.features.tailCall)) {
     const typeIdx = readU32(cur);
     if (typeIdx.ok === false) return typeIdx;
     const tableIdx = readU32(cur);
     if (tableIdx.ok === false) return tableIdx;
-    return { ok: true, value: makeInsn(cur, start, op, null, "call_indirect", "control", false, { kind: "call_indirect", typeIndex: typeIdx.value, tableIndex: tableIdx.value }) };
+    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x13 ? "return_call_indirect" : "call_indirect", "control", false, { kind: "call_indirect", typeIndex: typeIdx.value, tableIndex: tableIdx.value }) };
   }
 
   if (op === 0x1a) return { ok: true, value: makeInsn(cur, start, op, null, "drop", "parametric", false, { kind: "none" }) };
@@ -1531,7 +1663,15 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
     return decodeFePrefix(cur, start);
   }
 
-  return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown opcode 0x${op.toString(16).padStart(2, "0")} at offset ${String(start)}`);
+  const reqFeat = requiredWasmFeatureForOpcode(op, null);
+  return fail(
+    cur.bytes,
+    "wasm-unknown-opcode",
+    start,
+    `unknown opcode 0x${op.toString(16).padStart(2, "0")} at offset ${String(start)}`,
+    1,
+    reqFeat !== null ? reqFeat : undefined,
+  );
 }
 
 /**
@@ -1592,11 +1732,17 @@ export function decodeWasmInstructions(
   const allowSimd = options.simd ?? true;
   const memory64 = options.memory64 ?? false;
   const threads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const startOffset = options.startOffset ?? 0;
   const endOffset = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (
     Number.isInteger(startOffset) === false ||
@@ -1624,6 +1770,7 @@ export function decodeWasmInstructions(
     skipBytesHex: false,
     memory64,
     threads,
+    features,
     budget: {
       enforce: enforceResourceLimits,
       remainingLocals: MAX_MODULE_LOCALS,
@@ -2058,6 +2205,7 @@ function decodeCodeSection(
       skipBytesHex: cur.skipBytesHex,
       memory64: cur.memory64,
       threads: cur.threads,
+      features: cur.features,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2205,9 +2353,15 @@ export function decodeWasmModule(
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const skipBytesHex = options.skipBytesHex ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (enforceResourceLimits && src.length > MAX_DECODE_MODULE_BYTES) {
     return fail(
@@ -2240,7 +2394,7 @@ export function decodeWasmModule(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, features, budget };
   const sections: WasmDecodedSection[] = [];
   const customSections: WasmCustomSection[] = [];
   const types: WasmFuncType[] = [];
@@ -2299,7 +2453,7 @@ export function decodeWasmModule(
       );
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, features, budget };
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {
@@ -2558,6 +2712,7 @@ function scanCodeSectionSizes(
       skipBytesHex: true,
       memory64: cur.memory64,
       threads: cur.threads,
+      features: cur.features,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2665,8 +2820,14 @@ export function scanWasmModuleSizes(
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (enforceResourceLimits && src.length > MAX_DECODE_MODULE_BYTES) {
     return fail(
@@ -2708,7 +2869,7 @@ export function scanWasmModuleSizes(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, features, budget };
   const sections: WasmScannedSectionSize[] = [];
   const types: WasmFuncType[] = [];
   const imports: WasmImport[] = [];
@@ -2792,7 +2953,7 @@ export function scanWasmModuleSizes(
           `placeholder byte is only allowed in section or function body length fields (offset ${String(badCustomPh)})`,
         );
       }
-      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
       const customName = readUtf8Name(secCur);
       if (customName.ok === false) return customName;
       customCount += 1;
@@ -2813,7 +2974,7 @@ export function scanWasmModuleSizes(
       continue;
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
     if (id === 10) {
       const scannedCode = scanCodeSectionSizes(secCur, allowSimd, types, functions, placeholderMask);
       if (scannedCode.ok === false) return scannedCode;

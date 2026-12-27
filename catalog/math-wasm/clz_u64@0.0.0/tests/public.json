@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:64"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:63"
+        }
+      ]
+    },
+    {
+      "name": "two",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:62"
+        }
+      ]
+    },
+    {
+      "name": "three",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:62"
+        }
+      ]
+    },
+    {
+      "name": "bit7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:128"
+          ],
+          "expected": "i64:56"
+        }
+      ]
+    },
+    {
+      "name": "bit15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32768"
+          ],
+          "expected": "i64:48"
+        }
+      ]
+    },
+    {
+      "name": "bit31",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2147483648"
+          ],
+          "expected": "i64:32"
+        }
+      ]
+    },
+    {
+      "name": "bit32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967296"
+          ],
+          "expected": "i64:31"
+        }
+      ]
+    },
+    {
+      "name": "bit48",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:281474976710656"
+          ],
+          "expected": "i64:15"
+        }
+      ]
+    },
+    {
+      "name": "bit62",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4611686018427387904"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bit63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

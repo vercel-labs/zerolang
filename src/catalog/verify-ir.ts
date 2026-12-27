@@ -54,7 +54,8 @@ export type CatalogCutoverGap = {
     | "signed-int-param-and-doubling-loop"
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
-    | "2d-nested-event-loop";
+    | "2d-nested-event-loop"
+    | "high-zero-nibble-scan";
   reason: string;
 };
 
@@ -78,6 +79,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "signed i64 input parameter (min < 0) plus doubling reciprocal-division loop",
   },
   {
+    id: "core-arm64/fmt_i64_dec",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "signed-int-param-and-doubling-loop",
+    reason: "signed i64 input parameter (min < 0) is outside the unsigned leaf IR domain",
+  },
+  {
     id: "core/fmt_u64_dec",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
@@ -88,6 +95,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
+  },
+  {
+    id: "core-arm64/sort_u64",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
+  },
+  {
+    id: "geom-arm64/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-step triangle index walk and dynamic `12 * idx` gather/scatter",
+  },
+  {
+    id: "geom-arm64/mesh_tangents_accum",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-step triangle index walk and dynamic `12/24 * idx` gather/scatter",
+  },
+  {
+    id: "geom/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "SAH BVH builder uses stack-slot fuel counter and converging two-pointer partition loop",
   },
   {
     id: "geom/bvh_traverse",
@@ -102,10 +133,28 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "DDA traversal loop uses catalog-only event-counter postpass",
   },
   {
+    id: "geom/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
+  },
+  {
+    id: "geom/ray_heightfield",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "heightfield raymarcher indexes 2D grid cells via catalog-only nonlinear span tracking",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
+    id: "img/denoise_atrous",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "2D pixel loop bounds x/y against struct-loaded w/h stored on stack with w * h <= n_pixels",
   },
   {
     id: "img/fmt_ppm_header",
@@ -118,6 +167,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
     reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "img/write_png_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "doubling-loop-counter",
+    reason: "streaming zlib/PNG encoder uses catalog-only chunk cursor span tracking",
+  },
+  {
+    id: "core/fmt_u64_hex",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "high-zero-nibble-scan",
+    reason: "hex formatter uses catalog-only inductive upper-zero-bits shift scan and pending linear cap",
   },
   {
     id: "rast/tri_raster_z",

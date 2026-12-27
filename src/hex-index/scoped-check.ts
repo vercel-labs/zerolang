@@ -16,7 +16,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { checkArm64Offsets, lintArm64Source } from "../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
@@ -43,7 +43,11 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "../verify/elf.ts";
-import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import {
+  deriveStandaloneElfRanges,
+  verifyElfAgainstProject,
+  verifyStandaloneElf,
+} from "../verify/elf-project.ts";
 import { verifyLeaf, type LeafProfile, type VerifyResult } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
@@ -59,18 +63,37 @@ import {
   WASM32_LEAF_PROFILE,
   wasmProfileById,
 } from "../wasm/targets.ts";
-import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../wasm/types.ts";
+import {
+  WASM_MAX_MODULE_BYTES,
+  hasAnyWasmFeature,
+  parseWasmFeaturesFromArgv,
+  type WasmFuncType,
+  type WasmProfile,
+  type WasmValType,
+} from "../wasm/types.ts";
+import {
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  parseBrowserHostImportsJson,
+  type BrowserHostImportSpec,
+} from "../wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import {
+  parseWasmOwnershipJson,
+  type WasmOwnershipSpec,
+} from "../wasm/ownership.ts";
+import {
+  MAX_WASM_STRUCT_BOUNDS_FILE_BYTES,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
+  parseWasmStructBoundsJson,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
+  type WasmStructBoundsSpec,
 } from "../wasm/verify-leaf.ts";
 export type HexIndexCliResult = { readonly status: number; readonly stdout: string; readonly stderr: string };
 import { parseNonNegativeOffset, readHexFileBounded } from "./parse.ts";
@@ -258,8 +281,16 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint: --wasm-features requires a WebAssembly --target");
+  }
+
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
@@ -382,8 +413,16 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint-offsets: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
+
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -648,23 +687,50 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
 }
 
+const MAX_ELF_HEX_SOURCE_BYTES: number = 4 * MAX_IMAGE_BYTES;
+const MAX_INDIRECT_TARGETS: number = 1024;
+
 function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const elfArg = findFlagValue(args, "--elf");
+  const fileArg = findFlagValue(args, "--file");
   const projectArg = findFlagValue(args, "--project");
   const layoutArg = findFlagValue(args, "--layout");
+  const targetArg = findFlagValue(args, "--target");
+  const profileArg = findFlagValue(args, "--profile");
+  const allowSyscallsArg = findFlagValue(args, "--allow-syscalls");
   const maxBssArg = findFlagValue(args, "--max-bss-bytes");
   const cetArg = findFlagValue(args, "--cet");
   const btiPacArg = findFlagValue(args, "--bti-pac");
   const indirectArg = findFlagValue(args, "--indirect-targets");
   const requireGuardGaps = hasFlagToken(args, "--require-guard-gaps");
 
-  if (elfArg === null) return usageResult("verify-elf needs --elf <path>");
-  if (projectArg === null) return usageResult("verify-elf needs --project <dir>");
+  if (elfArg === null && fileArg === null) return usageResult("verify-elf needs --elf <path> or --file <path.hex>");
+  if (elfArg !== null && fileArg !== null) return usageResult("verify-elf accepts either --elf <path> or --file <path.hex>, not both");
+  if (elfArg !== null && (elfArg.length === 0 || elfArg.indexOf("\0") >= 0)) {
+    return usageResult("verify-elf: invalid --elf path");
+  }
+  if (fileArg !== null && (fileArg.length === 0 || fileArg.indexOf("\0") >= 0)) {
+    return usageResult("verify-elf: invalid --file path");
+  }
+  if (projectArg !== null && (targetArg !== null || profileArg !== null || allowSyscallsArg !== null)) {
+    return usageResult("verify-elf: --target, --profile, and --allow-syscalls cannot be combined with --project");
+  }
+  let targetArchOverride: ArchDescriptor | undefined = undefined;
+  if (targetArg !== null) {
+    const resolved = archById(targetArg);
+    if (resolved === null) {
+      return usageResult(`unknown target "${targetArg}" for verify-elf`);
+    }
+    targetArchOverride = resolved;
+  }
 
-  let layout: ElfLayout = "envelope";
+  let layout: ElfLayout = projectArg !== null ? "envelope" : "standalone";
   if (layoutArg !== null) {
     if (layoutArg !== "envelope" && layoutArg !== "standalone") {
       return usageResult(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    if (projectArg === null && layoutArg === "envelope") {
+      return usageResult("verify-elf --layout envelope requires --project <dir>");
     }
     layout = layoutArg;
   }
@@ -695,6 +761,11 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
     const parts = indirectArg.split(",");
+    if (parts.length > MAX_INDIRECT_TARGETS) {
+      return usageResult(
+        `--indirect-targets lists ${String(parts.length)} entries, past the ${String(MAX_INDIRECT_TARGETS)}-entry bound`,
+      );
+    }
     for (let i = 0; i < parts.length; i++) {
       const token = (parts[i] as string).trim();
       const parsedVa = parseNonNegativeOffset(token);
@@ -705,59 +776,78 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
     }
   }
 
-  const read = readElfBytesBounded(elfArg);
-  if (read.ok === false) {
-    if (read.kind === "unreadable") return usageResult(read.detail);
-    const refused: ElfVerifyResult = {
-      ok: false,
-      code: "elf-layout",
-      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
-      offset: null,
-      bytesHex: null,
-      violatedInvariant: "image bound",
-      elf: {
-        bytes: read.size,
-        sha256: "",
-        type: 0,
-        machine: 0,
-        entry: 0,
-        segments: [],
-        regions: [],
-        envelope: {
-          vaddr: ENVELOPE_VA,
-          file_offset: 0,
-          bytes: ENVELOPE_BYTES.length,
-          sha256: ENVELOPE_SHA256,
+  let image: number[];
+  if (fileArg !== null) {
+    const readHex = readHexFileBounded(fileArg, MAX_ELF_HEX_SOURCE_BYTES);
+    if (readHex.ok === false) return usageResult(readHex.message);
+    const parsedHex = parseHexInput(readHex.text);
+    if (parsedHex.ok === false) return usageResult(`${fileArg}: ${parsedHex.error.message}`);
+    if (parsedHex.bytes.length > MAX_IMAGE_BYTES) {
+      return usageResult(`${fileArg}: packed image (${String(parsedHex.bytes.length)} bytes) exceeds ${String(MAX_IMAGE_BYTES)}-byte bound`);
+    }
+    image = parsedHex.bytes;
+  } else {
+    const read = readElfBytesBounded(elfArg as string);
+    if (read.ok === false) {
+      if (read.kind === "unreadable") return usageResult(read.detail);
+      const refused: ElfVerifyResult = {
+        ok: false,
+        code: "elf-layout",
+        message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "image bound",
+        elf: {
+          bytes: read.size,
+          sha256: "",
+          type: 0,
+          machine: 0,
+          entry: 0,
+          segments: [],
+          regions: [],
+          envelope: {
+            vaddr: ENVELOPE_VA,
+            file_offset: 0,
+            bytes: ENVELOPE_BYTES.length,
+            sha256: ENVELOPE_SHA256,
+          },
+          hardening: {
+            wx: false,
+            nx_stack: false,
+            guard_gaps: false,
+            cet_ibt: false,
+            cet_shstk: false,
+            cet_marker_present: false,
+            cet_runtime_enforced: "unverified",
+            entry_endbr64: false,
+          },
         },
-        hardening: {
-          wx: false,
-          nx_stack: false,
-          guard_gaps: false,
-          cet_ibt: false,
-          cet_shstk: false,
-          entry_endbr64: false,
-        },
-      },
-      syscalls: [],
-    };
-    return jsonResult(EXIT_REFUSED, JSON.stringify(refused));
+        syscalls: [],
+      };
+      return jsonResult(EXIT_REFUSED, JSON.stringify(refused));
+    }
+    image = read.bytes;
   }
-  const image = read.bytes;
 
-  const loaded = loadProject(projectArg);
-  if (loaded.ok === false) {
-    return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }));
-  }
-  const ranges: AuthoredRange[] = [];
-  for (let i = 0; i < loaded.project.file.ranges.length; i++) {
-    const range = loaded.project.file.ranges[i]!;
-    ranges.push({
-      range_id: range.range_id,
-      file_offset: range.file_offset,
-      capacity: range.capacity,
-      used_length: range.used_length,
-      allowed_edges: range.allowed_edges,
-    });
+  let ranges: AuthoredRange[];
+  if (projectArg !== null) {
+    const loaded = loadProject(projectArg);
+    if (loaded.ok === false) {
+      return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }));
+    }
+    ranges = [];
+    for (let i = 0; i < loaded.project.file.ranges.length; i++) {
+      const range = loaded.project.file.ranges[i]!;
+      ranges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+        allowed_edges: range.allowed_edges,
+      });
+    }
+  } else {
+    ranges = deriveStandaloneElfRanges(image, targetArchOverride);
   }
   const resolvedScope = resolveScopeForElf(scopeSpec, ranges, image.length);
   if (resolvedScope.ok === false) {
@@ -770,14 +860,26 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
     );
   }
 
-  const verdict = verifyElfAgainstProject(image, projectArg, {
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-  });
+  const verdict =
+    projectArg !== null
+      ? verifyElfAgainstProject(image, projectArg, {
+          layout,
+          maxBssBytes,
+          requireGuardGaps,
+          cet,
+          btiPac,
+          indirectTargets,
+        })
+      : verifyStandaloneElf(image, {
+          target: targetArg,
+          profile: profileArg,
+          allowSyscalls: allowSyscallsArg,
+          maxBssBytes,
+          requireGuardGaps,
+          cet,
+          btiPac,
+          indirectTargets,
+        });
   if (verdict.status === "usage") {
     return usageResult(verdict.message);
   }
@@ -886,6 +988,48 @@ function loadWasmSubRegionsFlags(
   return { ok: true, regions: undefined };
 }
 
+function findFlagValues(args: readonly string[], flag: string): string[] {
+  const out: string[] = [];
+  const prefix = flag + "=";
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === flag) {
+      const next = args[i + 1];
+      if (next !== undefined) {
+        out.push(next);
+        i += 1;
+      }
+    } else if (a.startsWith(prefix)) {
+      out.push(a.slice(prefix.length));
+    }
+  }
+  return out;
+}
+
+function loadWasmStructBoundsFlags(
+  args: readonly string[],
+  allow64: boolean,
+): { ok: true; bounds: WasmStructBoundsSpec | null } | { ok: false; result: HexIndexCliResult } {
+  const specArg = findFlagValue(args, "--struct-bounds");
+  const fileArg = findFlagValue(args, "--struct-bounds-file");
+  if (specArg !== null && fileArg !== null) {
+    return { ok: false, result: usageResult("pass only one of --struct-bounds or --struct-bounds-file") };
+  }
+  if (specArg !== null) {
+    const parsed = parseWasmStructBoundsJson(specArg, allow64);
+    if (parsed.ok === false) return { ok: false, result: usageResult(`invalid --struct-bounds: ${parsed.message}`) };
+    return { ok: true, bounds: parsed.bounds };
+  }
+  if (fileArg !== null) {
+    const read = readHexFileBounded(fileArg, MAX_WASM_STRUCT_BOUNDS_FILE_BYTES);
+    if (read.ok === false) return { ok: false, result: usageResult(read.message) };
+    const parsed = parseWasmStructBoundsJson(read.text, allow64);
+    if (parsed.ok === false) return { ok: false, result: usageResult(`${fileArg}: ${parsed.message}`) };
+    return { ok: true, bounds: parsed.bounds };
+  }
+  return { ok: true, bounds: null };
+}
+
 function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
@@ -899,7 +1043,12 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const memPagesArg = findFlagValue(args, "--memory-pages");
   const assumeLeafAbi = hasFlagToken(args, "--assume-leaf-abi");
   const workerOnly = hasFlagToken(args, "--worker-only");
+  const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
+  const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
+  const hostImportsFile = findFlagValue(args, "--host-imports-file");
   const ptrAlignArg = findFlagValue(args, "--ptr-align");
+  const patchMode = hasFlagToken(args, "--patch-mode");
+  const allowedImports = findFlagValues(args, "--allow-import");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -907,6 +1056,9 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (wasmArg !== null) sources += 1;
   if (sources === 0) return usageResult("verify-wasm-leaf needs --hex \"<bytes>\", --file <path>, or --wasm <path>");
   if (sources > 1) return usageResult("pass only one of --hex, --file, or --wasm");
+  if ((patchMode || allowedImports.length > 0) && wasmArg === null) {
+    return usageResult("--patch-mode and --allow-import require --wasm <path>");
+  }
 
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
@@ -937,6 +1089,48 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (subRegionsRes.ok === false) return subRegionsRes.result;
   const memorySubRegions = subRegionsRes.regions;
 
+  const checkRaceFreedom = hasFlagToken(args, "--check-race-freedom");
+  const ownershipArg = findFlagValue(args, "--ownership");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  if (ownershipArg !== null) {
+    if (ownershipArg.length === 0 || ownershipArg.indexOf("\0") >= 0) {
+      return usageResult("verify-wasm-leaf: invalid --ownership path");
+    }
+    const readOwn = readHexFileBounded(ownershipArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (readOwn.ok === false) return usageResult(readOwn.message);
+    const parsedOwn = parseWasmOwnershipJson(readOwn.text);
+    if (parsedOwn.ok === false) return usageResult(parsedOwn.message);
+    ownershipSpec = parsedOwn.spec;
+  } else if (checkRaceFreedom) {
+    return usageResult("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
+  }
+
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) return usageResult(read.message);
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageResult(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("verify-wasm-leaf: " + parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
+
+  const structBoundsRes = loadWasmStructBoundsFlags(args, isWasm64);
+  if (structBoundsRes.ok === false) return structBoundsRes.result;
+  const structBounds = structBoundsRes.bounds;
+
+  let callContext: WasmCallContext | null = null;
+  if (callsArg !== null) {
+    const loaded = loadWasmCallContext(callsArg);
+    if (loaded.ok === false) return loaded.result;
+    callContext = loaded.ctx;
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -944,6 +1138,17 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    recursionArg: findFlagValue(args, "--recursion"),
+    checkRaceFreedom,
+    ownership: ownershipSpec,
+    allowBoundedMemoryGrow,
+    allowUnboundedMemory,
+    hostImports,
+    features: wasmFeatures,
+    patchMode,
+    allowedImports,
+    callContext: patchMode ? callContext : null,
+    structBounds,
   });
   if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
 
@@ -1015,19 +1220,12 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     memoryPages = parsedPages;
   }
 
-  let callContext: WasmCallContext | null = null;
-  if (callsArg !== null) {
-    const loaded = loadWasmCallContext(callsArg);
-    if (loaded.ok === false) return loaded.result;
-    callContext = loaded.ctx;
-  }
-
   const resolvedScope = resolveScopeForHexSource(scopeSpec, text, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null);
   if (resolvedScope.ok === false) {
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
   }
 
-  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext });
+  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, structBounds, callContext, allowBoundedMemoryGrow, features: wasmFeatures });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 
@@ -1039,6 +1237,9 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   const profileArg = findFlagValue(args, "--profile");
   const requirePadded = hasFlagToken(args, "--require-padded");
   const noSimd = hasFlagToken(args, "--no-simd");
+  const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
+  const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
+  const hostImportsFile = findFlagValue(args, "--host-imports-file");
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -1121,7 +1322,19 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   }
 
   const simd = noSimd ? false : (profile !== null ? profile.simd : true);
-  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes });
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) return usageResult(read.message);
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageResult(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("validate-wasm: " + parsedFeatures.message);
+  }
+  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, allowUnboundedMemory, hostImports, features: parsedFeatures.features });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedValidateWasmPayload(result, resolvedScope.scope));
 }
 

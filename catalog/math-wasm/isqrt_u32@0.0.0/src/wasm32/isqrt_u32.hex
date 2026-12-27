@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 06                               ; type section
+000a: 01 60 01 7f 01 7f                   ; (i32) -> i32
+0010: 03 02                               ; function section
+0012: 01 00                               ; 1 func: type 0
+0014: 05 04                               ; memory section
+0016: 01 01 01 01                         ; 1 mem: min=1 max=1
+001a: 07 16                               ; export section
+001c: 02                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00          ; export "memory" mem 0
+0026: 09 69 73 71 72 74 5f 75 33 32 00 00 ; export "isqrt_u32" func 0
+0032: 0a 4a                               ; code section
+0034: 01                                  ; 1 body
+0035: 48                                  ; body size
+0036: 02 04 7f 02 7e                      ; locals: 1=res, 2=bit, 3=i, 4=cand, 5=n64(i64), 6=c64(i64)
+003b: 20 00 ad 21 05                      ; n64 = zext64(n)
+0040: 41 80 80 02 21 02                   ; bit = 0x8000
+0046: 02 40                               ; block $done
+0048: 03 40                               ; loop $step
+004a: 20 03 41 10 4f 0d 01                ; i >=u 16 break $done
+0051: 20 01 20 02 72 22 04                ; cand = res | bit
+0058: ad 22 06 20 06 7e 20 05 58          ; cand*cand <=u n64
+0061: 04 40 20 04 21 01 0b                ; res = cand
+0068: 20 02 41 01 76 21 02                ; bit >>= 1
+006f: 20 03 41 01 6a 21 03                ; i += 1
+0076: 0c 00                               ; br $step
+0078: 0b                                  ; end loop
+0079: 0b                                  ; end block
+007a: 20 01 0f                            ; return res
+007d: 0b                                  ; end

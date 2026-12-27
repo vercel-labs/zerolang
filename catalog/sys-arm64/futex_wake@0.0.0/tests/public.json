@@ -1,3 +1,23 @@
 {
-  "cases": []
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "wake_zero_count_wakes_nobody",
+      "rw_input": true,
+      "buffers": {
+        "word": "0400000000000000"
+      },
+      "params": {
+        "uaddr": {
+          "buffer": "word",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 0
+      },
+      "returns": {
+        "woken": 0
+      }
+    }
+  ]
 }

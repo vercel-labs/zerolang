@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/bit_reverse_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:df67471c1f34434f6794a9458afec2db5d28db25b6acef0da410947dceadee22",
+    "aarch64/proof-card.md": "sha256:a4f0c5cc067e49601922b27dfda0caeef6968a552c002564ff343e920431f0f4",
+    "contract.json": "sha256:fdd5ee7424aeb72f8e8a54fc3bb86b2fdce0d41969b0c1dc7cf400a9d4f02998",
+    "intent.md": "sha256:0382e17c1c5b344296467bfe4d09c4ce9a189023d19ee2446e3013950692080c",
+    "src/aarch64/bit_reverse_u64.hex": "sha256:64dc8e96c2483942b38cf611b0ff7da97f2c2754fa7ec38b2dfbf441b8caabd0",
+    "tests/public.json": "sha256:509a499690672a223080d5035d2e47c1f48567e53e91d3078956e70c5de905f9"
+  },
+  "bundle_digest": "sha256:935b8b1bf03a5af056b2a3ddeb8ecdc86bbb78820301fd21386b8777e76e73f0",
+  "tests_digest": "sha256:3d4a3f3b58b7fa11d28111fb9b64955129cff69df25d3c731cb6800e9cfe9078"
+}

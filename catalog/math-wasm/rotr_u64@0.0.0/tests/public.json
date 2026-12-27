@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rot_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:81985529216486895",
+            "i64:0"
+          ],
+          "expected": "i64:81985529216486895"
+        }
+      ]
+    },
+    {
+      "name": "rot_64",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:81985529216486895",
+            "i64:64"
+          ],
+          "expected": "i64:81985529216486895"
+        }
+      ]
+    },
+    {
+      "name": "rot_4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:81985529216486895",
+            "i64:4"
+          ],
+          "expected": "i64:-1147797409030816546"
+        }
+      ]
+    },
+    {
+      "name": "rot_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:81985529216486895",
+            "i64:8"
+          ],
+          "expected": "i64:-1224658842671273011"
+        }
+      ]
+    },
+    {
+      "name": "rot_32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:81985529216486895",
+            "i64:32"
+          ],
+          "expected": "i64:-8526495043095935641"
+        }
+      ]
+    },
+    {
+      "name": "rot_1_lsb",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:1"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ]
+    },
+    {
+      "name": "rot_63_msb",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:63"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "rot_65_mod64",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:65"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ]
+    },
+    {
+      "name": "rot_zero_val",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:19"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "rot_all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:41"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}
