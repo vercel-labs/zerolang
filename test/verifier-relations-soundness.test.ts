@@ -13,6 +13,8 @@ import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
+import { applyCallContract } from "../src/verify/calls.ts";
+import { decodeOneX64 } from "../src/verify/decode-x64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { refineOnBranch } from "../src/verify/transfer.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
@@ -109,6 +111,39 @@ test("a counter below the length only proves a negative gap when the tracker has
   assert.equal(exact.negLenGap?.strictlyNeg, true, "an exact gap below the length is strictly negative");
 });
 
+function funcReturningInt(hex: string, id: string): RoutineContract {
+  const allGpr = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+  const raw = {
+    schema: "zerolang-contract-v2",
+    id,
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(hexOf(hex))).digest("hex"),
+    code_bytes: hexOf(hex).length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "rax", name: "val", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: ["rax", "flags"],
+      preserves: allGpr.filter((r) => r !== "rax"),
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: { op: "const", value: 0 } },
+  };
+  const parsed = parseJson(JSON.stringify(raw));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error("parseJson failed");
+  const validated = validateContract(parsed.value);
+  assert.equal(validated.ok, true, validated.ok ? "" : JSON.stringify(validated.errors));
+  if (!validated.ok) throw new Error("invalid contract");
+  return validated.value;
+}
+
 function arm64StatesOf(hex: string): { insns: { offset: number; opName: string }[]; states: FlowState[] } {
   const bytes = hex.trim().split(/\s+/).map((b) => Number.parseInt(b, 16));
   const res = verifyLeafWithStates(bytes, LEAF_ARM64_PROFILE);
@@ -116,6 +151,38 @@ function arm64StatesOf(hex: string): { insns: { offset: number; opName: string }
   if (!res.ok) throw new Error("unreachable");
   return { insns: res.insns, states: res.states };
 }
+
+test("a gap with a bounded remainder is never marked strictly negative by `counter < L`", () => {
+  const build = (maxRem: number): FlowState => {
+    const st = entryLikeState();
+    st.regs[1] = intVal(0, 0, null, null); // rcx: the counter
+    st.regs[3] = intVal(0, maxRem, null, null); // rdx: the remainder, bounded by maxRem
+    st.regs[6] = intVal(0, 4096, 0, 0); // rsi: the length variable
+    st.regs[8] = intVal(0, 0, null, null); // r8: the saved gap
+    st.negLenGap = { reg: 8, counter: 1, remReg: maxRem > 0 ? 3 : -1, maxRem, slack: 0, strictlyNeg: false };
+    st.flags = {
+      kind: "cmp",
+      width: 64,
+      lhs: { kind: "reg", reg: 1, sub: "full64" },
+      rhs: { kind: "reg", reg: 6, sub: "full64" },
+    };
+    return st;
+  };
+
+  // `counter < L` bounds the gap by `maxRem - 1`, which is non-negative for a bounded remainder: a
+  // later remainder-zero guard must not find a sign that was never proved.
+  const withRemainder = refineOnBranch(build(3), "b", false);
+  assert.ok(withRemainder !== null);
+  assert.equal(
+    withRemainder.negLenGap?.strictlyNeg === true,
+    false,
+    "a tracker with a bounded remainder can have a zero gap, so the sign is unproven",
+  );
+
+  const exact = refineOnBranch(build(0), "b", false);
+  assert.ok(exact !== null);
+  assert.equal(exact.negLenGap?.strictlyNeg, true, "a tracker with no remainder still learns the sign");
+});
 
 test("an AArch64 three-operand SUB that sets no flags does not synthesize a comparison", () => {
   // mov x3, #0; mov x5, x3; sub x5, x1, x3; ret
@@ -224,6 +291,89 @@ test("a call drops every relation that names a register the callee may clobber",
     return false;
   };
   assert.equal(mentions(0) || mentions(1), false, "no relation may name a clobbered register after the call");
+});
+
+test("applyCallContract drops the relations of every register it clobbers or answers in", () => {
+  // The copy `applyCallContract` takes carries the caller's relational facts into the callee's
+  // result, so the facts that name a register the callee rewrites have to go there — the plain call
+  // path, the tail-call path, and the IR transfer all come through this function.
+  const callee = funcContract("31 c9 c3", "test/apply_call_clobber", ["rax", "rcx", "flags"], []);
+  const state = entryLikeState();
+  state.regs[0] = intVal(0, 0, null, null); // rax
+  state.regs[1] = intVal(0, 0, null, null); // rcx
+  state.regs[6] = intVal(0, 4096, 0, 0); // rsi: the length variable
+  state.regDiffs = [{ a: 0, b: 1, delta: 0 }];
+  state.regLeq = [{ lo: 0, hi: 1, offset: 0 }];
+  state.lenModMasks = new Map<number, number>([[1, 3]]);
+  state.negLenGap = { reg: 8, counter: 1, remReg: -1, maxRem: 0, slack: 0, strictlyNeg: false };
+
+  const decoded = decodeOneX64([0xe8, 0x00, 0x00, 0x00, 0x00], 0);
+  assert.equal(decoded.ok, true);
+  if (!decoded.ok) return;
+  const target = {
+    rangeId: "callee",
+    entryVa: 0x1100,
+    allowedOffsets: [0],
+    contract: callee,
+    callees: [],
+  };
+  const called = applyCallContract(state, decoded.insn, target as never, FUNC_V2_PROFILE, null);
+  assert.equal(called.ok, true, called.ok ? "" : called.violation.message);
+  if (!called.ok) return;
+
+  const after = called.state;
+  const names = (reg: number): boolean =>
+    (after.regLeq ?? []).some((e) => e.lo === reg || e.hi === reg) ||
+    (after.regDiffs ?? []).some((e) => e.a === reg || e.b === reg) ||
+    (after.regSumLen ?? []).some((e) => e.a === reg || e.b === reg) ||
+    (after.lenModMasks !== undefined && after.lenModMasks.has(reg)) ||
+    (after.negLenGap !== undefined &&
+      (after.negLenGap.reg === reg || after.negLenGap.counter === reg || after.negLenGap.remReg === reg));
+  assert.equal(names(0), false, "the answer register rax keeps no caller relation");
+  assert.equal(names(1), false, "the clobbered rcx keeps no caller relation");
+});
+
+test("a call that answers in rax leaves no pre-call relation to bound the answer", () => {
+  // From the independent check of the pushed head: rbx names the input, r12 its length.
+  //   xor eax, eax; cmp rax, r12; jae out
+  //   call callee            (callee: mov eax, 2000; ret)
+  //   movzx eax, byte [rbx + rax]
+  //   ret / out: ret
+  // With L = 1 the call answers 2000 and the load reads 1999 bytes past the input. The pre-call
+  // `rax < L` relation must not survive to bound the answer.
+  const calleeHex = "b8 d0 07 00 00 c3"; // mov eax, 2000 ; ret
+  const callee = funcReturningInt(calleeHex, "test/returns_2000");
+  const callerHex = "31 c0 4c 39 e0 73 0a e8 f4 00 00 00 0f b6 04 03 c3 c3";
+  const params = [
+    {
+      reg: "rbx",
+      name: "buf",
+      kind: "ptr",
+      access: "read",
+      regions: ["buf"],
+      span_bytes: { op: "param", reg: "r12" },
+      align: 1,
+      nullable: false,
+    },
+    { reg: "r12", name: "len", kind: "int", width: 64, signed: false, min: 0, max: 4096 },
+  ];
+  const caller = funcContract(callerHex, "test/returns_caller", ["rax", "flags"], params);
+  const callCtx = {
+    callerRangeId: "caller",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "callee", entryVa: 0x1100, allowedOffsets: [0], callees: [], contract: callee }],
+  };
+  const res = verifyLeaf(hexOf(callerHex), FUNC_V2_PROFILE, callCtx as never, caller);
+  assert.equal(res.ok, false, "the call's answer must not be bounded by a relation from before the call");
+});
+
+test("an AArch64 three-operand SUB never starts a negative-gap tracker", () => {
+  // mov x2, #0; mov x4, x2; sub x4, x1, x2; ret  -- `x4 = x1 - x2`, not `L - x2`
+  const prog = "02 00 80 d2 e4 03 02 aa 24 00 02 cb c0 03 5f d6";
+  const { states } = arm64StatesOf(prog);
+  for (let i = 0; i < states.length; i++) {
+    assert.equal(states[i]!.negLenGap === undefined, true, "a three-operand SUB computes a different value");
+  }
 });
 
 test("an AArch64 UXTW index is never swapped into the base-pointer position", () => {

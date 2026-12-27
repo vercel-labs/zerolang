@@ -2845,12 +2845,8 @@ export function applyInsn(
     }
     syncWalks(state, called.state, null, callMask, arch);
     establishWalks(called.state, profile, arch, walkHints);
-    // The same registers lose their relations: `regLeq`, `regDiffs`, `regSumLen`, `lenModMasks` and
-    // the negative-gap tracker all describe values the callee just replaced, and a relation that
-    // survives would bound the value the call returned.
-    for (let r = 0; r < 32; r++) {
-      if ((callMask & (1 << r)) !== 0) clearRegRelationsFor(called.state, r);
-    }
+    // `applyCallContract` already dropped every relation that names a rewritten register, so the
+    // call path only has to establish the walks.
     return { ok: true, state: called.state };
   }
 
@@ -3473,7 +3469,17 @@ function syncRegRelations(
   }
 
   // 6. Negative length gap `sub dst, lenReg` where `dst == counter` before subtraction and `counter <= L`.
-  if (insn.opName === "sub" && insn.opWidth === 64 && insn.srcReg !== null && insn.memAccess.length === 0) {
+  // A two-operand subtraction (`sub dst, src`) computes `dst = dst - src` on x86-64, which is how the
+  // `dst == counter; src == L` gap arises. AArch64's three-operand `sub x4, x1, x2` computes
+  // `x4 = x1 - x2`, so there `sub x4, x1, x2` says nothing about `L - x2`; require the two-operand
+  // form (`srcReg2 === null`) before tracking a gap.
+  if (
+    insn.opName === "sub" &&
+    insn.opWidth === 64 &&
+    insn.srcReg !== null &&
+    insn.srcReg2 === null &&
+    insn.memAccess.length === 0
+  ) {
     const srcIdx = archGprIndex(arch, insn.srcReg);
     if (srcIdx >= 0 && isLength(before.regs[srcIdx]!) && isInt(dstBefore) && dstBefore.maxMinusLen !== null && dstBefore.maxMinusLen <= 0) {
       let counterIdx = -1;
@@ -4222,15 +4228,16 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (pruneDead && lhs.lo >= rhs.hi) {
       return null;
     }
-    // `counter < L` proves the saved gap negative only while the tracker records that gap as
-    // `counter + remainder - L`. A non-zero slack (left by a counter step) can make the gap zero
-    // even though the counter is below the length; the remainder itself is checked where the gap is
-    // consumed (`remZero`), so it does not have to be zero here.
+    // `counter < L` bounds the saved gap by `maxRem + slack - 1` (`v(reg) = counter + remainder +
+    // slack - L` and `counter <= L - 1`), so the gap is strictly negative only when no remainder and
+    // no slack are in play. A sign taken with either in play can be false, and a later
+    // remainder-zero guard would then consume it as though it had been proved.
     if (
       next.negLenGap !== undefined &&
       lhsReg === next.negLenGap.counter &&
       rhsIsLen &&
-      next.negLenGap.slack === 0
+      next.negLenGap.slack === 0 &&
+      next.negLenGap.maxRem === 0
     ) {
       next.negLenGap = { ...next.negLenGap, strictlyNeg: true };
     }
