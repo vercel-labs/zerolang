@@ -1774,6 +1774,13 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     if (ftz || daz) {
       return fail("spec-unsupported-fp-env", "QF_FPBV proofs require IEEE-754 non-flushing mode (flush_to_zero=false, denormals_are_zero=false)");
     }
+    if (!masked) {
+      // The native FP lowering models masked-exception IEEE-754 arithmetic (e.g. `divss` by zero
+      // yields ±inf, not a fault); it never emits the trap/fault obligations an unmasked
+      // environment would require. Fail closed rather than risk proving trapping FP ops as a
+      // normal return under an `exceptions_masked: false` assumption.
+      return fail("spec-unsupported-fp-env", "QF_FPBV proofs require masked FP exceptions (exceptions_masked=true)");
+    }
     fpEnv = {
       register: regRaw as FpEnvRegister,
       rounding_mode: rm,

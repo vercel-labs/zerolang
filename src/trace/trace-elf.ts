@@ -85,6 +85,7 @@ export type TraceElfOptions = {
   readonly peeks?: readonly string[];
   readonly stackWords?: number;
   readonly timeoutMs?: number;
+  readonly cpuMs?: number;
   readonly rssBytes?: number;
   readonly fullSteps?: boolean;
   readonly predictions?: readonly string[];
@@ -471,7 +472,13 @@ export function parsePredictionSpec(
   }
   if (s.startsWith("outcome=")) {
     const val = s.slice(8);
-    if (val !== "returned" && val !== "seccomp" && val !== "timeout" && val !== "fault") {
+    if (
+      val !== "returned" &&
+      val !== "seccomp" &&
+      val !== "timeout" &&
+      val !== "fault" &&
+      val !== "cpu-exceeded"
+    ) {
       return { ok: false, code: "usage", message: `invalid outcome prediction "${raw}"`, usage: true };
     }
     return { ok: true, spec: { raw: s, kind: "outcome", key: "outcome", expected: val } };
@@ -758,6 +765,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     explicitAllowSyscalls,
     limits: {
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+      ...(opts.cpuMs !== undefined ? { cpuMs: opts.cpuMs } : {}),
       ...(opts.rssBytes !== undefined ? { rssBytes: opts.rssBytes } : {}),
     },
     breakpoints,
@@ -786,8 +794,18 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
   if (!reply.ok) {
     return {
       ok: false,
-      code: reply.outcome === "seccomp" ? "trace-seccomp" : reply.outcome === "timeout" ? "trace-timeout" : "trace-fault",
-      message: `guest ended with outcome=${reply.outcome} (signal=${String(reply.signal)})`,
+      code:
+        reply.outcome === "seccomp"
+          ? "trace-seccomp"
+          : reply.outcome === "timeout"
+            ? "trace-timeout"
+            : reply.outcome === "cpu-exceeded"
+              ? "trace-cpu-limit"
+              : "trace-fault",
+      message:
+        reply.outcome === "cpu-exceeded"
+          ? "guest ended: CPU time limit exceeded"
+          : `guest ended with outcome=${reply.outcome} (signal=${String(reply.signal)})`,
       elf: opts.elfPath,
       arch: reply.arch,
       backend: reply.backend,

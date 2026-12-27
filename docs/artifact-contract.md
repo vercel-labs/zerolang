@@ -1473,6 +1473,24 @@ refused as `cov-empty-target`.
     and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
     duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
     `verify-core` failures fail closed.
+- Verified catalog bundle dependency manifests (`deps.json`, schema `zerolang-deps-v1`) and
+  atomic transitive placement (`zero catalog place --with-deps`):
+  - A catalog bundle may seal an optional `deps.json` in `manifest.json` (`files["deps.json"]`)
+    declaring `{ schema: "zerolang-deps-v1", deps: [{ id, version, bundle_digest[, slot_index] }] }`
+    (at most 64 entries, `slot_index` in `0..63`, no duplicates, no self-dependency). Bundles
+    stay immutable and are copied verbatim; no instruction bytes are rewritten or relocated.
+  - `zero catalog place --with-deps [--dep-range <domain/name>=<range_id>...]` resolves the
+    transitive dependency graph in deterministic topological order (leaves first, root last),
+    fails closed on cycles (`catalog-dep-cycle`), depth `> 16` or count `> 64` (`catalog-dep-limit`),
+    missing bundles (`bundle-unknown`), pinned digest mismatches (`catalog-digest-mismatch`),
+    target mismatches (`catalog-dep-target-mismatch`), digest conflicts (`catalog-dep-conflict`),
+    or insufficient empty code ranges (`capacity-overflow`), reuses already-placed matching
+    dependencies, verifies all ranges, and publishes one atomic revision with additive
+    `placed_deps`.
+  - Without `--with-deps`, `zero catalog place` fails closed with `catalog-dep-missing` when
+    any declared dependency is not already placed in the project. `placementTargets` checks
+    every placed bundle's declared `deps.json` on every verification pass and populates
+    `CallTarget.callees` so inter-range DAG acyclicity enforces bundle dependencies too.
 - Streaming ISA profiles and `zerolang-contract-v2` status/step ABI extensions:
   - `zerolang-stream-v1` (`linux-x86_64`) branches above `zerolang-func-v3` and
     `zerolang-stream-arm64-v1` (`linux-aarch64`) branches above `zerolang-func-arm64-v2`,

@@ -832,8 +832,13 @@ export function resolveSolverPlan(
   const probe = probeFn ?? probeBinary;
   const cores = parallelism !== undefined ? parallelism : availableParallelism();
   const canRace = cores >= 2;
-  const zv = probe("z3");
-  const bv = probe("bitwuzla");
+  // Only probe the solvers the plan can actually use. Never execute a second solver from PATH
+  // just to "discover" it when it won't run for this choice: with `--solver z3` (no crosscheck)
+  // probing bitwuzla would execute an unpinned PATH binary even when z3 is pinned and trusted.
+  const needZ3 = choice !== "bitwuzla" || crosscheck;
+  const needBv = choice !== "z3" || crosscheck;
+  const zv = needZ3 ? probe("z3") : null;
+  const bv = needBv ? probe("bitwuzla") : null;
 
   if (choice === "portfolio") {
     if (zv === null || bv === null) {

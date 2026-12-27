@@ -33,7 +33,7 @@ export const DARWIN_ARM64_LAYOUT = {
 } as const;
 
 export const DARWIN_MAX_THUNK_BYTES = 128;
-export const DARWIN_MAX_TOTAL_SHIM_BYTES = 3072;
+export const DARWIN_MAX_TOTAL_SHIM_BYTES = 3584;
 
 export type DarwinShimChunk = {
   readonly name: string;
@@ -186,13 +186,10 @@ export const DARWIN_ARM64_SHIM_CHUNKS: readonly DarwinShimChunk[] = [
     a0 02 80 92  c0 03 5f d6
   ` },
   { name: "host_clock_mono_ns", va: 0x16d0, slotIndex: 6, hex: `
-    ff 43 00 d1  e0 03 00 91  01 00 80 d2  02 00 80 d2
-    90 0e 80 d2  01 10 00 d4  e9 03 40 f9  ea 0b 80 b9
-    ff 43 00 91  0b 40 99 d2  4b 73 a7 f2  20 7d 0b 9b
-    0c 7d 80 d2  4a 7d 0c 9b  00 00 0a 8b  c0 03 5f d6
-  ` },
-  { name: "host_clock_wall_ns", va: 0x1710, slotIndex: 7, hex: `
-    f0 ff ff 17
+    ff 43 00 d1  e0 03 00 91  10 0b 80 92  01 10 00 d4
+    50 00 80 92  01 10 00 d4  e9 03 40 b9  ea 07 40 b9
+    ff 43 00 91  0b 08 ca 9a  6c 81 0a 9b  6b 7d 09 9b
+    8c 7d 09 9b  8c 09 ca 9a  60 01 0c 8b  c0 03 5f d6
   ` },
   { name: "host_sleep_ns", va: 0x1720, slotIndex: 8, hex: `
     ff 43 00 d1  09 7d 80 d2  0a 08 c9 9a  0b 48 88 d2
@@ -360,6 +357,12 @@ export const DARWIN_ARM64_SHIM_CHUNKS: readonly DarwinShimChunk[] = [
     9f 01 11 72  af 01 1c 32  ed 11 8d 1a  9f 01 12 72
     af 01 1d 32  ed 11 8d 1a  ab 7d 60 b3  2b 7c 81 a8
     29 81 00 91  4a 05 00 91  ed ff ff 17  c0 03 5f d6
+  ` },
+  { name: "host_clock_wall_ns", va: 0x1e40, slotIndex: 7, hex: `
+    ff 43 00 d1  e0 03 00 91  01 00 80 d2  02 00 80 d2
+    90 0e 80 d2  01 10 00 d4  e9 03 40 f9  ea 0b 80 b9
+    ff 43 00 91  0b 40 99 d2  4b 73 a7 f2  20 7d 0b 9b
+    0c 7d 80 d2  4a 7d 0c 9b  00 00 0a 8b  c0 03 5f d6
   ` },
 ];
 

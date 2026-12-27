@@ -11,7 +11,11 @@ import {
   HOST_ABI_SLOTS,
   HOST_ABI_VERSION,
   HOST_ACTIVE_SLOT_COUNT,
+  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_ERRNO,
+  HOST_HANDLE_KINDS,
+  HOST_HANDLE_MATRIX,
+  HOST_HANDLE_MAX_GENERATION,
   HOST_HANDLE_TABLE_CAPACITY,
   HOST_OPEN_FLAGS,
   HOST_SLOT_STRIDE_BYTES,
@@ -24,6 +28,8 @@ import {
   hostSlotByIndex,
   hostSlotByName,
   hostSlotByOffset,
+  isHandleSlotPermitted,
+  nextHandleGeneration,
   packLinuxPortableElf,
   packTaggedHandle,
   resolveAllowedHostSlots,
@@ -1428,4 +1434,34 @@ test("verifyCore enforces closed per-instruction CPU level and feature allowlist
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("9-kind handle matrix, ctx+128 extension reserve, and non-wrapping generation retirement", () => {
+  assert.equal(HOST_CONTEXT_EXTENSION_RESERVE_BYTES, 128);
+  assert.equal(HOST_HANDLE_MAX_GENERATION, 0xffff);
+  assert.equal(HOST_HANDLE_KINDS.length, 9);
+  assert.equal(HOST_HANDLE_MATRIX.length, 9);
+
+  // Permitted operations per kind:
+  assert.equal(isHandleSlotPermitted("stdio", "host_read"), true);
+  assert.equal(isHandleSlotPermitted("stdio", "host_close"), false);
+  assert.equal(isHandleSlotPermitted("file", "host_close"), true);
+  assert.equal(isHandleSlotPermitted("file", "host_dir_close"), false);
+  assert.equal(isHandleSlotPermitted("dir", "host_dir_read"), true);
+  assert.equal(isHandleSlotPermitted("dir", "host_dir_close"), true);
+  assert.equal(isHandleSlotPermitted("dir", "host_close"), false);
+  assert.equal(isHandleSlotPermitted("poller", "host_poll_ctl"), true);
+  assert.equal(isHandleSlotPermitted("poller", "host_poll_wait"), true);
+  assert.equal(isHandleSlotPermitted("poller", "host_close"), true);
+  assert.equal(isHandleSlotPermitted("tcp_listen", "host_poll_ctl"), true);
+  assert.equal(isHandleSlotPermitted("tcp_conn", "host_poll_ctl"), true);
+  assert.equal(isHandleSlotPermitted("window", "host_close"), false);
+  assert.equal(isHandleSlotPermitted("audio", "host_close"), false);
+  assert.equal(isHandleSlotPermitted("gpu", "host_close"), false);
+
+  // Non-wrapping 16-bit generation retirement:
+  assert.equal(nextHandleGeneration(1), 2);
+  assert.equal(nextHandleGeneration(0xfffe), 0xffff);
+  assert.equal(nextHandleGeneration(0xffff), null);
+  assert.equal(nextHandleGeneration(0), null);
 });

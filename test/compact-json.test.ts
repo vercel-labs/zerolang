@@ -384,6 +384,19 @@ test("new, create, write, edit, test, and receipt --compact emit concise single-
     assert.equal(etObj.ok, true);
     assert.equal(etObj.executed, false);
     assert.equal(etObj.cases, 0);
+    // The full report says plainly that 0 cases ran, not just that it "passed".
+    const emptyTestFull = runCli(["test", "--project", emptyProj, "--no-compact"]);
+    assert.equal(emptyTestFull.status, 0, emptyTestFull.stderr);
+    const etfObj = JSON.parse(emptyTestFull.stdout) as {
+      ok: boolean;
+      executed: boolean;
+      cases: unknown[];
+      message: string;
+    };
+    assert.equal(etfObj.ok, true);
+    assert.equal(etfObj.executed, false);
+    assert.equal(etfObj.cases.length, 0);
+    assert.match(etfObj.message, /0 cases ran/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -337,6 +337,7 @@ export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
     arch.codeBinFile,
     arch.rodataBin,
     "spec.json",
+    "deps.json",
     "proof/" + archDir + "/proof.json",
   ];
 }

@@ -200,6 +200,22 @@ test("P4.3a schema + eval: parses f32/f64 sorts, fp_fma, fp_env assumptions, and
   assert.equal(ftzSpec.ok, false);
   if (!ftzSpec.ok) assert.equal(ftzSpec.code, "spec-unsupported-fp-env");
 
+  // Negative: exceptions_masked=false fails closed — FP lowering only models masked exceptions
+  // and never emits the trap/fault obligations an unmasked environment would require.
+  const unmaskedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      fp_env: { register: "MXCSR", rounding_mode: "RNE", exceptions_masked: false },
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "param", name: "a" } }],
+    }),
+    null,
+  );
+  assert.equal(unmaskedSpec.ok, false);
+  if (!unmaskedSpec.ok) assert.equal(unmaskedSpec.code, "spec-unsupported-fp-env");
+
   // Environment assumption helpers & cache tags differ across MXCSR vs FPCR vs rounding modes
   assert.deepEqual(defaultFpEnvForTarget("linux-x86_64"), DEFAULT_X64_FP_ENV);
   assert.deepEqual(defaultFpEnvForTarget("linux-aarch64"), DEFAULT_ARM64_FP_ENV);
