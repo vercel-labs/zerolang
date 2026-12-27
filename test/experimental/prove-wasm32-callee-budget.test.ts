@@ -17,6 +17,9 @@ import {
   validateProveReportV2,
   type ProofSealPayload,
 } from "../../src/experimental/prove/index.ts";
+import type { WasmCalleeSummaryHint } from "../../src/experimental/prove/hints.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { runCli } from "../harness.ts";
 
 function uleb(n: number): number[] {
@@ -243,6 +246,25 @@ test("wasm32 prove --callee: verified pure/stateful callees, assumed fallback, a
     assert.equal(jPure.verdict, "PROVED");
     assert.equal(jPure.assumed_callees, undefined);
     assert.equal(jPure.solved_queries.some((q) => q.callee_target === "func:0"), true);
+
+    // 1b. Same verified pure callee under `--fp-model ieee`: the direct `call` must still
+    // reach callee-summary dispatch (and not be rejected before it as an unmodeled FP
+    // instruction). Regression for the ieee FP block short-circuiting non-FP opcodes.
+    const okPureIeee = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--callee", `add1:${add1Spec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okPureIeee.status, 0, okPureIeee.stdout + okPureIeee.stderr);
+    const jPureIeee = JSON.parse(okPureIeee.stdout) as { ok: boolean; verdict: string };
+    assert.equal(jPureIeee.ok, true);
+    assert.equal(jPureIeee.verdict, "PROVED");
 
     // 2. Negative: missing --callee fails closed with UNMODELED
     const noCallee = runCli([
@@ -869,4 +891,144 @@ test("review regressions: caller+callee span_param and loop+postcondition repeat
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * Regression for the `--fp-model ieee` FP block short-circuiting non-FP opcodes:
+ * under ieee, a direct `call` must reach callee-summary dispatch rather than being
+ * rejected (before dispatch) as an unmodeled FP instruction. Runs without a solver,
+ * since it inspects VC emission diagnostics only.
+ */
+test("wasm32 ieee: direct call reaches callee dispatch (not 'unsupported under ieee')", () => {
+  // func 0:(i32)->i32, func 1:(i32)->i32; caller(0): local.get 0; call 1; callee(1): local.get 0
+  function buildCallerModule(): Uint8Array {
+    const types = [1, ...funcType([0x7f], [0x7f])];
+    const funcs = [2, 0, 0];
+    const mem = [1, 0x01, 1, 1];
+    const exportsPayload = [2, ...strBytes("caller"), 0x00, 0x00, ...strBytes("callee"), 0x00, 0x01];
+    const callerBody = [0x00, 0x20, 0x00, 0x10, 0x01, 0x0b];
+    const calleeBody = [0x00, 0x20, 0x00, 0x0b];
+    const code = [2, ...bodyOf(callerBody), ...bodyOf(calleeBody)];
+    return Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, types), ...sec(3, funcs), ...sec(5, mem), ...sec(7, exportsPayload), ...sec(10, code),
+    ]);
+  }
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "mem_unchanged_all" }],
+  };
+  const parsed = parseAndValidateSpec(JSON.stringify(specObj), null);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const wasm = Array.from(buildCallerModule());
+  for (const fpModel of ["refuse", "opaque-bv", "ieee"] as const) {
+    const e = emitWasm32ProofVcs(wasm, "caller", parsed.spec, null, false, { fpModel });
+    // No summary is supplied, so the call must fail at callee dispatch (func 1 has no
+    // --callee summary) in every mode. Before the fix, ieee rejected it earlier with
+    // "unsupported wasm instruction 'call' under --fp-model ieee", never reaching dispatch.
+    assert.equal(e.ok, false);
+    assert.equal(e.code, "prove-unmodeled-insn");
+    assert.match(e.message, /func 1 has no -{2}callee summary/);
+    assert.doesNotMatch(e.message, /unsupported wasm instruction 'call' under --fp-model ieee/);
+  }
+});
+
+/**
+ * Regression: a Wasm callee summary whose spec contains FP arithmetic (e.g. `fp_fma`) must not
+ * emit references to undeclared `spec_fpnan_*` symbols in the caller's SMT query. The callee FP
+ * lowering writes fresh NaN declarations into the isolated `calleeFrameState`; those must be
+ * forwarded into the caller query, or the caller's VC references symbols it never declares and
+ * valid caller proofs fail. Runs without a solver (inspects VC emission only).
+ */
+test("wasm32 ieee: callee FP summary emits declared spec_fpnan symbols in caller VC", () => {
+  // func0 caller:(f32)->f32 = local.get 0; call 1;  func1 callee:(f32)->f32 = local.get 0; f32.add 0,0
+  function buildFpCalleeModule(): Uint8Array {
+    const t = [2, ...funcType([0x7d], [0x7d]), ...funcType([0x7d], [0x7d])];
+    const f = [2, 0, 1];
+    const mem = [1, 0x01, 1, 1];
+    const ex = [2, ...strBytes("caller"), 0x00, 0x00, ...strBytes("callee"), 0x00, 0x01];
+    const fc = [0x00, 0x20, 0x00, 0x10, 0x01, 0x0b];
+    const f1 = [0x00, 0x20, 0x00, 0x20, 0x00, 0x92, 0x0b];
+    const code = [2, ...bodyOf(fc), ...bodyOf(f1)];
+    return Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, t), ...sec(3, f), ...sec(5, mem), ...sec(7, ex), ...sec(10, code),
+    ]);
+  }
+  const callerSpecJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "float", sort: "f32" }],
+    returns: [{ name: "r", sort: "f32" }],
+    requires: [],
+    ensures: [{ op: "mem_unchanged_all" }],
+  });
+  const callerParsed = parseAndValidateSpec(callerSpecJson, null);
+  assert.equal(callerParsed.ok, true);
+  if (callerParsed.ok !== true) return;
+
+  // Callee summary with an FP `fp_fma` ensure: triggers the NaN-symbol path, which registers
+  // `spec_fpnan_*` declarations in the isolated callee frame.
+  const calleeSpecJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "float", sort: "f32" }],
+    returns: [{ name: "r", sort: "f32" }],
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      {
+        op: "fp_bit_eq",
+        a: { op: "result", name: "r" },
+        b: {
+          op: "fp_fma", rm: "RNE",
+          a: { op: "param", name: "x" },
+          b: { op: "lit", sort: "f32", v: "0x3f800000" },
+          c: { op: "lit", sort: "f32", v: "0x00000000" },
+        },
+      },
+    ],
+  });
+  const calleeParsed = parseAndValidateSpec(calleeSpecJson, null);
+  assert.equal(calleeParsed.ok, true);
+  if (calleeParsed.ok !== true) return;
+
+  const calleeHint: WasmCalleeSummaryHint = {
+    funcIndex: 1,
+    assumed: false,
+    spec: calleeParsed.spec as never,
+    specSha256: "0".repeat(64),
+    hintsSha256: "0".repeat(64),
+    paramTypes: ["f32"] as never,
+    resultTypes: ["f32"] as never,
+    paramBindings: [{ param: "x", loc: "local0" }],
+    retBindings: [{ result: "r", loc: "ret0" }],
+  } as unknown as WasmCalleeSummaryHint;
+  const hints = {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    regBindings: [],
+    retBindings: [],
+    invariants: [],
+    wasmCalleeSummaries: [calleeHint],
+  };
+  const e = emitWasm32ProofVcs(Array.from(buildFpCalleeModule()), "caller", callerParsed.spec, hints as never, false, { fpModel: "ieee" });
+  assert.equal(e.ok, true, e.ok ? "" : `${e.code}: ${e.message}`);
+  if (!e.ok) return;
+  const vcs = (e as { vcs?: { name: string; smt2?: string; smt?: string }[] }).vcs ?? [];
+  assert.ok(vcs.length > 0, "caller must emit at least one VC");
+  let sawFpVc = false;
+  for (const vc of vcs) {
+    const text = (vc.smt2 ?? vc.smt ?? "").slice(0, 8000);
+    const decls = text.match(/declare-const (spec_fpnan_\w+)/g) ?? [];
+    const uses = text.match(/\bspec_fpnan_\w+/g) ?? [];
+    if (uses.length > 0) {
+      sawFpVc = true;
+      assert.ok(decls.length >= new Set(uses).size, `${vc.name}: every used spec_fpnan symbol must be declared (used ${new Set(uses).size}, declared ${decls.length})`);
+    }
+  }
+  // The callee FP ensure must actually lower into at least one VC that references a NaN symbol.
+  assert.equal(sawFpVc, true, "the callee FP ensure must surface a spec_fpnan reference in some caller VC");
 });

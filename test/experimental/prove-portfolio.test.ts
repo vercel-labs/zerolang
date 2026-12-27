@@ -141,6 +141,43 @@ test("resolveSolverPlan fails closed when solvers are missing and gates side-by-
   }
 });
 
+test("resolveSolverPlan never probes a solver the plan cannot use (no unpinned PATH bitwuzla under --solver z3)", () => {
+  // Record which binaries the plan actually probes/executes. Regression for the security
+  // finding that an unpinned `bitwuzla` from PATH was executed during planning even when
+  // `--solver z3 --require-trusted-solver` pinned a trusted z3.
+  const probed: string[] = [];
+  const recordingProbe = (bin: ActiveSolver): string => {
+    probed.push(bin);
+    return bin === "z3" ? "Z3 5.4.1" : "0.11.1";
+  };
+
+  // With explicit z3 (no crosscheck), only z3 is needed — bitwuzla must never be probed/run.
+  probed.length = 0;
+  const z3Plan = resolveSolverPlan("z3", false, recordingProbe, 4);
+  assert.equal(z3Plan.ok, true);
+  assert.deepEqual(probed, ["z3"], "--solver z3 must not probe (execute) bitwuzla from PATH");
+
+  // With explicit bitwuzla (no crosscheck), only bitwuzla is needed — z3 must not be probed.
+  probed.length = 0;
+  const bwPlan = resolveSolverPlan("bitwuzla", false, recordingProbe, 4);
+  assert.equal(bwPlan.ok, true);
+  assert.deepEqual(probed, ["bitwuzla"], "--solver bitwuzla must not probe (execute) z3 from PATH");
+
+  // Crosscheck and portfolio legitimately need both, so both are probed.
+  probed.length = 0;
+  resolveSolverPlan("z3", true, recordingProbe, 4);
+  assert.deepEqual(probed.slice().sort(), ["bitwuzla", "z3"], "--crosscheck-solver must probe both z3 and bitwuzla");
+
+  probed.length = 0;
+  resolveSolverPlan("portfolio", false, recordingProbe, 4);
+  assert.deepEqual(probed.slice().sort(), ["bitwuzla", "z3"], "portfolio must probe both z3 and bitwuzla");
+
+  // `auto` still probes both (it falls through to the both-available logic).
+  probed.length = 0;
+  resolveSolverPlan("auto", false, recordingProbe, 4);
+  assert.deepEqual(probed.slice().sort(), ["bitwuzla", "z3"], "auto must probe both z3 and bitwuzla");
+});
+
 test("raceSolversSideBySide: first decisive answer wins and immediately cancels slower sibling", async () => {
   const smt = "(declare-const x (_ BitVec 64))\n(assert (not (= x x)))\n(check-sat)\n";
 
