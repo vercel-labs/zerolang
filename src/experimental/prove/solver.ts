@@ -1599,6 +1599,8 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   }
 
   const LIA_FASTPATH_CAP_MS = 1_500;
+  /* The share of a VC's deadline the reduction may spend before the original formula is asked. */
+  const REDUCTION_BUDGET_SHARE = 0.5;
   const allowLiaFastpath = opts.disableLiaFastpath !== true && vc.kind === "proof" && opts.solver === "z3";
 
   function runWithCumulativeBudget(
@@ -1658,10 +1660,20 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       reductionStatus = "rejected";
       reductionError = check.code + ": " + check.message;
     } else {
+      /* The reduction cross-checks a weakening of the VC, and the original formula still has to
+       * be asked when it does not close. Give it at most its share of the deadline, so a large
+       * fan-out cannot starve the proof of the VC itself. */
+      const reductionBudgetMs =
+        rlimit !== null ? Number.POSITIVE_INFINITY : Math.floor(deadline.limitMs * REDUCTION_BUDGET_SHARE);
       let allUnsat = true;
       for (let p = 0; p < candidateParts.length; p++) {
+        if (totalMs >= reductionBudgetMs) {
+          allUnsat = false;
+          break;
+        }
         const partSmt = candidateParts[p] as string;
-        const pr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, partSmt, true);
+        const partCapMs = rlimit !== null ? undefined : Math.max(1, reductionBudgetMs - totalMs);
+        const pr = runWithCumulativeBudget(roleFor(scope, "reduced_part"), p, partSmt, true, partCapMs);
         totalMs += pr.ms;
         if (pr.status !== "unsat") {
           allUnsat = false;
@@ -1904,6 +1916,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
   }
 
   const LIA_FASTPATH_CAP_MS = 1_500;
+  /* The share of a VC's deadline the reduction may spend before the original formula is asked. */
+  const REDUCTION_BUDGET_SHARE = 0.5;
   const allowLiaFastpath =
     opts.disableLiaFastpath !== true &&
     !crosscheckEnabled &&
@@ -2120,8 +2134,16 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           }
         }
       } else {
+        /* The reduction cross-checks a weakening of the VC, and the original formula still has to
+         * be asked when it does not close: it may spend at most its share of the deadline. */
+        const reductionBudgetMs =
+          rlimit !== null ? Number.POSITIVE_INFINITY : Math.floor(deadline.limitMs * REDUCTION_BUDGET_SHARE);
         for (let p = 0; p < candidateParts.length; p++) {
           if (extAbort !== undefined && extAbort.aborted) {
+            allUnsat = false;
+            break;
+          }
+          if (deadline.limitMs - remainingBudgetMs(deadline, nowFn()) >= reductionBudgetMs) {
             allUnsat = false;
             break;
           }

@@ -295,8 +295,9 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
     sha256: sha256Smt(orig),
   };
 
-  // Case A: p0 consumes 600ms, p1 gets exactly 400ms remaining and consumes 400ms (returns unknown),
-  // fallback sees 0ms remaining and records timeout without invoking the solver a 3rd time.
+  // Case A: p0 consumes 600ms, which is past the reduction's share of a 1000ms deadline, so no
+  // further part is dispatched and the original formula is asked with the remaining 400ms — and
+  // proves it. A reduction that would exceed its share must not starve the VC it is checking.
   {
     let clock = 10_000;
     const seenBudgets: number[] = [];
@@ -314,22 +315,48 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
           return { status: "unsat", ms: 600, detail: "unsat" };
         }
         clock += 400;
+        return { status: "unsat", ms: 400, detail: "unsat" };
+      },
+    });
+    // Each part may ask for at most the reduction's remaining share (500ms here), so the original
+    // keeps the other half and is asked with it.
+    assert.deepEqual(seenBudgets, [500, 400]);
+    assert.equal(res.status, "unsat");
+    assert.equal(res.reductionStatus, "fallback");
+    assert.equal(sink.length, 2, "the reduction stops at its share and the original is asked");
+    assert.equal(sink[0]?.role, "reduced_part");
+    assert.equal(sink[0]?.query_sha256, sha256Smt(p0));
+    assert.equal(sink[1]?.role, "fallback_original");
+    assert.equal(sink[1]?.query_sha256, sha256Smt(orig));
+    assert.equal(sink[1]?.status, "unsat");
+  }
+
+  // Case A2: inside the share, parts still share one deadline without resetting: with a 2000ms
+  // deadline p1 gets exactly the 400ms p0 left and consumes it.
+  {
+    let clock = 10_000;
+    const seenBudgets: number[] = [];
+    const sink: SolvedQueryRecord[] = [];
+    const res = solveVcWithEvidence({
+      solver: "z3",
+      vc,
+      timeoutMs: 2000,
+      evidenceSink: sink,
+      nowMs: () => clock,
+      runQuery: (_solver, smt2, rem) => {
+        seenBudgets.push(rem);
+        if (smt2 === p0) {
+          clock += 600;
+          return { status: "unsat", ms: 600, detail: "unsat" };
+        }
+        clock += 400;
         return { status: "unknown", ms: 400, detail: "unknown" };
       },
     });
-    assert.deepEqual(seenBudgets, [1000, 400]);
-    assert.equal(res.status, "timeout");
-    assert.equal(res.reductionChecked, false);
+    // p0 asks its share, p1 the 400ms that share has left, and the original the 1000ms remaining.
+    assert.deepEqual(seenBudgets, [1000, 400, 1000]);
+    assert.equal(res.status, "unknown");
     assert.equal(res.reductionStatus, "fallback");
-    assert.equal(sink.length, 3);
-    assert.equal(sink[0]?.role, "reduced_part");
-    assert.equal(sink[0]?.query_sha256, sha256Smt(p0));
-    assert.equal(sink[1]?.role, "reduced_part");
-    assert.equal(sink[1]?.query_sha256, sha256Smt(p1));
-    assert.equal(sink[2]?.role, "fallback_original");
-    assert.equal(sink[2]?.query_sha256, sha256Smt(orig));
-    assert.equal(sink[2]?.status, "timeout");
-    assert.equal(sink[2]?.ms, 0);
   }
 
   // Case B: weakened part returns `sat` -> MUST fall back to original VC within remaining budget,
@@ -354,7 +381,7 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
         return { status: "unsat", ms: 100, detail: "unsat" };
       },
     });
-    assert.deepEqual(seenBudgets, [1000, 750]);
+    assert.deepEqual(seenBudgets, [500, 750]);
     assert.equal(res.status, "unsat");
     assert.equal(res.reductionStatus, "fallback");
     assert.equal(sink.length, 2);
