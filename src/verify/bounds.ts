@@ -777,7 +777,7 @@ function checkAccess(
           offMaxMinusLen = null;
           // Walk-backed indexed access: if `base.off + v(wReg) == L + sum` and `v(index) + gap <= v(wReg)`,
           // then `base.off + v(index) + disp <= L + sum - gap + disp`.
-          if (region.related && region.scale === 1 && access.scale === 1 && effIndexName !== null) {
+          if (region.related && region.scale === 1 && access.scale === 1 && effIndexName !== null && baseValue.base === candidateBase) {
             const idxReg = archGprIndex(arch, effIndexName);
             if (idxReg >= 0) {
               for (let wi = 0; wi < baseValue.walks.length; wi++) {
@@ -1127,7 +1127,7 @@ export function structureStates(
       if (insn.opName !== "lea" || insn.dstReg === null || insn.memAccess.length !== 1) continue;
       if (certifiedLeaOffsets.has(insn.offset)) continue;
       const access = insn.memAccess[0]!;
-      if (!access.ripRelative) continue;
+      if (!access.ripRelative || access.index !== null || access.base !== null) continue;
       const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
       for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
         const region = jumpTableCtx.roRegions[r]!;

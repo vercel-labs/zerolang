@@ -321,6 +321,8 @@ export type NegLenGap = {
   remReg: number;
   maxRem: number;
   slack: number;
+  /** True only when `v(reg)` has been proven strictly negative (non-zero mod 2^64), e.g. via `sub r8, L; jae`. */
+  strictlyNeg: boolean;
 };
 
 export type CmpOperand =
@@ -1763,7 +1765,7 @@ export function copyRegSumLen(list: readonly RegSumLen[] | undefined): RegSumLen
 
 export function copyNegLenGap(g: NegLenGap | undefined): NegLenGap | undefined {
   if (g === undefined) return undefined;
-  return { reg: g.reg, counter: g.counter, remReg: g.remReg, maxRem: g.maxRem, slack: g.slack };
+  return { reg: g.reg, counter: g.counter, remReg: g.remReg, maxRem: g.maxRem, slack: g.slack, strictlyNeg: g.strictlyNeg };
 }
 
 export function copyLenModMasks(m: ReadonlyMap<number, number> | undefined): Map<number, number> | undefined {
@@ -2015,13 +2017,21 @@ function joinNegLenGap(a: NegLenGap | undefined, b: NegLenGap | undefined): NegL
     remReg: a.remReg,
     maxRem: a.maxRem > b.maxRem ? a.maxRem : b.maxRem,
     slack: a.slack,
+    strictlyNeg: a.strictlyNeg && b.strictlyNeg,
   };
 }
 
 function negLenGapLeq(a: NegLenGap | undefined, b: NegLenGap | undefined): boolean {
   if (b === undefined) return true;
   if (a === undefined) return false;
-  return a.reg === b.reg && a.counter === b.counter && a.remReg === b.remReg && a.slack === b.slack && a.maxRem <= b.maxRem;
+  return (
+    a.reg === b.reg &&
+    a.counter === b.counter &&
+    a.remReg === b.remReg &&
+    a.slack === b.slack &&
+    a.maxRem <= b.maxRem &&
+    (!b.strictlyNeg || a.strictlyNeg)
+  );
 }
 
 function joinLenModMasks(

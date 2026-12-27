@@ -951,7 +951,7 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
       result = ptrVal(
         dst.offLo + src.lo,
         dst.offHi + src.hi,
-        dst.offHi === 0 ? src.maxMinusLen : null,
+        dst.base === "input" && dst.offHi === 0 ? src.maxMinusLen : null,
         dst.base,
         false,
         dst.bases,
@@ -3357,7 +3357,14 @@ function syncRegRelations(
           } else if (g.counter === dstIdx || g.remReg === dstIdx) {
             const ns = g.slack - stepDelta;
             if (Math.abs(ns) <= 64) {
-              after.negLenGap = { reg: g.reg, counter: g.counter, remReg: g.remReg, maxRem: g.maxRem, slack: ns };
+              after.negLenGap = {
+                reg: g.reg,
+                counter: g.counter,
+                remReg: g.remReg,
+                maxRem: g.maxRem,
+                slack: ns,
+                strictlyNeg: g.strictlyNeg,
+              };
             } else {
               after.negLenGap = undefined;
             }
@@ -3416,6 +3423,7 @@ function syncRegRelations(
                 remReg: dstIdx,
                 maxRem: mask,
                 slack: prevGap.slack,
+                strictlyNeg: prevGap.strictlyNeg,
               };
             }
           }
@@ -3456,7 +3464,16 @@ function syncRegRelations(
       }
       clearRegRelationsFor(after, dstIdx);
       if (counterIdx >= 0) {
-        after.negLenGap = { reg: dstIdx, counter: counterIdx, remReg: -1, maxRem: 0, slack: 0 };
+        const strictlyNeg = dstBefore.maxMinusLen !== null && dstBefore.maxMinusLen <= -1;
+        after.negLenGap = { reg: dstIdx, counter: counterIdx, remReg: -1, maxRem: 0, slack: 0, strictlyNeg };
+        // `sub dstIdx, srcIdx` sets flags identically to `cmp counterIdx, srcIdx` because v_before(dstIdx) === v(counterIdx)
+        // and neither counterIdx nor srcIdx was written.
+        after.flags = {
+          kind: "cmp",
+          width: 64,
+          lhs: { kind: "reg", reg: counterIdx, sub: "full64" },
+          rhs: { kind: "reg", reg: srcIdx, sub: "full64" },
+        };
       }
       return;
     }
@@ -3475,17 +3492,21 @@ function rewriteCmpFlagsAfterMov(
   if (flags.kind !== "cmp" || flags.width !== 64) return null;
   const delta = findRegDiff(stateBefore, dstIdx, srcIdx);
   if (delta === null) return null;
-  const rewriteOp = (op: CmpOperand): CmpOperand => {
-    if (op.kind === "reg" && op.reg === dstIdx && op.sub === "full64") {
+  const rewriteOp = (op: CmpOperand): CmpOperand | null => {
+    if (op.kind === "reg" && op.reg === dstIdx) {
+      if (op.sub !== "full64") return null;
       return { kind: "reg", reg: dstIdx, sub: op.sub, offset: (op.offset ?? 0) + delta };
     }
     return op;
   };
+  const newLhs = rewriteOp(flags.lhs);
+  const newRhs = rewriteOp(flags.rhs);
+  if (newLhs === null || newRhs === null) return null;
   return {
     kind: "cmp",
     width: flags.width,
-    lhs: rewriteOp(flags.lhs),
-    rhs: rewriteOp(flags.rhs),
+    lhs: newLhs,
+    rhs: newRhs,
   };
 }
 
@@ -3666,7 +3687,14 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     const counterVal = getRegIdx(state, g.counter);
     const remVal = g.remReg >= 0 ? getRegIdx(state, g.remReg) : null;
     const remZero = g.remReg < 0 || (remVal !== null && isInt(remVal) && remVal.lo === 0 && remVal.hi === 0);
-    if (isInt(counterVal) && counterVal.maxMinusLen !== null && counterVal.maxMinusLen <= 0 && remZero) {
+    // Soundness: `v(reg) <=u 2^64 - K` implies `X <= -K` ONLY when `v(reg)` is proven strictly negative (non-zero mod 2^64).
+    if (
+      g.strictlyNeg &&
+      isInt(counterVal) &&
+      counterVal.maxMinusLen !== null &&
+      counterVal.maxMinusLen <= 0 &&
+      remZero
+    ) {
       const gap = K - g.maxRem + g.slack;
       if (gap >= 1) {
         const next = copyState(state);
@@ -4159,6 +4187,9 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   if (condition === "b") {
     if (pruneDead && lhs.lo >= rhs.hi) {
       return null;
+    }
+    if (next.negLenGap !== undefined && lhsReg === next.negLenGap.counter && rhsIsLen) {
+      next.negLenGap = { ...next.negLenGap, strictlyNeg: true };
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1)) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi) && pruneDead) return null;
