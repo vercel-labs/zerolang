@@ -5809,6 +5809,7 @@ static int read_tracee_cstr(pid_t pid, uint64_t addr, char *out, size_t max_len)
   if (addr == 0 || max_len < 2) return -1;
   size_t pos = 0;
   while (pos + 1 < max_len) {
+    if (pos > UINT64_MAX - addr) return -1;
     uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
     size_t skip = (size_t)((addr + pos) - aligned);
     errno = 0;
@@ -6035,10 +6036,40 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
 #ifdef SYS_bpf
       || nr == SYS_bpf
 #endif
+#ifdef SYS_ioctl
+      || nr == SYS_ioctl
+#endif
+#ifdef SYS_prctl
+      || nr == SYS_prctl
+#endif
+#ifdef SYS_getdents64
+      || nr == SYS_getdents64
+#endif
+#ifdef SYS_getdents
+      || nr == SYS_getdents
+#endif
+#ifdef SYS_chdir
+      || nr == SYS_chdir
+#endif
+#ifdef SYS_fchdir
+      || nr == SYS_fchdir
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
   }
-  /* Strict read-only system-library confinement on openat/open (closes arbitrary host file R/W). */
+  /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
+  if (nr == SYS_mmap || nr == SYS_mprotect) {
+    uint64_t prot = 0;
+#if defined(__x86_64__)
+    prot = regs->rdx;
+#elif defined(__aarch64__)
+    prot = regs->regs[2];
+#endif
+    if ((prot & (uint64_t)(PROT_WRITE | PROT_EXEC)) == (uint64_t)(PROT_WRITE | PROT_EXEC)) {
+      return 0;
+    }
+  }
+  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx. */
   if (nr == SYS_openat
 #ifdef SYS_open
       || nr == SYS_open
@@ -6064,6 +6095,69 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
   }
+  if (nr == SYS_newfstatat
+#ifdef SYS_statx
+      || nr == SYS_statx
+#endif
+#ifdef SYS_faccessat
+      || nr == SYS_faccessat
+#endif
+#ifdef SYS_faccessat2
+      || nr == SYS_faccessat2
+#endif
+#ifdef SYS_readlinkat
+      || nr == SYS_readlinkat
+#endif
+  ) {
+    uint64_t path_ptr = 0, at_flags = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rsi;
+    at_flags = nr == SYS_newfstatat ? regs->r10 : (nr == SYS_statx ? regs->rdx : regs->r10);
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
+#endif
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (path_buf[0] == '\0') {
+      /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
+      if ((nr != SYS_newfstatat
+#ifdef SYS_statx
+           && nr != SYS_statx
+#endif
+           ) || (at_flags & (uint64_t)AT_EMPTY_PATH) == 0) {
+        return 0;
+      }
+    } else if (!is_allowed_dyn_pie_ro_path(path_buf)) {
+      return 0;
+    }
+  }
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+  if (0
+#ifdef SYS_stat
+      || nr == SYS_stat
+#endif
+#ifdef SYS_lstat
+      || nr == SYS_lstat
+#endif
+#ifdef SYS_readlink
+      || nr == SYS_readlink
+#endif
+#ifdef SYS_access
+      || nr == SYS_access
+#endif
+  ) {
+    uint64_t path_ptr = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rdi;
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[0];
+#endif
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+  }
+#endif
   /* Restrict tgkill strictly to the guest's own namespace PID/TID (never another process). */
   if (nr == SYS_tgkill) {
     int64_t tgid = 0, tid = 0;
@@ -6093,16 +6187,9 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     if (g_declared[i] == nr) return 1;
   }
   if (g_is_runtime_profile >= 1) {
-    /* Allow glibc dynamic-linker startup stat/access checks on x86-64/arm64. */
+    /* Allow glibc dynamic-linker startup stat/access/readlink checks (path already verified above). */
 #ifdef SYS_access
-    if (nr == SYS_access) {
-      char path_buf[256];
-#if defined(__x86_64__)
-      if (read_tracee_cstr(pid, regs->rdi, path_buf, sizeof path_buf) != 0) return 0;
-      if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
-#endif
-      return 1;
-    }
+    if (nr == SYS_access) return 1;
 #endif
 #ifdef SYS_stat
     if (nr == SYS_stat) return 1;
