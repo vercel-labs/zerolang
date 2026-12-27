@@ -1,0 +1,26 @@
+; ini/kv_sep_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = offset of first '=' or ':' before NUL/CR/LF (requiring non-empty key), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 31                ; jb fail
+0006: 31 c9                ; xor ecx, ecx
+0008: 48 39 f1             ; loop: cmp rcx, rsi
+000b: 73 2a                ; jae fail
+000d: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0011: 83 f8 3d             ; cmp eax, 0x3d
+0014: 74 18                ; je got_sep
+0016: 83 f8 3a             ; cmp eax, 0x3a
+0019: 74 13                ; je got_sep
+001b: 85 c0                ; test eax, eax
+001d: 74 18                ; jz fail
+001f: 83 f8 0a             ; cmp eax, 0x0a
+0022: 74 13                ; je fail
+0024: 83 f8 0d             ; cmp eax, 0x0d
+0027: 74 0e                ; je fail
+0029: 48 ff c1             ; inc rcx
+002c: eb da                ; jmp loop
+002e: 48 85 c9             ; got_sep: test rcx, rcx
+0031: 74 04                ; jz fail
+0033: 48 89 c8             ; mov rax, rcx
+0036: c3                   ; ret
+0037: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+003e: c3                   ; ret

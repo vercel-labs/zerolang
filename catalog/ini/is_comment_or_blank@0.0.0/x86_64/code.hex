@@ -1,0 +1,24 @@
+; ini/is_comment_or_blank (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 if after SP/HTAB line is empty, CR/LF, '#', or ';', else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 2a          ; jae ret_one
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 20       ; cmp eax, 0x20
+000e: 74 05          ; je next
+0010: 83 f8 09       ; cmp eax, 0x09
+0013: 75 05          ; jne chk
+0015: 48 ff c1       ; next: inc rcx
+0018: eb e8          ; jmp loop
+001a: 83 f8 23       ; chk: cmp eax, 0x23
+001d: 74 12          ; je ret_one
+001f: 83 f8 3b       ; cmp eax, 0x3b
+0022: 74 0d          ; je ret_one
+0024: 83 f8 0a       ; cmp eax, 0x0a
+0027: 74 08          ; je ret_one
+0029: 83 f8 0d       ; cmp eax, 0x0d
+002c: 74 03          ; je ret_one
+002e: 31 c0          ; xor eax, eax
+0030: c3             ; ret
+0031: b8 01 00 00 00 ; ret_one: mov eax, 1
+0036: c3             ; ret

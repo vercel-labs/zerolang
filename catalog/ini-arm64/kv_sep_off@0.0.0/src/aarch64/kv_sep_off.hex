@@ -1,0 +1,24 @@
+; ini-arm64/kv_sep_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = offset of first '=' or ':' before NUL/CR/LF (requiring non-empty key), or -1
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 63 02 00 54  ; b.lo fail
+0008: 02 00 80 d2  ; movz x2, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 02 02 00 54  ; b.hs fail
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 7f f4 00 71  ; cmp w3, #0x3d
+001c: 40 01 00 54  ; b.eq got_sep
+0020: 7f e8 00 71  ; cmp w3, #0x3a
+0024: 00 01 00 54  ; b.eq got_sep
+0028: 43 01 00 34  ; cbz w3, fail
+002c: 7f 28 00 71  ; cmp w3, #0x0a
+0030: 00 01 00 54  ; b.eq fail
+0034: 7f 34 00 71  ; cmp w3, #0x0d
+0038: c0 00 00 54  ; b.eq fail
+003c: 42 04 00 91  ; add x2, x2, #1
+0040: f3 ff ff 17  ; b loop
+0044: 62 00 00 b4  ; got_sep: cbz x2, fail
+0048: e0 03 02 aa  ; mov x0, x2
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 92  ; fail: movn x0, #0
+0054: c0 03 5f d6  ; ret
