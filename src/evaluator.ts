@@ -24,7 +24,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
-import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
+import { packHexFast, parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
@@ -2013,12 +2013,9 @@ function verifyElfCommand(args: readonly string[]): number {
       const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
       const textRes = readHexFileBoundedForElf(fileArg, hexBound);
       if (textRes.ok === false) return usageError(textRes.detail);
-      const parsedHex = parseHexInput(textRes.text);
-      if (parsedHex.ok === false) return usageError(`${fileArg}: ${parsedHex.error.message}`);
-      if (parsedHex.bytes.length > maxImageBytes) {
-        return usageError(`${fileArg}: decoded hex (${String(parsedHex.bytes.length)} bytes) exceeds ${String(maxImageBytes)}-byte bound`);
-      }
-      rawBytes = Uint8Array.from(parsedHex.bytes);
+      const packedHex = packHexFast(textRes.text, maxImageBytes, maxImageBytes);
+      if (packedHex.ok === false) return usageError(`${fileArg}: ${packedHex.error.message}`);
+      rawBytes = new Uint8Array(packedHex.buffer.buffer, packedHex.buffer.byteOffset, packedHex.buffer.byteLength);
     } else {
       const readRaw = readElfRawBounded(elfArg as string, maxImageBytes);
       if (readRaw.ok === false) {

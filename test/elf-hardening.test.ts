@@ -4,7 +4,8 @@
  * and oversized (> 1 MiB) ELF64 PIE binaries.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -360,6 +361,100 @@ test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while de
     const badOrderPath = join(dir, "bad-order.hex");
     writeFileSync(badOrderPath, "# word-order: bogus\n7f454c46\n");
     assert.equal(runCli(["verify-elf", "--file", badOrderPath, "--layout", "hardening"]).status, 2);
+
+    // Negative 10 (Security Review #1 — AArch64 64 KiB max page size):
+    // Build an AArch64 ELF64 PIE with 4 KiB-separated loads (collides on 64 KiB page) and a 64 KiB-separated
+    // AArch64 ELF64 PIE with only a 4 KiB RELRO (protects nothing on 64 KiB kernel -> relro: "none") vs 64 KiB RELRO -> "full".
+    const buildArm64Pie = (armOpts: { collide64k?: boolean; relroSize: number }): Uint8Array => {
+      const textOff = armOpts.collide64k ? 0x1000 : 0x10000;
+      const textVa = textOff;
+      const dataOff = armOpts.collide64k ? 0x2000 : 0x20000;
+      const dataVa = dataOff;
+      const total = dataOff + Math.max(0x10000, armOpts.relroSize);
+      const b = new Uint8Array(total);
+      b[0] = 0x7f; b[1] = 0x45; b[2] = 0x4c; b[3] = 0x46;
+      b[4] = 2; b[5] = 1; b[6] = 1;
+      w16(b, 16, 3); // ET_DYN
+      w16(b, 18, 183); // EM_AARCH64
+      w32(b, 20, 1);
+      w64(b, 24, textVa);
+      w64(b, 32, 64);
+      w16(b, 52, 64);
+      w16(b, 54, 56);
+      // bti c + ret at textOff
+      w32(b, textOff, 0xd503245f);
+      w32(b, textOff + 4, 0xd65f03c0);
+      // PT_DYNAMIC: DT_BIND_NOW + DT_NULL at dataOff
+      w64(b, dataOff, 24); w64(b, dataOff + 8, 0);
+      w64(b, dataOff + 16, 0); w64(b, dataOff + 24, 0);
+      const ph = [
+        { type: 1, flags: 4, off: 0, va: 0, filesz: 0x1000, memsz: 0x1000, align: 0x10000 },
+        { type: 1, flags: 5, off: textOff, va: textVa, filesz: 0x1000, memsz: 0x1000, align: 0x10000 },
+        { type: 1, flags: 6, off: dataOff, va: dataVa, filesz: total - dataOff, memsz: total - dataOff, align: 0x10000 },
+        { type: 2, flags: 6, off: dataOff, va: dataVa, filesz: 32, memsz: 32, align: 8 },
+        { type: 0x6474e552, flags: 4, off: dataOff, va: dataVa, filesz: armOpts.relroSize, memsz: armOpts.relroSize, align: 1 },
+        { type: 0x6474e551, flags: 6, off: 0, va: 0, filesz: 0, memsz: 0, align: 16 },
+      ];
+      w16(b, 56, ph.length);
+      for (let i = 0; i < ph.length; i++) {
+        const at = 64 + i * 56;
+        const p = ph[i]!;
+        w32(b, at + 0, p.type); w32(b, at + 4, p.flags);
+        w64(b, at + 8, p.off); w64(b, at + 16, p.va); w64(b, at + 24, p.va);
+        w64(b, at + 32, p.filesz); w64(b, at + 40, p.memsz); w64(b, at + 48, p.align);
+      }
+      return b;
+    };
+    const armCollide = verifyElfHardening(buildArm64Pie({ collide64k: true, relroSize: 0x1000 }));
+    assert.equal(armCollide.ok, false);
+    assert.equal(armCollide.code, "elf-segment-overlap");
+    const arm4kRelro = verifyElfHardening(buildArm64Pie({ collide64k: false, relroSize: 0x1000 }));
+    assert.equal(arm4kRelro.ok, true);
+    assert.equal(arm4kRelro.elf.hardening.relro, "none");
+    const arm64kRelro = verifyElfHardening(buildArm64Pie({ collide64k: false, relroSize: 0x10000 }));
+    assert.equal(arm64kRelro.ok, true);
+    assert.equal(arm64kRelro.elf.hardening.relro, "full");
+
+    // Negative 11 (Security Review #2 — zero per-line object blowup on blank-line flood):
+    const blankLinesHex = "\n".repeat(1024 * 1024) + Array.from(rawSmall, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    const blankPath = join(dir, "blank-flood.hex");
+    writeFileSync(blankPath, blankLinesHex);
+    const blankRes = runCli(["verify-elf", "--file", blankPath, "--layout", "hardening"]);
+    assert.equal(blankRes.status, 0, blankRes.stderr + blankRes.stdout);
+    assert.equal((JSON.parse(blankRes.stdout) as ElfVerifyResult).ok, true);
+
+    // Positive + Negative 12 (Security Review #3 — ruler-offset hex bytes audited == bytes emitted by `zero pack`):
+    const rulerLines: string[] = [];
+    // Emit rawSmall using explicit sparse ruler offsets (skipping all-zero 16-byte rows so rulers insert zero-filled gaps!).
+    for (let o = 0; o < rawSmall.length; o += 16) {
+      let anyNonZero = false;
+      for (let k = 0; k < 16 && o + k < rawSmall.length; k++) {
+        if (rawSmall[o + k] !== 0) {
+          anyNonZero = true;
+          break;
+        }
+      }
+      if (anyNonZero || o + 16 >= rawSmall.length) {
+        const chunk: string[] = [];
+        for (let k = 0; k < 16 && o + k < rawSmall.length; k++) {
+          chunk.push((rawSmall[o + k] as number).toString(16).padStart(2, "0"));
+        }
+        rulerLines.push(o.toString(16).padStart(4, "0") + ": " + chunk.join(" "));
+      }
+    }
+    const rulerPath = join(dir, "ruled.hex");
+    const packedPath = join(dir, "ruled.bin");
+    writeFileSync(rulerPath, rulerLines.join("\n") + "\n");
+    const packRes = runCli(["pack", "--file", rulerPath, "--out", packedPath]);
+    assert.equal(packRes.status, 0, packRes.stderr + packRes.stdout);
+    const packedBytes = readFileSync(packedPath);
+    const packedSha = "sha256:" + createHash("sha256").update(packedBytes).digest("hex");
+    const ruledAuditRes = runCli(["verify-elf", "--file", rulerPath, "--layout", "hardening", "--cet", "required"]);
+    assert.equal(ruledAuditRes.status, 0, ruledAuditRes.stderr + ruledAuditRes.stdout);
+    const ruledReport = JSON.parse(ruledAuditRes.stdout) as ElfVerifyResult;
+    assert.equal(ruledReport.ok, true);
+    assert.equal(ruledReport.elf.bytes, packedBytes.length);
+    assert.equal(ruledReport.elf.sha256, packedSha);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

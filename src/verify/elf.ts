@@ -4207,11 +4207,13 @@ export function verifyElfHardening(
         }
       }
     }
-    // Compute glibc/musl loader-effective RELRO range:
+    // Compute glibc/musl loader-effective RELRO range using the architecture's maximum Linux runtime page size
+    // (64 KiB on AArch64 so 4/16/64 KiB kernels are all covered; 4 KiB on x86-64).
     // `_dl_protect_relro` calls `mprotect(ALIGN_DOWN(start, page), ALIGN_DOWN(end, page) - ALIGN_DOWN(start, page), PROT_READ)`.
     // Any sub-page RELRO where `effRelroEnd <= effRelroStart` protects ZERO bytes at runtime!
-    const effRelroStart = Math.floor(relroStart / arch.pageBytes) * arch.pageBytes;
-    const effRelroEnd = Math.floor(relroEnd / arch.pageBytes) * arch.pageBytes;
+    const effectivePageBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+    const effRelroStart = Math.floor(relroStart / effectivePageBytes) * effectivePageBytes;
+    const effRelroEnd = Math.floor(relroEnd / effectivePageBytes) * effectivePageBytes;
     const hasEffectiveRelro = effRelroEnd > effRelroStart;
     const dynCovered =
       dynamicHeader === null ||
@@ -4395,8 +4397,8 @@ export function verifyElfHardening(
         "segments",
       );
     }
-    const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / arch.pageBytes) * arch.pageBytes;
-    const curMapPageStart = Math.floor(current.vaddr / arch.pageBytes) * arch.pageBytes;
+    const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    const curMapPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
     if (curMapPageStart < prevMapPageEnd) {
       const wxConflict =
         ((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
@@ -4406,7 +4408,7 @@ export function verifyElfHardening(
         "segments " + String(previous.index) + " and " + String(current.index) +
           (wxConflict
             ? " share a mapped page with both writable and executable permissions"
-            : " overlap once rounded to " + String(arch.pageBytes) + "-byte pages"),
+            : " overlap once rounded to " + String(guardGapBytes) + "-byte pages"),
         null,
         wxConflict ? "segment permissions" : "segments",
       );
