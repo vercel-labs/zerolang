@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "yaml/is_bool_scalar",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7ec8fb3f52149915146eaa2055c116171eda07b4322f9a3839caaacaf4fd3817",
+    "intent.md": "sha256:e633eccaa9dba64eeb3ce050180f59765e8693202f9f4fc7ed54ad876952c0ed",
+    "tests/public.json": "sha256:f43faa482f70b50749fce24e8c0dbb39943f94783e41636127e89c60fb5a5a9c",
+    "x86_64/code.hex": "sha256:ff38c0995a47c5f5358d027a8677057d7dc131cffc87f8869a3dddd5bd56314f",
+    "x86_64/convention.md": "sha256:f58fac0807b8b276888c61dfb664c13a14cec28b26eebba5c6e76b03db6cbba2",
+    "x86_64/proof-card.md": "sha256:78fde67325297079b27cc75bb816c55f048d4c9589a7a8b2fa45026873e0e80e"
+  },
+  "bundle_digest": "sha256:f9f224fa2e50fef79c78cd716c3dcf363c1f7a755317f0a47e5a6a1a2248cef4",
+  "tests_digest": "sha256:23c4e4423ff20f7c274b22c46a05167da6b5cba001c0cf41e8954f4d26f4ffc5"
+}

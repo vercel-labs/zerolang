@@ -1,0 +1,48 @@
+; yaml-arm64/mapping_colon_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = byte offset of first unquoted YAML mapping ':' followed by EOF/SP/HTAB/CR/LF, or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 06 00 80 d2  ; movz x6, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 02 05 00 54  ; b.hs fail
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 66 00 00 b4  ; cbz x6, not_esc
+001c: 06 00 80 d2  ; movz x6, #0
+0020: 20 00 00 14  ; b next
+0024: 64 01 00 b4  ; not_esc: cbz x4, unquoted
+0028: 9f 88 00 71  ; cmp w4, #0x22
+002c: a1 00 00 54  ; b.ne chk_qend
+0030: 7f 70 01 71  ; cmp w3, #0x5c
+0034: 61 00 00 54  ; b.ne chk_qend
+0038: 26 00 80 d2  ; movz x6, #1
+003c: 19 00 00 14  ; b next
+0040: 7f 00 04 6b  ; chk_qend: cmp w3, w4
+0044: e1 02 00 54  ; b.ne next
+0048: 04 00 80 d2  ; movz x4, #0
+004c: 15 00 00 14  ; b next
+0050: 7f 88 00 71  ; unquoted: cmp w3, #0x22
+0054: 60 00 00 54  ; b.eq set_q
+0058: 7f 9c 00 71  ; cmp w3, #0x27
+005c: 61 00 00 54  ; b.ne chk_col
+0060: e4 03 03 aa  ; set_q: mov x4, x3
+0064: 0f 00 00 14  ; b next
+0068: 7f e8 00 71  ; chk_col: cmp w3, #0x3a
+006c: a1 01 00 54  ; b.ne next
+0070: 45 04 00 91  ; add x5, x2, #1
+0074: bf 00 01 eb  ; cmp x5, x1
+0078: 82 01 00 54  ; b.hs done
+007c: 03 68 65 38  ; ldrb w3, [x0, x5]
+0080: 7f 80 00 71  ; cmp w3, #0x20
+0084: 20 01 00 54  ; b.eq done
+0088: 7f 24 00 71  ; cmp w3, #0x09
+008c: e0 00 00 54  ; b.eq done
+0090: 7f 28 00 71  ; cmp w3, #0x0a
+0094: a0 00 00 54  ; b.eq done
+0098: 7f 34 00 71  ; cmp w3, #0x0d
+009c: 60 00 00 54  ; b.eq done
+00a0: 42 04 00 91  ; next: add x2, x2, #1
+00a4: da ff ff 17  ; b loop
+00a8: e0 03 02 aa  ; done: mov x0, x2
+00ac: c0 03 5f d6  ; ret
+00b0: 00 00 80 92  ; fail: movn x0, #0
+00b4: c0 03 5f d6  ; ret

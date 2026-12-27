@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "val": ""
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_null": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "buffers": {
+        "val": "7e"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "is_null": 1
+      }
+    },
+    {
+      "name": "lower_null",
+      "buffers": {
+        "val": "6e756c6c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_null": 1
+      }
+    },
+    {
+      "name": "title_Null",
+      "buffers": {
+        "val": "4e756c6c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_null": 1
+      }
+    },
+    {
+      "name": "upper_NULL",
+      "buffers": {
+        "val": "4e554c4c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_null": 1
+      }
+    },
+    {
+      "name": "mixed_nUlL_no",
+      "buffers": {
+        "val": "6e556c4c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_null": 0
+      }
+    },
+    {
+      "name": "nil_no",
+      "buffers": {
+        "val": "6e696c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_null": 0
+      }
+    },
+    {
+      "name": "two_tildes_no",
+      "buffers": {
+        "val": "7e7e"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_null": 0
+      }
+    },
+    {
+      "name": "zero_no",
+      "buffers": {
+        "val": "30"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "is_null": 0
+      }
+    }
+  ]
+}

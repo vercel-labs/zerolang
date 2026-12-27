@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "item_off": -1
+      }
+    },
+    {
+      "name": "bare_dash",
+      "buffers": {
+        "line": "2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "item_off": 1
+      }
+    },
+    {
+      "name": "dash_lf",
+      "buffers": {
+        "line": "2d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "item_off": 1
+      }
+    },
+    {
+      "name": "simple_item",
+      "buffers": {
+        "line": "2d20666f6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "item_off": 2
+      }
+    },
+    {
+      "name": "indented_multi_ws",
+      "buffers": {
+        "line": "20202d202020626172"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "item_off": 6
+      }
+    },
+    {
+      "name": "dash_tab_item",
+      "buffers": {
+        "line": "2d096974656d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "item_off": 2
+      }
+    },
+    {
+      "name": "negative_number_not_seq",
+      "buffers": {
+        "line": "2d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "item_off": -1
+      }
+    },
+    {
+      "name": "doc_marker_not_seq",
+      "buffers": {
+        "line": "2d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "item_off": -1
+      }
+    },
+    {
+      "name": "leading_tab_rejected",
+      "buffers": {
+        "line": "092d20666f6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "item_off": -1
+      }
+    },
+    {
+      "name": "mapping_not_seq",
+      "buffers": {
+        "line": "6b65793a2076616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "item_off": -1
+      }
+    }
+  ]
+}

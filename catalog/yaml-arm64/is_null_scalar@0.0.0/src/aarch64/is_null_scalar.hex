@@ -1,0 +1,28 @@
+; yaml-arm64/is_null_scalar (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val, x1 = len -> x0 = 1 if YAML 1.2 Core Schema null scalar ("", "~", "null", "Null", "NULL"), else 0
+0000: 01 03 00 b4  ; cbz x1, ret_one
+0004: 3f 04 00 f1  ; cmp x1, #1
+0008: a1 00 00 54  ; b.ne try4
+000c: 02 00 40 39  ; ldrb w2, [x0, #0]
+0010: 5f f8 01 71  ; cmp w2, #0x7e
+0014: 60 02 00 54  ; b.eq ret_one
+0018: 10 00 00 14  ; b ret_zero
+001c: 3f 10 00 f1  ; try4: cmp x1, #4
+0020: c1 01 00 54  ; b.ne ret_zero
+0024: 02 00 40 b9  ; ldr w2, [x0, #0]
+0028: c3 ad 8e 52  ; movz w3, #0x756e
+002c: 83 8d ad 72  ; movk w3, #0x6c6c, lsl #16
+0030: 5f 00 03 6b  ; cmp w2, w3
+0034: 60 01 00 54  ; b.eq ret_one
+0038: c3 a9 8e 52  ; movz w3, #0x754e
+003c: 83 8d ad 72  ; movk w3, #0x6c6c, lsl #16
+0040: 5f 00 03 6b  ; cmp w2, w3
+0044: e0 00 00 54  ; b.eq ret_one
+0048: c3 a9 8a 52  ; movz w3, #0x554e
+004c: 83 89 a9 72  ; movk w3, #0x4c4c, lsl #16
+0050: 5f 00 03 6b  ; cmp w2, w3
+0054: 60 00 00 54  ; b.eq ret_one
+0058: 00 00 80 d2  ; ret_zero: movz x0, #0
+005c: c0 03 5f d6  ; ret
+0060: 20 00 80 d2  ; ret_one: movz x0, #1
+0064: c0 03 5f d6  ; ret
