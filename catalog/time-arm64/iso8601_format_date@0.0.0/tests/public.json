@@ -1,0 +1,54 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "year_0_jan_1",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 10 }, "year": 0, "month": 1, "day": 1 },
+      "returns": { "written": 10 },
+      "post": { "dst": "303030302d30312d3031" }
+    },
+    {
+      "name": "unix_epoch",
+      "buffers": { "dst": "55555555555555555555" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 10 }, "year": 1970, "month": 1, "day": 1 },
+      "returns": { "written": 10 },
+      "post": { "dst": "313937302d30312d3031" }
+    },
+    {
+      "name": "leap_day_2024",
+      "buffers": { "dst": "00000000000000000000" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 10 }, "year": 2024, "month": 2, "day": 29 },
+      "returns": { "written": 10 },
+      "post": { "dst": "323032342d30322d3239" }
+    },
+    {
+      "name": "date_2026_12_27",
+      "buffers": { "dst": "ffffffffffffffffffff" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 10 }, "year": 2026, "month": 12, "day": 27 },
+      "returns": { "written": 10 },
+      "post": { "dst": "323032362d31322d3237" }
+    },
+    {
+      "name": "max_year_9999",
+      "buffers": { "dst": "00000000000000000000" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 10 }, "year": 9999, "month": 12, "day": 31 },
+      "returns": { "written": 10 },
+      "post": { "dst": "393939392d31322d3331" }
+    },
+    {
+      "name": "unaligned_canary_offset_1",
+      "buffers": { "dst": "aa00000000000000000000bb" },
+      "params": { "dst": { "buffer": "dst", "offset": 1, "len": 10 }, "year": 2000, "month": 10, "day": 9 },
+      "returns": { "written": 10 },
+      "post": { "dst": "aa323030302d31302d3039bb" }
+    },
+    {
+      "name": "unaligned_canary_offset_3",
+      "buffers": { "dst": "112233ffffffffffffffffffff44" },
+      "params": { "dst": { "buffer": "dst", "offset": 3, "len": 10 }, "year": 89, "month": 7, "day": 4 },
+      "returns": { "written": 10 },
+      "post": { "dst": "112233303038392d30372d303444" }
+    }
+  ]
+}
