@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "thursday_weekday", "buffers": {}, "params": { "days": { "u64": "0x0" } }, "returns": { "is_weekend": 0 } },
+    { "name": "friday_weekday", "buffers": {}, "params": { "days": { "u64": "0x1" } }, "returns": { "is_weekend": 0 } },
+    { "name": "saturday_weekend", "buffers": {}, "params": { "days": { "u64": "0x2" } }, "returns": { "is_weekend": 1 } },
+    { "name": "sunday_weekend", "buffers": {}, "params": { "days": { "u64": "0x3" } }, "returns": { "is_weekend": 1 } },
+    { "name": "monday_weekday", "buffers": {}, "params": { "days": { "u64": "0x4" } }, "returns": { "is_weekend": 0 } },
+    { "name": "neg_sunday_1969_12_28", "buffers": {}, "params": { "days": { "u64": "0xfffffffffffffffc" } }, "returns": { "is_weekend": 1 } },
+    { "name": "neg_saturday_1969_12_27", "buffers": {}, "params": { "days": { "u64": "0xfffffffffffffffb" } }, "returns": { "is_weekend": 1 } },
+    { "name": "neg_friday_1969_12_26", "buffers": {}, "params": { "days": { "u64": "0xfffffffffffffffa" } }, "returns": { "is_weekend": 0 } }
+  ]
+}

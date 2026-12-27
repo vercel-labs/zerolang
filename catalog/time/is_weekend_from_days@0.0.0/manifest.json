@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/is_weekend_from_days",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:55b74cec05fdeeb719118a7b710da44edd5c33ea2a824322e027834d939642ed",
+    "intent.md": "sha256:a817510d15fdbff297c1e73459642e36d95ab6192c1546f4c00de46499669ac3",
+    "tests/public.json": "sha256:721d6b2dd612cd81a858083e21af2475c3222942318f827207674970c26afa21",
+    "x86_64/code.hex": "sha256:af8d3ec22fa19afa13f6d3189a4dbf790a5241e1f1f34176401cb9f464230e48",
+    "x86_64/convention.md": "sha256:44dd6118f1da9e2f7567a447e276b6fbf6ac729f06df9f666b27e987056e46d5",
+    "x86_64/proof-card.md": "sha256:f0323be4056a117ca8dfba4ca328f8b25afdcb8f30dbb952f54b5bb6dab3ff35"
+  },
+  "bundle_digest": "sha256:f7c89c6e9449ccea3f50cf46323d62978ff295accc2a0f01c853b19f37df5879",
+  "tests_digest": "sha256:d493051b36258e61158cae464a5ca7fec68a896d1080b85c2536603c670a888b"
+}
