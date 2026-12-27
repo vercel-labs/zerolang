@@ -281,7 +281,8 @@ function scanPltAndGotCalls(
     shoff === 0 ||
     shentsize !== 64 ||
     shnum === 0 ||
-    shoff + shnum * 64 > elfBytes.length
+    shoff > elfBytes.length ||
+    shnum * 64 > elfBytes.length - shoff
   ) {
     return empty;
   }
@@ -312,9 +313,11 @@ function scanPltAndGotCalls(
   }
   if (shstrndx < secs.length) {
     const shstr = secs[shstrndx]!;
-    if (shstr.offset + shstr.size <= elfBytes.length) {
+    if (shstr.offset <= elfBytes.length && shstr.size <= elfBytes.length - shstr.offset) {
       for (let i = 0; i < secs.length; i++) {
-        secs[i]!.name = readCStringBounded(elfBytes, shstr.offset + secs[i]!.nameOff, shstr.offset + shstr.size, 64);
+        if (secs[i]!.nameOff < shstr.size) {
+          secs[i]!.name = readCStringBounded(elfBytes, shstr.offset + secs[i]!.nameOff, shstr.offset + shstr.size, 64);
+        }
       }
     }
   }
@@ -323,15 +326,15 @@ function scanPltAndGotCalls(
   const gotVaToSym = new Map<number, string>();
   let totalRelocs = 0;
   let pltTruncated = false;
-  for (let i = 0; i < secs.length; i++) {
+  for (let i = 0; i < secs.length && totalRelocs < MAX_PLT_RELOCS; i++) {
     const s = secs[i]!;
-    if (s.type !== SHT_RELA || s.entsize < 24 || s.offset + s.size > elfBytes.length) continue;
+    if (s.type !== SHT_RELA || s.entsize < 24 || s.offset > elfBytes.length || s.size > elfBytes.length - s.offset) continue;
     if (s.link >= secs.length) continue;
     const symSec = secs[s.link]!;
-    if (symSec.type !== SHT_DYNSYM || symSec.entsize < 24 || symSec.offset + symSec.size > elfBytes.length) continue;
+    if (symSec.type !== SHT_DYNSYM || symSec.entsize < 24 || symSec.offset > elfBytes.length || symSec.size > elfBytes.length - symSec.offset) continue;
     if (symSec.link >= secs.length) continue;
     const strSec = secs[symSec.link]!;
-    if (strSec.type !== SHT_STRTAB || strSec.offset + strSec.size > elfBytes.length) continue;
+    if (strSec.type !== SHT_STRTAB || strSec.offset > elfBytes.length || strSec.size > elfBytes.length - strSec.offset) continue;
     const symCount = Math.floor(symSec.size / symSec.entsize);
     const count = Math.floor(s.size / s.entsize);
     for (let r = 0; r < count; r++) {
@@ -341,6 +344,7 @@ function scanPltAndGotCalls(
       }
       totalRelocs += 1;
       const at = s.offset + r * s.entsize;
+      if (at + 24 > elfBytes.length) break;
       const rOffset = readU64LeSafe(elfBytes, at);
       const rInfoLo = readU32Le(elfBytes, at + 8);
       const rInfoHi = readU32Le(elfBytes, at + 12);
@@ -353,7 +357,9 @@ function scanPltAndGotCalls(
           : rType === R_AARCH64_JUMP_SLOT || rType === R_AARCH64_GLOB_DAT;
       if (!isPltOrGot || symIdx === 0 || symIdx >= symCount) continue;
       const symAt = symSec.offset + symIdx * symSec.entsize;
+      if (symAt + 24 > elfBytes.length) continue;
       const stName = readU32Le(elfBytes, symAt);
+      if (stName >= strSec.size) continue;
       const symName = readCStringBounded(elfBytes, strSec.offset + stName, strSec.offset + strSec.size, 256);
       if (symName.length > 0) {
         gotVaToSym.set(rOffset, symName);
@@ -371,9 +377,11 @@ function scanPltAndGotCalls(
   const rawPltSpans: { addr: number; offset: number; size: number }[] = [];
   for (let i = 0; i < secs.length; i++) {
     const s = secs[i]!;
-    if ((s.flags & SHF_EXECINSTR) === 0 || s.size === 0 || s.offset + s.size > elfBytes.length) continue;
+    if ((s.flags & SHF_EXECINSTR) === 0 || s.size === 0 || s.offset > elfBytes.length || s.size > elfBytes.length - s.offset) continue;
     if (s.name !== ".plt" && s.name !== ".plt.sec" && s.name !== ".plt.got") continue;
-    pltRanges.push({ start: s.addr, end: s.addr + s.size });
+    if (s.addr <= Number.MAX_SAFE_INTEGER - s.size) {
+      pltRanges.push({ start: s.addr, end: s.addr + s.size });
+    }
     rawPltSpans.push({ addr: s.addr, offset: s.offset, size: s.size });
   }
   rawPltSpans.sort((a, b) => (a.offset !== b.offset ? a.offset - b.offset : b.size - a.size));
@@ -463,10 +471,31 @@ function scanPltAndGotCalls(
     }
   }
 
+  // Merge PLT VA ranges into sorted disjoint intervals for O(log N) lookup (prevents O(sections * bytes) DoS).
+  pltRanges.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+  const mergedPltRanges: { start: number; end: number }[] = [];
+  for (let i = 0; i < pltRanges.length; i++) {
+    const r = pltRanges[i]!;
+    const prev = mergedPltRanges.length > 0 ? mergedPltRanges[mergedPltRanges.length - 1]! : null;
+    if (prev !== null && r.start <= prev.end) {
+      if (r.end > prev.end) prev.end = r.end;
+    } else {
+      mergedPltRanges.push({ start: r.start, end: r.end });
+    }
+  }
   const inPltSection = (va: number): boolean => {
-    for (let i = 0; i < pltRanges.length; i++) {
-      const r = pltRanges[i]!;
-      if (va >= r.start && va < r.end) return true;
+    let lo = 0;
+    let hi = mergedPltRanges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const r = mergedPltRanges[mid]!;
+      if (va < r.start) {
+        hi = mid - 1;
+      } else if (va >= r.end) {
+        lo = mid + 1;
+      } else {
+        return true;
+      }
     }
     return false;
   };
@@ -530,7 +559,7 @@ function scanPltAndGotCalls(
   for (let s = 0; s < elf.loadSegments.length; s++) {
     const seg = elf.loadSegments[s]!;
     if ((seg.flags & PF_X) === 0) continue;
-    if (seg.fileOffset < 0 || seg.fileSize <= 0 || seg.fileOffset + seg.fileSize > elfBytes.length) continue;
+    if (seg.fileOffset < 0 || seg.fileSize <= 0 || seg.fileOffset > elfBytes.length || seg.fileSize > elfBytes.length - seg.fileOffset) continue;
     execSegSpans.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, fileSize: seg.fileSize });
   }
   execSegSpans.sort((a, b) => (a.fileOffset !== b.fileOffset ? a.fileOffset - b.fileOffset : b.fileSize - a.fileSize));
