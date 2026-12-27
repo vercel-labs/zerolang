@@ -929,6 +929,18 @@ static int is_cov_remap_syscall_nr(long nr) {
 #ifdef SYS_mremap
   if (nr == SYS_mremap) return 1;
 #endif
+#ifdef SYS_munmap
+  if (nr == SYS_munmap) return 1;
+#endif
+#ifdef SYS_remap_file_pages
+  if (nr == SYS_remap_file_pages) return 1;
+#endif
+#ifdef SYS_process_vm_writev
+  if (nr == SYS_process_vm_writev) return 1;
+#endif
+#ifdef SYS_userfaultfd
+  if (nr == SYS_userfaultfd) return 1;
+#endif
   (void)nr;
   return 0;
 }
@@ -6222,14 +6234,15 @@ int main(int argc, char **argv) {
   } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
   }
+  g_coverage_mode = coverage ? 1 : 0;
   if (coverage && declared_has_cov_remap_syscall()) {
     if (g_is_runtime_profile > 0) {
-      /* Named runtime profiles omit madvise/mremap under --coverage so seccomp blocks them
+      /* Named runtime profiles omit madvise/mremap/munmap under --coverage so seccomp blocks them
        * while preserving non-remapping profile behavior (e.g. SIGURG delivery). */
       strip_cov_remap_syscalls();
     } else {
       return fail(1, "cov-code-remap-disallowed",
-                  "madvise and mremap are refused during --coverage collection because they can discard or remap executable text pages");
+                  "madvise, mremap, and munmap are refused during --coverage collection because they can discard or remap executable text pages");
     }
   }
   if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
