@@ -294,8 +294,37 @@ export type RegionState = {
   spanBias?: number;
 };
 
+export const MAX_REG_BOUNDS = 16;
+export const MAX_REG_DIFFS = 8;
+export const MAX_REG_SUM_LEN = 8;
+
+/** Exact unsigned integer inequality `v(lo) + offset <= v(hi)` with `offset >= 0` and `(v(hi) - v(lo)) % modDiff == 0`. */
+export type RegBound = { lo: number; hi: number; offset: number; modDiff?: number };
+
+/** Exact integer difference `v(a) == v(b) + delta` between two GPRs. */
+export type RegDiff = { a: number; b: number; delta: number };
+
+/**
+ * Sum relation against `L` (length of `lengthRegion`):
+ * `exact ? v(a) + v(b) == L + slack : v(a) + v(b) <= L + slack` (`|slack| <= 64`),
+ * with optional `(L - (v(a) + v(b))) % modDiff == 0` when `slack == 0`.
+ */
+export type RegSumLen = { a: number; b: number; slack: number; exact: boolean; modDiff?: number };
+
+/**
+ * Tracks a two's-complement negative gap `v(reg) === (v(counter) + (remReg >= 0 ? v(remReg) : 0) + slack - r0 - L) mod 2^64`
+ * where `0 <= r0 <= maxRem` and `v(counter) + (remReg >= 0 ? v(remReg) : 0) <= L` (after `sub reg, len; jae`).
+ */
+export type NegLenGap = {
+  reg: number;
+  counter: number;
+  remReg: number;
+  maxRem: number;
+  slack: number;
+};
+
 export type CmpOperand =
-  | { kind: "reg"; reg: number; sub: string }
+  | { kind: "reg"; reg: number; sub: string; offset?: number }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
@@ -325,6 +354,16 @@ export type FlowState = {
    * the one the routine was handed.
    */
   written: boolean[];
+  /** Bounded register-pair upper bounds `v(lo) + offset <= v(hi)`. */
+  regLeq?: RegBound[];
+  /** Bounded register-pair exact differences `v(a) == v(b) + delta`. */
+  regDiffs?: RegDiff[];
+  /** Bounded register-pair sums against `L`: `v(a) + v(b) <= L + slack` (or `==`). */
+  regSumLen?: RegSumLen[];
+  /** Power-of-two mask `k - 1` when register `i` holds `L & (k - 1)` (0 if unknown). */
+  lenModMasks?: Map<number, number>;
+  /** Exact two's-complement negative gap `reg = counter - L` (optional, single active tracker). */
+  negLenGap?: NegLenGap;
 };
 
 /** The written set at entry: no register has been written yet. */
@@ -1434,7 +1473,9 @@ export function isLength(value: RegVal): boolean {
  */
 export function equalOperand(a: CmpOperand, b: CmpOperand): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "reg" && b.kind === "reg") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "reg" && b.kind === "reg") {
+    return a.reg === b.reg && a.sub === b.sub && (a.offset ?? 0) === (b.offset ?? 0);
+  }
   if (a.kind === "imm" && b.kind === "imm") return a.val === b.val;
   return false;
 }
@@ -1570,6 +1611,109 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
       );
     }
   }
+  // When `reg` holds `L & mask` (mask = 2^k - 1) and `lenHi <= mask`, `L & mask == L`.
+  if (next.lenModMasks !== undefined && next.lenModMasks.size > 0) {
+    next.lenModMasks.forEach((mask, reg) => {
+      if (next.lenHi <= mask) {
+        const cur = next.regs[reg];
+        if (cur !== undefined && isInt(cur)) {
+          const newLo = next.lenLo > cur.lo ? next.lenLo : cur.lo;
+          const newHi = next.lenHi < cur.hi ? next.lenHi : cur.hi;
+          if (newLo <= newHi) {
+            next.regs[reg] = intVal(newLo, newHi, 0, 0, cur.align, cur.nonZeroWidth);
+            for (let z = 0; z < next.regs.length; z++) {
+              if (z === reg) continue;
+              const zv = next.regs[z];
+              if (zv !== undefined && isInt(zv) && zv.lo === 0 && zv.hi === 0) {
+                addRegSumLen(next, z, reg, 0, true);
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+  // Propagate relational bounds `v(lo) + offset <= v(hi)` and `v(a) + v(b) <= L + slack`
+  // into integer intervals so bounded loop counters stay tight after joins and widenings.
+  if (next.regLeq !== undefined && next.regLeq.length > 0) {
+    for (let k = 0; k < next.regLeq.length; k++) {
+      const rb = next.regLeq[k]!;
+      const loVal = next.regs[rb.lo];
+      const hiVal = next.regs[rb.hi];
+      if (hiVal !== undefined && isInt(hiVal)) {
+        const capHi = hiVal.hi - rb.offset;
+        if (capHi >= 0) {
+          if (loVal !== undefined && isInt(loVal)) {
+            const newHi = capHi < loVal.hi ? capHi : loVal.hi;
+            const newRel =
+              hiVal.maxMinusLen !== null
+                ? tightenUpperRel(loVal.maxMinusLen, hiVal.maxMinusLen - rb.offset)
+                : loVal.maxMinusLen;
+            if (newHi >= loVal.lo && (newHi !== loVal.hi || newRel !== loVal.maxMinusLen)) {
+              next.regs[rb.lo] = intVal(loVal.lo, newHi, loVal.minMinusLen, newRel, loVal.align, loVal.nonZeroWidth);
+            }
+          }
+        }
+      }
+      const loVal2 = next.regs[rb.lo];
+      if (loVal2 !== undefined && isInt(loVal2) && hiVal !== undefined && isInt(hiVal)) {
+        const capLo = loVal2.lo + rb.offset;
+        if (capLo <= hiVal.hi && capLo > hiVal.lo) {
+          const newMinRel =
+            loVal2.minMinusLen !== null
+              ? tightenLowerRel(hiVal.minMinusLen, loVal2.minMinusLen + rb.offset)
+              : hiVal.minMinusLen;
+          next.regs[rb.hi] = intVal(capLo, hiVal.hi, newMinRel, hiVal.maxMinusLen, hiVal.align, hiVal.nonZeroWidth);
+        }
+      }
+    }
+  }
+  if (next.regSumLen !== undefined && next.regSumLen.length > 0) {
+    for (let k = 0; k < next.regSumLen.length; k++) {
+      const rs = next.regSumLen[k]!;
+      const va = next.regs[rs.a];
+      const vb = next.regs[rs.b];
+      if (va !== undefined && isInt(va) && vb !== undefined && isInt(vb)) {
+        // When `rs.slack === 0` and one term is 0, record `regLeq(other, lenReg, 0, rs.modDiff)`.
+        if (rs.slack === 0 && (rs.modDiff ?? 1) > 1) {
+          if (vb.lo === 0 && vb.hi === 0) {
+            for (let li = 0; li < next.regs.length; li++) {
+              if (li !== rs.a && isLength(next.regs[li]!)) {
+                addRegBound(next, rs.a, li, 0, rs.modDiff);
+              }
+            }
+          }
+          if (va.lo === 0 && va.hi === 0) {
+            for (let li = 0; li < next.regs.length; li++) {
+              if (li !== rs.b && isLength(next.regs[li]!)) {
+                addRegBound(next, rs.b, li, 0, rs.modDiff);
+              }
+            }
+          }
+        }
+        // v(a) <= L + slack - v(b) <= L + slack - vb.lo
+        const aMaxRel = rs.slack - vb.lo;
+        const aHiCap = next.lenHi + aMaxRel;
+        if (aHiCap >= va.lo) {
+          const newHi = aHiCap < va.hi ? aHiCap : va.hi;
+          const newRel = tightenUpperRel(va.maxMinusLen, aMaxRel);
+          if (newHi !== va.hi || newRel !== va.maxMinusLen) {
+            next.regs[rs.a] = intVal(va.lo, newHi, va.minMinusLen, newRel, va.align, va.nonZeroWidth);
+          }
+        }
+        const va2 = next.regs[rs.a] as IntVal;
+        const bMaxRel = rs.slack - va2.lo;
+        const bHiCap = next.lenHi + bMaxRel;
+        if (bHiCap >= vb.lo) {
+          const newHi = bHiCap < vb.hi ? bHiCap : vb.hi;
+          const newRel = tightenUpperRel(vb.maxMinusLen, bMaxRel);
+          if (newHi !== vb.hi || newRel !== vb.maxMinusLen) {
+            next.regs[rs.b] = intVal(vb.lo, newHi, vb.minMinusLen, newRel, vb.align, vb.nonZeroWidth);
+          }
+        }
+      }
+    }
+  }
   pruneAndCapSyntheticRoRegions(next);
   return next;
 }
@@ -1583,6 +1727,389 @@ export function normalizeState(state: FlowState): FlowState {
   return normalizeStateInPlace(copyState(state));
 }
 
+export function copyRegBounds(list: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegBound[] = new Array<RegBound>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = r.modDiff !== undefined && r.modDiff > 1
+      ? { lo: r.lo, hi: r.hi, offset: r.offset, modDiff: r.modDiff }
+      : { lo: r.lo, hi: r.hi, offset: r.offset };
+  }
+  return out;
+}
+
+export function copyRegDiffs(list: readonly RegDiff[] | undefined): RegDiff[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegDiff[] = new Array<RegDiff>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = { a: r.a, b: r.b, delta: r.delta };
+  }
+  return out;
+}
+
+export function copyRegSumLen(list: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (list === undefined || list.length === 0) return undefined;
+  const out: RegSumLen[] = new Array<RegSumLen>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    out[i] = r.modDiff !== undefined && r.modDiff > 1
+      ? { a: r.a, b: r.b, slack: r.slack, exact: r.exact, modDiff: r.modDiff }
+      : { a: r.a, b: r.b, slack: r.slack, exact: r.exact };
+  }
+  return out;
+}
+
+export function copyNegLenGap(g: NegLenGap | undefined): NegLenGap | undefined {
+  if (g === undefined) return undefined;
+  return { reg: g.reg, counter: g.counter, remReg: g.remReg, maxRem: g.maxRem, slack: g.slack };
+}
+
+export function copyLenModMasks(m: ReadonlyMap<number, number> | undefined): Map<number, number> | undefined {
+  if (m === undefined || m.size === 0) return undefined;
+  const out = new Map<number, number>();
+  m.forEach((v, k) => out.set(k, v));
+  return out;
+}
+
+export function addRegBound(state: FlowState, lo: number, hi: number, offset: number, modDiff?: number): void {
+  if (lo < 0 || hi < 0 || lo === hi || offset < 0 || offset > MAX_TRACKED) return;
+  const md = modDiff !== undefined && modDiff > 1 ? modDiff : 1;
+  let list = state.regLeq;
+  if (list === undefined) {
+    list = [];
+    state.regLeq = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.lo === lo && e.hi === hi) {
+      if (offset > e.offset) e.offset = offset;
+      if (md > (e.modDiff ?? 1)) e.modDiff = md;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_BOUNDS) {
+    list.push(md > 1 ? { lo, hi, offset, modDiff: md } : { lo, hi, offset });
+  }
+}
+
+export function findRegBoundEntry(state: FlowState, lo: number, hi: number): RegBound | null {
+  const list = state.regLeq;
+  if (list === undefined) return null;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.lo === lo && e.hi === hi) return e;
+  }
+  return null;
+}
+
+export function findRegBound(state: FlowState, lo: number, hi: number): number | null {
+  const e = findRegBoundEntry(state, lo, hi);
+  return e !== null ? e.offset : null;
+}
+
+export function addRegDiff(state: FlowState, a: number, b: number, delta: number): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(delta) || Math.abs(delta) > 65536) return;
+  // Canonical order: a < b
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  const cd = a < b ? delta : -delta;
+  let list = state.regDiffs;
+  if (list === undefined) {
+    list = [];
+    state.regDiffs = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      e.delta = cd;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_DIFFS) {
+    list.push({ a: ca, b: cb, delta: cd });
+  }
+}
+
+export function findRegDiff(state: FlowState, a: number, b: number): number | null {
+  if (a === b) return 0;
+  const list = state.regDiffs;
+  if (list === undefined) return null;
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      return a < b ? e.delta : -e.delta;
+    }
+  }
+  return null;
+}
+
+export function addRegSumLen(
+  state: FlowState,
+  a: number,
+  b: number,
+  slack: number,
+  exact: boolean,
+  modDiff?: number,
+): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(slack) || Math.abs(slack) > 64) return;
+  const md = modDiff !== undefined && modDiff > 1 ? modDiff : 1;
+  const ca = a < b ? a : b;
+  const cb = a < b ? b : a;
+  let list = state.regSumLen;
+  if (list === undefined) {
+    list = [];
+    state.regSumLen = list;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.a === ca && e.b === cb) {
+      if (slack < e.slack || (slack === e.slack && exact)) {
+        e.slack = slack;
+        e.exact = e.exact || exact;
+      }
+      if (md > (e.modDiff ?? 1)) e.modDiff = md;
+      return;
+    }
+  }
+  if (list.length < MAX_REG_SUM_LEN) {
+    list.push(md > 1 ? { a: ca, b: cb, slack, exact, modDiff: md } : { a: ca, b: cb, slack, exact });
+  }
+}
+
+export function clearRegRelationsFor(state: FlowState, reg: number): void {
+  if (state.regLeq !== undefined) {
+    const kept: RegBound[] = [];
+    for (let i = 0; i < state.regLeq.length; i++) {
+      const e = state.regLeq[i]!;
+      if (e.lo !== reg && e.hi !== reg) kept.push(e);
+    }
+    state.regLeq = kept.length > 0 ? kept : undefined;
+  }
+  if (state.regDiffs !== undefined) {
+    const kept: RegDiff[] = [];
+    for (let i = 0; i < state.regDiffs.length; i++) {
+      const e = state.regDiffs[i]!;
+      if (e.a !== reg && e.b !== reg) kept.push(e);
+    }
+    state.regDiffs = kept.length > 0 ? kept : undefined;
+  }
+  if (state.regSumLen !== undefined) {
+    const kept: RegSumLen[] = [];
+    for (let i = 0; i < state.regSumLen.length; i++) {
+      const e = state.regSumLen[i]!;
+      if (e.a !== reg && e.b !== reg) kept.push(e);
+    }
+    state.regSumLen = kept.length > 0 ? kept : undefined;
+  }
+  if (state.lenModMasks !== undefined) {
+    state.lenModMasks.delete(reg);
+    if (state.lenModMasks.size === 0) state.lenModMasks = undefined;
+  }
+  if (state.negLenGap !== undefined) {
+    const g = state.negLenGap;
+    if (g.reg === reg || g.counter === reg || g.remReg === reg) {
+      state.negLenGap = undefined;
+    }
+  }
+}
+
+function joinRegBounds(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegBound[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.lo === eb.lo && ea.hi === eb.hi) {
+        const off = ea.offset < eb.offset ? ea.offset : eb.offset;
+        const md = Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1);
+        if (off >= 0) out.push(md > 1 ? { lo: ea.lo, hi: ea.hi, offset: off, modDiff: md } : { lo: ea.lo, hi: ea.hi, offset: off });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function widenRegBounds(oldList: readonly RegBound[] | undefined, incList: readonly RegBound[] | undefined): RegBound[] | undefined {
+  if (oldList === undefined || incList === undefined || oldList.length === 0 || incList.length === 0) return undefined;
+  const out: RegBound[] = [];
+  for (let i = 0; i < oldList.length; i++) {
+    const eo = oldList[i]!;
+    for (let j = 0; j < incList.length; j++) {
+      const ei = incList[j]!;
+      if (eo.lo === ei.lo && eo.hi === ei.hi) {
+        const md = Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1);
+        const off = ei.offset >= eo.offset ? eo.offset : 0;
+        out.push(md > 1 ? { lo: eo.lo, hi: eo.hi, offset: off, modDiff: md } : { lo: eo.lo, hi: eo.hi, offset: off });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinRegDiffs(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): RegDiff[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegDiff[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.a === eb.a && ea.b === eb.b && ea.delta === eb.delta) {
+        out.push({ a: ea.a, b: ea.b, delta: ea.delta });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinRegSumLen(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
+  const out: RegSumLen[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const ea = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      const eb = b[j]!;
+      if (ea.a === eb.a && ea.b === eb.b) {
+        const slack = ea.slack > eb.slack ? ea.slack : eb.slack;
+        const exact = ea.exact && eb.exact && ea.slack === eb.slack;
+        const md = Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1);
+        out.push(md > 1 ? { a: ea.a, b: ea.b, slack, exact, modDiff: md } : { a: ea.a, b: ea.b, slack, exact });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function widenRegSumLen(oldList: readonly RegSumLen[] | undefined, incList: readonly RegSumLen[] | undefined): RegSumLen[] | undefined {
+  if (oldList === undefined || incList === undefined || oldList.length === 0 || incList.length === 0) return undefined;
+  const out: RegSumLen[] = [];
+  for (let i = 0; i < oldList.length; i++) {
+    const eo = oldList[i]!;
+    for (let j = 0; j < incList.length; j++) {
+      const ei = incList[j]!;
+      if (eo.a === ei.a && eo.b === ei.b && ei.slack <= eo.slack) {
+        const md = Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1);
+        const exact = eo.exact && ei.exact && eo.slack === ei.slack;
+        out.push(md > 1 ? { a: eo.a, b: eo.b, slack: eo.slack, exact, modDiff: md } : { a: eo.a, b: eo.b, slack: eo.slack, exact });
+        break;
+      }
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function joinNegLenGap(a: NegLenGap | undefined, b: NegLenGap | undefined): NegLenGap | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  if (a.reg !== b.reg || a.counter !== b.counter || a.remReg !== b.remReg || a.slack !== b.slack) return undefined;
+  return {
+    reg: a.reg,
+    counter: a.counter,
+    remReg: a.remReg,
+    maxRem: a.maxRem > b.maxRem ? a.maxRem : b.maxRem,
+    slack: a.slack,
+  };
+}
+
+function negLenGapLeq(a: NegLenGap | undefined, b: NegLenGap | undefined): boolean {
+  if (b === undefined) return true;
+  if (a === undefined) return false;
+  return a.reg === b.reg && a.counter === b.counter && a.remReg === b.remReg && a.slack === b.slack && a.maxRem <= b.maxRem;
+}
+
+function joinLenModMasks(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): Map<number, number> | undefined {
+  if (a === undefined || b === undefined || a.size === 0 || b.size === 0) return undefined;
+  const out = new Map<number, number>();
+  a.forEach((va, k) => {
+    if (b.get(k) === va) out.set(k, va);
+  });
+  return out.size > 0 ? out : undefined;
+}
+
+function regBoundsLeq(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    const bMd = eb.modDiff ?? 1;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (ea.lo === eb.lo && ea.hi === eb.hi && ea.offset >= eb.offset && (ea.modDiff ?? 1) >= bMd) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function regDiffsLeq(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (ea.a === eb.a && ea.b === eb.b && ea.delta === eb.delta) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function regSumLenLeq(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): boolean {
+  if (b === undefined || b.length === 0) return true;
+  if (a === undefined || a.length === 0) return false;
+  for (let i = 0; i < b.length; i++) {
+    const eb = b[i]!;
+    const bMd = eb.modDiff ?? 1;
+    let ok = false;
+    for (let j = 0; j < a.length; j++) {
+      const ea = a[j]!;
+      if (
+        ea.a === eb.a &&
+        ea.b === eb.b &&
+        ea.slack <= eb.slack &&
+        (!eb.exact || (ea.exact && ea.slack === eb.slack)) &&
+        (ea.modDiff ?? 1) >= bMd
+      ) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function equalRegBounds(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): boolean {
+  return regBoundsLeq(a, b) && regBoundsLeq(b, a);
+}
+
+function equalRegDiffs(a: readonly RegDiff[] | undefined, b: readonly RegDiff[] | undefined): boolean {
+  return regDiffsLeq(a, b) && regDiffsLeq(b, a);
+}
+
+function equalRegSumLen(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen[] | undefined): boolean {
+  return regSumLenLeq(a, b) && regSumLenLeq(b, a);
+}
+
 export function copyState(state: FlowState): FlowState {
   const count = state.regs.length;
   const regs: RegVal[] = new Array<RegVal>(count);
@@ -1590,7 +2117,7 @@ export function copyState(state: FlowState): FlowState {
     regs[i] = state.regs[i] as RegVal;
   }
   const frame = copyFrame(state.frame);
-  return {
+  const out: FlowState = {
     regs,
     lenLo: state.lenLo,
     lenHi: state.lenHi,
@@ -1600,6 +2127,12 @@ export function copyState(state: FlowState): FlowState {
     flags: state.flags,
     written: state.written.slice(),
   };
+  if (state.regLeq !== undefined) out.regLeq = copyRegBounds(state.regLeq);
+  if (state.regDiffs !== undefined) out.regDiffs = copyRegDiffs(state.regDiffs);
+  if (state.regSumLen !== undefined) out.regSumLen = copyRegSumLen(state.regSumLen);
+  if (state.lenModMasks !== undefined) out.lenModMasks = copyLenModMasks(state.lenModMasks);
+  if (state.negLenGap !== undefined) out.negLenGap = copyNegLenGap(state.negLenGap);
+  return out;
 }
 
 function mergeXmm15Dirty(a: boolean | undefined, b: boolean | undefined): boolean | undefined {
@@ -1837,7 +2370,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   for (let i = 0; i < a.regs.length; i++) {
     regs.push(joinVal(a.regs[i] as RegVal, b.regs[i] as RegVal));
   }
-  return normalizeState({
+  const joined: FlowState = {
     regs,
     lenLo: Math.min(a.lenLo, b.lenLo),
     lenHi: Math.max(a.lenHi, b.lenHi),
@@ -1846,7 +2379,18 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
     written: joinWritten(a.written, b.written),
-  });
+  };
+  const jl = joinRegBounds(a.regLeq, b.regLeq);
+  if (jl !== undefined) joined.regLeq = jl;
+  const jd = joinRegDiffs(a.regDiffs, b.regDiffs);
+  if (jd !== undefined) joined.regDiffs = jd;
+  const js = joinRegSumLen(a.regSumLen, b.regSumLen);
+  if (js !== undefined) joined.regSumLen = js;
+  const jm = joinLenModMasks(a.lenModMasks, b.lenModMasks);
+  if (jm !== undefined) joined.lenModMasks = jm;
+  const jg = joinNegLenGap(a.negLenGap, b.negLenGap);
+  if (jg !== undefined) joined.negLenGap = jg;
+  return normalizeState(joined);
 }
 
 /**
@@ -2297,7 +2841,7 @@ export function widenState(
       regs[index] = clamped;
     }
   }
-  return normalizeState({
+  const widenedOut: FlowState = {
     regs,
     lenLo: incoming.lenLo < oldState.lenLo ? 0 : oldState.lenLo,
     lenHi: nextLenHi,
@@ -2306,7 +2850,18 @@ export function widenState(
     frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
     written: joinWritten(oldState.written, incoming.written),
-  });
+  };
+  const wl = widenRegBounds(oldState.regLeq, incoming.regLeq);
+  if (wl !== undefined) widenedOut.regLeq = wl;
+  const wd = joinRegDiffs(oldState.regDiffs, incoming.regDiffs);
+  if (wd !== undefined) widenedOut.regDiffs = wd;
+  const ws = widenRegSumLen(oldState.regSumLen, incoming.regSumLen);
+  if (ws !== undefined) widenedOut.regSumLen = ws;
+  const wm = joinLenModMasks(oldState.lenModMasks, incoming.lenModMasks);
+  if (wm !== undefined) widenedOut.lenModMasks = wm;
+  const wg = joinNegLenGap(oldState.negLenGap, incoming.negLenGap);
+  if (wg !== undefined) widenedOut.negLenGap = wg;
+  return normalizeState(widenedOut);
 }
 
 function profileLengthCap(): number {
@@ -2415,6 +2970,10 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   for (let i = 0; i < a.regs.length; i++) {
     if (!valLeq(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
+  if (!regBoundsLeq(a.regLeq, b.regLeq)) return false;
+  if (!regDiffsLeq(a.regDiffs, b.regDiffs)) return false;
+  if (!regSumLenLeq(a.regSumLen, b.regSumLen)) return false;
+  if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
   return true;
 }
 
@@ -2430,5 +2989,9 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
+  if (!equalRegBounds(a.regLeq, b.regLeq)) return false;
+  if (!equalRegDiffs(a.regDiffs, b.regDiffs)) return false;
+  if (!equalRegSumLen(a.regSumLen, b.regSumLen)) return false;
+  if (!negLenGapLeq(a.negLenGap, b.negLenGap) || !negLenGapLeq(b.negLenGap, a.negLenGap)) return false;
   return true;
 }
