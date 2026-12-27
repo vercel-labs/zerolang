@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { templateEnvelope, TEMPLATES } from "../src/templates/templates.ts";
+import { parseHexSource } from "../src/verify/parse-hex.ts";
 
 export type TrustedBlobKind = "startup_envelope" | "native_runtime" | "audited_syscall_bundle";
 
@@ -108,13 +109,17 @@ export function buildTrustedBlobCensus(repoRoot: string): TrustedBlobCensusRepor
         }
       }
       if (hexPath === null) continue;
-      const raw = readFileSync(hexPath);
+      const parsed = parseHexSource(readFileSync(hexPath, "utf8"));
+      if (!parsed.ok) {
+        throw new Error(`failed to parse audited syscall bundle hex at ${hexPath}: ${parsed.error.message}`);
+      }
+      const execBytes = Uint8Array.from(parsed.source.bytes);
       blobs.push({
         id: `${sub}/${b}`,
         kind: "audited_syscall_bundle",
         arch,
-        bytes: raw.length,
-        sha256: sha256Buf(raw),
+        bytes: execBytes.length,
+        sha256: sha256Buf(execBytes),
         proved: false,
       });
     }

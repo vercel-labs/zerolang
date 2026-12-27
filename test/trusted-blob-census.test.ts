@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildTrustedBlobCensus } from "../scripts/trusted-blob-census.ts";
+import { parseHexSource } from "../src/verify/parse-hex.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 
@@ -21,6 +24,18 @@ test("buildTrustedBlobCensus inventories startup envelopes, native runtimes, and
   for (const b of r1.blobs) {
     assert.match(b.sha256, /^[0-9a-f]{64}$/);
     assert.ok(b.bytes > 0);
+  }
+
+  // Syscall bundle bytes and SHA-256 MUST match decoded executable bytes, not annotated code.hex text.
+  const writeEntry = r1.blobs.find((b) => b.id === "catalog/sys/write@0.0.0");
+  assert.ok(writeEntry !== undefined);
+  const writeHex = readFileSync(join(REPO_ROOT, "catalog/sys/write@0.0.0/x86_64/code.hex"), "utf8");
+  const parsedWrite = parseHexSource(writeHex);
+  assert.equal(parsedWrite.ok, true);
+  if (parsedWrite.ok && writeEntry !== undefined) {
+    const execBuf = Uint8Array.from(parsedWrite.source.bytes);
+    assert.equal(writeEntry.bytes, execBuf.length);
+    assert.equal(writeEntry.sha256, createHash("sha256").update(execBuf).digest("hex"));
   }
 
   const cli = spawnSync(process.execPath, ["scripts/trusted-blob-census.ts", "--json"], {
