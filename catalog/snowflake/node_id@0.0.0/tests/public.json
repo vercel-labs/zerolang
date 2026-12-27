@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_id", "buffers": {}, "params": { "id": { "u64": "0x0" } }, "returns": { "node_id": 0 } },
+    { "name": "discord_example", "buffers": {}, "params": { "id": { "u64": "0x271065ac1020007" } }, "returns": { "node_id": 32 } },
+    { "name": "max_node_id", "buffers": {}, "params": { "id": { "u64": "0x7fffffffffffffff" } }, "returns": { "node_id": 1023 } },
+    { "name": "node_512", "buffers": {}, "params": { "id": { "u64": "0x200fff" } }, "returns": { "node_id": 512 } }
+  ]
+}
