@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/gcd_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:77e188c7e5455b9b8fa67550a3dd9fff3bd2fd981dd1161417ab2a52e7102128",
+    "aarch64/proof-card.md": "sha256:4f10709d8c568702120ed16e8d9bf234834dbf37c7cb7e63ab386cfb2416a3f2",
+    "contract.json": "sha256:424ad29afb9d0672f61150eb16197ced0bc74bf50d19c4bc0782b30fd16e47c9",
+    "intent.md": "sha256:83ee4f939810a66b66b2e634a3b2541228829938f642a5c714da936bf4a875fa",
+    "src/aarch64/gcd_u64.hex": "sha256:d3d945adbfe31d8ae552ba79d9b9786fe3f68a3c014b37b00ea412b498b69694",
+    "tests/public.json": "sha256:3ea0dbf0ece07b4cac7c07ff2c248db149d26618f37f4857efe0686dbcb20446"
+  },
+  "bundle_digest": "sha256:0351497da7e03a6b2b8dcb4aef4a1c44144635512d83f11cf9e357bfd932de05",
+  "tests_digest": "sha256:eff8e6bd82e5fa926b49d25bd345a868b11054b21be70d7a0f97aee0c2a7d12f"
+}
