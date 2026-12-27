@@ -1,0 +1,14 @@
+; cli-arm64/is_double_dash (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = 1 if arg == "--" (len == 2), else 0
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 21 01 00 54  ; b.ne ret_zero
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f b4 00 71  ; cmp w2, #0x2d
+0010: c1 00 00 54  ; b.ne ret_zero
+0014: 02 04 40 39  ; ldrb w2, [x0, #1]
+0018: 5f b4 00 71  ; cmp w2, #0x2d
+001c: 61 00 00 54  ; b.ne ret_zero
+0020: 20 00 80 d2  ; movz x0, #1
+0024: c0 03 5f d6  ; ret
+0028: 00 00 80 d2  ; ret_zero: movz x0, #0
+002c: c0 03 5f d6  ; ret

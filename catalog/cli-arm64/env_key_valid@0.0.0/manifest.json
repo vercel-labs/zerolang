@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/env_key_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:573477c6396148e6914cff1e3e5c7ce2cc6df4483cd59e8d3a52df917f382ab0",
+    "aarch64/proof-card.md": "sha256:efdef432b9f2ec7065bb209f9fcc8babfad27c83c2f4e1ec6142d168d839d10c",
+    "contract.json": "sha256:87e09db2de9d05a3c0c437e51df2857dde6a66e73f581dddcbd577ebcd7ec069",
+    "intent.md": "sha256:fce0af82d18f2c8d7e3a80e2dca07ebf1336b9984c8d6b2fb29f161593527a43",
+    "src/aarch64/env_key_valid.hex": "sha256:4ae7b61ce70c90a1a0e9816cac86dea82dbfc6ba07da2d455efe7a3e8012d7d2",
+    "tests/public.json": "sha256:30bc50e74d58f6c25bcae0529056edb9e99bae4ec0a099677d031d3b638702d4"
+  },
+  "bundle_digest": "sha256:45e46682b2c395915222cc7c7c3aee5fd2b198103dc33bee47e6e9047023a18a",
+  "tests_digest": "sha256:adf1dbbe14914b409beedb91bbc529dc82249b3e46a961c983d13aa69f11c23c"
+}

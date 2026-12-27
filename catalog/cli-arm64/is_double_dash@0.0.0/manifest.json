@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/is_double_dash",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1e917971e7433da1549e534a31cea9a49593a09074e17563692791ab8897f2a1",
+    "aarch64/proof-card.md": "sha256:0310715cf01cbdb979aad422eac44fd5a059e62d2b99e70d0880ba53961d53d8",
+    "contract.json": "sha256:1d0f66ed54fe54b5ad4da034d94939b9534d07cf6b3ff9036dec83d2089a76a8",
+    "intent.md": "sha256:a69c1fc770ac85c576a9478b679abc662f9284f391186c5609e0fa68de6d677b",
+    "src/aarch64/is_double_dash.hex": "sha256:f508129997b8fc45bcfd386e97578d36703bbe7915bcd97c9d609c5396916539",
+    "tests/public.json": "sha256:5ca5d1b3f4df0be71bedeacef1d049118300f393afe612c442c5629aa13cac74"
+  },
+  "bundle_digest": "sha256:78ee987dbc3dec62c2a9729ee9bb700a0ac6f381c6f085662955ef2e6b25cdc9",
+  "tests_digest": "sha256:1f9f69e7eef40c3ca0b799c3baf9190b92f95424c4f1df4f2a87117268c6d023"
+}
