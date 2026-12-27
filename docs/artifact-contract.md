@@ -1513,6 +1513,15 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (starting with
+  `native/app-template-macos.m` for `darwin-aarch64`):
+  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
+    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
+    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Compiled host templates are runtime lab equipment (never guest code), built from audited
+    source with zero third-party dependencies and zero binaries committed to git, pinned by
+    SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
+    and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
 - Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
   dependent-closure inspection (`zero catalog dependents`):
   - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
