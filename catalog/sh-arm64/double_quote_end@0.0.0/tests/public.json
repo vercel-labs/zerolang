@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "empty_quoted",
+      "buffers": {
+        "buf": "2222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "close_off": 1
+      }
+    },
+    {
+      "name": "simple_with_tail",
+      "buffers": {
+        "buf": "2268656c6c6f2220617267"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "escaped_quote",
+      "buffers": {
+        "buf": "22615c226222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "escaped_bslash_closes",
+      "buffers": {
+        "buf": "225c5c2278"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": 3
+      }
+    },
+    {
+      "name": "other_bslash_literal",
+      "buffers": {
+        "buf": "225c6e2278"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": 3
+      }
+    },
+    {
+      "name": "unclosed_after_esc_quote",
+      "buffers": {
+        "buf": "22615c22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unclosed_trailing_bslash",
+      "buffers": {
+        "buf": "22615c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "not_quoted",
+      "buffers": {
+        "buf": "61626322"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    }
+  ]
+}

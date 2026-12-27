@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sh-arm64/shebang_interp_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:207c231277330ec4606684befef4c7d72ee07bae7205db01e38421f9543bc580",
+    "aarch64/proof-card.md": "sha256:d4b3687b7fc8413052e51394c5d57720ca612e8e792e4fe2046a74ae2c5c2f87",
+    "contract.json": "sha256:72c38dbb434892ef5241a3eef8dd3c544b5396f4f6bd1719d08a5fba407b5a2c",
+    "intent.md": "sha256:044c914b9a52f03eb843991a43e990525ea687c896c38caff2d2d4dad93be3d9",
+    "src/aarch64/shebang_interp_off.hex": "sha256:a43d6659c0381467bc767780896559e32c01eea892eaeb5444b030dc4f46a149",
+    "tests/public.json": "sha256:86ea04e8f678526ab9dba04f0f8e911b80e8f4098d58da5f0cd301467d2ed18c"
+  },
+  "bundle_digest": "sha256:8c0f9be44a256364e849bb099286afa3eec0dc34e376da153e442a6e8a1bca23",
+  "tests_digest": "sha256:d97d307be2ecdfa8136d6b8d5a32fcfe893b32f09d29ee83c3226ebb559f76ee"
+}
