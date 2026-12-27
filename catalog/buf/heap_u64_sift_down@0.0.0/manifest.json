@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "buf/heap_u64_sift_down",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:54ac6e49af56efc840871be44d52ee03d4de12fecd676e9d24f023047f137ef6",
+    "intent.md": "sha256:d5d4a69840f628c1847d8128abe8cef3f76771e8620ad97850f090e1928a6c63",
+    "tests/public.json": "sha256:385dbf6ce7ea8b75940eed3678abf24786cf667e363a7df7104d6813f7b2a0c3",
+    "x86_64/code.hex": "sha256:bb9c475c2038243b036f5ada24e7478a4049830066d3c1b59b20686e792f1738",
+    "x86_64/convention.md": "sha256:ef6bc4c895c735951894bc02d5603c8a8077a297ae33e61e704061bae184c673",
+    "x86_64/proof-card.md": "sha256:f0a2db47c53cf9e8f87114795f9751b0b42d324d7e7c9a7a6201635a02a54e83"
+  },
+  "bundle_digest": "sha256:2e299d8eda0c5535ceaa8df229b5b525b61029db9da3fd62f125d86ec0458cce",
+  "tests_digest": "sha256:0d7e8606d0341af9842d0704de26d70dd1ef28886c3914147ead48cabef20a27"
+}

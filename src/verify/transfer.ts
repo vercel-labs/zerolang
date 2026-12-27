@@ -3127,6 +3127,16 @@ function syncRegRelations(
   writtenMask: number,
   arch: ArchDescriptor,
 ): void {
+  if (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall") {
+    // Calls and syscalls may clobber any caller-saved register and return an arbitrary value:
+    // drop all relational facts fail-closed so no stale relation survives across a call boundary.
+    after.regLeq = undefined;
+    after.regDiffs = undefined;
+    after.regSumLen = undefined;
+    after.lenModMasks = undefined;
+    after.negLenGap = undefined;
+    return;
+  }
   if (writtenMask === 0) return;
 
   // Identify single-GPR write when present.

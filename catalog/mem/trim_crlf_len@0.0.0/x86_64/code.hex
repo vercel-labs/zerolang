@@ -1,0 +1,15 @@
+; mem/trim_crlf_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi, align 1), rsi = len -> rax = len without trailing CR/LF
+0000: 31 c0          ; xor eax, eax
+0002: 31 d2          ; xor edx, edx
+0004: 48 39 f2       ; cmp rdx, rsi
+0007: 73 17          ; jae 0x20
+0009: 0f b6 0c 17    ; movzx ecx, byte ptr [rdi + rdx]
+000d: 83 f9 0a       ; cmp ecx, 0xa
+0010: 74 09          ; je 0x1b
+0012: 83 f9 0d       ; cmp ecx, 0xd
+0015: 74 04          ; je 0x1b
+0017: 48 8d 42 01    ; lea rax, [rdx + 1]
+001b: 48 ff c2       ; inc rdx
+001e: eb e4          ; jmp 0x04
+0020: c3             ; ret

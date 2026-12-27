@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/zlib_cmf_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:78f0e21b5285150e90c142e8aaebce127cdbabd5ccee0bf0c325637db1f7a77a",
+    "aarch64/proof-card.md": "sha256:c1665b840f6f65b71c7e8f4b6065dd5429102902d393ec3a16559e3d0c7767f2",
+    "contract.json": "sha256:86f6668e1783bad073f1925d88ed748ae5bfc4ceef989c4f288ca784c1ee41ea",
+    "intent.md": "sha256:2a42e14ebb7b40de3a6b819787972a55505624889cbc9bdbf4d696c6afa45f34",
+    "src/aarch64/zlib_cmf_valid.hex": "sha256:1655a4d0c32cb52cb93e586288e4dc72fed89d5ac604d01f55f5402846bd6661",
+    "tests/public.json": "sha256:72aaae6c8b8cae21ceb91afd5fc7126af4bdd4115f0c4af9cc76bde7d38094ac"
+  },
+  "bundle_digest": "sha256:37b5da6708672797d9c399099cc68070cc237c05303e09d2dbbf38ece400bc5c",
+  "tests_digest": "sha256:a5bd9a76fbaa366ae52b04fbc0c3ae6e1206ecc8ab02c675f870d55ef2e26c19"
+}

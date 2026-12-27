@@ -1124,7 +1124,7 @@ export function structureStates(
   } else if (arch.id === "linux-x86_64" && jumpTableCtx !== null) {
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i] as DecodedInsn;
-      if (insn.opName !== "lea" || insn.dstReg === null || insn.memAccess.length !== 1) continue;
+      if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
       if (certifiedLeaOffsets.has(insn.offset)) continue;
       const access = insn.memAccess[0]!;
       if (!access.ripRelative || access.index !== null || access.base !== null) continue;

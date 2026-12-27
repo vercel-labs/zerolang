@@ -178,4 +178,24 @@ test("positive & negative: x86-64 RIP-relative RODATA lea with symmetric scale=1
   // Negative 2: no RODATA region covers targetVa=0x1000 -> must fail closed!
   const noRo = verifyLeaf(roCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, null);
   assert.equal(noRo.ok, false, "RIP-relative lea without verified RODATA region must fail closed");
+
+  // Security regression #1156(c): narrow 32-bit RIP-relative LEA (`8d 05 ...` = lea eax, [rip+disp32])
+  // truncates upper 32 bits and must NEVER be certified as a full-width 64-bit RODATA pointer.
+  const narrowRoCode = hexBytes("8d 05 f9 ef ff ff 0f b6 00 c3");
+  const narrowRes = verifyLeaf(narrowRoCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, okCtx);
+  assert.equal(narrowRes.ok, false, "32-bit RIP-relative LEA must fail closed");
+
+  // Security regression #1156(a): omitting `jae ret` after `sub r8, rsi` leaves r8 === 0 reachable
+  // when counter === L, so `cmp r8, -4; ja ret` MUST NOT certify 4 bytes remaining!
+  const noJaeTail = hexBytes(
+    "31 c0 31 d2 " +
+      "49 89 d0 49 29 f0 90 90 " +
+      "49 89 f1 49 83 e1 03 74 0f " +
+      "0f b6 0c 17 48 01 c8 48 ff c2 49 ff c9 75 f1 " +
+      "49 83 f8 fc 77 11 " +
+      "0f b6 4c 17 03 48 01 c8 48 83 c2 04 48 39 d6 75 ef " +
+      "c3",
+  );
+  const noJaeRes = verifyLeaf(noJaeTail, FUNC_V2_PROFILE);
+  assert.equal(noJaeRes.ok, false, "zero-gap r8 without jae guard must fail closed");
 });
