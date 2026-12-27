@@ -40,6 +40,9 @@ function buildDynamicPieElf(opts: {
   includeStack?: boolean;
   execStack?: boolean;
   wxSegment?: boolean;
+  execMemszExtra?: number;
+  pageOverlapExec?: boolean;
+  subPageRelro?: boolean;
   guardGap?: boolean;
   includeCet?: boolean;
   entryEndbr64?: boolean;
@@ -49,6 +52,9 @@ function buildDynamicPieElf(opts: {
   const includeStack = opts.includeStack ?? true;
   const execStack = opts.execStack ?? false;
   const wxSegment = opts.wxSegment ?? false;
+  const execMemszExtra = opts.execMemszExtra ?? 0;
+  const pageOverlapExec = opts.pageOverlapExec ?? false;
+  const subPageRelro = opts.subPageRelro ?? false;
   const guardGap = opts.guardGap ?? true;
   const includeCet = opts.includeCet ?? true;
   const entryEndbr64 = opts.entryEndbr64 ?? true;
@@ -107,8 +113,19 @@ function buildDynamicPieElf(opts: {
   const phdrs: Phdr[] = [
     // PT_LOAD 0: RO headers + interp + property note
     { type: 1, flags: 4, off: 0, va: 0, filesz: 0x1000, memsz: 0x1000, align: 0x1000 },
-    // PT_LOAD 1: RX text (or W+X for negative test)
-    { type: 1, flags: wxSegment ? 7 : 5, off: textOff, va: textVa, filesz: 0x1000, memsz: 0x1000, align: 0x1000 },
+    // PT_LOAD 1: RX text (or W+X / exec-BSS / page-overlapping for negative tests)
+    {
+      type: 1,
+      flags: wxSegment ? 7 : 5,
+      off: textOff,
+      va: textVa,
+      filesz: pageOverlapExec ? 0x20 : 0x1000,
+      memsz: (pageOverlapExec ? 0x20 : 0x1000) + execMemszExtra,
+      align: 0x1000,
+    },
+    ...(pageOverlapExec
+      ? [{ type: 1, flags: 5, off: textOff + 0x40, va: textVa + 0x40, filesz: 0x20, memsz: 0x20, align: 0x1000 }]
+      : []),
     // PT_LOAD 2: RW data (+ tail of large file)
     { type: 1, flags: 6, off: dataOff, va: dataVa, filesz: totalSize - dataOff, memsz: totalSize - dataOff, align: 0x1000 },
     // PT_INTERP
@@ -118,7 +135,15 @@ function buildDynamicPieElf(opts: {
     // PT_TLS
     { type: 7, flags: 4, off: dataOff, va: dataVa, filesz: 0, memsz: 16, align: 8 },
     // PT_GNU_RELRO
-    { type: 0x6474e552, flags: 4, off: dataOff, va: dataVa, filesz: 0x1000, memsz: 0x1000, align: 1 },
+    {
+      type: 0x6474e552,
+      flags: 4,
+      off: dataOff,
+      va: dataVa,
+      filesz: subPageRelro ? 0x100 : 0x1000,
+      memsz: subPageRelro ? 0x100 : 0x1000,
+      align: 1,
+    },
   ];
   if (includeStack) {
     phdrs.push({ type: 0x6474e551, flags: execStack ? 7 : 6, off: 0, va: 0, filesz: 0, memsz: 0, align: 16 });
@@ -212,6 +237,21 @@ test("verifyElfHardening audits dynamic PIE > 1 MiB and enforces nx_stack, wx, g
   const noEndbr = verifyElfHardening(buildDynamicPieElf({ entryEndbr64: false }), { cet: "required" });
   assert.equal(noEndbr.ok, false);
   assert.equal(noEndbr.code, "elf-cet");
+
+  // Negative 6 (Security Review #1): executable PT_LOAD with p_memsz > p_filesz fails W^X.
+  const execBss = verifyElfHardening(buildDynamicPieElf({ execMemszExtra: 0x1000 }));
+  assert.equal(execBss.ok, false);
+  assert.equal(execBss.code, "elf-wx");
+
+  // Negative 7 (Security Review #2): disjoint byte ranges sharing a mapped 4 KiB page fail with elf-segment-overlap.
+  const pageOverlap = verifyElfHardening(buildDynamicPieElf({ pageOverlapExec: true }), { cet: "required" });
+  assert.equal(pageOverlap.ok, false);
+  assert.equal(pageOverlap.code, "elf-segment-overlap");
+
+  // Negative 8 (Security Review #4): sub-page PT_GNU_RELRO (effective page-rounded range empty) is NOT full RELRO.
+  const subRelro = verifyElfHardening(buildDynamicPieElf({ subPageRelro: true }));
+  assert.equal(subRelro.ok, true);
+  assert.equal(subRelro.elf.hardening.relro, "none");
 });
 
 test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while default layout stays fail-closed", () => {
@@ -255,6 +295,47 @@ test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while de
     // Invalid flag combinations fail closed with exit 2.
     assert.equal(runCli(["verify-elf", "--elf", smallPath, "--max-image-bytes", "2097152"]).status, 2);
     assert.equal(runCli(["verify-elf", "--elf", smallPath, "--layout", "hardening", "--max-image-bytes", "100"]).status, 2);
+
+    // Negative 9 (Security Review #3): --file hardening honors `# word-order: le32` identically to canonical parseHexInput.
+    const rawSmall = buildDynamicPieElf({ totalSize: 0x6000 });
+    const le32Tokens: string[] = [];
+    for (let o = 0; o < rawSmall.length; o += 4) {
+      const w =
+        (((rawSmall[o] as number) |
+          ((rawSmall[o + 1] as number) << 8) |
+          ((rawSmall[o + 2] as number) << 16) |
+          ((rawSmall[o + 3] as number) << 24)) >>>
+          0);
+      le32Tokens.push(w.toString(16).padStart(8, "0"));
+    }
+    const le32Path = join(dir, "le32.hex");
+    writeFileSync(le32Path, "# word-order: le32\n" + le32Tokens.join(" ") + "\n");
+    const le32Res = runCli(["verify-elf", "--file", le32Path, "--layout", "hardening", "--cet", "required"]);
+    assert.equal(le32Res.status, 0, le32Res.stderr + le32Res.stdout);
+    assert.equal((JSON.parse(le32Res.stdout) as ElfVerifyResult).ok, true);
+
+    // If an exec-stack ELF is encoded in `le32` word order, hardening MUST decode le32 and reject it (not ignore the directive).
+    const rawExecStack = buildDynamicPieElf({ totalSize: 0x6000, execStack: true });
+    const execLe32: string[] = [];
+    for (let o = 0; o < rawExecStack.length; o += 4) {
+      const w =
+        (((rawExecStack[o] as number) |
+          ((rawExecStack[o + 1] as number) << 8) |
+          ((rawExecStack[o + 2] as number) << 16) |
+          ((rawExecStack[o + 3] as number) << 24)) >>>
+          0);
+      execLe32.push(w.toString(16).padStart(8, "0"));
+    }
+    const execLe32Path = join(dir, "exec-le32.hex");
+    writeFileSync(execLe32Path, "# word-order: le32\n" + execLe32.join(" ") + "\n");
+    const execLe32Res = runCli(["verify-elf", "--file", execLe32Path, "--layout", "hardening"]);
+    assert.equal(execLe32Res.status, 1);
+    assert.equal((JSON.parse(execLe32Res.stdout) as ElfVerifyResult).code, "elf-stack");
+
+    // Unknown word-order directive fails closed with exit 2.
+    const badOrderPath = join(dir, "bad-order.hex");
+    writeFileSync(badOrderPath, "# word-order: bogus\n7f454c46\n");
+    assert.equal(runCli(["verify-elf", "--file", badOrderPath, "--layout", "hardening"]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -4187,18 +4187,24 @@ export function verifyElfHardening(
         }
       }
     }
+    // Compute glibc/musl loader-effective RELRO range:
+    // `_dl_protect_relro` calls `mprotect(ALIGN_DOWN(start, page), ALIGN_DOWN(end, page) - ALIGN_DOWN(start, page), PROT_READ)`.
+    // Any sub-page RELRO where `effRelroEnd <= effRelroStart` protects ZERO bytes at runtime!
+    const effRelroStart = Math.floor(relroStart / arch.pageBytes) * arch.pageBytes;
+    const effRelroEnd = Math.floor(relroEnd / arch.pageBytes) * arch.pageBytes;
+    const hasEffectiveRelro = effRelroEnd > effRelroStart;
     const dynCovered =
       dynamicHeader === null ||
       (dynInLoad &&
         dynamicHeader.vaddr >= relroStart &&
-        dynamicHeader.vaddr + dynamicHeader.memorySize <= relroEnd);
+        dynamicHeader.vaddr + dynamicHeader.memorySize <= effRelroEnd);
     const gotCovered =
       pltGotVa !== null
-        ? pltGotVa >= relroStart && pltGotVa <= Number.MAX_SAFE_INTEGER - 8 && pltGotVa + 8 <= relroEnd
+        ? pltGotVa >= relroStart && pltGotVa <= Number.MAX_SAFE_INTEGER - 8 && pltGotVa + 8 <= effRelroEnd
         : !hasJmpRel;
-    if (containedInWritableLoad && dynCovered && gotCovered) {
+    if (containedInWritableLoad && hasEffectiveRelro && dynCovered && gotCovered) {
       base.elf.hardening.relro = bindNow ? "full" : "partial";
-    } else if (containedInWritableLoad) {
+    } else if (containedInWritableLoad && hasEffectiveRelro) {
       base.elf.hardening.relro = "partial";
     }
   }
@@ -4256,6 +4262,14 @@ export function verifyElfHardening(
     if ((load.flags & PF_W) !== 0 && (load.flags & PF_X) !== 0) {
       return refuse("elf-wx", "segment " + String(load.index) + " is both writable and executable", null, "segment permissions");
     }
+    if ((load.flags & PF_X) !== 0 && load.memorySize > load.fileSize) {
+      return refuse(
+        "elf-wx",
+        "executable segment " + String(load.index) + " has p_memsz larger than p_filesz (zero-filled tail in an executable segment)",
+        null,
+        "segment permissions",
+      );
+    }
   }
   base.elf.hardening.wx = true;
 
@@ -4277,17 +4291,18 @@ export function verifyElfHardening(
     }
     const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / arch.pageBytes) * arch.pageBytes;
     const curMapPageStart = Math.floor(current.vaddr / arch.pageBytes) * arch.pageBytes;
-    if (
-      curMapPageStart < prevMapPageEnd &&
-      (((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
-        ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0))
-    ) {
+    if (curMapPageStart < prevMapPageEnd) {
+      const wxConflict =
+        ((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
+        ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0);
       return refuse(
-        "elf-wx",
+        wxConflict ? "elf-wx" : "elf-segment-overlap",
         "segments " + String(previous.index) + " and " + String(current.index) +
-          " share a mapped page with both writable and executable permissions",
+          (wxConflict
+            ? " share a mapped page with both writable and executable permissions"
+            : " overlap once rounded to " + String(arch.pageBytes) + "-byte pages"),
         null,
-        "segment permissions",
+        wxConflict ? "segment permissions" : "segments",
       );
     }
     const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
