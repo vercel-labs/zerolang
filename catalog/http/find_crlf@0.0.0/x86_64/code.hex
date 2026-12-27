@@ -1,0 +1,19 @@
+; http/find_crlf (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 0-based offset of first CRLF (0x0D 0x0A), or -1 if absent
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 22                ; jae not_found
+0007: 0f b6 14 07          ; movzx edx, byte ptr [rdi + rax]
+000b: 83 fa 0d             ; cmp edx, 0x0d
+000e: 75 14                ; jne next
+0010: 48 89 c1             ; mov rcx, rax
+0013: 48 ff c1             ; inc rcx
+0016: 48 39 f1             ; cmp rcx, rsi
+0019: 73 0e                ; jae not_found
+001b: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
+001f: 83 fa 0a             ; cmp edx, 0x0a
+0022: 74 0c                ; je found
+0024: 48 ff c0             ; next: inc rax
+0027: eb d9                ; jmp loop
+0029: 48 c7 c0 ff ff ff ff ; not_found: mov rax, -1
+0030: c3                   ; found: ret

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/envz_next_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8d8c456dcff828917e6e4349e20c1c1e7d8fd94e450b5205208eed1d01bf85ee",
+    "aarch64/proof-card.md": "sha256:6c8c7a9330725a6f94f8fb123754ee19b1fa28a14fcdddd5e8f4617bb9cefba9",
+    "contract.json": "sha256:805760073c74c5d8fbd2a3b965aef7fa844c8ac91f4461c9ade9b47bda0ac527",
+    "intent.md": "sha256:aac00495ca819593d9a62c880045bac4bbe7d0c635a7a482b4c1c394e62ee50f",
+    "src/aarch64/envz_next_off.hex": "sha256:ed0ee129c33622b3e8072d760b6b49e5088ffb4bf65d73390715c822ba894d03",
+    "tests/public.json": "sha256:f741ac9dfb52c5fdb06a1b7a4060d456afd0d1d2e32f9fbcbb4fa3bf687068e7"
+  },
+  "bundle_digest": "sha256:59d63401174fea0aa824e5a53bf4d2732c2bb8131a7070c6d26965a8a1de1b42",
+  "tests_digest": "sha256:16cd48c64b1457ba358ddb43cce03369d4cdb8edac8dbe34a274d5b74ecac7a4"
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nil_urn",
+      "buffers": { "src": "00000000000000000000000000000000", "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 45 } },
+      "returns": { "written": 45 },
+      "post": { "dst": "75726e3a757569643a30303030303030302d303030302d303030302d303030302d303030303030303030303030" }
+    },
+    {
+      "name": "rfc9562_v4_urn",
+      "buffers": { "src": "919108f752d143209bacf847db4148a8", "dst": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 45 } },
+      "returns": { "written": 45 },
+      "post": { "dst": "75726e3a757569643a39313931303866372d353264312d343332302d396261632d663834376462343134386138" }
+    },
+    {
+      "name": "rfc9562_v7_urn_canary",
+      "buffers": { "src": "aa017f22e279b07cc398c4dc0c0c07398fbb", "dst": "cc000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dd" },
+      "params": { "src": { "buffer": "src", "offset": 1, "len": 16 }, "dst": { "buffer": "dst", "offset": 1, "len": 45 } },
+      "returns": { "written": 45 },
+      "post": { "dst": "cc75726e3a757569643a30313766323265322d373962302d376363332d393863342d646330633063303733393866dd" }
+    }
+  ]
+}

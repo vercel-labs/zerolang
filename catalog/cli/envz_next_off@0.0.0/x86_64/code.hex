@@ -1,0 +1,11 @@
+; cli/envz_next_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = envz, rsi = len -> rax = byte offset immediately after first NUL byte, or len if none
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; loop: cmp rax, rsi
+0005: 73 0d       ; jae done
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 48 ff c0    ; inc rax
+000e: 85 c9       ; test ecx, ecx
+0010: 74 02       ; jz done
+0012: eb ee       ; jmp loop
+0014: c3          ; done: ret

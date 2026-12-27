@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_unchanged", "buffers": {}, "params": { "mask": { "u64": "0x0" } }, "returns": { "norm": 0 } },
+    { "name": "bit_7_sunday_folds_to_bit_0", "buffers": {}, "params": { "mask": { "u64": "0x80" } }, "returns": { "norm": 1 } },
+    { "name": "sat_and_sun7_folds_to_0x41", "buffers": {}, "params": { "mask": { "u64": "0xc0" } }, "returns": { "norm": 65 } },
+    { "name": "weekdays_unchanged", "buffers": {}, "params": { "mask": { "u64": "0x3e" } }, "returns": { "norm": 62 } },
+    { "name": "masks_high_bits", "buffers": {}, "params": { "mask": { "u64": "0xffffffffffffff00" } }, "returns": { "norm": 0 } }
+  ]
+}

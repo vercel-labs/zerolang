@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_hi16", "buffers": { "buf": "ffffffffffff0000ffffffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "rand_hi16": 0 } },
+    { "name": "spec_hi16", "buffers": { "buf": "01563e3ab5d3d6764c61efb99302bd5b" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "rand_hi16": 54902 } },
+    { "name": "max_hi16", "buffers": { "buf": "000000000000ffff0000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "rand_hi16": 65535 } },
+    { "name": "unaligned_hi16", "buffers": { "buf": "aa00000000000012340000000000000000bb" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 } }, "returns": { "rand_hi16": 4660 } }
+  ]
+}

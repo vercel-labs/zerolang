@@ -11,8 +11,26 @@
 import { createHash } from "node:crypto";
 
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { decodeForArch, defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
+import {
+  decodeForArch,
+  defaultProfileForArch,
+  profileByIdForArch,
+  profileForAbiForArch,
+} from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
+import {
+  resolveForeignAbiContext,
+  type ForeignAbiId,
+  type ForeignSignatureId,
+} from "../foreign/abi.ts";
+import {
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  resolveElfSymbol,
+  type LoadSegment,
+  type ResolvedElfSymbol,
+} from "../foreign/elf-symbols.ts";
+import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
 import {
   createCatalogSnapshotRegistry,
   placedRangeProblem,
@@ -22,14 +40,19 @@ import {
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { buildCfg } from "../verify/cfg.ts";
+import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
 import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import { hasElfMagic, type ElfLayout } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
-import { discoverJumpTables } from "../verify/jump-tables.ts";
+import { discoverJumpTables, type JumpTableContext } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
-import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmInsn as PrimaryWasmInsn,
+} from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
@@ -70,10 +93,14 @@ function computeMapDigest(
   imageSha256: string,
   selectorMode: SelectorMode,
   routines: readonly MappedRoutine[],
+  verificationSubjectDigest: string | null = null,
 ): string {
   const hash = createHash("sha256");
   hash.update(COVERAGE_MAP_SCHEMA + "\n");
   hash.update(target + "\n" + imageSha256 + "\n" + selectorMode + "\n");
+  if (verificationSubjectDigest !== null) {
+    hash.update("SUBJ:" + verificationSubjectDigest + "\n");
+  }
   for (let i = 0; i < routines.length; i++) {
     const r = routines[i] as MappedRoutine;
     hash.update(
@@ -280,6 +307,7 @@ function mapNativeRoutine(input: {
   catalogPin: CatalogPinInfo | null;
   sourceMap: ByteSourceMap | null;
   sourceBaseOffset: number;
+  jumpTableCtx?: JumpTableContext | null;
 }): { ok: true; routine: MappedRoutine } | { ok: false; code: string; message: string; offset: number | null } {
   if (input.bytes.length === 0) {
     return {
@@ -317,7 +345,13 @@ function mapNativeRoutine(input: {
     indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);
   }
 
-  const jt = discoverJumpTables(decoded.insns, indexOf, input.bytes.length, null, input.arch);
+  const jt = discoverJumpTables(
+    decoded.insns,
+    indexOf,
+    input.bytes.length,
+    input.jumpTableCtx ?? null,
+    input.arch,
+  );
   const jumpTargets = jt.ok ? jt.targetsByJmpIndex : null;
   const cfgRes = buildCfg(decoded.insns, indexOf, input.bytes.length, null, jumpTargets);
 
@@ -446,6 +480,7 @@ function finalizeMap(
   imageSha256: string,
   selectorMode: SelectorMode,
   routines: MappedRoutine[],
+  verificationSubjectDigest: string | null = null,
 ): CoverageMapResult {
   const insnByOffset = new Map<number, MappedInsn>();
   const branchByOffset = new Map<number, MappedBranch>();
@@ -494,20 +529,30 @@ function finalizeMap(
     };
   }
 
-  const mapDigest = computeMapDigest(target, imageSha256, selectorMode, routines);
+  const mapDigest = computeMapDigest(
+    target,
+    imageSha256,
+    selectorMode,
+    routines,
+    verificationSubjectDigest,
+  );
+  const map: CoverageMap = {
+    schema: COVERAGE_MAP_SCHEMA,
+    target,
+    project,
+    image_sha256: imageSha256,
+    map_digest: mapDigest,
+    selector_mode: selectorMode,
+    routines,
+    insn_by_offset: insnByOffset,
+    branch_by_offset: branchByOffset,
+  };
+  if (verificationSubjectDigest !== null) {
+    map.verification_subject_digest = verificationSubjectDigest;
+  }
   return {
     ok: true,
-    map: {
-      schema: COVERAGE_MAP_SCHEMA,
-      target,
-      project,
-      image_sha256: imageSha256,
-      map_digest: mapDigest,
-      selector_mode: selectorMode,
-      routines,
-      insn_by_offset: insnByOffset,
-      branch_by_offset: branchByOffset,
-    },
+    map,
   };
 }
 
@@ -757,6 +802,7 @@ export function buildWasmCoverageMap(
   name: string,
   sourceMap: ByteSourceMap | null = null,
   features: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  funcSelector: string | null = null,
 ): CoverageMapResult {
   const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
@@ -783,8 +829,39 @@ export function buildWasmCoverageMap(
     byteList.push(wasmBytes[i] as number);
   }
 
-  // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
-  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile, features: normFeatures });
+  const isMem64 = isWasm64Target(target);
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
+  if (primary.ok === false) {
+    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
+  }
+
+  // Resolve optional `--func` selector ONCE via the shared resolver before verifying, so
+  // verifier and coverage map are guaranteed to target the exact same function index.
+  let selectedFuncIndex: number | null = null;
+  if (funcSelector !== null && funcSelector.length > 0) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(primary.module, funcSelector);
+    if (resolvedSel.ok === false) {
+      return {
+        ok: false,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
+        offset: null,
+      };
+    }
+    selectedFuncIndex = resolvedSel.funcIndex;
+  }
+
+  const verified =
+    selectedFuncIndex !== null
+      ? verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+          funcSelector: selectedFuncIndex,
+        })
+      : verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+        });
   if (verified.ok === false) {
     return {
       ok: false,
@@ -794,11 +871,6 @@ export function buildWasmCoverageMap(
     };
   }
 
-  const isMem64 = isWasm64Target(target);
-  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
-  if (primary.ok === false) {
-    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
-  }
   const interp = decodeInterpWasmModule(wasmBytes, { features: normFeatures });
   if (interp.ok === false) {
     return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
@@ -852,6 +924,9 @@ export function buildWasmCoverageMap(
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
     const pBody = primary.module.codes[ci]!;
+    if (selectedFuncIndex !== null && pBody.funcIndex !== selectedFuncIndex) {
+      continue;
+    }
     const iBody = interp.module.codes[ci]!;
     if (pBody.insns.length !== iBody.insns.length) {
       return {
@@ -1011,4 +1086,186 @@ export function buildWasmCoverageMap(
   }
 
   return finalizeMap(target, name, digestBytes(byteList), "selector-arms", routines);
+}
+
+export type ForeignSymbolCoverageMapOptions = {
+  symbol: string;
+  symbolVa?: number | null;
+  label?: string;
+  target?: string | null;
+  profile?: string | null;
+  abi?: string | null;
+  signature?: string | null;
+  callerStackBytes?: number;
+};
+
+export type ForeignSymbolCoverageMapResult =
+  | {
+      ok: true;
+      map: CoverageMap;
+      resolvedSymbol: ResolvedElfSymbol;
+      subject: ForeignSymbolSubject;
+      provenance: ElfSymbolProvenance;
+      profile: LeafProfile;
+      abiId: ForeignAbiId;
+      signatureId: ForeignSignatureId;
+      callerStackBytes: number;
+      abiCtx: ForeignAbiVerifyContext;
+      loadSegments: LoadSegment[];
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      offset: number | null;
+      isUsage?: boolean;
+    };
+
+/**
+ * Builds a verified static `CoverageMap` for a single resolved symbol inside a foreign ELF64
+ * binary. Only the selected symbol is verified (whole foreign binaries are never verified);
+ * the resulting `ForeignSymbolSubject.verification_subject_digest` is bound into both
+ * `map.verification_subject_digest` and `map.map_digest`.
+ */
+export function buildForeignSymbolCoverageMap(
+  elfBytes: Uint8Array,
+  options: ForeignSymbolCoverageMapOptions,
+): ForeignSymbolCoverageMapResult {
+  const parsed = parseForeignElf(elfBytes);
+  if (parsed.ok === false) {
+    return { ok: false, code: parsed.code, message: parsed.message, offset: null };
+  }
+  const elf = parsed.elf;
+  if (options.target !== undefined && options.target !== null && options.target !== elf.target) {
+    return {
+      ok: false,
+      code: "cov-target-mismatch",
+      message: `--target "${options.target}" conflicts with ELF e_machine target "${elf.target}"`,
+      offset: null,
+      isUsage: true,
+    };
+  }
+  const resolvedRes = resolveElfSymbol(elfBytes, elf, options.symbol, options.symbolVa ?? null);
+  if (resolvedRes.ok === false) {
+    return { ok: false, code: resolvedRes.code, message: resolvedRes.message, offset: null };
+  }
+  const sym = resolvedRes.resolved;
+  const arch = archById(sym.target);
+  if (arch === null) {
+    return {
+      ok: false,
+      code: "cov-target-unsupported",
+      message: "unsupported foreign ELF target " + sym.target,
+      offset: null,
+    };
+  }
+
+  let profile: LeafProfile = defaultProfileForArch(arch);
+  if (options.profile !== undefined && options.profile !== null) {
+    const resolvedProfile = profileByIdForArch(arch, options.profile);
+    if (resolvedProfile === null) {
+      return {
+        ok: false,
+        code: "cov-profile-mismatch",
+        message: `profile "${options.profile}" is not valid for target "${arch.id}"`,
+        offset: null,
+        isUsage: true,
+      };
+    }
+    profile = resolvedProfile;
+  }
+
+  const abiRes = resolveForeignAbiContext({
+    abi: options.abi ?? null,
+    target: sym.target,
+    signature: options.signature ?? "buf-len-to-u64",
+    callerStackBytes: options.callerStackBytes ?? 0,
+    profile,
+    hasExplicitContract: false,
+  });
+  if (abiRes.ok === false) {
+    return {
+      ok: false,
+      code: abiRes.code,
+      message: abiRes.message,
+      offset: null,
+      isUsage: abiRes.isUsage,
+    };
+  }
+
+  const jumpTableCtx: JumpTableContext = {
+    codeVa: sym.vaddr,
+    roRegions: sym.roRegions,
+    isPie: sym.elfType === "ET_DYN",
+  };
+
+  const verified = verifyLeaf(
+    sym.codeBytes,
+    profile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    jumpTableCtx,
+    abiRes.verifyCtx,
+  );
+  if (verified.ok === false) {
+    return {
+      ok: false,
+      code: verified.code,
+      message: "foreign symbol failed verification: " + verified.message,
+      offset: verified.offset,
+    };
+  }
+
+  const effectiveSig: ForeignSignatureId = abiRes.signatureId ?? "buf-len-to-u64";
+  const builtSubject = buildSymbolSubjectAndProvenance(sym, {
+    profileId: profile.id,
+    abiId: abiRes.spec.id,
+    signatureId: effectiveSig,
+    callerStackBytes: abiRes.callerStackBytes,
+  });
+
+  const mapped = mapNativeRoutine({
+    arch,
+    rangeId: sym.symbol,
+    scope: "authored",
+    fileOffset: sym.fileOffset,
+    capacity: sym.size,
+    bytes: sym.codeBytes,
+    catalogPin: null,
+    sourceMap: null,
+    sourceBaseOffset: 0,
+    jumpTableCtx,
+  });
+  if (mapped.ok === false) {
+    return mapped;
+  }
+
+  const finalized = finalizeMap(
+    sym.target,
+    options.label ?? sym.symbol,
+    sym.elfSha256,
+    "distinct-arcs",
+    [mapped.routine],
+    builtSubject.subject.verification_subject_digest,
+  );
+  if (finalized.ok === false) {
+    return finalized;
+  }
+
+  return {
+    ok: true,
+    map: finalized.map,
+    resolvedSymbol: sym,
+    subject: builtSubject.subject,
+    provenance: builtSubject.provenance,
+    profile,
+    abiId: abiRes.spec.id,
+    signatureId: effectiveSig,
+    callerStackBytes: abiRes.callerStackBytes,
+    abiCtx: abiRes.verifyCtx,
+    loadSegments: elf.loadSegments,
+  };
 }

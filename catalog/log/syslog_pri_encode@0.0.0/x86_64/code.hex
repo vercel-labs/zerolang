@@ -1,0 +1,6 @@
+; log/syslog_pri_encode (linux-x86_64, zerolang-leaf-v1)
+; rdi = facility (0..23), rsi = severity (0..7) -> rax = RFC 5424 PRI (facility * 8 + severity, 0..191)
+0000: 48 89 f8    ; mov rax, rdi
+0003: 48 c1 e0 03 ; shl rax, 3
+0007: 48 01 f0    ; add rax, rsi
+000a: c3          ; ret

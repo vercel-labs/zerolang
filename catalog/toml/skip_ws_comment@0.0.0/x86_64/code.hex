@@ -1,0 +1,24 @@
+; toml/skip_ws_comment (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset after leading SP/HTAB and optional '#' comment (stopping before LF/CR/end)
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; ws_loop: cmp rax, rsi
+0005: 73 30       ; jae done
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 20    ; cmp ecx, 0x20
+000e: 74 0c       ; je ws_next
+0010: 83 f9 09    ; cmp ecx, 0x09
+0013: 74 07       ; je ws_next
+0015: 83 f9 23    ; cmp ecx, 0x23
+0018: 75 1d       ; jne done
+001a: eb 05       ; jmp cmt_loop
+001c: 48 ff c0    ; ws_next: inc rax
+001f: eb e1       ; jmp ws_loop
+0021: 48 ff c0    ; cmt_loop: inc rax
+0024: 48 39 f0    ; cmp rax, rsi
+0027: 73 0e       ; jae done
+0029: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+002d: 83 f9 0a    ; cmp ecx, 0x0a
+0030: 74 05       ; je done
+0032: 83 f9 0d    ; cmp ecx, 0x0d
+0035: 75 ea       ; jne cmt_loop
+0037: c3          ; done: ret

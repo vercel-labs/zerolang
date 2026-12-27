@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "uuid/clock_seq",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:de0560443471cbcf3dc2fbea5ccba08f2871ca59e0ce257f398ad943af072683",
+    "intent.md": "sha256:2b6bc404c94c9e043b4c929b75395bd8f2a06fd8792153fb0d2534874ac6d515",
+    "tests/public.json": "sha256:356cae3c1bd43d42365d049e97145f2508c8122d84fdf12e19d49e24cdaad3b4",
+    "x86_64/code.hex": "sha256:eb13f4febb354137e0e2865abdd2e513c977112e369794aa3d4db84f12d1b1be",
+    "x86_64/convention.md": "sha256:701aa2446bec78044c50a0e94886ba97d2b692a34ef994bc31315f99fc44a917",
+    "x86_64/proof-card.md": "sha256:82802c172c662e88fb6ff79942847a04067e4fd4c3dbefdf575b6bdfabf9cac6"
+  },
+  "bundle_digest": "sha256:387c6be5aa5cd867a7b659ab157fb544059c9dc8eea24ba9ad98b436c9ef7b00",
+  "tests_digest": "sha256:9bea4ed75011fa94e87e1e01d4e771728ead09584645b681ff9d32c822a7f025"
+}

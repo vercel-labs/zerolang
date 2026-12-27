@@ -1,0 +1,48 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 41 b9 01 00 00 00    ; mov r9d, 1
+000b: 45 31 d2             ; xor r10d, r10d
+000e: 48 39 f1             ; loop: cmp rcx, rsi
+0011: 73 53                ; jae end
+0013: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+0017: 3c 2e                ; cmp al, 0x2e
+0019: 75 1e                ; jne not_dot
+001b: 45 85 c0             ; test r8d, r8d
+001e: 74 5c                ; je bad
+0020: 41 83 f8 01          ; cmp r8d, 1
+0024: 76 05                ; jbe rst
+0026: 45 85 ca             ; test r10d, r9d
+0029: 75 51                ; jnz bad
+002b: 45 31 c0             ; rst: xor r8d, r8d
+002e: 41 b9 01 00 00 00    ; mov r9d, 1
+0034: 45 31 d2             ; xor r10d, r10d
+0037: eb 28                ; jmp next
+0039: 8d 50 d0             ; not_dot: lea edx, [rax-0x30]
+003c: 83 fa 09             ; cmp edx, 9
+003f: 77 0e                ; ja not_dig
+0041: 45 85 c0             ; test r8d, r8d
+0044: 75 18                ; jnz ok_ch
+0046: 85 d2                ; test edx, edx
+0048: 75 14                ; jnz ok_ch
+004a: 41 ff c2             ; inc r10d
+004d: eb 0f                ; jmp ok_ch
+004f: 45 31 c9             ; not_dig: xor r9d, r9d
+0052: 3c 2d                ; cmp al, 0x2d
+0054: 74 08                ; je ok_ch
+0056: 0c 20                ; or al, 0x20
+0058: 2c 61                ; sub al, 0x61
+005a: 3c 19                ; cmp al, 25
+005c: 77 1e                ; ja bad
+005e: 41 ff c0             ; ok_ch: inc r8d
+0061: 48 ff c1             ; next: inc rcx
+0064: eb a8                ; jmp loop
+0066: 45 85 c0             ; end: test r8d, r8d
+0069: 74 11                ; je bad
+006b: 41 83 f8 01          ; cmp r8d, 1
+006f: 76 05                ; jbe ok
+0071: 45 85 ca             ; test r10d, r9d
+0074: 75 06                ; jnz bad
+0076: b8 01 00 00 00       ; ok: mov eax, 1
+007b: c3                   ; ret
+007c: 31 c0                ; bad: xor eax, eax
+007e: c3                   ; ret

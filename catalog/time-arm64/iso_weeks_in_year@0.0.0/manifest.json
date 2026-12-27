@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/iso_weeks_in_year",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:4eb1f63929dd5fccd5a3f69d2939fbb3e2705f96a94247c82403b177ffc1b73c",
+    "aarch64/proof-card.md": "sha256:96fed8391116e968ed65322acfd7861ce9d7fec22fa7868edf2fd844ff83fbbb",
+    "contract.json": "sha256:958c3788b881cfb3c78802315c4486c3382fb300cb2fd4b1ac6cc8aa51f1a95d",
+    "intent.md": "sha256:856520d56d898ce0927ff9fb498c4c52fe2d07a294ec250450ac0153464d8d29",
+    "src/aarch64/iso_weeks_in_year.hex": "sha256:663d7a38b33a40966d91ca785309407b6d15660fb374586113b34778c1a52c29",
+    "tests/public.json": "sha256:9e26f7f16fe2551c8c098a24513441fcd888d1ef3249266d8af05562cb9f55f0"
+  },
+  "bundle_digest": "sha256:68e63876eff86840c246762922596c90ca3cafaae45908067b900edec59c7dce",
+  "tests_digest": "sha256:e4c395dbc94a27420488db9b1ec89fa14ba607ac2cb2abfc89a3281c58365bce"
+}

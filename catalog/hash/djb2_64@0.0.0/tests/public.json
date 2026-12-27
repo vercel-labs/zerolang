@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x1505"
+        }
+      }
+    },
+    {
+      "name": "single_nul",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x2b5a5"
+        }
+      }
+    },
+    {
+      "name": "single_ff",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x2b6a4"
+        }
+      }
+    },
+    {
+      "name": "ascii_123456789",
+      "buffers": {
+        "buf": "313233343536373839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x377821035cdbb82"
+        }
+      }
+    },
+    {
+      "name": "wikipedia",
+      "buffers": {
+        "buf": "57696b697065646961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x377b4de991022fc"
+        }
+      }
+    },
+    {
+      "name": "binary_bytes",
+      "buffers": {
+        "buf": "0001027f80feff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xd0930680dd64"
+        }
+      }
+    }
+  ]
+}

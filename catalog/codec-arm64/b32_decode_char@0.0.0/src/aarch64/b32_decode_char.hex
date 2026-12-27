@@ -1,0 +1,14 @@
+; codec-arm64/b32_decode_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = RFC 4648 Base32 5-bit value (0..31), or -1
+0000: 01 04 01 51 ; sub w1, w0, #0x41
+0004: 3f 68 00 71 ; cmp w1, #26
+0008: 03 01 00 54 ; b.lo ret_w1
+000c: 01 c8 00 51 ; sub w1, w0, #0x32
+0010: 3f 18 00 71 ; cmp w1, #6
+0014: 62 00 00 54 ; b.hs err
+0018: 21 68 00 11 ; add w1, w1, #26
+001c: 03 00 00 14 ; b ret_w1
+0020: 00 00 80 92 ; err: movn x0, #0
+0024: c0 03 5f d6 ; ret
+0028: e0 03 01 2a ; ret_w1: mov w0, w1
+002c: c0 03 5f d6 ; ret

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cron-arm64/sched_init_any",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fb1952bab25256c397f0851fc1c699f6ef31ed08c408b145a6c3b1ec5d94eb78",
+    "aarch64/proof-card.md": "sha256:c6e86639a28c485f6f7b7cb8d01f3e3f2a2c3c5a23c44c8a1bbb4ebfd145d662",
+    "contract.json": "sha256:1b6c7361478aa6a21f8524ab9f0ff43b0490c862a1e38774089df7210103e445",
+    "intent.md": "sha256:f6ee375afa5406f2d658af992b72375ce2f3d88ce9322bc4cc7123a0c6e67db1",
+    "src/aarch64/sched_init_any.hex": "sha256:bd185b0fe683f4b61f86891408f9b7a62b0e89abe80037f6d287def97bb4f9de",
+    "tests/public.json": "sha256:b39221983d9f09136a454d9c6ca21748a07d11ad2cd73fbd1aeb5c7c9624a312"
+  },
+  "bundle_digest": "sha256:f8d705d22ec8e0a39b30b9ad05decfef00e450d9252ee53a5a40d2200ce7e35f",
+  "tests_digest": "sha256:a846056a9ce494285a1f10cba390c8e5f0adcef2a5441df7dafe884a1f2d58b9"
+}

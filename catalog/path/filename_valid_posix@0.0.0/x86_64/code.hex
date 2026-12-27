@@ -1,0 +1,30 @@
+; path/filename_valid_posix (linux-x86_64, zerolang-leaf-v1)
+; rdi = name, rsi = len -> rax = 1 if 1<=len<=255, no NUL or '/', and not "." or "..", else 0
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 46                ; jz ret_zero
+0005: 48 81 fe ff 00 00 00 ; cmp rsi, 255
+000c: 77 3d                ; ja ret_zero
+000e: 48 83 fe 01          ; cmp rsi, 1
+0012: 75 08                ; jne chk2
+0014: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0017: 83 f8 2e             ; cmp eax, 0x2e
+001a: 74 2f                ; je ret_zero
+001c: 48 83 fe 02          ; chk2: cmp rsi, 2
+0020: 75 0a                ; jne scan
+0022: 0f b7 07             ; movzx eax, word ptr [rdi]
+0025: 3d 2e 2e 00 00       ; cmp eax, 0x2e2e
+002a: 74 1f                ; je ret_zero
+002c: 31 c9                ; scan: xor ecx, ecx
+002e: 48 39 f1             ; loop: cmp rcx, rsi
+0031: 73 12                ; jae ret_one
+0033: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0037: 85 c0                ; test eax, eax
+0039: 74 10                ; jz ret_zero
+003b: 83 f8 2f             ; cmp eax, 0x2f
+003e: 74 0b                ; je ret_zero
+0040: 48 ff c1             ; inc rcx
+0043: eb e9                ; jmp loop
+0045: b8 01 00 00 00       ; ret_one: mov eax, 1
+004a: c3                   ; ret
+004b: 31 c0                ; ret_zero: xor eax, eax
+004d: c3                   ; ret

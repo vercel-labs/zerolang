@@ -1,0 +1,277 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "plus_zero",
+      "buffers": {
+        "buf": "2b30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "minus_zero",
+      "buffers": {
+        "buf": "2d30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "positive",
+      "buffers": {
+        "buf": "2b3939"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "negative",
+      "buffers": {
+        "buf": "2d3137"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscores_ok",
+      "buffers": {
+        "buf": "315f3030305f303030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "sign_only_rejected",
+      "buffers": {
+        "buf": "2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "double_zero_rejected",
+      "buffers": {
+        "buf": "3030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_zero_rejected",
+      "buffers": {
+        "buf": "3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "signed_leading_zero_rejected",
+      "buffers": {
+        "buf": "2d3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "zero_underscore_rejected",
+      "buffers": {
+        "buf": "305f30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_underscore_rejected",
+      "buffers": {
+        "buf": "5f31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "trailing_underscore_rejected",
+      "buffers": {
+        "buf": "315f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "double_underscore_rejected",
+      "buffers": {
+        "buf": "315f5f32"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "alpha_rejected",
+      "buffers": {
+        "buf": "313261"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

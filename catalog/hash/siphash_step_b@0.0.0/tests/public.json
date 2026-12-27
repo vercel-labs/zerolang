@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ab_key_00_0f",
+      "buffers": {
+        "state": "756471736168697465666e656d7f616b6173676d61627f6b7b6c7e726e696b7b"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "f0d0efe5cfd1d4ef040f1f1e122b3a28cee1e0d6c6d9d5d29dbd806a029e1ac2"
+      }
+    },
+    {
+      "name": "zero_key",
+      "buffers": {
+        "state": "75657370656d6f736d6f646e61726f646172656e6567796c7365747962646574"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "e8cae7e9c7d1d4e7102913020e052a34c6d9e8d0cee1c9dc444689474bff9b6b"
+      }
+    },
+    {
+      "name": "all_ones_key",
+      "buffers": {
+        "state": "8a9a8c8f9a92908c92909b919e8d909b9e8d9a919a9886938c9a8b869d9b9a8b"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "16351816382e2b18112913020e052a343926172f301e3623454689474bff9b6b"
+      }
+    },
+    {
+      "name": "after_one_round",
+      "buffers": {
+        "state": "858c69938c846468dca7943c143fd441321712d79247f9f3127c980558f7525e"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "97080299e47bb7c6a63c1e5c8effe54ba786cd350ebfa613c9c2491bebc8b72d"
+      }
+    },
+    {
+      "name": "zero_state",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "seq_state",
+      "buffers": {
+        "state": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "0500000000000000050004000000000000000000050000000500800000000000"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/ilog2_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:304a2e4761f5831386cec70c9ce842abc544114397df0c9a9e596f9be83efb6d",
+    "aarch64/proof-card.md": "sha256:e0524ed923b194b32d0f67635c52edf4a0783fb41b58f3d4737209d1d074a2d2",
+    "contract.json": "sha256:a9b5dcdf481603d2f9484810ddff870c0b04f5075183c6c51e9df2f0ff773e92",
+    "intent.md": "sha256:dec2edc5941f20d0c311401c600a45149eaa0a447422b141e749ba17904b4265",
+    "src/aarch64/ilog2_u64.hex": "sha256:97b57eb625ce804b421832c82d991aec7d4060d83bc4b6bdeb12d98e0871152e",
+    "tests/public.json": "sha256:65e9f6699dd59da471801514883c03ec792d8340ae8e6521a50cd9eee5899cd4"
+  },
+  "bundle_digest": "sha256:fee2a507b49a281088a7cef6951a277760f2f5ec08d531db2e14e7c789c35b10",
+  "tests_digest": "sha256:1db229120ca70a4d56f3739f848a28d5f2ef59fc934ca6c545157c31c75077ac"
+}

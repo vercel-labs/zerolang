@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "letter_A", "buffers": {}, "params": { "byte": 65 }, "returns": { "value": 0 } },
+    { "name": "letter_M", "buffers": {}, "params": { "byte": 77 }, "returns": { "value": 12 } },
+    { "name": "letter_Z", "buffers": {}, "params": { "byte": 90 }, "returns": { "value": 25 } },
+    { "name": "digit_2", "buffers": {}, "params": { "byte": 50 }, "returns": { "value": 26 } },
+    { "name": "digit_5", "buffers": {}, "params": { "byte": 53 }, "returns": { "value": 29 } },
+    { "name": "digit_7", "buffers": {}, "params": { "byte": 55 }, "returns": { "value": 31 } },
+    { "name": "digit_0_rejected", "buffers": {}, "params": { "byte": 48 }, "returns": { "value": -1 } },
+    { "name": "digit_1_rejected", "buffers": {}, "params": { "byte": 49 }, "returns": { "value": -1 } },
+    { "name": "digit_8_rejected", "buffers": {}, "params": { "byte": 56 }, "returns": { "value": -1 } },
+    { "name": "lower_a_rejected", "buffers": {}, "params": { "byte": 97 }, "returns": { "value": -1 } },
+    { "name": "equals_pad_rejected", "buffers": {}, "params": { "byte": 61 }, "returns": { "value": -1 } },
+    { "name": "at_sign_rejected", "buffers": {}, "params": { "byte": 64 }, "returns": { "value": -1 } }
+  ]
+}

@@ -13,6 +13,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
+import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import type { RoDataRegion } from "../verify/jump-tables.ts";
 import {
   buildForeignSymbolSubject,
@@ -127,7 +129,7 @@ export type ParsedForeignElf = {
   relocCount: number;
   relocAuditDigest: string;
   symtabPresent: boolean;
-  sourceTable: "symtab" | "dynsym" | "none";
+  sourceTable: "symtab" | "dynsym" | "gopclntab" | "none";
   symbols: ElfSymbolEntry[];
   symbolsByName: Map<string, ElfSymbolEntry[]>;
 };
@@ -383,6 +385,7 @@ function relocWriteWidth(target: ForeignTargetId, rType: number): number | null 
 }
 
 type SectionHeader = {
+  nameOff: number;
   type: number;
   flags: number;
   addr: number;
@@ -794,6 +797,182 @@ function parseSymbolSection(
 }
 
 /** Parses an ELF64 binary, validates effective `PT_LOAD` mapping and relocations, and lists function symbols. */
+const GOPCLNTAB_MAGIC_118 = 0xfffffff0;
+const GOPCLNTAB_MAGIC_120 = 0xfffffff1;
+const GOPCLNTAB_HEADER_BYTES = 72;
+
+/**
+ * Bounded, fail-closed parser for Go 1.18–1.26+ `.gopclntab` function tables in stripped ELF64
+ * binaries (`go build -ldflags="-s -w"`). Returns `null` if the section is malformed, unmapped,
+ * or does not match a recognized 64-bit Go pclntab header.
+ */
+function parseGoPclntabSection(
+  bytes: Uint8Array,
+  pclnSec: SectionHeader,
+  textSec: SectionHeader | null,
+  textSecIdx: number,
+  target: ForeignTargetId,
+  loadSegments: readonly LoadSegment[],
+  relocIntervals: readonly ByteInterval[],
+): ElfSymbolEntry[] | null {
+  if (pclnSec.size < GOPCLNTAB_HEADER_BYTES || pclnSec.size > MAX_STRTAB_BYTES) {
+    return null;
+  }
+  if (pclnSec.offset > bytes.length || pclnSec.size > bytes.length - pclnSec.offset) {
+    return null;
+  }
+  // Real Go `.gopclntab` is always an SHF_ALLOC section inside a readable, non-writable PT_LOAD.
+  if ((pclnSec.flags & SHF_ALLOC) === 0) {
+    return null;
+  }
+  const mappedOff = vaRangeToFileOffset(loadSegments, pclnSec.addr, pclnSec.size);
+  if (mappedOff === null || mappedOff !== pclnSec.offset) {
+    return null;
+  }
+  const pclnVaEnd = addSafe(pclnSec.addr, pclnSec.size);
+  if (pclnVaEnd === null) return null;
+  let inRoLoad = false;
+  for (let i = 0; i < loadSegments.length; i++) {
+    const seg = loadSegments[i] as LoadSegment;
+    if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0) continue;
+    const segFileVaEnd = addSafe(seg.vaddr, seg.fileSize);
+    if (segFileVaEnd !== null && pclnSec.addr >= seg.vaddr && pclnVaEnd <= segFileVaEnd) {
+      inRoLoad = true;
+      break;
+    }
+  }
+  if (!inRoLoad) return null;
+  for (let i = 0; i < relocIntervals.length; i++) {
+    const r = relocIntervals[i] as ByteInterval;
+    if (intervalsOverlap(pclnSec.addr, pclnVaEnd, r.lo, r.hi)) {
+      return null;
+    }
+  }
+
+  const base = pclnSec.offset;
+  const magic = readU32(bytes, base);
+  if (magic !== GOPCLNTAB_MAGIC_120 && magic !== GOPCLNTAB_MAGIC_118) {
+    return null;
+  }
+  const pad1 = bytes[base + 4] as number;
+  const pad2 = bytes[base + 5] as number;
+  const minLC = bytes[base + 6] as number;
+  const ptrSize = bytes[base + 7] as number;
+  const expectedMinLC = target === "linux-x86_64" ? 1 : 4;
+  if (pad1 !== 0 || pad2 !== 0 || ptrSize !== 8 || minLC !== expectedMinLC) {
+    return null;
+  }
+
+  const nfunc = readU64Safe(bytes, base + 8);
+  const textStart = readU64Safe(bytes, base + 24);
+  const funcnameOffset = readU64Safe(bytes, base + 32);
+  const pclnOffset = readU64Safe(bytes, base + 64);
+  if (
+    nfunc === null ||
+    textStart === null ||
+    funcnameOffset === null ||
+    pclnOffset === null ||
+    nfunc <= 0 ||
+    nfunc > MAX_ELF_SYMS ||
+    funcnameOffset < GOPCLNTAB_HEADER_BYTES ||
+    funcnameOffset >= pclnSec.size ||
+    pclnOffset < GOPCLNTAB_HEADER_BYTES ||
+    pclnOffset >= pclnSec.size
+  ) {
+    return null;
+  }
+
+  const ftabEntriesPlusSentinel = addSafe(nfunc, 1);
+  const ftabBytes = ftabEntriesPlusSentinel === null ? null : mulSafe(ftabEntriesPlusSentinel, 8);
+  if (ftabBytes === null || ftabBytes > pclnSec.size - pclnOffset) {
+    return null;
+  }
+
+  let baseTextVa = -1;
+  if (textStart !== 0) {
+    if (execSymbolFileOffset(loadSegments, textStart, 1) === null) {
+      return null;
+    }
+    if (
+      textSec !== null &&
+      (textSec.flags & (SHF_ALLOC | 4)) === (SHF_ALLOC | 4) &&
+      textSec.size > 0
+    ) {
+      const textEnd = addSafe(textSec.addr, textSec.size);
+      if (textEnd === null || textStart < textSec.addr || textStart >= textEnd) {
+        return null;
+      }
+    }
+    baseTextVa = textStart;
+  } else if (
+    textSec !== null &&
+    (textSec.flags & (SHF_ALLOC | 4)) === (SHF_ALLOC | 4) &&
+    textSec.size > 0 &&
+    vaRangeToFileOffset(loadSegments, textSec.addr, textSec.size) === textSec.offset
+  ) {
+    baseTextVa = textSec.addr;
+  }
+  if (baseTextVa < 0) {
+    return null;
+  }
+
+  const ftabBase = base + pclnOffset;
+  const pclnTailSize = pclnSec.size - pclnOffset;
+  const funcnameBase = base + funcnameOffset;
+  const funcnameSize = pclnSec.size - funcnameOffset;
+  const out: ElfSymbolEntry[] = [];
+  let prevEndOff = 0;
+
+  for (let i = 0; i < nfunc; i++) {
+    const rec = ftabBase + i * 8;
+    const entryOff = readU32(bytes, rec);
+    const funcOff = readU32(bytes, rec + 4);
+    const nextEntryOff = readU32(bytes, rec + 8);
+    if (entryOff % expectedMinLC !== 0) {
+      return null;
+    }
+    if (i > 0 && entryOff < prevEndOff) {
+      return null;
+    }
+    if (nextEntryOff < entryOff) {
+      return null;
+    }
+    prevEndOff = nextEntryOff;
+    if (nextEntryOff === entryOff) continue;
+    if (funcOff < ftabBytes || funcOff > pclnTailSize - 8) {
+      return null;
+    }
+    const fEntryOff = readU32(bytes, ftabBase + funcOff);
+    const nameOff = readU32(bytes, ftabBase + funcOff + 4);
+    if (fEntryOff !== entryOff || nameOff >= 0x80000000 || nameOff >= funcnameSize) {
+      return null;
+    }
+    const name = readCStringBounded(bytes, funcnameBase, funcnameSize, nameOff);
+    if (name === null) return null;
+    if (name.length === 0) continue;
+
+    const vaddr = addSafe(baseTextVa, entryOff);
+    const rawSize = nextEntryOff - entryOff;
+    const vaddrEnd = vaddr === null ? null : addSafe(vaddr, rawSize);
+    if (vaddr === null || vaddrEnd === null || rawSize <= 0) return null;
+    const fileOff = execSymbolFileOffset(loadSegments, vaddr, rawSize);
+    if (fileOff === null) return null;
+
+    out.push({
+      name,
+      vaddr,
+      fileOffset: fileOff,
+      size: rawSize,
+      shndx: textSecIdx >= 0 ? textSecIdx : 0,
+      binding: "global",
+      kind: "func",
+      executable: true,
+    });
+  }
+
+  return out.length > 0 ? out : null;
+}
+
 export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   if (bytes.length > MAX_FOREIGN_ELF_BYTES) {
     return fail("elf-too-large", `ELF image is ${String(bytes.length)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte cap`);
@@ -840,6 +1019,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   const phnum = readU16(bytes, 56);
   const shentsize = readU16(bytes, 58);
   const rawShnum = readU16(bytes, 60);
+  const rawShstrndx = readU16(bytes, 62);
 
   if (ehsize !== ELF_HEADER_BYTES || phentsize !== 56 || phnum === 0 || phnum > MAX_ELF_PHNUM) {
     return fail("elf-malformed", "invalid ELF64 program header table geometry");
@@ -924,23 +1104,29 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     }
   }
 
-  // Parse section headers if present (supporting SHN_XINDEX via section 0 sh_size).
+  // Parse section headers if present (supporting SHN_XINDEX via section 0 sh_size / sh_link).
   const sections: SectionHeader[] = [];
+  let shstrndx = rawShstrndx;
   if (shoff !== 0) {
     if (shentsize !== 64) {
       return fail("elf-malformed", `e_shentsize is ${String(shentsize)}, expected 64`);
     }
     let shnum = rawShnum;
-    if (shnum === 0) {
+    if (shnum === 0 || shstrndx === SHN_XINDEX) {
       const firstEnd = addSafe(shoff, 64);
       if (firstEnd === null || firstEnd > bytes.length) {
         return fail("elf-malformed", "section header 0 extends past end of file");
       }
-      const extShnum = readU64Safe(bytes, shoff + 32);
-      if (extShnum === null || extShnum > MAX_ELF_SHNUM) {
-        return fail("elf-malformed", `extended section count exceeds ${String(MAX_ELF_SHNUM)} cap`);
+      if (shnum === 0) {
+        const extShnum = readU64Safe(bytes, shoff + 32);
+        if (extShnum === null || extShnum > MAX_ELF_SHNUM) {
+          return fail("elf-malformed", `extended section count exceeds ${String(MAX_ELF_SHNUM)} cap`);
+        }
+        shnum = extShnum;
       }
-      shnum = extShnum;
+      if (shstrndx === SHN_XINDEX) {
+        shstrndx = readU32(bytes, shoff + 40);
+      }
     }
     if (shnum > MAX_ELF_SHNUM) {
       return fail("elf-malformed", `section count ${String(shnum)} exceeds ${String(MAX_ELF_SHNUM)} cap`);
@@ -961,6 +1147,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
         return fail("elf-malformed", `section header ${String(i)} field exceeds safe integer range`);
       }
       sections.push({
+        nameOff: readU32(bytes, pos),
         type: readU32(bytes, pos + 4),
         flags,
         addr,
@@ -1125,7 +1312,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   }
   const relocAuditDigest = "sha256:" + relocHash.digest("hex");
 
-  // Locate .symtab (preferred) or .dynsym fallback.
+  // Locate .symtab (preferred), .dynsym, or Go .gopclntab fallback for stripped binaries.
   let symtabIdx = -1;
   let dynsymIdx = -1;
   let symtabShndxIdx = -1;
@@ -1137,7 +1324,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   }
 
   let symbols: ElfSymbolEntry[] = [];
-  let sourceTable: "symtab" | "dynsym" | "none" = "none";
+  let sourceTable: "symtab" | "dynsym" | "gopclntab" | "none" = "none";
   const chosenIdx = symtabIdx >= 0 ? symtabIdx : dynsymIdx;
   if (chosenIdx >= 0) {
     sourceTable = symtabIdx >= 0 ? "symtab" : "dynsym";
@@ -1153,6 +1340,83 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     const parsedSyms = parseSymbolSection(bytes, symSec, strSec, shndxSec, loadSegments);
     if (parsedSyms.ok === false) return parsedSyms;
     symbols = parsedSyms.symbols;
+  }
+
+  // When `.symtab` is stripped (e.g. `go build -ldflags="-s -w"`), recover function symbols from
+  // `.gopclntab` (Go 1.18–1.26+) if present and structurally valid.
+  if (symtabIdx < 0 && shstrndx > 0 && shstrndx < sections.length) {
+    const shstrSec = sections[shstrndx] as SectionHeader;
+    if (
+      shstrSec.type === SHT_STRTAB &&
+      shstrSec.size <= MAX_STRTAB_BYTES &&
+      shstrSec.offset <= bytes.length &&
+      shstrSec.size <= bytes.length - shstrSec.offset
+    ) {
+      let pclnIdx = -1;
+      let duplicatePcln = false;
+      let textSecIdx = -1;
+      let duplicateText = false;
+      for (let i = 0; i < sections.length; i++) {
+        const sec = sections[i] as SectionHeader;
+        const sname = readCStringBounded(bytes, shstrSec.offset, shstrSec.size, sec.nameOff);
+        if (sname === ".gopclntab") {
+          if (pclnIdx >= 0) duplicatePcln = true;
+          else pclnIdx = i;
+        } else if (sname === ".text") {
+          if (textSecIdx >= 0) duplicateText = true;
+          else textSecIdx = i;
+        }
+      }
+      if (pclnIdx >= 0 && !duplicatePcln) {
+        const pclnSec = sections[pclnIdx] as SectionHeader;
+        const textSec = textSecIdx >= 0 && !duplicateText ? (sections[textSecIdx] as SectionHeader) : null;
+        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments, relocIntervals);
+        if (goSyms !== null) {
+          if (symbols.length === 0) {
+            symbols = goSyms;
+          } else {
+            // Preserve STT_GNU_IFUNC markers stickily (by both VA and symbol name, and before
+            // filling MAX_ELF_SYMS) so merging `.gopclntab` can never drop or evict an IFUNC refusal.
+            const ifuncVaddrs = new Set<number>();
+            const ifuncNames = new Set<string>();
+            const seen = new Set<string>();
+            const merged: ElfSymbolEntry[] = [];
+            for (let i = 0; i < symbols.length; i++) {
+              const s = symbols[i] as ElfSymbolEntry;
+              if (s.kind === "ifunc") {
+                ifuncVaddrs.add(s.vaddr);
+                ifuncNames.add(s.name);
+                const key = s.name + "@" + String(s.vaddr);
+                if (!seen.has(key) && merged.length < MAX_ELF_SYMS) {
+                  seen.add(key);
+                  merged.push(s);
+                }
+              }
+            }
+            for (let i = 0; i < goSyms.length && merged.length < MAX_ELF_SYMS; i++) {
+              const g = goSyms[i] as ElfSymbolEntry;
+              const isIfunc = ifuncVaddrs.has(g.vaddr) || ifuncNames.has(g.name);
+              const entry: ElfSymbolEntry = isIfunc ? { ...g, kind: "ifunc" } : g;
+              const key = entry.name + "@" + String(entry.vaddr);
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(entry);
+              }
+            }
+            for (let i = 0; i < symbols.length && merged.length < MAX_ELF_SYMS; i++) {
+              const s = symbols[i] as ElfSymbolEntry;
+              const key = s.name + "@" + String(s.vaddr);
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(s);
+              }
+            }
+            symbols = merged;
+          }
+          sourceTable = "gopclntab";
+        }
+      }
+    }
   }
 
   const symbolsByName = new Map<string, ElfSymbolEntry[]>();
@@ -1238,6 +1502,134 @@ export function resolveElfExecutableRange(
     fileOffset,
     bytes: bytes.subarray(fileOffset, fileOffset + size),
   };
+}
+
+/**
+ * Trims unreachable trailing AArch64 `0x00000000` alignment padding words appended inside `st_size`
+ * by linkers such as Go's arm64 linker.
+ *
+ * Fail-closed rules:
+ * - Only runs on `linux-aarch64` when `codeBytes.length >= 8` and is 4-byte aligned.
+ * - Requires at least one trailing `0x00000000` word after a non-zero prefix.
+ * - Requires the word immediately preceding the trailing zero run to be an unconditional
+ *   control-flow terminator (`ret`, unconditional `b`, `br`, or `brk`).
+ * - Refuses to trim if any direct branch (`b`, `bl`, `b.cond`, `cbz`, `cbnz`, `tbz`, `tbnz`)
+ *   in the remaining prefix targets an offset at or past the trim point.
+ */
+/**
+ * Trims unreachable trailing x86-64 `0xcc` (`INT3`) linker alignment padding appended inside
+ * Go `.gopclntab` function spans (`go build -ldflags="-s -w"`).
+ *
+ * Fail-closed rules (matching `trimUnreachableArm64ZeroPadding`):
+ * - Only runs when `codeBytes.length >= 2`, the span ends on a 16-byte VA boundary, and the
+ *   entire raw span decodes cleanly via `decodeLeaf` (so multi-byte immediates ending in
+ *   `0xc3 0xcc` are never split).
+ * - Requires trailing trimmed instructions to be 1-byte `0xcc` traps (`1..63` bytes).
+ * - Requires the decoded instruction immediately preceding the trailing `0xcc` run to be an
+ *   unconditional control-flow terminator (`ret`, `jmp`, or `jmp_indirect`).
+ * - Refuses to trim if any branch/jump in the remaining prefix targets an offset at or past
+ *   the trim point.
+ */
+const MAX_GO_TRIM_DECODE_BYTES = 1024 * 1024;
+
+function trimUnreachableX64Int3Padding(codeBytes: number[], vaddr: number): number[] {
+  if (codeBytes.length < 2 || codeBytes.length > MAX_GO_TRIM_DECODE_BYTES) return codeBytes;
+  const vaddrEnd = addSafe(vaddr, codeBytes.length);
+  if (vaddrEnd === null || vaddrEnd % 16 !== 0) return codeBytes;
+  let pad = 0;
+  const maxPad = codeBytes.length - 1 < 63 ? codeBytes.length - 1 : 63;
+  while (pad < maxPad && (codeBytes[codeBytes.length - 1 - pad] as number) === 0xcc) {
+    pad += 1;
+  }
+  if (pad === 0) return codeBytes;
+  const trimEnd = codeBytes.length - pad;
+  const prefix = codeBytes.slice(0, trimEnd);
+  const dec = decodeLeaf(prefix);
+  if (dec.ok === false || dec.insns.length === 0) return codeBytes;
+  const insns = dec.insns;
+  const term = insns[insns.length - 1] as DecodedInsn;
+  if (term.offset + term.length !== trimEnd) return codeBytes;
+  if (term.opClass !== "ret" && term.opClass !== "jmp") {
+    return codeBytes;
+  }
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i] as DecodedInsn;
+    if (ins.opClass === "jmp_indirect") {
+      return codeBytes;
+    }
+    if (ins.branchTarget !== null && ins.branchTarget >= trimEnd && ins.branchTarget < codeBytes.length) {
+      return codeBytes;
+    }
+  }
+  return prefix;
+}
+
+function trimUnreachableArm64ZeroPadding(codeBytes: number[]): number[] {
+  if (codeBytes.length < 8 || codeBytes.length % 4 !== 0) {
+    return codeBytes;
+  }
+  let trimEnd = codeBytes.length;
+  while (trimEnd >= 8) {
+    const off = trimEnd - 4;
+    const w =
+      ((codeBytes[off] as number) |
+        ((codeBytes[off + 1] as number) << 8) |
+        ((codeBytes[off + 2] as number) << 16) |
+        ((codeBytes[off + 3] as number) << 24)) >>>
+      0;
+    if (w !== 0) break;
+    trimEnd -= 4;
+  }
+  if (trimEnd === codeBytes.length) {
+    return codeBytes;
+  }
+
+  const pOff = trimEnd - 4;
+  const prev =
+    ((codeBytes[pOff] as number) |
+      ((codeBytes[pOff + 1] as number) << 8) |
+      ((codeBytes[pOff + 2] as number) << 16) |
+      ((codeBytes[pOff + 3] as number) << 24)) >>>
+    0;
+  const isRet = (prev & 0xfffffc1f) >>> 0 === 0xd65f0000;
+  const isUncondB = (prev & 0xfc000000) >>> 0 === 0x14000000;
+  const isBr = (prev & 0xfffffc1f) >>> 0 === 0xd61f0000;
+  const isBrk = (prev & 0xffe0001f) >>> 0 === 0xd4200000;
+  if (!isRet && !isUncondB && !isBr && !isBrk) {
+    return codeBytes;
+  }
+
+  for (let off = 0; off < trimEnd; off += 4) {
+    const w =
+      ((codeBytes[off] as number) |
+        ((codeBytes[off + 1] as number) << 8) |
+        ((codeBytes[off + 2] as number) << 16) |
+        ((codeBytes[off + 3] as number) << 24)) >>>
+      0;
+    let target: number | null = null;
+    if ((w & 0x7c000000) >>> 0 === 0x14000000) {
+      const raw = w & 0x03ffffff;
+      const signed = (raw & 0x02000000) !== 0 ? raw - 0x04000000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0xff000010) >>> 0 === 0x54000000) {
+      const raw = (w >>> 5) & 0x7ffff;
+      const signed = (raw & 0x40000) !== 0 ? raw - 0x80000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0x7e000000) >>> 0 === 0x34000000) {
+      const raw = (w >>> 5) & 0x7ffff;
+      const signed = (raw & 0x40000) !== 0 ? raw - 0x80000 : raw;
+      target = off + signed * 4;
+    } else if ((w & 0x7e000000) >>> 0 === 0x36000000) {
+      const raw = (w >>> 5) & 0x3fff;
+      const signed = (raw & 0x2000) !== 0 ? raw - 0x4000 : raw;
+      target = off + signed * 4;
+    }
+    if (target !== null && target >= trimEnd && target < codeBytes.length) {
+      return codeBytes;
+    }
+  }
+
+  return codeBytes.slice(0, trimEnd);
 }
 
 /**
@@ -1392,10 +1784,16 @@ export function resolveElfSymbol(
     });
   }
 
-  const codeBytes: number[] = [];
+  const rawCodeBytes: number[] = [];
   for (let k = 0; k < chosen.size; k++) {
-    codeBytes.push(bytes[chosen.fileOffset + k] as number);
+    rawCodeBytes.push(bytes[chosen.fileOffset + k] as number);
   }
+  const codeBytes =
+    elf.target === "linux-aarch64"
+      ? trimUnreachableArm64ZeroPadding(rawCodeBytes)
+      : elf.target === "linux-x86_64" && elf.sourceTable === "gopclntab"
+        ? trimUnreachableX64Int3Padding(rawCodeBytes, chosen.vaddr)
+        : rawCodeBytes;
   const codeSha256 = sha256BytesHex(codeBytes);
 
   return {
@@ -1407,7 +1805,7 @@ export function resolveElfSymbol(
       symbol: chosen.name,
       vaddr: chosen.vaddr,
       fileOffset: chosen.fileOffset,
-      size: chosen.size,
+      size: codeBytes.length,
       codeBytes,
       codeSha256,
       roRegions,

@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "val": ""
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "cmt_off": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "val": "68656c6c6f"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "cmt_off": 5
+      }
+    },
+    {
+      "name": "hash_cmt",
+      "buffers": {
+        "val": "68656c6c6f202320776f726c64"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "cmt_off": 6
+      }
+    },
+    {
+      "name": "semi_cmt",
+      "buffers": {
+        "val": "68656c6c6f203b20776f726c64"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "cmt_off": 6
+      }
+    },
+    {
+      "name": "dquoted_hash_ignored",
+      "buffers": {
+        "val": "2261236222203b206e6f7465"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "cmt_off": 6
+      }
+    },
+    {
+      "name": "squoted_semi_ignored",
+      "buffers": {
+        "val": "27613b62272363"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "cmt_off": 5
+      }
+    },
+    {
+      "name": "escaped_dquote_in_dquote",
+      "buffers": {
+        "val": "22615c2223622223656e64"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "cmt_off": 7
+      }
+    },
+    {
+      "name": "escaped_bslash_closes_dquote",
+      "buffers": {
+        "val": "22615c5c2223656e64"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "cmt_off": 5
+      }
+    },
+    {
+      "name": "unclosed_quote_no_cmt",
+      "buffers": {
+        "val": "22236e6f745f636d74"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "cmt_off": 9
+      }
+    }
+  ]
+}

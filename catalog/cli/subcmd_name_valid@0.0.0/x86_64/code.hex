@@ -1,0 +1,28 @@
+; cli/subcmd_name_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = name, rsi = len -> rax = 1 if name matches ^[a-z][a-z0-9_-]*$, else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 3e          ; jz invalid
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 83 e8 61       ; sub eax, 0x61
+000b: 83 f8 19       ; cmp eax, 25
+000e: 77 33          ; ja invalid
+0010: b9 01 00 00 00 ; mov ecx, 1
+0015: 48 39 f1       ; loop: cmp rcx, rsi
+0018: 73 23          ; jae valid
+001a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+001e: 83 f8 2d       ; cmp eax, 0x2d
+0021: 74 15          ; je next
+0023: 83 f8 5f       ; cmp eax, 0x5f
+0026: 74 10          ; je next
+0028: 8d 50 d0       ; lea edx, [rax - 0x30]
+002b: 83 fa 09       ; cmp edx, 9
+002e: 76 08          ; jbe next
+0030: 83 e8 61       ; sub eax, 0x61
+0033: 83 f8 19       ; cmp eax, 25
+0036: 77 0b          ; ja invalid
+0038: 48 ff c1       ; next: inc rcx
+003b: eb d8          ; jmp loop
+003d: b8 01 00 00 00 ; valid: mov eax, 1
+0042: c3             ; ret
+0043: 31 c0          ; invalid: xor eax, eax
+0045: c3             ; ret

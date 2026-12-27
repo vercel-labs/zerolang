@@ -1,0 +1,49 @@
+; email/local_part_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = local, rsi = len -> rax = 1 if valid RFC 5322 unquoted dot-atom local-part (1..64, atext + internal single dots), else 0
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 75             ; jz fail
+0005: 48 83 fe 40       ; cmp rsi, 64
+0009: 77 6f             ; ja fail
+000b: 31 c9             ; xor ecx, ecx
+000d: 41 b8 01 00 00 00 ; mov r8d, 1
+0013: 48 39 f1          ; loop: cmp rcx, rsi
+0016: 73 57             ; jae end
+0018: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
+001c: 83 f8 2e          ; cmp eax, 0x2e
+001f: 75 0a             ; jne not_dot
+0021: 45 85 c0          ; test r8d, r8d
+0024: 75 54             ; jnz fail
+0026: 41 ff c0          ; inc r8d
+0029: eb 3f             ; jmp next
+002b: 45 31 c0          ; not_dot: xor r8d, r8d
+002e: 83 f8 21          ; cmp eax, 0x21
+0031: 74 37             ; je next
+0033: 83 f8 2d          ; cmp eax, 0x2d
+0036: 74 32             ; je next
+0038: 83 f8 3d          ; cmp eax, 0x3d
+003b: 74 2d             ; je next
+003d: 83 f8 3f          ; cmp eax, 0x3f
+0040: 74 28             ; je next
+0042: 8d 50 dd          ; lea edx, [rax - 0x23]
+0045: 83 fa 04          ; cmp edx, 4
+0048: 76 20             ; jbe next
+004a: 8d 50 d6          ; lea edx, [rax - 0x2a]
+004d: 83 fa 01          ; cmp edx, 1
+0050: 76 18             ; jbe next
+0052: 8d 50 d1          ; lea edx, [rax - 0x2f]
+0055: 83 fa 0a          ; cmp edx, 10
+0058: 76 10             ; jbe next
+005a: 8d 50 bf          ; lea edx, [rax - 0x41]
+005d: 83 fa 19          ; cmp edx, 25
+0060: 76 08             ; jbe next
+0062: 83 e8 5e          ; sub eax, 0x5e
+0065: 83 f8 20          ; cmp eax, 32
+0068: 77 10             ; ja fail
+006a: 48 ff c1          ; next: inc rcx
+006d: eb a4             ; jmp loop
+006f: 45 85 c0          ; end: test r8d, r8d
+0072: 75 06             ; jnz fail
+0074: b8 01 00 00 00    ; mov eax, 1
+0079: c3                ; ret
+007a: 31 c0             ; fail: xor eax, eax
+007c: c3                ; ret

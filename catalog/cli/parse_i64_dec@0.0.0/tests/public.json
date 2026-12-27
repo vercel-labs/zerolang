@@ -1,0 +1,265 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 1
+      }
+    },
+    {
+      "name": "minus_only",
+      "buffers": {
+        "arg": "2d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 1
+      }
+    },
+    {
+      "name": "plus_only",
+      "buffers": {
+        "arg": "2b"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 1
+      }
+    },
+    {
+      "name": "zero",
+      "buffers": {
+        "arg": "30"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "neg_zero",
+      "buffers": {
+        "arg": "2d30"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "pos_42",
+      "buffers": {
+        "arg": "2b3432"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "val": {
+          "u64": "0x2a"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "neg_1",
+      "buffers": {
+        "arg": "2d31"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "val": {
+          "u64": "0xffffffffffffffff"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "max_i64",
+      "buffers": {
+        "arg": "39323233333732303336383534373735383037"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "val": {
+          "u64": "0x7fffffffffffffff"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "min_i64",
+      "buffers": {
+        "arg": "2d39323233333732303336383534373735383038"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "val": {
+          "u64": "0x8000000000000000"
+        },
+        "status": 0
+      }
+    },
+    {
+      "name": "overflow_pos",
+      "buffers": {
+        "arg": "39323233333732303336383534373735383038"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 3
+      }
+    },
+    {
+      "name": "overflow_neg",
+      "buffers": {
+        "arg": "2d39323233333732303336383534373735383039"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 3
+      }
+    },
+    {
+      "name": "invalid_double_sign",
+      "buffers": {
+        "arg": "2d2d31"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2
+      }
+    },
+    {
+      "name": "invalid_trailing",
+      "buffers": {
+        "arg": "2d313278"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": {
+          "u64": "0x0"
+        },
+        "status": 2
+      }
+    }
+  ]
+}

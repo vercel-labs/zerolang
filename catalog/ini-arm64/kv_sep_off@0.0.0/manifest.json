@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ini-arm64/kv_sep_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:aa8de2c422553b81bba562facf94e45b29fedb98d31898cd011547c38f8b38fd",
+    "aarch64/proof-card.md": "sha256:6057f061e7be5f4fa410c2f662d99036e07547c784bcdf738a3560945a58a396",
+    "contract.json": "sha256:f3be3e91a3529e14f4ad5bface1870b01d6fbac7ccecc86587e79ebe851ceb7f",
+    "intent.md": "sha256:42e186992fd9a623e3405036d3f0e60cf92af3dae49834270db4b7900c64910f",
+    "src/aarch64/kv_sep_off.hex": "sha256:f2ea9051118f792548929031e1df77c4865db4a2aecd88e4192b20c4b215faf5",
+    "tests/public.json": "sha256:8aed8d9ce10e71ac6239a3f28ebc99cf0f280d49537dd950ae1cc128cd5088da"
+  },
+  "bundle_digest": "sha256:c8d7896ab109f0d420f76a4efb31d5eea5f2470e85d7d29b3313a3faabd45dfc",
+  "tests_digest": "sha256:618916711c99b9e8f20aac56bbefdf7de8ce2db9de7e89d4b5cbcaa817e12d33"
+}

@@ -34,6 +34,7 @@ import {
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
+import { XPLAT_GUI_V1_LAYOUT, hasAppV1Profile, resolveHostSlotsWithProfiles } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
 import { verifyCore, type PlacedCoreRange, type VerifyCoreOptions } from "./verify-core.ts";
 
@@ -1371,8 +1372,12 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
 export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyResult {
   const isa = opts.isa;
   const strictReadSafety = opts.strictReadSafety === true;
+  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
   const contextBytes = opts.contextBytes ?? HOST_CONTEXT_LAYOUT.sizeBytes;
-  const actualRodataBytes = opts.rodataLimitBytes ?? opts.actualRodataBytes ?? XPLAT_112K_LAYOUT.rodataBytes;
+  const actualRodataBytes =
+    opts.rodataLimitBytes ??
+    opts.actualRodataBytes ??
+    (isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes);
   if (
     !Number.isSafeInteger(contextBytes) ||
     contextBytes < 0 ||
@@ -1390,7 +1395,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const rodataBaseVa =
     opts.rodataOffsetFromCore !== undefined
       ? CORE_BASE_VA + opts.rodataOffsetFromCore
-      : RODATA_BASE_VA;
+      : isAppV1
+        ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
+        : RODATA_BASE_VA;
   const rodataEndVa = rodataBaseVa + actualRodataBytes;
   const placedContracts = opts.placedContracts;
   const placedRanges: readonly PlacedCoreRange[] = opts.placedRanges ?? [];
@@ -1412,6 +1419,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     isa: opts.isa,
     bytes: opts.bytes,
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: opts.activeProfiles,
     entryMode: opts.entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: opts.cpuLevel,
@@ -1425,7 +1433,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     return fail(coreRes.code, coreRes.offset, coreRes.message);
   }
 
-  const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
+  const slotRes =
+    opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
+      ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
+      : resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) return fail(slotRes.code, 0, slotRes.message);
   const allowedSlotByIndex = new Map<number, HostSlotSpec>();
   for (let i = 0; i < slotRes.slots.length; i++) {
@@ -1462,6 +1473,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   }
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
+    if (insns[i]!.segPrefix !== undefined) {
+      return fail(
+        "write-safety-segment-prefix",
+        insns[i]!.offset,
+        `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core write-safety`,
+      );
+    }
     indexByOffset.set(insns[i]!.offset, i);
   }
 

@@ -1,0 +1,155 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc_TWFu",
+      "buffers": {
+        "dst": "000000",
+        "src": "54574675"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": 3
+      },
+      "post": {
+        "dst": "4d616e"
+      }
+    },
+    {
+      "name": "all_underscores",
+      "buffers": {
+        "dst": "000000",
+        "src": "5f5f5f5f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": 3
+      },
+      "post": {
+        "dst": "ffffff"
+      }
+    },
+    {
+      "name": "dash_and_digits",
+      "buffers": {
+        "dst": "000000",
+        "src": "2d30395f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": 3
+      },
+      "post": {
+        "dst": "fb4f7f"
+      }
+    },
+    {
+      "name": "reject_std_plus",
+      "buffers": {
+        "dst": "000000",
+        "src": "2b30395f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "000000"
+      }
+    },
+    {
+      "name": "reject_std_slash",
+      "buffers": {
+        "dst": "000000",
+        "src": "2d30392f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "000000"
+      }
+    },
+    {
+      "name": "reject_padding",
+      "buffers": {
+        "dst": "000000",
+        "src": "5457463d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "000000"
+      }
+    }
+  ]
+}

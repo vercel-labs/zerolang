@@ -1,0 +1,49 @@
+name: Verify llama-kernels
+
+on:
+  pull_request:
+    paths:
+      - "examples/llama-kernels/**"
+      - ".github/workflows/llama-kernels.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "examples/llama-kernels/**"
+      - ".github/workflows/llama-kernels.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llama-kernels-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-hex:
+    name: Verify and prove llama-kernels .hex leaves
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify .hex kernels and run Z3 fragment proofs
+        env:
+          ZERO_REQUIRE_Z3: "1"
+        run: node examples/llama-kernels/verify.ts

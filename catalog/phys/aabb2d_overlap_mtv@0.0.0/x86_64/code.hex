@@ -1,0 +1,53 @@
+0000: 48 63 07             ; movsxd rax,DWORD PTR [rdi]
+0003: 48 63 4f 08          ; movsxd rcx,DWORD PTR [rdi+0x8]
+0007: 4c 63 06             ; movsxd r8,DWORD PTR [rsi]
+000a: 4c 63 4e 08          ; movsxd r9,DWORD PTR [rsi+0x8]
+000e: 48 01 c1             ; add rcx,rax
+0011: 4c 29 c1             ; sub rcx,r8
+0014: 48 85 c9             ; test rcx,rcx
+0017: 7e 59                ; jle 0x72
+0019: 4d 01 c1             ; add r9,r8
+001c: 49 29 c1             ; sub r9,rax
+001f: 4d 85 c9             ; test r9,r9
+0022: 7e 4e                ; jle 0x72
+0024: 48 63 47 04          ; movsxd rax,DWORD PTR [rdi+0x4]
+0028: 4c 63 57 0c          ; movsxd r10,DWORD PTR [rdi+0xc]
+002c: 4c 63 46 04          ; movsxd r8,DWORD PTR [rsi+0x4]
+0030: 4c 63 5e 0c          ; movsxd r11,DWORD PTR [rsi+0xc]
+0034: 49 01 c2             ; add r10,rax
+0037: 4d 29 c2             ; sub r10,r8
+003a: 4d 85 d2             ; test r10,r10
+003d: 7e 33                ; jle 0x72
+003f: 4d 01 c3             ; add r11,r8
+0042: 49 29 c3             ; sub r11,rax
+0045: 4d 85 db             ; test r11,r11
+0048: 7e 28                ; jle 0x72
+004a: 4c 39 c9             ; cmp rcx,r9
+004d: 7f 08                ; jg 0x57
+004f: 48 89 c8             ; mov rax,rcx
+0052: 48 f7 d9             ; neg rcx
+0055: eb 06                ; jmp 0x5d
+0057: 4c 89 c8             ; mov rax,r9
+005a: 4c 89 c9             ; mov rcx,r9
+005d: 4d 39 da             ; cmp r10,r11
+0060: 7f 08                ; jg 0x6a
+0062: 4d 89 d0             ; mov r8,r10
+0065: 49 f7 da             ; neg r10
+0068: eb 18                ; jmp 0x82
+006a: 4d 89 d8             ; mov r8,r11
+006d: 4d 89 da             ; mov r10,r11
+0070: eb 10                ; jmp 0x82
+0072: c7 02 00 00 00 00    ; mov DWORD PTR [rdx],0x0
+0078: c7 42 04 00 00 00 00 ; mov DWORD PTR [rdx+0x4],0x0
+007f: 31 c0                ; xor eax,eax
+0081: c3                   ; ret
+0082: 4c 39 c0             ; cmp rax,r8
+0085: 7f 0f                ; jg 0x96
+0087: 89 0a                ; mov DWORD PTR [rdx],ecx
+0089: c7 42 04 00 00 00 00 ; mov DWORD PTR [rdx+0x4],0x0
+0090: b8 01 00 00 00       ; mov eax,0x1
+0095: c3                   ; ret
+0096: c7 02 00 00 00 00    ; mov DWORD PTR [rdx],0x0
+009c: 44 89 52 04          ; mov DWORD PTR [rdx+0x4],r10d
+00a0: b8 01 00 00 00       ; mov eax,0x1
+00a5: c3                   ; ret

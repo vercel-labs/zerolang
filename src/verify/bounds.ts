@@ -29,6 +29,7 @@ import {
 import {
   emptyFrame,
   evalWalkInterval,
+  findRegBound,
   findRegionState,
   frameAccessRange,
   frameSlotDepth,
@@ -473,7 +474,12 @@ function checkAccessAlignment(
   jumpTableCtx: JumpTableContext | null,
 ): string | null {
   for (const access of insn.memAccess) {
-    const req = access.requiredAlign ?? 1;
+    // Atomic memory operations (AArch64 `opClass === "atomic"` / x86-64 `lockPrefix`) require
+    // natural operand-width alignment (2/4/8 B) to prevent architectural alignment faults and
+    // cross-cacheline atomic tearing.
+    const baseReq = access.requiredAlign ?? 1;
+    const needsNaturalAlign = insn.lockPrefix === true || insn.opClass === "atomic";
+    const req = needsNaturalAlign && access.width > baseReq ? access.width : baseReq;
     if (req <= 1) {
       continue;
     }
@@ -655,13 +661,36 @@ function checkAccess(
       continue;
     }
 
-    const baseIdx = archGprIndex(arch, access.base);
-    const baseValue = baseIdx >= 0 ? (state.regs[baseIdx] as RegVal) : ({ tag: "top" } as RegVal);
+    let effBaseName: string = access.base;
+    let effIndexName: string | null = access.index;
+    const rawBaseIdx = archGprIndex(arch, access.base);
+    let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : ({ tag: "top" } as RegVal);
+    // The swap below reads the index's *whole* register value, so it is only meaningful when the
+    // operand names that whole register. A W-register index (AArch64 `[xN, wM, uxtw]`, or any other
+    // narrowing/extending form) carries only the low 32 bits: swapping there would prove an access
+    // against the full X pointer the hardware never formed.
+    const indexIsWholeRegister =
+      access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+    if (
+      !isPtr(baseValue) &&
+      access.scale === 1 &&
+      !access.indexSigned32 &&
+      access.index !== null &&
+      indexIsWholeRegister
+    ) {
+      const rawIdxIdx = archGprIndex(arch, access.index);
+      const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : ({ tag: "top" } as RegVal);
+      if (isPtr(rawIdxVal) && isInt(baseValue)) {
+        effBaseName = access.index;
+        effIndexName = access.base;
+        baseValue = rawIdxVal;
+      }
+    }
     if (!isPtr(baseValue)) {
-      return "memory access through " + access.base + ", which is not a proven pointer to a declared region";
+      return "memory access through " + effBaseName + ", which is not a proven pointer to a declared region";
     }
     if (baseValue.nullable) {
-      return "memory access through " + access.base + ", which may be the null pointer";
+      return "memory access through " + effBaseName + ", which may be the null pointer";
     }
     // Check the access against every candidate base this pointer may originate from.
     // A pointer returned from a multi-parameter region must stay within every candidate's
@@ -722,20 +751,20 @@ function checkAccess(
       let offHi = walked.offHi + access.disp;
       let offMaxMinusLen =
         walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
-      if (access.index !== null) {
-        const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+      if (effIndexName !== null) {
+        const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
         let indexValue: RegVal;
         if (zeroIndex) {
           indexValue = { tag: "int", lo: 0, hi: 0, minMinusLen: null, maxMinusLen: null, align: 1 };
         } else {
-          const idxReg = archGprIndex(arch, access.index);
+          const idxReg = archGprIndex(arch, effIndexName);
           indexValue = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
         }
         if (!isInt(indexValue)) {
-          return "indexed access through " + access.index + ", which has no bounded value";
+          return "indexed access through " + effIndexName + ", which has no bounded value";
         }
         if (access.indexSigned32 === true && indexValue.hi > 0x7fffffff) {
-          return "signed 32-bit indexed access through " + access.index + " may sign-extend negative";
+          return "signed 32-bit indexed access through " + effIndexName + " may sign-extend negative";
         }
         if (
           access.scale !== 1 &&
@@ -763,6 +792,25 @@ function checkAccess(
           offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
         } else {
           offMaxMinusLen = null;
+          // Walk-backed indexed access: if `base.off + v(wReg) == L + sum` and `v(index) + gap <= v(wReg)`,
+          // then `base.off + v(index) + disp <= L + sum - gap + disp`.
+          if (region.related && region.scale === 1 && access.scale === 1 && effIndexName !== null && baseValue.base === candidateBase) {
+            const idxReg = archGprIndex(arch, effIndexName);
+            if (idxReg >= 0) {
+              for (let wi = 0; wi < baseValue.walks.length; wi++) {
+                const walk = baseValue.walks[wi]!;
+                if (walk.coeff === 1 && walk.lenScale === 1) {
+                  const gap = findRegBound(state, idxReg, walk.reg);
+                  if (gap !== null && gap >= 0) {
+                    const rel = walk.sum - gap + access.disp - region.bias;
+                    if (Number.isSafeInteger(rel) && (offMaxMinusLen === null || rel < offMaxMinusLen)) {
+                      offMaxMinusLen = rel;
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
 
@@ -1065,12 +1113,12 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  // On AArch64, certify any standalone `adr` or `adrp [+ add #imm12]` that is not already a
-  // jump-table base strictly against verified read-only regions (`jumpTableCtx.roRegions`)
-  // with single-entry dominance, and bind its result as a read-only `ptrVal`.
-  const arm64RoDataDefs = new Map<number, { regionId: string; offset: number; align: number }>();
+  // Certify standalone PC-relative address formation (`adr`/`adrp + add` on AArch64, RIP-relative
+  // `lea` on x86-64) that is not already a jump-table base strictly against verified read-only
+  // regions (`jumpTableCtx.roRegions`), binding its result as a read-only `ptrVal`.
+  const roDataDefs = new Map<number, { regionId: string; offset: number; align: number }>();
+  const usedRoIndices = new Set<number>();
   if (arch.id === "linux-aarch64") {
-    const usedRoIndices = new Set<number>();
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i] as DecodedInsn;
       if (insn.opClass !== "adr" || certifiedLeaOffsets.has(insn.offset)) continue;
@@ -1088,68 +1136,89 @@ export function structureStates(
       const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
       const regionId = "rodata#seg" + String(roTarget.regionIndex);
       const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
-      arm64RoDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
+      roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
     }
-    if (arm64RoDataDefs.size > 0 && jumpTableCtx !== null) {
-      let activeEntry: FlowState;
-      if (entry === null) {
-        const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
-        for (let r = 0; r < arch.gprCount; r++) defaultRegs[r] = topVal();
-        for (const name of profile.calleeSaved) {
-          const idx = archGprIndex(arch, name);
-          if (idx >= 0) defaultRegs[idx] = { tag: "saved", origReg: idx };
+  } else if (arch.id === "linux-x86_64" && jumpTableCtx !== null) {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
+      if (certifiedLeaOffsets.has(insn.offset)) continue;
+      const access = insn.memAccess[0]!;
+      if (!access.ripRelative || access.index !== null || access.base !== null) continue;
+      const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+      for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+        const region = jumpTableCtx.roRegions[r]!;
+        if (targetVa >= region.va && targetVa <= region.va + region.bytes.length) {
+          certifiedLeaOffsets.add(insn.offset);
+          usedRoIndices.add(r);
+          const off = targetVa - region.va;
+          const regionId = "rodata#seg" + String(r);
+          const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), off);
+          roDataDefs.set(insn.offset, { regionId, offset: off, align });
+          break;
         }
-        defaultRegs[archGprIndex(arch, profile.inputPointerReg)] = ptrVal(0, 0, null);
-        defaultRegs[archGprIndex(arch, profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
-        activeEntry = {
-          regs: defaultRegs,
-          lenLo: 0,
-          lenHi: profile.maxInputBytes,
-          lengthRegion: "buf",
-          regions: [
-            {
-              id: "buf",
-              lenLo: 0,
-              lenHi: profile.maxInputBytes,
-              writable: false,
-              related: true,
-              drivers: [],
-              baseAlign: 1,
-            },
-          ],
-          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
-          flags: null,
-          written: noWritten(arch.gprCount),
-        };
-        entry = activeEntry;
-      } else {
-        activeEntry = entry;
       }
-      for (const rIdx of usedRoIndices) {
-        const region = jumpTableCtx.roRegions[rIdx]!;
-        const regionId = "rodata#seg" + String(rIdx);
-        if (findRegionState(activeEntry, regionId) === null) {
-          activeEntry.regions.push({
-            id: regionId,
-            lenLo: region.bytes.length,
-            lenHi: region.bytes.length,
+    }
+  }
+  if (roDataDefs.size > 0 && jumpTableCtx !== null) {
+    let activeEntry: FlowState;
+    if (entry === null) {
+      const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
+      for (let r = 0; r < arch.gprCount; r++) defaultRegs[r] = topVal();
+      for (const name of profile.calleeSaved) {
+        const idx = archGprIndex(arch, name);
+        if (idx >= 0) defaultRegs[idx] = { tag: "saved", origReg: idx };
+      }
+      defaultRegs[archGprIndex(arch, profile.inputPointerReg)] = ptrVal(0, 0, null);
+      defaultRegs[archGprIndex(arch, profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+      activeEntry = {
+        regs: defaultRegs,
+        lenLo: 0,
+        lenHi: profile.maxInputBytes,
+        lengthRegion: "buf",
+        regions: [
+          {
+            id: "buf",
+            lenLo: 0,
+            lenHi: profile.maxInputBytes,
             writable: false,
-            related: false,
+            related: true,
             drivers: [],
-            baseAlign: clampAlign(gcdAlign(4096, region.va)),
-          });
-        }
+            baseAlign: 1,
+          },
+        ],
+        frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+        flags: null,
+        written: noWritten(arch.gprCount),
+      };
+      entry = activeEntry;
+    } else {
+      activeEntry = entry;
+    }
+    for (const rIdx of usedRoIndices) {
+      const region = jumpTableCtx.roRegions[rIdx]!;
+      const regionId = "rodata#seg" + String(rIdx);
+      if (findRegionState(activeEntry, regionId) === null) {
+        activeEntry.regions.push({
+          id: regionId,
+          lenLo: region.bytes.length,
+          lenHi: region.bytes.length,
+          writable: false,
+          related: false,
+          drivers: [],
+          baseAlign: clampAlign(gcdAlign(4096, region.va)),
+        });
       }
     }
   }
 
   const effectiveStep: StepInsnFn =
-    arm64RoDataDefs.size === 0
+    roDataDefs.size === 0
       ? stepInsn
       : (state, insn, prof, ct, cc, wh, as) => {
           const res = stepInsn(state, insn, prof, ct, cc, wh, as);
           if (res.ok === false) return res;
-          const def = arm64RoDataDefs.get(insn.offset);
+          const def = roDataDefs.get(insn.offset);
           if (def !== undefined && insn.dstReg !== null) {
             const idx = archGprIndex(arch, insn.dstReg);
             if (idx >= 0) {

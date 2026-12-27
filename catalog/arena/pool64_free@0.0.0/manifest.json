@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arena/pool64_free",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:3516abbd867faea58ef2b0e575c3816e3e6eff85d186db132c0839de5c067253",
+    "intent.md": "sha256:81a73e971fe6e88daf14268eb5b24a877952e8a9f4870e08ee5e4fe496021050",
+    "tests/public.json": "sha256:177214442f3305a73d6f419a2b2ec5b7de1f2229d2b8dfbb2730cfca01d44c92",
+    "x86_64/code.hex": "sha256:d680072d9329c348e1263b32db19e17c41e26d288bcf9d375da53fc9637ea2cf",
+    "x86_64/convention.md": "sha256:06ae3210700ad7160644c99c74b8befe8d0c40e01328d42cb0cfc5554c6c6b73",
+    "x86_64/proof-card.md": "sha256:15775694eb1f58740c0847861bd2b66e23b160f924947de4c8e3d84850c15390"
+  },
+  "bundle_digest": "sha256:7be0f5a50cf25f023bc0d65647855b2d72d512a526ac2e4d49c034a927c630f0",
+  "tests_digest": "sha256:9cd8a0b84abe6e570175f0ca78bfa903b40cca53de31f65c491bfe4cc1653f4d"
+}

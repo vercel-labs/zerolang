@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "arr": "2a00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 1
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "sorted_with_dups",
+      "buffers": {
+        "arr": "0100000000000000020000000000000002000000000000000900000000000000ffffffffffffffff"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 5
+      },
+      "returns": {
+        "sorted": 1
+      }
+    },
+    {
+      "name": "unsorted_end",
+      "buffers": {
+        "arr": "0100000000000000020000000000000005000000000000000400000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 4
+      },
+      "returns": {
+        "sorted": 0
+      }
+    },
+    {
+      "name": "unsorted_start",
+      "buffers": {
+        "arr": "0a000000000000000900000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 2
+      },
+      "returns": {
+        "sorted": 0
+      }
+    },
+    {
+      "name": "high_bit_unsigned",
+      "buffers": {
+        "arr": "ffffffffffffff7f0000000000000080ffffffffffffffff"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3
+      },
+      "returns": {
+        "sorted": 1
+      }
+    }
+  ]
+}

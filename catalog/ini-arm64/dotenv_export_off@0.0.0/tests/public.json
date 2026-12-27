@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "key_off": 0
+      }
+    },
+    {
+      "name": "plain_kv",
+      "buffers": {
+        "line": "464f4f3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "key_off": 0
+      }
+    },
+    {
+      "name": "indented_kv",
+      "buffers": {
+        "line": "2020464f4f3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "key_off": 2
+      }
+    },
+    {
+      "name": "export_space",
+      "buffers": {
+        "line": "6578706f727420464f4f3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "key_off": 7
+      }
+    },
+    {
+      "name": "indented_export_multi_ws",
+      "buffers": {
+        "line": "20206578706f7274202009464f4f3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "key_off": 11
+      }
+    },
+    {
+      "name": "export_tab",
+      "buffers": {
+        "line": "6578706f7274094241523d32"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "key_off": 7
+      }
+    },
+    {
+      "name": "export_prefix_key_not_stripped",
+      "buffers": {
+        "line": "6578706f72745f7661723d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "key_off": 0
+      }
+    },
+    {
+      "name": "bare_export_no_key",
+      "buffers": {
+        "line": "20206578706f72742020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "key_off": 2
+      }
+    },
+    {
+      "name": "uppercase_EXPORT_not_stripped",
+      "buffers": {
+        "line": "4558504f525420464f4f3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "key_off": 0
+      }
+    }
+  ]
+}

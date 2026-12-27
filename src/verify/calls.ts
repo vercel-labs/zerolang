@@ -32,11 +32,13 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   clobberBelowRsp,
+  clearRegRelationsFor,
   copyState,
   flagsMention,
   intVal,
   isInt,
   isPtr,
+  isSInt,
   isSyntheticRoRegionId,
   markWritten,
   normalizeState,
@@ -897,7 +899,22 @@ function applyContractCall(
       const callerMax = evalIntLimit(param.max, profile);
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
-      if (!isInt(val)) {
+      let lo: number;
+      let hi: number;
+      if (isInt(val)) {
+        lo = val.lo;
+        hi = val.hi;
+      } else if (
+        param.signed &&
+        isSInt(val) &&
+        (param.width === 64
+          ? val.width === 64
+          : param.width === 32 &&
+            (val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)))
+      ) {
+        lo = val.lo;
+        hi = val.hi;
+      } else {
         return {
           ok: false,
           violation: badCall(
@@ -912,17 +929,17 @@ function applyContractCall(
           ),
         };
       }
-      if (val.lo < param.min || val.hi > maxAllowed) {
+      if (lo < param.min || hi > maxAllowed) {
         return {
           ok: false,
           violation: badCall(
             "contract-precondition-failed",
             insn,
             `${label} precondition`,
-            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(lo)}, ${String(hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
             target,
             `${param.reg} (${param.name}): int [${String(param.min)}, ${maxLabel}]`,
-            `${param.reg}: int [${String(val.lo)}, ${String(val.hi)}]`,
+            `${param.reg}: int [${String(lo)}, ${String(hi)}]`,
             `add an explicit range guard on ${param.reg} branching to an error path when ${param.reg} < ${String(param.min)} or ${param.reg} > ${maxLabel}`,
           ),
         };
@@ -1200,6 +1217,21 @@ function applyContractCall(
 
   // 5. Postcondition state update
   const next = copyState(state);
+  // Every relational fact that names a register this call rewrites is gone: the copy above carried
+  // the caller's relations across a boundary the callee either clobbered or answered in. Clearing
+  // here covers the plain call, the tail call, and the IR transfer, which all come through this
+  // function, and it covers the return registers as well as `abi.clobbers`.
+  let rewritten = 0;
+  const noteRewritten = (name: string): void => {
+    const idx = archGprIndex(arch, name);
+    if (idx >= 0 && idx < 32) rewritten |= 1 << idx;
+  };
+  for (const name of insn.writesRegs) noteRewritten(name);
+  for (const reg of contract.abi.clobbers) noteRewritten(reg);
+  for (const ret of contract.abi.returns) noteRewritten(ret.reg);
+  for (let r = 0; r < 32; r++) {
+    if ((rewritten & (1 << r)) !== 0) clearRegRelationsFor(next, r);
+  }
   next.flags = flagsAfterCall(contract, state.flags);
   // The call itself writes the return address at [rsp-8] and the callee may use the red
   // zone under it, so every value a store left below this rsp is gone.

@@ -1,0 +1,24 @@
+; dns/wire_name_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = pkt, rsi = len -> rax = total byte length (1..255) of uncompressed RFC 1035 wire name, or -1 if malformed/truncated/compressed
+0000: 31 c9                ; xor ecx, ecx
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f1             ; loop: cmp rcx, rsi
+0007: 73 29                ; jae fail
+0009: 85 d2                ; test edx, edx
+000b: 74 04                ; jz read_len
+000d: ff ca                ; dec edx
+000f: eb 0f                ; jmp next
+0011: 0f b6 04 0f          ; read_len: movzx eax, byte ptr [rdi + rcx]
+0015: 85 c0                ; test eax, eax
+0017: 74 0c                ; jz got_end
+0019: 83 f8 3f             ; cmp eax, 63
+001c: 77 14                ; ja fail
+001e: 89 c2                ; mov edx, eax
+0020: 48 ff c1             ; next: inc rcx
+0023: eb df                ; jmp loop
+0025: 48 8d 41 01          ; got_end: lea rax, [rcx + 1]
+0029: 48 3d ff 00 00 00    ; cmp rax, 255
+002f: 77 01                ; ja fail
+0031: c3                   ; ret
+0032: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0039: c3                   ; ret

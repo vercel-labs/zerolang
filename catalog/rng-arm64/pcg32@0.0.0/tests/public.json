@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "step_1",
+      "buffers": {
+        "state": "9bea8f74e6493c85db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 355248013,
+        "unit_f32_bits": 1034511664
+      },
+      "post": {
+        "state": "1a7e9f07ca1530c8db5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_10",
+      "buffers": {
+        "state": "22b041cfa2f6f249db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3877580365,
+        "unit_f32_bits": 1063722798
+      },
+      "post": {
+        "state": "d52f7035bbd8c6b9db5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_25",
+      "buffers": {
+        "state": "134fa698aa90407fdb5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3736064035,
+        "unit_f32_bits": 1063170000
+      },
+      "post": {
+        "state": "32af3e951f8495fedb5bb994cb393eda"
+      }
+    },
+    {
+      "name": "step_50",
+      "buffers": {
+        "state": "4a91fbd19acade65db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bits": 3670785447,
+        "unit_f32_bits": 1062915004
+      },
+      "post": {
+        "state": "dd9b17d3bd9d7a43db5bb994cb393eda"
+      }
+    }
+  ]
+}

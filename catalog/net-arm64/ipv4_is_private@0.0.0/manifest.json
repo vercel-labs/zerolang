@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_is_private",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:4a4f1a8717f93de8faa3b8729986cba5ca1e23c20e514190dcc2a993c8ebc8a2",
+    "aarch64/proof-card.md": "sha256:d8fd770e5b4b23da06917e8d8ae157e96a8d7a965cdc24c8e110d1ad850183f6",
+    "contract.json": "sha256:45630a9c386d63baef1ad33796edfb8dff4c21bece90503331f0da9f62fc6080",
+    "intent.md": "sha256:cbde24a3d941098e1e9899cfb6795f89a20b1b2976bbbc34e3ab528a0e7e8de1",
+    "src/aarch64/ipv4_is_private.hex": "sha256:4de87a3f4ec88e99ae703c5e8d157315bbba45e44b931647b3a7d44b0b25659c",
+    "tests/public.json": "sha256:45813c45f80da78c2ea6c3747972e119237356a93a20e147404461b633ecbcce"
+  },
+  "bundle_digest": "sha256:81208c01a1452242140e4e620cca4c3a9567c88a4bdb3814222108b5e6aea1cc",
+  "tests_digest": "sha256:4d8d07e9a848372a5953038c938c1456bdbe29b7b2ee13afc4cf5d9ba477a629"
+}

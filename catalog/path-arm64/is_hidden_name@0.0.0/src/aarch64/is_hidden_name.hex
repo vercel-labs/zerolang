@@ -1,0 +1,34 @@
+; path-arm64/is_hidden_name (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if final non-slash component starts with '.' and is not "." or "..", else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 04 00 80 d2  ; movz x4, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 42 03 00 54  ; b.hs done
+0014: 05 68 62 38  ; ldrb w5, [x0, x2]
+0018: bf bc 00 71  ; cmp w5, #0x2f
+001c: 61 00 00 54  ; b.ne not_slash
+0020: 04 00 80 d2  ; movz x4, #0
+0024: 13 00 00 14  ; b next
+0028: 04 01 00 b5  ; not_slash: cbnz x4, chk_st1
+002c: 03 00 80 d2  ; movz x3, #0
+0030: bf b8 00 71  ; cmp w5, #0x2e
+0034: 61 00 00 54  ; b.ne set_st4
+0038: 24 00 80 d2  ; movz x4, #1
+003c: 0d 00 00 14  ; b next
+0040: 84 00 80 d2  ; set_st4: movz x4, #4
+0044: 0b 00 00 14  ; b next
+0048: 9f 04 00 f1  ; chk_st1: cmp x4, #1
+004c: a1 00 00 54  ; b.ne chk_st2
+0050: bf b8 00 71  ; cmp w5, #0x2e
+0054: a1 00 00 54  ; b.ne set_hid
+0058: 44 00 80 d2  ; movz x4, #2
+005c: 05 00 00 14  ; b next
+0060: 9f 08 00 f1  ; chk_st2: cmp x4, #2
+0064: 61 00 00 54  ; b.ne next
+0068: 64 00 80 d2  ; set_hid: movz x4, #3
+006c: 23 00 80 d2  ; movz x3, #1
+0070: 42 04 00 91  ; next: add x2, x2, #1
+0074: e6 ff ff 17  ; b loop
+0078: 60 00 40 92  ; done: and x0, x3, #1
+007c: c0 03 5f d6  ; ret

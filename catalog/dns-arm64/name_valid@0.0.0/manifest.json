@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "dns-arm64/name_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:41d4c05b1d050a064fcd7f3f5c52a76edb3cfbab85dd4cb8c38a04f1942efdb5",
+    "aarch64/proof-card.md": "sha256:08f7030cf68a7d4e9cbe34cb86eb933e3333306fafc245ff071e550b3118679b",
+    "contract.json": "sha256:4e2c3e1c777115a8c923dd49915f58fcc8a45371aff43282e5c75acce70bf181",
+    "intent.md": "sha256:444cc81801d8faf72b4216583e06989a21f9a0d972022eb8377a2b0fb4e20411",
+    "src/aarch64/name_valid.hex": "sha256:5ade366777a181c526350603534d6ec3155c83adbb87aaf329ab05bdaa53f378",
+    "tests/public.json": "sha256:b5adcba9968cb580c2b259430bb8be1142c1d8c6fcdaea96e9ce4995da728b8b"
+  },
+  "bundle_digest": "sha256:ce31148689a8395b3fb255cfc35518f6d9c012df4a74f42daf2cc2fee3c53a0b",
+  "tests_digest": "sha256:0ef686cb0c1345a5b3e31532b1c0eeffb7730d66c9a9e4d143815f583bbb1682"
+}

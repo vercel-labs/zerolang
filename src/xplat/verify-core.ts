@@ -35,6 +35,7 @@ import {
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
+import { activeSlotCountForProfiles, resolveHostSlotsWithProfiles } from "./app-v1.ts";
 import { MAX_PORTABLE_STACK_BYTES, type IsaId } from "./targets.ts";
 import type { CoreEntryMode } from "./receipt.ts";
 
@@ -80,6 +81,7 @@ export type VerifyCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
   readonly allowedHostSlots: readonly string[];
+  readonly activeProfiles?: readonly string[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
   readonly cpuLevel?: string;
@@ -1364,7 +1366,11 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   const declaredPolicyLevel = cpuRes.policyLevel;
   const declaredPolicyRank = cpuLevelRank(declaredPolicyLevel);
 
-  const slotResolution = resolveAllowedHostSlots(opts.allowedHostSlots);
+  const activeSlotCount = activeSlotCountForProfiles(opts.activeProfiles);
+  const slotResolution =
+    opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
+      ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
+      : resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotResolution.ok) {
     return fail(slotResolution.code, 0, slotResolution.message);
   }
@@ -1457,6 +1463,15 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   if (insns.length === 0) {
     return fail("core-empty", 0, "decoded portable core contains zero instructions");
   }
+  for (let i = 0; i < insns.length; i++) {
+    if (insns[i]!.segPrefix !== undefined) {
+      return fail(
+        "core-segment-prefix",
+        insns[i]!.offset,
+        `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core`,
+      );
+    }
+  }
 
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1476,6 +1491,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         "core-raw-syscall-forbidden",
         insn.offset,
         `raw ${insn.opName} at 0x${insn.offset.toString(16)} is forbidden in portable cores; call a host-abi slot instead`,
+      );
+    }
+
+    if (insn.opClass === "atomic" || insn.opClass === "barrier" || insn.lockPrefix === true) {
+      return fail(
+        "core-atomic-forbidden",
+        insn.offset,
+        `atomic/barrier instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is forbidden in single-threaded portable v1 cores`,
       );
     }
 
@@ -1603,7 +1626,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             `call target ${String(target)} at 0x${insn.offset.toString(16)} does not align to any host trampoline slot`,
           );
         }
-        if (slotIdx >= HOST_ACTIVE_SLOT_COUNT) {
+        if (slotIdx >= activeSlotCount) {
           return fail(
             "core-reserved-host-slot",
             insn.offset,

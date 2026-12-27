@@ -1,0 +1,29 @@
+; email/is_atext (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 5322 atext ([A-Za-z0-9!#$%&'*+-/=?^_`{|}~]), else 0
+0000: 83 ff 21       ; cmp edi, 0x21
+0003: 74 3a          ; je ret_one
+0005: 83 ff 2d       ; cmp edi, 0x2d
+0008: 74 35          ; je ret_one
+000a: 83 ff 3d       ; cmp edi, 0x3d
+000d: 74 30          ; je ret_one
+000f: 83 ff 3f       ; cmp edi, 0x3f
+0012: 74 2b          ; je ret_one
+0014: 8d 47 dd       ; lea eax, [rdi - 0x23]
+0017: 83 f8 04       ; cmp eax, 4
+001a: 76 23          ; jbe ret_one
+001c: 8d 47 d6       ; lea eax, [rdi - 0x2a]
+001f: 83 f8 01       ; cmp eax, 1
+0022: 76 1b          ; jbe ret_one
+0024: 8d 47 d1       ; lea eax, [rdi - 0x2f]
+0027: 83 f8 0a       ; cmp eax, 10
+002a: 76 13          ; jbe ret_one
+002c: 8d 47 bf       ; lea eax, [rdi - 0x41]
+002f: 83 f8 19       ; cmp eax, 25
+0032: 76 0b          ; jbe ret_one
+0034: 8d 47 a2       ; lea eax, [rdi - 0x5e]
+0037: 83 f8 20       ; cmp eax, 32
+003a: 76 03          ; jbe ret_one
+003c: 31 c0          ; xor eax, eax
+003e: c3             ; ret
+003f: b8 01 00 00 00 ; ret_one: mov eax, 1
+0044: c3             ; ret

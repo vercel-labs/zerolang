@@ -1,0 +1,19 @@
+; email-arm64/plus_tag_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = local, x1 = len -> x0 = offset of first '+' (requiring non-empty base user before '+'), or -1
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 83 01 00 54  ; b.lo fail
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f ac 00 71  ; cmp w3, #0x2b
+0010: 20 01 00 54  ; b.eq fail
+0014: 22 00 80 d2  ; movz x2, #1
+0018: 5f 00 01 eb  ; loop: cmp x2, x1
+001c: c2 00 00 54  ; b.hs fail
+0020: 03 68 62 38  ; ldrb w3, [x0, x2]
+0024: 7f ac 00 71  ; cmp w3, #0x2b
+0028: a0 00 00 54  ; b.eq found
+002c: 42 04 00 91  ; add x2, x2, #1
+0030: fa ff ff 17  ; b loop
+0034: 00 00 80 92  ; fail: movn x0, #0
+0038: c0 03 5f d6  ; ret
+003c: e0 03 02 aa  ; found: mov x0, x2
+0040: c0 03 5f d6  ; ret

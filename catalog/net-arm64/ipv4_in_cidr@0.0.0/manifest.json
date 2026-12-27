@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_in_cidr",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:72247aca527c5acda05e3dfe9be8b803dbfc3e916724752b1a976eec464158aa",
+    "aarch64/proof-card.md": "sha256:5fb5798b7bffa5624901ae4ab87e92a05bc856ced3038d8857d110b330366e7f",
+    "contract.json": "sha256:e6f2549e550e01887033a06ba00eb1be6638a474b2c7c97a16ab83b46321daa0",
+    "intent.md": "sha256:175d6919bd9c0ef112bc9d9a067e13080b96225a664a4df0e63ba010764de259",
+    "src/aarch64/ipv4_in_cidr.hex": "sha256:7d3422c670595bf779c845582d95354ab136663a0ed94a93ffaeaecb618d61ad",
+    "tests/public.json": "sha256:faad0ba38f757f25f32206869dee2e749de0cc8d0280c35045c5e8afa3bedf97"
+  },
+  "bundle_digest": "sha256:906463515747327c8e1ebfb2cafa8bcbe070f8de8da68769625593eb4f87bdec",
+  "tests_digest": "sha256:706bbf301128d4f23fb59bbc15c536f642c7a9c690d038e301d16a18f2732d1f"
+}

@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "d204",
+        "src": "0000803f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "d204"
+      }
+    },
+    {
+      "name": "clamp_and_scale",
+      "buffers": {
+        "dst": "00000000000000000000",
+        "src": "000000000000003f000000bf00002040000040c0"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "0000ff3f01c0ff7f0180"
+      }
+    }
+  ]
+}

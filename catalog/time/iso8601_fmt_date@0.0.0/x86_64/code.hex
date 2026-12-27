@@ -1,0 +1,41 @@
+0000: 69 c6 7b 14 00 00    ; imul eax, esi, 5243
+0006: c1 e8 13             ; shr eax, 19
+0009: 44 6b c0 64          ; imul r8d, eax, 100
+000d: 44 29 c6             ; sub esi, r8d
+0010: 41 89 c0             ; mov r8d, eax
+0013: 6b c0 67             ; imul eax, eax, 103
+0016: c1 e8 0a             ; shr eax, 10
+0019: 44 6b c8 0a          ; imul r9d, eax, 10
+001d: 45 29 c8             ; sub r8d, r9d
+0020: 04 30                ; add al, 0x30
+0022: 88 07                ; mov byte ptr [rdi], al
+0024: 41 83 c0 30          ; add r8d, 0x30
+0028: 44 88 47 01          ; mov byte ptr [rdi+1], r8b
+002c: 6b c6 67             ; imul eax, esi, 103
+002f: c1 e8 0a             ; shr eax, 10
+0032: 44 6b c0 0a          ; imul r8d, eax, 10
+0036: 44 29 c6             ; sub esi, r8d
+0039: 04 30                ; add al, 0x30
+003b: 88 47 02             ; mov byte ptr [rdi+2], al
+003e: 83 c6 30             ; add esi, 0x30
+0041: 40 88 77 03          ; mov byte ptr [rdi+3], sil
+0045: c6 47 04 2d          ; mov byte ptr [rdi+4], 0x2d
+0049: 6b c2 67             ; imul eax, edx, 103
+004c: c1 e8 0a             ; shr eax, 10
+004f: 6b f0 0a             ; imul esi, eax, 10
+0052: 29 f2                ; sub edx, esi
+0054: 04 30                ; add al, 0x30
+0056: 88 47 05             ; mov byte ptr [rdi+5], al
+0059: 83 c2 30             ; add edx, 0x30
+005c: 88 57 06             ; mov byte ptr [rdi+6], dl
+005f: c6 47 07 2d          ; mov byte ptr [rdi+7], 0x2d
+0063: 6b c1 67             ; imul eax, ecx, 103
+0066: c1 e8 0a             ; shr eax, 10
+0069: 6b f0 0a             ; imul esi, eax, 10
+006c: 29 f1                ; sub ecx, esi
+006e: 04 30                ; add al, 0x30
+0070: 88 47 08             ; mov byte ptr [rdi+8], al
+0073: 83 c1 30             ; add ecx, 0x30
+0076: 88 4f 09             ; mov byte ptr [rdi+9], cl
+0079: b8 0a 00 00 00       ; mov eax, 10
+007e: c3                   ; ret

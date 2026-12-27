@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0,
+        "value": {
+          "u64": "0x1122334455667788"
+        }
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "one_zero",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 1,
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "0000000000000000"
+      }
+    },
+    {
+      "name": "one_pattern",
+      "buffers": {
+        "dst": "0000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 1,
+        "value": {
+          "u64": "0x0102030405060708"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "0807060504030201"
+      }
+    },
+    {
+      "name": "three_elements",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "count": 3,
+        "value": {
+          "u64": "0xdeadbeefcafebabe"
+        }
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "bebafecaefbeaddebebafecaefbeaddebebafecaefbeadde"
+      }
+    },
+    {
+      "name": "canary_guarded",
+      "buffers": {
+        "dst": "cccccccccccccccc00000000000000000000000000000000dddddddddddddddd"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 8,
+          "len": 16
+        },
+        "count": 2,
+        "value": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "ccccccccccccccccffffffffffffffffffffffffffffffffdddddddddddddddd"
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "dst": "55555555555555555555555555555555"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 2,
+        "value": {
+          "u64": "0x8000000000000001"
+        }
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "01000000000000800100000000000080"
+      }
+    }
+  ]
+}

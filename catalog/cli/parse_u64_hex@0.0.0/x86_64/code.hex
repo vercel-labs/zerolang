@@ -1,0 +1,46 @@
+; cli/parse_u64_hex (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = val, rdx = status (0=OK, 1=EMPTY, 2=INVALID, 3=OVERFLOW), optional 0x/0X prefix
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 83 fe 02    ; cmp rsi, 2
+0006: 72 19          ; jb start
+0008: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000b: 83 f8 30       ; cmp eax, 0x30
+000e: 75 11          ; jne start
+0010: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0014: 83 c8 20       ; or eax, 0x20
+0017: 83 f8 78       ; cmp eax, 0x78
+001a: 75 05          ; jne start
+001c: b9 02 00 00 00 ; mov ecx, 2
+0021: 48 39 f1       ; start: cmp rcx, rsi
+0024: 73 3d          ; jae err_empty
+0026: 31 c0          ; xor eax, eax
+0028: 48 39 f1       ; loop: cmp rcx, rsi
+002b: 73 33          ; jae ok
+002d: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+0031: 83 ea 30       ; sub edx, 0x30
+0034: 83 fa 09       ; cmp edx, 9
+0037: 76 12          ; jbe got_d
+0039: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+003d: 83 ca 20       ; or edx, 0x20
+0040: 83 ea 61       ; sub edx, 0x61
+0043: 83 fa 05       ; cmp edx, 5
+0046: 77 23          ; ja err_invalid
+0048: 83 c2 0a       ; add edx, 10
+004b: 49 89 c0       ; got_d: mov r8, rax
+004e: 49 c1 e8 3c    ; shr r8, 60
+0052: 75 1f          ; jnz err_overflow
+0054: 48 c1 e0 04    ; shl rax, 4
+0058: 48 09 d0       ; or rax, rdx
+005b: 48 ff c1       ; inc rcx
+005e: eb c8          ; jmp loop
+0060: 31 d2          ; ok: xor edx, edx
+0062: c3             ; ret
+0063: 31 c0          ; err_empty: xor eax, eax
+0065: ba 01 00 00 00 ; mov edx, 1
+006a: c3             ; ret
+006b: 31 c0          ; err_invalid: xor eax, eax
+006d: ba 02 00 00 00 ; mov edx, 2
+0072: c3             ; ret
+0073: 31 c0          ; err_overflow: xor eax, eax
+0075: ba 03 00 00 00 ; mov edx, 3
+007a: c3             ; ret

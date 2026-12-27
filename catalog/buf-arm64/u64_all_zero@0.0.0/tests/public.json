@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "all_zero": 1
+      }
+    },
+    {
+      "name": "all_zeros",
+      "buffers": {
+        "arr": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 4
+      },
+      "returns": {
+        "all_zero": 1
+      }
+    },
+    {
+      "name": "first_nz",
+      "buffers": {
+        "arr": "010000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3
+      },
+      "returns": {
+        "all_zero": 0
+      }
+    },
+    {
+      "name": "last_nz",
+      "buffers": {
+        "arr": "000000000000000000000000000000000000000000000080"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3
+      },
+      "returns": {
+        "all_zero": 0
+      }
+    },
+    {
+      "name": "single_zero",
+      "buffers": {
+        "arr": "0000000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 1
+      },
+      "returns": {
+        "all_zero": 1
+      }
+    }
+  ]
+}

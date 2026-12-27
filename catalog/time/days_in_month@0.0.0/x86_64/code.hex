@@ -1,0 +1,29 @@
+0000: 89 f0                ; mov eax, esi
+0002: 83 e8 01             ; sub eax, 1
+0005: 83 f8 0b             ; cmp eax, 11
+0008: 77 47                ; ja ret_zero
+000a: 83 fe 02             ; cmp esi, 2
+000d: 74 10                ; je feb
+000f: b8 aa 15 00 00       ; mov eax, 0x15aa
+0014: 89 f1                ; mov ecx, esi
+0016: d3 e8                ; shr eax, cl
+0018: 83 e0 01             ; and eax, 1
+001b: 83 c0 1e             ; add eax, 30
+001e: c3                   ; ret
+001f: f7 c7 03 00 00 00    ; feb: test edi, 3
+0025: 75 1e                ; jne ret_28
+0027: 89 f8                ; mov eax, edi
+0029: b9 1f 85 eb 51       ; mov ecx, 0x51eb851f
+002e: 48 0f af c1          ; imul rax, rcx
+0032: 48 c1 e8 25          ; shr rax, 37
+0036: 48 6b c8 64          ; imul rcx, rax, 100
+003a: 39 f9                ; cmp ecx, edi
+003c: 75 0d                ; jne ret_29
+003e: a9 03 00 00 00       ; test eax, 3
+0043: 74 06                ; je ret_29
+0045: b8 1c 00 00 00       ; ret_28: mov eax, 28
+004a: c3                   ; ret
+004b: b8 1d 00 00 00       ; ret_29: mov eax, 29
+0050: c3                   ; ret
+0051: 31 c0                ; ret_zero: xor eax, eax
+0053: c3                   ; ret

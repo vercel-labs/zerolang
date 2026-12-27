@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "name": ""
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "single_letter",
+      "buffers": {
+        "name": "76"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "word",
+      "buffers": {
+        "name": "766572626f7365"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphenated",
+      "buffers": {
+        "name": "6d61782d72657472696573"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscored_digits",
+      "buffers": {
+        "name": "68747470325f6d61785f73747265616d73"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "mixed_case",
+      "buffers": {
+        "name": "436f6c6f722d323536"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leading_dash",
+      "buffers": {
+        "name": "2d766572626f7365"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_underscore",
+      "buffers": {
+        "name": "5f696e7465726e616c"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_digit",
+      "buffers": {
+        "name": "3264"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_eq",
+      "buffers": {
+        "name": "706f72743d3830"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_space",
+      "buffers": {
+        "name": "6472792072756e"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_dot",
+      "buffers": {
+        "name": "612e62"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_slash",
+      "buffers": {
+        "name": "612f62"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "high_byte",
+      "buffers": {
+        "name": "6180"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

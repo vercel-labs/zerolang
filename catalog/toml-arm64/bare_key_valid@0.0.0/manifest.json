@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "toml-arm64/bare_key_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8e489e2ba2804222e0cc87b15f20d513cfb52c90e3b686597deaf5d70fd2df6c",
+    "aarch64/proof-card.md": "sha256:3ecdb25b48108d9fc16dcd54e7f63fe81301dcf9c59d3a16731d91b6116e0d3f",
+    "contract.json": "sha256:e2ba52c3a678de1f498685d834e2a9661bd2db81bdd40065f259d93621197e2e",
+    "intent.md": "sha256:f77b4bef02f5f5ff6e324a62246a57de99eaa4db49c8d6708e210a3df84f3434",
+    "src/aarch64/bare_key_valid.hex": "sha256:b91b6622ef2a74d2ae46b80fb2d5b3c82b78706cab9b60c48d20a87099a814cd",
+    "tests/public.json": "sha256:d6e1bd755d5e9300c7de5935a7a4676d83fec854071ef057bbe6aaf36f3bc95f"
+  },
+  "bundle_digest": "sha256:48f453321b24d47ff6a30f31827230558c8c9a5822b1891fe85ab37a66b74f62",
+  "tests_digest": "sha256:d594c7596d6c1a802468a7f597e0c53a31f10abb5c12d001e29d56e75a2ba83d"
+}

@@ -1,0 +1,5 @@
+; log/syslog_pri_facility (linux-x86_64, zerolang-leaf-v1)
+; rdi = pri (0..191) -> rax = RFC 5424 facility (pri >> 3, 0..23)
+0000: 48 89 f8    ; mov rax, rdi
+0003: 48 c1 e8 03 ; shr rax, 3
+0007: c3          ; ret

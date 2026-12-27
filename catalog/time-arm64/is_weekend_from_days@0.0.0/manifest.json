@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/is_weekend_from_days",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:0de1f02f95cc3c8bf97d373e22f9831575d1763775d0faab0cd891df76005866",
+    "aarch64/proof-card.md": "sha256:c6b3aff30330a8f82bfe50a7bb301c641cda0fec55b9f7e9510c9de8b5faf2c5",
+    "contract.json": "sha256:76e6551ca3e5c5aa4cf5ba984234dc7c01c59de86c4947f66d86526984db9280",
+    "intent.md": "sha256:e32f8a0abceb436de92926d51974b0010d570312aae861e6b5253e925576a84c",
+    "src/aarch64/is_weekend_from_days.hex": "sha256:b74a04b5347dfc9f4c0d719a0be55b78717cb707e45119af262b358912f9d240",
+    "tests/public.json": "sha256:721d6b2dd612cd81a858083e21af2475c3222942318f827207674970c26afa21"
+  },
+  "bundle_digest": "sha256:188feb4b6c79fe05b1e3a20be6ea835b26afbef7e116064e98fc28d70d4591b9",
+  "tests_digest": "sha256:d493051b36258e61158cae464a5ca7fec68a896d1080b85c2536603c670a888b"
+}

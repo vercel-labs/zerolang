@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "empty_brackets",
+      "buffers": {
+        "line": "5b5d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "line": "5b636f72655d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "gitconfig_subsection",
+      "buffers": {
+        "line": "5b72656d6f746520226f726967696e225d203b20636d74"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "close_off": 16
+      }
+    },
+    {
+      "name": "nested_open_rejected",
+      "buffers": {
+        "line": "5b5b6172725d5d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unclosed_rejected",
+      "buffers": {
+        "line": "5b636f7265"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "newline_inside_rejected",
+      "buffers": {
+        "line": "5b610a625d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "nul_inside_rejected",
+      "buffers": {
+        "line": "5b6100625d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "not_starting_with_lbracket",
+      "buffers": {
+        "line": "615b625d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    }
+  ]
+}

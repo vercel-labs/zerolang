@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "ws_only",
+      "buffers": {
+        "line": "20092020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "crlf",
+      "buffers": {
+        "line": "20200d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "lf",
+      "buffers": {
+        "line": "0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "hash_comment",
+      "buffers": {
+        "line": "20202320646f74656e7620636f6d6d656e74"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "semi_comment",
+      "buffers": {
+        "line": "093b20696e6920636f6d6d656e74"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "skip": 1
+      }
+    },
+    {
+      "name": "section_line",
+      "buffers": {
+        "line": "205b636f72655d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "skip": 0
+      }
+    },
+    {
+      "name": "kv_line",
+      "buffers": {
+        "line": "2020464f4f3d626172"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "skip": 0
+      }
+    }
+  ]
+}

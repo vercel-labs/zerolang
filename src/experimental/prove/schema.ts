@@ -2001,6 +2001,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "solver_mode",
   "solver_binary_sha256",
   "solver_trusted",
+  "solver_provenance",
   "secondary_solver",
   "secondary_solver_version",
   "crosscheck",
@@ -2029,6 +2030,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "assumptions",
   "assumed_callees",
   "assumption_ledger",
+  "relaxed_divergence",
 ];
 
 const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
@@ -2749,6 +2751,104 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       }
       if (esum === null || esum.length === 0) {
         return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].summary must be a non-empty string` };
+      }
+    }
+  }
+
+  const provVal = objGet(root, "solver_provenance");
+  if (provVal !== null) {
+    const prov = asString(provVal);
+    if (
+      prov !== "compiled_pin" &&
+      prov !== "local_self_pinned" &&
+      prov !== "unpinned_path" &&
+      prov !== "not_applicable"
+    ) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "solver_provenance must be compiled_pin, local_self_pinned, unpinned_path, or not_applicable",
+      };
+    }
+    const trustedBool = asBool(objGet(root, "solver_trusted")) === true;
+    if ((prov === "compiled_pin" || prov === "local_self_pinned") && !trustedBool) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `solver_provenance '${prov}' requires solver_trusted=true`,
+      };
+    }
+    if ((prov === "unpinned_path" || prov === "not_applicable") && trustedBool) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `solver_provenance '${prov}' requires solver_trusted=false`,
+      };
+    }
+  }
+
+  const rdivVal = objGet(root, "relaxed_divergence");
+  if (rdivVal !== null) {
+    const rdivObj = asObj(rdivVal);
+    if (rdivObj === null) {
+      return { ok: false, code: "receipt-invalid", message: "relaxed_divergence must be an object" };
+    }
+    const badRdiv = checkAllowedKeys(
+      rdivObj,
+      ["checked", "status", "sites", "queries_checked", "witness", "detail"],
+      "relaxed_divergence",
+    );
+    if (badRdiv !== null) return { ok: false, code: "receipt-invalid", message: badRdiv };
+    const rChecked = asBool(objGet(rdivObj, "checked"));
+    const rStatus = asString(objGet(rdivObj, "status"));
+    const rSites = asArr(objGet(rdivObj, "sites"));
+    if (
+      rChecked === null ||
+      (rStatus !== "independent" && rStatus !== "divergent" && rStatus !== "unknown") ||
+      rSites === null ||
+      !isNonNegInt(objGet(rdivObj, "queries_checked"), 0)
+    ) {
+      return { ok: false, code: "receipt-invalid", message: "relaxed_divergence is missing required fields or has invalid types" };
+    }
+    const rDetail = objGet(rdivObj, "detail");
+    if (rDetail !== null && rDetail.kind !== "str") {
+      return { ok: false, code: "receipt-invalid", message: "relaxed_divergence.detail must be a string" };
+    }
+    if (okVal && rStatus !== "independent") {
+      return { ok: false, code: "receipt-invalid", message: `ok=true incompatible with relaxed_divergence.status '${rStatus}'` };
+    }
+    const rWitness = objGet(rdivObj, "witness");
+    if (rWitness === null) {
+      return { ok: false, code: "receipt-invalid", message: "relaxed_divergence.witness must be null or an object" };
+    }
+    if (rWitness.kind !== "null") {
+      if (rStatus !== "divergent") {
+        return { ok: false, code: "receipt-invalid", message: "relaxed_divergence.witness must be null unless status is 'divergent'" };
+      }
+      const wObj = asObj(rWitness);
+      if (wObj === null) {
+        return { ok: false, code: "receipt-invalid", message: "relaxed_divergence.witness must be null or an object" };
+      }
+      const badW = checkAllowedKeys(
+        wObj,
+        ["query_name", "query_sha256", "solver", "scope", "kind", "inputs", "choice_a", "choice_b", "branch", "return_diff", "memory_diff"],
+        "relaxed_divergence.witness",
+      );
+      if (badW !== null) return { ok: false, code: "receipt-invalid", message: badW };
+      const wSolver = asString(objGet(wObj, "solver"));
+      const wScope = asString(objGet(wObj, "scope"));
+      const wKind = asString(objGet(wObj, "kind"));
+      if (
+        asString(objGet(wObj, "query_name")) === null ||
+        !isSha256Digest(asString(objGet(wObj, "query_sha256"))) ||
+        (wSolver !== "z3" && wSolver !== "bitwuzla") ||
+        (wScope !== "entry" && wScope !== "cutpoint") ||
+        (wKind !== "branch" && wKind !== "return" && wKind !== "memory" && wKind !== "trap" && wKind !== "cutpoint_state") ||
+        asArr(objGet(wObj, "inputs")) === null ||
+        asArr(objGet(wObj, "choice_a")) === null ||
+        asArr(objGet(wObj, "choice_b")) === null
+      ) {
+        return { ok: false, code: "receipt-invalid", message: "relaxed_divergence.witness has invalid required fields" };
       }
     }
   }

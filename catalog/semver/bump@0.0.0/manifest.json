@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "semver/bump",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e940351f1d9fa7018412c210c01debdcc44ce0cbe17cea082b9f9b0271dc4c9d",
+    "intent.md": "sha256:61db89b23dafdfaf66d350c0507ef5e1615cfccd01a311b831f0a3bc30d4ea5c",
+    "tests/public.json": "sha256:42ab6f69258328a99d8fd486bcf5a65a6c3523376b0848dedef8c1ede8339266",
+    "x86_64/code.hex": "sha256:49974c306839df2ea50fa65419d31a5b027ccaaab15856bb5a2875cd224ea897",
+    "x86_64/convention.md": "sha256:e9fe1820a8761d7d7e90089408d3b96a4368afe4f8cda201122d77acfdab69c5",
+    "x86_64/proof-card.md": "sha256:ff874a61612c98999009b443f65510bcb9b81ac1992816f1a8e3d0d3e687f586"
+  },
+  "bundle_digest": "sha256:b47947c14e14025794572e27e652cdb1801135e7d1470db02e140d56b8b1afde",
+  "tests_digest": "sha256:5a6aa74f84a2355dccf937faa79b8c8583ac2221655600f642a43add0cee1613"
+}

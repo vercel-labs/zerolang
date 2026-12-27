@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bang",
+      "params": {
+        "ch": 33
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "dquote_no",
+      "params": {
+        "ch": 34
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    },
+    {
+      "name": "hash",
+      "params": {
+        "ch": 35
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "squote",
+      "params": {
+        "ch": 39
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "lparen_no",
+      "params": {
+        "ch": 40
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    },
+    {
+      "name": "plus",
+      "params": {
+        "ch": 43
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "dot_no",
+      "params": {
+        "ch": 46
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    },
+    {
+      "name": "slash",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "params": {
+        "ch": 57
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "at_no",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    },
+    {
+      "name": "upper_A",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "lbracket_no",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    },
+    {
+      "name": "caret",
+      "params": {
+        "ch": 94
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "is_atext": 1
+      }
+    },
+    {
+      "name": "del_no",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "is_atext": 0
+      }
+    }
+  ]
+}

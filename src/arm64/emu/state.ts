@@ -13,6 +13,9 @@ export const STEP_ILL: number = 4;
 export const SIGILL: number = 4;
 export const SIGTRAP: number = 5;
 
+/** ARMv8-A `FPCR.FZ` (bit 24): flush subnormal FP inputs and outputs to signed zero. */
+export const FPCR_FZ: number = 1 << 24;
+
 export const REG_NAMES_ARM64: readonly string[] = [
   "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
   "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
@@ -32,6 +35,8 @@ export class Arm64Cpu {
   public pcHi: number = 0;
   /** PSTATE NZCV flags (bits 31..28). */
   public nzcv: number = 0;
+  /** Floating-Point Control Register (`FPCR`; bit 24 = `FPCR_FZ` flush-to-zero). */
+  public fpcr: number = 0;
   /** User-space TLS pointer `tpidr_el0`. */
   public tpidrLo: number = 0;
   public tpidrHi: number = 0;

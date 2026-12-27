@@ -1,0 +1,17 @@
+; cli-arm64/csv_list_count (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = 0 if len == 0, else 1 + count of ',' bytes
+0000: a1 01 00 b4  ; cbz x1, ret_zero
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 23 00 80 d2  ; movz x3, #1
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: e2 00 00 54  ; b.hs done
+0014: 04 68 62 38  ; ldrb w4, [x0, x2]
+0018: 9f b0 00 71  ; cmp w4, #0x2c
+001c: 41 00 00 54  ; b.ne next
+0020: 63 04 00 91  ; add x3, x3, #1
+0024: 42 04 00 91  ; next: add x2, x2, #1
+0028: f9 ff ff 17  ; b loop
+002c: e0 03 03 aa  ; done: mov x0, x3
+0030: c0 03 5f d6  ; ret
+0034: 00 00 80 d2  ; ret_zero: movz x0, #0
+0038: c0 03 5f d6  ; ret

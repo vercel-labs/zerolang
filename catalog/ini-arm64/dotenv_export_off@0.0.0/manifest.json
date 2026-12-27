@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ini-arm64/dotenv_export_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:64e8d82c10df562b8639c808ea34f3fcac084eab134d0cb29ef68d7a62501a11",
+    "aarch64/proof-card.md": "sha256:27c0a3bbcca86c2ebbf0b4f20461d75654a920e8659d03e909ab13a8d8129c32",
+    "contract.json": "sha256:1f78865294637590a627c0a558bd15494cd8748f17e659649f493c0cf400bb06",
+    "intent.md": "sha256:5db9a919d0c9fa005e4db648c96ad8c692ab7a5e0fc3bd692264948313962089",
+    "src/aarch64/dotenv_export_off.hex": "sha256:2fb5d9bab097600febfc31248e0af8044f15771e0cee0187219ae5542cd95d97",
+    "tests/public.json": "sha256:62c026e237d3a9c2001fe019e4b633728d82e9481949ab49902e35f27a1a5148"
+  },
+  "bundle_digest": "sha256:22b7d0a97a75675db7e81d3d0ce261aa96f885df985657c6d3140116ecf64c61",
+  "tests_digest": "sha256:2cb2a944a0e8eafcc301803c33f6ec5c0f659b48b2ada3bc9c1ecdaf97240105"
+}

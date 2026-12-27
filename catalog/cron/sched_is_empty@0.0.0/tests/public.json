@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "wildcard_non_empty", "buffers": { "sched": "ffffffffffffff0fffffff0000000000feffffff00000000fe1f0000000000007f00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 } }, "returns": { "empty": 0 } },
+    { "name": "zero_minutes_empty", "buffers": { "sched": "0000000000000000ffffff0000000000feffffff00000000fe1f0000000000007f00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 } }, "returns": { "empty": 1 } },
+    { "name": "out_of_range_dom_bit0_only_empty", "buffers": { "sched": "ffffffffffffff0fffffff00000000000100000000000000fe1f0000000000007f00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 } }, "returns": { "empty": 1 } },
+    { "name": "zero_dow_empty", "buffers": { "sched": "ffffffffffffff0fffffff0000000000feffffff00000000fe1f0000000000008000000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 } }, "returns": { "empty": 1 } },
+    { "name": "all_zero_empty", "buffers": { "sched": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 } }, "returns": { "empty": 1 } }
+  ]
+}

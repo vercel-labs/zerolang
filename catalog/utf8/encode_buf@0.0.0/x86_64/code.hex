@@ -1,0 +1,51 @@
+; utf8/encode_buf (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx), rsi = src (read span = rdx, align 4), rdx = src_bytes -> rax = bytes written or -1
+0000: 53                   ; push rbx
+0001: 55                   ; push rbp
+0002: 31 db                ; xor ebx, ebx
+0004: 31 ed                ; xor ebp, ebp
+0006: 49 89 d1             ; mov r9, rdx
+0009: 49 83 e1 fc          ; and r9, -4
+000d: 4c 39 cb             ; cmp rbx, r9
+0010: 73 68                ; jae 0x7a
+0012: 44 8b 04 1e          ; mov r8d, dword ptr [rsi + rbx]
+0016: 48 83 c3 04          ; add rbx, 4
+001a: 31 c9                ; xor ecx, ecx
+001c: 45 31 d2             ; xor r10d, r10d
+001f: 41 b3 7f             ; mov r11b, 0x7f
+0022: 41 83 f8 7f          ; cmp r8d, 0x7f
+0026: 76 2c                ; jbe 0x54
+0028: 41 81 f8 ff ff 10 00 ; cmp r8d, 0x10ffff
+002f: 77 45                ; ja 0x76
+0031: 44 89 c0             ; mov eax, r8d
+0034: c1 e8 0b             ; shr eax, 0xb
+0037: 83 f8 1b             ; cmp eax, 0x1b
+003a: 74 3a                ; je 0x76
+003c: b1 06                ; mov cl, 6
+003e: 41 b2 c0             ; mov r10b, 0xc0
+0041: 85 c0                ; test eax, eax
+0043: 74 0f                ; je 0x54
+0045: b1 0c                ; mov cl, 0xc
+0047: 41 b2 e0             ; mov r10b, 0xe0
+004a: 83 f8 20             ; cmp eax, 0x20
+004d: 72 05                ; jb 0x54
+004f: b1 12                ; mov cl, 0x12
+0051: 41 b2 f0             ; mov r10b, 0xf0
+0054: 44 89 c0             ; mov eax, r8d
+0057: d3 e8                ; shr eax, cl
+0059: 44 20 d8             ; and al, r11b
+005c: 44 08 d0             ; or al, r10b
+005f: 48 39 d5             ; cmp rbp, rdx
+0062: 73 12                ; jae 0x76
+0064: 88 04 2f             ; mov byte ptr [rdi + rbp], al
+0067: ff c5                ; inc ebp
+0069: 41 b2 80             ; mov r10b, 0x80
+006c: 41 b3 3f             ; mov r11b, 0x3f
+006f: 83 e9 06             ; sub ecx, 6
+0072: 79 e0                ; jns 0x54
+0074: eb 97                ; jmp 0x0d
+0076: 48 83 cd ff          ; or rbp, -1
+007a: 48 89 e8             ; mov rax, rbp
+007d: 5d                   ; pop rbp
+007e: 5b                   ; pop rbx
+007f: c3                   ; ret

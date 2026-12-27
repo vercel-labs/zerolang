@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "single_quote",
+      "buffers": {
+        "buf": "27"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "empty_literal",
+      "buffers": {
+        "buf": "2727"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_off": 1
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "buf": "2768656c6c6f27"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 6
+      }
+    },
+    {
+      "name": "win_path_literal_backslash",
+      "buffers": {
+        "buf": "27433a5c55736572735c6127"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_off": 11
+      }
+    },
+    {
+      "name": "trailing_tokens",
+      "buffers": {
+        "buf": "2761626327202320636f6d6d656e74"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "end_off": 4
+      }
+    },
+    {
+      "name": "htab_allowed",
+      "buffers": {
+        "buf": "2761096227"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": 4
+      }
+    },
+    {
+      "name": "lf_rejected",
+      "buffers": {
+        "buf": "27610a6227"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "del_rejected",
+      "buffers": {
+        "buf": "27617f27"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "unterminated",
+      "buffers": {
+        "buf": "27616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "wrong_opener",
+      "buffers": {
+        "buf": "2261626322"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "utf8_non_ascii_allowed",
+      "buffers": {
+        "buf": "27636166c3a927"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 6
+      }
+    },
+    {
+      "name": "non_ascii_bounds_80_ff_allowed",
+      "buffers": {
+        "buf": "2780ff27"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": 3
+      }
+    }
+  ]
+}
