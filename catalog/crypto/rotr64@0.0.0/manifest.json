@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "crypto/rotr64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ec5f6969fb85024acbf308a1f98d6d47f25d30bdd790e2914f5ca4b8fbd61847",
+    "intent.md": "sha256:ec364a1027a3c4484fee0cf25a8545791cf7ade6510c63acc1c21150c72cec3c",
+    "tests/public.json": "sha256:de654a5907eec3e78d81d9f25165aecfd4b8df2caa96dcac263732fbb31af3bb",
+    "x86_64/code.hex": "sha256:30abbb79c364546ebef59cd642d0808c2d129759597c4f9f924cfbdb07d02baf",
+    "x86_64/convention.md": "sha256:6f29b3e35612d4bd1fb2f31e89b142810fd4a5fee7462e2f616aff4c37e28a43",
+    "x86_64/proof-card.md": "sha256:28bab90c23be76c0f8d9dd3364a03224ffedbdca91a9f34559e68814e586020a"
+  },
+  "bundle_digest": "sha256:5dc079c441461c334b3e0bdfb670079d8063c894e37252a3f23bc8afda8be31c",
+  "tests_digest": "sha256:4f85613312e77aee273dfe09a449a6b1ad865e1d45a2a0fba28d193d87ed40ac"
+}

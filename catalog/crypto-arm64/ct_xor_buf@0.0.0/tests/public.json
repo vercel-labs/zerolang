@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "mask": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "single_byte",
+      "buffers": {
+        "dst": "aa",
+        "mask": "55"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "ff"
+      }
+    },
+    {
+      "name": "self_zero",
+      "buffers": {
+        "dst": "deadbeef",
+        "mask": "deadbeef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "00000000"
+      }
+    },
+    {
+      "name": "keystream",
+      "buffers": {
+        "dst": "48656c6c6f",
+        "mask": "0102030405"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "49676f686a"
+      }
+    },
+    {
+      "name": "all_ff_invert",
+      "buffers": {
+        "dst": "00ff0f55aa",
+        "mask": "ffffffffff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "ff00f0aa55"
+      }
+    },
+    {
+      "name": "zero_mask_noop",
+      "buffers": {
+        "dst": "0123456789abcdef",
+        "mask": "0000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "mask": {
+          "buffer": "mask",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "0123456789abcdef"
+      }
+    }
+  ]
+}
