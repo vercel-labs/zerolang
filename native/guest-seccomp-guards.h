@@ -174,6 +174,8 @@ static void bpf_emit_open_guard(
  * Emit a 64-bit reject-mask guard for `nr` on `args[arg_idx]`:
  *   trap whenever hi32(args[arg_idx]) != 0 OR (lo32(args[arg_idx]) & reject_mask) != 0.
  */
+static int g_coverage_mode = 0;
+
 static void bpf_emit_u64_reject_mask_guard(
     size_t *kp,
     int nr,
@@ -495,6 +497,9 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_arch_prctl
   int guard_arch_prctl = 0;
 #endif
+#ifdef SYS_pkey_mprotect
+  int guard_pkey_mprotect = 0;
+#endif
 
   int open_reject_opath = !allow_path_meta ? 1 : 0;
   uint32_t open_write_reject_mask = 0;
@@ -533,6 +538,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
       guard_mprotect = 1;
       continue;
     }
+#ifdef SYS_pkey_mprotect
+    if (nr == SYS_pkey_mprotect) {
+      guard_pkey_mprotect = 1;
+      continue;
+    }
+#endif
 #ifdef SYS_prctl
     if (nr == SYS_prctl) {
       guard_prctl = 1;
@@ -649,11 +660,38 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   }
 #endif
   if (guard_mmap) {
-    bpf_emit_u64_reject_mask_guard(&k, SYS_mmap, offsetof(struct seccomp_data, args[2]), (uint32_t)PROT_EXEC);
+    if (g_coverage_mode) {
+      /* Under --coverage, forbid both PROT_EXEC and MAP_FIXED / MAP_FIXED_NOREPLACE so a guest
+       * can never overwrite an already-mapped executable text page via mmap(). */
+      uint32_t bad_flags = (uint32_t)MAP_FIXED;
+#ifdef MAP_FIXED_NOREPLACE
+      bad_flags |= (uint32_t)MAP_FIXED_NOREPLACE;
+#endif
+      bpf_emit(&k, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mmap, 0, 10));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)(offsetof(struct seccomp_data, args[2]) + 4)));
+      bpf_emit(&k, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 6));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[2])));
+      bpf_emit(&k, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, 4, 0));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)(offsetof(struct seccomp_data, args[3]) + 4)));
+      bpf_emit(&k, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[3])));
+      bpf_emit(&k, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, bad_flags, 0, 1));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+      bpf_emit(&k, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+    } else {
+      bpf_emit_u64_reject_mask_guard(&k, SYS_mmap, offsetof(struct seccomp_data, args[2]), (uint32_t)PROT_EXEC);
+    }
   }
   if (guard_mprotect) {
-    bpf_emit_u64_reject_mask_guard(&k, SYS_mprotect, offsetof(struct seccomp_data, args[2]), (uint32_t)PROT_EXEC);
+    uint32_t bad_prot = g_coverage_mode ? (uint32_t)(PROT_WRITE | PROT_EXEC) : (uint32_t)PROT_EXEC;
+    bpf_emit_u64_reject_mask_guard(&k, SYS_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
   }
+#ifdef SYS_pkey_mprotect
+  if (guard_pkey_mprotect) {
+    uint32_t bad_prot = g_coverage_mode ? (uint32_t)(PROT_WRITE | PROT_EXEC) : (uint32_t)PROT_EXEC;
+    bpf_emit_u64_reject_mask_guard(&k, SYS_pkey_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
+  }
+#endif
 #ifdef SYS_prctl
   if (guard_prctl) {
     bpf_emit_u64_allowlist_guard(

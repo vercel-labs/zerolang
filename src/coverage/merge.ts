@@ -42,7 +42,8 @@ function subjectsCompatible(a: CoverageSubject, b: CoverageSubject): boolean {
     a.wasm_func_index === b.wasm_func_index &&
     a.map_digest === b.map_digest &&
     a.selector_mode === b.selector_mode &&
-    a.exclusions_digest === b.exclusions_digest
+    a.exclusions_digest === b.exclusions_digest &&
+    (a.verification_subject_digest ?? null) === (b.verification_subject_digest ?? null)
   );
 }
 
@@ -112,7 +113,8 @@ export function mergeCovRawFiles(
         f.subject.target !== map.target ||
         f.subject.image_sha256 !== map.image_sha256 ||
         f.subject.map_digest !== map.map_digest ||
-        f.subject.selector_mode !== map.selector_mode
+        f.subject.selector_mode !== map.selector_mode ||
+        (f.subject.verification_subject_digest ?? null) !== (map.verification_subject_digest ?? null)
       ) {
         return {
           ok: false,
@@ -194,6 +196,8 @@ export function mergeCovRawFiles(
   let complete = true;
   let truncated = false;
   let saturated = false;
+  let sawWholeRunComplete = false;
+  let wholeRunComplete = true;
   const backends = new Set<string>();
   let toolVersion = options.toolVersion ?? (ordered[0] as CovRawFile).manifest.tool_version;
 
@@ -264,6 +268,12 @@ export function mergeCovRawFiles(
     if (!f.manifest.complete) complete = false;
     if (f.manifest.truncated) truncated = true;
     if (f.manifest.saturated) saturated = true;
+    if (f.manifest.whole_run_complete !== undefined) {
+      sawWholeRunComplete = true;
+      if (f.manifest.whole_run_complete === false) {
+        wholeRunComplete = false;
+      }
+    }
     backends.add(f.manifest.backend);
 
     for (let k = 0; k < f.entries.length; k++) {
@@ -349,6 +359,9 @@ export function mergeCovRawFiles(
     tool_version: toolVersion,
     backend: backendList.join("+"),
   };
+  if (sawWholeRunComplete) {
+    manifest.whole_run_complete = wholeRunComplete;
+  }
 
   const provenance: CoverageProvenance = allDirect ? "direct" : "script";
   const sealKey = allDirect && allSealedValid && evaluatorKey !== null ? evaluatorKey : null;
