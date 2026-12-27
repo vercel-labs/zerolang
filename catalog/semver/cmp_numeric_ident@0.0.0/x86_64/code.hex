@@ -1,0 +1,21 @@
+0000: 48 39 ce             ; cmp rsi, rcx
+0003: 75 21                ; jne len_diff
+0005: 45 31 c0             ; xor r8d, r8d
+0008: 49 39 f0             ; loop: cmp r8, rsi
+000b: 73 16                ; jae ret_eq
+000d: 42 0f b6 04 07       ; movzx eax, byte ptr [rdi+r8]
+0012: 46 0f b6 0c 02       ; movzx r9d, byte ptr [rdx+r8]
+0017: 44 39 c8             ; cmp eax, r9d
+001a: 72 0e                ; jb ret_lt
+001c: 77 12                ; ja ret_gt
+001e: 49 ff c0             ; inc r8
+0021: eb e5                ; jmp loop
+0023: 31 c0                ; ret_eq: xor eax, eax
+0025: c3                   ; ret
+0026: 72 02                ; len_diff: jb ret_lt
+0028: eb 06                ; jmp ret_gt
+002a: 31 c0                ; ret_lt: xor eax, eax
+002c: 48 ff c8             ; dec rax
+002f: c3                   ; ret
+0030: b8 01 00 00 00       ; ret_gt: mov eax, 1
+0035: c3                   ; ret

@@ -1,0 +1,15 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 1c                ; je ret_0
+0005: 31 c9                ; xor ecx, ecx
+0007: 48 39 f1             ; loop: cmp rcx, rsi
+000a: 73 0f                ; jae ret_1
+000c: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+0010: 2c 30                ; sub al, 0x30
+0012: 3c 09                ; cmp al, 9
+0014: 77 0b                ; ja ret_0
+0016: 48 ff c1             ; inc rcx
+0019: eb ec                ; jmp loop
+001b: b8 01 00 00 00       ; ret_1: mov eax, 1
+0020: c3                   ; ret
+0021: 31 c0                ; ret_0: xor eax, eax
+0023: c3                   ; ret
