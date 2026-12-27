@@ -7562,6 +7562,7 @@ export function verifyWasmModuleLeaf(
   // Never cache around callers that need `decodedModuleOut` (such as `verifyProject` data-range validation).
   const bypassCacheForPatchOrBounds =
     patchMode ||
+    options.allowUnboundedMemory === true ||
     structBounds !== null ||
     (options.allowedImports !== undefined && options.allowedImports.length > 0) ||
     (options.callContext !== undefined && options.callContext !== null);

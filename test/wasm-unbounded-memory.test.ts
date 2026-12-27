@@ -118,6 +118,25 @@ test("verify-wasm-leaf and validate-wasm accept LLVM-style no-max memories under
     assert.equal(okCli.status, 0, okCli.stderr + okCli.stdout);
     assert.equal((JSON.parse(okCli.stdout) as { ok: boolean }).ok, true);
 
+    // Cache isolation regression: --allow-unbounded-memory with --cache-dir must NEVER leak into strict verification.
+    const cacheDir = join(dir, "vcache");
+    const cachedOptIn = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--cache-dir", cacheDir,
+    ]);
+    assert.equal(cachedOptIn.status, 0, cachedOptIn.stderr + cachedOptIn.stdout);
+    const cachedStrict = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--target", "wasm32-wasi",
+      "--cache-dir", cacheDir,
+    ]);
+    assert.equal(cachedStrict.status, 1, cachedStrict.stderr + cachedStrict.stdout);
+    assert.equal((JSON.parse(cachedStrict.stdout) as { code: string }).code, "memory-unbounded");
+
     const valCli = runCli(["validate-wasm", "--wasm", wasmPath, "--target", "wasm32-wasi", "--allow-unbounded-memory"]);
     assert.equal(valCli.status, 0, valCli.stderr + valCli.stdout);
     assert.equal((JSON.parse(valCli.stdout) as { ok: boolean }).ok, true);
