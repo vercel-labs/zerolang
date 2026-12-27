@@ -435,25 +435,12 @@ export function computeAppV1ExtensionDigest(): string {
   return "sha256:" + createHash("sha256").update(payload).digest("hex");
 }
 
-/** Canonical semantics revision digest for `app-v1` runtime contracts (vsync, input, audio, dialogs). */
+/**
+ * Canonical semantics revision digest for `app-v1` runtime contracts (vsync, input, audio, dialogs).
+ * Precomputed constant (`sha256(JSON.stringify(semantics))`) to avoid top-level hashing on CLI import.
+ */
 export const APP_V1_SEMANTICS_REV: string =
-  "sha256:" +
-  createHash("sha256")
-    .update(
-      JSON.stringify({
-        profile: APP_V1_PROFILE_ID,
-        pixel_format: "BGRX8888-sRGB-alpha-ignored",
-        present_fsm: ["FREE", "STAGED", "SUBMITTED", "PRESENTED", "RELEASED"],
-        occluded_vsync: "nominal-timer-fallback",
-        input_overflow: "drop-oldest-mouse-move-only+set-LOST+sticky-close-focus",
-        key_bitmap_bits: 256,
-        audio_null_sink: "NO_DEVICE-timer-drained",
-        timer_tie_order: ["CLOSE", "RESIZE", "INPUT", "AUDIO", "DEADLINE"],
-        dialog_save: "atomic-temp-replace-on-close",
-        fp_mode: "ftz-daz",
-      }),
-    )
-    .digest("hex");
+  "sha256:3fa17fa21dd5659de25e13c9d621a558d52e2205eb1ed8c4f0fea426cf0123d7";
 
 /**
  * Resolves `allowedHostSlots` against base `host-abi-v1` (`0..32`) plus any opted-in profiles.
