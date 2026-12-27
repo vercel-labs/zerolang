@@ -335,10 +335,16 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
   code.push(...armMovReg(0, 22));
   code.push(...armBl(code.length, slotOffset(3))); // host_close (commits atomic save!)
 
-  // Brokered open + read + close
+  // Brokered open + read + close, with a second open of the same fixture that reuses the one
+  // charged copy.
   code.push(...armMovReg(0, 20), ...armAddImm(1, 19, 640));
   code.push(...armBl(code.length, slotOffset(45))); // host_dialog_open -> x23
   code.push(...armMovReg(23, 0));
+  code.push(...armMovReg(0, 20), ...armAddImm(1, 19, 640));
+  code.push(...armBl(code.length, slotOffset(45))); // host_dialog_open again -> x24
+  code.push(...armMovReg(24, 0));
+  code.push(...armMovReg(0, 24));
+  code.push(...armBl(code.length, slotOffset(3))); // host_close the second handle
   code.push(...armMovReg(0, 23), ...armAddImm(1, 19, 720), ...armMovZ(2, 4));
   code.push(...armBl(code.length, slotOffset(1))); // host_read
   code.push(...armMovReg(0, 23));
@@ -418,6 +424,23 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
     assert.ok(openEntry !== undefined, "the core opens a dialog");
     assert.equal(openEntry!.result, HOST_ERRNO.ENOSPC, "a fixture copy outside the budget is refused");
   }
+
+  // A second open of the same fixture reuses the one charged copy: with a budget that fits exactly
+  // one copy, both opens succeed instead of the second one being refused for bytes already charged.
+  const reopen = runHeadlessAppV2({ ...runOpts, maxOutputBytes: 8 });
+  assert.equal(reopen.ok, true, reopen.ok ? "" : reopen.message);
+  if (reopen.ok) {
+    const opens = reopen.transcript.entries.filter((e) => e.slot_name === "host_dialog_open");
+    assert.equal(opens.length, 2, "the core opens the fixture twice");
+    for (const o of opens) assert.ok(o.result >= 0, `cached fixture reopen must succeed, got ${String(o.result)}`);
+  }
+
+  // The transcript keeps payloads as digest references, so a normal render must not be cut short
+  // by pixel bytes the transcript never holds (16 frames of 32x32 BGRA is 64 KiB of pixels,
+  // where the retained form is a digest reference per frame).
+  const rendered = runHeadlessAppV2({ ...runOpts, maxTranscriptBytes: 5_000 });
+  assert.equal(rendered.ok, true, rendered.ok ? "" : rendered.message);
+  if (rendered.ok) assert.equal(rendered.outcome, "exited", "a normal render must fit the transcript budget");
 
   // Verify in-core negative checks from transcript:
   // entry 1: host_close(win_h) == -EBADF; entry 2: host_win_set_mode(FULLSCREEN) == -EPERM (-1)

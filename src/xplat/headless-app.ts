@@ -138,6 +138,9 @@ export type HeadlessAppRunOptions = {
   readonly allowUnverified?: boolean;
 };
 
+/** Bytes one retained payload reference costs: the `sha256:` digest text and its length. */
+export const PAYLOAD_DIGEST_REF_BYTES = 80;
+
 export type PayloadDigestRef = {
   readonly sha256: string;
   readonly bytes: number;
@@ -658,7 +661,6 @@ function runHeadlessAppInternal(
   // One copy of the dialog fixture for every open, made once and charged once: each open used to
   // copy the whole fixture into host memory outside any budget.
   let dialogOpenData: number[] | null = null;
-  let dialogOpenCharged = false;
   let totalCapturedOutputBytes = 0;
   const presentedDigests: PayloadDigestRef[] = [];
   const audioDigests: PayloadDigestRef[] = [];
@@ -953,7 +955,10 @@ function runHeadlessAppInternal(
           return finalize();
         }
         {
-        const entryBytes = (payloadIn === null ? 0 : payloadIn.bytes) + outHex.length;
+        // The entry keeps the payload as a digest reference, not the bytes: charge the hex it
+        // does keep plus that reference, so a normal render or audio run is not cut short by
+        // bytes the transcript never holds.
+        const entryBytes = outHex.length + (payloadIn === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
         if (transcriptBytes + entryBytes > maxTranscriptBytes) {
           outcome = "transcript-cap-exceeded";
           detail = `transcript payload exceeded its budget (${String(transcriptBytes + entryBytes)}/${String(maxTranscriptBytes)} bytes)`;
@@ -1435,17 +1440,19 @@ function runHeadlessAppInternal(
           if (alloc === null) {
             result = HOST_ERRNO.EMFILE;
           } else {
+            // The fixture is copied and charged once per run; a later open reuses that copy, so
+            // it neither takes budget again nor fails because the budget is now tight.
             if (dialogOpenData === null) {
-              dialogOpenData = Array.from(opts.dialogFixture.openData);
-            }
-            if (totalCapturedOutputBytes + dialogOpenData.length > maxOutputBytes) {
-              retireSlot(alloc.slot);
-              result = HOST_ERRNO.ENOSPC;
-            } else {
-              if (!dialogOpenCharged) {
-                totalCapturedOutputBytes += dialogOpenData.length;
-                dialogOpenCharged = true;
+              const copy = Array.from(opts.dialogFixture.openData);
+              if (totalCapturedOutputBytes + copy.length > maxOutputBytes) {
+                retireSlot(alloc.slot);
+                result = HOST_ERRNO.ENOSPC;
+              } else {
+                dialogOpenData = copy;
+                totalCapturedOutputBytes += copy.length;
               }
+            }
+            if (dialogOpenData !== null) {
               alloc.slot.fileData = dialogOpenData;
               alloc.slot.fileOffset = 0;
               alloc.slot.fileReadable = true;
@@ -1487,7 +1494,10 @@ function runHeadlessAppInternal(
         return finalize();
       }
       {
-        const entryBytes = (payloadIn === null ? 0 : payloadIn.bytes) + outHex.length;
+        // The entry keeps the payload as a digest reference, not the bytes: charge the hex it
+        // does keep plus that reference, so a normal render or audio run is not cut short by
+        // bytes the transcript never holds.
+        const entryBytes = outHex.length + (payloadIn === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
         if (transcriptBytes + entryBytes > maxTranscriptBytes) {
           outcome = "transcript-cap-exceeded";
           detail = `transcript payload exceeded its budget (${String(transcriptBytes + entryBytes)}/${String(maxTranscriptBytes)} bytes)`;
