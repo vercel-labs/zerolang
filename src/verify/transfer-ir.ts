@@ -362,7 +362,12 @@ function evalX64IrExpr(
       const bv = evalX64IrExpr(state, tmps, tmpSrc, expr.b, profile, arch);
       const bw: SIntWidth = expr.width === 32 ? 32 : 64;
       switch (expr.op) {
-        case "add":
+        case "add": {
+          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
+          const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
+          if (expr.width === 64 && rawB !== null && rawB < 0 && rawB >= -MAX_TRACKED) {
+            return shiftRegVal(av, rawB);
+          }
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
           if (expr.width === 64 && isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
             return ptrVal(
@@ -378,6 +383,7 @@ function evalX64IrExpr(
             );
           }
           return addIntVals(av, bv, false, bw);
+        }
         case "sub":
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
           if (isInt(av) && isInt(bv) && av.lo === av.hi && bv.lo === bv.hi && av.lo === bv.lo) {
@@ -1010,7 +1016,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "havocMem": {
-          if (stmt.access.kind !== "read") {
+          if (stmt.access.kind === "write") {
             if (
               !stmt.access.ripRelative &&
               stmt.access.base !== null &&
@@ -1082,7 +1088,20 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     }
 
     // Update flags: preserve existing FlagFact unless overwritten or clobbered by written regs.
-    if (flagsUpdated) {
+    if (
+      insn.opName === "add" &&
+      insn.opWidth === 64 &&
+      insn.srcReg === null &&
+      insn.dstReg !== null &&
+      insn.memAccess.length === 0 &&
+      insn.dstSubReg !== "high8" &&
+      insn.immediate !== null &&
+      insn.immediate < 0 &&
+      insn.immediate >= -MAX_TRACKED
+    ) {
+      const zIdx = archGprIndex(arch, insn.dstReg);
+      next.flags = zIdx >= 0 ? { kind: "zeroFlag", width: 64, sub: "full64", reg: zIdx } : null;
+    } else if (flagsUpdated) {
       next.flags = newFlags;
     } else if (next.flags !== null) {
       for (const w of writtenRegs) {
@@ -1096,8 +1115,8 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
 
     const wMask = regMask(writtenRegs, arch);
     syncWalks(state, next, insn, wMask, arch);
-    establishWalks(next, profile, arch, walkHints);
     syncRegRelations(state, next, insn, wMask, arch);
+    establishWalks(next, profile, arch, walkHints);
 
     return { ok: true, state: normalizeState(next) };
   };
@@ -1574,7 +1593,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           break;
         }
         case "havocMem": {
-          if (stmt.access.kind !== "read") {
+          if (stmt.access.kind === "write") {
             if (
               !stmt.access.ripRelative &&
               stmt.access.base !== null &&
@@ -1677,8 +1696,8 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
 
     const wMask = regMask(writtenRegs, arch);
     syncWalks(state, next, insn, wMask, arch);
-    establishWalks(next, profile, arch, walkHints);
     syncRegRelations(state, next, insn, wMask, arch);
+    establishWalks(next, profile, arch, walkHints);
 
     return { ok: true, state: normalizeState(next) };
   };
