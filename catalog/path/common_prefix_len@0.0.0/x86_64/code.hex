@@ -1,0 +1,25 @@
+; path/common_prefix_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = a, rsi = b, rdx = len -> rax = directory-boundary-aligned common prefix length
+0000: 31 c0             ; xor eax, eax
+0002: 31 c9             ; xor ecx, ecx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 48 39 d1          ; loop: cmp rcx, rdx
+000a: 73 23             ; jae all_match
+000c: 44 0f b6 0c 0f    ; movzx r9d, byte ptr [rdi + rcx]
+0011: 44 0f b6 14 0e    ; movzx r10d, byte ptr [rsi + rcx]
+0016: 45 39 d1          ; cmp r9d, r10d
+0019: 75 18             ; jne mismatch
+001b: 41 83 f9 2f       ; cmp r9d, 0x2f
+001f: 75 09             ; jne next
+0021: 48 89 c8          ; mov rax, rcx
+0024: 41 b8 01 00 00 00 ; mov r8d, 1
+002a: 48 ff c1          ; next: inc rcx
+002d: eb d8             ; jmp loop
+002f: 48 89 d0          ; all_match: mov rax, rdx
+0032: c3                ; ret
+0033: 45 85 c0          ; mismatch: test r8d, r8d
+0036: 74 0a             ; jz ret_ok
+0038: 48 85 c0          ; test rax, rax
+003b: 75 05             ; jnz ret_ok
+003d: b8 01 00 00 00    ; mov eax, 1
+0042: c3                ; ret_ok: ret
