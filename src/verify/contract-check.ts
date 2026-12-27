@@ -858,11 +858,6 @@ export function checkReturnValue(
     return null;
   }
   const value = returnValue(state, ret.reg, arch);
-  // A range that reaches below zero is outside the domain's value set, so a comparison
-  // there would put a wrapped value against a signed bound. Such a return is unchecked.
-  if (ret.kind === "int" && ret.min < 0) {
-    return null;
-  }
   if (
     ret.kind === "ptr" &&
     ret.nullable &&
@@ -873,6 +868,12 @@ export function checkReturnValue(
     return null;
   }
   if (value.tag === "top") {
+    // A signed return that allows negative values (e.g. -1 / -EINVAL error sentinels)
+    // produces wrapped/untracked values in the non-negative domain, so `top` stays lenient
+    // here while named non-negative values below are strictly checked against declared max.
+    if (ret.kind === "int" && ret.min < 0) {
+      return null;
+    }
     // An unknown 64-bit value only satisfies a full unsigned 64-bit return with no
     // parameter upper bound. Any bounded return (including 32-bit or profile.max_tracked)
     // must fail closed.
@@ -910,6 +911,9 @@ export function checkReturnValue(
       return null;
     }
     if (!isInt(value)) {
+      if (ret.min < 0) {
+        return null;
+      }
       return refuse(
         "return-value",
         insn,

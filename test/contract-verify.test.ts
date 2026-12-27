@@ -297,6 +297,25 @@ test("a return the analysis cannot name is refused for a narrow range", () => {
   assert.match(result.message, /no value the analysis can name/);
 });
 
+test("a signed return above its declared max is refused", () => {
+  const contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: true, min: -1, max: 63 },
+  ]);
+  // mov eax, 100; ret
+  const result = run("b8 64 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "return-range-violation");
+});
+
+test("a signed return inside its declared max verifies", () => {
+  const contract = contractOf([intParam("rdi", "profile.max_input_bytes")], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: true, min: -1, max: 63 },
+  ]);
+  // test rdi, rdi; jne +8; mov rax, -1; ret; mov eax, 42; ret
+  const result = run("48 85 ff 75 08 48 c7 c0 ff ff ff ff c3 b8 2a 00 00 00 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
 // Register discipline.
 test("writing a preserved register is refused", () => {
   const contract = contractOf([], [], {

@@ -4,7 +4,7 @@
   "id": "compress/deflate_stored_hdr_check",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:6fa1b892488ed0d04c3f95d2cd1f98a56b36af5ff1f5f73856e293d49bf2cfb4",
+    "contract.json": "sha256:4bbeb79898a2a634f1601287949e450842742fac1bb95a564005cfb810822661",
     "intent.md": "sha256:a6c6c7c087f7838ea50d4c56e268f4a4f7ac4cc1e1d2a35cd698fdb7737919e5",
     "proof/x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca",
     "spec.json": "sha256:e412f178c58872a8cbb4cdb0f2c018cc44c2c7b3e030c7959398a0ed49c795a3",
@@ -13,6 +13,6 @@
     "x86_64/convention.md": "sha256:03c845a1fb2f544b251cf7882711d4db0415c0361f04f42636ed42ae61ed5bcd",
     "x86_64/proof-card.md": "sha256:b06a0bda0debe6e76aadc3b3905ac989cac42e80f14b3d92a53de420fff8e860"
   },
-  "bundle_digest": "sha256:3354000d24ff7b5563007bcdbffd80f1cf0cfd2af49e3b70731bfe152b4e550b",
+  "bundle_digest": "sha256:e859a20cb294bfd646f8f3751b4defd1d6d9ba3838e2bc098a2db7002b51815a",
   "tests_digest": "sha256:9086c056e98ecb61aaf03447a879e7c78dbf38e27ea859c868141b43f6b76cd4"
 }
