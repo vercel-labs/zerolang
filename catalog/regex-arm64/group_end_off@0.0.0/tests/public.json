@@ -238,6 +238,108 @@
       "returns": {
         "close_off": 12
       }
+    },
+    {
+      "name": "posix_class_with_rparen_in_outer",
+      "buffers": {
+        "buf": "285b5b3a616c7068613a5d295d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "close_off": 13
+      }
+    },
+    {
+      "name": "negated_posix_class_with_rparen_in_outer",
+      "buffers": {
+        "buf": "285b5e5b3a64696769743a5d295d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "close_off": 14
+      }
+    },
+    {
+      "name": "posix_equiv_rparen_inside_group",
+      "buffers": {
+        "buf": "285b5b3d293d5d5d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "close_off": 8
+      }
+    },
+    {
+      "name": "posix_collating_dot_with_rparen",
+      "buffers": {
+        "buf": "285b5b2e612e5d295d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "literal_inner_lbrack_in_group",
+      "buffers": {
+        "buf": "285b5b615d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "literal_inner_lbrack_then_rbrack",
+      "buffers": {
+        "buf": "285b5b5d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": 4
+      }
     }
   ]
 }

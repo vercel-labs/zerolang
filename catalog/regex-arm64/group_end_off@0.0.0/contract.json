@@ -3,10 +3,10 @@
   "id": "regex-arm64/group_end_off",
   "version": "0.0.0",
   "target": "linux-aarch64",
-  "isa_profile": "zerolang-leaf-arm64-v1",
+  "isa_profile": "zerolang-func-arm64-v2",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:f3cde2deaaa8b9432b5fab794bbe60c267a5062d6f286fa4ff08868110189390",
-  "code_bytes": 216,
+  "code_sha256": "sha256:a0416791bfa09d094423b72c527602e799c391ad968d03f98102d83d87ab6c81",
+  "code_bytes": 328,
   "rodata": null,
   "allowed_entry_offsets": [
     0

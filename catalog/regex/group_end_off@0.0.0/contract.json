@@ -3,10 +3,10 @@
   "id": "regex/group_end_off",
   "version": "0.0.0",
   "target": "linux-x86_64",
-  "isa_profile": "zerolang-leaf-v1",
+  "isa_profile": "zerolang-func-v2",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:ad002f04c37a86b61c2d1a3542d1465e4ae152486d9d61fd159e7470d87f4574",
-  "code_bytes": 127,
+  "code_sha256": "sha256:d100d44e0b2160211ef06481119d5cf0fcb01bd96e5c86037944ab035fb198f0",
+  "code_bytes": 201,
   "rodata": null,
   "allowed_entry_offsets": [
     0

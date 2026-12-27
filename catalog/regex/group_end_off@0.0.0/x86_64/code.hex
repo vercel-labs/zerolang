@@ -1,58 +1,87 @@
-; regex/group_end_off (linux-x86_64, zerolang-leaf-v1)
-; rdi = buf, rsi = len -> rax = byte offset of matching closing ')' for '(' at buf[0] (respecting \ escapes and [...] classes including leading literal ] and ^]), or -1
-0000: 48 83 fe 02 ; cmp rsi, 2
-0004: 72 73       ; jb fail
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: 3c 28       ; cmp al, 0x28
-000b: 75 6c       ; jne fail
-000d: 31 c9       ; xor ecx, ecx
-000f: ff c1       ; inc ecx
-0011: 31 d2       ; xor edx, edx
-0013: 49 89 c8    ; mov r8, rcx
-0016: 45 31 c9    ; xor r9d, r9d
-0019: 48 39 f1    ; loop: cmp rcx, rsi
-001c: 73 5b       ; jae fail
-001e: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-0022: 45 85 c9    ; test r9d, r9d
-0025: 74 0a       ; jz not_esc
-0027: 45 31 c9    ; xor r9d, r9d
-002a: 83 fa 02    ; cmp edx, 2
-002d: 72 45       ; jb next
-002f: eb 1c       ; jmp set_body
-0031: 3c 5c       ; not_esc: cmp al, 0x5c
-0033: 75 05       ; jne chk_cls
-0035: 41 ff c1    ; inc r9d
-0038: eb 3a       ; jmp next
-003a: 85 d2       ; chk_cls: test edx, edx
-003c: 74 1b       ; jz out_cls
-003e: 83 fa 02    ; cmp edx, 2
-0041: 72 0e       ; jb cls_body
-0043: 74 08       ; je set_body
-0045: 3c 5e       ; cmp al, 0x5e
-0047: 75 04       ; jne set_body
-0049: ff ca       ; dec edx
-004b: eb 27       ; jmp next
-004d: b2 01       ; set_body: mov dl, 1
-004f: eb 23       ; jmp next
-0051: 3c 5d       ; cls_body: cmp al, 0x5d
-0053: 75 1f       ; jne next
-0055: 31 d2       ; xor edx, edx
-0057: eb 1b       ; jmp next
-0059: 3c 5b       ; out_cls: cmp al, 0x5b
-005b: 75 04       ; jne chk_rp
-005d: b2 03       ; mov dl, 3
-005f: eb 13       ; jmp next
-0061: 3c 29       ; chk_rp: cmp al, 0x29
-0063: 75 08       ; jne chk_lp
-0065: 41 ff c8    ; dec r8d
-0068: 75 0a       ; jnz next
-006a: 89 c8       ; mov eax, ecx
-006c: c3          ; ret
-006d: 3c 28       ; chk_lp: cmp al, 0x28
-006f: 75 03       ; jne next
-0071: 41 ff c0    ; inc r8d
-0074: 48 ff c1    ; next: inc rcx
-0077: eb a0       ; jmp loop
-0079: 31 c0       ; fail: xor eax, eax
-007b: 48 ff c8    ; dec rax
-007e: c3          ; ret
+; regex/group_end_off (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = byte offset of matching closing ')' for '(' at buf[0] (respecting \ escapes, [...] classes with leading ]/^], and POSIX [:...:] / [=...=] / [. ... .] inner classes), or -1
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 0f 82 b9 00 00 00 ; jb fail
+000a: 0f b6 07          ; movzx eax, byte ptr [rdi]
+000d: 3c 28             ; cmp al, 0x28
+000f: 0f 85 ae 00 00 00 ; jne fail
+0015: 31 c9             ; xor ecx, ecx
+0017: ff c1             ; inc ecx
+0019: 31 d2             ; xor edx, edx
+001b: 49 89 c8          ; mov r8, rcx
+001e: 45 31 c9          ; xor r9d, r9d
+0021: 48 39 f1          ; loop: cmp rcx, rsi
+0024: 0f 83 99 00 00 00 ; jae fail
+002a: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
+002e: 85 d2             ; test edx, edx
+0030: 74 66             ; jz out_cls
+0032: 83 fa 02          ; cmp edx, 2
+0035: 72 5d             ; jb dec_next
+0037: 74 43             ; je cls_body
+0039: 83 fa 04          ; cmp edx, 4
+003c: 72 56             ; jb dec_next
+003e: 74 36             ; je head_body
+0040: 83 fa 06          ; cmp edx, 6
+0043: 72 2d             ; jb st5
+0045: 77 13             ; ja posix
+0047: 3c 3a             ; st6: cmp al, 0x3a
+0049: 74 08             ; je enter_p
+004b: 3c 3d             ; cmp al, 0x3d
+004d: 74 04             ; je enter_p
+004f: 3c 2e             ; cmp al, 0x2e
+0051: 75 27             ; jne rst_body
+0053: 41 89 c1          ; enter_p: mov r9d, eax
+0056: ff c2             ; inc edx
+0058: eb 61             ; jmp next
+005a: 83 fa 08          ; posix: cmp edx, 8
+005d: 75 06             ; jne p_chk
+005f: 3c 5d             ; cmp al, 0x5d
+0061: 74 0b             ; je set2_next
+0063: ff ca             ; dec edx
+0065: 44 39 c8          ; p_chk: cmp eax, r9d
+0068: 75 51             ; jne next
+006a: ff c2             ; inc edx
+006c: eb 4d             ; jmp next
+006e: b2 02             ; set2_next: mov dl, 2
+0070: eb 49             ; jmp next
+0072: 3c 5e             ; st5: cmp al, 0x5e
+0074: 74 1e             ; je dec_next
+0076: b2 02             ; head_body: mov dl, 2
+0078: eb 0a             ; jmp not_rb
+007a: b2 02             ; rst_body: mov dl, 2
+007c: 3c 5d             ; cls_body: cmp al, 0x5d
+007e: 75 04             ; jne not_rb
+0080: 31 d2             ; xor edx, edx
+0082: eb 37             ; jmp next
+0084: 3c 5c             ; not_rb: cmp al, 0x5c
+0086: 75 04             ; jne cls_lb
+0088: ff c2             ; inc edx
+008a: eb 2f             ; jmp next
+008c: 3c 5b             ; cls_lb: cmp al, 0x5b
+008e: 75 2b             ; jne next
+0090: b2 06             ; mov dl, 6
+0092: eb 27             ; jmp next
+0094: ff ca             ; dec_next: dec edx
+0096: eb 23             ; jmp next
+0098: 3c 5c             ; out_cls: cmp al, 0x5c
+009a: 75 04             ; jne out_lb
+009c: ff c2             ; inc edx
+009e: eb 1b             ; jmp next
+00a0: 3c 5b             ; out_lb: cmp al, 0x5b
+00a2: 75 04             ; jne out_rp
+00a4: b2 05             ; mov dl, 5
+00a6: eb 13             ; jmp next
+00a8: 3c 29             ; out_rp: cmp al, 0x29
+00aa: 75 08             ; jne out_lp
+00ac: 41 ff c8          ; dec r8d
+00af: 75 0a             ; jnz next
+00b1: 89 c8             ; mov eax, ecx
+00b3: c3                ; ret
+00b4: 3c 28             ; out_lp: cmp al, 0x28
+00b6: 75 03             ; jne next
+00b8: 41 ff c0          ; inc r8d
+00bb: 48 ff c1          ; next: inc rcx
+00be: e9 5e ff ff ff    ; jmp loop
+00c3: 31 c0             ; fail: xor eax, eax
+00c5: 48 ff c8          ; dec rax
+00c8: c3                ; ret
