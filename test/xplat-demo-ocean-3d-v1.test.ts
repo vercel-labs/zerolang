@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -7,11 +8,9 @@ import { join, resolve } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
-  APPS_GATE_SCHEMA,
   packAppPayloadV1,
   packLinuxPortableElf,
   runArm64PortableEmulated,
-  scoreAppsGate,
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
 
@@ -54,7 +53,7 @@ function encodeUniform(frame: number, yaw: number): Uint8Array {
   return b;
 }
 
-test("examples/app-ocean-3d-v1 paired cores verify statically, render 4 distinct animated 3D ocean frames matching oracle, achieve bit-for-bit x86-64/AArch64 parity, and pass scoreAppsGate", () => {
+test("examples/app-ocean-3d-v1 paired cores verify statically, render 4 distinct animated 3D ocean frames matching oracle, replay deterministically, and achieve bit-for-bit x86-64/AArch64 parity", () => {
   const x64Parsed = parseHexInput(readFileSync(join(ROOT, "examples/app-ocean-3d-v1/x86_64/core.hex"), "utf8"));
   const armParsed = parseHexInput(readFileSync(join(ROOT, "examples/app-ocean-3d-v1/aarch64/core.hex"), "utf8"));
   assert.equal(x64Parsed.ok, true);
@@ -115,37 +114,20 @@ test("examples/app-ocean-3d-v1 paired cores verify statically, render 4 distinct
     }
   }
 
-  // Score under Apps Gate v1 (`scoreAppsGate`)!
-  const gate = scoreAppsGate({
-    schema: APPS_GATE_SCHEMA,
-    manifest_sha256: "sha256:" + "d".repeat(64),
-    trials: [
-      {
-        app_id: "app-ocean-3d-v1",
-        target: "linux-x86_64",
-        verified: true,
-        allow_unverified_shaders: false,
-        total_attempts: 1,
-        passed_attempts: 1,
-        failed_attempts: 0,
-        bytes: {
-          authored_core_bytes: x64Parsed.bytes.length,
-          catalog_bytes: 0,
-          template_bytes: 0,
-          shader_bytes: 0,
-        },
-        frames_rendered: 4,
-        non_blank_frames: 4,
-        distinct_frame_digests: digests.size,
-        replay_digest_matched: true,
-        startup_ms: 14.0,
-        p99_frame_jitter_ms: 0.5,
-        dropped_frames_per_1000: 0,
-        audio_underruns: 0,
-      },
-    ],
-  });
-  assert.equal(gate.ok, true, JSON.stringify(gate.failures));
+  // Verify deterministic two-run replay across all 4 frames directly (no supplied/hardcoded gate metrics):
+  for (let f = 0; f < 4; f++) {
+    const rep = runArm64PortableEmulated({
+      coreBytes: armParsed.bytes,
+      allowedHostSlots: slots,
+      stdin: encodeUniform(f, f * 3),
+    });
+    assert.equal(rep.ok, true);
+    assert.equal(
+      createHash("sha256").update(rep.stdout).digest("hex"),
+      createHash("sha256").update(armOutputs[f]!).digest("hex"),
+      `frame ${String(f)} deterministic replay digest mismatch`,
+    );
+  }
 
   // Negative fixture: removing the `cmp rcx, 0x400; jae` pixel store guard fails write-safety closed!
   const badX64 = [...x64Parsed.bytes];
