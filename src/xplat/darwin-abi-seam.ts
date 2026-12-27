@@ -70,7 +70,13 @@ export const DARWIN_BSD_SYSCALL_NAMES: ReadonlyMap<number, string> = new Map<num
   [500, "getentropy"],
 ]);
 
-/** Minimal Darwin BSD syscall numbers executed by each active `host-abi-v1` slot (0..32). */
+/** Canonical Darwin Mach trap names keyed by negative trap number (`x16` for `svc #0x80`). */
+export const DARWIN_MACH_TRAP_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
+  [-3, "mach_absolute_time_trap"],
+  [-89, "mach_timebase_info_trap"],
+]);
+
+/** Minimal Darwin BSD syscall / Mach trap numbers executed by each active `host-abi-v1` slot (0..32). */
 export const DARWIN_SLOT_SYSCALLS: readonly (readonly number[])[] = [
   [1], // 0 host_exit
   [3], // 1 host_read
@@ -78,8 +84,8 @@ export const DARWIN_SLOT_SYSCALLS: readonly (readonly number[])[] = [
   [6], // 3 host_close
   [197], // 4 host_mem_alloc
   [73], // 5 host_mem_free
-  [116], // 6 host_clock_mono_ns
-  [116], // 7 host_clock_wall_ns
+  [-89, -3], // 6 host_clock_mono_ns (Mach traps: mach_timebase_info_trap, mach_absolute_time_trap)
+  [116], // 7 host_clock_wall_ns (BSD gettimeofday)
   [93], // 8 host_sleep_ns
   [500], // 9 host_get_random
   [], // 10 host_sys_info
@@ -145,7 +151,8 @@ export function deriveDarwinSyscallAllowlist(
   const sortedNums = Array.from(sysNums).sort((a, b) => a - b);
   const names: string[] = [];
   for (let i = 0; i < sortedNums.length; i++) {
-    const name = DARWIN_BSD_SYSCALL_NAMES.get(sortedNums[i]!);
+    const n = sortedNums[i]!;
+    const name = DARWIN_BSD_SYSCALL_NAMES.get(n) ?? DARWIN_MACH_TRAP_NAMES.get(n);
     if (name !== undefined) names.push(name);
   }
   const digestHex = createHash("sha256")
@@ -363,8 +370,8 @@ export function verifyDarwinAbiSeam(
     // - preservedAt: callee-saved registers guaranteed equal to entry values.
     // - savedAt: map from `stackDepth` (bytes below entry SP) -> saved callee-saved reg name.
     // - spDerivedAt: non-SP registers holding a pointer into the current stack frame (conservative).
-    const X16_UNKNOWN = -2;
-    const X16_INHERITED = -1;
+    const X16_UNKNOWN = Number.MIN_SAFE_INTEGER;
+    const X16_INHERITED = Number.MIN_SAFE_INTEGER + 1;
     const depthAt = new Map<number, number>();
     const x16SetAt = new Map<number, Set<number>>();
     const preservedAt = new Map<number, Set<string>>();
@@ -417,14 +424,15 @@ export function verifyDarwinAbiSeam(
           };
         }
         for (const num of curX16Set) {
-          if (num >= 0) {
-            if (!DARWIN_BSD_SYSCALL_NAMES.has(num)) {
+          if (num !== X16_INHERITED) {
+            const allowed = num >= 0 ? DARWIN_BSD_SYSCALL_NAMES.has(num) : DARWIN_MACH_TRAP_NAMES.has(num);
+            if (!allowed) {
               return {
                 ok: false,
                 code: "abi-seam-unknown-syscall",
                 chunkName: chunk.name,
                 offset: off,
-                message: `svc in '${chunk.name}' at +0x${off.toString(16)} uses unallowlisted Darwin syscall #${String(num)}`,
+                message: `svc in '${chunk.name}' at +0x${off.toString(16)} uses unallowlisted Darwin syscall/trap #${String(num)}`,
               };
             }
             chunkSyscalls.add(num);
@@ -702,11 +710,22 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // Track x16 constant Darwin syscall number (`movz x16, #imm` sets singleton constant; any other write -> unknown).
+      // Track x16 constant Darwin syscall / Mach trap number (`movz x16, #imm` or 64-bit `movn x16, #imm16`; any other write -> unknown).
       const writesX16 = insn.writesRegs.some((r) => normArm64Gpr(r) === "x16");
       if (writesX16) {
         if (insn.opName === "movz" && insn.immediate !== null && insn.writesRegs.includes("x16")) {
           nextX16Set = new Set<number>([insn.immediate]);
+        } else if (insn.opName === "movn" && insn.writesRegs.includes("x16") && off + 3 < bytes.length) {
+          const word =
+            ((bytes[off]! | (bytes[off + 1]! << 8) | (bytes[off + 2]! << 16) | (bytes[off + 3]! << 24)) >>> 0);
+          const sf = (word >>> 31) & 1;
+          const hw = (word >>> 21) & 3;
+          const imm16 = (word >>> 5) & 0xffff;
+          if (sf === 1 && hw === 0) {
+            nextX16Set = new Set<number>([-(imm16 + 1)]);
+          } else {
+            nextX16Set = new Set<number>([X16_UNKNOWN]);
+          }
         } else {
           nextX16Set = new Set<number>([X16_UNKNOWN]);
         }

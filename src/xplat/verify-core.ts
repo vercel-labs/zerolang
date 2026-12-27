@@ -687,8 +687,13 @@ function addX64VectorWrite(
       else defined.delete("xmm" + idx + ":s0");
       if (hasD0) defined.add("xmm" + idx + ":d0");
       else defined.delete("xmm" + idx + ":d0");
-      if (hasFull) defined.add("xmm" + idx);
-      else defined.delete("xmm" + idx);
+      if (hasFull && hasD0 && hasS0) {
+        defined.add("xmm" + idx);
+      } else {
+        defined.delete("xmm" + idx);
+        defined.delete("ymm" + idx);
+        defined.delete("zmm" + idx);
+      }
       return;
     }
     if (

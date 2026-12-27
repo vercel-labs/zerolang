@@ -24,6 +24,8 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import type { IntLimit, RoutineContract, SpanExpr } from "../catalog/schema.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import { profileById } from "../verify/isa-profile.ts";
+import { arm64ProfileById } from "../verify/isa-arm64.ts";
 
 import {
   HOST_CONTEXT_LAYOUT,
@@ -55,6 +57,10 @@ export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
   readonly contextBytes?: number;
   /** Exact mapped readable `.rodata` byte length (`<= 16 KiB` in base v1, `<= 1 MiB` in `app-v1`). */
   readonly actualRodataBytes?: number;
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
+  readonly rodataOffsetFromCore?: number;
+  /** Override maximum readable `.rodata` byte length (alias for `actualRodataBytes`). */
+  readonly rodataLimitBytes?: number;
   /** Pre-verified placed catalog routine contracts keyed by `entryOffset`. */
   readonly placedContracts?: ReadonlyMap<number, RoutineContract>;
 };
@@ -470,9 +476,13 @@ function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   }
 }
 
-function resolvePcRelRodata(targetVa: number): AbsVal {
-  if (targetVa >= RODATA_BASE_VA && targetVa < RODATA_END_VA) {
-    const off = targetVa - RODATA_BASE_VA;
+function resolvePcRelRodata(
+  targetVa: number,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
+): AbsVal {
+  if (targetVa >= rodataBaseVa && targetVa < rodataEndVa) {
+    const off = targetVa - rodataBaseVa;
     return { kind: "ptr", region: "rodata", lo: off, hi: off, allocId: -1 };
   }
   return VAL_TOP;
@@ -481,6 +491,7 @@ function resolvePcRelRodata(targetVa: number): AbsVal {
 type SafeSlice = {
   readonly lo: number;
   readonly hi: number;
+  readonly initBytes: ReadonlySet<number>;
 };
 
 type WsState = {
@@ -549,7 +560,10 @@ function stateEquals(a: WsState, b: WsState): boolean {
   }
   for (const [k, v] of a.callerStackSlices) {
     const bv = b.callerStackSlices.get(k);
-    if (bv === undefined || bv.lo !== v.lo || bv.hi !== v.hi) return false;
+    if (bv === undefined || bv.lo !== v.lo || bv.hi !== v.hi || bv.initBytes.size !== v.initBytes.size) return false;
+    for (const off of v.initBytes) {
+      if (!bv.initBytes.has(off)) return false;
+    }
   }
   for (const off of a.initStackBytes) {
     if (!b.initStackBytes.has(off)) return false;
@@ -587,6 +601,9 @@ function isSubState(sub: WsState, sup: WsState): boolean {
   for (const [id, pSlice] of sup.callerStackSlices) {
     const sSlice = sub.callerStackSlices.get(id);
     if (sSlice === undefined || sSlice.lo > pSlice.lo || sSlice.hi < pSlice.hi) return false;
+    for (const off of pSlice.initBytes) {
+      if (!sSlice.initBytes.has(off)) return false;
+    }
   }
   for (const off of sup.initStackBytes) {
     if (!sub.initStackBytes.has(off)) return false;
@@ -649,14 +666,20 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     }
   }
 
-  // Borrowed caller stack slices: INTERSECTION of safe ranges across all incoming paths.
+  // Borrowed caller stack slices: INTERSECTION of safe ranges AND initialized bytes across all incoming paths.
   const callerStackSlices = new Map<number, SafeSlice>();
   for (const [id, ps] of prev.callerStackSlices) {
     const is = incoming.callerStackSlices.get(id);
     if (is !== undefined) {
       const lo = Math.max(ps.lo, is.lo);
       const hi = Math.min(ps.hi, is.hi);
-      if (lo < hi) callerStackSlices.set(id, { lo, hi });
+      if (lo < hi) {
+        const initBytes = new Set<number>();
+        for (const off of ps.initBytes) {
+          if (off >= lo && off < hi && is.initBytes.has(off)) initBytes.add(off);
+        }
+        callerStackSlices.set(id, { lo, hi, initBytes });
+      }
     }
   }
 
@@ -710,9 +733,11 @@ function evalMemAddr(
   curDepth: number,
   insnOffset: number = 0,
   insnLength: number = 0,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
 ): AbsVal {
   if (ripRelative) {
-    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp);
+    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp, rodataBaseVa, rodataEndVa);
   }
   let acc: AbsVal = { kind: "const", value: disp };
   if (base !== null) {
@@ -924,6 +949,16 @@ function checkReadableRange(
         reason: `caller_stack(${String(addr.allocId)}) read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds safe slice [${String(slice.lo)}, ${String(slice.hi)})`,
       };
     }
+    if (ctx?.requireInitializedStack === true) {
+      for (let off = addr.lo; off < addr.hi + byteWidth; off++) {
+        if (!slice.initBytes.has(off)) {
+          return {
+            ok: false,
+            reason: `caller_stack(${String(addr.allocId)}) read byte at offset ${String(off)} is not proved initialized on all paths`,
+          };
+        }
+      }
+    }
     return { ok: true };
   }
 
@@ -974,6 +1009,7 @@ function computeSafeCallerStackSlice(
   ptrHi: number,
   curDepth: number,
   savedSlots: Map<number, string>,
+  initStackBytes: ReadonlySet<number>,
 ): SafeSlice | null {
   if (!Number.isFinite(ptrLo) || !Number.isFinite(ptrHi) || ptrLo > ptrHi) return null;
   if (ptrLo < -curDepth || ptrHi >= 0) return null;
@@ -990,14 +1026,55 @@ function computeSafeCallerStackSlice(
       if (sLo < safeHi) safeHi = sLo;
     }
   }
-  return safeLo <= ptrLo && ptrHi < safeHi ? { lo: safeLo, hi: safeHi } : null;
+  if (!(safeLo <= ptrLo && ptrHi < safeHi)) return null;
+  const initBytes = new Set<number>();
+  for (const off of initStackBytes) {
+    if (off >= safeLo && off < safeHi) initBytes.add(off);
+  }
+  return { lo: safeLo, hi: safeHi, initBytes };
 }
 
-function resolveContractIntLimit(limit: IntLimit): number {
+function resolveContractIntLimit(limit: IntLimit, isa: IsaId, isaProfile: string): number | null {
   if (typeof limit === "number") return limit;
-  if (limit === "profile.max_input_bytes" || limit === "profile.max_copy_bytes") return 1_048_576;
+  const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
+  if (limit === "profile.max_input_bytes" || limit === "profile.max_copy_bytes") {
+    return prof !== null ? prof.maxInputBytes : null;
+  }
   if (limit === "profile.max_tracked") return MAX_TRACKED_INT;
-  return INF;
+  if (limit === "profile.max_u64") return INF;
+  return null;
+}
+
+function resolveContractIntBounds(
+  isa: IsaId,
+  isaProfile: string,
+  width: number,
+  signed: boolean,
+  min: number,
+  max: IntLimit,
+): { readonly lo: number; readonly hi: number } | null {
+  const rawMax = resolveContractIntLimit(max, isa, isaProfile);
+  if (rawMax === null) return null;
+  let widthLo: number;
+  let widthHi: number;
+  if (width === 8) {
+    widthLo = signed ? -128 : 0;
+    widthHi = signed ? 127 : 255;
+  } else if (width === 16) {
+    widthLo = signed ? -32768 : 0;
+    widthHi = signed ? 32767 : 65535;
+  } else if (width === 32) {
+    widthLo = signed ? -2147483648 : 0;
+    widthHi = signed ? 2147483647 : 4294967295;
+  } else if (width === 64) {
+    widthLo = signed ? NEG_INF : 0;
+    widthHi = INF;
+  } else {
+    return null;
+  }
+  const lo = Math.max(min, widthLo);
+  const hi = Math.min(rawMax, widthHi);
+  return lo <= hi ? { lo, hi } : null;
 }
 
 function evalContractSpanExpr(
@@ -1295,7 +1372,12 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const isa = opts.isa;
   const strictReadSafety = opts.strictReadSafety === true;
   const contextBytes = opts.contextBytes ?? HOST_CONTEXT_LAYOUT.sizeBytes;
-  const actualRodataBytes = opts.actualRodataBytes ?? XPLAT_112K_LAYOUT.rodataBytes;
+  const actualRodataBytes = opts.rodataLimitBytes ?? opts.actualRodataBytes ?? XPLAT_112K_LAYOUT.rodataBytes;
+  const rodataBaseVa =
+    opts.rodataOffsetFromCore !== undefined
+      ? CORE_BASE_VA + opts.rodataOffsetFromCore
+      : RODATA_BASE_VA;
+  const rodataEndVa = rodataBaseVa + actualRodataBytes;
   const placedContracts = opts.placedContracts;
   const placedRanges: readonly PlacedCoreRange[] = opts.placedRanges ?? [];
 
@@ -1651,14 +1733,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
 
             // Every tracked stack slot AND saved return/callee-saved slot overlapping this host output buffer becomes untrusted.
+            // Do NOT mark bytes initialized: host calls may fail or write partially, leaving destination bytes stale.
             if (ptrVal.kind === "ptr" && ptrVal.region === "stack") {
               invalidateOverlappingStackVals(next.stackVals, ptrVal.lo, ptrVal.hi + maxAccessBytes);
               invalidateOverlappingSavedSlots(next.savedSlots, ptrVal.lo, ptrVal.hi + maxAccessBytes);
               invalidateOverlappingSavedSlots(next.restorableSlots, ptrVal.lo, ptrVal.hi + maxAccessBytes);
-              // Fixed-size host writes (`host_stat`, `host_fstat`, etc.) initialize exact stack bytes when pointer is exact.
-              if (argSpec.lenArgIndex < 0 && ptrVal.lo === ptrVal.hi && argSpec.fixedBytes > 0) {
-                markInitializedStackRange(next.initStackBytes, ptrVal.lo, argSpec.fixedBytes);
-              }
             } else if (ptrVal.kind !== "ptr") {
               next.stackVals.clear();
               next.savedSlots.clear();
@@ -1740,24 +1819,38 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const argVal = getReg(state, isa, normP, curDepth);
             if (param.kind === "int") {
               if (enforceChecks) {
-                const maxLim = resolveContractIntLimit(param.max);
+                const reqBounds = resolveContractIntBounds(
+                  isa,
+                  placedContract.isa_profile,
+                  param.width,
+                  param.signed,
+                  param.min,
+                  param.max,
+                );
+                if (reqBounds === null) {
+                  return fail(
+                    "core-unproved-contract-call",
+                    insn.offset,
+                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) has unresolvable profile/width bounds`,
+                  );
+                }
                 const ab = valBounds(argVal);
                 if (ab === null) {
-                  if (maxLim !== INF || !param.signed) {
+                  const completelyUnconstrained =
+                    param.width === 64 && param.signed && reqBounds.lo === NEG_INF && reqBounds.hi === INF;
+                  if (!completelyUnconstrained) {
                     return fail(
                       "core-unproved-contract-call",
                       insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) has unproved bounds`,
+                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}, width=${String(param.width)}) has unproved bounds for [${String(reqBounds.lo)}, ${String(reqBounds.hi)}]`,
                     );
                   }
-                } else {
-                  if (ab.lo < param.min || ab.hi > maxLim) {
-                    return fail(
-                      "core-unproved-contract-call",
-                      insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' [${String(ab.lo)}, ${String(ab.hi)}] violates [${String(param.min)}, ${String(maxLim)}]`,
-                    );
-                  }
+                } else if (ab.lo < reqBounds.lo || ab.hi > reqBounds.hi) {
+                  return fail(
+                    "core-unproved-contract-call",
+                    insn.offset,
+                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' [${String(ab.lo)}, ${String(ab.hi)}] violates [${String(reqBounds.lo)}, ${String(reqBounds.hi)}] (width=${String(param.width)})`,
+                  );
                 }
               }
               continue;
@@ -1846,12 +1939,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             if (param.access === "write" || param.access === "readwrite") {
               const spanHi = spanBounds !== null ? spanBounds.hi : INF;
               if (argVal.kind === "ptr" && argVal.region === "stack") {
+                // Do NOT mark writable catalog spans initialized: routines may return early or write partially.
                 invalidateOverlappingStackVals(next.stackVals, argVal.lo, argVal.hi + spanHi);
                 invalidateOverlappingSavedSlots(next.savedSlots, argVal.lo, argVal.hi + spanHi);
                 invalidateOverlappingSavedSlots(next.restorableSlots, argVal.lo, argVal.hi + spanHi);
-                if (argVal.lo === argVal.hi && spanBounds !== null && spanBounds.lo === spanBounds.hi && spanBounds.lo > 0) {
-                  markInitializedStackRange(next.initStackBytes, argVal.lo, spanBounds.lo);
-                }
               } else if (argVal.kind !== "ptr") {
                 next.stackVals.clear();
                 next.savedSlots.clear();
@@ -1890,12 +1981,21 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const retSpec = placedContract.abi.returns[ri]!;
             const rNorm = normReg(isa, retSpec.reg);
             if (retSpec.kind === "int") {
-              const hiLim = resolveContractIntLimit(retSpec.max);
+              const retBounds = resolveContractIntBounds(
+                isa,
+                placedContract.isa_profile,
+                retSpec.width,
+                retSpec.signed,
+                retSpec.min,
+                retSpec.max,
+              );
+              const hiLim = retBounds !== null ? retBounds.hi : INF;
+              const loLim = retBounds !== null ? retBounds.lo : NEG_INF;
               next.regs.set(
                 rNorm,
-                retSpec.min === hiLim && Number.isFinite(hiLim)
-                  ? { kind: "const", value: retSpec.min }
-                  : { kind: "interval", lo: clampLo(retSpec.min), hi: clampHi(hiLim) },
+                loLim === hiLim && Number.isFinite(hiLim)
+                  ? { kind: "const", value: loLim }
+                  : { kind: "interval", lo: clampLo(loLim), hi: clampHi(hiLim) },
               );
             } else if (retSpec.kind === "ptr_alias") {
               next.regs.set(rNorm, getReg(state, isa, normReg(isa, retSpec.same_as_param), curDepth));
@@ -1914,7 +2014,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const rawVal = getReg(state, isa, aReg, curDepth);
           if (rawVal.kind === "ptr" && rawVal.region === "stack") {
             passedCallerStackPtr = true;
-            const safeSlice = computeSafeCallerStackSlice(rawVal.lo, rawVal.hi, curDepth, state.savedSlots);
+            const safeSlice = computeSafeCallerStackSlice(rawVal.lo, rawVal.hi, curDepth, state.savedSlots, state.initStackBytes);
             if (safeSlice !== null) {
               const sliceId = nextCallerSliceId;
               nextCallerSliceId += 1;
@@ -1963,8 +2063,15 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               else {
                 const lo = Math.max(pSl.lo, nSl.lo);
                 const hi = Math.min(pSl.hi, nSl.hi);
-                if (lo < hi) prevSum.callerStackSlices.set(id, { lo, hi });
-                else prevSum.callerStackSlices.delete(id);
+                if (lo < hi) {
+                  const initBytes = new Set<number>();
+                  for (const off of pSl.initBytes) {
+                    if (off >= lo && off < hi && nSl.initBytes.has(off)) initBytes.add(off);
+                  }
+                  prevSum.callerStackSlices.set(id, { lo, hi, initBytes });
+                } else {
+                  prevSum.callerStackSlices.delete(id);
+                }
               }
             }
           }
@@ -2066,6 +2173,49 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         }
         return finalizeStep(next);
       }
+      // Strict read check for EVERY x86-64 POP form (register POP AND memory POP):
+      // POP always reads 8 bytes from [rsp, rsp + 8) = [-curDepth, -curDepth + 8) BEFORE incrementing RSP.
+      if (isX64Pop && strictReadSafety && enforceChecks) {
+        totalReadsChecked += 1;
+        if (curDepth < 8) {
+          return fail(
+            "core-unproved-read",
+            insn.offset,
+            `pop at 0x${insn.offset.toString(16)} reads [${String(-curDepth)}, ${String(-curDepth + 8)}) outside allocated stack frame`,
+          );
+        }
+        const popRestoringCallee =
+          isRegPop &&
+          state.restorableSlots.get(curDepth) === normalizeX64Reg(insn.writesRegs[0]!);
+        if (!popRestoringCallee) {
+          const pChk = checkReadableRange(
+            { kind: "ptr", region: "stack", lo: -curDepth, hi: -curDepth, allocId: -1 },
+            8,
+            null,
+            curDepth,
+            state.savedSlots,
+            state.liveAllocs,
+            makeReadCtx(false, true),
+          );
+          if (!pChk.ok) {
+            return fail(
+              "core-unproved-read",
+              insn.offset,
+              `pop source [rsp, rsp+8) at 0x${insn.offset.toString(16)} failed strict read safety: ${pChk.reason}`,
+            );
+          }
+        } else {
+          for (let off = -curDepth; off < -curDepth + 8; off++) {
+            if (!state.initStackBytes.has(off)) {
+              return fail(
+                "core-unproved-read",
+                insn.offset,
+                `pop source byte at stack offset ${String(off)} at 0x${insn.offset.toString(16)} is not proved initialized`,
+              );
+            }
+          }
+        }
+      }
       if (isRegPop) {
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
         const restored = state.restorableSlots.get(curDepth);
@@ -2155,7 +2305,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         }
       }
 
-      // Register-indexed memory BTS/BTR/BTC adds signed `floor(bit_offset / opWidth) * (opWidth / 8)`
+      // Register-indexed memory BT/BTS/BTR/BTC adds signed `floor(bit_offset / opWidth) * (opWidth / 8)`
       // to the base address, which can land arbitrarily far outside the base region; fail closed.
       if (
         isa === "x86_64" &&
@@ -2176,6 +2326,21 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         next.restorableSlots.clear();
         next.cmpFact = null;
         return finalizeStep(next);
+      }
+      if (
+        strictReadSafety &&
+        enforceChecks &&
+        isa === "x86_64" &&
+        insn.opClass === "bittest" &&
+        insn.srcReg !== null &&
+        insn.memAccess.some((m) => m.kind === "read")
+      ) {
+        totalReadsChecked += 1;
+        return fail(
+          "core-unproved-read",
+          insn.offset,
+          `register-indexed memory bit-test '${insn.opName}' at 0x${insn.offset.toString(16)} applies a signed bit-offset address displacement not proved in bounds`,
+        );
       }
 
       // Strict full read safety (when enabled): check EVERY explicit/implicit memory read including RMW!
@@ -2295,6 +2460,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             ) {
               next.stackVals.set(-addr.lo, degradeForStackSpill(getReg(state, isa, insn.srcReg, curDepth)));
             }
+          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi) {
+            const curSlice = next.callerStackSlices.get(addr.allocId);
+            if (curSlice !== undefined) {
+              const updatedInit = new Set<number>(curSlice.initBytes);
+              markInitializedStackBytes(updatedInit, addr.lo, ma.width);
+              next.callerStackSlices.set(addr.allocId, { lo: curSlice.lo, hi: curSlice.hi, initBytes: updatedInit });
+            }
           } else if (addr.kind !== "ptr") {
             next.stackVals.clear();
             next.savedSlots.clear();
@@ -2340,6 +2512,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           }
         } else if (
           op === "test" &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.immediate === null &&
           insn.readsRegs.length === 2 &&
@@ -2348,6 +2521,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           next.cmpFact = makeCmpFact(normReg(isa, insn.readsRegs[0]!), 0, true);
         } else if (
           (op === "cmp" || op === "subs") &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.srcWidth === 64 &&
           !insn.operandModifier &&
@@ -2356,7 +2530,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const r0 = normReg(isa, insn.readsRegs[0]!);
           if (insn.immediate !== null && insn.readsRegs.length === 1) {
             next.cmpFact = makeCmpFact(r0, insn.immediate, false);
-          } else if (insn.readsRegs.length >= 2) {
+          } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
             next.cmpFact = r1Val.kind === "const" ? makeCmpFact(r0, r1Val.value, false) : null;
           } else {
@@ -2399,7 +2573,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ma = insn.memAccess[0]!;
             next.regs.set(
               dst,
-              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length),
+              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa),
             );
           }
         } else if (isa === "aarch64" && (op === "adrp" || op === "adr") && insn.immediate !== null) {
@@ -2407,7 +2581,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             op === "adrp"
               ? Math.floor((CORE_BASE_VA + insn.offset) / 4096) * 4096 + insn.immediate
               : CORE_BASE_VA + insn.offset + insn.immediate;
-          next.regs.set(dst, resolvePcRelRodata(targetVa));
+          next.regs.set(dst, resolvePcRelRodata(targetVa, rodataBaseVa, rodataEndVa));
         } else if (
           (op === "mov" || op === "movzx" || op === "movz" || op === "ldr" || op === "ldrb") &&
           insn.memAccess.length === 1 &&

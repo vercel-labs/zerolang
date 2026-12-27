@@ -121,6 +121,7 @@ import {
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "./foreign/abi.ts";
+import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
@@ -843,6 +844,42 @@ function symbolsCommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
+function syscallsInventoryCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const matchArg = flagValue(args, "--match");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("syscalls-inventory needs --elf <path>");
+  }
+
+  const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+
+  const report = buildForeignSyscallInventory(read.bytes, matchArg);
+  if (report.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
@@ -966,8 +1003,8 @@ function verifyCommand(args: readonly string[]): number {
       }
       const known =
         arch.id === "linux-aarch64"
-          ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1, zerolang-kernel-avx512-v1";
+          ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-stream-arm64-v1, zerolang-neon-arm64-v1"
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1, zerolang-kernel-avx512-v1";
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
@@ -3329,6 +3366,9 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "symbols") {
     return symbolsCommand(args.slice(1));
+  }
+  if (command === "syscalls-inventory") {
+    return syscallsInventoryCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {

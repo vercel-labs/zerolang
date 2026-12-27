@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { validateDepsManifest } from "./deps.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -440,6 +441,22 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
       });
     }
+    if (entry.path === "deps.json") {
+      const dParsed = parseJson(data.toString("utf8"));
+      if (!dParsed.ok) {
+        issues.push({ path: "files.deps.json", message: `invalid JSON: ${dParsed.message}` });
+      } else {
+        const dCheck = validateDepsManifest(dParsed.value, manifest.id, manifest.version);
+        if (!dCheck.ok) {
+          for (const err of dCheck.errors) {
+            issues.push({
+              path: "files.deps.json" + (err.path.length > 0 ? "." + err.path : ""),
+              message: err.message,
+            });
+          }
+        }
+      }
+    }
     if (isV2 && entry.path.startsWith("contracts/") && entry.path.endsWith(".json")) {
       const cParsed = parseJson(data.toString("utf8"));
       if (!cParsed.ok) {
@@ -591,6 +608,28 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       } else {
         loadedCodeBin = loaded.data;
       }
+    }
+  }
+  let hasSealedDeps = false;
+  for (let i = 0; i < manifest.files.length; i++) {
+    if (manifest.files[i]!.path === "deps.json") {
+      hasSealedDeps = true;
+      break;
+    }
+  }
+  if (!hasSealedDeps) {
+    let unsealedDeps = false;
+    try {
+      lstatSync(join(dirPath, "deps.json"));
+      unsealedDeps = true;
+    } catch {
+      unsealedDeps = false;
+    }
+    if (unsealedDeps) {
+      issues.push({
+        path: "files.deps.json",
+        message: "deps.json exists in bundle directory but is not sealed in manifest.json",
+      });
     }
   }
   if (decodedCodeHex !== null && loadedCodeBin !== null) {

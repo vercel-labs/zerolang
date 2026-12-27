@@ -1473,3 +1473,50 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   assert.equal(rArmSpill.ok, false);
   if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-host-buffer");
 });
+
+test("security review: x64 memory-address register compares never refine TOP into forged store bounds", () => {
+  // 1. `cmp qword [rax], 16; jae .done; mov byte [rcx + rax], 0; .done: ret`
+  //    Compares memory at `[rax]` against 16, NOT `rax` itself; `rax` is TOP and must NOT be narrowed to [0, 15].
+  const cmpMemImm = [
+    0x48, 0x8b, 0x4f, 0x28,       // 00: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x01,             // 04: mov rax, [rcx]        ; TOP
+    0x48, 0x83, 0x38, 0x10,       // 07: cmp qword [rax], 16
+    0x73, 0x04,                   // 0b: jae +4 -> 0x11 (.done)
+    0xc6, 0x04, 0x01, 0x00,       // 0d: mov byte [rcx + rax], 0
+    0xc3,                         // 11: ret
+  ];
+  const rCmpMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpMemImm, allowedHostSlots: [] });
+  assert.equal(rCmpMem.ok, false, "cmp qword [rax], 16 must NOT refine TOP register rax");
+  if (!rCmpMem.ok) assert.equal(rCmpMem.code, "core-unproved-store");
+
+  // 2. `test qword [rax], rax; js .done; cmp rax, 16; jge .done; mov byte [rcx + rax], 0; .done: ret`
+  //    Tests `(*rax) & rax`, NOT `rax & rax`; must NOT refine `rax >= 0`.
+  const testMemReg = [
+    0x48, 0x8b, 0x4f, 0x28,       // 00: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x01,             // 04: mov rax, [rcx]        ; TOP
+    0x48, 0x85, 0x00,             // 07: test qword [rax], rax
+    0x78, 0x0a,                   // 0a: js +10 -> 0x16 (.done)
+    0x48, 0x83, 0xf8, 0x10,       // 0c: cmp rax, 16
+    0x7d, 0x04,                   // 10: jge +4 -> 0x16 (.done)
+    0xc6, 0x04, 0x01, 0x00,       // 12: mov byte [rcx + rax], 0
+    0xc3,                         // 16: ret
+  ];
+  const rTestMem = verifyWriteSafety({ isa: "x86_64", bytes: testMemReg, allowedHostSlots: [] });
+  assert.equal(rTestMem.ok, false, "test qword [rax], rax must NOT refine TOP register rax >= 0");
+  if (!rTestMem.ok) assert.equal(rTestMem.code, "core-unproved-store");
+
+  // 3. `mov edx, 16; cmp rax, qword [rdx]; jae .done; mov byte [rcx + rax], 0; .done: ret`
+  //    Compares `rax` against `*rdx`, NOT `rdx = 16`; must NOT refine `rax` to [0, 15].
+  const cmpRegMem = [
+    0x48, 0x8b, 0x4f, 0x28,       // 00: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x01,             // 04: mov rax, [rcx]        ; TOP
+    0xba, 0x10, 0x00, 0x00, 0x00, // 07: mov edx, 16           ; const 16
+    0x48, 0x3b, 0x02,             // 0c: cmp rax, qword [rdx]
+    0x73, 0x04,                   // 0f: jae +4 -> 0x15 (.done)
+    0xc6, 0x04, 0x01, 0x00,       // 11: mov byte [rcx + rax], 0
+    0xc3,                         // 15: ret
+  ];
+  const rCmpRegMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpRegMem, allowedHostSlots: [] });
+  assert.equal(rCmpRegMem.ok, false, "cmp rax, qword [rdx] must NOT refine TOP register rax using address-reg rdx const");
+  if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-store");
+});

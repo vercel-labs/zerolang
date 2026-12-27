@@ -8,12 +8,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
 import { ARM64_FP_MNEMONICS, X64_SSE_FP_MNEMONICS } from "../../src/experimental/prove/smt-fp-native.ts";
 import { packBytesLeCompact, WASM_SCALAR_FP_MNEMONICS, WASM_SIMD128_FP_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-fp.ts";
 import { WASM_SIMD128_INTEGER_MEM_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-simd.ts";
-import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { buildWasmBindings, emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 import { isBitwuzlaEligible, resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
 import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "../../src/experimental/prove/fp-smt.ts";
@@ -785,6 +786,74 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
     if (trueVcs.ok && falseVcs.ok && avail.ok) {
       assert.equal(solveAllVcs(trueVcs.vcs).allUnsat, true, "low 32-bit lane of 0x100000000 converts to 0.0f");
       assert.equal(solveAllVcs(falseVcs.vcs).allUnsat, false, "false 64-bit conversion spec (2^32) MUST BE REFUTED");
+    }
+  }
+
+  // 4. WebAssembly float result/parameter binding strictness:
+  //    An i32-returning wasm function (e.g. `i32.const 3`) must NEVER bind to an f32 or f64 result
+  //    (default `ret0` or explicit hint local), and an i32 parameter must NEVER bind to an f32/f64 param!
+  const i32RetThreeWasm = buildWasmSingleFunc([0x7f], [0x7f], [0x41, 0x03]); // (param i32) (result i32) -> 3
+  for (const floatSort of ["f32", "f64"] as const) {
+    const fakeFloatRetSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "a", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: floatSort }],
+        requires: [],
+        ensures: [
+          {
+            op: "fp_bit_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "lit", sort: floatSort, v: floatSort === "f32" ? "0x00000001" : "0x0000000000000001" },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(fakeFloatRetSpec.ok, true);
+    if (fakeFloatRetSpec.ok) {
+      const vcs = emitWasm32ProofVcs(i32RetThreeWasm, "f", fakeFloatRetSpec.spec, null, false, { fpModel: "ieee" });
+      assert.equal(vcs.ok, false, `i32 ret0 must refuse binding to ${floatSort} result`);
+      if (!vcs.ok) assert.equal(vcs.code, "prove-invalid-bindings");
+
+      const bindRet = buildWasmBindings(fakeFloatRetSpec.spec, null, 1, ["i32"], ["i32"]);
+      assert.equal(bindRet.ok, false, `buildWasmBindings must refuse i32 ret0 -> ${floatSort}`);
+      if (!bindRet.ok) assert.equal(bindRet.code, "prove-invalid-bindings");
+
+      const parsedHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "wasm32",
+          ret_bindings: { r: "local0" },
+        }),
+        fakeFloatRetSpec.spec,
+      );
+      assert.equal(parsedHints.ok, true, parsedHints.ok ? "" : parsedHints.message);
+      if (parsedHints.ok) {
+        const bindLocalRet = buildWasmBindings(fakeFloatRetSpec.spec, parsedHints.hints, 1, ["i32"], ["i32"]);
+        assert.equal(bindLocalRet.ok, false, `buildWasmBindings must refuse hinted i32 local0 -> ${floatSort} return`);
+        if (!bindLocalRet.ok) assert.equal(bindLocalRet.code, "prove-invalid-bindings");
+      }
+
+      const fakeFloatParamSpec = parseAndValidateSpec(
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "a", kind: "float", sort: floatSort }],
+          returns: [{ name: "r", sort: "u32" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 3 } }],
+        }),
+        null,
+      );
+      assert.equal(fakeFloatParamSpec.ok, true);
+      if (fakeFloatParamSpec.ok) {
+        const bindParam = buildWasmBindings(fakeFloatParamSpec.spec, null, 1, ["i32"], ["i32"]);
+        assert.equal(bindParam.ok, false, `buildWasmBindings must refuse i32 local0 -> ${floatSort} param`);
+        if (!bindParam.ok) assert.equal(bindParam.code, "prove-invalid-bindings");
+      }
+
+      const okBind = buildWasmBindings(fakeFloatRetSpec.spec, null, 1, [floatSort], ["i32"]);
+      assert.equal(okBind.ok, true, `buildWasmBindings must accept matching ${floatSort} ret0 -> ${floatSort}`);
     }
   }
 });

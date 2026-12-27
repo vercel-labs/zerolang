@@ -728,3 +728,172 @@ test("strictReadSafety fails closed on arbitrary reads, uninitialized stack read
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no speculative host/catalog init, caller_stack strict init, POP [rsp,rsp+8) strict reads, and memory BT refusal", () => {
+  const x64Memcpy = loadCatalogFixture("core/memcpy@0.0.0");
+
+  // (a) Calling core/memcpy with rdx = 65537 (> profile.maxInputBytes = 65536) MUST fail closed!
+  //   00: mov r12, [rdi+40] (scratch = 64 KiB)
+  //   04: mov rdi, r12; lea rsi, [r12+16]; mov edx, 65537; call memcpy; xor edi, edi; call host_exit
+  //   (Allocate 131072 B via host_mem_alloc? Even simpler: check with alloc(131072) or check profile limit directly!)
+  //   Use host_mem_alloc(131072) so buffer IS 131072 B, proving the rejection is purely profile.max_copy_bytes = 65536!
+  const overProfileMain: number[] = [];
+  overProfileMain.push(0xbf, 0x00, 0x00, 0x02, 0x00); // mov edi, 131072
+  overProfileMain.push(...x64Call(overProfileMain.length, slotOffset(4))); // host_mem_alloc -> rax
+  overProfileMain.push(0x48, 0x85, 0xc0); // test rax, rax
+  overProfileMain.push(0x78, 0x1c); // js .exit
+  overProfileMain.push(0x48, 0x89, 0xc7); // mov rdi, rax (dst = alloc[0..131072))
+  overProfileMain.push(0x48, 0x89, 0xc6); // mov rsi, rax (src)
+  overProfileMain.push(0xba, 0x01, 0x00, 0x01, 0x00); // mov edx, 65537 (> 65536 profile.max_copy_bytes!)
+  const memcpyCallPos = overProfileMain.length;
+  overProfileMain.push(0xe8, 0, 0, 0, 0); // patched below
+  overProfileMain.push(0x31, 0xff); // xor edi, edi
+  overProfileMain.push(...x64Call(overProfileMain.length, slotOffset(0))); // host_exit
+  const memcpyOffA = overProfileMain.length;
+  const patchedCallA = x64Call(memcpyCallPos, memcpyOffA);
+  for (let i = 0; i < 5; i++) overProfileMain[memcpyCallPos + i] = patchedCallA[i]!;
+  // Fix js displacement (disp8 at index 14, next IP = 15) to xor edi, edi (offset memcpyCallPos + 5)
+  overProfileMain[14] = (memcpyCallPos + 5) - 15;
+  const composedA = [...overProfileMain, ...x64Memcpy.bytes];
+  const rA = verifyComposedCore({
+    isa: "x86_64",
+    bytes: composedA,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+    placements: [{ rangeStart: memcpyOffA, rangeEnd: composedA.length, entryOffset: memcpyOffA, contract: x64Memcpy.contract }],
+  });
+  assert.equal(rA.ok, false);
+  if (!rA.ok) assert.equal(rA.code, "core-unproved-contract-call");
+
+  // (b1) Fixed-size host output (`host_fstat(1, rsp)`) must NOT mark stack initialized on potential failure!
+  const hostOutRead: number[] = [];
+  hostOutRead.push(0x48, 0x83, 0xec, 0x38); // sub rsp, 56 (48 B HostStat + align)
+  hostOutRead.push(0xbf, 0x01, 0x00, 0x00, 0x00); // mov edi, 1
+  hostOutRead.push(0x48, 0x89, 0xe6); // mov rsi, rsp
+  hostOutRead.push(...x64Call(hostOutRead.length, slotOffset(14))); // host_fstat (slot 14, ptr_w fixed 48 B)
+  hostOutRead.push(0x48, 0x8b, 0x04, 0x24); // mov rax, [rsp] (may be uninit if host_fstat failed!)
+  hostOutRead.push(0x48, 0x83, 0xc4, 0x38); // add rsp, 56
+  hostOutRead.push(0x31, 0xff); // xor edi, edi
+  hostOutRead.push(...x64Call(hostOutRead.length, slotOffset(0)));
+  const rB1 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: hostOutRead,
+    allowedHostSlots: ["host_exit", "host_fstat"],
+    strictReadSafety: true,
+  });
+  assert.equal(rB1.ok, false);
+  if (!rB1.ok) assert.equal(rB1.code, "core-uninitialized-read");
+
+  // (b2) Placed catalog writable span (`core/memcpy` writing into stack) must NOT speculatively mark stack initialized!
+  const catOutMain: number[] = [];
+  catOutMain.push(0x48, 0x8b, 0x6f, 0x28); // mov rbp, [rdi+40] (scratch)
+  catOutMain.push(0x48, 0x83, 0xec, 0x18); // sub rsp, 24
+  catOutMain.push(0x48, 0x89, 0xe7); // mov rdi, rsp (dst = uninit stack[0..8))
+  catOutMain.push(0x48, 0x89, 0xee); // mov rsi, rbp (src = scratch[0..8))
+  catOutMain.push(0xba, 0x08, 0x00, 0x00, 0x00); // mov edx, 8
+  const cPosB2 = catOutMain.length;
+  catOutMain.push(0xe8, 0, 0, 0, 0);
+  catOutMain.push(0x48, 0x8b, 0x04, 0x24); // mov rax, [rsp] (strict read after catalog write!)
+  catOutMain.push(0x48, 0x83, 0xc4, 0x18); // add rsp, 24
+  catOutMain.push(0x31, 0xff);
+  catOutMain.push(...x64Call(catOutMain.length, slotOffset(0)));
+  const memcpyOffB2 = catOutMain.length;
+  const pCallB2 = x64Call(cPosB2, memcpyOffB2);
+  for (let i = 0; i < 5; i++) catOutMain[cPosB2 + i] = pCallB2[i]!;
+  const composedB2 = [...catOutMain, ...x64Memcpy.bytes];
+  const rB2 = verifyComposedCore({
+    isa: "x86_64",
+    bytes: composedB2,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: memcpyOffB2, rangeEnd: composedB2.length, entryOffset: memcpyOffB2, contract: x64Memcpy.contract }],
+  });
+  assert.equal(rB2.ok, false);
+  if (!rB2.ok) assert.equal(rB2.code, "core-uninitialized-read");
+
+  // (c) Helper reading an UNINITIALIZED borrowed `caller_stack` byte MUST fail under strictReadSafety,
+  // while reading an INITIALIZED borrowed `caller_stack` byte MUST pass!
+  const makeCallerStackProg = (initBeforeCall: boolean): number[] => {
+    const main: number[] = [];
+    main.push(0x48, 0x83, 0xec, 0x18); // sub rsp, 24
+    if (initBeforeCall) {
+      main.push(0x48, 0xc7, 0x04, 0x24, 0x2a, 0x00, 0x00, 0x00); // mov qword [rsp], 42
+    }
+    main.push(0x48, 0x89, 0xe7); // mov rdi, rsp
+    const cPos = main.length;
+    main.push(0xe8, 0, 0, 0, 0); // call helper
+    main.push(0x48, 0x83, 0xc4, 0x18); // add rsp, 24
+    main.push(0x31, 0xff);
+    main.push(...x64Call(main.length, slotOffset(0)));
+    const helperOff = main.length;
+    const pc = x64Call(cPos, helperOff);
+    for (let i = 0; i < 5; i++) main[cPos + i] = pc[i]!;
+    // helper: mov rax, [rdi]; ret
+    main.push(0x48, 0x8b, 0x07, 0xc3);
+    return main;
+  };
+  const rCUninit = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: makeCallerStackProg(false),
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    deferCalleeSpillCheck: true,
+  });
+  assert.equal(rCUninit.ok, false);
+  if (!rCUninit.ok) assert.equal(rCUninit.code, "core-unproved-read");
+
+  const rCInit = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: makeCallerStackProg(true),
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    deferCalleeSpillCheck: true,
+  });
+  assert.equal(rCInit.ok, true, rCInit.ok ? "" : rCInit.message);
+
+  // (d) Register POP from uninitialized `[rsp, rsp+8)` MUST fail under strictReadSafety!
+  const uninitRegPop: number[] = [];
+  uninitRegPop.push(0x48, 0x83, 0xec, 0x08); // sub rsp, 8 (uninitialized!)
+  uninitRegPop.push(0x58); // pop rax (reads uninit [rsp, rsp+8)!)
+  uninitRegPop.push(0x31, 0xff);
+  uninitRegPop.push(...x64Call(uninitRegPop.length, slotOffset(0)));
+  const rD = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: uninitRegPop,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rD.ok, false);
+  if (!rD.ok) assert.equal(rD.code, "core-unproved-read");
+
+  // (e) Memory POP (`pop qword [scratch]`) from uninitialized `[rsp, rsp+8)` MUST fail under strictReadSafety!
+  const uninitMemPop: number[] = [];
+  uninitMemPop.push(0x48, 0x8b, 0x77, 0x28); // mov rsi, [rdi+40] (scratch)
+  uninitMemPop.push(0x48, 0x83, 0xec, 0x08); // sub rsp, 8 (uninitialized!)
+  uninitMemPop.push(0x8f, 0x06); // pop qword [rsi]
+  uninitMemPop.push(0x31, 0xff);
+  uninitMemPop.push(...x64Call(uninitMemPop.length, slotOffset(0)));
+  const rE = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: uninitMemPop,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rE.ok, false);
+  if (!rE.ok) assert.equal(rE.code, "core-unproved-read");
+
+  // (f) Register-indexed memory `bt [scratch], rax` MUST fail under strictReadSafety!
+  const regBtMem: number[] = [];
+  regBtMem.push(0x48, 0x8b, 0x77, 0x28); // mov rsi, [rdi+40] (scratch)
+  regBtMem.push(0xb8, 0x00, 0x00, 0x10, 0x00); // mov eax, 0x100000 (huge bit index!)
+  regBtMem.push(0x48, 0x0f, 0xa3, 0x06); // bt qword [rsi], rax
+  regBtMem.push(0x31, 0xff);
+  regBtMem.push(...x64Call(regBtMem.length, slotOffset(0)));
+  const rF = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: regBtMem,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rF.ok, false);
+  if (!rF.ok) assert.equal(rF.code, "core-unproved-read");
+});
