@@ -486,3 +486,82 @@ test("foreign clang: trace-elf --unverified --elf-mode dynamic-pie hits symbol b
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("foreign clang: fuzz --elf --assert-stdout-not-contains / --assert-stdout-contains / --assert-exit catches silent corruption and shrinks input", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-oracle-"));
+  try {
+    const bin = compilePie(
+      dir,
+      "silent_corrupt",
+      [
+        "#include <stdio.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  unsigned char buf[64];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  for (ssize_t i = 0; i < n; i++) {",
+        '    if (buf[i] == \'X\') { puts("CORRUPTED"); return 0; }',
+        "  }",
+        '  puts("INTACT");',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const seedPath = join(dir, "seed.bin");
+    writeFileSync(seedPath, "abXcd");
+
+    // 1. Without oracle, exit 0 is not a crash.
+    const noOracle = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+    ]);
+    assert.equal(noOracle.status, 0, noOracle.stderr + noOracle.stdout);
+    assert.equal((JSON.parse(noOracle.stdout) as { crashes: number }).crashes, 0);
+
+    // 2. With --assert-stdout-not-contains CORRUPTED, silent corruption is flagged & shrunk to "58" ('X').
+    const forbidden = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+      "--assert-stdout-not-contains", "CORRUPTED",
+    ]);
+    assert.equal(forbidden.status, 1, forbidden.stderr + forbidden.stdout);
+    const fJson = JSON.parse(forbidden.stdout) as { ok: boolean; crashes: number; faults: { faultClass: string; input: string }[] };
+    assert.equal(fJson.ok, false);
+    assert.equal(fJson.crashes, 1);
+    assert.equal(fJson.faults[0]!.faultClass, "oracle-stdout-forbidden:0");
+    assert.equal(fJson.faults[0]!.input, "58");
+
+    // 3. With --assert-stdout-contains INTACT, missing expected output is also flagged & shrunk to "58".
+    const required = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+      "--assert-stdout-contains", "INTACT",
+    ]);
+    assert.equal(required.status, 1, required.stderr + required.stdout);
+    assert.equal((JSON.parse(required.stdout) as { faults: { input: string }[] }).faults[0]!.input, "58");
+
+    // 4. Truncated stdout under --assert-stdout-not-contains fails closed (oracle-stdout-truncated).
+    const truncRes = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "2", "--max-input", "8",
+      "--stdout-cap", "4",
+      "--assert-stdout-not-contains", "NEVER_PRINTED",
+    ]);
+    assert.equal(truncRes.status, 1, truncRes.stderr + truncRes.stdout);
+    const truncJson = JSON.parse(truncRes.stdout) as { ok: boolean; crashes: number; faults: { faultClass: string }[] };
+    assert.equal(truncJson.ok, false);
+    assert.equal(truncJson.crashes, 1);
+    assert.equal(truncJson.faults[0]!.faultClass, "oracle-stdout-truncated");
+
+    // 5. Negative bounds fail closed with exit 2.
+    assert.equal(runCli(["fuzz", "--elf", bin, "--assert-exit", "999"]).status, 2);
+    assert.equal(runCli(["fuzz", "--elf", bin, "--assert-stdout-contains", ""]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

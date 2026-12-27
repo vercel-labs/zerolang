@@ -1966,6 +1966,9 @@ function wasmFuzzCommand(args: readonly string[]): number {
   const argv: string[] = [];
   let fixtureDir: string | null = null;
   let wasiTestSeed: number | null = null;
+  const assertStdoutContains: string[] = [];
+  const assertStdoutNotContains: string[] = [];
+  let assertExit: number | null = null;
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -2060,6 +2063,25 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
       wasiTestSeed = n;
+    } else if (flag === "--assert-stdout-contains") {
+      const v = takeVal();
+      if (v === null || v.length === 0 || v.length > 256) {
+        return failUsage("--assert-stdout-contains must be 1..256 bytes");
+      }
+      if (assertStdoutContains.length >= 16) return failUsage("at most 16 --assert-stdout-contains flags allowed");
+      assertStdoutContains.push(v);
+    } else if (flag === "--assert-stdout-not-contains") {
+      const v = takeVal();
+      if (v === null || v.length === 0 || v.length > 256) {
+        return failUsage("--assert-stdout-not-contains must be 1..256 bytes");
+      }
+      if (assertStdoutNotContains.length >= 16) return failUsage("at most 16 --assert-stdout-not-contains flags allowed");
+      assertStdoutNotContains.push(v);
+    } else if (flag === "--assert-exit") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0 || n > 255) return failUsage("--assert-exit must be an integer between 0 and 255");
+      assertExit = n;
     } else {
       return failUsage("unknown flag " + flag);
     }
@@ -2135,6 +2157,10 @@ function wasmFuzzCommand(args: readonly string[]): number {
     argv: argv.length > 0 ? argv : undefined,
     fixtureDir,
     wasiTestSeed,
+    oracle:
+      assertStdoutContains.length > 0 || assertStdoutNotContains.length > 0 || assertExit !== null
+        ? { assertStdoutContains, assertStdoutNotContains, assertExit }
+        : null,
   });
   if (result.kind === "refusal") {
     const refusal: { ok: boolean; code: string; message: string; line?: number } = {
@@ -2714,6 +2740,35 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
       explicitAllowSyscalls = true;
+    } else if (flag === "--assert-stdout-contains") {
+      if (value.length === 0 || value.length > 256) {
+        return fuzzUsage("--assert-stdout-contains must be 1..256 bytes");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      const list = options.oracle.assertStdoutContains as string[];
+      if (list.length >= 16) return fuzzUsage("at most 16 --assert-stdout-contains flags allowed");
+      list.push(value);
+    } else if (flag === "--assert-stdout-not-contains") {
+      if (value.length === 0 || value.length > 256) {
+        return fuzzUsage("--assert-stdout-not-contains must be 1..256 bytes");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      const list = options.oracle.assertStdoutNotContains as string[];
+      if (list.length >= 16) return fuzzUsage("at most 16 --assert-stdout-not-contains flags allowed");
+      list.push(value);
+    } else if (flag === "--assert-exit") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 0 || count > 255) {
+        return fuzzUsage("--assert-exit must be an integer between 0 and 255");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      options.oracle.assertExit = count;
     } else if (flag === "--elf-mode") {
       if (value !== "strict" && value !== "static-pie" && value !== "dynamic-pie") {
         return fuzzUsage("unknown --elf-mode " + value + " (expected strict, static-pie, or dynamic-pie)");
