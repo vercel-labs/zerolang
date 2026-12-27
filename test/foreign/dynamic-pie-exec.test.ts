@@ -454,3 +454,187 @@ test("foreign clang: trace-elf --unverified --elf-mode dynamic-pie hits symbol b
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("foreign clang: opt-in runtime-libc-threads enables pthread workers across run-elf, fuzz, and trace-elf while blocking default clone, fork, and namespaces", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-threads-"));
+  try {
+    const compileThreadedPie = (name: string, src: string): string => {
+      const cPath = join(dir, `${name}.c`);
+      const outPath = join(dir, name);
+      writeFileSync(cPath, src);
+      const cc = spawnSync("clang", ["-O1", "-fPIE", "-pie", "-pthread", "-o", outPath, cPath], { encoding: "utf8" });
+      assert.equal(cc.status, 0, cc.stderr);
+      return outPath;
+    };
+
+    // 1. Positive: pthread worker program succeeds under --allow-syscalls runtime-libc-threads.
+    const mtBin = compileThreadedPie(
+      "mt_sum",
+      [
+        "#include <pthread.h>",
+        "#include <stdio.h>",
+        "#include <stdint.h>",
+        "__attribute__((noinline)) static void *worker_fn(void *arg) {",
+        "  intptr_t v = (intptr_t)arg;",
+        "  return (void *)(v * 3);",
+        "}",
+        "int main(void) {",
+        "  pthread_t t1, t2;",
+        "  void *r1 = NULL, *r2 = NULL;",
+        "  if (pthread_create(&t1, NULL, worker_fn, (void *)10) != 0) return 2;",
+        "  if (pthread_create(&t2, NULL, worker_fn, (void *)11) != 0) return 3;",
+        "  pthread_join(t1, &r1);",
+        "  pthread_join(t2, &r2);",
+        '  printf("%ld\\n", (long)((intptr_t)r1 + (intptr_t)r2));',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    const runOk = runCli([
+      "run-elf",
+      "--elf", mtBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+    ]);
+    assert.equal(runOk.status, 0, runOk.stderr + runOk.stdout);
+    const runOkJson = JSON.parse(runOk.stdout) as { ok: boolean; outcome: string; stdout: string };
+    assert.equal(runOkJson.ok, true);
+    assert.equal(runOkJson.outcome, "exited");
+    assert.equal(Buffer.from(runOkJson.stdout, "hex").toString("utf8"), "63\n");
+
+    // 2. Negative: same pthread binary fails closed with seccomp under default runtime-libc (opt-in required).
+    const runDef = runCli([
+      "run-elf",
+      "--elf", mtBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(runDef.status, 0);
+    assert.equal((JSON.parse(runDef.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 3. Positive: trace-elf --allow-syscalls runtime-libc-threads hits hardware breakpoint inside worker thread!
+    const traceOk = runCli([
+      "trace-elf",
+      "--elf", mtBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--rss-bytes", "268435456",
+      "--break", "sym:worker_fn",
+    ]);
+    assert.equal(traceOk.status, 0, traceOk.stderr + traceOk.stdout);
+    const traceJson = JSON.parse(traceOk.stdout) as {
+      ok: boolean;
+      code: string;
+      events: { kind: string }[];
+      stdoutHex: string;
+    };
+    assert.equal(traceJson.ok, true);
+    assert.equal(traceJson.code, "traced");
+    assert.ok(traceJson.events.some((e) => e.kind === "breakpoint"), "expected breakpoint hit inside worker_fn");
+    assert.equal(Buffer.from(traceJson.stdoutHex, "hex").toString("utf8"), "63\n");
+
+    // 4. Positive: fuzz --elf catches & shrinks a worker-thread crash under runtime-libc-threads.
+    const mtCrashBin = compileThreadedPie(
+      "mt_crash",
+      [
+        "#include <pthread.h>",
+        "#include <unistd.h>",
+        "static unsigned char g_byte = 0;",
+        "static void *crash_worker(void *arg) {",
+        "  (void)arg;",
+        "  if (g_byte == 'Z') { volatile int *p = (volatile int *)0; *p = 1; }",
+        "  return NULL;",
+        "}",
+        "int main(void) {",
+        "  unsigned char buf[16];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  if (n > 0) g_byte = buf[0];",
+        "  pthread_t t;",
+        "  if (pthread_create(&t, NULL, crash_worker, NULL) != 0) return 2;",
+        "  pthread_join(t, NULL);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const seedPath = join(dir, "z.seed");
+    writeFileSync(seedPath, "Zabc");
+    const fuzzRes = runCli([
+      "fuzz",
+      "--elf", mtCrashBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+      "--stdin-seed", seedPath,
+      "--iterations", "3",
+      "--max-input", "8",
+    ]);
+    assert.equal(fuzzRes.status, 1, fuzzRes.stderr + fuzzRes.stdout);
+    const fuzzJson = JSON.parse(fuzzRes.stdout) as { ok: boolean; crashes: number; faults: { input: string }[] };
+    assert.equal(fuzzJson.ok, false);
+    assert.ok(fuzzJson.crashes >= 1);
+    assert.equal(fuzzJson.faults[0]!.input, "5a");
+
+    // 5. Negative: fork() is STILL refused with seccomp even under runtime-libc-threads.
+    const forkBin = compileThreadedPie(
+      "bad_fork",
+      [
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  pid_t p = fork();",
+        "  if (p == 0) _exit(0);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const forkRes = runCli([
+      "run-elf",
+      "--elf", forkBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(forkRes.status, 0);
+    assert.equal((JSON.parse(forkRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 6. Negative: clone with CLONE_NEWUSER is STILL refused with seccomp even under runtime-libc-threads.
+    const nsCloneBin = compileThreadedPie(
+      "bad_ns_clone",
+      [
+        "#define _GNU_SOURCE",
+        "#include <sched.h>",
+        "#include <sys/syscall.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  syscall(SYS_clone, CLONE_VM | CLONE_THREAD | CLONE_SIGHAND | CLONE_NEWUSER, 0, 0, 0, 0);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const nsCloneRes = runCli([
+      "run-elf",
+      "--elf", nsCloneBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(nsCloneRes.status, 0);
+    assert.equal((JSON.parse(nsCloneRes.stdout) as { outcome: string }).outcome, "seccomp");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

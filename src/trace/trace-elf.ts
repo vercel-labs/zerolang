@@ -731,9 +731,11 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
   }
 
   let explicitAllowSyscalls: string[] | null = null;
-  if (opts.allowSyscalls !== undefined && opts.allowSyscalls !== null && opts.allowSyscalls.trim().length > 0 && opts.allowSyscalls.trim() !== "elf-static") {
-    explicitAllowSyscalls = opts.allowSyscalls
-      .trim()
+  const trimmedAllow = opts.allowSyscalls !== undefined && opts.allowSyscalls !== null ? opts.allowSyscalls.trim() : "";
+  const isNamedDynamicProfile =
+    opts.elfMode === "dynamic-pie" && (trimmedAllow === "runtime-libc" || trimmedAllow === "runtime-libc-threads");
+  if (trimmedAllow.length > 0 && trimmedAllow !== "elf-static" && !isNamedDynamicProfile) {
+    explicitAllowSyscalls = trimmedAllow
       .split(/[,\s]+/)
       .filter((s) => s.length > 0);
   }

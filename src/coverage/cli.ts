@@ -1725,6 +1725,7 @@ const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
 const REMAP_DISALLOWED_PROFILES: readonly string[] = [
   "elf-static",
   "runtime-libc",
+  "runtime-libc-threads",
   "runtime-go",
   "runtime-rust",
 ];

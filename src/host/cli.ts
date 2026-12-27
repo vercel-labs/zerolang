@@ -1581,6 +1581,7 @@ function runElfCommand(args: readonly string[]): number {
     "elf-static",
     "leaf",
     "runtime-libc",
+    "runtime-libc-threads",
     "runtime-go",
     "runtime-rust",
   ];
