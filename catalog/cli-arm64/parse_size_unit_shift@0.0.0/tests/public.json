@@ -1,0 +1,277 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "shift": 0
+      }
+    },
+    {
+      "name": "b_lower",
+      "buffers": {
+        "arg": "62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "shift": 0
+      }
+    },
+    {
+      "name": "b_upper",
+      "buffers": {
+        "arg": "42"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "shift": 0
+      }
+    },
+    {
+      "name": "k_short",
+      "buffers": {
+        "arg": "6b"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "shift": 10
+      }
+    },
+    {
+      "name": "kb_upper",
+      "buffers": {
+        "arg": "4b42"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "shift": 10
+      }
+    },
+    {
+      "name": "kib_mixed",
+      "buffers": {
+        "arg": "4b6942"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "shift": 10
+      }
+    },
+    {
+      "name": "m_short",
+      "buffers": {
+        "arg": "4d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "shift": 20
+      }
+    },
+    {
+      "name": "mib_lower",
+      "buffers": {
+        "arg": "6d6962"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "shift": 20
+      }
+    },
+    {
+      "name": "gb_upper",
+      "buffers": {
+        "arg": "4742"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "shift": 30
+      }
+    },
+    {
+      "name": "gib_mixed",
+      "buffers": {
+        "arg": "476942"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "shift": 30
+      }
+    },
+    {
+      "name": "t_short",
+      "buffers": {
+        "arg": "74"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "shift": 40
+      }
+    },
+    {
+      "name": "tib_mixed",
+      "buffers": {
+        "arg": "546942"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "shift": 40
+      }
+    },
+    {
+      "name": "bb_invalid",
+      "buffers": {
+        "arg": "6262"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "shift": -1
+      }
+    },
+    {
+      "name": "bib_invalid",
+      "buffers": {
+        "arg": "626962"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "shift": -1
+      }
+    },
+    {
+      "name": "ki_invalid",
+      "buffers": {
+        "arg": "6b69"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "shift": -1
+      }
+    },
+    {
+      "name": "too_long",
+      "buffers": {
+        "arg": "6b696262"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "shift": -1
+      }
+    }
+  ]
+}

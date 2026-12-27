@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/ansi_csi_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5d8d322ec54122e11bbbef5cebd5cca0c87d251cfbb6fb79a78956cdc0a35967",
+    "intent.md": "sha256:32d06343b55078ad5714ae0cf450f476619f352546d48a1659be950a385b628f",
+    "tests/public.json": "sha256:d8d4705889f6cb28c8928b8176226ac71f943b24feda24611b67e3cd59019a61",
+    "x86_64/code.hex": "sha256:6b8fc2b1d99174bb27004cf5f749b652c1547979f381662ec03ef366ff4551bb",
+    "x86_64/convention.md": "sha256:aa0c7178d60a746e1179e68c698ff2b4e5629cb8b093c8d2bbb15d81351191c9",
+    "x86_64/proof-card.md": "sha256:acf239f074485e2d28ccefbea947f8d7f392ede9801b1ff4ac5d310f0cdfba3a"
+  },
+  "bundle_digest": "sha256:9fde64503bb3fc1e61d74331be13f8aca6776716a08e65aceb6565ea4a4bb46d",
+  "tests_digest": "sha256:9cf5b36ee65976ca9b67faeab0f8900fd89626b84592ff09bfbd3ada7b2ad997"
+}
