@@ -1501,6 +1501,7 @@ function readElfFileBounded(path: string): ElfFileRead {
 }
 
 const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
+const MAX_HARDENING_HEX_SOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_INDIRECT_TARGETS = 1024;
 const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
 
@@ -1718,7 +1719,7 @@ function verifyElfCommand(args: readonly string[]): number {
     }
     let rawBytes: Uint8Array;
     if (fileArg !== null) {
-      const hexBound = 4 * maxImageBytes;
+      const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
       const textRes = readHexFileBoundedForElf(fileArg, hexBound);
       if (textRes.ok === false) return usageError(textRes.detail);
       const parsedHex = parseHexInput(textRes.text);

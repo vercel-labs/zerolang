@@ -3994,6 +3994,7 @@ export function verifyElfHardening(
   const loads: HardeningLoad[] = [];
   let stackHeader: { at: number; flags: number } | null = null;
   let propertyHeader: { at: number; flags: number; fileOffset: number; vaddr: number; fileSize: number; memorySize: number; align: number } | null = null;
+  let relroHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
   let dynamicHeader: { fileOffset: number; fileSize: number } | null = null;
   let hasRelro = false;
 
@@ -4047,7 +4048,7 @@ export function verifyElfHardening(
       continue;
     }
     if (pType === PT_GNU_RELRO) {
-      hasRelro = true;
+      relroHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
       continue;
     }
     if (pType === PT_GNU_STACK) {
@@ -4096,9 +4097,23 @@ export function verifyElfHardening(
   }
   base.elf.segments = segments;
 
-  // RELRO + BIND_NOW detection from PT_DYNAMIC.
-  if (hasRelro) {
+  // RELRO + BIND_NOW detection from PT_GNU_RELRO + PT_DYNAMIC:
+  // Require a non-empty PT_GNU_RELRO overlapping a writable PT_LOAD (and covering DT_PLTGOT when present)
+  // plus BIND_NOW before reporting "full" RELRO.
+  if (relroHeader !== null && relroHeader.memorySize > 0 && relroHeader.fileSize > 0) {
+    const relroStart = relroHeader.vaddr;
+    const relroEnd = relroHeader.vaddr + relroHeader.memorySize;
+    let coversWritableLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_W) === 0) continue;
+      if (relroEnd > load.vaddr && relroStart < load.vaddr + load.memorySize) {
+        coversWritableLoad = true;
+        break;
+      }
+    }
     let bindNow = false;
+    let pltGotVa: number | null = null;
     if (dynamicHeader !== null) {
       const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
       for (let i = 0; i < entryCount; i++) {
@@ -4107,7 +4122,10 @@ export function verifyElfHardening(
         const val = u64LeSafe(image, off + 8);
         if (tag === null) continue;
         if (tag === DT_NULL) break;
-        if (tag === DT_BIND_NOW) {
+        if (tag === 3 && val !== null) {
+          // DT_PLTGOT
+          pltGotVa = val;
+        } else if (tag === DT_BIND_NOW) {
           bindNow = true;
         } else if (tag === DT_FLAGS && val !== null && (val & DF_BIND_NOW) !== 0) {
           bindNow = true;
@@ -4116,7 +4134,12 @@ export function verifyElfHardening(
         }
       }
     }
-    base.elf.hardening.relro = bindNow ? "full" : "partial";
+    const gotCovered = pltGotVa === null || (pltGotVa >= relroStart && pltGotVa < relroEnd);
+    if (coversWritableLoad && gotCovered) {
+      base.elf.hardening.relro = bindNow ? "full" : "partial";
+    } else if (coversWritableLoad) {
+      base.elf.hardening.relro = "partial";
+    }
   }
 
   // 1. NX stack check.
@@ -4206,16 +4229,37 @@ export function verifyElfHardening(
   base.elf.hardening.guard_gaps = hasGuardGaps;
 
   // 4. CET / BTI-PAC GNU property note + entry landing pad audit.
+  // Match Linux kernel & ld.so validation: PT_GNU_PROPERTY must be read-only, 8-byte aligned,
+  // file-backed, non-empty (>= 16 B), and strictly contained inside a readable PT_LOAD segment.
   if (propertyHeader !== null) {
+    let propInLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
+      if (
+        propertyHeader.fileOffset >= load.fileOffset &&
+        propertyHeader.fileOffset + propertyHeader.fileSize <= load.fileOffset + load.fileSize &&
+        propertyHeader.vaddr >= load.vaddr &&
+        propertyHeader.vaddr + propertyHeader.memorySize <= load.vaddr + load.memorySize
+      ) {
+        propInLoad = true;
+        break;
+      }
+    }
     if (
       (propertyHeader.flags & PF_R) === 0 ||
       (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+      propertyHeader.fileSize < 16 ||
       propertyHeader.fileSize !== propertyHeader.memorySize ||
-      propertyHeader.fileOffset + propertyHeader.fileSize > image.length
+      propertyHeader.align !== 8 ||
+      (propertyHeader.fileOffset % 8) !== 0 ||
+      (propertyHeader.vaddr % 8) !== 0 ||
+      propertyHeader.fileOffset + propertyHeader.fileSize > image.length ||
+      !propInLoad
     ) {
       return refuse(
         "elf-cet",
-        "PT_GNU_PROPERTY must be read-only, file-backed, and inside the image",
+        "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and contained inside a read-only PT_LOAD segment",
         propertyHeader.at,
         "CET properties",
       );
