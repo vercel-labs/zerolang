@@ -1696,6 +1696,8 @@ const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
   "munmap",
   "remap_file_pages",
   "pkey_mprotect",
+  "madvise",
+  "process_madvise",
   "shmat",
   "shmdt",
   "memfd_create",
@@ -2287,6 +2289,14 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
           allCasesPassed = false;
           acc.discardCase();
         }
+      }
+    }
+
+    // Belt-and-suspenders seal guard: refuse to seal if --run-elf allowlist permits remap/discard syscalls.
+    if (runElfMode) {
+      const sealCheck = validateForeignRunElfSyscalls(allowSyscalls);
+      if (sealCheck.ok === false) {
+        return refuse(sealCheck.code, sealCheck.message);
       }
     }
 

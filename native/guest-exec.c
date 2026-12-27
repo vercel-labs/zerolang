@@ -919,6 +919,22 @@ static int declared_has_net_syscall(void) {
   return 0;
 }
 
+static int declared_has_cov_remap_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    long nr = g_declared[i];
+#ifdef SYS_madvise
+    if (nr == SYS_madvise) return 1;
+#endif
+#ifdef SYS_process_madvise
+    if (nr == SYS_process_madvise) return 1;
+#endif
+#ifdef SYS_mremap
+    if (nr == SYS_mremap) return 1;
+#endif
+  }
+  return 0;
+}
+
 /* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
 #ifndef PR_SET_VMA
 #define PR_SET_VMA 0x53564d41U
@@ -1192,7 +1208,7 @@ typedef struct {
 } guest_plan;
 #define MAX_REGIONS 64
 typedef struct {
-  uint64_t base, len, file_off;
+  uint64_t base, len, file_off, file_size;
   uint32_t name, perms;
 } region_rec;
 /* Addresses only: the guest can read this page, and it is read-only before the guest
@@ -1726,6 +1742,7 @@ static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file
     uint32_t name = (seg->flags & PF_X) != 0 ? REG_TEXT : ((seg->flags & PF_W) != 0 ? REG_DATA : REG_RODATA);
     uint32_t perms = (seg->flags & PF_X) != 0 ? PERM_RX : ((seg->flags & PF_W) != 0 ? PERM_RW : PERM_R);
     add_region(name, perms, seg->base, seg->len, seg->file_off);
+    if (g_share->region_count > 0) g_share->region[g_share->region_count - 1].file_size = seg->file_size;
   }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
@@ -2832,9 +2849,34 @@ typedef struct {
   uint32_t cov_edge_count;
   uint64_t cov_steps, cov_max_steps;
   uint32_t cov_prev_off;
-  int cov_have_prev, cov_truncated, cov_saturated;
+  int cov_have_prev, cov_truncated, cov_saturated, cov_code_modified;
   capture out, err, pipe_out;
 } run_state;
+
+/* Verifies that every executable REG_TEXT mapping in the guest still matches the original
+ * ELF/leaf bytes before tearing down the process at PTRACE_EVENT_EXIT. Returns 1 if intact,
+ * 0 if any byte was modified, zeroed (e.g. via madvise/MADV_DONTNEED), or unmapped. */
+static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t code_file_len) {
+  if (code == NULL || g_share == NULL) return 1;
+  for (int r = 0; r < g_share->region_count; r++) {
+    const volatile region_rec *reg = &g_share->region[r];
+    if (reg->name != REG_TEXT && reg->name != REG_CODE) continue;
+    if (reg->file_off >= code_file_len) continue;
+    uint64_t avail = code_file_len - reg->file_off;
+    uint64_t want = reg->name == REG_TEXT && reg->file_size > 0 ? reg->file_size : avail;
+    if (want > avail) want = avail;
+    if (want > reg->len) want = reg->len;
+    for (uint64_t off = 0; off < want; off += sizeof(unsigned long)) {
+      errno = 0;
+      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(reg->base + off), NULL);
+      if (word == -1L && errno != 0) return 0;
+      uint64_t rem = want - off;
+      size_t cmp_n = rem < sizeof(unsigned long) ? (size_t)rem : sizeof(unsigned long);
+      if (memcmp(&word, code + reg->file_off + off, cmp_n) != 0) return 0;
+    }
+  }
+  return 1;
+}
 
 static inline void cov_inc(uint64_t *slot, int *saturated) {
   if (*slot >= COV_MAX_SAFE) {
@@ -3628,6 +3670,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     return;
   }
   unsigned long ptrace_opts = PTRACE_O_EXITKILL | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  if (st->cov_insns != NULL) ptrace_opts |= PTRACE_O_TRACEEXIT;
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)ptrace_opts);
   /* Snapshot the setup metadata into supervisor-private memory and release the shared page
    * before resuming the child for its first instruction. */
@@ -3752,6 +3795,16 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     }
     int sig = WSTOPSIG(wstatus);
     int ptrace_ev = (wstatus >> 16) & 0xffff;
+    /* Verify executable text bytes remain intact before the exiting thread tears down its mm. */
+    if (sig == SIGTRAP && ptrace_ev == PTRACE_EVENT_EXIT) {
+      if (st->cov_insns != NULL && !st->cov_code_modified) {
+        if (!verify_guest_text_intact(tid, code, code_file_len)) {
+          st->cov_code_modified = 1;
+        }
+      }
+      ptrace(PTRACE_CONT, tid, NULL, NULL);
+      continue;
+    }
     /* Handle ptrace fork/vfork/clone events before normal signal/trap inspection. */
     if (sig == SIGTRAP && (ptrace_ev == PTRACE_EVENT_FORK || ptrace_ev == PTRACE_EVENT_VFORK)) {
       unsigned long new_pid = 0;
@@ -6122,6 +6175,10 @@ int main(int argc, char **argv) {
   } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
   }
+  if (coverage && declared_has_cov_remap_syscall()) {
+    return fail(1, "cov-code-remap-disallowed",
+                "madvise and mremap are refused during --coverage collection because they can discard or remap executable text pages");
+  }
   if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
     return fail(2, "net-grant-required", "networking syscalls require --net loopback or --net loopback-port=<g>[:<h>]");
   }
@@ -6800,6 +6857,10 @@ int main(int argc, char **argv) {
   if (g_hw.count > 0 && st.hw_armed < g_hw.count) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
+  }
+  if (st.cov_code_modified) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(1, "cov-code-modified", "executable text bytes changed or were discarded during coverage collection");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};

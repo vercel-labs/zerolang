@@ -7,6 +7,7 @@
  * - end-to-end `zero coverage --elf <path> --symbol <name>` on x86-64 and AArch64 ELF64 binaries
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -574,8 +575,8 @@ test("CLI: zero coverage --elf --symbol works on x86-64 ELF and refuses unverifi
     assert.equal(badJson.ok, false);
     assert.equal(badJson.code, "opcode-not-allowed");
 
-    // Whitespace-padded, whitespace-only, comma-only, or numeric --allow-syscalls specs fail closed.
-    for (const badSpec of [" elf-static ", "   ", ",,,", "read,elf-static", "9", "216"]) {
+    // Whitespace-padded, whitespace-only, comma-only, madvise/process_madvise, or numeric --allow-syscalls specs fail closed.
+    for (const badSpec of [" elf-static ", "   ", ",,,", "read,elf-static", "madvise", "read,madvise,exit_group", "process_madvise", "9", "216"]) {
       const padded = runCli([
         "coverage",
         "--elf", elfPath,
@@ -586,6 +587,17 @@ test("CLI: zero coverage --elf --symbol works on x86-64 ELF and refuses unverifi
       ]);
       assert.equal(padded.status, 1, `expected failure for --allow-syscalls=${JSON.stringify(badSpec)}`);
       assert.equal((JSON.parse(padded.stdout) as { code: string }).code, "cov-code-remap-disallowed");
+    }
+
+    // Native guest-exec --coverage also refuses madvise/mremap directly even outside the TS CLI.
+    if (process.platform === "linux" && process.arch === "x64" && existsSync(guestPath)) {
+      const directMadv = spawnSync(
+        guestPath,
+        ["--elf", elfPath, "--coverage", "--allow-syscalls", "madvise,exit_group", "--allow-no-namespaces"],
+        { encoding: "utf8" },
+      );
+      assert.equal(directMadv.status, 1, directMadv.stdout + directMadv.stderr);
+      assert.equal((JSON.parse(directMadv.stdout) as { error: string }).error, "cov-code-remap-disallowed");
     }
 
     // Omitting both --abi and --signature on a buffer-reading x86-64 symbol seeds buf-len-to-u64 cleanly.
