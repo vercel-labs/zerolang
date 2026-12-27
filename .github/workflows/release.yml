@@ -9,11 +9,12 @@ name: Release
 # refuses to build the command line when src/cli.ts is missing from the tagged commit.
 #
 # On pull requests that prepare a release (title starting with "Prepare", or changes to
-# the release workflows, CHANGELOG.md, or the package.json version) and on manual
-# workflow_dispatch runs with dry_run=true, the workflow runs every step except publishing
-# the GitHub release: changelog checks, all binary builds, smoke tests, and checksums. The
-# workflow starts for every pull request and the first job decides, so a prepare PR that
-# changes nothing else still runs the dry run.
+# the release workflows or the package.json version) and on manual workflow_dispatch runs
+# with dry_run=true, the workflow runs every step except publishing the GitHub release:
+# changelog checks, all binary builds, smoke tests, and checksums. Pull requests that only
+# edit CHANGELOG.md validate the changelog entry and release metadata in `prepare` without
+# running the cross-platform binary build matrix. The workflow starts for every pull request
+# and the first job decides, so a prepare PR that changes nothing else still runs the dry run.
 #
 # The release body is the CHANGELOG.md entry for the version, taken from between that
 # entry's `<!-- release:start -->` and `<!-- release:end -->` markers, with the compare
@@ -60,6 +61,7 @@ jobs:
       contents: read
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
+      check_notes: ${{ steps.check.outputs.check_notes }}
       publish: ${{ steps.check.outputs.publish }}
       checkout_ref: ${{ steps.check.outputs.checkout_ref }}
       tag: ${{ steps.check.outputs.tag }}
@@ -85,6 +87,7 @@ jobs:
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
           should_run="true"
+          check_notes="true"
           publish="true"
           checkout_ref=""
           tag=""
@@ -94,20 +97,26 @@ jobs:
             if ! git rev-parse --verify "origin/$BASE_REF" >/dev/null 2>&1; then
               git fetch --no-tags --depth=1 origin "$BASE_REF"
             fi
-            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+            changed="$(git -c core.quotepath=false diff --no-renames --name-only "origin/$BASE_REF...HEAD")"
             base_version="$(git show "origin/$BASE_REF:package.json" 2>/dev/null \
               | node -e "const fs = require('fs'); console.log(JSON.parse(fs.readFileSync(0, 'utf8')).version)" \
               || true)"
 
             should_run="false"
+            check_notes="false"
             case "$PR_TITLE" in
               Prepare*) should_run="true" ;;
             esac
             if [ "$version" != "$base_version" ]; then
               should_run="true"
             fi
-            if printf '%s\n' "$changed" | grep -qxE '\.github/workflows/release(-build)?\.yml|CHANGELOG\.md'; then
+            if printf '%s\n' "$changed" | grep -qxE '\.github/workflows/release(-build)?\.yml'; then
               should_run="true"
+            fi
+            if [ "$should_run" = "true" ]; then
+              check_notes="true"
+            elif printf '%s\n' "$changed" | grep -Fqx 'CHANGELOG.md'; then
+              check_notes="true"
             fi
             tag="v$version"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -132,7 +141,7 @@ jobs:
             checkout_ref="$REF_NAME"
           fi
 
-          if [ "$should_run" = "true" ]; then
+          if [ "$should_run" = "true" ] || [ "$check_notes" = "true" ]; then
             if [ "$tag" != "v$version" ]; then
               echo "::error::tag $tag does not match package.json version $version"
               exit 1
@@ -141,11 +150,15 @@ jobs:
               echo "::error::src/cli.ts is missing from $tag"
               exit 1
             fi
-          else
-            echo "Skipping release dry run: PR title does not start with Prepare and no release or version file changed."
+          fi
+          if [ "$should_run" != "true" ] && [ "$check_notes" = "true" ]; then
+            echo "Changelog-only PR: validating release metadata and CHANGELOG.md without building release binaries."
+          elif [ "$should_run" != "true" ]; then
+            echo "Skipping release dry run: PR title does not start with Prepare and no release, version, or changelog file changed."
           fi
 
           echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+          echo "check_notes=$check_notes" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "checkout_ref=$checkout_ref" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -154,7 +167,7 @@ jobs:
       # The notes are written by hand in CHANGELOG.md, so a release without an entry stops
       # here instead of publishing whatever the pull request titles happen to say.
       - name: Take the changelog entry
-        if: steps.check.outputs.should_run == 'true'
+        if: steps.check.outputs.check_notes == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

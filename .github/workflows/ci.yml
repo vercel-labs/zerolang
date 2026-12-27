@@ -16,12 +16,88 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # pull_request, merge_group, and push to next run the full 22-job suite.
+  # pull_request, merge_group, and push to next run the full suite (except docs/CHANGELOG-only PRs).
   # push to main runs a fast subset (static/assurance checks, AX/hex smoke, and
   # cached catalog verification) since merge_group already gated the commit and
   # main-release-smoke.yml builds and smoke-tests all release binaries on main.
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_ci: ${{ steps.filter.outputs.run_ci }}
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - name: Check out PR commits for diff
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event ($EVENT_NAME): running full CI."
+            exit 0
+          fi
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            diff_args=(HEAD^1 HEAD)
+          else
+            if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            diff_args=("${BASE_SHA}...HEAD")
+          fi
+          diff_file="$(mktemp)"
+          trap 'rm -f "$diff_file"' EXIT
+          git -c core.quotepath=false diff --no-renames --name-only -z "${diff_args[@]}" > "$diff_file"
+          seen_any="false"
+          docs_only="true"
+          while IFS= read -r -d '' file; do
+            seen_any="true"
+            case "$file" in
+              CHANGELOG.md|README.md|CONTRIBUTING.md|AGENTS.md|LICENSE)
+                ;;
+              docs/public/install.sh|docs/assurance-model.md|docs/fixtures/*|docs/schemas/*)
+                docs_only="false"
+                break
+                ;;
+              docs/*)
+                ;;
+              *)
+                docs_only="false"
+                break
+                ;;
+            esac
+          done < "$diff_file"
+          if [ "$seen_any" != "true" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Empty PR diff: failing closed and running full CI."
+            exit 0
+          fi
+          if [ "$docs_only" = "true" ]; then
+            echo "run_ci=false" >> "$GITHUB_OUTPUT"
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "Docs/CHANGELOG-only PR: skipping heavy CI jobs."
+          else
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Non-doc changes detected: running full CI."
+          fi
+
   build-zero:
     name: Build (scriptc --strict binary)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -88,7 +164,8 @@ jobs:
 
   build-guest:
     name: Build (guest helpers)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -117,8 +194,8 @@ jobs:
 
   verify-node:
     name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
-    needs: build-guest
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [changes, build-guest]
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     # Four shards of test:node in parallel against dist/guest-exec without waiting for build-zero;
     # parity runs once after all shards and build-zero succeed.
@@ -237,8 +314,8 @@ jobs:
 
   verify-strict:
     name: Verify (scriptc --strict binary tests)
-    needs: build-zero
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [changes, build-zero]
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -298,7 +375,8 @@ jobs:
 
   crosscheck:
     name: Verify (third decoder cross-check)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -338,7 +416,8 @@ jobs:
 
   arm64-crosscheck:
     name: Verify (AArch64 llvm-mc third decoder cross-check)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -371,7 +450,8 @@ jobs:
 
   wasm-crosscheck:
     name: Verify (wasm-tools 1.264.0 decode check)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -407,7 +487,8 @@ jobs:
 
   wasm-lockstep:
     name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -449,7 +530,8 @@ jobs:
 
   prove:
     name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }}, shard ${{ matrix.shard }} of 3)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     # Three shards of the same suite, each on its own runner: the whole run outgrew a single
     # twenty-five minute job, and the budget stays where it is.
@@ -527,7 +609,8 @@ jobs:
 
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -550,7 +633,8 @@ jobs:
 
   xplat-darwin-arm64:
     name: Verify (macOS Apple silicon non-admin launcher)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -578,7 +662,8 @@ jobs:
 
   xplat-win32-x64:
     name: Verify (Windows x86-64 non-admin launcher)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -615,7 +700,8 @@ jobs:
 
   xplat-win32-arm64:
     name: Verify (Windows ARM64 non-admin launcher)
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
@@ -667,6 +753,8 @@ jobs:
 
   ax-and-bench-gate:
     name: Verify (AX surface and hex latency gate)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -740,6 +828,8 @@ jobs:
 
   catalog-verify:
     name: Verify (catalog in-process shard ${{ matrix.shard }} of 4)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -791,4 +881,83 @@ jobs:
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-verify-shard.json", "utf8"));
             console.log({ ok: r.ok, shard: r.shard, shards: r.shards, verified: r.verified, cached: r.cached, failed: r.failed, elapsedMs: r.elapsedMs });
             if (!r.ok) process.exit(1);
+          '
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - changes
+      - build-zero
+      - build-guest
+      - verify-node
+      - verify
+      - verify-strict
+      - crosscheck
+      - arm64-crosscheck
+      - wasm-crosscheck
+      - wasm-lockstep
+      - prove
+      - arm64-model-vs-cpu
+      - xplat-darwin-arm64
+      - xplat-win32-x64
+      - xplat-win32-arm64
+      - ax-and-bench-gate
+      - catalog-verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate CI gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RUN_CI: ${{ needs.changes.outputs.run_ci }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const eventName = process.env.EVENT_NAME;
+            const ref = process.env.REF;
+            const runCi = process.env.RUN_CI;
+            const docsOnly = process.env.DOCS_ONLY;
+            if (needs.changes?.result !== "success") {
+              console.error("changes job did not succeed:", needs.changes?.result);
+              process.exit(1);
+            }
+            const entries = Object.entries(needs).filter(([k]) => k !== "changes");
+            for (const [job, info] of entries) {
+              console.log(`${job}: ${info.result}`);
+            }
+            if (runCi === "false" && docsOnly === "true") {
+              const bad = entries.filter(([, info]) => info.result !== "skipped" && info.result !== "success");
+              if (bad.length > 0) {
+                console.error("unexpected non-skipped failure on docs-only PR:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
+                process.exit(1);
+              }
+              console.log("Docs/CHANGELOG-only PR: heavy CI jobs skipped cleanly.");
+              process.exit(0);
+            }
+            if (eventName === "push" && ref === "refs/heads/main") {
+              const requiredOnPushMain = new Set(["build-zero", "ax-and-bench-gate", "catalog-verify"]);
+              const bad = entries.filter(([job, info]) =>
+                requiredOnPushMain.has(job)
+                  ? info.result !== "success"
+                  : info.result !== "skipped" && info.result !== "success"
+              );
+              if (bad.length > 0) {
+                console.error("CI gate failed on push to main:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
+                process.exit(1);
+              }
+              console.log("Push to main fast subset succeeded.");
+              process.exit(0);
+            }
+            const notSuccess = entries.filter(([, info]) => info.result !== "success");
+            if (notSuccess.length > 0) {
+              console.error("CI gate failed; non-success jobs:", notSuccess.map(([k, v]) => `${k}=${v.result}`).join(", "));
+              process.exit(1);
+            }
+            console.log("All CI jobs succeeded.");
           '
