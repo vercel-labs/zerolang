@@ -1,0 +1,24 @@
+; http/status_code_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = HTTP status code (100..599), or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 31                ; jb err
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 e8 31             ; sub eax, 0x31
+000c: 83 f8 05             ; cmp eax, 5
+000f: 73 26                ; jae err
+0011: 83 c0 01             ; add eax, 1
+0014: 6b c0 64             ; imul eax, eax, 100
+0017: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+001b: 83 e9 30             ; sub ecx, 0x30
+001e: 83 f9 0a             ; cmp ecx, 10
+0021: 73 14                ; jae err
+0023: 6b c9 0a             ; imul ecx, ecx, 10
+0026: 01 c8                ; add eax, ecx
+0028: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
+002c: 83 e9 30             ; sub ecx, 0x30
+002f: 83 f9 0a             ; cmp ecx, 10
+0032: 73 03                ; jae err
+0034: 01 c8                ; add eax, ecx
+0036: c3                   ; ret
+0037: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+003e: c3                   ; ret

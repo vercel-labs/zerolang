@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "facility": 0,
+        "severity": 0
+      },
+      "returns": {
+        "pri": 0
+      }
+    },
+    {
+      "name": "kern_debug",
+      "params": {
+        "facility": 0,
+        "severity": 7
+      },
+      "returns": {
+        "pri": 7
+      }
+    },
+    {
+      "name": "auth_crit",
+      "params": {
+        "facility": 4,
+        "severity": 2
+      },
+      "returns": {
+        "pri": 34
+      }
+    },
+    {
+      "name": "local4_notice",
+      "params": {
+        "facility": 20,
+        "severity": 5
+      },
+      "returns": {
+        "pri": 165
+      }
+    },
+    {
+      "name": "max_local7_debug",
+      "params": {
+        "facility": 23,
+        "severity": 7
+      },
+      "returns": {
+        "pri": 191
+      }
+    }
+  ]
+}

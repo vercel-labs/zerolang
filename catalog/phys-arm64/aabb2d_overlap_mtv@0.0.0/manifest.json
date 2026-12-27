@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "phys-arm64/aabb2d_overlap_mtv",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:37619ae56961d20f232554a6e1d46018af5126397a02cd337ac63c5bb172c80f",
+    "aarch64/convention.md": "sha256:54fd0bc73d64b47dfcc66dcf287793b8b83bf0e6290dfb3f02f3aebcce96f013",
+    "aarch64/proof-card.md": "sha256:72d26ae63f78438f28d36c86f82a05dfdfb48c1164fe2244ba0a319e57f92db8",
+    "contract.json": "sha256:bdd804d2b1e01f13e7dd39c05aa9e013c765010052d473821043e6a6294bdd4e",
+    "intent.md": "sha256:1366955e5f8094658df21991ebccfb99c67552eb70a54932f415f578546b0632",
+    "tests/public.json": "sha256:bb88372200e24e2f6367a9eff34fc681fd527ccbb666186ce05ba83034e08e5c"
+  },
+  "bundle_digest": "sha256:252ab80bcd4541cfa8793e77bdd1e7c1df3acc99090f0484837395a54bdfa1d9",
+  "tests_digest": "sha256:471eb1222fbe7fb8830319defdc382bd48487b11d97d4b573241d6f7cb1edc74"
+}

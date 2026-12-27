@@ -1,0 +1,166 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "a": "",
+        "b": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "exact",
+      "buffers": {
+        "a": "48656c6c6f2d313233",
+        "b": "48656c6c6f2d313233"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 9
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "mixed_case",
+      "buffers": {
+        "a": "436f6e74656e742d54797065",
+        "b": "636f6e74656e742d74797065"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 12
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "all_upper_lower",
+      "buffers": {
+        "a": "415a617a3039",
+        "b": "617a415a3039"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 6
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "diff_first",
+      "buffers": {
+        "a": "416c706861",
+        "b": "426c706861"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "diff_last",
+      "buffers": {
+        "a": "6874747031",
+        "b": "6874747032"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "non_alpha_diff_0x20",
+      "buffers": {
+        "a": "5b6162635d",
+        "b": "7b6162637d"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 5
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "equal": 0
+      }
+    }
+  ]
+}

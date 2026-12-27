@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "drive_only",
+      "buffers": {
+        "path": "433a"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "drive_rel",
+      "buffers": {
+        "path": "433a666f6f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "upper_bslash",
+      "buffers": {
+        "path": "433a5c57696e646f7773"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "is_drive_abs": 1
+      }
+    },
+    {
+      "name": "lower_slash",
+      "buffers": {
+        "path": "7a3a2f746d70"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_drive_abs": 1
+      }
+    },
+    {
+      "name": "min_len_3_bslash",
+      "buffers": {
+        "path": "413a5c"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_drive_abs": 1
+      }
+    },
+    {
+      "name": "min_len_3_slash",
+      "buffers": {
+        "path": "612f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "digit_drive_rejected",
+      "buffers": {
+        "path": "313a5c61"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "posix_abs",
+      "buffers": {
+        "path": "2f6574632f686f737473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    },
+    {
+      "name": "unc_path",
+      "buffers": {
+        "path": "5c5c7372765c7368"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_drive_abs": 0
+      }
+    }
+  ]
+}

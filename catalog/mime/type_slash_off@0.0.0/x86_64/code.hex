@@ -1,0 +1,47 @@
+; mime/type_slash_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 0-based byte offset of '/' in valid type/subtype prefix (before ';', SP, HTAB, or end), or -1
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 45 31 c9             ; xor r9d, r9d
+0008: 48 39 f1             ; loop: cmp rcx, rsi
+000b: 73 59                ; jae end
+000d: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0011: 83 f8 3b             ; cmp eax, 0x3b
+0014: 74 50                ; je end
+0016: 83 f8 20             ; cmp eax, 0x20
+0019: 74 4b                ; je end
+001b: 83 f8 09             ; cmp eax, 0x09
+001e: 74 46                ; je end
+0020: 83 f8 2f             ; cmp eax, 0x2f
+0023: 75 0f                ; jne chk_char
+0025: 48 85 c9             ; test rcx, rcx
+0028: 74 45                ; jz fail
+002a: 4d 85 c0             ; test r8, r8
+002d: 75 40                ; jnz fail
+002f: 49 89 c8             ; mov r8, rcx
+0032: eb 2d                ; jmp next
+0034: 83 f8 2b             ; chk_char: cmp eax, 0x2b
+0037: 74 20                ; je ok_char
+0039: 83 f8 5f             ; cmp eax, 0x5f
+003c: 74 1b                ; je ok_char
+003e: 8d 50 d3             ; lea edx, [rax - 0x2d]
+0041: 83 fa 01             ; cmp edx, 1
+0044: 76 13                ; jbe ok_char
+0046: 8d 50 d0             ; lea edx, [rax - 0x30]
+0049: 83 fa 09             ; cmp edx, 9
+004c: 76 0b                ; jbe ok_char
+004e: 83 c8 20             ; or eax, 0x20
+0051: 83 e8 61             ; sub eax, 0x61
+0054: 83 f8 19             ; cmp eax, 25
+0057: 77 16                ; ja fail
+0059: 4d 85 c0             ; ok_char: test r8, r8
+005c: 74 03                ; jz next
+005e: 41 ff c1             ; inc r9d
+0061: 48 ff c1             ; next: inc rcx
+0064: eb a2                ; jmp loop
+0066: 45 85 c9             ; end: test r9d, r9d
+0069: 74 04                ; jz fail
+006b: 4c 89 c0             ; mov rax, r8
+006e: c3                   ; ret
+006f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0076: c3                   ; ret

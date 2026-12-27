@@ -1,0 +1,15 @@
+; jwt/decoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = b64url_len (0..max_input_bytes) -> rax = exact decoded byte length of unpadded Base64URL, or -1 if len % 4 == 1
+0000: 48 89 f9             ; mov rcx, rdi
+0003: 48 83 e1 03          ; and rcx, 3
+0007: 48 83 f9 01          ; cmp rcx, 1
+000b: 74 16                ; je fail
+000d: 48 89 f8             ; mov rax, rdi
+0010: 48 c1 e8 02          ; shr rax, 2
+0014: 48 8d 04 40          ; lea rax, [rax + rax*2]
+0018: 48 85 c9             ; test rcx, rcx
+001b: 74 05                ; jz done
+001d: 48 8d 44 08 ff       ; lea rax, [rax + rcx - 1]
+0022: c3                   ; done: ret
+0023: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+002a: c3                   ; ret

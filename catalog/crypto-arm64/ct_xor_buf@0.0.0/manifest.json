@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "crypto-arm64/ct_xor_buf",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8d49ead36c34bfba37441b2c0e45095ae830203b223f6dac0fd782db550085a2",
+    "aarch64/proof-card.md": "sha256:a3e22bf993ffe795c69399462cfe93e01a78dace6fcd37dde224e4516184c30f",
+    "contract.json": "sha256:14c31e70c82c72eee0ae9b50dfc99579dd6c3dbcb95308661a6946f4ba615bb1",
+    "intent.md": "sha256:24af86a905a52055efec67f898fd2801f4364d78d07d27569cd6054be40b5348",
+    "src/aarch64/ct_xor_buf.hex": "sha256:cda811edd5bf3203b630ee4020f41066043b2bd3abf4bd8f40e98522d40514da",
+    "tests/public.json": "sha256:c27776cd7b13bf6ba3f7d0fb9c7d351153d9665d8ce335acc276b55efd95918c"
+  },
+  "bundle_digest": "sha256:586f10df334f38eb19cb90bf1f210c9f755ad83f5b5c2a51a4205e5cf6d7d1ef",
+  "tests_digest": "sha256:c05a4996f981f5ea811f5a2ae62682a7fc47abc30d1014dc696a767a6934fb14"
+}

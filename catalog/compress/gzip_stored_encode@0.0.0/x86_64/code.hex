@@ -1,0 +1,33 @@
+; compress/gzip_stored_encode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx + 23), rsi = src (read span = rdx), rdx = src_len (0..4073) -> rax = rdx + 23
+0000: c7 07 1f 8b 08 00    ; mov dword ptr [rdi], 0x88b1f
+0006: 31 c0                ; xor eax, eax
+0008: 89 47 04             ; mov dword ptr [rdi + 4], eax
+000b: 66 c7 47 08 00 ff    ; mov word ptr [rdi + 8], 0xff00
+0011: c6 47 0a 01          ; mov byte ptr [rdi + 0xa], 1
+0015: 66 89 57 0b          ; mov word ptr [rdi + 0xb], dx
+0019: 89 d1                ; mov ecx, edx
+001b: f7 d1                ; not ecx
+001d: 66 89 4f 0d          ; mov word ptr [rdi + 0xd], cx
+0021: 41 b8 ff ff ff ff    ; mov r8d, 0xffffffff
+0027: 48 39 d0             ; cmp rax, rdx
+002a: 73 32                ; jae 0x5e
+002c: 44 0f b6 0c 06       ; movzx r9d, byte ptr [rsi + rax]
+0031: 44 88 4c 07 0f       ; mov byte ptr [rdi + rax + 0xf], r9b
+0036: 45 31 c8             ; xor r8d, r9d
+0039: b9 08 00 00 00       ; mov ecx, 8
+003e: 45 89 c1             ; mov r9d, r8d
+0041: 41 83 e1 01          ; and r9d, 1
+0045: 41 f7 d9             ; neg r9d
+0048: 41 81 e1 20 83 b8 ed ; and r9d, 0xedb88320
+004f: 41 d1 e8             ; shr r8d, 1
+0052: 45 31 c8             ; xor r8d, r9d
+0055: ff c9                ; dec ecx
+0057: 75 e5                ; jne 0x3e
+0059: 48 ff c0             ; inc rax
+005c: eb c9                ; jmp 0x27
+005e: 41 f7 d0             ; not r8d
+0061: 44 89 44 17 0f       ; mov dword ptr [rdi + rdx + 0xf], r8d
+0066: 89 54 17 13          ; mov dword ptr [rdi + rdx + 0x13], edx
+006a: 48 8d 42 17          ; lea rax, [rdx + 0x17]
+006e: c3                   ; ret

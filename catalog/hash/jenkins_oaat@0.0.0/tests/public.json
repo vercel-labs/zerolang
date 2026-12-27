@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hash": 0
+      }
+    },
+    {
+      "name": "ascii_a",
+      "buffers": {
+        "buf": "61"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": 3392050242
+      }
+    },
+    {
+      "name": "wikipedia_fox",
+      "buffers": {
+        "buf": "54686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f67"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 43
+        },
+        "len": 43
+      },
+      "returns": {
+        "hash": 1369346549
+      }
+    },
+    {
+      "name": "single_nul",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": 0
+      }
+    },
+    {
+      "name": "single_ff",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": 3350335261
+      }
+    },
+    {
+      "name": "binary_bytes",
+      "buffers": {
+        "buf": "00017f80feff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "hash": 2003237418
+      }
+    }
+  ]
+}

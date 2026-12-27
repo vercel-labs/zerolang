@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "valid": 0 } },
+    { "name": "default_21_valid", "buffers": { "buf": "56315374475852385f5a356a64486936422d6d7954" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 21 }, "len": 21 }, "returns": { "valid": 1 } },
+    { "name": "short_20_invalid", "buffers": { "buf": "56315374475852385f5a356a64486936422d6d79" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "len": 20 }, "returns": { "valid": 0 } },
+    { "name": "long_22_invalid", "buffers": { "buf": "56315374475852385f5a356a64486936422d6d795430" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 22 }, "len": 22 }, "returns": { "valid": 0 } },
+    { "name": "plus_slash_invalid", "buffers": { "buf": "56315374475852382b5a356a64486936422f6d7954" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 21 }, "len": 21 }, "returns": { "valid": 0 } }
+  ]
+}

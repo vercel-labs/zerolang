@@ -1,0 +1,50 @@
+; path/depth (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = net lexical depth (>=0) of relative POSIX path, or -1 if empty/abs/NUL/escapes
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 74             ; jz ret_neg1
+0005: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+0008: 83 f9 2f          ; cmp ecx, 0x2f
+000b: 74 6c             ; je ret_neg1
+000d: 31 c0             ; xor eax, eax
+000f: 31 d2             ; xor edx, edx
+0011: 45 31 c0          ; xor r8d, r8d
+0014: 48 39 f2          ; loop: cmp rdx, rsi
+0017: 73 46             ; jae done
+0019: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+001d: 85 c9             ; test ecx, ecx
+001f: 74 58             ; jz ret_neg1
+0021: 83 f9 2f          ; cmp ecx, 0x2f
+0024: 75 1e             ; jne not_slash
+0026: 41 83 f8 02       ; cmp r8d, 2
+002a: 75 0a             ; jne chk_norm
+002c: 48 85 c0          ; test rax, rax
+002f: 74 48             ; jz ret_neg1
+0031: 48 ff c8          ; dec rax
+0034: eb 09             ; jmp clr_st
+0036: 41 83 f8 03       ; chk_norm: cmp r8d, 3
+003a: 75 03             ; jne clr_st
+003c: 48 ff c0          ; inc rax
+003f: 45 31 c0          ; clr_st: xor r8d, r8d
+0042: eb 16             ; jmp next
+0044: 83 f9 2e          ; not_slash: cmp ecx, 0x2e
+0047: 75 0b             ; jne other
+0049: 41 83 f8 03       ; cmp r8d, 3
+004d: 73 0b             ; jae next
+004f: 41 ff c0          ; inc r8d
+0052: eb 06             ; jmp next
+0054: 41 b8 03 00 00 00 ; other: mov r8d, 3
+005a: 48 ff c2          ; next: inc rdx
+005d: eb b5             ; jmp loop
+005f: 41 83 f8 02       ; done: cmp r8d, 2
+0063: 75 0a             ; jne end_norm
+0065: 48 85 c0          ; test rax, rax
+0068: 74 0f             ; jz ret_neg1
+006a: 48 ff c8          ; dec rax
+006d: eb 09             ; jmp ret_ok
+006f: 41 83 f8 03       ; end_norm: cmp r8d, 3
+0073: 75 03             ; jne ret_ok
+0075: 48 ff c0          ; inc rax
+0078: c3                ; ret_ok: ret
+0079: 31 c0             ; ret_neg1: xor eax, eax
+007b: 48 ff c8          ; dec rax
+007e: c3                ; ret

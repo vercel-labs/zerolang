@@ -1,0 +1,47 @@
+; cli-arm64/parse_size_unit_shift (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = binary shift (""/"b"->0, k/kb/kib->10, m/mb/mib->20, g/gb/gib->30, t/tb/tib->40), else -1
+0000: 61 04 00 b4  ; cbz x1, ret_zero
+0004: 3f 0c 00 f1  ; cmp x1, #3
+0008: e8 03 00 54  ; b.hi invalid
+000c: 02 00 40 39  ; ldrb w2, [x0, #0]
+0010: 42 00 1b 32  ; orr w2, w2, #0x20
+0014: 3f 04 00 f1  ; cmp x1, #1
+0018: 81 00 00 54  ; b.ne len23
+001c: 5f 88 01 71  ; cmp w2, #0x62
+0020: 60 03 00 54  ; b.eq ret_zero
+0024: 10 00 00 14  ; b chk_kmgt
+0028: 3f 08 00 f1  ; len23: cmp x1, #2
+002c: c1 00 00 54  ; b.ne len3
+0030: 03 04 40 39  ; ldrb w3, [x0, #1]
+0034: 63 00 1b 32  ; orr w3, w3, #0x20
+0038: 7f 88 01 71  ; cmp w3, #0x62
+003c: 41 02 00 54  ; b.ne invalid
+0040: 09 00 00 14  ; b chk_kmgt
+0044: 03 04 40 39  ; len3: ldrb w3, [x0, #1]
+0048: 63 00 1b 32  ; orr w3, w3, #0x20
+004c: 7f a4 01 71  ; cmp w3, #0x69
+0050: a1 01 00 54  ; b.ne invalid
+0054: 04 08 40 39  ; ldrb w4, [x0, #2]
+0058: 84 00 1b 32  ; orr w4, w4, #0x20
+005c: 9f 88 01 71  ; cmp w4, #0x62
+0060: 21 01 00 54  ; b.ne invalid
+0064: 5f ac 01 71  ; chk_kmgt: cmp w2, #0x6b
+0068: 60 01 00 54  ; b.eq ret_10
+006c: 5f b4 01 71  ; cmp w2, #0x6d
+0070: 60 01 00 54  ; b.eq ret_20
+0074: 5f 9c 01 71  ; cmp w2, #0x67
+0078: 60 01 00 54  ; b.eq ret_30
+007c: 5f d0 01 71  ; cmp w2, #0x74
+0080: 60 01 00 54  ; b.eq ret_40
+0084: 00 00 80 92  ; invalid: movn x0, #0
+0088: c0 03 5f d6  ; ret
+008c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0090: c0 03 5f d6  ; ret
+0094: 40 01 80 d2  ; ret_10: movz x0, #10
+0098: c0 03 5f d6  ; ret
+009c: 80 02 80 d2  ; ret_20: movz x0, #20
+00a0: c0 03 5f d6  ; ret
+00a4: c0 03 80 d2  ; ret_30: movz x0, #30
+00a8: c0 03 5f d6  ; ret
+00ac: 00 05 80 d2  ; ret_40: movz x0, #40
+00b0: c0 03 5f d6  ; ret

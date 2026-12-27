@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_mask_returns_64", "buffers": {}, "params": { "mask": { "u64": "0x0" }, "start": 63 }, "returns": { "prev": 64 } },
+    { "name": "exact_match_at_start", "buffers": {}, "params": { "mask": { "u64": "0x200040008001" }, "start": 30 }, "returns": { "prev": 30 } },
+    { "name": "steps_back_to_15", "buffers": {}, "params": { "mask": { "u64": "0x200040008001" }, "start": 29 }, "returns": { "prev": 15 } },
+    { "name": "none_at_or_below_start", "buffers": {}, "params": { "mask": { "u64": "0x3e" }, "start": 0 }, "returns": { "prev": 64 } },
+    { "name": "top_bit_63", "buffers": {}, "params": { "mask": { "u64": "0x8000000000000000" }, "start": 63 }, "returns": { "prev": 63 } }
+  ]
+}

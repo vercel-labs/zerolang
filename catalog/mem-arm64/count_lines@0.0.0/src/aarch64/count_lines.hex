@@ -1,0 +1,19 @@
+; mem-arm64/count_lines (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1, align 1), x1 = len -> x0 = line count
+0000: e1 01 00 b4 ; cbz x1, 0x3c
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 03 00 80 d2 ; movz x3, #0
+000c: 04 68 62 38 ; ldrb w4, [x0, x2]
+0010: 9f 28 00 71 ; cmp w4, #0xa
+0014: 41 00 00 54 ; b.ne 0x1c
+0018: 63 04 00 91 ; add x3, x3, #1
+001c: 42 04 00 91 ; add x2, x2, #1
+0020: 5f 00 01 eb ; cmp x2, x1
+0024: 43 ff ff 54 ; b.lo 0x0c
+0028: 9f 28 00 71 ; cmp w4, #0xa
+002c: 40 00 00 54 ; b.eq 0x34
+0030: 63 04 00 91 ; add x3, x3, #1
+0034: e0 03 03 aa ; mov x0, x3
+0038: c0 03 5f d6 ; ret
+003c: 00 00 80 d2 ; movz x0, #0
+0040: c0 03 5f d6 ; ret

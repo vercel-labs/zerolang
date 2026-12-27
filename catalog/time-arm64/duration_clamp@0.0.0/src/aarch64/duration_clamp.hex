@@ -1,0 +1,7 @@
+0000: 1f 00 02 eb ; cmp x0, x2
+0004: 49 00 00 54 ; b.ls chk_lo
+0008: e0 03 02 aa ; mov x0, x2
+000c: 1f 00 01 eb ; chk_lo: cmp x0, x1
+0010: 42 00 00 54 ; b.hs done
+0014: e0 03 01 aa ; mov x0, x1
+0018: c0 03 5f d6 ; done: ret

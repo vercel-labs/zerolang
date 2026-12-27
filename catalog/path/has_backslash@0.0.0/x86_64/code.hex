@@ -1,0 +1,14 @@
+; path/has_backslash (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if path contains '\\' (0x5c), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 0e          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 5c       ; cmp eax, 0x5c
+000e: 74 08          ; je ret_one
+0010: 48 ff c1       ; inc rcx
+0013: eb ed          ; jmp loop
+0015: 31 c0          ; ret_zero: xor eax, eax
+0017: c3             ; ret
+0018: b8 01 00 00 00 ; ret_one: mov eax, 1
+001d: c3             ; ret

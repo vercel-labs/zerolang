@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rng-arm64/pcg32_next",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8e4e642396177da28983825fa468334ba4b0b85a579c99d4b41a8c2d57f387f7",
+    "aarch64/proof-card.md": "sha256:3b9f0818d4f744e3f764bc1fc03643ff41027737c0dbef9a95de00eebc2e2e05",
+    "contract.json": "sha256:0fa5401aac2fb887b35b25bbe8159dfba93e98d3b3c1d990e35d454dc8a4599d",
+    "intent.md": "sha256:416f4856b07cdc38396497fcb5fddf3c89fbd684574075d2dd2baf618e5c3012",
+    "src/aarch64/pcg32_next.hex": "sha256:c85badc94b3eb5eb2cd1ebc72faf5872fba7b73d99ab0e09e45bfa507c690f68",
+    "tests/public.json": "sha256:7c4d078cf5a7641c6d99868c1efbda70f2b6f453762a687c1ef929e1d56e9fbc"
+  },
+  "bundle_digest": "sha256:b96b24b94ba60b32d5e3e5d20c3cb722473c241a1d962171bffd548341d84aa1",
+  "tests_digest": "sha256:f4796f3dd31dd8caddec22c309e8195e163e9d63b0e7318a1c407b79632d3aed"
+}

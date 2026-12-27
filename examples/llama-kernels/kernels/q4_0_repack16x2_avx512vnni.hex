@@ -1,0 +1,101 @@
+; zl_gemv_q4_0_repack16x2_avx512vnni — hand-authored AVX-512 VNNI Q4_0 x Q8_0 GEMV leaf (32 rows)
+; Profile: zerolang-kernel-avx512-v1+vnni
+; ABI: rdi=w0 (288*nb), rsi=w1 (288*nb), rdx=y (40*nb), rcx=out0 (64B), r8=out1 (64B), r9=nb (1..4096)
+
+; Prologue: zero accumulators and load nibble mask 0x0f0f0f0f
+0000: 62 f1 7d 48 ef c0             ; vpxord zmm0, zmm0, zmm0
+0006: 62 f1 75 48 ef c9             ; vpxord zmm1, zmm1, zmm1
+000c: b8 0f 0f 0f 0f                ; mov eax, 0x0f0f0f0f
+0011: 62 f2 7d 48 7c d0             ; vpbroadcastd zmm2, eax
+
+; .loop:
+0017: 62 f2 7d 48 58 5a 09          ; vpbroadcastd zmm3, dword [rdx + 36]  (i0 = neg8_sum_y)
+001e: 62 f1 fd 48 6f e3             ; vmovdqa64 zmm4, zmm3                 (i1 = neg8_sum_y)
+0024: 62 72 7d 48 13 1f             ; vcvtph2ps zmm11, ymmword [rdi]       (d0)
+002a: 62 72 7d 48 13 26             ; vcvtph2ps zmm12, ymmword [rsi]       (d1)
+0030: 62 72 7d 48 58 6a 08          ; vpbroadcastd zmm13, dword [rdx + 32] (dy)
+
+; Chunk 0: j = 0..3 (low) and j = 16..19 (high), qs offset +32
+0037: 62 f2 7d 48 58 2a             ; vpbroadcastd zmm5, dword [rdx]
+003d: 62 f2 7d 48 58 72 04          ; vpbroadcastd zmm6, dword [rdx + 16]
+0044: 62 f1 fe 48 6f bf 20 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 32]
+004e: 62 71 fe 48 6f 8e 20 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 32]
+0058: 62 f1 3d 48 71 d7 04          ; vpsrlw zmm8, zmm7, 4
+005f: 62 d1 2d 48 71 d1 04          ; vpsrlw zmm10, zmm9, 4
+0066: 62 f1 45 48 db fa             ; vpandd zmm7, zmm7, zmm2
+006c: 62 71 3d 48 db c2             ; vpandd zmm8, zmm8, zmm2
+0072: 62 71 35 48 db ca             ; vpandd zmm9, zmm9, zmm2
+0078: 62 71 2d 48 db d2             ; vpandd zmm10, zmm10, zmm2
+007e: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+0084: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+008a: 62 f2 3d 48 50 de             ; vpdpbusd zmm3, zmm8, zmm6
+0090: 62 f2 2d 48 50 e6             ; vpdpbusd zmm4, zmm10, zmm6
+
+; Chunk 1: j = 4..7 (low) and j = 20..23 (high), qs offset +96
+0096: 62 f2 7d 48 58 6a 01          ; vpbroadcastd zmm5, dword [rdx + 4]
+009d: 62 f2 7d 48 58 72 05          ; vpbroadcastd zmm6, dword [rdx + 20]
+00a4: 62 f1 fe 48 6f bf 60 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 96]
+00ae: 62 71 fe 48 6f 8e 60 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 96]
+00b8: 62 f1 3d 48 71 d7 04          ; vpsrlw zmm8, zmm7, 4
+00bf: 62 d1 2d 48 71 d1 04          ; vpsrlw zmm10, zmm9, 4
+00c6: 62 f1 45 48 db fa             ; vpandd zmm7, zmm7, zmm2
+00cc: 62 71 3d 48 db c2             ; vpandd zmm8, zmm8, zmm2
+00d2: 62 71 35 48 db ca             ; vpandd zmm9, zmm9, zmm2
+00d8: 62 71 2d 48 db d2             ; vpandd zmm10, zmm10, zmm2
+00de: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+00e4: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+00ea: 62 f2 3d 48 50 de             ; vpdpbusd zmm3, zmm8, zmm6
+00f0: 62 f2 2d 48 50 e6             ; vpdpbusd zmm4, zmm10, zmm6
+
+; Chunk 2: j = 8..11 (low) and j = 24..27 (high), qs offset +160
+00f6: 62 f2 7d 48 58 6a 02          ; vpbroadcastd zmm5, dword [rdx + 8]
+00fd: 62 f2 7d 48 58 72 06          ; vpbroadcastd zmm6, dword [rdx + 24]
+0104: 62 f1 fe 48 6f bf a0 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 160]
+010e: 62 71 fe 48 6f 8e a0 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 160]
+0118: 62 f1 3d 48 71 d7 04          ; vpsrlw zmm8, zmm7, 4
+011f: 62 d1 2d 48 71 d1 04          ; vpsrlw zmm10, zmm9, 4
+0126: 62 f1 45 48 db fa             ; vpandd zmm7, zmm7, zmm2
+012c: 62 71 3d 48 db c2             ; vpandd zmm8, zmm8, zmm2
+0132: 62 71 35 48 db ca             ; vpandd zmm9, zmm9, zmm2
+0138: 62 71 2d 48 db d2             ; vpandd zmm10, zmm10, zmm2
+013e: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+0144: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+014a: 62 f2 3d 48 50 de             ; vpdpbusd zmm3, zmm8, zmm6
+0150: 62 f2 2d 48 50 e6             ; vpdpbusd zmm4, zmm10, zmm6
+
+; Chunk 3: j = 12..15 (low) and j = 28..31 (high), qs offset +224
+0156: 62 f2 7d 48 58 6a 03          ; vpbroadcastd zmm5, dword [rdx + 12]
+015d: 62 f2 7d 48 58 72 07          ; vpbroadcastd zmm6, dword [rdx + 28]
+0164: 62 f1 fe 48 6f bf e0 00 00 00 ; vmovdqu64 zmm7, zmmword [rdi + 224]
+016e: 62 71 fe 48 6f 8e e0 00 00 00 ; vmovdqu64 zmm9, zmmword [rsi + 224]
+0178: 62 f1 3d 48 71 d7 04          ; vpsrlw zmm8, zmm7, 4
+017f: 62 d1 2d 48 71 d1 04          ; vpsrlw zmm10, zmm9, 4
+0186: 62 f1 45 48 db fa             ; vpandd zmm7, zmm7, zmm2
+018c: 62 71 3d 48 db c2             ; vpandd zmm8, zmm8, zmm2
+0192: 62 71 35 48 db ca             ; vpandd zmm9, zmm9, zmm2
+0198: 62 71 2d 48 db d2             ; vpandd zmm10, zmm10, zmm2
+019e: 62 f2 45 48 50 dd             ; vpdpbusd zmm3, zmm7, zmm5
+01a4: 62 f2 35 48 50 e5             ; vpdpbusd zmm4, zmm9, zmm5
+01aa: 62 f2 3d 48 50 de             ; vpdpbusd zmm3, zmm8, zmm6
+01b0: 62 f2 2d 48 50 e6             ; vpdpbusd zmm4, zmm10, zmm6
+
+; Block scale + FMA accumulate
+01b6: 62 51 24 48 59 dd             ; vmulps zmm11, zmm11, zmm13
+01bc: 62 51 1c 48 59 e5             ; vmulps zmm12, zmm12, zmm13
+01c2: 62 71 7c 48 5b f3             ; vcvtdq2ps zmm14, zmm3
+01c8: 62 71 7c 48 5b fc             ; vcvtdq2ps zmm15, zmm4
+01ce: 62 d2 0d 48 b8 c3             ; vfmadd231ps zmm0, zmm14, zmm11
+01d4: 62 d2 05 48 b8 cc             ; vfmadd231ps zmm1, zmm15, zmm12
+
+; Pointer advance & loop step
+01da: 48 81 c7 20 01 00 00          ; add rdi, 288
+01e1: 48 81 c6 20 01 00 00          ; add rsi, 288
+01e8: 48 83 c2 28                   ; add rdx, 40
+01ec: 49 ff c9                      ; dec r9
+01ef: 0f 85 22 fe ff ff             ; jnz .loop -> .loop
+
+; Store 32 float outputs & clean upper YMM/ZMM state
+01f5: 62 f1 7e 48 7f 01             ; vmovdqu32 zmmword [rcx], zmm0
+01fb: 62 d1 7e 48 7f 08             ; vmovdqu32 zmmword [r8], zmm1
+0201: c5 f8 77                      ; vzeroupper
+0204: c3                            ; ret

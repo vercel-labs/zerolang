@@ -406,6 +406,42 @@ export function compareArm64OperandRegisters(mine: DecodedInsn, oracle: OracleIn
   return null;
 }
 
+function parseSignedHexTarget(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length < 3) return null;
+  let pos = 0;
+  let neg = false;
+  if (s.charCodeAt(0) === 45) {
+    neg = true;
+    pos = 1;
+  }
+  if (pos + 2 >= s.length) return null;
+  if (s.charCodeAt(pos) !== 48) return null;
+  const x = s.charCodeAt(pos + 1);
+  if (x !== 120 && x !== 88) return null;
+  pos += 2;
+  let value = 0;
+  for (let i = pos; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let digit = -1;
+    if (c >= 48 && c <= 57) digit = c - 48;
+    else if (c >= 97 && c <= 102) digit = c - 87;
+    else if (c >= 65 && c <= 70) digit = c - 55;
+    else return null;
+    value = value * 16 + digit;
+  }
+  return neg ? -value : value;
+}
+
+function oracleArm64BranchTarget(theirClass: string, operands: string): number | null {
+  if (theirClass !== "jmp" && theirClass !== "jcc" && theirClass !== "call") {
+    return null;
+  }
+  const lastComma = operands.lastIndexOf(",");
+  const token = lastComma >= 0 ? operands.slice(lastComma + 1) : operands;
+  return parseSignedHexTarget(token);
+}
+
 export function compareWithArm64Oracle(
   ours: readonly DecodedInsn[],
   oracle: readonly OracleInsn[],
@@ -454,6 +490,16 @@ export function compareWithArm64Oracle(
         field: "formKey",
         ours: ourFormKey,
         oracle: theirFormKey,
+      });
+      continue;
+    }
+    const oracleTarget = oracleArm64BranchTarget(theirClass, theirs.operands);
+    if (mine.branchTarget !== oracleTarget) {
+      out.push({
+        offset: mine.offset,
+        field: "branchTarget",
+        ours: mine.branchTarget === null ? "null" : mine.branchTarget,
+        oracle: oracleTarget === null ? "null" : oracleTarget,
       });
     }
   }

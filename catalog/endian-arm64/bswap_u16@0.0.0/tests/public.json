@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "x": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "ones",
+      "params": {
+        "x": {
+          "u64": "0xffff"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffff"
+        }
+      }
+    },
+    {
+      "name": "be_le",
+      "params": {
+        "x": {
+          "u64": "0x1234"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x3412"
+        }
+      }
+    },
+    {
+      "name": "high_byte",
+      "params": {
+        "x": {
+          "u64": "0xff"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xff00"
+        }
+      }
+    },
+    {
+      "name": "low_byte",
+      "params": {
+        "x": {
+          "u64": "0xff00"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xff"
+        }
+      }
+    },
+    {
+      "name": "ignores_upper",
+      "params": {
+        "x": {
+          "u64": "0xdead1234"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x3412"
+        }
+      }
+    }
+  ]
+}

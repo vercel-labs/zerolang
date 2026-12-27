@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/env_val_truthy",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:487e9dfbdff1d9d4f79f68c748799903ffc2e1f8635f7a2f0b18af7b4d51bdb0",
+    "aarch64/proof-card.md": "sha256:ab9e5b480d9b7b5f53ae3369e20e2307868b0afea70e5ac1253769e653e851b9",
+    "contract.json": "sha256:47366ad6ad51d7b5be82c9f3f14b375f8db690c14ff17fbd5d51aa97d552a792",
+    "intent.md": "sha256:93cf1e71669a30a034864b2d9181e6a22ab5e0e5b688f8b3454acefc7dff3d53",
+    "src/aarch64/env_val_truthy.hex": "sha256:06e4ba5976dfc0819ff0a02d82bd5a9deec70a0ae7161874ac0deed2446f9570",
+    "tests/public.json": "sha256:2b41531922a42d2ef74ecbc06a6fdd35c6f117094cb0f33a53dd521a91e4609f"
+  },
+  "bundle_digest": "sha256:ac060b85df49921df151d89ff0a5bd0821f2b5eda7ecfe68504fa802922b798e",
+  "tests_digest": "sha256:cddce398ab888114fc4080cbd31d1bd492ca9e79c13e6d9f92370a1abcc6c236"
+}

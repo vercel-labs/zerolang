@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "seed_0",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xe220a8397b1dcdaf"
+        }
+      },
+      "post": {
+        "state": "157c4a7fb979379e"
+      }
+    },
+    {
+      "name": "seed_1",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x910a2dec89025cc1"
+        }
+      },
+      "post": {
+        "state": "167c4a7fb979379e"
+      }
+    },
+    {
+      "name": "seed_2",
+      "buffers": {
+        "state": "2a00000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xbdd732262feb6e95"
+        }
+      },
+      "post": {
+        "state": "3f7c4a7fb979379e"
+      }
+    },
+    {
+      "name": "seed_3",
+      "buffers": {
+        "state": "f0debc9a78563412"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x161922c645ce50e8"
+        }
+      },
+      "post": {
+        "state": "055b071a32d06bb0"
+      }
+    },
+    {
+      "name": "seed_4",
+      "buffers": {
+        "state": "ffffffffffffff7f"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x2a67d7552e039ea7"
+        }
+      },
+      "post": {
+        "state": "147c4a7fb979371e"
+      }
+    },
+    {
+      "name": "seed_5",
+      "buffers": {
+        "state": "0000000000000080"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x481ec0a212a9f3db"
+        }
+      },
+      "post": {
+        "state": "157c4a7fb979371e"
+      }
+    },
+    {
+      "name": "seed_6",
+      "buffers": {
+        "state": "ffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xe4d971771b652c20"
+        }
+      },
+      "post": {
+        "state": "147c4a7fb979379e"
+      }
+    },
+    {
+      "name": "seed_7",
+      "buffers": {
+        "state": "157c4a7fb979379e"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x6e789e6aa1b965f4"
+        }
+      },
+      "post": {
+        "state": "2af894fe72f36e3c"
+      }
+    }
+  ]
+}

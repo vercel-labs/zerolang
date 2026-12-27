@@ -1,0 +1,52 @@
+; cli-arm64/parse_log_level (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = 0..4 ("debug","info","warn","error","fatal") case-insensitive, else -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: e3 05 00 54  ; b.lo invalid
+0008: 3f 14 00 f1  ; cmp x1, #5
+000c: a8 05 00 54  ; b.hi invalid
+0010: 02 00 40 b9  ; ldr w2, [x0, #0]
+0014: 03 04 84 52  ; movz w3, #0x2020
+0018: 03 04 a4 72  ; movk w3, #0x2020, lsl #16
+001c: 42 00 03 2a  ; orr w2, w2, w3
+0020: 3f 10 00 f1  ; cmp x1, #4
+0024: a1 01 00 54  ; b.ne is5
+0028: 23 cd 8d 52  ; movz w3, #0x6e69
+002c: c3 ec ad 72  ; movk w3, #0x6f66, lsl #16
+0030: 5f 00 03 6b  ; cmp w2, w3
+0034: 61 00 00 54  ; b.ne chk_warn
+0038: 20 00 80 d2  ; movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: e3 2e 8c 52  ; chk_warn: movz w3, #0x6177
+0044: 43 ce ad 72  ; movk w3, #0x6e72, lsl #16
+0048: 5f 00 03 6b  ; cmp w2, w3
+004c: a1 03 00 54  ; b.ne invalid
+0050: 40 00 80 d2  ; movz x0, #2
+0054: c0 03 5f d6  ; ret
+0058: 04 10 40 39  ; is5: ldrb w4, [x0, #4]
+005c: 84 00 1b 32  ; orr w4, w4, #0x20
+0060: 9f 9c 01 71  ; cmp w4, #0x67
+0064: e1 00 00 54  ; b.ne chk_err
+0068: 83 ac 8c 52  ; movz w3, #0x6564
+006c: 43 ac ae 72  ; movk w3, #0x7562, lsl #16
+0070: 5f 00 03 6b  ; cmp w2, w3
+0074: 61 02 00 54  ; b.ne invalid
+0078: 00 00 80 d2  ; movz x0, #0
+007c: c0 03 5f d6  ; ret
+0080: 9f c8 01 71  ; chk_err: cmp w4, #0x72
+0084: e1 00 00 54  ; b.ne chk_fat
+0088: a3 4c 8e 52  ; movz w3, #0x7265
+008c: 43 ee ad 72  ; movk w3, #0x6f72, lsl #16
+0090: 5f 00 03 6b  ; cmp w2, w3
+0094: 61 01 00 54  ; b.ne invalid
+0098: 60 00 80 d2  ; movz x0, #3
+009c: c0 03 5f d6  ; ret
+00a0: 9f b0 01 71  ; chk_fat: cmp w4, #0x6c
+00a4: e1 00 00 54  ; b.ne invalid
+00a8: c3 2c 8c 52  ; movz w3, #0x6166
+00ac: 83 2e ac 72  ; movk w3, #0x6174, lsl #16
+00b0: 5f 00 03 6b  ; cmp w2, w3
+00b4: 61 00 00 54  ; b.ne invalid
+00b8: 80 00 80 d2  ; movz x0, #4
+00bc: c0 03 5f d6  ; ret
+00c0: 00 00 80 92  ; invalid: movn x0, #0
+00c4: c0 03 5f d6  ; ret

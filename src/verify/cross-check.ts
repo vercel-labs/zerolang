@@ -19,7 +19,7 @@ export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
-  field: "count" | "offset" | "length" | "class" | "operands" | "formKey";
+  field: "count" | "offset" | "length" | "class" | "operands" | "formKey" | "branchTarget";
   ours: string | number;
   oracle: string | number;
 };
@@ -159,12 +159,53 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
     ],
   },
-  { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
+  { opClass: "avx_bitmask", prefixes: ["vpmovmskb", "vmovmskps", "vmovmskpd"] },
   { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  {
+    opClass: "avx_fp",
+    prefixes: [
+      "vmovups", "vmovupd", "vmovaps", "vmovapd", "vmovss", "vmovsd",
+      "vmovlps", "vmovlpd", "vmovhps", "vmovhpd", "vmovhlps", "vmovlhps",
+      "vmovsldup", "vmovshdup", "vmovddup",
+      "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vaddss", "vaddsd", "vsubps", "vsubpd", "vsubss", "vsubsd",
+      "vmulps", "vmulpd", "vmulss", "vmulsd", "vdivps", "vdivpd", "vdivss", "vdivsd",
+      "vminps", "vminpd", "vminss", "vminsd", "vmaxps", "vmaxpd", "vmaxss", "vmaxsd",
+      "vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd",
+      "vcomiss", "vcomisd", "vucomiss", "vucomisd",
+      "vcmpps", "vcmppd", "vcmpss", "vcmpsd",
+      "vcvtsi2ss", "vcvtsi2sd", "vcvttss2si", "vcvttsd2si", "vcvtss2si", "vcvtsd2si",
+      "vcvtss2sd", "vcvtsd2ss", "vcvtps2pd", "vcvtpd2ps",
+      "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtdq2pd", "vcvtpd2dq", "vcvttpd2dq",
+      "vunpcklps", "vunpcklpd", "vunpckhps", "vunpckhpd",
+      "vshufps", "vshufpd", "vblendps", "vblendpd", "vpblendd",
+      "vroundps", "vroundpd", "vroundss", "vroundsd",
+      "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
+      "vpermilps", "vpermilpd", "vperm2f128", "vpermq", "vpermpd",
+      "vinsertf128", "vextractf128",
+    ],
+  },
+  {
+    opClass: "avx_fma",
+    prefixes: [
+      "vfmadd132", "vfmadd213", "vfmadd231",
+      "vfmsub132", "vfmsub213", "vfmsub231",
+      "vfnmadd132", "vfnmadd213", "vfnmadd231",
+      "vfnmsub132", "vfnmsub213", "vfnmsub231",
+    ],
+  },
+  { opClass: "shift_double", prefixes: ["shld", "shrd"] },
+  {
+    opClass: "sse_fp",
+    prefixes: [
+      "addpd", "mulpd", "subpd", "divpd", "minpd", "maxpd", "sqrtpd",
+      "cvtpd2ps", "cmppd", "shufpd", "unpcklpd", "unpckhpd", "movmskpd",
+    ],
+  },
   { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx"] },
+  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
   { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
@@ -187,24 +228,49 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
-const CLASS_OF_MNEMONIC_MEMO: Map<string, Map<string, string>> = new Map();
+const CLASS_OF_ORACLE_MEMO: Map<string, string> = new Map();
 const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
-let classOfMnemonicMemoSize = 0;
 
-function computeClassOfMnemonic(lower: string, opClass: string): string {
+/**
+ * Classifies an x86-64 oracle instruction purely from the oracle's own output
+ * `(mnemonic, operands, bytesHex)` without conditioning on our primary decoder's `opClass`.
+ * Fails closed (`""`) on empty/blank mnemonics.
+ */
+export function classifyOracleX64Mnemonic(
+  mnemonic: string,
+  operands: string = "",
+  bytesHex: string = "",
+): string {
+  const lower = mnemonic.trim().toLowerCase();
+  if (lower.length === 0) {
+    return "";
+  }
+  const opsLower = operands.toLowerCase();
+  const isEvex =
+    bytesHex.trim().toLowerCase().startsWith("62") ||
+    opsLower.includes("zmm") ||
+    opsLower.includes("{k") ||
+    opsLower.includes("{z}");
+  const hasXmm = opsLower.includes("xmm");
+  const cacheKey = `${lower}|${isEvex ? "E" : "V"}|${hasXmm ? "X" : "S"}`;
+  const cached = CLASS_OF_ORACLE_MEMO.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   let bestClass = lower;
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
-    if (entry.opClass === "jcc" && opClass === "jmp") {
+    if (entry.opClass.startsWith("avx_") && isEvex) {
       continue;
     }
-    if (entry.opClass.startsWith("avx_") && opClass.startsWith("evex_")) {
+    if (entry.opClass.startsWith("evex_") && !isEvex) {
       continue;
     }
-    if (entry.opClass.startsWith("evex_") && opClass.startsWith("avx_")) {
+    if (entry.opClass === "string" && hasXmm) {
       continue;
     }
-    if (entry.opClass.startsWith("sse_") && opClass === "string") {
+    if (entry.opClass.startsWith("sse_") && !hasXmm && (lower === "movsd" || lower === "cmpsd" || lower === "movsb" || lower === "movsw" || lower === "movsq")) {
       continue;
     }
     for (const prefix of entry.prefixes) {
@@ -214,30 +280,20 @@ function computeClassOfMnemonic(lower: string, opClass: string): string {
       }
     }
   }
+  if (CLASS_OF_ORACLE_MEMO.size < MAX_MNEMONIC_MEMO_ENTRIES) {
+    CLASS_OF_ORACLE_MEMO.set(cacheKey, bestClass);
+  }
   return bestClass;
 }
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
-  if (mnemonic.length === 0) {
-    return opClass;
+  const lower = mnemonic.trim().toLowerCase();
+  if (lower.length === 0) {
+    return "";
   }
-  let byOpClass = CLASS_OF_MNEMONIC_MEMO.get(mnemonic);
-  if (byOpClass !== undefined) {
-    const cached = byOpClass.get(opClass);
-    if (cached !== undefined) {
-      return cached;
-    }
-  }
-  const result = computeClassOfMnemonic(mnemonic.toLowerCase(), opClass);
-  if (classOfMnemonicMemoSize < MAX_MNEMONIC_MEMO_ENTRIES) {
-    if (byOpClass === undefined) {
-      byOpClass = new Map<string, string>();
-      CLASS_OF_MNEMONIC_MEMO.set(mnemonic, byOpClass);
-    }
-    byOpClass.set(opClass, result);
-    classOfMnemonicMemoSize += 1;
-  }
-  return result;
+  const isEvex = opClass.startsWith("evex_");
+  const hasXmm = opClass.startsWith("sse_");
+  return classifyOracleX64Mnemonic(lower, hasXmm ? "xmm0" : "", isEvex ? "62" : "");
 }
 
 type RegSpelling = { name: string; canonical: string; byte: boolean };
@@ -426,6 +482,33 @@ export function compareOperandRegisters(mine: DecodedInsn, operands: string): st
   return null;
 }
 
+function parseSignedHexTarget(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length < 3) return null;
+  let pos = 0;
+  let neg = false;
+  if (s.charCodeAt(0) === 45) {
+    neg = true;
+    pos = 1;
+  }
+  if (pos + 2 >= s.length) return null;
+  if (s.charCodeAt(pos) !== 48) return null;
+  const x = s.charCodeAt(pos + 1);
+  if (x !== 120 && x !== 88) return null;
+  pos += 2;
+  let value = 0;
+  for (let i = pos; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let digit = -1;
+    if (c >= 48 && c <= 57) digit = c - 48;
+    else if (c >= 97 && c <= 102) digit = c - 87;
+    else if (c >= 65 && c <= 70) digit = c - 55;
+    else return null;
+    value = value * 16 + digit;
+  }
+  return neg ? -value : value;
+}
+
 export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly OracleInsn[]): Disagreement[] {
   const out: Disagreement[] = [];
   if (ours.length !== oracle.length) {
@@ -443,8 +526,15 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
       out.push({ offset: mine.offset, field: "length", ours: mine.length, oracle: theirs.length });
       continue;
     }
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
-    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass === "nop_66"
+            ? "nop"
+            : mine.opClass;
+    const theirClass = classifyOracleX64Mnemonic(theirs.mnemonic, theirs.operands, theirs.bytesHex);
     if (theirClass !== expectedClass) {
       out.push({
         offset: mine.offset,
@@ -483,6 +573,19 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "formKey",
         ours: ourFormKey,
         oracle: theirFormKey,
+      });
+      continue;
+    }
+    const oracleTarget =
+      theirClass === "jmp" || theirClass === "jcc" || theirClass === "call"
+        ? parseSignedHexTarget(theirs.operands)
+        : null;
+    if (mine.branchTarget !== oracleTarget) {
+      out.push({
+        offset: mine.offset,
+        field: "branchTarget",
+        ours: mine.branchTarget === null ? "null" : mine.branchTarget,
+        oracle: oracleTarget === null ? "null" : oracleTarget,
       });
     }
   }

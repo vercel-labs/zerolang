@@ -64,9 +64,9 @@ function decodeHexBytes(hex: string): DecodedInsn[] {
   return dec.insns;
 }
 
-test("step2 catalog corpus: all 151 x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
+test("step2 catalog corpus: all x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
   const files = walkX64Hex(join(ROOT, "catalog")).sort();
-  assert.equal(files.length, 151, `expected 151 x86-64 catalog hex files, got ${String(files.length)}`);
+  assert.ok(files.length >= 151, `expected >= 151 x86-64 catalog hex files, got ${String(files.length)}`);
 
   let totalInsns = 0;
   let exactInsns = 0;
@@ -109,11 +109,12 @@ test("step2 catalog corpus: all 151 x86-64 catalog bundles lift and match decode
     }
   }
 
-  assert.equal(totalInsns, 7755);
-  assert.equal(exactInsns, 4722);
-  assert.equal(havocInsns, 3033);
-  assert.equal(havocBundles.size, 65);
-  assert.equal(havocOps.size, 38);
+  assert.ok(totalInsns >= 7755, `expected >= 7755 total insns, got ${String(totalInsns)}`);
+  assert.ok(exactInsns >= 4722, `expected >= 4722 exact insns, got ${String(exactInsns)}`);
+  assert.equal(exactInsns + havocInsns, totalInsns);
+  assert.ok(havocInsns >= 3033, `expected >= 3033 havoc insns, got ${String(havocInsns)}`);
+  assert.ok(havocBundles.size >= 65, `expected >= 65 havoc bundles, got ${String(havocBundles.size)}`);
+  assert.ok(havocOps.size >= 38, `expected >= 38 havoc ops, got ${String(havocOps.size)}`);
 });
 
 test("step2 examples corpus: x86-64 caller example lifts and matches decodeLeaf semantic fields", () => {

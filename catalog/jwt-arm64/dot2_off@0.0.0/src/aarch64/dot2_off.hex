@@ -1,0 +1,28 @@
+; jwt-arm64/dot2_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tok, x1 = len -> x0 = 0-based offset of second '.' in 3-segment JWT (non-empty header/payload/sig, exactly 2 dots), or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 06 00 80 d2  ; movz x6, #0
+0010: 5f 00 01 eb  ; loop: cmp x2, x1
+0014: c2 01 00 54  ; b.hs end
+0018: 03 68 62 38  ; ldrb w3, [x0, x2]
+001c: 7f b8 00 71  ; cmp w3, #0x2e
+0020: 01 01 00 54  ; b.ne non_dot
+0024: e4 01 00 b4  ; cbz x4, fail
+0028: a5 04 00 91  ; add x5, x5, #1
+002c: bf 08 00 f1  ; cmp x5, #2
+0030: 88 01 00 54  ; b.hi fail
+0034: e6 03 02 aa  ; mov x6, x2
+0038: 04 00 80 d2  ; movz x4, #0
+003c: 02 00 00 14  ; b next
+0040: 84 04 00 91  ; non_dot: add x4, x4, #1
+0044: 42 04 00 91  ; next: add x2, x2, #1
+0048: f2 ff ff 17  ; b loop
+004c: bf 08 00 f1  ; end: cmp x5, #2
+0050: 81 00 00 54  ; b.ne fail
+0054: 64 00 00 b4  ; cbz x4, fail
+0058: e0 03 06 aa  ; mov x0, x6
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 92  ; fail: movn x0, #0
+0064: c0 03 5f d6  ; ret

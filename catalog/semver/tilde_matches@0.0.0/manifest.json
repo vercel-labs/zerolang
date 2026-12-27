@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "semver/tilde_matches",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6973fd7734bdcf5f9c685c65176e157b3eb52b18653c2dec4552051c756ebc2f",
+    "intent.md": "sha256:981a933f7752c3b64c2ed8bb50e389464f51a1ee2cb7023ecc2bd41aad01cba3",
+    "tests/public.json": "sha256:0ccb3f62b78b370ae26915c49a69d77255ba73b86911a6b0adec60442d912006",
+    "x86_64/code.hex": "sha256:66ae5d624d27c2f81def240bc4a02b7c928a97e66e5d2ce4f77a743faa83d05e",
+    "x86_64/convention.md": "sha256:f2e3606148d87c534d3d9cc1c8ac86ce1c8e9bef1132e07660a87c7c0659c38a",
+    "x86_64/proof-card.md": "sha256:e854f861536011df9a926df78ba45e48c4fc9427ec6cd1b46488f01f2f02b306"
+  },
+  "bundle_digest": "sha256:7c1ffa0f06e8235d02d3ce5cb89720148e26ed075804f944eb8d98cb2c146189",
+  "tests_digest": "sha256:93a0487823b9f6e91fb1f4bec7d55f1de9116347f2ede57f918c44fdbcfef988"
+}

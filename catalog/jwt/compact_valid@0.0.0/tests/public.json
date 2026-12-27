@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "tok": ""
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "sample_hs256_jwt",
+      "buffers": {
+        "tok": "65794a68624763694f694a49557a49314e694a392e65794a7a645749694f6949784d6a4d30496e302e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 84
+        },
+        "len": 84
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "minimal_valid",
+      "buffers": {
+        "tok": "61622e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "seg1_len1_rejected",
+      "buffers": {
+        "tok": "612e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "seg2_len5_rejected",
+      "buffers": {
+        "tok": "61622e61626364652e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "seg3_len1_rejected",
+      "buffers": {
+        "tok": "61622e63642e65"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "two_parts_only",
+      "buffers": {
+        "tok": "61622e6364"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "four_parts_rejected",
+      "buffers": {
+        "tok": "61622e63642e65662e6768"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "empty_sig_rejected",
+      "buffers": {
+        "tok": "61622e63642e"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "empty_header_rejected",
+      "buffers": {
+        "tok": "2e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "empty_payload_rejected",
+      "buffers": {
+        "tok": "61622e2e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "padding_rejected",
+      "buffers": {
+        "tok": "61623d3d2e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_rejected",
+      "buffers": {
+        "tok": "61622e6320642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

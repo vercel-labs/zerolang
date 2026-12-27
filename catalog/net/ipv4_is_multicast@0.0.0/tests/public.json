@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_boundary",
+      "params": {
+        "ipv4_be32": 3758096383
+      },
+      "returns": {
+        "is_multicast": 0
+      }
+    },
+    {
+      "name": "start_224",
+      "params": {
+        "ipv4_be32": 3758096384
+      },
+      "returns": {
+        "is_multicast": 1
+      }
+    },
+    {
+      "name": "mdns_224_0_0_251",
+      "params": {
+        "ipv4_be32": 3758096635
+      },
+      "returns": {
+        "is_multicast": 1
+      }
+    },
+    {
+      "name": "end_239",
+      "params": {
+        "ipv4_be32": 4026531839
+      },
+      "returns": {
+        "is_multicast": 1
+      }
+    },
+    {
+      "name": "above_240",
+      "params": {
+        "ipv4_be32": 4026531840
+      },
+      "returns": {
+        "is_multicast": 0
+      }
+    },
+    {
+      "name": "broadcast",
+      "params": {
+        "ipv4_be32": 4294967295
+      },
+      "returns": {
+        "is_multicast": 0
+      }
+    }
+  ]
+}

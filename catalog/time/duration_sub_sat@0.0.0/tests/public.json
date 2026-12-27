@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_minus_zero",
+      "buffers": {},
+      "params": { "a": { "u64": "0x0" }, "b": { "u64": "0x0" } },
+      "returns": { "diff": { "u64": "0x0" } }
+    },
+    {
+      "name": "basic_sub",
+      "buffers": {},
+      "params": { "a": { "u64": "0x3b9aca00" }, "b": { "u64": "0x1dcd6500" } },
+      "returns": { "diff": { "u64": "0x1dcd6500" } }
+    },
+    {
+      "name": "equal_gives_zero",
+      "buffers": {},
+      "params": { "a": { "u64": "0x123456789abcdef0" }, "b": { "u64": "0x123456789abcdef0" } },
+      "returns": { "diff": { "u64": "0x0" } }
+    },
+    {
+      "name": "underflow_by_one",
+      "buffers": {},
+      "params": { "a": { "u64": "0x0" }, "b": { "u64": "0x1" } },
+      "returns": { "diff": { "u64": "0x0" } }
+    },
+    {
+      "name": "underflow_large",
+      "buffers": {},
+      "params": { "a": { "u64": "0x100" }, "b": { "u64": "0xffffffffffffffff" } },
+      "returns": { "diff": { "u64": "0x0" } }
+    },
+    {
+      "name": "max_minus_one",
+      "buffers": {},
+      "params": { "a": { "u64": "0xffffffffffffffff" }, "b": { "u64": "0x1" } },
+      "returns": { "diff": { "u64": "0xfffffffffffffffe" } }
+    },
+    {
+      "name": "max_minus_zero",
+      "buffers": {},
+      "params": { "a": { "u64": "0xffffffffffffffff" }, "b": { "u64": "0x0" } },
+      "returns": { "diff": { "u64": "0xffffffffffffffff" } }
+    }
+  ]
+}

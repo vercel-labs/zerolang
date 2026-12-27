@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "too_short",
+      "buffers": {
+        "buf": "3c31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "empty_brackets",
+      "buffers": {
+        "buf": "3c3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "3c303e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "pri": 0
+      }
+    },
+    {
+      "name": "single_digit_with_body",
+      "buffers": {
+        "buf": "3c373e312032303236"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "pri": 7
+      }
+    },
+    {
+      "name": "two_digits",
+      "buffers": {
+        "buf": "3c33343e4f6374203131"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "pri": 34
+      }
+    },
+    {
+      "name": "three_digits_165",
+      "buffers": {
+        "buf": "3c3136353e3120323032362d31322d3237"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "pri": 165
+      }
+    },
+    {
+      "name": "max_191",
+      "buffers": {
+        "buf": "3c3139313e6f6b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "pri": 191
+      }
+    },
+    {
+      "name": "over_192_rejected",
+      "buffers": {
+        "buf": "3c3139323e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "leading_zero_00_rejected",
+      "buffers": {
+        "buf": "3c30303e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "leading_zero_01_rejected",
+      "buffers": {
+        "buf": "3c30313e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "four_digits_rejected",
+      "buffers": {
+        "buf": "3c313233343e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "missing_lt",
+      "buffers": {
+        "buf": "33343e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "pri": -1
+      }
+    },
+    {
+      "name": "non_digit",
+      "buffers": {
+        "buf": "3c31613e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "pri": -1
+      }
+    }
+  ]
+}

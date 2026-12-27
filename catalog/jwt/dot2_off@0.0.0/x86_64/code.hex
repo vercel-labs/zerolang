@@ -1,0 +1,30 @@
+; jwt/dot2_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = tok, rsi = len -> rax = 0-based offset of second '.' in 3-segment JWT (non-empty header/payload/sig, exactly 2 dots), or -1
+0000: 31 c9                ; xor ecx, ecx
+0002: 31 d2                ; xor edx, edx
+0004: 45 31 c0             ; xor r8d, r8d
+0007: 45 31 c9             ; xor r9d, r9d
+000a: 48 39 f1             ; loop: cmp rcx, rsi
+000d: 73 24                ; jae end
+000f: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0013: 83 f8 2e             ; cmp eax, 0x2e
+0016: 75 14                ; jne non_dot
+0018: 85 d2                ; test edx, edx
+001a: 74 25                ; jz fail
+001c: 41 ff c0             ; inc r8d
+001f: 41 83 f8 02          ; cmp r8d, 2
+0023: 77 1c                ; ja fail
+0025: 49 89 c9             ; mov r9, rcx
+0028: 31 d2                ; xor edx, edx
+002a: eb 02                ; jmp next
+002c: ff c2                ; non_dot: inc edx
+002e: 48 ff c1             ; next: inc rcx
+0031: eb d7                ; jmp loop
+0033: 41 83 f8 02          ; end: cmp r8d, 2
+0037: 75 08                ; jne fail
+0039: 85 d2                ; test edx, edx
+003b: 74 04                ; jz fail
+003d: 4c 89 c8             ; mov rax, r9
+0040: c3                   ; ret
+0041: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0048: c3                   ; ret

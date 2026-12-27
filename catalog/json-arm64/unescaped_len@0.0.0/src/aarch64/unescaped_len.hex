@@ -1,0 +1,16 @@
+; json-arm64/unescaped_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = length of leading unescaped RFC 8259 string bytes
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: 42 01 00 54 ; b.hs done
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71 ; cmp w3, #0x20
+0014: e3 00 00 54 ; b.lo done
+0018: 7f 88 00 71 ; cmp w3, #0x22
+001c: a0 00 00 54 ; b.eq done
+0020: 7f 70 01 71 ; cmp w3, #0x5c
+0024: 60 00 00 54 ; b.eq done
+0028: 42 04 00 91 ; add x2, x2, #1
+002c: f6 ff ff 17 ; b loop
+0030: e0 03 02 aa ; done: mov x0, x2
+0034: c0 03 5f d6 ; ret

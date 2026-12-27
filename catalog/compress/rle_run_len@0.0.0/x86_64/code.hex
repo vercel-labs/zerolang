@@ -1,0 +1,15 @@
+; compress/rle_run_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi, align 1), rsi = len -> rax = leading equal-byte run length
+0000: 31 c0       ; xor eax, eax
+0002: 48 85 f6    ; test rsi, rsi
+0005: 74 18       ; je 0x1f
+0007: 0f b6 17    ; movzx edx, byte ptr [rdi]
+000a: 48 ff c0    ; inc rax
+000d: 48 39 f0    ; cmp rax, rsi
+0010: 73 0d       ; jae 0x1f
+0012: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+0016: 39 d1       ; cmp ecx, edx
+0018: 75 05       ; jne 0x1f
+001a: 48 ff c0    ; inc rax
+001d: eb ee       ; jmp 0x0d
+001f: c3          ; ret

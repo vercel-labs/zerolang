@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "integrate_2d",
+      "buffers": {
+        "pos": "000020410000a041",
+        "prev": "000010410000a841",
+        "acc": "00008040000000c1"
+      },
+      "params": {
+        "pos": {
+          "buffer": "pos",
+          "offset": 0,
+          "len": 8
+        },
+        "prev": {
+          "buffer": "prev",
+          "offset": 0,
+          "len": 8
+        },
+        "acc": {
+          "buffer": "acc",
+          "offset": 0,
+          "len": 8
+        },
+        "dt2_bits": 1048576000
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "pos": "0000404100008841",
+        "prev": "000020410000a041"
+      }
+    }
+  ]
+}

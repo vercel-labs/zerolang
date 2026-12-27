@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "year_0_leap", "buffers": {}, "params": { "year": 0 }, "returns": { "days": 366 } },
+    { "name": "year_1900_century_common", "buffers": {}, "params": { "year": 1900 }, "returns": { "days": 365 } },
+    { "name": "year_2000_400_leap", "buffers": {}, "params": { "year": 2000 }, "returns": { "days": 366 } },
+    { "name": "year_2024_leap", "buffers": {}, "params": { "year": 2024 }, "returns": { "days": 366 } },
+    { "name": "year_2025_common", "buffers": {}, "params": { "year": 2025 }, "returns": { "days": 365 } },
+    { "name": "year_2100_common", "buffers": {}, "params": { "year": 2100 }, "returns": { "days": 365 } },
+    { "name": "year_2400_leap", "buffers": {}, "params": { "year": 2400 }, "returns": { "days": 366 } },
+    { "name": "year_u32_max_common", "buffers": {}, "params": { "year": 4294967295 }, "returns": { "days": 365 } }
+  ]
+}

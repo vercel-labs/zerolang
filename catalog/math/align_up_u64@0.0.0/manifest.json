@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/align_up_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8aab81db406d54a20513894c68e1d89bb9c15103095485b117277c0ca67bc1d7",
+    "intent.md": "sha256:e61e436bdedea4bb18ea629862058c59f306a997778984d873046286e2a51726",
+    "tests/public.json": "sha256:0d636c878d4e72ad436926503da2e1972d501e7a8dd36bca5d5e29139d737c93",
+    "x86_64/code.hex": "sha256:bd06c06e52d0b38a0f3ce24b9eebf5833bb4191c75837ebe8391ecb3438384e6",
+    "x86_64/convention.md": "sha256:5535dcfc5b2b4834c8381d813102e9b7115ea3ff71006db6e34efdb908df5df8",
+    "x86_64/proof-card.md": "sha256:9a7eaa2869c81e34e800427f9ffe6b5301d4be62be58cb8171a518e2c426946a"
+  },
+  "bundle_digest": "sha256:c032cee43ede956932c3f3c62a2ba236576db416c72ee7bf0d217ee63d0b210f",
+  "tests_digest": "sha256:89626d34de2c2a04515ada38cdb15274da77b928ab06c156b5fd472648494112"
+}

@@ -1,0 +1,12 @@
+0000: e2 03 01 2a ; mov w2, w1
+0004: 5f 00 01 f1 ; loop: cmp x2, #64
+0008: c2 00 00 54 ; b.hs not_found
+000c: 03 24 c2 9a ; lsrv x3, x0, x2
+0010: 63 00 40 92 ; and x3, x3, #1
+0014: a3 00 00 b5 ; cbnz x3, found
+0018: 42 04 00 91 ; add x2, x2, #1
+001c: fa ff ff 17 ; b loop
+0020: 00 08 80 d2 ; not_found: movz x0, #64
+0024: c0 03 5f d6 ; ret
+0028: e0 03 02 aa ; found: mov x0, x2
+002c: c0 03 5f d6 ; ret

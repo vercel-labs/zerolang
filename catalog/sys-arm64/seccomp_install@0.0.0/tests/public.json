@@ -1,3 +1,10 @@
 {
-  "cases": []
+  "cases": [
+    {
+      "name": "seccomp_install_null_fprog_einval",
+      "op": "seccomp_install",
+      "fprog": 0,
+      "expect_ret": -22
+    }
+  ]
 }

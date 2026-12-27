@@ -1,0 +1,8 @@
+; net/ipv4_is_multicast (linux-x86_64, zerolang-leaf-v1)
+; rdi = ipv4_be32 -> rax = 1 if in 224.0.0.0/4 (RFC 5771), else 0
+0000: 31 c0    ; xor eax, eax
+0002: 89 f9    ; mov ecx, edi
+0004: c1 e9 1c ; shr ecx, 28
+0007: 83 f9 0e ; cmp ecx, 0x0e
+000a: 0f 94 c0 ; sete al
+000d: c3       ; ret

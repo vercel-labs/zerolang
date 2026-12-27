@@ -1513,5 +1513,40 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (starting with
+  `native/app-template-macos.m` for `darwin-aarch64`):
+  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
+    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
+    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Compiled host templates are runtime lab equipment (never guest code), built from audited
+    source with zero third-party dependencies and zero binaries committed to git, pinned by
+    SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
+    and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
+- Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
+  (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
+  - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`
+    (`schema: "zerolang-data-pack-v1"`) declaring `id`, `version`, `format` (`"raw-table" |
+    "tzif-pack" | "ucd-pack" | "cldr-pack" | "lookup-trie"`), `license`, `upstream_source`,
+    and up to `64` binary tables under `data/` (total `<= 16 MiB`, power-of-two `align` in
+    `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
+    that every declared table is sealed in `manifest.json` with matching byte length and
+    SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
+  - `verifyWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`) statically proves that a
+    WebAssembly module's second linear memory (`memidx === 1`) is module-owned, non-shared,
+    32-bit, unexported, bounded to `<= 4` pages (`256 KiB`), and strictly store-free across
+    every function body (refusing scalar/SIMD/atomic stores, `memory.grow`, `memory.fill`,
+    `memory.init`, and `memory.copy` with destination `memidx === 1` while permitting loads
+    and `memory.copy` with source `memidx === 1`).
+- Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
+  dependent-closure inspection (`zero catalog dependents`):
+  - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
+    (at most 4096 entries, unique `bundle_digest`s). A symlinked, group/world-writable, or
+    malformed `yanked.json` always fails closed with `catalog-yanked-invalid`.
+  - Both `zero catalog place` (via `--id` or `--bundle`) and whole-project verification
+    (`resolveBundle` / `placementTargets`) refuse any yanked `bundle_digest` by default with
+    `catalog-bundle-yanked`, reporting `advisory_id`, `reason`, and optional `replaced_by`.
+  - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
+    scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
+    `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
 
 

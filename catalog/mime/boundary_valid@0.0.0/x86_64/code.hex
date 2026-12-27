@@ -1,0 +1,37 @@
+; mime/boundary_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid RFC 2046 multipart boundary (1..70 bchars, no trailing space), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 55          ; jz fail
+0005: 48 83 fe 46    ; cmp rsi, 70
+0009: 77 4f          ; ja fail
+000b: 0f b6 44 37 ff ; movzx eax, byte ptr [rdi + rsi - 1]
+0010: 83 f8 20       ; cmp eax, 0x20
+0013: 74 45          ; je fail
+0015: 31 c9          ; xor ecx, ecx
+0017: 48 39 f1       ; loop: cmp rcx, rsi
+001a: 73 38          ; jae ok
+001c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0020: 83 f8 20       ; cmp eax, 0x20
+0023: 74 2a          ; je next
+0025: 83 f8 3d       ; cmp eax, 0x3d
+0028: 74 25          ; je next
+002a: 83 f8 3f       ; cmp eax, 0x3f
+002d: 74 20          ; je next
+002f: 83 f8 5f       ; cmp eax, 0x5f
+0032: 74 1b          ; je next
+0034: 8d 50 d9       ; lea edx, [rax - 0x27]
+0037: 83 fa 02       ; cmp edx, 2
+003a: 76 13          ; jbe next
+003c: 8d 50 d5       ; lea edx, [rax - 0x2b]
+003f: 83 fa 0f       ; cmp edx, 15
+0042: 76 0b          ; jbe next
+0044: 83 c8 20       ; or eax, 0x20
+0047: 83 e8 61       ; sub eax, 0x61
+004a: 83 f8 19       ; cmp eax, 25
+004d: 77 0b          ; ja fail
+004f: 48 ff c1       ; next: inc rcx
+0052: eb c3          ; jmp loop
+0054: b8 01 00 00 00 ; ok: mov eax, 1
+0059: c3             ; ret
+005a: 31 c0          ; fail: xor eax, eax
+005c: c3             ; ret

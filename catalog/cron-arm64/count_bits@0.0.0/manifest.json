@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cron-arm64/count_bits",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:cd7589bcd98cd74c663dacfba7cae7c1e311fe5b832cded09e3d875dd55b1ac0",
+    "aarch64/proof-card.md": "sha256:c42a0ea884a21fd329904ce70bc5223290475a25f29b3bf996667ea910b321ab",
+    "contract.json": "sha256:c95fa5beff5a6dfd37fe77c139ccfea90a5556bc7b00c6ca6c5b68f6a33f4a1c",
+    "intent.md": "sha256:161fde7dd7c8a9ac704e686ab8649ca5dba2f57a82a29dcae4d11e5faa975e34",
+    "src/aarch64/count_bits.hex": "sha256:191a4b3cdc279c733b569874d6678141ccae755b6a726b9fc2c02a667535610f",
+    "tests/public.json": "sha256:8e12339abf06f86922ec55045715b29b5850ad20fa1ece390b248240bd00ec82"
+  },
+  "bundle_digest": "sha256:c37c336c5799eaeaa73c9b3299325a6a46daf3d005487f2ea4a30eba59f4cd28",
+  "tests_digest": "sha256:2e4f0578494ed446f00a34a79401c9de527d56f0beaa90d1e14266d5142a2567"
+}

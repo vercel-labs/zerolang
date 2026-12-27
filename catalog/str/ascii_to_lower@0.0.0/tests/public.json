@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "A_to_a",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "lowered": 97
+      }
+    },
+    {
+      "name": "Z_to_z",
+      "params": {
+        "ch": 90
+      },
+      "returns": {
+        "lowered": 122
+      }
+    },
+    {
+      "name": "M_to_m",
+      "params": {
+        "ch": 77
+      },
+      "returns": {
+        "lowered": 109
+      }
+    },
+    {
+      "name": "already_lower",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "lowered": 97
+      }
+    },
+    {
+      "name": "at_unchanged",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "lowered": 64
+      }
+    },
+    {
+      "name": "bracket_unchanged",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "lowered": 91
+      }
+    },
+    {
+      "name": "digit_unchanged",
+      "params": {
+        "ch": 55
+      },
+      "returns": {
+        "lowered": 55
+      }
+    },
+    {
+      "name": "high_bits_masked",
+      "params": {
+        "ch": 14593346
+      },
+      "returns": {
+        "lowered": 98
+      }
+    }
+  ]
+}

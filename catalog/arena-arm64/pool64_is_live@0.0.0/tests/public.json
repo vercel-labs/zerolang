@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "slot_0_live",
+      "buffers": {
+        "hdr": "01000000000000000800000000000000fe00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "live_or_err": 1
+      }
+    },
+    {
+      "name": "slot_1_free",
+      "buffers": {
+        "hdr": "01000000000000000800000000000000fe00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "live_or_err": 0
+      }
+    },
+    {
+      "name": "slot_63_live",
+      "buffers": {
+        "hdr": "01000000000000004000000000000000ffffffffffffff7f"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x3f"
+        }
+      },
+      "returns": {
+        "live_or_err": 1
+      }
+    },
+    {
+      "name": "slot_63_free",
+      "buffers": {
+        "hdr": "00000000000000004000000000000000ffffffffffffffff"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x3f"
+        }
+      },
+      "returns": {
+        "live_or_err": 0
+      }
+    },
+    {
+      "name": "oob_idx_einval",
+      "buffers": {
+        "hdr": "01000000000000000800000000000000fe00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x8"
+        }
+      },
+      "returns": {
+        "live_or_err": -22
+      }
+    },
+    {
+      "name": "corrupt_cap_einval",
+      "buffers": {
+        "hdr": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "live_or_err": -22
+      }
+    }
+  ]
+}

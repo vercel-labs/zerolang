@@ -1,0 +1,33 @@
+; path-arm64/is_safe_rel (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if non-empty relative path with no NUL and no '..' segment, else 0
+0000: 61 03 00 b4  ; cbz x1, ret_zero
+0004: 04 00 40 39  ; ldrb w4, [x0, #0]
+0008: 9f bc 00 71  ; cmp w4, #0x2f
+000c: 00 03 00 54  ; b.eq ret_zero
+0010: 02 00 80 d2  ; movz x2, #0
+0014: 03 00 80 d2  ; movz x3, #0
+0018: 5f 00 01 eb  ; loop: cmp x2, x1
+001c: 42 02 00 54  ; b.hs done
+0020: 04 68 62 38  ; ldrb w4, [x0, x2]
+0024: 44 02 00 34  ; cbz w4, ret_zero
+0028: 9f bc 00 71  ; cmp w4, #0x2f
+002c: a1 00 00 54  ; b.ne not_slash
+0030: 7f 08 00 f1  ; cmp x3, #2
+0034: c0 01 00 54  ; b.eq ret_zero
+0038: 03 00 80 d2  ; movz x3, #0
+003c: 08 00 00 14  ; b next
+0040: 9f b8 00 71  ; not_slash: cmp w4, #0x2e
+0044: a1 00 00 54  ; b.ne other
+0048: 7f 0c 00 f1  ; cmp x3, #3
+004c: 82 00 00 54  ; b.hs next
+0050: 63 04 00 91  ; add x3, x3, #1
+0054: 02 00 00 14  ; b next
+0058: 63 00 80 d2  ; other: movz x3, #3
+005c: 42 04 00 91  ; next: add x2, x2, #1
+0060: ee ff ff 17  ; b loop
+0064: 7f 08 00 f1  ; done: cmp x3, #2
+0068: 61 00 00 54  ; b.ne ret_one
+006c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0070: c0 03 5f d6  ; ret
+0074: 20 00 80 d2  ; ret_one: movz x0, #1
+0078: c0 03 5f d6  ; ret

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "nil_all_zero", "buffers": { "buf": "0000000000000000000000000000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "is_nil": 1 } },
+    { "name": "nonzero_ts", "buffers": { "buf": "0000000100000000000000000000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "is_nil": 0 } },
+    { "name": "nonzero_last_byte", "buffers": { "buf": "0000000000000000000000000000000000000001" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "is_nil": 0 } },
+    { "name": "unaligned_nil", "buffers": { "buf": "ff0000000000000000000000000000000000000000ff" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 20 } }, "returns": { "is_nil": 1 } }
+  ]
+}

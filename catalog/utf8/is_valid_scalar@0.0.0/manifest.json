@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "utf8/is_valid_scalar",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c4e28082074d71839839996f6476df2344483e4e3cab652c2459a26752a462ca",
+    "intent.md": "sha256:ba219c15a924f1be908eb0c89927fc4726261e978c4159576d053b685d754897",
+    "tests/public.json": "sha256:0cd955c93b51111301882c05400d2192acdc453d7aa26d438b0fb083c63d341a",
+    "x86_64/code.hex": "sha256:c55dd657a311094f2e5206420095385c5116dd06b63afafa00d5fb4b3fffc1d2",
+    "x86_64/convention.md": "sha256:2d36abdb7ddd6ae79ed9125699b4ca544daa927fc2cfa2d8eae57bb9928be557",
+    "x86_64/proof-card.md": "sha256:adb98ac38934444c2d56dc4771bfbd3048e5a1876b2033e1268428e5c1560a2d"
+  },
+  "bundle_digest": "sha256:ef7f1c6af0189382208369dd0f86ec9b25facb864177fb4b9d37ca0a029067a5",
+  "tests_digest": "sha256:38be409f665cee6d700b8a8a0072df61b6f6d2f28c02075ef34fb446ae5024ea"
+}

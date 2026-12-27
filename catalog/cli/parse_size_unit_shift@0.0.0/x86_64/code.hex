@@ -1,0 +1,44 @@
+; cli/parse_size_unit_shift (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = binary shift (""/"b"->0, k/kb/kib->10, m/mb/mib->20, g/gb/gib->30, t/tb/tib->40), else -1
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 5b                ; jz ret_zero
+0005: 48 83 fe 03          ; cmp rsi, 3
+0009: 77 4d                ; ja invalid
+000b: 0f b6 07             ; movzx eax, byte ptr [rdi]
+000e: 83 c8 20             ; or eax, 0x20
+0011: 48 83 fe 01          ; cmp rsi, 1
+0015: 75 07                ; jne len23
+0017: 83 f8 62             ; cmp eax, 0x62
+001a: 74 44                ; je ret_zero
+001c: eb 26                ; jmp chk_kmgt
+001e: 48 83 fe 02          ; len23: cmp rsi, 2
+0022: 75 0e                ; jne len3
+0024: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+0028: 83 c9 20             ; or ecx, 0x20
+002b: 83 f9 62             ; cmp ecx, 0x62
+002e: 75 28                ; jne invalid
+0030: eb 12                ; jmp chk_kmgt
+0032: 0f b7 4f 01          ; len3: movzx ecx, word ptr [rdi + 1]
+0036: 81 c9 20 20 00 00    ; or ecx, 0x2020
+003c: 81 f9 69 62 00 00    ; cmp ecx, 0x6269
+0042: 75 14                ; jne invalid
+0044: 83 f8 6b             ; chk_kmgt: cmp eax, 0x6b
+0047: 74 1a                ; je ret_10
+0049: 83 f8 6d             ; cmp eax, 0x6d
+004c: 74 1b                ; je ret_20
+004e: 83 f8 67             ; cmp eax, 0x67
+0051: 74 1c                ; je ret_30
+0053: 83 f8 74             ; cmp eax, 0x74
+0056: 74 1d                ; je ret_40
+0058: 48 c7 c0 ff ff ff ff ; invalid: mov rax, -1
+005f: c3                   ; ret
+0060: 31 c0                ; ret_zero: xor eax, eax
+0062: c3                   ; ret
+0063: b8 0a 00 00 00       ; ret_10: mov eax, 10
+0068: c3                   ; ret
+0069: b8 14 00 00 00       ; ret_20: mov eax, 20
+006e: c3                   ; ret
+006f: b8 1e 00 00 00       ; ret_30: mov eax, 30
+0074: c3                   ; ret
+0075: b8 28 00 00 00       ; ret_40: mov eax, 40
+007a: c3                   ; ret

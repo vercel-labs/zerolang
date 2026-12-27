@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "valid": 0 } },
+    { "name": "alpha", "buffers": { "buf": "616c706861" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "valid": 1 } },
+    { "name": "alpha_1", "buffers": { "buf": "616c7068612e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "valid": 1 } },
+    { "name": "numeric_0_3_7", "buffers": { "buf": "302e332e37" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "valid": 1 } },
+    { "name": "hyphens_valid", "buffers": { "buf": "782d792d7a2e2d2d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 1 } },
+    { "name": "alnum_leading_zero_01a_valid", "buffers": { "buf": "303161" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "valid": 1 } },
+    { "name": "single_zero_valid", "buffers": { "buf": "30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "valid": 1 } },
+    { "name": "leading_zero_01_invalid", "buffers": { "buf": "3031" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "leading_zero_00_invalid", "buffers": { "buf": "3030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "second_ident_leading_zero_invalid", "buffers": { "buf": "616c7068612e3031" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 0 } },
+    { "name": "leading_dot_invalid", "buffers": { "buf": "2e616c706861" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "valid": 0 } },
+    { "name": "trailing_dot_invalid", "buffers": { "buf": "616c7068612e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "valid": 0 } },
+    { "name": "double_dot_invalid", "buffers": { "buf": "616c7068612e2e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 0 } },
+    { "name": "underscore_invalid", "buffers": { "buf": "616c7068615f31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "valid": 0 } },
+    { "name": "plus_invalid", "buffers": { "buf": "616c7068612b31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "valid": 0 } }
+  ]
+}

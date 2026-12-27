@@ -35,6 +35,64 @@ export {
 } from "./targets.ts";
 
 export {
+  APP_PAYLOAD_ACTIVE_SLOTS,
+  APP_PAYLOAD_FLAGS,
+  APP_PAYLOAD_HEADER_BYTES,
+  APP_PAYLOAD_MAGIC,
+  APP_PAYLOAD_MAX_CORE_BYTES,
+  APP_PAYLOAD_MAX_RODATA_BYTES,
+  APP_PAYLOAD_VERSION,
+  APP_SUB_OP_BITS,
+  packAppPayloadV1,
+  verifyAppPayloadV1,
+  verifyPinnedTemplateImage,
+  type PackAppPayloadOptions,
+  type PackAppPayloadResult,
+  type VerifyAppPayloadResult,
+} from "./app-payload.ts";
+
+export {
+  APPS_GATE_SCHEMA,
+  APPS_GATE_THRESHOLDS,
+  scoreAppsGate,
+  type AppGateTrialRecord,
+  type AppsGateDataset,
+  type AppsGateFailure,
+  type AppsGateScoreReport,
+  type FourClassByteAccounting,
+} from "./apps-gate.ts";
+
+export {
+  GPU_BUF_USAGE,
+  GPU_BUILTIN_PIPE,
+  GPU_CMD,
+  GPU_CMD_STREAM_HEADER_BYTES,
+  GPU_CMD_STREAM_MAGIC,
+  GPU_ERR,
+  GPU_LIMITS,
+  GPU_PIPE_KIND,
+  GPU_TEX_FMT,
+  GPU_V1_PROFILE_ID,
+  GPU_V1_REQUIRES,
+  GPU_V1_SEMANTICS_REV,
+  GPU_V1_SLOT_COUNT,
+  GPU_V1_SLOT_END,
+  GPU_V1_SLOT_START,
+  GPU_WIRE_SIZES,
+  GpuCommandStreamBuilder,
+  GpuNullBackend,
+  HOST_GPU_V1_SLOTS,
+  computeGpuV1ExtensionDigest,
+  validateGpuCommandStream,
+  type GpuCommandSummary,
+  type GpuResourceKind,
+  type GpuResourceState,
+  type GpuStreamValidationResult,
+  type GpuSubmitOutcome,
+  type GpuValidationOptions,
+} from "./gpu-v1.ts";
+
+export {
   PORTABLE_RECEIPT_SCHEMA,
   VERIFIED_SUBJECT_SCHEMA,
   canonicalizeHostSlots,
@@ -258,6 +316,7 @@ export {
   type VirtualHostOutcome,
   type VirtualHostRunOptions,
   type VirtualHostRunResult,
+  type VirtualMemorySnapshotRegion,
 } from "./virtual-host.ts";
 export {
   WIN32_X64_BCRYPT_IAT_RVA,
