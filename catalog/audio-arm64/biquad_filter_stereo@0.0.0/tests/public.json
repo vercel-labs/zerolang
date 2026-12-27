@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_frames",
+      "buffers": {
+        "samples": "0000803f00000040",
+        "coeffs": "0000803e0000003f0000803e000000bf0000803e",
+        "state": "0000003f000000bf0000803e000080be"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "frames": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "samples": "0000803f00000040",
+        "state": "0000003f000000bf0000803e000080be"
+      }
+    },
+    {
+      "name": "three_stereo_frames",
+      "buffers": {
+        "samples": "0000803f000080bf0000003f0000803e000000bf0000403f",
+        "coeffs": "0000803e0000003f0000803e000000bf0000803e",
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 24
+        },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "frames": 3
+      },
+      "returns": {
+        "processed": 3
+      },
+      "post": {
+        "samples": "0000803e000080be0000403f000010bf0000303f000020be",
+        "state": "0000003d000098be0000003f0000683e"
+      }
+    }
+  ]
+}
