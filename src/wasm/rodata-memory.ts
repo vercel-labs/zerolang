@@ -68,6 +68,61 @@ function skipSignedLeb(c: Cursor, maxBytes: number): boolean {
   return false;
 }
 
+/** Closed 1-byte reference types (`funcref`, `externref`); refuses multi-byte GC/typed-ref encodings fail-closed. */
+function readClosedRefType(c: Cursor): boolean {
+  const b = readByte(c);
+  return b === 0x70 || b === 0x6f;
+}
+
+/** Closed 1-byte core/SIMD/reference value types; refuses multi-byte GC/typed-ref (`0x63`/`0x64`) fail-closed. */
+function readClosedValType(c: Cursor): boolean {
+  const b = readByte(c);
+  return (
+    b === 0x7f || // i32
+    b === 0x7e || // i64
+    b === 0x7d || // f32
+    b === 0x7c || // f64
+    b === 0x7b || // v128
+    b === 0x70 || // funcref
+    b === 0x6f    // externref
+  );
+}
+
+/** Reads a blocktype (`0x40` void, closed 1-byte valtype, or non-negative `s33` type index). */
+function readClosedBlockType(c: Cursor): boolean {
+  if (c.pos >= c.end) return false;
+  const first = c.bytes[c.pos]!;
+  if (
+    first === 0x40 ||
+    first === 0x7f ||
+    first === 0x7e ||
+    first === 0x7d ||
+    first === 0x7c ||
+    first === 0x7b ||
+    first === 0x70 ||
+    first === 0x6f
+  ) {
+    c.pos += 1;
+    return true;
+  }
+  // Multi-byte typed-ref blocktypes (`0x63`/`0x64`) or negative non-valtype encodings must fail closed.
+  if (first === 0x63 || first === 0x64) return false;
+  // Non-negative s33 type index: decode up to 5 bytes and require sign bit clear on final byte.
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    const b = readByte(c);
+    if (b === null) return false;
+    if ((b & 0x80) === 0) {
+      if ((b & 0x40) !== 0) return false; // negative s33 is not a valid type index
+      if (i === 4 && (b & 0x7e) !== 0) return false; // exceeds 32-bit type index
+      return true;
+    }
+    shift += 7;
+    if (shift > 28) return false;
+  }
+  return false;
+}
+
 function readMemArg(c: Cursor): { readonly align: number; readonly memIdx: number; readonly offset: number } | null {
   const alignFlags = readU32Leb(c);
   if (alignFlags === null) return null;
@@ -139,21 +194,43 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
         if (kind === 0x00) {
           if (readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated func import");
         } else if (kind === 0x01) {
-          // table: reftype + limits
-          if (readByte(sc) === null) return fail("wasm-truncated", sc.pos, "truncated table import");
+          // table: closed reftype + limits
+          const rtOff = sc.pos;
+          if (!readClosedRefType(sc)) {
+            return fail("wasm-rodata-unsupported-valtype", rtOff, "unsupported or typed-reference table import reftype");
+          }
           const fl = readByte(sc);
-          if (fl === null || readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated table limits");
+          if (fl === null || (fl & ~0x01) !== 0 || readU32Leb(sc) === null) {
+            return fail("wasm-invalid-import", sc.pos, "invalid or truncated table import limits");
+          }
           if ((fl & 0x01) !== 0 && readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated table max");
         } else if (kind === 0x02) {
           importedMemories += 1;
           const fl = readByte(sc);
-          if (fl === null || readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated memory import");
+          if (fl === null || (fl & ~0x07) !== 0 || readU32Leb(sc) === null) {
+            return fail("wasm-invalid-import", sc.pos, "invalid or truncated memory import");
+          }
           if ((fl & 0x01) !== 0 && readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated memory import max");
         } else if (kind === 0x03) {
-          if (readByte(sc) === null || readByte(sc) === null) return fail("wasm-truncated", sc.pos, "truncated global import");
+          const vtOff = sc.pos;
+          if (!readClosedValType(sc)) {
+            return fail("wasm-rodata-unsupported-valtype", vtOff, "unsupported or typed-reference global import valtype");
+          }
+          const mut = readByte(sc);
+          if (mut !== 0x00 && mut !== 0x01) {
+            return fail("wasm-invalid-import", sc.pos, "invalid global import mutability flag");
+          }
+        } else if (kind === 0x04) {
+          const attr = readByte(sc);
+          if (attr !== 0x00 || readU32Leb(sc) === null) {
+            return fail("wasm-invalid-import", sc.pos, "invalid or truncated tag import");
+          }
         } else {
           return fail("wasm-invalid-import", sc.pos, `unsupported import descriptor 0x${kind.toString(16)}`);
         }
+      }
+      if (sc.pos !== sc.end) {
+        return fail("wasm-invalid-import", sc.pos, "trailing bytes in import section");
       }
     } else if (secId === 5) {
       // Memory section.
@@ -161,7 +238,7 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
       if (count === null) return fail("wasm-truncated", sc.pos, "truncated memory section");
       for (let i = 0; i < count; i++) {
         const fl = readByte(sc);
-        if (fl === null) return fail("wasm-truncated", sc.pos, "truncated memory flags");
+        if (fl === null || (fl & ~0x07) !== 0) return fail("wasm-truncated", sc.pos, "invalid memory flags");
         const min = readU32Leb(sc);
         if (min === null) return fail("wasm-truncated", sc.pos, "truncated memory min");
         const hasMax = (fl & 0x01) !== 0;
@@ -173,6 +250,9 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
           shared: (fl & 0x02) !== 0,
           mem64: (fl & 0x04) !== 0,
         });
+      }
+      if (sc.pos !== sc.end) {
+        return fail("wasm-truncated", sc.pos, "trailing bytes in memory section");
       }
     } else if (secId === 7) {
       // Export section: memory #1 must NOT be exported.
@@ -186,6 +266,9 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
         const idx = readU32Leb(sc);
         if (kind === null || idx === null) return fail("wasm-truncated", sc.pos, "truncated export entry");
         if (kind === 0x02) exportedMemoryIndices.push(idx);
+      }
+      if (sc.pos !== sc.end) {
+        return fail("wasm-truncated", sc.pos, "trailing bytes in export section");
       }
     } else if (secId === 10) {
       codeSection = { start: top.pos, end: secEnd };
@@ -238,12 +321,16 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
       cc.pos += bodyLen;
       functionsScanned += 1;
 
-      // Skip local declarations.
+      // Validate local declarations strictly against the closed 1-byte valtype allowlist.
       const localDeclCount = readU32Leb(bc);
       if (localDeclCount === null) return fail("wasm-truncated", bc.pos, "truncated locals");
       for (let li = 0; li < localDeclCount; li++) {
-        if (readU32Leb(bc) === null || readByte(bc) === null) {
-          return fail("wasm-truncated", bc.pos, "truncated local entry");
+        if (readU32Leb(bc) === null) {
+          return fail("wasm-truncated", bc.pos, "truncated local count");
+        }
+        const vtOff = bc.pos;
+        if (!readClosedValType(bc)) {
+          return fail("wasm-rodata-unsupported-valtype", vtOff, "unsupported or typed-reference local valtype");
         }
       }
 
@@ -257,7 +344,7 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
           continue;
         }
         if (op === 0x02 || op === 0x03 || op === 0x04) {
-          if (!skipSignedLeb(bc, 5)) return fail("wasm-truncated", opOff, "truncated blocktype");
+          if (!readClosedBlockType(bc)) return fail("wasm-rodata-unsupported-valtype", opOff, "unsupported or truncated blocktype");
           continue;
         }
         if (op === 0x0c || op === 0x0d || op === 0x10 || (op >= 0x20 && op <= 0x24)) {
@@ -278,8 +365,13 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
         }
         if (op === 0x1c) {
           const n = readU32Leb(bc);
-          if (n === null || bc.pos + n > bc.end) return fail("wasm-truncated", opOff, "truncated select_t");
-          bc.pos += n;
+          if (n === null) return fail("wasm-truncated", opOff, "truncated select_t");
+          for (let si = 0; si < n; si++) {
+            const vtOff = bc.pos;
+            if (!readClosedValType(bc)) {
+              return fail("wasm-rodata-unsupported-valtype", vtOff, "unsupported or typed-reference select_t valtype");
+            }
+          }
           continue;
         }
 

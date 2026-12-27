@@ -491,4 +491,62 @@ test("verifyWasmReadOnlyMemory1 proves mem1 store-free up to 256 KiB and refuses
   );
   assert.equal(limitBad.ok, false);
   if (!limitBad.ok) assert.equal(limitBad.code, "wasm-rodata-mem1-limit");
+
+  // Negative 7: multi-byte typed-reference local (`0x63 <s33 heaptype>`) desyncing the body
+  // scanner to disguise a `mem1` store (`0x36 0x42 0x01 0x00`) MUST fail closed!
+  const sec = (id: number, payload: readonly number[]): number[] => [id, ...uleb(payload.length), ...payload];
+  // Local decl: 1 group of 1 local of type `0x63 0x41` (ref null type 65); if scanned as 1-byte
+  // valtype `0x63`, the next byte `0x41` is misread as `i32.const` whose LEB128 consumes `0x36`!
+  const typedRefLocalBody = [
+    1, 1, 0x63, 0x41, // 1 local: (ref null 65); 0x41 followed by 0x36 (i32.store) looks like `i32.const 0x36` if desynced!
+    0x36, 0x42, 0x01, 0x00, // real i32.store memidx=1!
+    0x0b,
+  ];
+  const typedRefLocalWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 0, 1, 0x7f]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [2, 0x01, 1, 2, 0x01, 1, 4]),
+    ...sec(10, [1, ...uleb(typedRefLocalBody.length), ...typedRefLocalBody]),
+  ];
+  const typedRefLocalRes = verifyWasmReadOnlyMemory1(typedRefLocalWasm);
+  assert.equal(typedRefLocalRes.ok, false, "typed-reference local must fail closed instead of desyncing body scan");
+
+  // Negative 8: typed-reference global import (`0x63 0x00`, mut 0x00) before an imported mem1
+  // MUST fail closed instead of mis-parsing the import section and skipping mem1 ownership!
+  const impEntryGlobalTypedRef = [
+    1, 0x6d, 1, 0x67, 0x03, // "m"."g" global
+    0x63, 0x00, 0x00, // (ref null 0), const (3 bytes; 1-byte scanner only consumes 2 bytes!)
+  ];
+  // Carefully crafted second import whose bytes would be misread as a harmless func import if desynced,
+  // plus a genuine imported mem0 + imported mem1 (total 2 imported memories -> mem1 is imported!).
+  const impMem0 = [1, 0x6d, 2, 0x6d, 0x30, 0x02, 0x01, 1, 2];
+  const impMem1 = [1, 0x6d, 2, 0x6d, 0x31, 0x02, 0x01, 1, 4];
+  const typedRefImportWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 0, 1, 0x7f]),
+    ...sec(2, [3, ...impEntryGlobalTypedRef, ...impMem0, ...impMem1]),
+    ...sec(3, [1, 0]),
+    ...sec(10, [1, 4, 0, 0x41, 0x00, 0x0b]),
+  ];
+  const typedRefImportRes = verifyWasmReadOnlyMemory1(typedRefImportWasm);
+  assert.equal(typedRefImportRes.ok, false, "typed-reference global import must fail closed");
+
+  // Negative 9: typed-reference table import (`0x63 0x00`, limits 0x00 0x01) with valid module-owned mem0+mem1
+  // MUST ALSO fail closed!
+  const impTableTypedRef = [
+    1, 0x6d, 1, 0x74, 0x01, // "m"."t" table
+    0x63, 0x00, // (ref null 0)
+    0x00, 0x01, // limits min=1
+  ];
+  const typedRefTableWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 0, 1, 0x7f]),
+    ...sec(2, [1, ...impTableTypedRef]),
+    ...sec(3, [1, 0]),
+    ...sec(5, [2, 0x01, 1, 2, 0x01, 1, 4]),
+    ...sec(10, [1, 4, 0, 0x41, 0x00, 0x0b]),
+  ];
+  const typedRefTableRes = verifyWasmReadOnlyMemory1(typedRefTableWasm);
+  assert.equal(typedRefTableRes.ok, false, "typed-reference table import must fail closed");
 });
