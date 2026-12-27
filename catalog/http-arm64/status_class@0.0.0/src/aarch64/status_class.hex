@@ -1,0 +1,17 @@
+; http-arm64/status_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = status_code (100..599) -> x0 = RFC 9110 status class (1..5)
+0000: 21 00 80 d2  ; movz x1, #1
+0004: 1f 20 03 71  ; cmp w0, #200
+0008: 63 01 00 54  ; b.lo done
+000c: 41 00 80 d2  ; movz x1, #2
+0010: 1f b0 04 71  ; cmp w0, #300
+0014: 03 01 00 54  ; b.lo done
+0018: 61 00 80 d2  ; movz x1, #3
+001c: 1f 40 06 71  ; cmp w0, #400
+0020: a3 00 00 54  ; b.lo done
+0024: 81 00 80 d2  ; movz x1, #4
+0028: 1f d0 07 71  ; cmp w0, #500
+002c: 43 00 00 54  ; b.lo done
+0030: a1 00 80 d2  ; movz x1, #5
+0034: e0 03 01 aa  ; done: mov x0, x1
+0038: c0 03 5f d6  ; ret

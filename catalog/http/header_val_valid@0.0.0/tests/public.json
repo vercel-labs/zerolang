@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_valid",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "typical_ct",
+      "buffers": {
+        "buf": "746578742f68746d6c3b20636861727365743d7574662d38"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "htab_allowed",
+      "buffers": {
+        "buf": "610962"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "obs_text_allowed",
+      "buffers": {
+        "buf": "6180ff62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "lf_injection_rejected",
+      "buffers": {
+        "buf": "6f6b0a582d496e6a65637465643a2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "cr_injection_rejected",
+      "buffers": {
+        "buf": "6f6b0d582d496e6a65637465643a2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "nul_rejected",
+      "buffers": {
+        "buf": "610062"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "del_rejected",
+      "buffers": {
+        "buf": "617f62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ctrl_0x1f_rejected",
+      "buffers": {
+        "buf": "611f62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

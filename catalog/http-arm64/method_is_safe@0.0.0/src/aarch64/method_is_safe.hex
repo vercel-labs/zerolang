@@ -1,0 +1,49 @@
+; http-arm64/method_is_safe (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = method, x1 = len -> x0 = 1 if RFC 9110 §9.2.1 safe HTTP method (GET, HEAD, OPTIONS, TRACE), else 0
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: 21 01 00 54  ; b.ne try4
+0008: 02 00 40 79  ; ldrh w2, [x0, #0]
+000c: e3 a8 88 52  ; movz w3, #0x4547
+0010: 5f 00 03 6b  ; cmp w2, w3
+0014: 01 05 00 54  ; b.ne ret_zero
+0018: 02 08 40 39  ; ldrb w2, [x0, #2]
+001c: 5f 50 01 71  ; cmp w2, #0x54
+0020: 60 04 00 54  ; b.eq ret_one
+0024: 24 00 00 14  ; b ret_zero
+0028: 3f 10 00 f1  ; try4: cmp x1, #4
+002c: e1 00 00 54  ; b.ne try5
+0030: 02 00 40 b9  ; ldr w2, [x0, #0]
+0034: 03 a9 88 52  ; movz w3, #0x4548
+0038: 23 88 a8 72  ; movk w3, #0x4441, lsl #16
+003c: 5f 00 03 6b  ; cmp w2, w3
+0040: 60 03 00 54  ; b.eq ret_one
+0044: 1c 00 00 14  ; b ret_zero
+0048: 3f 14 00 f1  ; try5: cmp x1, #5
+004c: 41 01 00 54  ; b.ne try7
+0050: 02 00 40 b9  ; ldr w2, [x0, #0]
+0054: 83 4a 8a 52  ; movz w3, #0x5254
+0058: 23 68 a8 72  ; movk w3, #0x4341, lsl #16
+005c: 5f 00 03 6b  ; cmp w2, w3
+0060: a1 02 00 54  ; b.ne ret_zero
+0064: 02 10 40 39  ; ldrb w2, [x0, #4]
+0068: 5f 14 01 71  ; cmp w2, #0x45
+006c: 00 02 00 54  ; b.eq ret_one
+0070: 11 00 00 14  ; b ret_zero
+0074: 3f 1c 00 f1  ; try7: cmp x1, #7
+0078: e1 01 00 54  ; b.ne ret_zero
+007c: 02 00 40 b9  ; ldr w2, [x0, #0]
+0080: e3 09 8a 52  ; movz w3, #0x504f
+0084: 83 2a a9 72  ; movk w3, #0x4954, lsl #16
+0088: 5f 00 03 6b  ; cmp w2, w3
+008c: 41 01 00 54  ; b.ne ret_zero
+0090: 02 08 40 79  ; ldrh w2, [x0, #4]
+0094: e3 c9 89 52  ; movz w3, #0x4e4f
+0098: 5f 00 03 6b  ; cmp w2, w3
+009c: c1 00 00 54  ; b.ne ret_zero
+00a0: 02 18 40 39  ; ldrb w2, [x0, #6]
+00a4: 5f 4c 01 71  ; cmp w2, #0x53
+00a8: 61 00 00 54  ; b.ne ret_zero
+00ac: 20 00 80 d2  ; ret_one: movz x0, #1
+00b0: c0 03 5f d6  ; ret
+00b4: 00 00 80 d2  ; ret_zero: movz x0, #0
+00b8: c0 03 5f d6  ; ret

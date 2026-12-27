@@ -1,0 +1,18 @@
+; http/header_val_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if every byte is valid RFC 9110 §5.5 field-value byte (HTAB, 0x20..0x7e, obs-text 0x80..0xff; no CR/LF/NUL/DEL), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 18          ; jae ok
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 7f       ; cmp eax, 0x7f
+000e: 74 15          ; je fail
+0010: 83 f8 20       ; cmp eax, 0x20
+0013: 73 05          ; jae next
+0015: 83 f8 09       ; cmp eax, 0x09
+0018: 75 0b          ; jne fail
+001a: 48 ff c1       ; next: inc rcx
+001d: eb e3          ; jmp loop
+001f: b8 01 00 00 00 ; ok: mov eax, 1
+0024: c3             ; ret
+0025: 31 c0          ; fail: xor eax, eax
+0027: c3             ; ret

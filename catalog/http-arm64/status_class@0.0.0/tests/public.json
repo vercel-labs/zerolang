@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "c100",
+      "params": {
+        "status_code": 100
+      },
+      "returns": {
+        "status_class": 1
+      }
+    },
+    {
+      "name": "c199",
+      "params": {
+        "status_code": 199
+      },
+      "returns": {
+        "status_class": 1
+      }
+    },
+    {
+      "name": "c200",
+      "params": {
+        "status_code": 200
+      },
+      "returns": {
+        "status_class": 2
+      }
+    },
+    {
+      "name": "c299",
+      "params": {
+        "status_code": 299
+      },
+      "returns": {
+        "status_class": 2
+      }
+    },
+    {
+      "name": "c300",
+      "params": {
+        "status_code": 300
+      },
+      "returns": {
+        "status_class": 3
+      }
+    },
+    {
+      "name": "c399",
+      "params": {
+        "status_code": 399
+      },
+      "returns": {
+        "status_class": 3
+      }
+    },
+    {
+      "name": "c400",
+      "params": {
+        "status_code": 400
+      },
+      "returns": {
+        "status_class": 4
+      }
+    },
+    {
+      "name": "c499",
+      "params": {
+        "status_code": 499
+      },
+      "returns": {
+        "status_class": 4
+      }
+    },
+    {
+      "name": "c500",
+      "params": {
+        "status_code": 500
+      },
+      "returns": {
+        "status_class": 5
+      }
+    },
+    {
+      "name": "c599",
+      "params": {
+        "status_code": 599
+      },
+      "returns": {
+        "status_class": 5
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+; http/cookie_octet_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 6265 §4.1.1 cookie-octet (0x21..0x7e excluding '"', ',', ';', '\\'), else 0
+0000: 8d 47 df       ; lea eax, [rdi - 0x21]
+0003: 83 f8 5d       ; cmp eax, 0x5d
+0006: 77 1a          ; ja ret_zero
+0008: 83 ff 22       ; cmp edi, 0x22
+000b: 74 15          ; je ret_zero
+000d: 83 ff 2c       ; cmp edi, 0x2c
+0010: 74 10          ; je ret_zero
+0012: 83 ff 3b       ; cmp edi, 0x3b
+0015: 74 0b          ; je ret_zero
+0017: 83 ff 5c       ; cmp edi, 0x5c
+001a: 74 06          ; je ret_zero
+001c: b8 01 00 00 00 ; mov eax, 1
+0021: c3             ; ret
+0022: 31 c0          ; ret_zero: xor eax, eax
+0024: c3             ; ret
