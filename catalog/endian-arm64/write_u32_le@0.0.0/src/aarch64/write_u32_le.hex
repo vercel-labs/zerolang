@@ -1,5 +1,5 @@
-# endian-arm64/write_u32_le (linux-aarch64, zerolang-leaf-arm64-v1)
-# x0 = dst (writable span >= 4, align 1), x1 = value (0..4294967295) -> x0 = 4
-01 00 00 b9  # str w1, [x0]
-80 00 80 d2  # movz x0, #4
-c0 03 5f d6  # ret
+; endian-arm64/write_u32_le (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable span >= 4, align 1), x1 = value (0..4294967295) -> x0 = 4
+0000: 01 00 00 b9 ; str w1, [x0]
+0004: 80 00 80 d2 ; movz x0, #4
+0008: c0 03 5f d6 ; ret

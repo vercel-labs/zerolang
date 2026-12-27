@@ -8,9 +8,9 @@
     "aarch64/proof-card.md": "sha256:a4c052212bf740f320a54886ea626331fbf3093207cd979acbf77c3b5c1fc125",
     "contract.json": "sha256:344311195221778603cf5dfb206c6b5eb770ae64535ee08a7c03c5b13b243eab",
     "intent.md": "sha256:f4e06ea548fbe5176a6115f57fe284b97d6277c60cc0b9cf84d53eb4dadeccfe",
-    "src/aarch64/write_u64_be.hex": "sha256:58048a4a7292c16a41008f860be77b5a88499801fbfc77909f969c0a2ea60397",
+    "src/aarch64/write_u64_be.hex": "sha256:6867cfe4b54756b73cd0df67d4e5353a7b0fa4a9e8c658b59b9ea22b971eab20",
     "tests/public.json": "sha256:77260b4a01a826584d4a0a3299b4898459141cc3f2390d58e90eafe2466558b5"
   },
-  "bundle_digest": "sha256:d9767c243667dc3106ded51e0114459e02c6be703882faf9633f9d9c4cdd4317",
+  "bundle_digest": "sha256:626f422653ef7b7d792695370e31a70fbd6ffcfe35d39f5064a10878a8effd9e",
   "tests_digest": "sha256:7445fd03b41aefcb9c1b72ac2ab842f598205848c6642af2e29b5bb6befa92a3"
 }

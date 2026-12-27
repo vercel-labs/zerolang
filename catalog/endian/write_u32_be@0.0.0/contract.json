@@ -3,10 +3,10 @@
   "id": "endian/write_u32_be",
   "version": "0.0.0",
   "target": "linux-x86_64",
-  "isa_profile": "zerolang-func-v3",
+  "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:f1d52bb5bb590fc6281d2fc2c67b0ccde161f94b57bb37e8a766475dba2f724c",
-  "code_bytes": 12,
+  "code_sha256": "sha256:8b6592773cb65fc2b36b90aea3bb790c598b430352a993394d0bad48fceebd87",
+  "code_bytes": 28,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -53,7 +53,8 @@
       }
     ],
     "clobbers": [
-      "rax"
+      "rax",
+      "flags"
     ],
     "preserves": [
       "rbx",
@@ -70,8 +71,7 @@
       "r8",
       "r9",
       "r10",
-      "r11",
-      "flags"
+      "r11"
     ],
     "stack_bytes": 0,
     "stack_align": 8

@@ -1,7 +1,10 @@
-# endian/write_u32_be (linux-x86_64, zerolang-func-v3)
-# rdi = dst (writable span >= 4, align 1), rsi = value (0..4294967295) -> rax = 4
-89 f0           # mov eax, esi
-0f c8           # bswap eax
-89 07           # mov dword ptr [rdi], eax
-b8 04 00 00 00  # mov eax, 4
-c3              # ret
+0000: 89 f0
+0002: 88 47 03
+0005: c1 e8 08
+0008: 88 47 02
+000b: c1 e8 08
+000e: 88 47 01
+0011: c1 e8 08
+0014: 88 07
+0016: b8 04 00 00 00
+001b: c3
