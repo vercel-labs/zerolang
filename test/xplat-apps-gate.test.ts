@@ -31,8 +31,8 @@ test("skills/zerolang-apps/SKILL.md is discoverable via `zero skills` while exis
 
   const md = readFileSync(appsSkill, "utf8");
   assert.match(md, /^---\nname: zerolang-apps\n/);
-  assert.ok(md.includes("host-abi-app-v1-draft"));
-  assert.ok(md.includes("host-abi-gpu-v1-draft"));
+  assert.ok(md.includes("host-abi-v1-draft"));
+  assert.ok(md.includes("Not yet wired into the `zero xplat-*` CLI"));
   assert.ok(md.includes("authored_core_bytes"));
   assert.ok(md.includes("shader_bytes"));
 
@@ -64,7 +64,7 @@ test("scoreAppsGate passes valid 4-class control dataset and fails closed on 9 s
     replay_digest_matched: true,
     startup_ms: 82.4,
     p99_frame_jitter_ms: 1.1,
-    dropped_frames_per_1000: 0,
+    dropped_frames_per_1000: 0.5,
     audio_underruns: 0,
   };
 

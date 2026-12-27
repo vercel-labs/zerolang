@@ -196,7 +196,7 @@ export function scoreAppsGate(dataset: AppsGateDataset): AppsGateScoreReport {
         message: `p99_frame_jitter_ms ${String(t.p99_frame_jitter_ms)} exceeds ${String(APPS_GATE_THRESHOLDS.MAX_P99_FRAME_JITTER_MS)} ms`,
       });
     }
-    if (!isNonNegInt(t.dropped_frames_per_1000) || t.dropped_frames_per_1000 > APPS_GATE_THRESHOLDS.MAX_DROPPED_FRAMES_PER_1000) {
+    if (!isNonNegFinite(t.dropped_frames_per_1000) || t.dropped_frames_per_1000 > APPS_GATE_THRESHOLDS.MAX_DROPPED_FRAMES_PER_1000) {
       failures.push({
         app_id: id,
         code: "gate-dropped-frames-regression",
