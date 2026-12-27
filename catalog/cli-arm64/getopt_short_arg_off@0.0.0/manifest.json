@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/getopt_short_arg_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c4241aa4d35d4e62d45b3332b584826f2bcff6cca6dd4c23e3741e47c00bd91f",
+    "aarch64/proof-card.md": "sha256:017a912100364ec870c15c50092b0811b603f29ff549327a8e75ba2dcb92db63",
+    "contract.json": "sha256:17a3c0a4472ea5b4695c6287082a5294a312ca6617ea13c1ea6b4a923de6bf6f",
+    "intent.md": "sha256:6576680255af92cf37b2c8cb5e2f66237fe2fbd53da1b537ef0082ffeceec691",
+    "src/aarch64/getopt_short_arg_off.hex": "sha256:95a03b5f1fcb01535311bf067d96c131239ae82cfd4e81b5e7c7ff0d53dee37e",
+    "tests/public.json": "sha256:efad3aaa1fefec16f2d89debd03aa1bdb4a16ed6509e2531cd8e2c829959dcb8"
+  },
+  "bundle_digest": "sha256:167c4c91765de834b39d7a0d02b758705ec018a116a5ec81a79815e633a24756",
+  "tests_digest": "sha256:2c845eab36c79c959d0671bf1ffc9a7e427c60c3beaa651effce14dea6c17048"
+}

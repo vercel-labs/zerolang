@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "envz": ""
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "only_nuls",
+      "buffers": {
+        "envz": "000000"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "single_unterminated",
+      "buffers": {
+        "envz": "504154483d2f62696e"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "single_terminated",
+      "buffers": {
+        "envz": "413d3100"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "two_terminated",
+      "buffers": {
+        "envz": "413d3100423d3200"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "three_with_empty_gaps",
+      "buffers": {
+        "envz": "00413d310000423d3200433d33"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "single_byte",
+      "buffers": {
+        "envz": "58"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "leading_and_trailing_nuls",
+      "buffers": {
+        "envz": "00583d310000"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "count": 1
+      }
+    }
+  ]
+}
