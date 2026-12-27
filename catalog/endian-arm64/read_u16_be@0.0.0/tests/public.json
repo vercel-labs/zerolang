@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "0001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "high_byte_only",
+      "buffers": {
+        "buf": "8000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 32768
+      }
+    },
+    {
+      "name": "max_u16",
+      "buffers": {
+        "buf": "ffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 65535
+      }
+    },
+    {
+      "name": "asymmetric_0102",
+      "buffers": {
+        "buf": "0102"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 258
+      }
+    },
+    {
+      "name": "asymmetric_cafe",
+      "buffers": {
+        "buf": "cafe"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 51966
+      }
+    },
+    {
+      "name": "unaligned_offset_1",
+      "buffers": {
+        "buf": "aa1234bb"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 4660
+      }
+    },
+    {
+      "name": "unaligned_offset_3",
+      "buffers": {
+        "buf": "deadbeeffe00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 3,
+          "len": 2
+        }
+      },
+      "returns": {
+        "value": 61438
+      }
+    }
+  ]
+}
