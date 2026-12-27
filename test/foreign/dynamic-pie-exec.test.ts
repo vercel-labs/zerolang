@@ -409,6 +409,38 @@ test("foreign clang: fuzz --elf --elf-mode dynamic-pie catches double-free UAF a
     assert.equal(soJson.ok, false);
     assert.ok(soJson.crashes >= 1);
     assert.equal(soJson.faults[0]!.input, "53");
+
+    // 3. Positive: --elf-mode dynamic-pie defaults --allow-syscalls to runtime-libc (matching run-elf),
+    // catching crashes without requiring an explicit --allow-syscalls flag.
+    const defRes = runCli([
+      "fuzz",
+      "--elf", soBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-no-namespaces",
+      "--stdin-seed", soSeed,
+      "--iterations", "20",
+      "--seed", "1",
+    ]);
+    assert.equal(defRes.status, 1, defRes.stderr + defRes.stdout);
+    const defJson = JSON.parse(defRes.stdout) as { ok: boolean; crashes: number; outcomes: { outcome: string; cases: number }[] };
+    assert.equal(defJson.ok, false);
+    assert.ok(defJson.crashes >= 1);
+    assert.equal(defJson.outcomes.some((o) => o.outcome === "seccomp"), false);
+
+    // 4. Negative: an explicit --allow-syscalls leaf still overrides the dynamic-pie default and triggers seccomp.
+    const narrowRes = runCli([
+      "fuzz",
+      "--elf", soBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "leaf",
+      "--allow-no-namespaces",
+      "--stdin-seed", soSeed,
+      "--iterations", "5",
+      "--seed", "1",
+    ]);
+    const narrowJson = JSON.parse(narrowRes.stdout) as { code: string; outcomes: { outcome: string; cases: number }[] };
+    assert.equal(narrowJson.code, "fuzz-no-execution");
+    assert.equal(narrowJson.outcomes.some((o) => o.outcome === "seccomp"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
