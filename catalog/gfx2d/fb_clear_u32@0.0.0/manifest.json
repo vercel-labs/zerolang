@@ -3,13 +3,13 @@
   "id": "gfx2d/fb_clear_u32",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:de837407b4b07e89f731d0c04ded95a4ce33683b66926d89fa68b324a2e891e0",
+    "contract.json": "sha256:a203e7dd96f5172bdfd703bba9279cc15959d8f3b84b2bc0d908d198bc7b545c",
     "intent.md": "sha256:52e5a4a52f4667f210b832112bb1159a446ac1e66dab915e7d74eba5bee92795",
     "tests/public.json": "sha256:0e3db0781960862e1b9ad120a7ba8b0a66ea1133455fcc907b47f1811a3dd7c4",
     "x86_64/code.hex": "sha256:709c58d3fe71663d75301469b9501908341573b0d35c47f624cb6f9ce1e9bdc2",
     "x86_64/convention.md": "sha256:8e1dc4eb8643893587391766cbb82e43e96b21a96029962d9ce28386d028e180",
     "x86_64/proof-card.md": "sha256:575e2bfad7c0cf72d288a8f32fe00716080c4455283ce8a53795758c1b9e2ba3"
   },
-  "bundle_digest": "sha256:a6974b81e726d008fc6ca355d757bd7afe46f70e5f9f009cfc4c26f156c4d2e3",
+  "bundle_digest": "sha256:c512f45084d91e86e1190b07ff5b344ec36484b168ee3d6f0c6030ebecda9b6d",
   "tests_digest": "sha256:6b395d7dccc3c17362c90238d25d517a6fbaf3803cdaba5d45a76b18f094c888"
 }

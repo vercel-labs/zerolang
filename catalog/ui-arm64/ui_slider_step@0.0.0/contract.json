@@ -18,36 +18,36 @@
         "name": "val",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "x1",
         "name": "delta",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "x2",
         "name": "lo",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "x3",
         "name": "hi",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       }
     ],
     "returns": [
@@ -56,9 +56,9 @@
         "name": "clamped",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       }
     ],
     "clobbers": [

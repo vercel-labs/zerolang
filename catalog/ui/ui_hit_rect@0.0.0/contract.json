@@ -18,54 +18,54 @@
         "name": "px",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "rsi",
         "name": "py",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "rdx",
         "name": "rx",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "rcx",
         "name": "ry",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "r8",
         "name": "rw",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       },
       {
         "reg": "r9",
         "name": "rh",
         "kind": "int",
         "width": 64,
-        "signed": true,
-        "min": -2147483648,
-        "max": 2147483647
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
       }
     ],
     "returns": [

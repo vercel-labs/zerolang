@@ -45,7 +45,7 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": 16777216
+        "max": "profile.max_copy_bytes"
       },
       {
         "reg": "rdx",

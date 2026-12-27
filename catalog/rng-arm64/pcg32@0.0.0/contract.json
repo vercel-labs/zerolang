@@ -37,19 +37,19 @@
         "reg": "x0",
         "name": "bits",
         "kind": "int",
-        "width": 32,
+        "width": 64,
         "signed": false,
         "min": 0,
-        "max": 4294967295
+        "max": "profile.max_u64"
       },
       {
         "reg": "x1",
         "name": "unit_f32_bits",
         "kind": "int",
-        "width": 32,
+        "width": 64,
         "signed": false,
         "min": 0,
-        "max": 4294967295
+        "max": "profile.max_u64"
       }
     ],
     "clobbers": [

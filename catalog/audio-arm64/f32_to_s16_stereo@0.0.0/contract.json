@@ -5,7 +5,7 @@
   "target": "linux-aarch64",
   "isa_profile": "zerolang-neon-arm64-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:24399a2e42e4a98836fef3fbacd1372e85cf0f63c4e51fef57e4f6add45f7148",
+  "code_sha256": "sha256:66ee597f2430af9c826da8da3f0a8f63f59c869d39d39fc8cdb83ad060b975ed",
   "code_bytes": 80,
   "rodata": null,
   "allowed_entry_offsets": [
@@ -70,7 +70,7 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": 1048576
+        "max": "profile.max_copy_bytes"
       }
     ],
     "returns": [
@@ -81,13 +81,14 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": 1048576
+        "max": "profile.max_copy_bytes"
       }
     ],
     "clobbers": [
       "x0",
       "x3",
       "x4",
+      "x5",
       "v0",
       "v1",
       "v2",
@@ -97,7 +98,6 @@
     "preserves": [
       "x1",
       "x2",
-      "x5",
       "x6",
       "x7",
       "x8",

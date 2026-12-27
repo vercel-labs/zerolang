@@ -11,8 +11,8 @@
 0028: 00 68 21 1e          ; fmaxnm s0,s0,s1
 002c: 00 78 22 1e          ; fminnm s0,s0,s2
 0030: 00 08 23 1e          ; fmul s0,s0,s3
-0034: 04 00 38 1e          ; fcvtzs w4,s0
-0038: 04 78 23 78          ; strh w4,[x0,x3,lsl #1]
+0034: 05 00 38 1e          ; fcvtzs w5,s0
+0038: 05 78 23 78          ; strh w5,[x0,x3,lsl #1]
 003c: 63 04 00 91          ; add x3,x3,#0x1
 0040: 7f 00 02 eb          ; cmp x3,x2
 0044: 03 ff ff 54          ; b.lo 0x24
