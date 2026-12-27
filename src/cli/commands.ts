@@ -4388,6 +4388,21 @@ export function catalogPlaceCommand(args: readonly string[]): number {
       return refuse(yankedBundleCat.code, yankedBundleCat.message);
     }
   }
+  let realBundleDir: string | null = null;
+  try {
+    realBundleDir = realpathSync(resolvedBundleDir);
+  } catch {
+    realBundleDir = null;
+  }
+  if (realBundleDir !== null) {
+    const realParentCatalog = dirname(dirname(realBundleDir));
+    if (realParentCatalog !== activeCatalogRoot && realParentCatalog !== bundleParentCatalog) {
+      const yankedRealCat = checkBundleNotYanked(realParentCatalog, bundle.bundle_digest);
+      if (yankedRealCat !== null) {
+        return refuse(yankedRealCat.code, yankedRealCat.message);
+      }
+    }
+  }
   const key = readEvaluatorKey();
   if (key === null) {
     return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");

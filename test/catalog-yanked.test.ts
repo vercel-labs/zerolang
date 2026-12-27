@@ -249,6 +249,34 @@ test("yanked.json refuses catalog place and verify --project fail-closed, reject
     assert.equal(pybJson.code, "catalog-bundle-yanked");
     assert.match(pybJson.message, /ZERO-SA-2026-0099/);
 
+    // 2b2. Negative (symlink bypass): when --bundle names a symlink outside the yanked catalog
+    // pointing into `catDir/rev/leaf@0.0.0`, while ZERO_CATALOG_DIR points to a separate clean
+    // catalog, `catalog place` MUST resolve the symlink's real parent catalog and refuse!
+    const otherCat = join(tmpRoot, "other-catalog");
+    mkdirSync(join(otherCat, "rev"), { recursive: true });
+    chmodSync(otherCat, 0o755);
+    chmodSync(join(otherCat, "rev"), 0o755);
+    cpSync(leaf.dir, join(otherCat, "rev", "leaf@0.0.0"), { recursive: true });
+    const linkDir = join(tmpRoot, "links", "alias");
+    mkdirSync(join(tmpRoot, "links"), { recursive: true });
+    symlinkSync(leaf.dir, linkDir);
+    const projSym = join(tmpRoot, "proj-sym");
+    assert.equal(
+      runZero(["create", projSym, "--range", "main:4096:128", "--range", "slot1:4224:128", "--leaf", STARTER], {
+        ZERO_CATALOG_DIR: otherCat,
+      }).status,
+      0,
+    );
+    const placeViaSymlink = runZero(
+      ["catalog", "place", "--project", projSym, "--bundle", linkDir, "--range", "slot1"],
+      { ZERO_CATALOG_DIR: otherCat },
+    );
+    assert.equal(placeViaSymlink.status, 1, "placing a yanked bundle via --bundle symlink must be refused");
+    const symJson = JSON.parse(placeViaSymlink.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(symJson.ok, false);
+    assert.equal(symJson.code, "catalog-bundle-yanked");
+    assert.match(symJson.message, /ZERO-SA-2026-0099/);
+
     // 2c. Unyanked bundle rev/clean still places cleanly into a fresh project!
     const projClean = join(tmpRoot, "proj-clean");
     assert.equal(
