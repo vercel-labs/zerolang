@@ -95,6 +95,34 @@ test("CLI: verify-receipt emits statement_id and enforces --expected-statement-i
     const jBad = JSON.parse(vBad.stdout) as { ok: boolean; code: string };
     assert.equal(jBad.ok, false);
     assert.equal(jBad.code, "verify-receipt-invalid-statement-id");
+
+    // 5. Negative: bare `--expected-statement-id` without a value MUST NOT silently disable binding (exits 2).
+    const vBare = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--dir", routine,
+      "--expected-statement-id",
+    ]);
+    assert.equal(vBare.status, 2, "bare --expected-statement-id must exit 2 instead of disabling statement binding");
+
+    // 6. Negative: empty `--expected-statement-id=` MUST exit 2.
+    const vEmpty = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--dir", routine,
+      "--expected-statement-id=",
+    ]);
+    assert.equal(vEmpty.status, 2, "empty --expected-statement-id= must exit 2");
+
+    // 7. Negative: duplicate `--expected-statement-id` MUST exit 2.
+    const vDup = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--dir", routine,
+      "--expected-statement-id", wrongId,
+      "--expected-statement-id", j1.statement_id as string,
+    ]);
+    assert.equal(vDup.status, 2, "duplicate --expected-statement-id must exit 2");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
