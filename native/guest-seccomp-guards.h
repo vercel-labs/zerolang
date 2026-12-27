@@ -497,6 +497,9 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_arch_prctl
   int guard_arch_prctl = 0;
 #endif
+#ifdef SYS_pkey_mprotect
+  int guard_pkey_mprotect = 0;
+#endif
 
   int open_reject_opath = !allow_path_meta ? 1 : 0;
   uint32_t open_write_reject_mask = 0;
@@ -535,6 +538,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
       guard_mprotect = 1;
       continue;
     }
+#ifdef SYS_pkey_mprotect
+    if (nr == SYS_pkey_mprotect) {
+      guard_pkey_mprotect = 1;
+      continue;
+    }
+#endif
 #ifdef SYS_prctl
     if (nr == SYS_prctl) {
       guard_prctl = 1;
@@ -676,12 +685,13 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   if (guard_mprotect) {
     uint32_t bad_prot = g_coverage_mode ? (uint32_t)(PROT_WRITE | PROT_EXEC) : (uint32_t)PROT_EXEC;
     bpf_emit_u64_reject_mask_guard(&k, SYS_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
-#ifdef SYS_pkey_mprotect
-    if (g_coverage_mode) {
-      bpf_emit_u64_reject_mask_guard(&k, SYS_pkey_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
-    }
-#endif
   }
+#ifdef SYS_pkey_mprotect
+  if (guard_pkey_mprotect) {
+    uint32_t bad_prot = g_coverage_mode ? (uint32_t)(PROT_WRITE | PROT_EXEC) : (uint32_t)PROT_EXEC;
+    bpf_emit_u64_reject_mask_guard(&k, SYS_pkey_mprotect, offsetof(struct seccomp_data, args[2]), bad_prot);
+  }
+#endif
 #ifdef SYS_prctl
   if (guard_prctl) {
     bpf_emit_u64_allowlist_guard(

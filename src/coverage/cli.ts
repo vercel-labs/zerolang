@@ -1635,6 +1635,7 @@ type ForeignCoverageCase = {
 
 const MAX_FOREIGN_COV_CASES = 1024;
 const MAX_FOREIGN_COV_RUN_ELF_STDIN = 65536;
+const MAX_FOREIGN_COV_TOTAL_STDIN_BYTES = 16 * 1024 * 1024;
 const MAX_FOREIGN_COV_ARGV = 128;
 const MAX_FOREIGN_COV_ARG_BYTES = 4096;
 const MAX_FOREIGN_COV_RSS_BYTES = 1024 * 1024 * 1024;
@@ -1701,7 +1702,6 @@ function makeEntryGatedArm64ElfSink(
 }
 
 const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
-  "mremap",
   "mmap",
   "mmap2",
   "mprotect",
@@ -2192,6 +2192,13 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     }
     if (cases.length > MAX_FOREIGN_COV_CASES) {
       return usageErr(`total case count (${String(cases.length)}) exceeds ${String(MAX_FOREIGN_COV_CASES)}-case limit`);
+    }
+    let totalStdinBytes = 0;
+    for (let k = 0; k < cases.length; k++) {
+      totalStdinBytes += cases[k]!.stdin.length;
+      if (totalStdinBytes > MAX_FOREIGN_COV_TOTAL_STDIN_BYTES) {
+        return usageErr(`aggregate stdin across cases exceeds ${String(MAX_FOREIGN_COV_TOTAL_STDIN_BYTES)}-byte limit`);
+      }
     }
     if (cases.length === 0) {
       cases.push({

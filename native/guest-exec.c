@@ -935,6 +935,30 @@ static int is_cov_remap_syscall_nr(long nr) {
 #ifdef SYS_remap_file_pages
   if (nr == SYS_remap_file_pages) return 1;
 #endif
+#ifdef SYS_pkey_mprotect
+  if (nr == SYS_pkey_mprotect) return 1;
+#endif
+#ifdef SYS_mmap2
+  if (nr == SYS_mmap2) return 1;
+#endif
+#ifdef SYS_shmat
+  if (nr == SYS_shmat) return 1;
+#endif
+#ifdef SYS_shmdt
+  if (nr == SYS_shmdt) return 1;
+#endif
+#ifdef SYS_memfd_create
+  if (nr == SYS_memfd_create) return 1;
+#endif
+#ifdef SYS_io_uring_setup
+  if (nr == SYS_io_uring_setup) return 1;
+#endif
+#ifdef SYS_io_uring_enter
+  if (nr == SYS_io_uring_enter) return 1;
+#endif
+#ifdef SYS_io_uring_register
+  if (nr == SYS_io_uring_register) return 1;
+#endif
 #ifdef SYS_process_vm_writev
   if (nr == SYS_process_vm_writev) return 1;
 #endif
@@ -2899,7 +2923,7 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
   for (int r = 0; r < g_share->region_count; r++) {
     const volatile region_rec *reg = &g_share->region[r];
     if (reg->name != REG_TEXT && reg->name != REG_CODE) continue;
-    if (reg->file_off >= code_file_len) continue;
+    if (reg->file_off >= code_file_len) return 0;
     if (reg->len > UINT64_MAX - reg->base) return 0;
     uint64_t avail = code_file_len - reg->file_off;
     uint64_t want = avail;
@@ -2911,19 +2935,25 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
     if (check_base < reg->base || check_base > reg->base + reg->len) return 0;
     uint64_t max_len = (reg->base + reg->len) - check_base;
     if (want > max_len) want = max_len;
-    if (want == 0) continue;
+    if (want == 0) return 0;
     if (want > MAX_COV_VERIFY_BYTES - total_checked) return 0;
-    for (uint64_t off = 0; off < want; off += sizeof(unsigned long)) {
+    uint64_t off = 0;
+    while (off < want) {
       if ((off & 4095u) == 0 && deadline != 0 && now_us() >= deadline) {
         if (timed_out != NULL) *timed_out = 1;
         return 0;
       }
+      uint64_t addr = check_base + off;
+      uint64_t aligned = addr & ~(uint64_t)(sizeof(unsigned long) - 1u);
+      size_t skip = (size_t)(addr - aligned);
       errno = 0;
-      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(check_base + off), NULL);
+      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)aligned, NULL);
       if (word == -1L && errno != 0) return 0;
       uint64_t rem = want - off;
-      size_t cmp_n = rem < sizeof(unsigned long) ? (size_t)rem : sizeof(unsigned long);
-      if (memcmp(&word, code + reg->file_off + off, cmp_n) != 0) return 0;
+      size_t avail_in_word = sizeof(unsigned long) - skip;
+      size_t cmp_n = rem < avail_in_word ? (size_t)rem : avail_in_word;
+      if (memcmp(((const uint8_t *)&word) + skip, code + reg->file_off + off, cmp_n) != 0) return 0;
+      off += cmp_n;
     }
     total_checked += want;
     checked_regions += 1;
