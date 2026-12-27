@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "x": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "positive",
+      "params": {
+        "x": {
+          "u64": "0x2a"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x2a"
+        }
+      }
+    },
+    {
+      "name": "negative",
+      "params": {
+        "x": {
+          "u64": "0xffffffffffffffd6"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x2a"
+        }
+      }
+    },
+    {
+      "name": "int64_max",
+      "params": {
+        "x": {
+          "u64": "0x7fffffffffffffff"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x7fffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "int64_min_plus_1",
+      "params": {
+        "x": {
+          "u64": "0x8000000000000001"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x7fffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "int64_min_saturates",
+      "params": {
+        "x": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x7fffffffffffffff"
+        }
+      }
+    }
+  ]
+}

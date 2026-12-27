@@ -1,0 +1,33 @@
+0000: c6 46 08 2d          ; mov byte ptr [rsi+8], 0x2d
+0004: c6 46 0d 2d          ; mov byte ptr [rsi+13], 0x2d
+0008: c6 46 12 2d          ; mov byte ptr [rsi+18], 0x2d
+000c: c6 46 17 2d          ; mov byte ptr [rsi+23], 0x2d
+0010: 31 c9                ; xor ecx, ecx
+0012: 48 89 ca             ; loop: mov rdx, rcx
+0015: 48 d1 ea             ; shr rdx, 1
+0018: 0f b6 04 17          ; movzx eax, byte ptr [rdi+rdx]
+001c: f6 c1 01             ; test cl, 1
+001f: 75 05                ; jne low_nib
+0021: c1 e8 04             ; shr eax, 4
+0024: eb 03                ; jmp to_hex
+0026: 83 e0 0f             ; low_nib: and eax, 0x0f
+0029: 83 f8 0a             ; to_hex: cmp eax, 10
+002c: 72 03                ; jb is_dec
+002e: 83 c0 27             ; add eax, 39
+0031: 83 c0 30             ; is_dec: add eax, 48
+0034: 45 31 c0             ; xor r8d, r8d
+0037: 48 83 fa 04          ; cmp rdx, 4
+003b: 72 16                ; jb off_ok
+003d: 49 89 d0             ; mov r8, rdx
+0040: 49 83 e8 02          ; sub r8, 2
+0044: 49 d1 e8             ; shr r8, 1
+0047: 49 83 f8 04          ; cmp r8, 4
+004b: 76 06                ; jbe off_ok
+004d: 41 b8 04 00 00 00    ; mov r8d, 4
+0053: 49 01 c8             ; off_ok: add r8, rcx
+0056: 42 88 04 06          ; mov byte ptr [rsi+r8], al
+005a: 48 ff c1             ; inc rcx
+005d: 48 83 f9 20          ; cmp rcx, 32
+0061: 72 af                ; jb loop
+0063: b8 24 00 00 00       ; mov eax, 36
+0068: c3                   ; ret

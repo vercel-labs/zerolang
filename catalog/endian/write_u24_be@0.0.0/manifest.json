@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "endian/write_u24_be",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e2e1ce7444c712a213942aae5809e6abb4a96b3717364f24255992880725cdf8",
+    "intent.md": "sha256:6df051450ee1d8a9bfcfd71a840c6e8fa8cc82643fa87627e751fa708a41d48e",
+    "tests/public.json": "sha256:24e81a719d27f82390040a5cbefa74ffc801a3cb04818ac18111a3397ba1a4bb",
+    "x86_64/code.hex": "sha256:2ed670411894af55871b52a60acbe962e635e09d91d0005cd23684708446ebd9",
+    "x86_64/convention.md": "sha256:3e757483c32136a9b59010c09576252cea7ace5ef098311a695d1bfd6d1cc853",
+    "x86_64/proof-card.md": "sha256:bdbacbce7b6e5304993f0c9bf91ef71993769486c7c2b91319899521279e9644"
+  },
+  "bundle_digest": "sha256:921b4974cf543de14d7b815a3061bfb106beca9641d5fad6af0a9f3c9d7caf34",
+  "tests_digest": "sha256:1eabd0cf5b87c2e927d8b9a988fc378f5a26583daaea6498399842b5adc821bc"
+}

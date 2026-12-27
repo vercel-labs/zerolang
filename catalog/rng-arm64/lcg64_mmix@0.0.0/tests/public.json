@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "seed_0",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x14057b7ef767814f"
+        }
+      },
+      "post": {
+        "state": "4f8167f77e7b0514"
+      }
+    },
+    {
+      "name": "seed_1",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x6c576fac43fd007c"
+        }
+      },
+      "post": {
+        "state": "7c00fd43ac6f576c"
+      }
+    },
+    {
+      "name": "seed_2",
+      "buffers": {
+        "state": "2a00000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x91778aed87ee5eb1"
+        }
+      },
+      "post": {
+        "state": "b15eee87ed8a7791"
+      }
+    },
+    {
+      "name": "seed_3",
+      "buffers": {
+        "state": "efcdab8967452301"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x2ce32d2335df4552"
+        }
+      },
+      "post": {
+        "state": "5245df35232de32c"
+      }
+    },
+    {
+      "name": "seed_4",
+      "buffers": {
+        "state": "ffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xbbb38751aad20222"
+        }
+      },
+      "post": {
+        "state": "2202d2aa5187b3bb"
+      }
+    }
+  ]
+}

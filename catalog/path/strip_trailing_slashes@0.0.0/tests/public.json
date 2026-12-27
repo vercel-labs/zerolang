@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "trimmed_len": 0
+      }
+    },
+    {
+      "name": "root",
+      "buffers": {
+        "path": "2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "two_slashes",
+      "buffers": {
+        "path": "2f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "three_slashes",
+      "buffers": {
+        "path": "2f2f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "single_char",
+      "buffers": {
+        "path": "61"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "single_trailing",
+      "buffers": {
+        "path": "612f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "multi_trailing",
+      "buffers": {
+        "path": "612f2f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    },
+    {
+      "name": "abs_no_trailing",
+      "buffers": {
+        "path": "2f61"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "trimmed_len": 2
+      }
+    },
+    {
+      "name": "abs_trailing",
+      "buffers": {
+        "path": "2f612f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "trimmed_len": 2
+      }
+    },
+    {
+      "name": "nested_trailing",
+      "buffers": {
+        "path": "2f612f622f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "trimmed_len": 4
+      }
+    },
+    {
+      "name": "interior_slashes_kept",
+      "buffers": {
+        "path": "2f612f2f622f2f2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "trimmed_len": 5
+      }
+    },
+    {
+      "name": "leading_slashes_name",
+      "buffers": {
+        "path": "2f2f2f616263"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "trimmed_len": 6
+      }
+    }
+  ]
+}

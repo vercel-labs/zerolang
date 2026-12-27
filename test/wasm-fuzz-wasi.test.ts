@@ -1,0 +1,152 @@
+/**
+ * Toolchain-free positive and negative tests for WASI preview1 host imports in `zero fuzz --wasm`.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { runWasmFuzz } from "../src/wasm/fuzz.ts";
+import { runCli } from "./harness.ts";
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function strBytes(s: string): number[] {
+  const out = uleb(s.length);
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+
+function section(id: number, body: number[]): number[] {
+  return [id, ...uleb(body.length), ...body];
+}
+
+/**
+ * Builds a WASI preview1 `_start` module that:
+ * - imports `wasi_snapshot_preview1.fd_read` (func 0) and `wasi_snapshot_preview1.proc_exit` (func 1)
+ * - reads up to 16 bytes from fd 0 into memory[64..80] (iov at memory[0..8], nread at memory[16])
+ * - if `trapOnBang` is true and nread > 0 and memory[64] == 0x21 ('!'), executes `unreachable`
+ * - otherwise calls `proc_exit(0)`.
+ */
+function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: boolean } = {}): Uint8Array {
+  const trapOnBang = opts.trapOnBang ?? false;
+  const badImport = opts.badImport ?? false;
+
+  const typeSec = section(1, [
+    3,
+    0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, // type 0: fd_read(i32,i32,i32,i32)->i32
+    0x60, 1, 0x7f, 0, // type 1: proc_exit(i32)->()
+    0x60, 0, 0, // type 2: _start()->()
+  ]);
+
+  const impName0 = badImport ? "sock_accept" : "fd_read";
+  const impSec = section(2, [
+    2,
+    ...strBytes("wasi_snapshot_preview1"), ...strBytes(impName0), 0x00, 0,
+    ...strBytes("wasi_snapshot_preview1"), ...strBytes("proc_exit"), 0x00, 1,
+  ]);
+
+  const funcSec = section(3, [1, 2]);
+  const memSec = section(5, [1, 1, 1, 2]); // min 1, max 2
+  const expSec = section(7, [
+    2,
+    ...strBytes("memory"), 0x02, 0,
+    ...strBytes("_start"), 0x00, 2,
+  ]);
+
+  // Body of _start:
+  // iov.buf = 32 (0x20) at addr 0; iov.len = 16 at addr 4
+  const bodyInsns: number[] = [
+    0x00, // 0 locals
+    0x41, 0x00, 0x41, 0x20, 0x36, 0x02, 0x00, // i32.store [0] = 32
+    0x41, 0x04, 0x41, 0x10, 0x36, 0x02, 0x00, // i32.store [4] = 16
+    0x41, 0x00, 0x41, 0x00, 0x41, 0x01, 0x41, 0x10, 0x10, 0x00, 0x1a, // call fd_read(0,0,1,16); drop
+  ];
+  if (trapOnBang) {
+    // if (i32.load[16] > 0 && i32.load8_u[32] == 0x21) unreachable
+    bodyInsns.push(
+      0x41, 0x10, 0x28, 0x02, 0x00, // i32.load [16] (nread)
+      0x41, 0x00, 0x4a, // i32.gt_s 0
+      0x04, 0x40, // if
+      0x41, 0x20, 0x2d, 0x00, 0x00, // i32.load8_u [32]
+      0x41, 0x21, 0x46, // i32.eq 0x21
+      0x04, 0x40, // if
+      0x00, // unreachable
+      0x0b, // end
+      0x0b, // end
+    );
+  }
+  bodyInsns.push(0x41, 0x00, 0x10, 0x01, 0x0b); // call proc_exit(0); end
+
+  const codeSec = section(10, [1, ...uleb(bodyInsns.length), ...bodyInsns]);
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec,
+    ...impSec,
+    ...funcSec,
+    ...memSec,
+    ...expSec,
+    ...codeSec,
+  ]);
+}
+
+test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), catches stdin-triggered traps, and refuses unlisted imports", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-fuzz-wasi-"));
+  try {
+    // 1. Clean WASI module using fd_read + proc_exit(0) fuzzes with 0 crashes.
+    const cleanWasm = buildWasiStdinFuzzModule({ trapOnBang: false });
+    const cleanPath = join(dir, "clean_wasi.wasm");
+    writeFileSync(cleanPath, cleanWasm);
+
+    const cliOk = runCli(["fuzz", "--wasm", cleanPath, "--iterations", "20", "--seed", "1"]);
+    assert.equal(cliOk.status, 0, cliOk.stderr + cliOk.stdout);
+    const okJson = JSON.parse(cliOk.stdout) as { ok: boolean; crashes: number; cases: number; exportName: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.crashes, 0);
+    assert.equal(okJson.cases, 20);
+    assert.equal(okJson.exportName, "_start");
+
+    // 2. WASI module that traps on stdin starting with '!' (0x21) catches & shrinks reproducer to "21".
+    const crashWasm = buildWasiStdinFuzzModule({ trapOnBang: true });
+    const seedPath = join(dir, "bang.seed");
+    writeFileSync(seedPath, Buffer.from("!hello world"));
+    const crashPath = join(dir, "crash_wasi.wasm");
+    writeFileSync(crashPath, crashWasm);
+
+    const cliCrash = runCli([
+      "fuzz",
+      "--wasm", crashPath,
+      "--stdin-seed", seedPath,
+      "--iterations", "5",
+      "--seed", "1",
+    ]);
+    assert.equal(cliCrash.status, 1, cliCrash.stderr + cliCrash.stdout);
+    const crashJson = JSON.parse(cliCrash.stdout) as {
+      ok: boolean;
+      crashes: number;
+      faults: { trap: string; input: string }[];
+    };
+    assert.equal(crashJson.ok, false);
+    assert.ok(crashJson.crashes >= 1);
+    assert.equal(crashJson.faults[0]!.trap, "unreachable");
+    assert.equal(crashJson.faults[0]!.input, "21");
+
+    // 3. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
+    const badWasm = buildWasiStdinFuzzModule({ badImport: true });
+    const badRes = runWasmFuzz({ wasmBytes: badWasm, filePath: "bad.wasm", iterations: 5 });
+    assert.equal(badRes.kind, "refusal");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

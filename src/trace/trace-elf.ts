@@ -9,6 +9,7 @@
 import { readFileBounded } from "../test/diff.ts";
 
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { type ElfMode } from "../host/guest-exec.ts";
 import {
   MAX_DEBUG_PEEK_BYTES,
   runGuestDebug,
@@ -71,6 +72,7 @@ export type TracePredictionResult = {
 
 export type TraceElfOptions = {
   readonly elfPath: string;
+  readonly elfMode?: ElfMode;
   readonly projectDir?: string | null;
   readonly unverified?: boolean;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64" | null;
@@ -757,10 +759,11 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
 
   const reply = runGuestDebug({
     elf: elfBytes,
+    elfMode: opts.elfMode,
     argv: opts.argv,
     stdin: opts.stdin,
     targetArch,
-    allowSyscalls: opts.allowSyscalls ?? "elf-static",
+    allowSyscalls: opts.allowSyscalls ?? (opts.elfMode === "dynamic-pie" ? "runtime-libc" : "elf-static"),
     provedSyscalls: effectiveProvedSyscalls,
     explicitAllowSyscalls,
     limits: {

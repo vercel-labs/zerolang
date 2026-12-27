@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/unix_from_days_hms",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a74bbea6466bb29ffec2eec940da79858d264613b15ebe16073018d5e7f16158",
+    "intent.md": "sha256:7dbdaca5f2cd83aafc16ceb4ab726dbd8003e840be42c0ff6b53c78510d6eb71",
+    "tests/public.json": "sha256:a4a84a3b36e0186053b056997f6ab545b85c1ebaecb4f0dc226e82ed2e5737ac",
+    "x86_64/code.hex": "sha256:a967b38c110ea44ec7be562d8282beb4d72d80e02761b5f2226977810e1ae440",
+    "x86_64/convention.md": "sha256:887a7022d84271ebea7a75f3e2b4599b67ff5d684303cfcc558860e806525728",
+    "x86_64/proof-card.md": "sha256:db376aa90533c4ae5e101f5a93416a54a731d1ccebaa0f8757722de5680d3d16"
+  },
+  "bundle_digest": "sha256:89724997c0059bce9d5c06c27323c10e5a23e776e837a97d2ef4957ccd7ef99c",
+  "tests_digest": "sha256:3d233cb96321fa85d006fc702d91e1aa90e02d530d7f2284948715f9ce0502b5"
+}

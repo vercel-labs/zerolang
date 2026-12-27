@@ -1,0 +1,17 @@
+; net/ipv4_is_private (linux-x86_64, zerolang-leaf-v1)
+; rdi = packed big-endian u32 IPv4 -> rax = 1 if RFC 1918 private (10/8, 172.16/12, 192.168/16), else 0
+0000: b8 01 00 00 00    ; mov eax, 1
+0005: 89 f9             ; mov ecx, edi
+0007: c1 e9 18          ; shr ecx, 24
+000a: 83 f9 0a          ; cmp ecx, 0x0a
+000d: 74 1c             ; je done
+000f: 89 f9             ; mov ecx, edi
+0011: c1 e9 14          ; shr ecx, 20
+0014: 81 f9 c1 0a 00 00 ; cmp ecx, 0x0ac1
+001a: 74 0f             ; je done
+001c: 89 f9             ; mov ecx, edi
+001e: c1 e9 10          ; shr ecx, 16
+0021: 81 f9 a8 c0 00 00 ; cmp ecx, 0xc0a8
+0027: 74 02             ; je done
+0029: 31 c0             ; xor eax, eax
+002b: c3                ; done: ret

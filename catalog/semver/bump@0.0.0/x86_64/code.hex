@@ -1,0 +1,30 @@
+0000: 85 f6                ; test esi, esi
+0002: 75 10                ; jne chk_minor
+0004: 8b 47 08             ; mov eax, dword ptr [rdi+8]
+0007: 83 f8 ff             ; cmp eax, -1
+000a: 74 34                ; je ovf
+000c: ff c0                ; inc eax
+000e: 89 47 08             ; mov dword ptr [rdi+8], eax
+0011: 31 c0                ; xor eax, eax
+0013: c3                   ; ret
+0014: 83 fe 01             ; chk_minor: cmp esi, 1
+0017: 75 13                ; jne do_major
+0019: 8b 47 04             ; mov eax, dword ptr [rdi+4]
+001c: 83 f8 ff             ; cmp eax, -1
+001f: 74 1f                ; je ovf
+0021: ff c0                ; inc eax
+0023: 89 47 04             ; mov dword ptr [rdi+4], eax
+0026: 31 c0                ; xor eax, eax
+0028: 89 47 08             ; mov dword ptr [rdi+8], eax
+002b: c3                   ; ret
+002c: 8b 07                ; do_major: mov eax, dword ptr [rdi]
+002e: 83 f8 ff             ; cmp eax, -1
+0031: 74 0d                ; je ovf
+0033: ff c0                ; inc eax
+0035: 89 07                ; mov dword ptr [rdi], eax
+0037: 31 c0                ; xor eax, eax
+0039: 89 47 04             ; mov dword ptr [rdi+4], eax
+003c: 89 47 08             ; mov dword ptr [rdi+8], eax
+003f: c3                   ; ret
+0040: b8 01 00 00 00       ; ovf: mov eax, 1
+0045: c3                   ; ret

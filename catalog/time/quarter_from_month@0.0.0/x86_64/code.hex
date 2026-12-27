@@ -1,0 +1,20 @@
+0000: 89 f8                ; mov eax, edi
+0002: 83 e8 01             ; sub eax, 1
+0005: 83 f8 0b             ; cmp eax, 11
+0008: 77 27                ; ja ret_0
+000a: 83 f8 02             ; cmp eax, 2
+000d: 77 06                ; ja chk_q2
+000f: b8 01 00 00 00       ; mov eax, 1
+0014: c3                   ; ret
+0015: 83 f8 05             ; chk_q2: cmp eax, 5
+0018: 77 06                ; ja chk_q3
+001a: b8 02 00 00 00       ; mov eax, 2
+001f: c3                   ; ret
+0020: 83 f8 08             ; chk_q3: cmp eax, 8
+0023: 77 06                ; ja ret_q4
+0025: b8 03 00 00 00       ; mov eax, 3
+002a: c3                   ; ret
+002b: b8 04 00 00 00       ; ret_q4: mov eax, 4
+0030: c3                   ; ret
+0031: 31 c0                ; ret_0: xor eax, eax
+0033: c3                   ; ret

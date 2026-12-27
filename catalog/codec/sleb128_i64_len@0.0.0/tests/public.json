@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "neg_one",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "max_1b_63",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0x3f"
+        }
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "min_1b_neg64",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0xffffffffffffffc0"
+        }
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "dwarf_neg123456",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0xfffffffffffe1dc0"
+        }
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "i64_max",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0x7fffffffffffffff"
+        }
+      },
+      "returns": {
+        "byte_len": 10
+      }
+    },
+    {
+      "name": "i64_min",
+      "buffers": {},
+      "params": {
+        "value": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "byte_len": 10
+      }
+    }
+  ]
+}

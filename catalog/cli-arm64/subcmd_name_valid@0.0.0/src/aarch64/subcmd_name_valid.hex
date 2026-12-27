@@ -1,0 +1,27 @@
+; cli-arm64/subcmd_name_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = name, x1 = len -> x0 = 1 if name matches ^[a-z][a-z0-9_-]*$, else 0
+0000: e1 02 00 b4  ; cbz x1, fail
+0004: 03 00 40 39  ; ldrb w3, [x0, #0]
+0008: 64 84 01 51  ; sub w4, w3, #0x61
+000c: 9f 64 00 71  ; cmp w4, #25
+0010: 68 02 00 54  ; b.hi fail
+0014: 22 00 80 d2  ; movz x2, #1
+0018: 5f 00 01 eb  ; loop: cmp x2, x1
+001c: c2 01 00 54  ; b.hs ok
+0020: 03 68 62 38  ; ldrb w3, [x0, x2]
+0024: 7f b4 00 71  ; cmp w3, #0x2d
+0028: 20 01 00 54  ; b.eq next
+002c: 7f 7c 01 71  ; cmp w3, #0x5f
+0030: e0 00 00 54  ; b.eq next
+0034: 64 c0 00 51  ; sub w4, w3, #0x30
+0038: 9f 24 00 71  ; cmp w4, #9
+003c: 89 00 00 54  ; b.ls next
+0040: 64 84 01 51  ; sub w4, w3, #0x61
+0044: 9f 64 00 71  ; cmp w4, #25
+0048: a8 00 00 54  ; b.hi fail
+004c: 42 04 00 91  ; next: add x2, x2, #1
+0050: f2 ff ff 17  ; b loop
+0054: 20 00 80 d2  ; ok: movz x0, #1
+0058: c0 03 5f d6  ; ret
+005c: 00 00 80 d2  ; fail: movz x0, #0
+0060: c0 03 5f d6  ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "crypto/ct_xor_buf",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f1e063adeb7639f0dbf2ea3e39d889f8210292b54234f424870ad95723fc8045",
+    "intent.md": "sha256:12623f50723793eda37180e21f7f6ba41c57a396a73ce110746167a3e4d1ee31",
+    "tests/public.json": "sha256:c27776cd7b13bf6ba3f7d0fb9c7d351153d9665d8ce335acc276b55efd95918c",
+    "x86_64/code.hex": "sha256:3ab324ac1b9aef3cb9f593c076b59ee8830cecc7e2d12de230249b971ea22cf9",
+    "x86_64/convention.md": "sha256:da103ba88091da6efc8572ce36153500f10e78b773ca24bf90a53c5717d8a306",
+    "x86_64/proof-card.md": "sha256:6f63fa4a6aad5c311367452529a353a03dba7f7d57882b62ac06e6b571ef5e70"
+  },
+  "bundle_digest": "sha256:7e6163708181863b310f3f5bc3896f8767e5735b62461c4bcd1a5e3557cd5d2d",
+  "tests_digest": "sha256:c05a4996f981f5ea811f5a2ae62682a7fc47abc30d1014dc696a767a6934fb14"
+}

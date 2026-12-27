@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rng/xoroshiro128plus_next",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0d8facbdf0a3a2d68017d207b4d195f4e2aba7efc4c39a0a819338246af3aca7",
+    "intent.md": "sha256:52804d92273937e198a2be7ade18a676c7ea75e9952ac5b9c0b7c241d1520fad",
+    "tests/public.json": "sha256:ca7ebf11e70e17eb201b8be700cec1e6355a3916ea59626fdc2bfb8b8f9a538b",
+    "x86_64/code.hex": "sha256:a8efa4ef42f9f84c33bcfaba6ec30bdfe38b72465d64594e79c8b009b5d8d4da",
+    "x86_64/convention.md": "sha256:cfdcc43c1ad2335d5482a156d44c0f0285c54d9b3868fc5161bf0029eff0f6ec",
+    "x86_64/proof-card.md": "sha256:e1c2e2c79df3867a44044e7b1845d69bbc2b3fe471610cd54549c08b7e02d155"
+  },
+  "bundle_digest": "sha256:0e617ea8a86ae70be7a24428e481f41df808ebe952b25153ae1cc62e307d62bc",
+  "tests_digest": "sha256:c5601b7c2d31447762b20e0b6b48c2616386264035c434c2d9b67f4ac08aa3b3"
+}

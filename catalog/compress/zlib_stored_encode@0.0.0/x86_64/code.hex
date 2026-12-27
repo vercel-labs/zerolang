@@ -1,0 +1,36 @@
+; compress/zlib_stored_encode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx + 11), rsi = src (read span = rdx), rdx = src_len (0..4085) -> rax = rdx + 11
+0000: 66 c7 07 78 01       ; mov word ptr [rdi], 0x178
+0005: c6 47 02 01          ; mov byte ptr [rdi + 2], 1
+0009: 66 89 57 03          ; mov word ptr [rdi + 3], dx
+000d: 89 d1                ; mov ecx, edx
+000f: f7 d1                ; not ecx
+0011: 66 89 4f 05          ; mov word ptr [rdi + 5], cx
+0015: 41 b8 01 00 00 00    ; mov r8d, 1
+001b: 45 31 c9             ; xor r9d, r9d
+001e: 31 c0                ; xor eax, eax
+0020: 48 39 d0             ; cmp rax, rdx
+0023: 73 37                ; jae 0x5c
+0025: 0f b6 0c 06          ; movzx ecx, byte ptr [rsi + rax]
+0029: 4c 8d 50 07          ; lea r10, [rax + 7]
+002d: 42 88 0c 17          ; mov byte ptr [rdi + r10], cl
+0031: 41 01 c8             ; add r8d, ecx
+0034: 41 81 f8 f1 ff 00 00 ; cmp r8d, 0xfff1
+003b: 72 07                ; jb 0x44
+003d: 41 81 e8 f1 ff 00 00 ; sub r8d, 0xfff1
+0044: 45 01 c1             ; add r9d, r8d
+0047: 41 81 f9 f1 ff 00 00 ; cmp r9d, 0xfff1
+004e: 72 07                ; jb 0x57
+0050: 41 81 e9 f1 ff 00 00 ; sub r9d, 0xfff1
+0057: 48 ff c0             ; inc rax
+005a: eb c4                ; jmp 0x20
+005c: 44 89 c9             ; mov ecx, r9d
+005f: c1 e9 08             ; shr ecx, 8
+0062: 88 4c 17 07          ; mov byte ptr [rdi + rdx + 7], cl
+0066: 44 88 4c 17 08       ; mov byte ptr [rdi + rdx + 8], r9b
+006b: 44 89 c1             ; mov ecx, r8d
+006e: c1 e9 08             ; shr ecx, 8
+0071: 88 4c 17 09          ; mov byte ptr [rdi + rdx + 9], cl
+0075: 44 88 44 17 0a       ; mov byte ptr [rdi + rdx + 0xa], r8b
+007a: 48 8d 42 0b          ; lea rax, [rdx + 0xb]
+007e: c3                   ; ret

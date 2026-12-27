@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "", "src": "" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 0 }, "src": { "buffer": "src", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "written": 0 } },
+    { "name": "byte_00", "buffers": { "dst": "a5a5", "src": "00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "written": 2 }, "post": { "dst": "3030" } },
+    { "name": "byte_09", "buffers": { "dst": "a5a5", "src": "09" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "written": 2 }, "post": { "dst": "3039" } },
+    { "name": "byte_0a", "buffers": { "dst": "a5a5", "src": "0a" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "written": 2 }, "post": { "dst": "3041" } },
+    { "name": "byte_ff", "buffers": { "dst": "a5a5", "src": "ff" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "written": 2 }, "post": { "dst": "4646" } },
+    { "name": "deadbeef", "buffers": { "dst": "a5a5a5a5a5a5a5a5", "src": "deadbeef" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "src": { "buffer": "src", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "written": 8 }, "post": { "dst": "4445414442454546" } },
+    { "name": "all_16_nibbles", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "0123456789abcdef" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 16 }, "src": { "buffer": "src", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "written": 16 }, "post": { "dst": "30313233343536373839414243444546" } },
+    { "name": "ascii_Hi_bang", "buffers": { "dst": "a5a5a5a5a5a5", "src": "486921" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": 6 }, "post": { "dst": "343836393231" } }
+  ]
+}

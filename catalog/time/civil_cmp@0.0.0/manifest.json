@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/civil_cmp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:4f4b573d1517c70de1272ac269ec285e7094f9649659e8801035d905fde34a1c",
+    "intent.md": "sha256:343223ab23f7c204fce083e8e3e64da75f19caaaea02657190c26e1dc9172de5",
+    "tests/public.json": "sha256:f8bd4e9c7b9a9b94e90beb4bc2b6dbc873770ab4e2800c3c80348fd483173842",
+    "x86_64/code.hex": "sha256:920369f54a482c8cd35cb97873045b2cd4c437fdadcdf9c9d9cf663ef48d4afa",
+    "x86_64/convention.md": "sha256:9052bec22de3e3258e1c0062ac0518a3f704dabffd294335b730cd6ac9f39b6f",
+    "x86_64/proof-card.md": "sha256:5fff63f6a579f955bc5933ba9ee8f4c05bda5bab4f87baeb9813f6cfef448825"
+  },
+  "bundle_digest": "sha256:8434684082abc4daa80561d332683e7366d1d8d105b16dc0f4b634f85a888b0c",
+  "tests_digest": "sha256:91ffca92e4655f503fa13815fb6d442a4a622e4153b4db2b04909b6a58efb111"
+}

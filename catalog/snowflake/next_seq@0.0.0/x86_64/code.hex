@@ -1,0 +1,10 @@
+0000: 48 85 ff             ; test rdi, rdi
+0003: 78 14                ; js fail
+0005: 89 f8                ; mov eax, edi
+0007: 25 ff 0f 00 00       ; and eax, 0xfff
+000c: 3d ff 0f 00 00       ; cmp eax, 0xfff
+0011: 74 06                ; je fail
+0013: 48 8d 47 01          ; lea rax, [rdi+1]
+0017: eb 07                ; jmp done
+0019: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0020: c3                   ; done: ret

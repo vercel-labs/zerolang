@@ -1,0 +1,13 @@
+0000: 0f b6 47 08          ; movzx eax, byte ptr [rdi+8]
+0004: 24 c0                ; and al, 0xc0
+0006: 3c 80                ; cmp al, 0x80
+0008: 75 13                ; jne ret_0
+000a: 0f b6 47 06          ; movzx eax, byte ptr [rdi+6]
+000e: c0 e8 04             ; shr al, 4
+0011: 2c 01                ; sub al, 1
+0013: 3c 07                ; cmp al, 7
+0015: 77 06                ; ja ret_0
+0017: b8 01 00 00 00       ; mov eax, 1
+001c: c3                   ; ret
+001d: 31 c0                ; ret_0: xor eax, eax
+001f: c3                   ; ret

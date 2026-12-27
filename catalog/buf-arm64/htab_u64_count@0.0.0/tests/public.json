@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "states": ""
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 0
+        },
+        "cap": 0
+      },
+      "returns": {
+        "occupied": 0
+      }
+    },
+    {
+      "name": "all_empty",
+      "buffers": {
+        "states": "00000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4
+      },
+      "returns": {
+        "occupied": 0
+      }
+    },
+    {
+      "name": "all_tombs",
+      "buffers": {
+        "states": "02020202"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4
+      },
+      "returns": {
+        "occupied": 0
+      }
+    },
+    {
+      "name": "all_occ",
+      "buffers": {
+        "states": "01010101"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4
+      },
+      "returns": {
+        "occupied": 4
+      }
+    },
+    {
+      "name": "mixed",
+      "buffers": {
+        "states": "0001020100020100"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 8
+        },
+        "cap": 8
+      },
+      "returns": {
+        "occupied": 3
+      }
+    }
+  ]
+}

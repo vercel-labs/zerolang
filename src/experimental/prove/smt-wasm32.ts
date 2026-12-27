@@ -39,10 +39,22 @@ import {
 import type { ProofPathArm } from "./attestation.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
+import {
+  extractDeclaredConstNames,
+  renameSmtSymbols,
+  sha256SmtText,
+  type RelaxedChoiceRole,
+  type RelaxedChoiceSiteInfo,
+  type RelaxedDivergenceBranchDetail,
+  type RelaxedDivergenceParamSymbol,
+  type RelaxedDivergencePlan,
+  type RelaxedDivergenceQuery,
+  type RelaxedDivergenceQueryChoice,
+} from "./relaxed-divergence.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
-import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -108,6 +120,43 @@ type WasmCallPrecondCheck = {
   reqs: string[];
 };
 
+type WasmRelaxedChoiceRec = {
+  symbol: string;
+  mnemonic: string;
+  image_offset: number;
+  insn_index: number;
+  role: RelaxedChoiceRole;
+  declIndex: number;
+};
+
+type WasmSharedNanRec = {
+  symbol: string;
+  declIndex: number;
+};
+
+type WasmBranchTraceEntry = {
+  image_offset: number;
+  insn_index: number;
+  mnemonic: string;
+  arm: number;
+  declCount: number;
+};
+
+type WasmSelectCondEntry = {
+  image_offset: number;
+  insn_index: number;
+  condExpr: string;
+  declCount: number;
+};
+
+type WasmInitialMemLoadRec = {
+  addrExpr: string;
+  addrSort: string;
+  bytes: number;
+  valExpr: string;
+  valSort: string;
+};
+
 type WasmSymState = {
   loc: WasmExecLoc;
   locals: StackVal[];
@@ -124,6 +173,11 @@ type WasmSymState = {
   armPrefixes: WasmArmPrefix[];
   selectArms: WasmSelectArm[];
   approxArms: ProofPathArm[];
+  branchTrace: WasmBranchTraceEntry[];
+  selectConds: WasmSelectCondEntry[];
+  relaxedChoices: WasmRelaxedChoiceRec[];
+  sharedNanSyms: WasmSharedNanRec[];
+  initialMemLoads: WasmInitialMemLoadRec[];
   overApproximated: boolean;
   exactSnapshot: { declCount: number; assertCount: number; pathLen: number } | null;
   returned: StackVal | null;
@@ -366,6 +420,11 @@ function cloneState(st: WasmSymState): WasmSymState {
     armPrefixes: st.armPrefixes.slice(),
     selectArms: st.selectArms.slice(),
     approxArms: st.approxArms.slice(),
+    branchTrace: st.branchTrace.slice(),
+    selectConds: st.selectConds.slice(),
+    relaxedChoices: st.relaxedChoices.slice(),
+    sharedNanSyms: st.sharedNanSyms.slice(),
+    initialMemLoads: st.initialMemLoads.slice(),
     overApproximated: st.overApproximated,
     exactSnapshot: st.exactSnapshot,
     returned: st.returned,
@@ -731,6 +790,51 @@ function freshOpaqueBv(s: WasmSymState, prefix: string, sort: string): string | 
   return sym;
 }
 
+function freshRelaxedChoice(
+  s: WasmSymState,
+  prefix: string,
+  mnemonic: string,
+  imageOffset: number,
+  insnIndex: number,
+  role: RelaxedChoiceRole,
+): string | null {
+  const sym = prefix + "_rchoice_" + String(s.nextFillId);
+  s.nextFillId += 1;
+  const decl = "(declare-const " + sym + " Bool)";
+  if (!chargeWasmChars(s.termBudget, decl.length)) return null;
+  const declIndex = s.extraDecls.length;
+  s.extraDecls.push(decl);
+  s.relaxedChoices.push({
+    symbol: sym,
+    mnemonic,
+    image_offset: imageOffset,
+    insn_index: insnIndex,
+    role,
+    declIndex,
+  });
+  return sym;
+}
+
+const MAX_RECORDED_INITIAL_MEM_LOADS = 16;
+
+function recordInitialMemLoad(
+  s: WasmSymState,
+  addrExpr: string,
+  bytes: number,
+  valExpr: string,
+  isMemory64: boolean,
+): void {
+  if (s.mem !== "w0_mem") return;
+  if (s.initialMemLoads.length >= MAX_RECORDED_INITIAL_MEM_LOADS) return;
+  s.initialMemLoads.push({
+    addrExpr,
+    addrSort: isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)",
+    bytes,
+    valExpr,
+    valSort: "(_ BitVec " + String(bytes * 8) + ")",
+  });
+}
+
 function makeOpaqueV128(s: WasmSymState, prefix: string): StackVal | null {
   const sym = freshOpaqueBv(s, prefix, "(_ BitVec 128)");
   if (sym === null) return null;
@@ -932,6 +1036,7 @@ function stepWasmInsn(
     // True branch: cond != 0
     const t = cloneState(st);
     t.stack = baseStack.slice();
+    t.branchTrace.push({ image_offset: ins.offset, insn_index: curIdx, mnemonic: "if", arm: 1, declCount: t.extraDecls.length });
     t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
     if (!t.overApproximated) {
       t.takenArms.push({ image_offset: ins.offset, arm: 1 });
@@ -951,6 +1056,7 @@ function stepWasmInsn(
     // False branch: cond == 0
     const f = cloneState(st);
     f.stack = baseStack.slice();
+    f.branchTrace.push({ image_offset: ins.offset, insn_index: curIdx, mnemonic: "if", arm: 0, declCount: f.extraDecls.length });
     f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
     if (!f.overApproximated) {
       f.takenArms.push({ image_offset: ins.offset, arm: 0 });
@@ -1018,6 +1124,7 @@ function stepWasmInsn(
     const baseStack = st.stack.slice(0, st.stack.length - 1);
     const t = cloneState(st);
     t.stack = baseStack.slice();
+    t.branchTrace.push({ image_offset: ins.offset, insn_index: curIdx, mnemonic: "br_if", arm: 1, declCount: t.extraDecls.length });
     t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
     if (!t.overApproximated) {
       t.takenArms.push({ image_offset: ins.offset, arm: 1 });
@@ -1034,6 +1141,7 @@ function stepWasmInsn(
     if (!applyBranch(t, ins.imm.value, funcResultCount)) return { ok: false, code: "prove-decode-failed", message: "invalid br_if depth" };
     const f = cloneState(st);
     f.stack = baseStack.slice();
+    f.branchTrace.push({ image_offset: ins.offset, insn_index: curIdx, mnemonic: "br_if", arm: 0, declCount: f.extraDecls.length });
     f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
     if (!f.overApproximated) {
       f.takenArms.push({ image_offset: ins.offset, arm: 0 });
@@ -1060,6 +1168,12 @@ function stepWasmInsn(
     if (!c || !v1 || !v2) return { ok: false, code: "prove-decode-failed", message: "select underflow" };
     const elseCond = "(= " + c.expr + " " + bv32(0) + ")";
     const cond = "(not " + elseCond + ")";
+    s.selectConds.push({
+      image_offset: ins.offset,
+      insn_index: curIdx,
+      condExpr: cond,
+      declCount: s.extraDecls.length,
+    });
     if (!s.overApproximated) {
       s.selectArms.push({
         image_offset: ins.offset,
@@ -1152,10 +1266,13 @@ function stepWasmInsn(
       }
     }
     if (m === "v128.load") {
-      s.stack.push(makeV128FromLanes(loadLanes16(s.mem, base.expr, ins.imm.offset, ins.imm.offsetHi, isMemory64)));
+      const lanes = loadLanes16(s.mem, base.expr, ins.imm.offset, ins.imm.offsetHi, isMemory64);
+      recordInitialMemLoad(s, addr, 16, packBytesLeCompact(lanes, 0, 16), isMemory64);
+      s.stack.push(makeV128FromLanes(lanes));
       return { ok: true, next: [s] };
     }
     const raw = loadMem(s.mem, addr, nb, isMemory64);
+    recordInitialMemLoad(s, addr, nb, raw, isMemory64);
     if (m === "i32.load") s.stack.push({ type: "i32", expr: raw });
     else if (m === "i32.load8_u") s.stack.push({ type: "i32", expr: "((_ zero_extend 24) " + raw + ")" });
     else if (m === "i32.load8_s") s.stack.push({ type: "i32", expr: "((_ sign_extend 24) " + raw + ")" });
@@ -2092,7 +2209,7 @@ function stepWasmInsn(
   if (m === "i8x16.relaxed_swizzle") {
     const b = s.stack.pop(); const a = s.stack.pop();
     if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i8x16.relaxed_swizzle underflow" };
-    const rSwiz = freshOpaqueBv(s, prefix, "Bool");
+    const rSwiz = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "swizzle");
     if (rSwiz === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
     const al = lanesOf(a); const bl = lanesOf(b);
     const out: string[] = [];
@@ -2122,7 +2239,7 @@ function stepWasmInsn(
   ) {
     const mask = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
     if (!a || !b || !mask) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-    const rSel = freshOpaqueBv(s, prefix, "Bool");
+    const rSel = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "laneselect");
     if (rSel === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
     const laneBytes = m === "i8x16.relaxed_laneselect" ? 1 : m === "i16x8.relaxed_laneselect" ? 2 : m === "i32x4.relaxed_laneselect" ? 4 : 8;
     const al = lanesOf(a); const bl = lanesOf(b); const ml = lanesOf(mask);
@@ -2146,7 +2263,7 @@ function stepWasmInsn(
   if (m === "i16x8.relaxed_q15mulr_s") {
     const b = s.stack.pop(); const a = s.stack.pop();
     if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i16x8.relaxed_q15mulr_s underflow" };
-    const rQ15 = freshOpaqueBv(s, prefix, "Bool");
+    const rQ15 = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "q15mulr");
     if (rQ15 === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
     const a16 = lanes16Of(a); const b16 = lanes16Of(b);
     const out16: string[] = [];
@@ -2165,7 +2282,7 @@ function stepWasmInsn(
   if (m === "i16x8.relaxed_dot_i8x16_i7x16_s") {
     const b = s.stack.pop(); const a = s.stack.pop();
     if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i16x8.relaxed_dot_i8x16_i7x16_s underflow" };
-    const rIdot = freshOpaqueBv(s, prefix, "Bool");
+    const rIdot = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "idot");
     if (rIdot === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
     const al = lanesOf(a); const bl = lanesOf(b);
     const out16: string[] = [];
@@ -2188,8 +2305,8 @@ function stepWasmInsn(
     if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: "i32x4.relaxed_dot_i8x16_i7x16_add_s underflow" };
     // W3C Core 3.0 (11 Dec 2026 CRD §4.3.6.9, post-WebAssembly/spec#2311):
     // 4 combinations (rIdot in {unsigned, signed} x rIdotAdd in {exact-32, sat-i16}).
-    const rIdot = freshOpaqueBv(s, prefix, "Bool");
-    const rIdotAdd = freshOpaqueBv(s, prefix, "Bool");
+    const rIdot = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "idot");
+    const rIdotAdd = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "idot_add");
     if (rIdot === null || rIdotAdd === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
     const al = lanesOf(a); const bl = lanesOf(b); const c32 = lanes32Of(c);
     const out32: string[] = [];
@@ -2239,7 +2356,14 @@ function stepWasmInsn(
           : boundsCheck33(baseExpr, offset, width, memBytes);
       },
       loadBytes(baseExpr: string, offset: number, offsetHi: number, count: number): string[] {
-        return loadLanesN(s.mem, baseExpr, offset, offsetHi, count, isMemory64);
+        const bytes = loadLanesN(s.mem, baseExpr, offset, offsetHi, count, isMemory64);
+        if (s.mem === "w0_mem" && (count === 4 || count === 8 || count === 16)) {
+          const addr = isMemory64
+            ? (offset === 0 && offsetHi === 0 ? baseExpr : "(bvadd " + baseExpr + " " + bv64Hex(offset, offsetHi) + ")")
+            : (offset === 0 ? baseExpr : "(bvadd " + baseExpr + " " + bv32(offset) + ")");
+          recordInitialMemLoad(s, addr, count, packBytesLeCompact(bytes, 0, count), isMemory64);
+        }
+        return bytes;
       },
       storeBytes(baseExpr: string, offset: number, offsetHi: number, byteExprs: readonly string[]): string {
         return storeLanesN(s.mem, baseExpr, offset, offsetHi, byteExprs, isMemory64);
@@ -2285,7 +2409,9 @@ function stepWasmInsn(
           return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
         }
       }
-      s.stack.push({ type: m === "f32.load" ? "f32" : "f64", expr: loadMem(s.mem, addr, nb, isMemory64) });
+      const loadedFp = loadMem(s.mem, addr, nb, isMemory64);
+      recordInitialMemLoad(s, addr, nb, loadedFp, isMemory64);
+      s.stack.push({ type: m === "f32.load" ? "f32" : "f64", expr: loadedFp });
       return { ok: true, next: [s] };
     }
     if ((m === "f32.store" || m === "f64.store") && ins.imm.kind === "memarg") {
@@ -2355,8 +2481,10 @@ function stepWasmInsn(
         stack: s.stack,
         freshBv: (width, constraint) => {
           markWasmOverApproximated(s);
+          const declIndex = s.extraDecls.length;
           const sym = freshOpaqueBv(s, prefix, width === 32 ? "(_ BitVec 32)" : "(_ BitVec 64)");
           if (sym === null) return null;
+          s.sharedNanSyms.push({ symbol: sym, declIndex });
           if (constraint !== undefined) {
             const c = constraint(sym);
             if (!chargeWasmChars(s.termBudget, c.length)) return null;
@@ -2375,13 +2503,77 @@ function stepWasmInsn(
         if (!fpStep.ok) return { ok: false, code: fpStep.code, message: fpStep.message };
         return { ok: true, next: [s] };
       }
-      // `stepWasmFpInsn` handles every FP instruction ieee models, so `handled:false`
-      // means the opcode is either (a) a non-FP instruction (call, integer, memory,
-      // control flow, ...) that must fall through to the general dispatch below, or
-      // (b) an FP opcode ieee refuses to model (e.g. relaxed-SIMD fp madd, which is
-      // opaque-bv-only). Detect FP opcodes by their `f32`/`f64` name prefix; only
-      // those get the "unsupported under ieee" error, so `call` still reaches the
-      // callee-summary dispatch below.
+      // Parameterized FP model for Relaxed SIMD fused/unfused multiply-add:
+      // per site a fresh SMT Bool chooses fused `(fp.fma RNE ...)` vs unfused
+      // `(fp.add RNE (fp.mul RNE ...) ...)` IEEE-754 RNE rounding across all lanes.
+      if (
+        m === "f32x4.relaxed_madd" || m === "f32x4.relaxed_nmadd" ||
+        m === "f64x2.relaxed_madd" || m === "f64x2.relaxed_nmadd"
+      ) {
+        const c = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
+        if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const rFma = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fma");
+        if (rFma === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+        const is32 = m.startsWith("f32x4.");
+        const isNeg = m.endsWith("_nmadd");
+        const sort = is32 ? "f32" : "f64";
+        const laneBytes = is32 ? 4 : 8;
+        const laneCount = is32 ? 4 : 2;
+        const bvSort = is32 ? "(_ BitVec 32)" : "(_ BitVec 64)";
+        const la = is32 && a.lanes32 !== undefined && a.lanes32.length === 4 ? null : lanesOf(a);
+        const lb = is32 && b.lanes32 !== undefined && b.lanes32.length === 4 ? null : lanesOf(b);
+        const lc = is32 && c.lanes32 !== undefined && c.lanes32.length === 4 ? null : lanesOf(c);
+        const outLanes: string[] = [];
+        for (let i = 0; i < laneCount; i++) {
+          const aBv = la === null ? (a.lanes32![i] as string) : packBytesLeCompact(la, i * laneBytes, laneBytes);
+          const bBv = lb === null ? (b.lanes32![i] as string) : packBytesLeCompact(lb, i * laneBytes, laneBytes);
+          const cBv = lc === null ? (c.lanes32![i] as string) : packBytesLeCompact(lc, i * laneBytes, laneBytes);
+          const aFp = fpFromBvSmt(sort, aBv);
+          const bFp = fpFromBvSmt(sort, bBv);
+          const cFp = fpFromBvSmt(sort, cBv);
+          const fusedFp = isNeg
+            ? "(fp.fma RNE (fp.neg " + aFp + ") " + bFp + " " + cFp + ")"
+            : "(fp.fma RNE " + aFp + " " + bFp + " " + cFp + ")";
+          const unfusedFp = isNeg
+            ? "(fp.add RNE (fp.neg (fp.mul RNE " + aFp + " " + bFp + ")) " + cFp + ")"
+            : "(fp.add RNE (fp.mul RNE " + aFp + " " + bFp + ") " + cFp + ")";
+          const resFp = "(ite " + rFma + " " + fusedFp + " " + unfusedFp + ")";
+          markWasmOverApproximated(s);
+          const nanDeclIdx = s.extraDecls.length;
+          const nanSym = freshOpaqueBv(s, prefix, bvSort);
+          if (nanSym === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          s.sharedNanSyms.push({ symbol: nanSym, declIndex: nanDeclIdx });
+          const nanConstraint = fpNanBvConstraint(sort, nanSym);
+          if (!chargeWasmChars(s.termBudget, nanConstraint.length)) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
+          s.extraAsserts.push(nanConstraint);
+          const laneBv = fpToBvSmt(sort, resFp, nanSym);
+          const sh = shareBySort(s, bvSort, laneBv, prefix);
+          if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          outLanes.push(sh);
+        }
+        if (is32) {
+          s.stack.push(makeV128FromLanes32(outLanes));
+        } else {
+          const outBytes: string[] = [];
+          for (let i = 0; i < 2; i++) {
+            const lv = outLanes[i] as string;
+            for (let bi = 0; bi < 8; bi++) {
+              outBytes.push("((_ extract " + String(8 * bi + 7) + " " + String(8 * bi) + ") " + lv + ")");
+            }
+          }
+          s.stack.push(makeV128FromLanes(outBytes));
+        }
+        return { ok: true, next: [s] };
+      }
+      // `stepWasmFpInsn` and the parameterized relaxed madd/nmadd model above handle
+      // every FP instruction ieee models, so `handled:false` means the opcode is either
+      // (a) a non-FP instruction (call, integer, memory, control flow, ...) that must
+      // fall through to the general dispatch below, or (b) an FP opcode ieee refuses
+      // to model (e.g. relaxed_min/max). Detect FP opcodes by their `f32`/`f64` name
+      // prefix; only those get the "unsupported under ieee" error, so `call` still
+      // reaches the callee-summary dispatch below.
       if (m.includes("f32") || m.includes("f64")) {
         return {
           ok: false,
@@ -2592,6 +2784,11 @@ function stepWasmInsn(
       armPrefixes: [],
       selectArms: [],
       approxArms: [],
+      branchTrace: [],
+      selectConds: [],
+      relaxedChoices: [],
+      sharedNanSyms: [],
+      initialMemLoads: [],
       overApproximated: false,
       exactSnapshot: null,
       returned: null,
@@ -4440,6 +4637,11 @@ function emitWasmProofVcsImpl(
     armPrefixes: [],
     selectArms: [],
     approxArms: [],
+    branchTrace: [],
+    selectConds: [],
+    relaxedChoices: [],
+    sharedNanSyms: [],
+    initialMemLoads: [],
     overApproximated: false,
     exactSnapshot: null,
     returned: null,
@@ -5017,6 +5219,11 @@ function emitWasmProofVcsImpl(
         armPrefixes: [],
         selectArms: [],
         approxArms: [],
+        branchTrace: [],
+        selectConds: [],
+        relaxedChoices: [],
+        sharedNanSyms: [],
+        initialMemLoads: [],
         overApproximated: false,
         exactSnapshot: null,
         returned: null,
@@ -5034,6 +5241,14 @@ function emitWasmProofVcsImpl(
           : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
       }
       const preRank = lowerRank(inv, lpState, cutBudget, lpDecls, lpAsserts, lpSpanCache, lpSpanId);
+
+      // Promote any FP NaN declarations/constraints created while lowering cutpoint
+      // invariant / ranking expressions directly into `lpDecls` / `lpAsserts` so
+      // `preInv` / `preRank` never depend on path-local `ex.extraDecls` symbols.
+      for (let ei = 0; ei < lpState.extraDecls.length; ei++) lpDecls.push(lpState.extraDecls[ei] as string);
+      for (let ei = 0; ei < lpState.extraAsserts.length; ei++) lpAsserts.push(lpState.extraAsserts[ei] as string);
+      lpState.extraDecls.length = 0;
+      lpState.extraAsserts.length = 0;
 
       const lpRun = runWasmAcyclic(
         body.insns,
@@ -5314,6 +5529,636 @@ function emitWasmProofVcsImpl(
     };
   }
 
+  // Build 2-copy relational divergence check plan whenever parameterized Relaxed SIMD choice sites
+  // are present under an exact (non-havoc, non-opaque-bv, no-callee-summary) model.
+  let relaxedDivergencePlan: RelaxedDivergencePlan | null = null;
+  let hasAnyRelaxedChoice = false;
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    if ((entryRun.exits[i] as WasmSymState).relaxedChoices.length > 0) {
+      hasAnyRelaxedChoice = true;
+      break;
+    }
+  }
+  if (!hasAnyRelaxedChoice) {
+    for (let h = 0; h < cutRuns.length && !hasAnyRelaxedChoice; h++) {
+      const cr = cutRuns[h] as WasmCutRun;
+      for (let i = 0; i < cr.exits.length; i++) {
+        if ((cr.exits[i] as WasmSymState).relaxedChoices.length > 0) {
+          hasAnyRelaxedChoice = true;
+          break;
+        }
+      }
+    }
+  }
+  if (
+    hasAnyRelaxedChoice &&
+    !interferenceHavoc &&
+    !conditionalMode &&
+    fpModel !== "opaque-bv" &&
+    activeWasmCallees === null
+  ) {
+    const uniqueSites: RelaxedChoiceSiteInfo[] = [];
+    const seenSiteKeys = new Set<string>();
+    const collectSitesFromExits = (exits: readonly WasmSymState[]): void => {
+      for (let ei = 0; ei < exits.length; ei++) {
+        const ex = exits[ei] as WasmSymState;
+        for (let ci = 0; ci < ex.relaxedChoices.length; ci++) {
+          const ch = ex.relaxedChoices[ci] as WasmRelaxedChoiceRec;
+          const sk = String(ch.image_offset) + ":" + String(ch.insn_index) + ":" + ch.role + ":" + ch.symbol;
+          if (!seenSiteKeys.has(sk)) {
+            seenSiteKeys.add(sk);
+            uniqueSites.push({
+              symbol: ch.symbol,
+              mnemonic: ch.mnemonic,
+              image_offset: ch.image_offset,
+              insn_index: ch.insn_index,
+              role: ch.role,
+            });
+          }
+        }
+      }
+    };
+    collectSitesFromExits(entryRun.exits);
+    for (let h = 0; h < cutRuns.length; h++) {
+      collectSitesFromExits((cutRuns[h] as WasmCutRun).exits);
+    }
+
+    const entryParamNameByLoc = new Map<string, string>();
+    for (const [pName, loc] of paramBindings.entries()) {
+      entryParamNameByLoc.set(loc, pName);
+    }
+    const entryParamSymbols: RelaxedDivergenceParamSymbol[] = [];
+    for (let i = 0; i < funcType.params.length; i++) {
+      const locKey = "local" + String(i);
+      const pName = entryParamNameByLoc.get(locKey) ?? locKey;
+      entryParamSymbols.push({
+        name: pName,
+        symbol: "w0_local" + String(i),
+        sort: smtSortOfWasm(localTypes[i] as WasmSymType),
+      });
+    }
+
+    const divQueries: RelaxedDivergenceQuery[] = [];
+    const divAddrSort = isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
+
+    const stackValBvExpr = (v: StackVal): { sort: string; expr: string } => {
+      if (v.type === "v128") {
+        return { sort: "(_ BitVec 128)", expr: packBytesLeCompact(lanesOf(v), 0, 16) };
+      }
+      return { sort: smtSortOfWasm(v.type), expr: v.expr };
+    };
+
+    const makeRenameMap = (decls: readonly string[], suffix: string): Map<string, string> => {
+      const names = extractDeclaredConstNames(decls);
+      const m = new Map<string, string>();
+      for (let i = 0; i < names.length; i++) {
+        const nm = names[i] as string;
+        m.set(nm, nm + suffix);
+      }
+      return m;
+    };
+
+    const commonPrefixLen = (a: readonly string[], b: readonly string[]): number => {
+      const lim = a.length < b.length ? a.length : b.length;
+      let k = 0;
+      while (k < lim && a[k] === b[k]) k += 1;
+      return k;
+    };
+
+    const mapChoices = (
+      choices: readonly WasmRelaxedChoiceRec[],
+      renameMap: ReadonlyMap<string, string>,
+    ): RelaxedDivergenceQueryChoice[] => {
+      const out: RelaxedDivergenceQueryChoice[] = [];
+      for (let i = 0; i < choices.length; i++) {
+        const c = choices[i] as WasmRelaxedChoiceRec;
+        out.push({
+          site: {
+            symbol: c.symbol,
+            mnemonic: c.mnemonic,
+            image_offset: c.image_offset,
+            insn_index: c.insn_index,
+            role: c.role,
+          },
+          smtSymbol: renameMap.get(c.symbol) ?? c.symbol,
+        });
+      }
+      return out;
+    };
+
+    const buildExtraWitnessLoads = (
+      exA: WasmSymState,
+      renameA: ReadonlyMap<string, string>,
+      scope: "entry" | "cutpoint",
+    ): {
+      decls: string[];
+      asserts: string[];
+      inputs: RelaxedDivergenceParamSymbol[];
+    } => {
+      const decls: string[] = [];
+      const asserts: string[] = [];
+      const inputs: RelaxedDivergenceParamSymbol[] = [];
+      if (scope !== "entry" || exA.initialMemLoads.length === 0) {
+        return { decls, asserts, inputs };
+      }
+      for (let li = 0; li < exA.initialMemLoads.length; li++) {
+        const ld = exA.initialMemLoads[li] as WasmInitialMemLoadRec;
+        const aSym = "wdiv_load_" + String(li) + "_addr";
+        const vSym = "wdiv_load_" + String(li) + "_val";
+        decls.push("(declare-const " + aSym + " " + ld.addrSort + ")");
+        decls.push("(declare-const " + vSym + " " + ld.valSort + ")");
+        asserts.push("(assert (= " + aSym + " " + renameSmtSymbols(ld.addrExpr, renameA) + "))");
+        asserts.push("(assert (= " + vSym + " " + renameSmtSymbols(ld.valExpr, renameA) + "))");
+        inputs.push({ name: "mem_load_" + String(li) + "_addr", symbol: aSym, sort: ld.addrSort });
+        inputs.push({ name: "mem_load_" + String(li) + "_val", symbol: vSym, sort: ld.valSort });
+      }
+      return { decls, asserts, inputs };
+    };
+
+    const pushDivQuery = (
+      name: string,
+      lines: readonly string[],
+      meta: Omit<RelaxedDivergenceQuery, "name" | "smt2" | "sha256">,
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      const smt2 = lines.join("\n") + "\n";
+      if (smt2.length > MAX_VC_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm relaxed divergence query '${name}' size (${String(smt2.length)}) exceeds cap of ${String(MAX_VC_CHARS)}`,
+        };
+      }
+      totalSmtChars += smt2.length;
+      if (totalSmtChars > MAX_TOTAL_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm SMT-LIB2 output (including relaxed divergence queries) exceeds cap of ${String(MAX_TOTAL_SMT_CHARS)}`,
+        };
+      }
+      divQueries.push({
+        name,
+        smt2,
+        sha256: sha256SmtText(smt2),
+        ...meta,
+      });
+      return { ok: true };
+    };
+
+    const emitSegmentDivergence = (
+      scope: "entry" | "cutpoint",
+      segTag: string,
+      segHeader: readonly string[],
+      segPreAsserts: readonly string[],
+      startMem: string,
+      segParams: readonly RelaxedDivergenceParamSymbol[],
+      exits: readonly WasmSymState[],
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      // 1. Cross-path branch divergence queries (checked first so branch divergence is reported directly)
+      for (let i = 0; i < exits.length; i++) {
+        const exA = exits[i] as WasmSymState;
+        for (let j = i + 1; j < exits.length; j++) {
+          const exB = exits[j] as WasmSymState;
+          if (exA.relaxedChoices.length === 0 && exB.relaxedChoices.length === 0) continue;
+          const lim = exA.branchTrace.length < exB.branchTrace.length ? exA.branchTrace.length : exB.branchTrace.length;
+          let divK = -1;
+          for (let k = 0; k < lim; k++) {
+            const ba = exA.branchTrace[k] as WasmBranchTraceEntry;
+            const bb = exB.branchTrace[k] as WasmBranchTraceEntry;
+            if (ba.image_offset !== bb.image_offset || ba.arm !== bb.arm) {
+              divK = k;
+              break;
+            }
+          }
+          if (divK < 0) continue;
+          const ba = exA.branchTrace[divK] as WasmBranchTraceEntry;
+          const bb = exB.branchTrace[divK] as WasmBranchTraceEntry;
+          // Sound skip: if zero relaxed choices were executed prior to the first diverging branch,
+          // both copies see identical operands at that branch and cannot diverge there.
+          let hasChoiceBeforeSplit = false;
+          for (let ci = 0; ci < exA.relaxedChoices.length; ci++) {
+            if ((exA.relaxedChoices[ci] as WasmRelaxedChoiceRec).declIndex < ba.declCount) {
+              hasChoiceBeforeSplit = true;
+              break;
+            }
+          }
+          if (!hasChoiceBeforeSplit) continue;
+
+          const renameA = makeRenameMap(exA.extraDecls, "__a");
+          const renameB = makeRenameMap(exB.extraDecls, "__b");
+          const commonDecls = commonPrefixLen(exA.extraDecls, exB.extraDecls);
+          const lines: string[] = [...segHeader];
+          for (let k = 0; k < exA.extraDecls.length; k++) {
+            lines.push(renameSmtSymbols(exA.extraDecls[k] as string, renameA));
+          }
+          for (let k = 0; k < exB.extraDecls.length; k++) {
+            lines.push(renameSmtSymbols(exB.extraDecls[k] as string, renameB));
+          }
+          let returnSort: string | null = null;
+          let retSymbolA: string | null = null;
+          let retSymbolB: string | null = null;
+          let retExprA: string | null = null;
+          let retExprB: string | null = null;
+          if (
+            exA.loc.kind === "returned" && exB.loc.kind === "returned" &&
+            exA.returned !== null && exB.returned !== null &&
+            exA.returned.type === exB.returned.type
+          ) {
+            const rvA = stackValBvExpr(exA.returned);
+            const rvB = stackValBvExpr(exB.returned);
+            returnSort = rvA.sort;
+            retSymbolA = "wdiv_ret_a";
+            retSymbolB = "wdiv_ret_b";
+            retExprA = renameSmtSymbols(rvA.expr, renameA);
+            retExprB = renameSmtSymbols(rvB.expr, renameB);
+            lines.push("(declare-const " + retSymbolA + " " + returnSort + ")");
+            lines.push("(declare-const " + retSymbolB + " " + returnSort + ")");
+          }
+          for (let k = 0; k < segPreAsserts.length; k++) {
+            lines.push("(assert " + (segPreAsserts[k] as string) + ")");
+          }
+          for (let k = 0; k < exA.extraAsserts.length; k++) {
+            lines.push("(assert " + renameSmtSymbols(exA.extraAsserts[k] as string, renameA) + ")");
+          }
+          for (let k = 0; k < exA.path.length; k++) {
+            lines.push("(assert " + renameSmtSymbols(exA.path[k] as string, renameA) + ")");
+          }
+          for (let k = 0; k < exB.extraAsserts.length; k++) {
+            lines.push("(assert " + renameSmtSymbols(exB.extraAsserts[k] as string, renameB) + ")");
+          }
+          for (let k = 0; k < exB.path.length; k++) {
+            lines.push("(assert " + renameSmtSymbols(exB.path[k] as string, renameB) + ")");
+          }
+          for (let k = 0; k < exA.sharedNanSyms.length; k++) {
+            const nr = exA.sharedNanSyms[k] as WasmSharedNanRec;
+            if (nr.declIndex < commonDecls) {
+              const aName = renameA.get(nr.symbol);
+              const bName = renameB.get(nr.symbol);
+              if (aName !== undefined && bName !== undefined) {
+                lines.push("(assert (= " + aName + " " + bName + "))");
+              }
+            }
+          }
+          if (retSymbolA !== null && retSymbolB !== null && retExprA !== null && retExprB !== null) {
+            lines.push("(assert (= " + retSymbolA + " " + retExprA + "))");
+            lines.push("(assert (= " + retSymbolB + " " + retExprB + "))");
+          }
+          lines.push("(check-sat)");
+
+          const extraLoads = buildExtraWitnessLoads(exA, renameA, scope);
+          const branchDetail: RelaxedDivergenceBranchDetail = {
+            image_offset: ba.image_offset,
+            insn_index: ba.insn_index,
+            mnemonic: ba.mnemonic,
+            arm_a: ba.arm,
+            arm_b: bb.arm,
+          };
+          const pushed = pushDivQuery(
+            "vc_relaxed_div_" + segTag + "_branch_" + String(i) + "_" + String(j),
+            lines,
+            {
+              scope,
+              kind: "branch",
+              branch: branchDetail,
+              returnSort,
+              retSymbolA,
+              retSymbolB,
+              memAddrSymbol: null,
+              memAddrSort: null,
+              memByteSymbolA: null,
+              memByteSymbolB: null,
+              paramSymbols: segParams,
+              choicesA: mapChoices(exA.relaxedChoices, renameA),
+              choicesB: mapChoices(exB.relaxedChoices, renameB),
+              extraWitnessDecls: extraLoads.decls,
+              extraWitnessAsserts: extraLoads.asserts,
+              extraWitnessInputs: extraLoads.inputs,
+            },
+          );
+          if (!pushed.ok) return pushed;
+        }
+      }
+
+      // 2. Same-path select, return, memory, trap, and cutpoint-state divergence queries
+      for (let i = 0; i < exits.length; i++) {
+        const ex = exits[i] as WasmSymState;
+        if (ex.relaxedChoices.length === 0) continue;
+        const renameA = makeRenameMap(ex.extraDecls, "__a");
+        const renameB = makeRenameMap(ex.extraDecls, "__b");
+        const choicesA = mapChoices(ex.relaxedChoices, renameA);
+        const choicesB = mapChoices(ex.relaxedChoices, renameB);
+        const extraLoads = buildExtraWitnessLoads(ex, renameA, scope);
+
+        const sharedPrefixLines: string[] = [...segHeader];
+        for (let k = 0; k < ex.extraDecls.length; k++) {
+          sharedPrefixLines.push(renameSmtSymbols(ex.extraDecls[k] as string, renameA));
+        }
+        for (let k = 0; k < ex.extraDecls.length; k++) {
+          sharedPrefixLines.push(renameSmtSymbols(ex.extraDecls[k] as string, renameB));
+        }
+        const sharedAssertLines: string[] = [];
+        for (let k = 0; k < segPreAsserts.length; k++) {
+          sharedAssertLines.push("(assert " + (segPreAsserts[k] as string) + ")");
+        }
+        for (let k = 0; k < ex.extraAsserts.length; k++) {
+          sharedAssertLines.push("(assert " + renameSmtSymbols(ex.extraAsserts[k] as string, renameA) + ")");
+        }
+        for (let k = 0; k < ex.path.length; k++) {
+          sharedAssertLines.push("(assert " + renameSmtSymbols(ex.path[k] as string, renameA) + ")");
+        }
+        for (let k = 0; k < ex.extraAsserts.length; k++) {
+          sharedAssertLines.push("(assert " + renameSmtSymbols(ex.extraAsserts[k] as string, renameB) + ")");
+        }
+        for (let k = 0; k < ex.path.length; k++) {
+          sharedAssertLines.push("(assert " + renameSmtSymbols(ex.path[k] as string, renameB) + ")");
+        }
+        for (let k = 0; k < ex.sharedNanSyms.length; k++) {
+          const nr = ex.sharedNanSyms[k] as WasmSharedNanRec;
+          const aName = renameA.get(nr.symbol);
+          const bName = renameB.get(nr.symbol);
+          if (aName !== undefined && bName !== undefined) {
+            sharedAssertLines.push("(assert (= " + aName + " " + bName + "))");
+          }
+        }
+
+        // 2a. select arm divergence
+        for (let si = 0; si < ex.selectConds.length; si++) {
+          const sc = ex.selectConds[si] as WasmSelectCondEntry;
+          let hasPrior = false;
+          for (let ci = 0; ci < ex.relaxedChoices.length; ci++) {
+            if ((ex.relaxedChoices[ci] as WasmRelaxedChoiceRec).declIndex < sc.declCount) {
+              hasPrior = true;
+              break;
+            }
+          }
+          if (!hasPrior) continue;
+          const condA = renameSmtSymbols(sc.condExpr, renameA);
+          const condB = renameSmtSymbols(sc.condExpr, renameB);
+          const lines: string[] = [
+            ...sharedPrefixLines,
+            ...sharedAssertLines,
+            "(assert " + condA + ")",
+            "(assert (not " + condB + "))",
+            "(check-sat)",
+          ];
+          const pushed = pushDivQuery(
+            "vc_relaxed_div_" + segTag + "_select_" + String(i) + "_" + String(si),
+            lines,
+            {
+              scope,
+              kind: "branch",
+              branch: {
+                image_offset: sc.image_offset,
+                insn_index: sc.insn_index,
+                mnemonic: "select",
+                arm_a: 1,
+                arm_b: 0,
+              },
+              returnSort: null,
+              retSymbolA: null,
+              retSymbolB: null,
+              memAddrSymbol: null,
+              memAddrSort: null,
+              memByteSymbolA: null,
+              memByteSymbolB: null,
+              paramSymbols: segParams,
+              choicesA,
+              choicesB,
+              extraWitnessDecls: extraLoads.decls,
+              extraWitnessAsserts: extraLoads.asserts,
+              extraWitnessInputs: extraLoads.inputs,
+            },
+          );
+          if (!pushed.ok) return pushed;
+        }
+
+        // 2b. return value divergence
+        if (ex.loc.kind === "returned" && ex.returned !== null) {
+          const rv = stackValBvExpr(ex.returned);
+          const retExprA = renameSmtSymbols(rv.expr, renameA);
+          const retExprB = renameSmtSymbols(rv.expr, renameB);
+          if (retExprA !== retExprB) {
+            const lines: string[] = [
+              ...sharedPrefixLines,
+              "(declare-const wdiv_ret_a " + rv.sort + ")",
+              "(declare-const wdiv_ret_b " + rv.sort + ")",
+              ...sharedAssertLines,
+              "(assert (= wdiv_ret_a " + retExprA + "))",
+              "(assert (= wdiv_ret_b " + retExprB + "))",
+              "(assert (not (= wdiv_ret_a wdiv_ret_b)))",
+              "(check-sat)",
+            ];
+            const pushed = pushDivQuery(
+              "vc_relaxed_div_" + segTag + "_return_" + String(i),
+              lines,
+              {
+                scope,
+                kind: "return",
+                branch: null,
+                returnSort: rv.sort,
+                retSymbolA: "wdiv_ret_a",
+                retSymbolB: "wdiv_ret_b",
+                memAddrSymbol: null,
+                memAddrSort: null,
+                memByteSymbolA: null,
+                memByteSymbolB: null,
+                paramSymbols: segParams,
+                choicesA,
+                choicesB,
+                extraWitnessDecls: extraLoads.decls,
+                extraWitnessAsserts: extraLoads.asserts,
+                extraWitnessInputs: extraLoads.inputs,
+              },
+            );
+            if (!pushed.ok) return pushed;
+          }
+        }
+
+        // 2c. memory result divergence
+        if (ex.mem !== startMem) {
+          const memA = renameSmtSymbols(ex.mem, renameA);
+          const memB = renameSmtSymbols(ex.mem, renameB);
+          if (memA !== memB) {
+            const lines: string[] = [
+              ...sharedPrefixLines,
+              "(declare-const wdiv_mem_addr " + divAddrSort + ")",
+              "(declare-const wdiv_mem_a (_ BitVec 8))",
+              "(declare-const wdiv_mem_b (_ BitVec 8))",
+              ...sharedAssertLines,
+              "(assert (= wdiv_mem_a (select " + memA + " wdiv_mem_addr)))",
+              "(assert (= wdiv_mem_b (select " + memB + " wdiv_mem_addr)))",
+              "(assert (not (= wdiv_mem_a wdiv_mem_b)))",
+              "(check-sat)",
+            ];
+            const pushed = pushDivQuery(
+              "vc_relaxed_div_" + segTag + "_mem_" + String(i),
+              lines,
+              {
+                scope,
+                kind: "memory",
+                branch: null,
+                returnSort: null,
+                retSymbolA: null,
+                retSymbolB: null,
+                memAddrSymbol: "wdiv_mem_addr",
+                memAddrSort: divAddrSort,
+                memByteSymbolA: "wdiv_mem_a",
+                memByteSymbolB: "wdiv_mem_b",
+                paramSymbols: segParams,
+                choicesA,
+                choicesB,
+                extraWitnessDecls: extraLoads.decls,
+                extraWitnessAsserts: extraLoads.asserts,
+                extraWitnessInputs: extraLoads.inputs,
+              },
+            );
+            if (!pushed.ok) return pushed;
+          }
+        }
+
+        // 2d. trap outcome divergence
+        if (ex.trapChecks.length > 0) {
+          const trapOk = ex.trapChecks.length === 1 ? (ex.trapChecks[0] as string) : "(and " + ex.trapChecks.join(" ") + ")";
+          const trapA = renameSmtSymbols(trapOk, renameA);
+          const trapB = renameSmtSymbols(trapOk, renameB);
+          if (trapA !== trapB) {
+            const lines: string[] = [
+              ...sharedPrefixLines,
+              ...sharedAssertLines,
+              "(assert " + trapA + ")",
+              "(assert (not " + trapB + "))",
+              "(check-sat)",
+            ];
+            const pushed = pushDivQuery(
+              "vc_relaxed_div_" + segTag + "_trap_" + String(i),
+              lines,
+              {
+                scope,
+                kind: "trap",
+                branch: null,
+                returnSort: null,
+                retSymbolA: null,
+                retSymbolB: null,
+                memAddrSymbol: null,
+                memAddrSort: null,
+                memByteSymbolA: null,
+                memByteSymbolB: null,
+                paramSymbols: segParams,
+                choicesA,
+                choicesB,
+                extraWitnessDecls: extraLoads.decls,
+                extraWitnessAsserts: extraLoads.asserts,
+                extraWitnessInputs: extraLoads.inputs,
+              },
+            );
+            if (!pushed.ok) return pushed;
+          }
+        }
+
+        // 2e. cutpoint handoff local-state divergence
+        if (ex.loc.kind === "at") {
+          const localDiffs: string[] = [];
+          for (let li = 0; li < ex.locals.length; li++) {
+            const lv = stackValBvExpr(ex.locals[li] as StackVal);
+            const aExpr = renameSmtSymbols(lv.expr, renameA);
+            const bExpr = renameSmtSymbols(lv.expr, renameB);
+            if (aExpr !== bExpr) {
+              localDiffs.push("(not (= " + aExpr + " " + bExpr + "))");
+            }
+          }
+          if (localDiffs.length > 0) {
+            const diffCond = localDiffs.length === 1 ? (localDiffs[0] as string) : "(or " + localDiffs.join(" ") + ")";
+            const lines: string[] = [
+              ...sharedPrefixLines,
+              ...sharedAssertLines,
+              "(assert " + diffCond + ")",
+              "(check-sat)",
+            ];
+            const pushed = pushDivQuery(
+              "vc_relaxed_div_" + segTag + "_cutstate_" + String(i),
+              lines,
+              {
+                scope,
+                kind: "cutpoint_state",
+                branch: null,
+                returnSort: null,
+                retSymbolA: null,
+                retSymbolB: null,
+                memAddrSymbol: null,
+                memAddrSort: null,
+                memByteSymbolA: null,
+                memByteSymbolB: null,
+                paramSymbols: segParams,
+                choicesA,
+                choicesB,
+                extraWitnessDecls: extraLoads.decls,
+                extraWitnessAsserts: extraLoads.asserts,
+                extraWitnessInputs: extraLoads.inputs,
+              },
+            );
+            if (!pushed.ok) return pushed;
+          }
+        }
+      }
+      return { ok: true };
+    };
+
+    const entryDivRes = emitSegmentDivergence(
+      "entry",
+      "entry",
+      baseHeader,
+      preAsserts,
+      "w0_mem",
+      entryParamSymbols,
+      entryRun.exits,
+    );
+    if (!entryDivRes.ok) return entryDivRes;
+
+    for (let h = 0; h < cutRuns.length; h++) {
+      const cr = cutRuns[h] as WasmCutRun;
+      const cutTag = "loop_" + String(cr.cutIdx);
+      const cutHeader: string[] = [...baseHeader, ...cr.lpDecls];
+      const cutPreAsserts: string[] = [...preAsserts, ...cr.lpAsserts, cr.preInv, ...cr.roV128Asserts];
+      const cutParams: RelaxedDivergenceParamSymbol[] = [...entryParamSymbols];
+      const lpDeclNames = extractDeclaredConstNames(cr.lpDecls);
+      const pfx = "wl_" + String(cr.cutIdx) + "_local";
+      for (let di = 0; di < lpDeclNames.length; di++) {
+        const nm = lpDeclNames[di] as string;
+        if (nm.startsWith(pfx)) {
+          const idxNum = Number(nm.slice(pfx.length));
+          if (Number.isInteger(idxNum) && idxNum >= 0 && idxNum < localTypes.length) {
+            cutParams.push({
+              name: "local" + String(idxNum),
+              symbol: nm,
+              sort: smtSortOfWasm(localTypes[idxNum] as WasmSymType),
+            });
+          }
+        }
+      }
+      const cutDivRes = emitSegmentDivergence(
+        "cutpoint",
+        cutTag,
+        cutHeader,
+        cutPreAsserts,
+        "wl_" + String(cr.cutIdx) + "_mem",
+        cutParams,
+        cr.exits,
+      );
+      if (!cutDivRes.ok) return cutDivRes;
+    }
+
+    const planHash = createHash("sha256");
+    for (let i = 0; i < divQueries.length; i++) {
+      const dq = divQueries[i] as RelaxedDivergenceQuery;
+      planHash.update(dq.name + "\n" + dq.smt2 + "\n---\n");
+    }
+    relaxedDivergencePlan = {
+      sites: uniqueSites,
+      queries: divQueries,
+      planSha256: "sha256:" + planHash.digest("hex"),
+    };
+  }
+
   const setHash = createHash("sha256");
   for (let i = 0; i < vcs.length; i++) {
     const v = vcs[i] as SmtVc;
@@ -5339,5 +6184,6 @@ function emitWasmProofVcsImpl(
     ...(ownershipSha256 !== null ? { ownershipPartitionSha256: ownershipSha256 } : {}),
     ...(relyGuaranteeSha256 !== null ? { relyGuaranteeSha256: relyGuaranteeSha256 } : {}),
     pathCoveragePlan,
+    relaxedDivergencePlan,
   };
 }

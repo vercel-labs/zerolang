@@ -93,6 +93,14 @@ import {
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
 import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
+import {
+  evaluateRelaxedDivergenceAsync,
+  evaluateRelaxedDivergenceSync,
+  formatRelaxedDivergenceMessage,
+  type EvaluateRelaxedDivergenceResult,
+  type RelaxedDivergencePlan,
+  type RelaxedDivergenceReport,
+} from "./relaxed-divergence.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { buildProofScaffold } from "./scaffold.ts";
 import {
@@ -2161,6 +2169,7 @@ type PreparedProve =
       subject: ProofSubject;
       pathCoverage: ProofPathCoverage;
       pathCoveragePlan: EntryWitnessPlan | null;
+      relaxedDivergencePlan: RelaxedDivergencePlan | null;
       solverBinarySha256: string | null;
       solverTrusted: boolean;
       solverProvenance: SolverProvenance;
@@ -3806,6 +3815,14 @@ function prepareProve(
         return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${vc.name}.smt2` })));
       }
     }
+    if (emitted.relaxedDivergencePlan !== undefined && emitted.relaxedDivergencePlan !== null) {
+      for (let i = 0; i < emitted.relaxedDivergencePlan.queries.length; i++) {
+        const dq = emitted.relaxedDivergencePlan.queries[i]!;
+        if (!writeSmtFileSafe(emitDir, dq.name, dq.smt2)) {
+          return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${dq.name}.smt2` })));
+        }
+      }
+    }
   }
 
   const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
@@ -4156,6 +4173,7 @@ function prepareProve(
     rlimit,
     fpModel: isWasmTarget ? fpModel : null,
     wasmFeatures: isWasmTarget && hasAnyWasmFeature(wasmFeatures) ? wasmFeatureList(wasmFeatures) : null,
+    relaxedDivergenceSha256: emitted.relaxedDivergencePlan?.planSha256 ?? null,
     concurrencyModel: threadsReceipt !== null ? threadsReceipt.concurrency_model : null,
     sharedMemory: threadsReceipt !== null ? threadsReceipt.shared_memory : null,
     atomicsCount: threadsReceipt !== null ? threadsReceipt.atomics_count : null,
@@ -4233,6 +4251,17 @@ function prepareProve(
             ...(threadsReceipt !== null ? threadsReceipt : {}),
             ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
             ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
+            ...(emitted.relaxedDivergencePlan !== undefined && emitted.relaxedDivergencePlan !== null
+              ? {
+                  relaxed_divergence: {
+                    checked: true,
+                    status: "independent",
+                    sites: emitted.relaxedDivergencePlan.sites.slice(),
+                    queries_checked: emitted.relaxedDivergencePlan.queries.length,
+                    witness: null,
+                  } as RelaxedDivergenceReport,
+                }
+              : {}),
           }),
         ),
       );
@@ -4286,6 +4315,7 @@ function prepareProve(
     subject: proofSubject,
     pathCoverage,
     pathCoveragePlan: emitted.pathCoveragePlan ?? null,
+    relaxedDivergencePlan: emitted.relaxedDivergencePlan ?? null,
     solverBinarySha256: solverAttest.sha256,
     solverTrusted: solverAttest.trusted,
     solverProvenance: solverAttest.provenance,
@@ -4319,6 +4349,7 @@ function formatProveBatch(
   solvedQueries: readonly SolvedQueryRecord[],
   resolvedPathCoverage: ProofPathCoverage,
   skipSeal = false,
+  relaxedDivergence: EvaluateRelaxedDivergenceResult | null = null,
 ): ExperimentalResult {
   const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
@@ -4341,12 +4372,27 @@ function formatProveBatch(
   let batchOk = batch.ok;
   let verdict = computeFinalVerdict(prep, batch);
   let resultCode = batch.code;
-  let unprovedMessage: string | null = null;
+  let resultMessage: string | null = null;
+  let resultHint: string | null = null;
   if (batchOk && (vcReports.length === 0 || solvedQueries.length === 0)) {
     batchOk = false;
     verdict = "UNPROVED";
     resultCode = "prove-no-vcs-checked";
-    unprovedMessage = "no verification conditions were checked by a solver; refusing to issue a proof receipt";
+    resultMessage = "no verification conditions were checked by a solver; refusing to issue a proof receipt";
+    resultHint = SOLVER_INSTALL_HINT;
+  }
+  if (batchOk && relaxedDivergence !== null) {
+    if (relaxedDivergence.report.status === "divergent") {
+      batchOk = false;
+      verdict = "REFUTED";
+      resultCode = "prove-relaxed-divergence";
+      resultMessage = formatRelaxedDivergenceMessage(relaxedDivergence.report);
+    } else if (relaxedDivergence.report.status === "unknown") {
+      batchOk = false;
+      verdict = "UNKNOWN";
+      resultCode = relaxedDivergence.disagreement ? "prove-solver-disagreement" : "prove-relaxed-divergence-unknown";
+      resultMessage = formatRelaxedDivergenceMessage(relaxedDivergence.report);
+    }
   }
   let emittedCounterexample = verdict === "REFUTED" ? (batch.counterexample ?? null) : null;
   if (
@@ -4447,7 +4493,8 @@ function formatProveBatch(
       verdict,
       target: prep.target,
       code: resultCode,
-      ...(unprovedMessage !== null ? { message: unprovedMessage, hint: SOLVER_INSTALL_HINT } : {}),
+      ...(resultMessage !== null ? { message: resultMessage } : {}),
+      ...(resultHint !== null ? { hint: resultHint } : {}),
       proof_mode: prep.proofMode,
       profile: prep.profileId,
       code_bytes: prep.codeBytes,
@@ -4486,6 +4533,7 @@ function formatProveBatch(
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
       ...(prep.assumedCallees !== null ? { assumed_callees: prep.assumedCallees } : {}),
+      ...(relaxedDivergence !== null ? { relaxed_divergence: relaxedDivergence.report } : {}),
     }),
   );
 }
@@ -4543,7 +4591,19 @@ export function runProveReadOnly(
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
-  return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage, true);
+  const relaxedDivergence =
+    prep.relaxedDivergencePlan !== null && batch.ok
+      ? evaluateRelaxedDivergenceSync({
+          plan: prep.relaxedDivergencePlan,
+          solver: prep.plan.primary,
+          solverMode: prep.plan.mode,
+          secondarySolver: prep.plan.secondary,
+          crosscheckSolver: prep.crosscheckSolver,
+          timeoutMs: prep.timeoutMs,
+          rlimit: prep.rlimit,
+        })
+      : null;
+  return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage, true, relaxedDivergence);
 }
 
 function runProve(args: readonly string[]): ExperimentalResult {
@@ -4559,9 +4619,22 @@ function runProve(args: readonly string[]): ExperimentalResult {
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
+  const relaxedDivergence =
+    prep.relaxedDivergencePlan !== null && batch.ok
+      ? evaluateRelaxedDivergenceSync({
+          plan: prep.relaxedDivergencePlan,
+          solver: prep.plan.primary,
+          solverMode: prep.plan.mode,
+          secondarySolver: prep.plan.secondary,
+          crosscheckSolver: prep.crosscheckSolver,
+          timeoutMs: prep.timeoutMs,
+          rlimit: prep.rlimit,
+        })
+      : null;
   const finalVerdict = computeFinalVerdict(prep, batch);
   const resolvedPathCoverage =
     prep.pathCoveragePlan !== null &&
+    (relaxedDivergence === null || relaxedDivergence.report.status === "independent") &&
     isEligibleForEntryWitness({
       ok: batch.ok,
       verdict: finalVerdict,
@@ -4579,7 +4652,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
           rlimit: prep.rlimit,
         })
       : prep.pathCoverage;
-  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage);
+  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence);
 }
 
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
@@ -4600,9 +4673,23 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
+  const relaxedDivergence =
+    prep.relaxedDivergencePlan !== null && batch.ok
+      ? await evaluateRelaxedDivergenceAsync({
+          plan: prep.relaxedDivergencePlan,
+          solver: prep.plan.primary,
+          solverMode: prep.plan.mode,
+          secondarySolver: prep.plan.secondary,
+          crosscheckSolver: prep.crosscheckSolver,
+          timeoutMs: prep.timeoutMs,
+          rlimit: prep.rlimit,
+          usePersistentZ3: prep.usePersistentZ3,
+        })
+      : null;
   const finalVerdict = computeFinalVerdict(prep, batch);
   const resolvedPathCoverage =
     prep.pathCoveragePlan !== null &&
+    (relaxedDivergence === null || relaxedDivergence.report.status === "independent") &&
     isEligibleForEntryWitness({
       ok: batch.ok,
       verdict: finalVerdict,
@@ -4621,7 +4708,7 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
           usePersistentZ3: prep.usePersistentZ3,
         })
       : prep.pathCoverage;
-  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage);
+  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence);
 }
 
 function prepareProveAll(

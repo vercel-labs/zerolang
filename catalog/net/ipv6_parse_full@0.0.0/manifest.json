@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv6_parse_full",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:51d07d982b0cb21375afdcd9b087963148e5a37e206e04b10bd08412a8fcabb2",
+    "intent.md": "sha256:4a1bc29af9b8258fbe24a945d6455d3fb559063477f65161d36199ffba17691d",
+    "tests/public.json": "sha256:62db2754f736bb84642e59238981610ad901de88054843aa74139e830e282785",
+    "x86_64/code.hex": "sha256:05397d59f447904aa818c8b72107505447020f2a4a84834d1a7b1385472d3b1e",
+    "x86_64/convention.md": "sha256:82ffc9f8bfa3039a9ce7c5f69143f846efba97dc370e89491d95e538f7c56a96",
+    "x86_64/proof-card.md": "sha256:e9927469a4c89045cf38498bdeb8dceeab0ff552e1257749fe3501a60f85f965"
+  },
+  "bundle_digest": "sha256:6ce0e94397b8e9428ffc4d1927ce435ba33c28759d2595884fea1d5ef11a8b28",
+  "tests_digest": "sha256:1d6877608844dd539dda32af088badba0372068a80dafaac9312dd974fa64f2d"
+}

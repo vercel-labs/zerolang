@@ -1,0 +1,42 @@
+; compress/bit_width_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = x (u64) -> rax = bit width in [0, 64]
+0000: 31 c0       ; xor eax, eax
+0002: 48 85 ff    ; test rdi, rdi
+0005: 74 6a       ; je 0x71
+0007: ff c0       ; inc eax
+0009: 48 89 f9    ; mov rcx, rdi
+000c: 48 89 ca    ; mov rdx, rcx
+000f: 48 c1 ea 20 ; shr rdx, 0x20
+0013: 48 85 d2    ; test rdx, rdx
+0016: 74 06       ; je 0x1e
+0018: 48 89 d1    ; mov rcx, rdx
+001b: 83 c0 20    ; add eax, 0x20
+001e: 48 89 ca    ; mov rdx, rcx
+0021: 48 c1 ea 10 ; shr rdx, 0x10
+0025: 48 85 d2    ; test rdx, rdx
+0028: 74 06       ; je 0x30
+002a: 48 89 d1    ; mov rcx, rdx
+002d: 83 c0 10    ; add eax, 0x10
+0030: 48 89 ca    ; mov rdx, rcx
+0033: 48 c1 ea 08 ; shr rdx, 8
+0037: 48 85 d2    ; test rdx, rdx
+003a: 74 06       ; je 0x42
+003c: 48 89 d1    ; mov rcx, rdx
+003f: 83 c0 08    ; add eax, 8
+0042: 48 89 ca    ; mov rdx, rcx
+0045: 48 c1 ea 04 ; shr rdx, 4
+0049: 48 85 d2    ; test rdx, rdx
+004c: 74 06       ; je 0x54
+004e: 48 89 d1    ; mov rcx, rdx
+0051: 83 c0 04    ; add eax, 4
+0054: 48 89 ca    ; mov rdx, rcx
+0057: 48 c1 ea 02 ; shr rdx, 2
+005b: 48 85 d2    ; test rdx, rdx
+005e: 74 06       ; je 0x66
+0060: 48 89 d1    ; mov rcx, rdx
+0063: 83 c0 02    ; add eax, 2
+0066: 48 c1 e9 01 ; shr rcx, 1
+006a: 48 85 c9    ; test rcx, rcx
+006d: 74 02       ; je 0x71
+006f: ff c0       ; inc eax
+0071: c3          ; ret

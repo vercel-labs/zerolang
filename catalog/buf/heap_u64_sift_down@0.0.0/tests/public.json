@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "sift_root_two_levels",
+      "buffers": {
+        "arr": "63000000000000000a0000000000000014000000000000001e000000000000000f00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "count": 5,
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "final_idx": 4
+      },
+      "post": {
+        "arr": "0a000000000000000f0000000000000014000000000000001e000000000000006300000000000000"
+      }
+    },
+    {
+      "name": "choose_right_child",
+      "buffers": {
+        "arr": "32000000000000001e000000000000000a0000000000000028000000000000002d00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "count": 5,
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "final_idx": 2
+      },
+      "post": {
+        "arr": "0a000000000000001e00000000000000320000000000000028000000000000002d00000000000000"
+      }
+    },
+    {
+      "name": "already_heap",
+      "buffers": {
+        "arr": "05000000000000000a0000000000000014000000000000001e00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "count": 4,
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "final_idx": 0
+      },
+      "post": {
+        "arr": "05000000000000000a0000000000000014000000000000001e00000000000000"
+      }
+    },
+    {
+      "name": "leaf_noop",
+      "buffers": {
+        "arr": "05000000000000000a000000000000001400000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "count": 3,
+        "idx": {
+          "u64": "0x2"
+        }
+      },
+      "returns": {
+        "final_idx": 2
+      },
+      "post": {
+        "arr": "05000000000000000a000000000000001400000000000000"
+      }
+    },
+    {
+      "name": "oob_idx_einval",
+      "buffers": {
+        "arr": "05000000000000000a00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 2,
+        "idx": {
+          "u64": "0x2"
+        }
+      },
+      "returns": {
+        "final_idx": -22
+      },
+      "post": {
+        "arr": "05000000000000000a00000000000000"
+      }
+    },
+    {
+      "name": "empty_einval",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0,
+        "idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "final_idx": -22
+      },
+      "post": {
+        "arr": ""
+      }
+    }
+  ]
+}

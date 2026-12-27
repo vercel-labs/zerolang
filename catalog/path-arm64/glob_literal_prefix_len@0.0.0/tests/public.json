@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "pat": ""
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "prefix_len": 0
+      }
+    },
+    {
+      "name": "leading_star",
+      "buffers": {
+        "pat": "2a2e7473"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "prefix_len": 0
+      }
+    },
+    {
+      "name": "dir_then_star",
+      "buffers": {
+        "pat": "7372632f7665726966792f2a2e7473"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "prefix_len": 11
+      }
+    },
+    {
+      "name": "all_literal",
+      "buffers": {
+        "pat": "612f622f632e747874"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "prefix_len": 9
+      }
+    },
+    {
+      "name": "question_mark",
+      "buffers": {
+        "pat": "66696c653f2e747874"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "prefix_len": 4
+      }
+    },
+    {
+      "name": "bracket",
+      "buffers": {
+        "pat": "666f6f5b302d395d"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "prefix_len": 3
+      }
+    },
+    {
+      "name": "backslash",
+      "buffers": {
+        "pat": "615c2a62"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "prefix_len": 1
+      }
+    },
+    {
+      "name": "brace",
+      "buffers": {
+        "pat": "7372632f7b612c627d"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "prefix_len": 4
+      }
+    }
+  ]
+}

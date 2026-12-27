@@ -532,6 +532,149 @@ function certifyHeaderWith(
   return null;
 }
 
+/**
+ * Detects an LLVM lookahead-compare induction sequence on `reg` inside a single-back-edge loop:
+ *   `lea tmp, [reg + step]` (step > 0)
+ *   `add reg, lookahead` (lookahead > 0, consecutive)
+ *   `cmp reg, bound` (consecutive)
+ *   `mov reg, tmp` (consecutive, dominating `loop.back`)
+ * where `reg` is written ONLY at `add` and `mov` in `loop.body` and `tmp` is not written between `lea` and `mov`.
+ * Returns the index of `lea` and the exact positive `step`, or `null`.
+ */
+function matchLookaheadCompareStep(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  loop: NaturalLoop,
+  reg: string,
+  arch: ArchDescriptor,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
+): { leaIdx: number; movIdx: number; step: number; lookahead: number } | null {
+  if (arch.id !== "linux-x86_64") return null;
+  const writes: number[] = [];
+  for (const idx of loop.body) {
+    const insn = insns[idx] as DecodedInsn;
+    for (const w of insnWrites(insn, callTargets)) {
+      if (w === reg) {
+        writes.push(idx);
+        break;
+      }
+    }
+  }
+  if (writes.length !== 2) return null;
+  writes.sort((a, b) => a - b);
+  const addIdx = writes[0] as number;
+  const movIdx = writes[1] as number;
+  if (movIdx !== addIdx + 2 || addIdx < 1) return null;
+  const leaIdx = addIdx - 1;
+  const cmpIdx = addIdx + 1;
+  if (loop.body.indexOf(leaIdx) < 0 || loop.body.indexOf(cmpIdx) < 0) return null;
+  // Require straight-line chain lea -> add -> cmp -> mov with single predecessors.
+  if (
+    (cfg.pred[addIdx]?.length ?? 0) !== 1 || cfg.pred[addIdx]?.[0] !== leaIdx ||
+    (cfg.pred[cmpIdx]?.length ?? 0) !== 1 || cfg.pred[cmpIdx]?.[0] !== addIdx ||
+    (cfg.pred[movIdx]?.length ?? 0) !== 1 || cfg.pred[movIdx]?.[0] !== cmpIdx
+  ) {
+    return null;
+  }
+  if (!dominates(cfg, movIdx, loop.back)) return null;
+
+  const leaInsn = insns[leaIdx] as DecodedInsn;
+  const addInsn = insns[addIdx] as DecodedInsn;
+  const cmpInsn = insns[cmpIdx] as DecodedInsn;
+  const movInsn = insns[movIdx] as DecodedInsn;
+
+  if (
+    leaInsn.opName !== "lea" ||
+    leaInsn.opWidth !== 64 ||
+    leaInsn.dstReg === null ||
+    leaInsn.memAccess.length !== 1
+  ) {
+    return null;
+  }
+  const tmpReg = archNormalizeReg(arch, leaInsn.dstReg);
+  if (tmpReg === reg) return null;
+  const mem = leaInsn.memAccess[0]!;
+  if (
+    mem.index !== null ||
+    mem.ripRelative ||
+    mem.base === null ||
+    archNormalizeReg(arch, mem.base) !== reg ||
+    mem.disp <= 0 ||
+    mem.disp > 4096
+  ) {
+    return null;
+  }
+  if (
+    addInsn.opName !== "add" ||
+    addInsn.opWidth !== 64 ||
+    addInsn.srcReg !== null ||
+    addInsn.memAccess.length !== 0 ||
+    addInsn.immediate === null ||
+    addInsn.immediate <= 0 ||
+    addInsn.immediate > 4096
+  ) {
+    return null;
+  }
+  if (cmpInsn.opName !== "cmp" || cmpInsn.opWidth !== 64) {
+    return null;
+  }
+  if (
+    movInsn.opName !== "mov" ||
+    movInsn.opWidth !== 64 ||
+    movInsn.memAccess.length !== 0 ||
+    movInsn.dstReg === null ||
+    movInsn.srcReg === null ||
+    archNormalizeReg(arch, movInsn.dstReg) !== reg ||
+    archNormalizeReg(arch, movInsn.srcReg) !== tmpReg
+  ) {
+    return null;
+  }
+  const regIdx = archGprIndex(arch, reg);
+  const before = (states[leaIdx] as FlowState).regs[regIdx] as RegVal;
+  const maxStep = mem.disp > addInsn.immediate ? mem.disp : addInsn.immediate;
+  if (!isInt(before) || before.hi + maxStep > MAX_TRACKED) {
+    return null;
+  }
+  return { leaIdx, movIdx, step: mem.disp, lookahead: addInsn.immediate };
+}
+
+function certifyLookaheadHeader(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  profile: LeafProfile,
+  headerLoops: readonly NaturalLoop[],
+  reg: string,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
+  arch: ArchDescriptor,
+): Refusal | null {
+  const regIdx = archGprIndex(arch, reg);
+  for (const loop of headerLoops) {
+    const matched = matchLookaheadCompareStep(insns, cfg, states, loop, reg, arch, callTargets);
+    if (matched === null) {
+      return refuse(insns[loop.back] as DecodedInsn, "lookahead induction pattern does not match");
+    }
+    const backInsn = insns[loop.back] as DecodedInsn;
+    const applied = applyInsn(states[loop.back] as FlowState, backInsn, profile, callTargets);
+    if (applied.ok === false) {
+      const problem = applied.violation;
+      return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
+    }
+    let backState: FlowState | null = applied.state;
+    if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+      const headerOffset = (insns[loop.header] as DecodedInsn).offset;
+      const isTakenBack = backInsn.branchTarget === headerOffset;
+      backState = refineOnInsnBranch(applied.state, backInsn, isTakenBack, arch);
+    }
+    const backValue = backState === null ? null : (backState.regs[regIdx] as RegVal);
+    if (backValue === null || !isInt(backValue) || backValue.hi > profile.widenCap) {
+      return refuse(backInsn, "the lookahead counter is not bounded on the back edge");
+    }
+  }
+  return null;
+}
+
 export function certifyLoops(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
@@ -620,6 +763,17 @@ export function certifyLoops(
     }
 
     if (candidates.length === 0) {
+      let lookaheadOk = false;
+      for (const name of arch.loopRankRegs) {
+        if (name === profile.stackReg) continue;
+        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch) === null) {
+          lookaheadOk = true;
+          break;
+        }
+      }
+      if (lookaheadOk) {
+        continue;
+      }
       return {
         ok: false,
         violation: {
@@ -659,17 +813,28 @@ export function certifyLoops(
     }
 
     if (lastRefusal !== null) {
-      return {
-        ok: false,
-        violation: {
+      // Fallback: check LLVM lookahead-compare induction pattern (`lea tmp,[r+k]; add r,m; cmp r,b; mov r,tmp; jcc`).
+      let lookaheadOk = false;
+      for (const name of arch.loopRankRegs) {
+        if (name === profile.stackReg) continue;
+        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch) === null) {
+          lookaheadOk = true;
+          break;
+        }
+      }
+      if (!lookaheadOk) {
+        return {
           ok: false,
-          code: lastRefusal.code,
-          offset: lastRefusal.offset,
-          bytesHex: lastRefusal.bytesHex,
-          violatedInvariant: "bounded loop",
-          message: lastRefusal.message,
-        },
-      };
+          violation: {
+            ok: false,
+            code: lastRefusal.code,
+            offset: lastRefusal.offset,
+            bytesHex: lastRefusal.bytesHex,
+            violatedInvariant: "bounded loop",
+            message: lastRefusal.message,
+          },
+        };
+      }
     }
   }
 

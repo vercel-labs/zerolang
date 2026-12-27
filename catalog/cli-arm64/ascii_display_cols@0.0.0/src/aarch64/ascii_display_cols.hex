@@ -1,0 +1,36 @@
+; cli-arm64/ascii_display_cols (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = count of printable ASCII columns (0x20..0x7e) skipping ANSI CSI sequences
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 04 00 80 d2  ; movz x4, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 82 03 00 54  ; b.hs done
+0014: 05 68 62 38  ; ldrb w5, [x0, x2]
+0018: 44 01 00 b5  ; cbnz x4, not_norm
+001c: bf 6c 00 71  ; cmp w5, #0x1b
+0020: 61 00 00 54  ; b.ne chk_pr
+0024: 24 00 80 d2  ; movz x4, #1
+0028: 14 00 00 14  ; b next
+002c: a6 80 00 51  ; chk_pr: sub w6, w5, #0x20
+0030: df 78 01 71  ; cmp w6, #0x5e
+0034: 28 02 00 54  ; b.hi next
+0038: 63 04 00 91  ; add x3, x3, #1
+003c: 0f 00 00 14  ; b next
+0040: 9f 04 00 f1  ; not_norm: cmp x4, #1
+0044: 21 01 00 54  ; b.ne in_csi
+0048: bf 6c 01 71  ; cmp w5, #0x5b
+004c: 61 00 00 54  ; b.ne esc_lit
+0050: 44 00 80 d2  ; movz x4, #2
+0054: 09 00 00 14  ; b next
+0058: bf 6c 00 71  ; esc_lit: cmp w5, #0x1b
+005c: e0 00 00 54  ; b.eq next
+0060: 04 00 80 d2  ; movz x4, #0
+0064: f2 ff ff 17  ; b chk_pr
+0068: a6 00 01 51  ; in_csi: sub w6, w5, #0x40
+006c: df f8 00 71  ; cmp w6, #0x3e
+0070: 48 00 00 54  ; b.hi next
+0074: 04 00 80 d2  ; movz x4, #0
+0078: 42 04 00 91  ; next: add x2, x2, #1
+007c: e4 ff ff 17  ; b loop
+0080: e0 03 03 aa  ; done: mov x0, x3
+0084: c0 03 5f d6  ; ret

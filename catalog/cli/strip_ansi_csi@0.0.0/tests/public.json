@@ -1,0 +1,239 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "out_len": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "dst": "a5a5a5a5a5",
+        "src": "68656c6c6f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "out_len": 5
+      },
+      "post": {
+        "dst": "68656c6c6f"
+      }
+    },
+    {
+      "name": "colored_word",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "1b5b33316d7265641b5b306d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 12
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "out_len": 3
+      },
+      "post": {
+        "dst": "726564a5a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "bold_green_bang",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "1b5b313b33326d4f4b1b5b6d21"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 13
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "out_len": 3
+      },
+      "post": {
+        "dst": "4f4b21a5a5a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "only_csi",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5",
+        "src": "1b5b324a1b5b48"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 7
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "out_len": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "non_csi_esc_kept",
+      "buffers": {
+        "dst": "a5a5a5a5a5",
+        "src": "1b58616263"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "out_len": 5
+      },
+      "post": {
+        "dst": "1b58616263"
+      }
+    },
+    {
+      "name": "trailing_lone_esc",
+      "buffers": {
+        "dst": "a5a5",
+        "src": "611b"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "out_len": 2
+      },
+      "post": {
+        "dst": "611b"
+      }
+    },
+    {
+      "name": "double_esc_then_csi",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5",
+        "src": "1b1b5b306d61"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "out_len": 2
+      },
+      "post": {
+        "dst": "1b61a5a5a5a5"
+      }
+    },
+    {
+      "name": "unclosed_csi",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5",
+        "src": "68691b5b3331"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "out_len": 2
+      },
+      "post": {
+        "dst": "6869a5a5a5a5"
+      }
+    }
+  ]
+}

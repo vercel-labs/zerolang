@@ -1,0 +1,15 @@
+0000: 89 f8                ; mov eax, edi
+0002: a8 03                ; test al, 3
+0004: 75 1f                ; jnz ret_365
+0006: b9 1f 85 eb 51       ; mov ecx, 0x51eb851f
+000b: 48 0f af c8          ; imul rcx, rax
+000f: 48 c1 e9 25          ; shr rcx, 37
+0013: 6b d1 64             ; imul edx, ecx, 100
+0016: 39 c2                ; cmp edx, eax
+0018: 75 05                ; jne ret_366
+001a: f6 c1 03             ; test cl, 3
+001d: 75 06                ; jnz ret_365
+001f: b8 6e 01 00 00       ; ret_366: mov eax, 366
+0024: c3                   ; ret
+0025: b8 6d 01 00 00       ; ret_365: mov eax, 365
+002a: c3                   ; ret

@@ -1,0 +1,44 @@
+0000: 48 83 fe 2d                   ; cmp rsi, 45
+0004: 75 76                         ; jne bad
+0006: 48 8b 07                      ; mov rax, qword ptr [rdi]
+0009: 48 b9 20 20 20 00 20 20 20 20 ; movabs rcx, 0x2020202000202020
+0013: 48 09 c8                      ; or rax, rcx
+0016: 48 b9 75 72 6e 3a 75 75 69 64 ; movabs rcx, 0x646975753a6e7275
+0020: 48 39 c8                      ; cmp rax, rcx
+0023: 75 57                         ; jne bad
+0025: 80 7f 08 3a                   ; cmp byte ptr [rdi+8], 0x3a
+0029: 75 51                         ; jne bad
+002b: 80 7f 11 2d                   ; cmp byte ptr [rdi+17], 0x2d
+002f: 75 4b                         ; jne bad
+0031: 80 7f 16 2d                   ; cmp byte ptr [rdi+22], 0x2d
+0035: 75 45                         ; jne bad
+0037: 80 7f 1b 2d                   ; cmp byte ptr [rdi+27], 0x2d
+003b: 75 3f                         ; jne bad
+003d: 80 7f 20 2d                   ; cmp byte ptr [rdi+32], 0x2d
+0041: 75 39                         ; jne bad
+0043: b9 09 00 00 00                ; mov ecx, 9
+0048: 83 f9 2d                      ; loop: cmp ecx, 45
+004b: 73 2a                         ; jae ok
+004d: 83 f9 11                      ; cmp ecx, 17
+0050: 74 21                         ; je next
+0052: 83 f9 16                      ; cmp ecx, 22
+0055: 74 1c                         ; je next
+0057: 83 f9 1b                      ; cmp ecx, 27
+005a: 74 17                         ; je next
+005c: 83 f9 20                      ; cmp ecx, 32
+005f: 74 12                         ; je next
+0061: 0f b6 04 0f                   ; movzx eax, byte ptr [rdi+rcx]
+0065: 2c 30                         ; sub al, 0x30
+0067: 3c 09                         ; cmp al, 9
+0069: 76 08                         ; jbe next
+006b: 2c 11                         ; sub al, 0x11
+006d: 24 df                         ; and al, 0xdf
+006f: 3c 05                         ; cmp al, 5
+0071: 77 09                         ; ja bad
+0073: ff c1                         ; next: inc ecx
+0075: eb d1                         ; jmp loop
+0077: 31 c0                         ; ok: xor eax, eax
+0079: ff c0                         ; inc eax
+007b: c3                            ; ret
+007c: 31 c0                         ; bad: xor eax, eax
+007e: c3                            ; ret

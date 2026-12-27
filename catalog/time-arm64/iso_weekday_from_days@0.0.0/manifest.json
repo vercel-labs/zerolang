@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/iso_weekday_from_days",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:74015365ff0870c9a2dd6fc0c71bbd9e13411a60412905dd71c18270a409d3fd",
+    "aarch64/proof-card.md": "sha256:b4a3539f790f1384e8bf71064fb6bb22bb6159cd9a7a9a71b49939945e828a63",
+    "contract.json": "sha256:38634f1cc7299a69f3ec53b5e871f366d326ff227a9f6f7d7f8b02f552a4abc8",
+    "intent.md": "sha256:d020388098398f421c0feed6e6145e4993deba91ae1621fa0a21ca570e244156",
+    "src/aarch64/iso_weekday_from_days.hex": "sha256:b62e50f719c6d36db3ff54ea42d973083a0ea41f061530006b8de4fea76f6b13",
+    "tests/public.json": "sha256:c4a34a618a90f60c6dcbba94a1a8bd1e84941bd44dcd630c6ce6120be8078b92"
+  },
+  "bundle_digest": "sha256:099999547db3d133a67ae67883c3dd473662e0862ad2db66debaa633d96b982f",
+  "tests_digest": "sha256:4eaa9b0bbc7260da5f10a2e3149569122aad18f46ae46148ae957606f73fa613"
+}

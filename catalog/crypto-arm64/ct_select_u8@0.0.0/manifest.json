@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "crypto-arm64/ct_select_u8",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:a4ad53d7d4c6a29d36c5e5ed666e570419b25c13fee4728904405aa79e723dc3",
+    "aarch64/proof-card.md": "sha256:30d2e63e4acb5483636ce5a72edb606f946bb44014b644d8c413829ea8c73362",
+    "contract.json": "sha256:fbd96ede507da9b746287c64d3e7ecfb8f7e7419bbff1aa7aaab22b85fd3f88a",
+    "intent.md": "sha256:05326f50f147f6d4a19206940d2c3a1844713f1763ef923194a00d66aa8376b8",
+    "src/aarch64/ct_select_u8.hex": "sha256:031a5e9145c1cc1d6b9fad38bd3da6de6df73f2df57682a260b87006cab18d5a",
+    "tests/public.json": "sha256:c87d11ab205982d04506abcc6c2c30ab171c40e63913e3258d3503387e927df7"
+  },
+  "bundle_digest": "sha256:3413f37b0d7ac00f1ad9d2f1c32c369d9cdefb45aacc6401490b777dbb6cb551",
+  "tests_digest": "sha256:40e266ea402c06cd3edfdf536934ba43c167a7c3f7b0ce85199b2f65fdbbf8a2"
+}

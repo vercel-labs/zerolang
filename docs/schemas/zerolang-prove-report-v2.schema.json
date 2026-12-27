@@ -149,6 +149,106 @@
         "summary": { "type": "string", "minLength": 1 }
       }
     },
+    "relaxed_choice_site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "mnemonic", "image_offset", "insn_index", "role"],
+      "properties": {
+        "symbol": { "type": "string", "minLength": 1 },
+        "mnemonic": { "type": "string", "minLength": 1 },
+        "image_offset": { "type": "integer", "minimum": 0 },
+        "insn_index": { "type": "integer", "minimum": 0 },
+        "role": { "type": "string", "enum": ["fma", "swizzle", "laneselect", "q15mulr", "idot", "idot_add"] }
+      }
+    },
+    "relaxed_choice_assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "mnemonic", "image_offset", "insn_index", "role", "value", "meaning"],
+      "properties": {
+        "symbol": { "type": "string", "minLength": 1 },
+        "mnemonic": { "type": "string", "minLength": 1 },
+        "image_offset": { "type": "integer", "minimum": 0 },
+        "insn_index": { "type": "integer", "minimum": 0 },
+        "role": { "type": "string", "enum": ["fma", "swizzle", "laneselect", "q15mulr", "idot", "idot_add"] },
+        "value": { "type": "boolean" },
+        "meaning": { "type": "string", "minLength": 1 }
+      }
+    },
+    "relaxed_divergence_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "symbol", "sort", "value"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "symbol": { "type": "string", "minLength": 1 },
+        "sort": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 }
+      }
+    },
+    "relaxed_divergence_branch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_offset", "insn_index", "mnemonic", "arm_a", "arm_b"],
+      "properties": {
+        "image_offset": { "type": "integer", "minimum": 0 },
+        "insn_index": { "type": "integer", "minimum": 0 },
+        "mnemonic": { "type": "string", "minLength": 1 },
+        "arm_a": { "type": "integer", "minimum": 0 },
+        "arm_b": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "relaxed_divergence_return": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sort", "value_a", "value_b"],
+      "properties": {
+        "sort": { "type": "string", "minLength": 1 },
+        "value_a": { "type": "string", "minLength": 1 },
+        "value_b": { "type": "string", "minLength": 1 }
+      }
+    },
+    "relaxed_divergence_memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "byte_a", "byte_b"],
+      "properties": {
+        "address": { "type": "string", "minLength": 1 },
+        "byte_a": { "type": "string", "minLength": 1 },
+        "byte_b": { "type": "string", "minLength": 1 }
+      }
+    },
+    "relaxed_divergence_witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query_name", "query_sha256", "solver", "scope", "kind", "inputs", "choice_a", "choice_b", "branch", "return_diff", "memory_diff"],
+      "properties": {
+        "query_name": { "type": "string", "minLength": 1 },
+        "query_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "solver": { "$ref": "#/$defs/active_solver" },
+        "scope": { "type": "string", "enum": ["entry", "cutpoint"] },
+        "kind": { "type": "string", "enum": ["branch", "return", "memory", "trap", "cutpoint_state"] },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/relaxed_divergence_input" } },
+        "choice_a": { "type": "array", "items": { "$ref": "#/$defs/relaxed_choice_assignment" } },
+        "choice_b": { "type": "array", "items": { "$ref": "#/$defs/relaxed_choice_assignment" } },
+        "branch": { "oneOf": [{ "$ref": "#/$defs/relaxed_divergence_branch" }, { "type": "null" }] },
+        "return_diff": { "oneOf": [{ "$ref": "#/$defs/relaxed_divergence_return" }, { "type": "null" }] },
+        "memory_diff": { "oneOf": [{ "$ref": "#/$defs/relaxed_divergence_memory" }, { "type": "null" }] }
+      }
+    },
+    "relaxed_divergence_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checked", "status", "sites", "queries_checked", "witness"],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["independent", "divergent", "unknown"] },
+        "sites": { "type": "array", "items": { "$ref": "#/$defs/relaxed_choice_site" } },
+        "queries_checked": { "type": "integer", "minimum": 0 },
+        "witness": { "oneOf": [{ "$ref": "#/$defs/relaxed_divergence_witness" }, { "type": "null" }] },
+        "detail": { "type": "string" }
+      }
+    },
     "vc_report": {
       "type": "object",
       "additionalProperties": false,
@@ -476,6 +576,7 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/assumption_ledger_entry" }
         },
+        "relaxed_divergence": { "$ref": "#/$defs/relaxed_divergence_report" },
         "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
         "message": { "type": "string" },
         "hint": { "type": "string" },

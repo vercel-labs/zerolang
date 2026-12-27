@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "arena-arm64/checkpoint",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8a20ef53bebe3576ebb5216009adc8237c9fba0d5de595f28c725ee57109a1c0",
+    "aarch64/proof-card.md": "sha256:ee019765e3f96bdfb9445a908b108cc52be6efdda8faa50a4d8bd2b0068ee83b",
+    "contract.json": "sha256:3ebf623a578ab8889fe79966220321fef9734b0211922bc0d7fb0379fe1d0691",
+    "intent.md": "sha256:ba187b093bf477568ba7be1af80e737e09e3917726de8a8ce991b94d40940358",
+    "src/aarch64/checkpoint.hex": "sha256:823790d04215817762643a5e3b53bbaad48572e3d931eaf10f5f45b7f3258f2c",
+    "tests/public.json": "sha256:5436704efc1cc2b353d7a5a0b55d78a80b7f527e09ffd95441b93d5147541a90"
+  },
+  "bundle_digest": "sha256:d3b2c407484c9d66191fac3b8a74fa39d74464b104e4e08dcd212faee6a4ce22",
+  "tests_digest": "sha256:8ee853edffff6e7c75cf48f38d1d58c20f5a5e4c6f4d2c7030385c5069fe0ca5"
+}

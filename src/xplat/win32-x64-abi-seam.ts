@@ -264,11 +264,34 @@ export function verifyWin32X64AbiSeam(
       // Find next `ff 15` or `0f 0b` only by letting `decodeLeaf` advance cleanly up to the first disallowed op!
       const sub = bytes.slice(pos);
       const dec = decodeLeaf(sub);
-      if (dec.ok) {
-        for (let k = 0; k < dec.insns.length; k++) {
-          const ins = dec.insns[k]!;
-          items.push({ kind: "leaf", off: pos + ins.offset, len: ins.length, insn: ins });
+      const emitDecodedInsns = (insns: readonly DecodedInsn[]): VerifyWin32AbiSeamResult | null => {
+        for (let k = 0; k < insns.length; k++) {
+          const ins = insns[k]!;
+          const absOff = pos + ins.offset;
+          if (ins.length === 6 && absOff + 6 <= bytes.length && bytes[absOff] === 0xff && bytes[absOff + 1] === 0x15) {
+            const dv = new DataView(Uint8Array.from(bytes.slice(absOff + 2, absOff + 6)).buffer);
+            const disp = dv.getInt32(0, true);
+            const targetRva = ch.rva + absOff + 6 + disp;
+            const apiName = iatMap.get(targetRva);
+            if (apiName === undefined) {
+              return {
+                ok: false,
+                code: "win32-abi-seam-unknown-iat",
+                chunk: ch.name,
+                offset: absOff,
+                message: `Indirect IAT call at 0x${(ch.rva + absOff).toString(16)} targets unpinned RVA 0x${targetRva.toString(16)}`,
+              };
+            }
+            items.push({ kind: "iat_call", off: absOff, len: 6, targetRva, apiName });
+          } else {
+            items.push({ kind: "leaf", off: absOff, len: ins.length, insn: ins });
+          }
         }
+        return null;
+      };
+      if (dec.ok) {
+        const iatErr = emitDecodedInsns(dec.insns);
+        if (iatErr !== null) return iatErr;
         pos = bytes.length;
       } else {
         if (dec.offset === 0) {
@@ -290,10 +313,8 @@ export function verifyWin32X64AbiSeam(
             message: `Segment decode error in '${ch.name}': ${seg.message}`,
           };
         }
-        for (let k = 0; k < seg.insns.length; k++) {
-          const ins = seg.insns[k]!;
-          items.push({ kind: "leaf", off: pos + ins.offset, len: ins.length, insn: ins });
-        }
+        const iatErr = emitDecodedInsns(seg.insns);
+        if (iatErr !== null) return iatErr;
         pos += dec.offset;
       }
     }

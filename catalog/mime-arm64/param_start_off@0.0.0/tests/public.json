@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "param_off": 0
+      }
+    },
+    {
+      "name": "with_charset",
+      "buffers": {
+        "buf": "746578742f68746d6c3b20636861727365743d7574662d38"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "param_off": 9
+      }
+    },
+    {
+      "name": "no_params",
+      "buffers": {
+        "buf": "6170706c69636174696f6e2f6a736f6e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "param_off": 16
+      }
+    },
+    {
+      "name": "leading_semi",
+      "buffers": {
+        "buf": "3b613d31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "param_off": 0
+      }
+    },
+    {
+      "name": "multiple_semis",
+      "buffers": {
+        "buf": "746578742f706c61696e3b613d313b623d32"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "param_off": 10
+      }
+    },
+    {
+      "name": "trailing_semi",
+      "buffers": {
+        "buf": "612f623b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "param_off": 3
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+; net/ipv6_fmt_full (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= 39B), rsi = src (readable >= 16B) -> rax = 39
+0000: 31 c0          ; xor eax, eax
+0002: 45 31 c0       ; xor r8d, r8d
+0005: 49 83 f8 10    ; loop: cmp r8, 16
+0009: 73 5b          ; jae done
+000b: 42 0f b6 0c 06 ; movzx ecx, byte ptr [rsi + r8]
+0010: 89 ca          ; mov edx, ecx
+0012: c1 ea 04       ; shr edx, 4
+0015: 83 fa 0a       ; cmp edx, 10
+0018: 72 03          ; jb hi_dig
+001a: 83 c2 27       ; add edx, 0x27
+001d: 83 c2 30       ; hi_dig: add edx, 0x30
+0020: 48 83 f8 27    ; cmp rax, 39
+0024: 73 40          ; jae done
+0026: 88 14 07       ; mov byte ptr [rdi + rax], dl
+0029: 48 ff c0       ; inc rax
+002c: 83 e1 0f       ; and ecx, 0x0f
+002f: 83 f9 0a       ; cmp ecx, 10
+0032: 72 03          ; jb lo_dig
+0034: 83 c1 27       ; add ecx, 0x27
+0037: 83 c1 30       ; lo_dig: add ecx, 0x30
+003a: 48 83 f8 27    ; cmp rax, 39
+003e: 73 26          ; jae done
+0040: 88 0c 07       ; mov byte ptr [rdi + rax], cl
+0043: 48 ff c0       ; inc rax
+0046: 44 89 c2       ; mov edx, r8d
+0049: 83 e2 01       ; and edx, 1
+004c: 74 13          ; je next
+004e: 49 83 f8 0f    ; cmp r8, 15
+0052: 74 0d          ; je next
+0054: 48 83 f8 27    ; cmp rax, 39
+0058: 73 0c          ; jae done
+005a: c6 04 07 3a    ; mov byte ptr [rdi + rax], 0x3a
+005e: 48 ff c0       ; inc rax
+0061: 49 ff c0       ; next: inc r8
+0064: eb 9f          ; jmp loop
+0066: c3             ; done: ret

@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "A",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "Z",
+      "params": {
+        "ch": 90
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "a",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "z",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "at_sign",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "flag": 0
+      }
+    },
+    {
+      "name": "bracket",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "flag": 0
+      }
+    },
+    {
+      "name": "digit_0",
+      "params": {
+        "ch": 48
+      },
+      "returns": {
+        "flag": 0
+      }
+    },
+    {
+      "name": "above_ascii",
+      "params": {
+        "ch": 353
+      },
+      "returns": {
+        "flag": 0
+      }
+    }
+  ]
+}

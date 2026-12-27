@@ -1,0 +1,32 @@
+; json-arm64/escaped_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RFC 8259 escaped byte length of buf[0..len)
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 5f 00 01 eb ; loop: cmp x2, x1
+000c: 22 03 00 54 ; b.hs done
+0010: 03 68 62 38 ; ldrb w3, [x0, x2]
+0014: 7f 88 00 71 ; cmp w3, #0x22
+0018: 20 02 00 54 ; b.eq add2
+001c: 7f 70 01 71 ; cmp w3, #0x5c
+0020: e0 01 00 54 ; b.eq add2
+0024: 7f 80 00 71 ; cmp w3, #0x20
+0028: e2 01 00 54 ; b.hs add1
+002c: 7f 20 00 71 ; cmp w3, #0x08
+0030: 60 01 00 54 ; b.eq add2
+0034: 7f 24 00 71 ; cmp w3, #0x09
+0038: 20 01 00 54 ; b.eq add2
+003c: 7f 28 00 71 ; cmp w3, #0x0a
+0040: e0 00 00 54 ; b.eq add2
+0044: 7f 30 00 71 ; cmp w3, #0x0c
+0048: a0 00 00 54 ; b.eq add2
+004c: 7f 34 00 71 ; cmp w3, #0x0d
+0050: 60 00 00 54 ; b.eq add2
+0054: 84 18 00 91 ; add x4, x4, #6
+0058: 04 00 00 14 ; b next
+005c: 84 08 00 91 ; add2: add x4, x4, #2
+0060: 02 00 00 14 ; b next
+0064: 84 04 00 91 ; add1: add x4, x4, #1
+0068: 42 04 00 91 ; next: add x2, x2, #1
+006c: e7 ff ff 17 ; b loop
+0070: e0 03 04 aa ; done: mov x0, x4
+0074: c0 03 5f d6 ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "path/win_to_posix_slashes",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e3784103d17ee90a3e53d7124eda5c81d0855d69f6e71cb026bfd99048c76087",
+    "intent.md": "sha256:cd6a573c4ed9bb949141aa4942248d2054c68bc1a4fc160678d00c41e78778e6",
+    "tests/public.json": "sha256:619c8bc5289107d02240a5ca367b5956dfcfccfe5df7cdc66c6aec2201812ff0",
+    "x86_64/code.hex": "sha256:b7dd05cc7b89a8ded8db3ed0fc0b5a5e77b5dcf02740def0b3511fc542a220a4",
+    "x86_64/convention.md": "sha256:377ab465d1c4b5dad9718fb021b95bd197c953399ebce8d0b8f8fc4ec3fbf94d",
+    "x86_64/proof-card.md": "sha256:cb9f3d64a94c511bed33b39966d07e1ee62d34ba62511c952a88dde8ac39c3f3"
+  },
+  "bundle_digest": "sha256:7f9c650c5b68dbbb3698892ec4666a7dca51b00f1fa5a794f807d63f1de13989",
+  "tests_digest": "sha256:2e65f38d2c98c5e37e92c1537d4be4a0cac80df23454b44e2a51fa41d7ac7547"
+}

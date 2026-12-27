@@ -1,0 +1,45 @@
+; cli/parse_i64_dec (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = signed val, rdx = status (0=OK, 1=EMPTY, 2=INVALID, 3=OVERFLOW)
+0000: 48 85 f6                      ; test rsi, rsi
+0003: 74 63                         ; jz err_empty
+0005: 31 c9                         ; xor ecx, ecx
+0007: 41 ba 07 00 00 00             ; mov r10d, 7
+000d: 0f b6 07                      ; movzx eax, byte ptr [rdi]
+0010: 83 f8 2d                      ; cmp eax, 0x2d
+0013: 75 05                         ; jne chk_plus
+0015: 41 ff c2                      ; inc r10d
+0018: eb 05                         ; jmp inc_sign
+001a: 83 f8 2b                      ; chk_plus: cmp eax, 0x2b
+001d: 75 03                         ; jne start
+001f: 48 ff c1                      ; inc_sign: inc rcx
+0022: 48 39 f1                      ; start: cmp rcx, rsi
+0025: 73 41                         ; jae err_empty
+0027: 31 c0                         ; xor eax, eax
+0029: 49 b8 cc cc cc cc cc cc cc 0c ; mov r8, 0x0ccccccccccccccc
+0033: 48 39 f1                      ; loop: cmp rcx, rsi
+0036: 73 24                         ; jae ok
+0038: 0f b6 14 0f                   ; movzx edx, byte ptr [rdi + rcx]
+003c: 83 ea 30                      ; sub edx, 0x30
+003f: 83 fa 09                      ; cmp edx, 9
+0042: 77 2b                         ; ja err_invalid
+0044: 4c 39 c0                      ; cmp rax, r8
+0047: 77 2d                         ; ja err_overflow
+0049: 72 05                         ; jb no_ovf
+004b: 44 39 d2                      ; cmp edx, r10d
+004e: 77 26                         ; ja err_overflow
+0050: 48 6b c0 0a                   ; no_ovf: imul rax, rax, 10
+0054: 48 01 d0                      ; add rax, rdx
+0057: 48 ff c1                      ; inc rcx
+005a: eb d7                         ; jmp loop
+005c: 41 83 fa 08                   ; ok: cmp r10d, 8
+0060: 75 03                         ; jne ok_pos
+0062: 48 f7 d8                      ; neg rax
+0065: 31 d2                         ; ok_pos: xor edx, edx
+0067: c3                            ; ret
+0068: ba 01 00 00 00                ; err_empty: mov edx, 1
+006d: eb 0c                         ; jmp err_ret
+006f: ba 02 00 00 00                ; err_invalid: mov edx, 2
+0074: eb 05                         ; jmp err_ret
+0076: ba 03 00 00 00                ; err_overflow: mov edx, 3
+007b: 31 c0                         ; err_ret: xor eax, eax
+007d: c3                            ; ret

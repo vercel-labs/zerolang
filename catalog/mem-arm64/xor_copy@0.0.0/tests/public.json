@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_len",
+      "buffers": {
+        "dst": "aa55aa55",
+        "src": "11223344"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 1,
+          "len": 0
+        },
+        "len": 0,
+        "key": 255
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aa55aa55"
+      }
+    },
+    {
+      "name": "key_zero_identity",
+      "buffers": {
+        "dst": "00000000",
+        "src": "deadbeef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "key": 0
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "deadbeef"
+      }
+    },
+    {
+      "name": "key_ff_invert",
+      "buffers": {
+        "dst": "00000000",
+        "src": "00ff55aa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "key": 255
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "ff00aa55"
+      }
+    },
+    {
+      "name": "ascii_mask",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "68656c6c6f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "key": 90
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "323f363635"
+      }
+    },
+    {
+      "name": "canary_guarded",
+      "buffers": {
+        "dst": "cc000000dd",
+        "src": "ee102030ff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 1,
+          "len": 3
+        },
+        "len": 3,
+        "key": 165
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "ccb58595dd"
+      }
+    },
+    {
+      "name": "single_byte_cancel",
+      "buffers": {
+        "dst": "ff",
+        "src": "a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "key": 165
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "00"
+      }
+    }
+  ]
+}

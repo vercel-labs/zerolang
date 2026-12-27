@@ -1,0 +1,45 @@
+; path/rel_escapes (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if empty, absolute, contains NUL, or lexically escapes above depth 0; else 0
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 69             ; jz ret_one
+0005: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+0008: 83 f9 2f          ; cmp ecx, 0x2f
+000b: 74 61             ; je ret_one
+000d: 31 d2             ; xor edx, edx
+000f: 45 31 c0          ; xor r8d, r8d
+0012: 45 31 c9          ; xor r9d, r9d
+0015: 48 39 f2          ; loop: cmp rdx, rsi
+0018: 73 46             ; jae done
+001a: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+001e: 85 c9             ; test ecx, ecx
+0020: 74 4c             ; jz ret_one
+0022: 83 f9 2f          ; cmp ecx, 0x2f
+0025: 75 1e             ; jne not_slash
+0027: 41 83 f8 02       ; cmp r8d, 2
+002b: 75 0a             ; jne chk_norm
+002d: 4d 85 c9          ; test r9, r9
+0030: 74 3c             ; jz ret_one
+0032: 49 ff c9          ; dec r9
+0035: eb 09             ; jmp clr_st
+0037: 41 83 f8 03       ; chk_norm: cmp r8d, 3
+003b: 75 03             ; jne clr_st
+003d: 49 ff c1          ; inc r9
+0040: 45 31 c0          ; clr_st: xor r8d, r8d
+0043: eb 16             ; jmp next
+0045: 83 f9 2e          ; not_slash: cmp ecx, 0x2e
+0048: 75 0b             ; jne other
+004a: 41 83 f8 03       ; cmp r8d, 3
+004e: 73 0b             ; jae next
+0050: 41 ff c0          ; inc r8d
+0053: eb 06             ; jmp next
+0055: 41 b8 03 00 00 00 ; other: mov r8d, 3
+005b: 48 ff c2          ; next: inc rdx
+005e: eb b5             ; jmp loop
+0060: 41 83 f8 02       ; done: cmp r8d, 2
+0064: 75 05             ; jne ret_zero
+0066: 4d 85 c9          ; test r9, r9
+0069: 74 03             ; jz ret_one
+006b: 31 c0             ; ret_zero: xor eax, eax
+006d: c3                ; ret
+006e: b8 01 00 00 00    ; ret_one: mov eax, 1
+0073: c3                ; ret

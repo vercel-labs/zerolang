@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "host_header", "buffers": { "buf": "486f73743a206578" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "colon_offset": 4 } },
+    { "name": "content_type", "buffers": { "buf": "436f6e74656e742d547970653a20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 14 }, "len": 14 }, "returns": { "colon_offset": 12 } },
+    { "name": "tchar_symbols", "buffers": { "buf": "582d5265715f317e213a76" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "colon_offset": 9 } },
+    { "name": "single_char_name", "buffers": { "buf": "613a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "colon_offset": 1 } },
+    { "name": "empty_name_rejected", "buffers": { "buf": "3a656d707479" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "colon_offset": -1 } },
+    { "name": "space_before_colon_rejected", "buffers": { "buf": "486f7374203a2076616c" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "colon_offset": -1 } },
+    { "name": "tab_before_colon_rejected", "buffers": { "buf": "486f7374093a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "colon_offset": -1 } },
+    { "name": "no_colon", "buffers": { "buf": "4e6f436f6c6f6e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "colon_offset": -1 } },
+    { "name": "slash_in_name_rejected", "buffers": { "buf": "4261642f4e616d653a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "colon_offset": -1 } },
+    { "name": "del_in_name_rejected", "buffers": { "buf": "4261647f4e616d653a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "colon_offset": -1 } },
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "colon_offset": -1 } },
+    { "name": "subslice_after_crlf", "buffers": { "buf": "0d0a4163636570743a202a2f2a" }, "params": { "buf": { "buffer": "buf", "offset": 2, "len": 11 }, "len": 11 }, "returns": { "colon_offset": 6 } }
+  ]
+}

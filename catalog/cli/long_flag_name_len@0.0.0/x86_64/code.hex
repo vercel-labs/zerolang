@@ -1,0 +1,38 @@
+; cli/long_flag_name_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = byte length of --name or --name=val flag name, or -1 if invalid
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 5a                ; jb invalid
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 f8 2d             ; cmp eax, 0x2d
+000c: 75 52                ; jne invalid
+000e: 0f b6 47 01          ; movzx eax, byte ptr [rdi + 1]
+0012: 83 f8 2d             ; cmp eax, 0x2d
+0015: 75 49                ; jne invalid
+0017: 0f b6 47 02          ; movzx eax, byte ptr [rdi + 2]
+001b: 83 c8 20             ; or eax, 0x20
+001e: 83 e8 61             ; sub eax, 0x61
+0021: 83 f8 19             ; cmp eax, 25
+0024: 77 3a                ; ja invalid
+0026: b9 03 00 00 00       ; mov ecx, 3
+002b: 48 39 f1             ; loop: cmp rcx, rsi
+002e: 73 2b                ; jae found
+0030: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0034: 83 f8 3d             ; cmp eax, 0x3d
+0037: 74 22                ; je found
+0039: 83 f8 2d             ; cmp eax, 0x2d
+003c: 74 18                ; je next
+003e: 83 f8 5f             ; cmp eax, 0x5f
+0041: 74 13                ; je next
+0043: 8d 50 d0             ; lea edx, [rax - 0x30]
+0046: 83 fa 09             ; cmp edx, 9
+0049: 76 0b                ; jbe next
+004b: 83 c8 20             ; or eax, 0x20
+004e: 83 e8 61             ; sub eax, 0x61
+0051: 83 f8 19             ; cmp eax, 25
+0054: 77 0a                ; ja invalid
+0056: 48 ff c1             ; next: inc rcx
+0059: eb d0                ; jmp loop
+005b: 48 8d 41 fe          ; found: lea rax, [rcx - 2]
+005f: c3                   ; ret
+0060: 48 c7 c0 ff ff ff ff ; invalid: mov rax, -1
+0067: c3                   ; ret

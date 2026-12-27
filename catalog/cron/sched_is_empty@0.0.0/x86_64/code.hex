@@ -1,0 +1,23 @@
+0000: 48 b9 ff ff ff ff ff ff ff 0f ; movabs rcx, 0xfffffffffffffff
+000a: 48 8b 07                      ; mov rax, qword ptr [rdi]
+000d: 48 85 c8                      ; test rax, rcx
+0010: 74 35                         ; je ret_1
+0012: b9 ff ff ff 00                ; mov ecx, 0xffffff
+0017: 48 8b 47 08                   ; mov rax, qword ptr [rdi+8]
+001b: 48 85 c8                      ; test rax, rcx
+001e: 74 27                         ; je ret_1
+0020: b9 fe ff ff ff                ; mov ecx, 0xfffffffe
+0025: 48 8b 47 10                   ; mov rax, qword ptr [rdi+16]
+0029: 48 85 c8                      ; test rax, rcx
+002c: 74 19                         ; je ret_1
+002e: b9 fe 1f 00 00                ; mov ecx, 0x1ffe
+0033: 48 8b 47 18                   ; mov rax, qword ptr [rdi+24]
+0037: 48 85 c8                      ; test rax, rcx
+003a: 74 0b                         ; je ret_1
+003c: 48 8b 47 20                   ; mov rax, qword ptr [rdi+32]
+0040: a8 7f                         ; test al, 0x7f
+0042: 74 03                         ; je ret_1
+0044: 31 c0                         ; xor eax, eax
+0046: c3                            ; ret
+0047: b8 01 00 00 00                ; ret_1: mov eax, 1
+004c: c3                            ; ret

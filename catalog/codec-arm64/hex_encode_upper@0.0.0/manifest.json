@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/hex_encode_upper",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b23dc398eaf04aaf0226e7dfa02d8201c2fbf21397d53750d9b1c640a6e1bec5",
+    "aarch64/proof-card.md": "sha256:ad57f6de62ef05637d2debe776c463d3890a7c1ca1089a933b7ade7c3e89dc79",
+    "contract.json": "sha256:cd1c9952aa575d946c35fb67c1f517822c51324ed3147d692fd1878ac6a601b0",
+    "intent.md": "sha256:9c1716301fdf53bd8deac380fd95ea6f6bb6804b30f2dec7641a0a0f1e1cace9",
+    "src/aarch64/hex_encode_upper.hex": "sha256:49f912f7e345fef7914df30e6f1ae7b8ff6fca4011041096eda1dff3e7458087",
+    "tests/public.json": "sha256:80672aaec2a76ae50f2662d3f7e06f9cdb81a81475722126d2132355c39442e7"
+  },
+  "bundle_digest": "sha256:ca2ae957da2a3f6d92f7bf5c13e448b10dcb368e920621ef3053ff6b8e367da6",
+  "tests_digest": "sha256:bc6a6cb87b4525ab8d47f0412ebc23176995356ef4be37d28643ec99c57e969f"
+}

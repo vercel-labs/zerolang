@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "invalid_doy_0", "buffers": {}, "params": { "is_leap": 0, "doy": 0 }, "returns": { "packed": 0 } },
+    { "name": "invalid_doy_366_common", "buffers": {}, "params": { "is_leap": 0, "doy": 366 }, "returns": { "packed": 0 } },
+    { "name": "invalid_doy_367_leap", "buffers": {}, "params": { "is_leap": 1, "doy": 367 }, "returns": { "packed": 0 } },
+    { "name": "jan_1", "buffers": {}, "params": { "is_leap": 0, "doy": 1 }, "returns": { "packed": 257 } },
+    { "name": "jan_31", "buffers": {}, "params": { "is_leap": 0, "doy": 31 }, "returns": { "packed": 287 } },
+    { "name": "feb_1", "buffers": {}, "params": { "is_leap": 0, "doy": 32 }, "returns": { "packed": 513 } },
+    { "name": "feb_28_common", "buffers": {}, "params": { "is_leap": 0, "doy": 59 }, "returns": { "packed": 540 } },
+    { "name": "mar_1_common", "buffers": {}, "params": { "is_leap": 0, "doy": 60 }, "returns": { "packed": 769 } },
+    { "name": "feb_29_leap", "buffers": {}, "params": { "is_leap": 1, "doy": 60 }, "returns": { "packed": 541 } },
+    { "name": "mar_1_leap", "buffers": {}, "params": { "is_leap": 1, "doy": 61 }, "returns": { "packed": 769 } },
+    { "name": "jul_4_common", "buffers": {}, "params": { "is_leap": 0, "doy": 185 }, "returns": { "packed": 1796 } },
+    { "name": "dec_31_common", "buffers": {}, "params": { "is_leap": 0, "doy": 365 }, "returns": { "packed": 3103 } },
+    { "name": "dec_31_leap", "buffers": {}, "params": { "is_leap": 1, "doy": 366 }, "returns": { "packed": 3103 } }
+  ]
+}

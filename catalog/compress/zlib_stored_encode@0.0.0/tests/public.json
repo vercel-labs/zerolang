@@ -1,0 +1,66 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 11 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "src_len": 0
+      },
+      "returns": { "out_len": 11 },
+      "post": { "dst": "7801010000ffff00000001" }
+    },
+    {
+      "name": "single_a",
+      "buffers": { "dst": "000000000000000000000000", "src": "61" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 1 },
+        "src_len": 1
+      },
+      "returns": { "out_len": 12 },
+      "post": { "dst": "7801010100feff6100620062" }
+    },
+    {
+      "name": "hello",
+      "buffers": { "dst": "00000000000000000000000000000000", "src": "68656c6c6f" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "src_len": 5
+      },
+      "returns": { "out_len": 16 },
+      "post": { "dst": "7801010500faff68656c6c6f062c0215" }
+    },
+    {
+      "name": "check_123456789",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000",
+        "src": "313233343536373839"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 20 },
+        "src": { "buffer": "src", "offset": 0, "len": 9 },
+        "src_len": 9
+      },
+      "returns": { "out_len": 20 },
+      "post": { "dst": "7801010900f6ff313233343536373839091e01de" }
+    },
+    {
+      "name": "binary_canary_guarded",
+      "buffers": {
+        "dst": "cc000000000000000000000000000000dd",
+        "src": "00ff55aa"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 1, "len": 15 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "src_len": 4
+      },
+      "returns": { "out_len": 15 },
+      "post": { "dst": "cc7801010400fbff00ff55aa045501ffdd" }
+    }
+  ]
+}

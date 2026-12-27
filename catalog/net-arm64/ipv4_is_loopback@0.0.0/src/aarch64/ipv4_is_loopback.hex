@@ -1,0 +1,9 @@
+; net-arm64/ipv4_is_loopback (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = packed big-endian u32 IPv4 -> x0 = 1 if RFC 6890 loopback (127.0.0.0/8), else 0
+0000: 01 7c 18 53 ; lsr w1, w0, #24
+0004: 3f fc 01 71 ; cmp w1, #0x7f
+0008: 60 00 00 54 ; b.eq ret_one
+000c: 00 00 80 d2 ; movz x0, #0
+0010: c0 03 5f d6 ; ret
+0014: 20 00 80 d2 ; ret_one: movz x0, #1
+0018: c0 03 5f d6 ; ret

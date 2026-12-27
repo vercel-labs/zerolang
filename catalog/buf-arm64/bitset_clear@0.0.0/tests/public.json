@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "clear_bit_0",
+      "buffers": {
+        "bits": "ffff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "feff"
+      }
+    },
+    {
+      "name": "clear_bit_7",
+      "buffers": {
+        "bits": "ffff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x7"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "7fff"
+      }
+    },
+    {
+      "name": "clear_bit_11",
+      "buffers": {
+        "bits": "ffff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0xb"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "fff7"
+      }
+    },
+    {
+      "name": "idempotent_clear",
+      "buffers": {
+        "bits": "00ff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x3"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "00ff"
+      }
+    },
+    {
+      "name": "oob_exact_einval",
+      "buffers": {
+        "bits": "ffff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x10"
+        }
+      },
+      "returns": {
+        "status": -22
+      },
+      "post": {
+        "bits": "ffff"
+      }
+    },
+    {
+      "name": "oob_empty_einval",
+      "buffers": {
+        "bits": ""
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "bit_idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": -22
+      },
+      "post": {
+        "bits": ""
+      }
+    }
+  ]
+}

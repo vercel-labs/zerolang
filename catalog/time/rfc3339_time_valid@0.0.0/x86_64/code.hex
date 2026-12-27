@@ -1,0 +1,44 @@
+0000: 48 83 fe 08          ; cmp rsi, 8
+0004: 75 6a                ; jne ret_0
+0006: 0f b6 47 02          ; movzx eax, byte [rdi+2]
+000a: 83 f8 3a             ; cmp eax, 0x3a
+000d: 75 61                ; jne ret_0
+000f: 0f b6 47 05          ; movzx eax, byte [rdi+5]
+0013: 83 f8 3a             ; cmp eax, 0x3a
+0016: 75 58                ; jne ret_0
+0018: 0f b6 07             ; movzx eax, byte [rdi]
+001b: 83 e8 30             ; sub eax, 0x30
+001e: 0f b6 4f 01          ; movzx ecx, byte [rdi+1]
+0022: 83 e9 30             ; sub ecx, 0x30
+0025: 83 f8 02             ; cmp eax, 2
+0028: 77 46                ; ja ret_0
+002a: 74 07                ; je h_is_2
+002c: 83 f9 09             ; cmp ecx, 9
+002f: 77 3f                ; ja ret_0
+0031: eb 05                ; jmp chk_mm
+0033: 83 f9 03             ; h_is_2: cmp ecx, 3
+0036: 77 38                ; ja ret_0
+0038: 0f b6 47 03          ; chk_mm: movzx eax, byte [rdi+3]
+003c: 83 e8 30             ; sub eax, 0x30
+003f: 83 f8 05             ; cmp eax, 5
+0042: 77 2c                ; ja ret_0
+0044: 0f b6 47 04          ; movzx eax, byte [rdi+4]
+0048: 83 e8 30             ; sub eax, 0x30
+004b: 83 f8 09             ; cmp eax, 9
+004e: 77 20                ; ja ret_0
+0050: 0f b6 47 06          ; movzx eax, byte [rdi+6]
+0054: 83 e8 30             ; sub eax, 0x30
+0057: 0f b6 4f 07          ; movzx ecx, byte [rdi+7]
+005b: 83 e9 30             ; sub ecx, 0x30
+005e: 83 f8 06             ; cmp eax, 6
+0061: 77 0d                ; ja ret_0
+0063: 74 07                ; je s_is_6
+0065: 83 f9 09             ; cmp ecx, 9
+0068: 77 06                ; ja ret_0
+006a: eb 07                ; jmp ret_1
+006c: 85 c9                ; s_is_6: test ecx, ecx
+006e: 74 03                ; je ret_1
+0070: 31 c0                ; ret_0: xor eax, eax
+0072: c3                   ; ret
+0073: b8 01 00 00 00       ; ret_1: mov eax, 1
+0078: c3                   ; ret

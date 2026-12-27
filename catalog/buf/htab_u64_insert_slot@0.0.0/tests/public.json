@@ -1,0 +1,179 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "first_empty",
+      "buffers": {
+        "states": "00000000",
+        "keys": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x2a"
+        }
+      },
+      "returns": {
+        "slot_or_err": 2
+      }
+    },
+    {
+      "name": "recycle_first_tombstone_on_absent",
+      "buffers": {
+        "states": "01020100",
+        "keys": "0a0000000000000063000000000000001e000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x37"
+        }
+      },
+      "returns": {
+        "slot_or_err": 1
+      }
+    },
+    {
+      "name": "update_existing_past_tombstone",
+      "buffers": {
+        "states": "01020100",
+        "keys": "0a00000000000000630000000000000037000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x37"
+        }
+      },
+      "returns": {
+        "slot_or_err": 2
+      }
+    },
+    {
+      "name": "recycle_tombstone_when_no_empty",
+      "buffers": {
+        "states": "01010201",
+        "keys": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x63"
+        }
+      },
+      "returns": {
+        "slot_or_err": 2
+      }
+    },
+    {
+      "name": "full_no_tomb_eagain",
+      "buffers": {
+        "states": "01010101",
+        "keys": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x1"
+        },
+        "target_key": {
+          "u64": "0x63"
+        }
+      },
+      "returns": {
+        "slot_or_err": -11
+      }
+    },
+    {
+      "name": "oob_start_einval",
+      "buffers": {
+        "states": "0000",
+        "keys": "00000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 16
+        },
+        "cap": 2,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      }
+    }
+  ]
+}

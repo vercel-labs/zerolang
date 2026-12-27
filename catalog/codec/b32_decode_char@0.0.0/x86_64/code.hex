@@ -1,0 +1,14 @@
+; codec/b32_decode_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (0..255) -> rax = RFC 4648 Base32 5-bit value (0..31), or -1
+0000: 89 f8                ; mov eax, edi
+0002: 83 e8 41             ; sub eax, 0x41
+0005: 83 f8 1a             ; cmp eax, 26
+0008: 72 16                ; jb done
+000a: 89 f8                ; mov eax, edi
+000c: 83 e8 32             ; sub eax, 0x32
+000f: 83 f8 06             ; cmp eax, 6
+0012: 73 05                ; jae err
+0014: 83 c0 1a             ; add eax, 26
+0017: eb 07                ; jmp done
+0019: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0020: c3                   ; done: ret

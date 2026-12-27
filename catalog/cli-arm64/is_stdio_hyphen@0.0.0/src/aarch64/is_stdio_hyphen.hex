@@ -1,0 +1,11 @@
+; cli-arm64/is_stdio_hyphen (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = 1 if arg == "-" (len == 1), else 0
+0000: 3f 04 00 f1  ; cmp x1, #1
+0004: c1 00 00 54  ; b.ne ret_zero
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f b4 00 71  ; cmp w2, #0x2d
+0010: 61 00 00 54  ; b.ne ret_zero
+0014: 20 00 80 d2  ; movz x0, #1
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0020: c0 03 5f d6  ; ret

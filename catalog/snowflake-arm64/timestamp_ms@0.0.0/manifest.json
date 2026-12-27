@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "snowflake-arm64/timestamp_ms",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:35bbefa9f3c8800eaeb20439fc50bc5636920a4974a70aab93bc0f881c4a1941",
+    "aarch64/proof-card.md": "sha256:fb8591798d7b8a96ea3f913a9c1314b396cf7e354e0286f6e8a1bec3901fbdaf",
+    "contract.json": "sha256:5744ad977ab6e6b877dbfe78318b6ce32f976318fa0bd491c8b2bfbaa344aaf2",
+    "intent.md": "sha256:2c0965a16e98482fbca2122c6f2b3b6df31966a4e9700c6f858b59d174064e5d",
+    "src/aarch64/timestamp_ms.hex": "sha256:7d94e025bdec0b5fd54714624bacd3b6481b3dd7c629fb16c4b11d2379ec5fe3",
+    "tests/public.json": "sha256:ebe95bb45315b5f41e287802ec0f29433f3443103e279329c94b3b2dd733c954"
+  },
+  "bundle_digest": "sha256:6b03cad091416197264003a1a8952d830c1ab6c9d2d6d08dc978641f17891d61",
+  "tests_digest": "sha256:ad6bff05176e1b75d28c8311f6d31f62f8462e7d1b2ec6a23758b2ea4100cc00"
+}

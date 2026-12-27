@@ -1,0 +1,30 @@
+; cli/env_key_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = key, rsi = len -> rax = 1 if key matches ^[A-Za-z_][A-Za-z0-9_]*$, else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 44          ; jz invalid
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 83 f8 5f       ; cmp eax, 0x5f
+000b: 74 0b          ; je first_ok
+000d: 83 c8 20       ; or eax, 0x20
+0010: 83 e8 61       ; sub eax, 0x61
+0013: 83 f8 19       ; cmp eax, 25
+0016: 77 31          ; ja invalid
+0018: b9 01 00 00 00 ; first_ok: mov ecx, 1
+001d: 48 39 f1       ; loop: cmp rcx, rsi
+0020: 73 21          ; jae valid
+0022: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0026: 83 f8 5f       ; cmp eax, 0x5f
+0029: 74 13          ; je next
+002b: 8d 50 d0       ; lea edx, [rax - 0x30]
+002e: 83 fa 09       ; cmp edx, 9
+0031: 76 0b          ; jbe next
+0033: 83 c8 20       ; or eax, 0x20
+0036: 83 e8 61       ; sub eax, 0x61
+0039: 83 f8 19       ; cmp eax, 25
+003c: 77 0b          ; ja invalid
+003e: 48 ff c1       ; next: inc rcx
+0041: eb da          ; jmp loop
+0043: b8 01 00 00 00 ; valid: mov eax, 1
+0048: c3             ; ret
+0049: 31 c0          ; invalid: xor eax, eax
+004b: c3             ; ret

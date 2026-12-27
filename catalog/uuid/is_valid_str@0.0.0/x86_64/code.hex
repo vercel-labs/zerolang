@@ -1,0 +1,39 @@
+0000: 48 83 fe 24          ; cmp rsi, 36
+0004: 75 66                ; jne bad
+0006: 80 7f 08 2d          ; cmp byte ptr [rdi+8], 0x2d
+000a: 75 60                ; jne bad
+000c: 80 7f 0d 2d          ; cmp byte ptr [rdi+13], 0x2d
+0010: 75 5a                ; jne bad
+0012: 80 7f 12 2d          ; cmp byte ptr [rdi+18], 0x2d
+0016: 75 54                ; jne bad
+0018: 80 7f 17 2d          ; cmp byte ptr [rdi+23], 0x2d
+001c: 75 4e                ; jne bad
+001e: 31 c9                ; xor ecx, ecx
+0020: 48 89 ca             ; loop: mov rdx, rcx
+0023: 48 d1 ea             ; shr rdx, 1
+0026: 45 31 c0             ; xor r8d, r8d
+0029: 48 83 fa 04          ; cmp rdx, 4
+002d: 72 16                ; jb off_ok
+002f: 49 89 d0             ; mov r8, rdx
+0032: 49 83 e8 02          ; sub r8, 2
+0036: 49 d1 e8             ; shr r8, 1
+0039: 49 83 f8 04          ; cmp r8, 4
+003d: 76 06                ; jbe off_ok
+003f: 41 b8 04 00 00 00    ; mov r8d, 4
+0045: 49 01 c8             ; off_ok: add r8, rcx
+0048: 42 0f b6 04 07       ; movzx eax, byte ptr [rdi+r8]
+004d: 2c 30                ; sub al, 0x30
+004f: 3c 09                ; cmp al, 9
+0051: 76 0a                ; jbe next_j
+0053: 04 30                ; add al, 0x30
+0055: 0c 20                ; or al, 0x20
+0057: 2c 61                ; sub al, 0x61
+0059: 3c 05                ; cmp al, 5
+005b: 77 0f                ; ja bad
+005d: 48 ff c1             ; next_j: inc rcx
+0060: 48 83 f9 20          ; cmp rcx, 32
+0064: 72 ba                ; jb loop
+0066: b8 01 00 00 00       ; mov eax, 1
+006b: c3                   ; ret
+006c: 31 c0                ; bad: xor eax, eax
+006e: c3                   ; ret

@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "no_swap_0",
+      "buffers": {
+        "pair": "11110000000000002222000000000000"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "11110000000000002222000000000000"
+      }
+    },
+    {
+      "name": "swap_1",
+      "buffers": {
+        "pair": "11110000000000002222000000000000"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "22220000000000001111000000000000"
+      }
+    },
+    {
+      "name": "swap_zero_max",
+      "buffers": {
+        "pair": "0000000000000000ffffffffffffffff"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "ffffffffffffffff0000000000000000"
+      }
+    },
+    {
+      "name": "no_swap_zero_max",
+      "buffers": {
+        "pair": "0000000000000000ffffffffffffffff"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "0000000000000000ffffffffffffffff"
+      }
+    },
+    {
+      "name": "swap_identical",
+      "buffers": {
+        "pair": "bebafecaefbeaddebebafecaefbeadde"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "bebafecaefbeaddebebafecaefbeadde"
+      }
+    },
+    {
+      "name": "swap_sign_bits",
+      "buffers": {
+        "pair": "0000000000000080ffffffffffffff7f"
+      },
+      "params": {
+        "pair": {
+          "buffer": "pair",
+          "offset": 0,
+          "len": 16
+        },
+        "cond": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "pair": "ffffffffffffff7f0000000000000080"
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+; path/is_win_drive_abs (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if len >= 3 and [A-Za-z]:[\ or /], else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 2b          ; jb ret_zero
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 c8 20       ; or eax, 0x20
+000c: 83 e8 61       ; sub eax, 0x61
+000f: 83 f8 19       ; cmp eax, 25
+0012: 77 1d          ; ja ret_zero
+0014: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0018: 83 f8 3a       ; cmp eax, 0x3a
+001b: 75 14          ; jne ret_zero
+001d: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0021: 83 f8 5c       ; cmp eax, 0x5c
+0024: 74 05          ; je ret_one
+0026: 83 f8 2f       ; cmp eax, 0x2f
+0029: 75 06          ; jne ret_zero
+002b: b8 01 00 00 00 ; ret_one: mov eax, 1
+0030: c3             ; ret
+0031: 31 c0          ; ret_zero: xor eax, eax
+0033: c3             ; ret

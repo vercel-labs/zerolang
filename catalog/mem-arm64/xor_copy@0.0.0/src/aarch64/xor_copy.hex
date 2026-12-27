@@ -1,0 +1,13 @@
+; mem-arm64/xor_copy (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (write span = x2), x1 = src (read span = x2), x2 = len, x3 = key (u8) -> x0 = len
+0000: 63 1c 00 12 ; and w3, w3, #0xff
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 9f 00 02 eb ; cmp x4, x2
+000c: c2 00 00 54 ; b.hs 0x24
+0010: 25 68 64 38 ; ldrb w5, [x1, x4]
+0014: a5 00 03 4a ; eor w5, w5, w3
+0018: 05 68 24 38 ; strb w5, [x0, x4]
+001c: 84 04 00 91 ; add x4, x4, #1
+0020: fa ff ff 17 ; b 0x08
+0024: e0 03 02 aa ; mov x0, x2
+0028: c0 03 5f d6 ; ret

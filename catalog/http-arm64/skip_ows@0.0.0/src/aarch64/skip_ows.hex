@@ -1,0 +1,14 @@
+; http-arm64/skip_ows (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = length of leading RFC 9110 OWS (0x20 SP / 0x09 HTAB)
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: 02 01 00 54 ; b.hs done
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71 ; cmp w3, #0x20
+0014: 60 00 00 54 ; b.eq next
+0018: 7f 24 00 71 ; cmp w3, #0x09
+001c: 61 00 00 54 ; b.ne done
+0020: 42 04 00 91 ; next: add x2, x2, #1
+0024: f8 ff ff 17 ; b loop
+0028: e0 03 02 aa ; done: mov x0, x2
+002c: c0 03 5f d6 ; ret
