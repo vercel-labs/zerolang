@@ -1003,7 +1003,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
@@ -1018,8 +1018,24 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
   addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
-  // Locked RMW forms live in the closed policy table rather than a hardcoded profile branch.
-  // They remain refused (`verifyProfileMin: null`) until atomic memory/alignment rules ship.
+  // Opt-in `+atomic` (`func-v2+atomic` and up; refused on pure v1 leaves): admits bounded,
+  // naturally aligned `lock`-prefixed RMW ops and spin-wait `pause`. Never `proveExact` or
+  // `ctEligible` (concurrency is outside single-threaded functional/CT proofs).
+  const lockedAtomicV1: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    requiredProfileFeatures: ["atomic"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["pause"], ["none"], lockedAtomicV1);
+  addLockedForms(
+    m,
+    ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "xadd", "cmpxchg"],
+    lockedAtomicV1,
+  );
+  // Carry-flag locked ops (`adc`/`sbb`) and bit-string memory ops (`bts`/`btr`/`btc`) remain
+  // permanently refused (`verifyProfileMin: null`) even under `+atomic`.
   const lockedRefusedV1: FormPolicyEntry = {
     verifyProfileMin: null,
     requiredCpuLevel: "x86-64-v1",
@@ -1027,11 +1043,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     proveExact: false,
     ctEligible: false,
   };
-  addLockedForms(
-    m,
-    ["add", "or", "adc", "sbb", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
-    lockedRefusedV1,
-  );
+  addLockedForms(m, ["adc", "sbb", "bts", "btr", "btc"], lockedRefusedV1);
   addForms(m, "evex", ["vpgatherdd"], ["mem"], {
     verifyProfileMin: null,
     requiredCpuLevel: "x86-64-v4",

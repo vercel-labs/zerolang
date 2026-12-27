@@ -506,7 +506,7 @@ test("capability lattice parses, canonicalizes, and refuses unknown, duplicate, 
   assert.equal(formAdmittedByProfile("zerolang-avx2-v1+vnni", vnniEntry), false);
 });
 
-test("LOCK-prefixed x86-64 forms resolve through isa-policy and stay refused until atomic rules ship", () => {
+test("LOCK-prefixed x86-64 forms resolve through isa-policy, require func-v2+atomic, and keep lock bts/adc permanently refused", () => {
   // lock add dword ptr [rdi], eax; ret (f0 01 07 c3)
   // lock xadd qword ptr [rdi], rax; ret (f0 48 0f c1 07 c3)
   // lock cmpxchg qword ptr [rdi], rsi; ret (f0 48 0f b1 37 c3)
@@ -522,8 +522,9 @@ test("LOCK-prefixed x86-64 forms resolve through isa-policy and stay refused unt
     assert.equal(insn.formKey, expectedKey, `${name}: formKey`);
     const entry = lookupX64FormPolicy(insn);
     assert.notEqual(entry, null, `${name}: policy entry present`);
-    assert.equal(entry?.verifyProfileMin, null, `${name}: refused until atomic verification lands`);
+    assert.equal(entry?.verifyProfileMin, "zerolang-func-v2", `${name}: admitted from func-v2+atomic`);
     assert.deepEqual(entry?.requiredProfileFeatures, ["atomic"], `${name}: tagged with atomic feature`);
+    assert.equal(entry?.proveExact, false, `${name}: proveExact false`);
     assert.equal(entry?.ctEligible, false, `${name}: ctEligible false`);
 
     const vLeaf = profileVerdictFor("zerolang-leaf-v1", insn);
@@ -532,12 +533,15 @@ test("LOCK-prefixed x86-64 forms resolve through isa-policy and stay refused unt
       assert.equal(vLeaf.code, "opcode-not-allowed");
       assert.match(vLeaf.message, /lock prefix/);
     }
-    const vAtomic = profileVerdictFor("zerolang-func-v2+atomic", insn);
-    assert.equal(vAtomic.ok, false);
-    if (!vAtomic.ok) {
-      assert.equal(vAtomic.code, "opcode-not-allowed");
-      assert.match(vAtomic.message, /lock prefix/);
+    const vLeafAtomic = profileVerdictFor("zerolang-leaf-v1+atomic", insn);
+    assert.equal(vLeafAtomic.ok, false, `${name}: leaf-v1+atomic must stay refused`);
+    const vFuncNoAtomic = profileVerdictFor("zerolang-func-v2", insn);
+    assert.equal(vFuncNoAtomic.ok, false, `${name}: func-v2 without +atomic must stay refused`);
+    if (!vFuncNoAtomic.ok) {
+      assert.equal(vFuncNoAtomic.requiredProfile, "zerolang-func-v2+atomic");
     }
+    const vAtomic = profileVerdictFor("zerolang-func-v2+atomic", insn);
+    assert.equal(vAtomic.ok, true, `${name}: func-v2+atomic admits bounded lock RMW`);
     assert.deepEqual(requiredCpuFeaturesForInsns(dec.insns, "linux-x86_64"), []);
   }
 
