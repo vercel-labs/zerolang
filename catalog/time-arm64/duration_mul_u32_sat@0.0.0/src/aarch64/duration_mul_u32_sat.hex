@@ -1,0 +1,12 @@
+0000: e1 03 01 2a ; mov w1, w1
+0004: 02 fc 60 d3 ; lsr x2, x0, #32
+0008: 42 7c 01 9b ; mul x2, x2, x1
+000c: 43 fc 60 d3 ; lsr x3, x2, #32
+0010: c3 00 00 b5 ; cbnz x3, sat
+0014: 42 7c 60 d3 ; lsl x2, x2, #32
+0018: e3 03 00 2a ; mov w3, w0
+001c: 63 7c 01 9b ; mul x3, x3, x1
+0020: 40 00 03 ab ; adds x0, x2, x3
+0024: 43 00 00 54 ; b.cc done
+0028: 00 00 80 92 ; sat: movn x0, #0
+002c: c0 03 5f d6 ; done: ret
