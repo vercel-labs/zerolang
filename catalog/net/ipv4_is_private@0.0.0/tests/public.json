@@ -1,0 +1,21 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "below_10_slash_8", "buffers": {}, "params": { "ipv4_be32": 167772159 }, "returns": { "is_private": 0 } },
+    { "name": "start_10_0_0_0", "buffers": {}, "params": { "ipv4_be32": 167772160 }, "returns": { "is_private": 1 } },
+    { "name": "end_10_255_255_255", "buffers": {}, "params": { "ipv4_be32": 184549375 }, "returns": { "is_private": 1 } },
+    { "name": "above_10_slash_8", "buffers": {}, "params": { "ipv4_be32": 184549376 }, "returns": { "is_private": 0 } },
+    { "name": "below_172_16_slash_12", "buffers": {}, "params": { "ipv4_be32": 2886729727 }, "returns": { "is_private": 0 } },
+    { "name": "start_172_16_0_0", "buffers": {}, "params": { "ipv4_be32": 2886729728 }, "returns": { "is_private": 1 } },
+    { "name": "mid_172_24_1_2", "buffers": {}, "params": { "ipv4_be32": 2887254274 }, "returns": { "is_private": 1 } },
+    { "name": "end_172_31_255_255", "buffers": {}, "params": { "ipv4_be32": 2887778303 }, "returns": { "is_private": 1 } },
+    { "name": "above_172_16_slash_12", "buffers": {}, "params": { "ipv4_be32": 2887778304 }, "returns": { "is_private": 0 } },
+    { "name": "below_192_168_slash_16", "buffers": {}, "params": { "ipv4_be32": 3232235519 }, "returns": { "is_private": 0 } },
+    { "name": "start_192_168_0_0", "buffers": {}, "params": { "ipv4_be32": 3232235520 }, "returns": { "is_private": 1 } },
+    { "name": "end_192_168_255_255", "buffers": {}, "params": { "ipv4_be32": 3232301055 }, "returns": { "is_private": 1 } },
+    { "name": "above_192_168_slash_16", "buffers": {}, "params": { "ipv4_be32": 3232301056 }, "returns": { "is_private": 0 } },
+    { "name": "loopback_127_0_0_1", "buffers": {}, "params": { "ipv4_be32": 2130706433 }, "returns": { "is_private": 0 } },
+    { "name": "public_8_8_8_8", "buffers": {}, "params": { "ipv4_be32": 134744072 }, "returns": { "is_private": 0 } },
+    { "name": "broadcast_255_255_255_255", "buffers": {}, "params": { "ipv4_be32": 4294967295 }, "returns": { "is_private": 0 } }
+  ]
+}

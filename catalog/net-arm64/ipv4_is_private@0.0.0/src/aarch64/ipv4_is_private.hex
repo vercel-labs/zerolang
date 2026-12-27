@@ -1,0 +1,16 @@
+; net-arm64/ipv4_is_private (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = packed big-endian u32 IPv4 -> x0 = 1 if RFC 1918 private (10/8, 172.16/12, 192.168/16), else 0
+0000: 01 7c 18 53 ; lsr w1, w0, #24
+0004: 3f 28 00 71 ; cmp w1, #0x0a
+0008: 40 01 00 54 ; b.eq ret_one
+000c: 01 7c 14 53 ; lsr w1, w0, #20
+0010: 3f 04 2b 71 ; cmp w1, #0xac1
+0014: e0 00 00 54 ; b.eq ret_one
+0018: 01 7c 10 53 ; lsr w1, w0, #16
+001c: 02 15 98 52 ; movz w2, #0xc0a8
+0020: 3f 00 02 6b ; cmp w1, w2
+0024: 60 00 00 54 ; b.eq ret_one
+0028: 00 00 80 d2 ; movz x0, #0
+002c: c0 03 5f d6 ; ret
+0030: 20 00 80 d2 ; ret_one: movz x0, #1
+0034: c0 03 5f d6 ; ret
