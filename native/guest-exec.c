@@ -2174,8 +2174,9 @@ static void remove_dir_contents_fd(int dir_fd, dev_t root_dev, int depth) {
         }
         int sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (sub_fd < 0 && errno == EACCES) {
-          (void)fchmodat(fd, ent->d_name, 0700, 0);
-          sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+          if (fchmodat(fd, ent->d_name, 0700, 0) == 0) {
+            sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+          }
         }
         if (sub_fd >= 0) remove_dir_contents_fd(sub_fd, root_dev, depth + 1);
         if (unlinkat(fd, ent->d_name, AT_REMOVEDIR) == 0) removed = 1;

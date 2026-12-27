@@ -419,7 +419,7 @@ static void guest_net_relay_main(
 
   if (!listening) {
     char t = 'T';
-    (void)write(ready_ack_write_fd, &t, 1);
+    guest_net_write_all_best_effort(ready_ack_write_fd, &t, 1);
     close(ready_ack_write_fd);
     if (ready_fd >= 0) {
       const char *msg = "{\"event\":\"failed\",\"outcome\":\"ready-timeout\",\"error\":\"guest did not listen on port\"}\n";
@@ -431,7 +431,7 @@ static void guest_net_relay_main(
 
   {
     char r = 'R';
-    (void)write(ready_ack_write_fd, &r, 1);
+    guest_net_write_all_best_effort(ready_ack_write_fd, &r, 1);
     close(ready_ack_write_fd);
     if (ready_fd >= 0) {
       char msg[160];
