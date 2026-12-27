@@ -1,0 +1,191 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_minus_zero",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000000000000000000",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 0
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "borrow_from_hi",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000100000000000000",
+        "b": "01000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 0
+      },
+      "post": {
+        "out": "ffffffffffffffff0000000000000000"
+      }
+    },
+    {
+      "name": "underflow_zero_minus_1",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000000000000000000",
+        "b": "01000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 1
+      },
+      "post": {
+        "out": "ffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "equal_large",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 0
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "double_borrow",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000000000000000000",
+        "b": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 1
+      },
+      "post": {
+        "out": "01000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "normal_diff",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "0100000000000000bebafecaefbeadde",
+        "b": "02000000000000000100000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "borrow": 0
+      },
+      "post": {
+        "out": "ffffffffffffffffbcbafecaefbeadde"
+      }
+    }
+  ]
+}

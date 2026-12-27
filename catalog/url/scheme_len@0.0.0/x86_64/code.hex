@@ -1,0 +1,34 @@
+; url/scheme_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = length of RFC 3986 scheme before ':', or -1
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 4c                ; je err
+0005: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+0008: 83 c9 20             ; or ecx, 0x20
+000b: 83 e9 61             ; sub ecx, 0x61
+000e: 83 f9 1a             ; cmp ecx, 26
+0011: 73 3e                ; jae err
+0013: b8 01 00 00 00       ; mov eax, 1
+0018: 48 39 f0             ; loop: cmp rax, rsi
+001b: 73 34                ; jae err
+001d: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0021: 83 f9 3a             ; cmp ecx, 0x3a
+0024: 74 32                ; je done
+0026: 89 ca                ; mov edx, ecx
+0028: 83 ca 20             ; or edx, 0x20
+002b: 83 ea 61             ; sub edx, 0x61
+002e: 83 fa 1a             ; cmp edx, 26
+0031: 72 19                ; jb next
+0033: 89 ca                ; mov edx, ecx
+0035: 83 ea 30             ; sub edx, 0x30
+0038: 83 fa 0a             ; cmp edx, 10
+003b: 72 0f                ; jb next
+003d: 83 f9 2b             ; cmp ecx, 0x2b
+0040: 74 0a                ; je next
+0042: 83 f9 2d             ; cmp ecx, 0x2d
+0045: 74 05                ; je next
+0047: 83 f9 2e             ; cmp ecx, 0x2e
+004a: 75 05                ; jne err
+004c: 48 ff c0             ; next: inc rax
+004f: eb c7                ; jmp loop
+0051: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0058: c3                   ; done: ret

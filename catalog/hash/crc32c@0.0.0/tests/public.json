@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "crc": 0
+      }
+    },
+    {
+      "name": "single_nul",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "crc": 1383945041
+      }
+    },
+    {
+      "name": "single_ff",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "crc": 4278190080
+      }
+    },
+    {
+      "name": "ascii_123456789",
+      "buffers": {
+        "buf": "313233343536373839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "crc": 3808858755
+      }
+    },
+    {
+      "name": "wikipedia",
+      "buffers": {
+        "buf": "57696b697065646961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "crc": 755906147
+      }
+    },
+    {
+      "name": "binary_bytes",
+      "buffers": {
+        "buf": "0001027f80feff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "crc": 3365169079
+      }
+    }
+  ]
+}

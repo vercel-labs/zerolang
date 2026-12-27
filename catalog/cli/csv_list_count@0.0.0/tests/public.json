@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "arg": "70726f7665"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "two",
+      "buffers": {
+        "arg": "612c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "three",
+      "buffers": {
+        "arg": "666f6f2c6261722c62617a"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "lone_comma",
+      "buffers": {
+        "arg": "2c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "empty_middle",
+      "buffers": {
+        "arg": "612c2c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "trailing_comma",
+      "buffers": {
+        "arg": "612c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "leading_comma",
+      "buffers": {
+        "arg": "2c61"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "count": 2
+      }
+    }
+  ]
+}

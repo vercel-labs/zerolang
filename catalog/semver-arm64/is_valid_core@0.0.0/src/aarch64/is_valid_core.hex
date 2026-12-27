@@ -1,0 +1,40 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 52 ; movz w3, #0
+0008: 04 00 80 52 ; movz w4, #0
+000c: 05 00 80 52 ; movz w5, #0
+0010: 06 00 80 d2 ; movz x6, #0
+0014: 47 01 80 d2 ; movz x7, #10
+0018: 5f 00 01 eb ; loop: cmp x2, x1
+001c: 42 03 00 54 ; b.hs end
+0020: 08 68 62 38 ; ldrb w8, [x0, x2]
+0024: 1f b9 00 71 ; cmp w8, #0x2e
+0028: 21 01 00 54 ; b.ne not_dot
+002c: 64 03 00 34 ; cbz w4, bad
+0030: 7f 08 00 71 ; cmp w3, #2
+0034: 22 03 00 54 ; b.hs bad
+0038: 63 04 00 11 ; add w3, w3, #1
+003c: 04 00 80 52 ; movz w4, #0
+0040: 05 00 80 52 ; movz w5, #0
+0044: 06 00 80 d2 ; movz x6, #0
+0048: 0d 00 00 14 ; b next
+004c: 08 c1 00 51 ; not_dot: sub w8, w8, #0x30
+0050: 1f 25 00 71 ; cmp w8, #9
+0054: 28 02 00 54 ; b.hi bad
+0058: 84 00 00 35 ; cbnz w4, has_dig
+005c: 88 00 00 35 ; cbnz w8, set_dig
+0060: 25 00 80 52 ; movz w5, #1
+0064: 02 00 00 14 ; b set_dig
+0068: 85 01 00 35 ; has_dig: cbnz w5, bad
+006c: 24 00 80 52 ; set_dig: movz w4, #1
+0070: c6 20 07 9b ; madd x6, x6, x7, x8
+0074: c8 fc 60 d3 ; lsr x8, x6, #32
+0078: 08 01 00 b5 ; cbnz x8, bad
+007c: 42 04 00 91 ; next: add x2, x2, #1
+0080: e6 ff ff 17 ; b loop
+0084: 7f 08 00 71 ; end: cmp w3, #2
+0088: 81 00 00 54 ; b.ne bad
+008c: 64 00 00 34 ; cbz w4, bad
+0090: 20 00 80 d2 ; movz x0, #1
+0094: c0 03 5f d6 ; ret
+0098: 00 00 80 d2 ; bad: movz x0, #0
+009c: c0 03 5f d6 ; ret

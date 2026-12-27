@@ -1,0 +1,13 @@
+; compress-arm64/zlib_cmf_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cmf (u8) -> x0 = 1 if CM==8 && CINFO<=7, else 0
+0000: 01 0c 00 12 ; and w1, w0, #0xf
+0004: 3f 20 00 71 ; cmp w1, #8
+0008: e1 00 00 54 ; b.ne 0x24
+000c: 01 1c 00 12 ; and w1, w0, #0xff
+0010: 21 7c 04 53 ; lsr w1, w1, #4
+0014: 3f 1c 00 71 ; cmp w1, #7
+0018: 68 00 00 54 ; b.hi 0x24
+001c: 20 00 80 d2 ; movz x0, #1
+0020: c0 03 5f d6 ; ret
+0024: 00 00 80 d2 ; movz x0, #0
+0028: c0 03 5f d6 ; ret

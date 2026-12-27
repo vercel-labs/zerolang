@@ -1,0 +1,46 @@
+; compress/gzip_stored_decode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx), rsi = src (read span = rdx), rdx = src_len -> rax = decoded len or -1
+0000: 53                   ; push rbx
+0001: 48 83 fa 17          ; cmp rdx, 0x17
+0005: 72 72                ; jb 0x79
+0007: 81 3e 1f 8b 08 00    ; cmp dword ptr [rsi], 0x88b1f
+000d: 75 6a                ; jne 0x79
+000f: 80 7e 0a 01          ; cmp byte ptr [rsi + 0xa], 1
+0013: 75 64                ; jne 0x79
+0015: 44 0f b7 4e 0b       ; movzx r9d, word ptr [rsi + 0xb]
+001a: 0f b7 46 0d          ; movzx eax, word ptr [rsi + 0xd]
+001e: 44 01 c8             ; add eax, r9d
+0021: 66 ff c0             ; inc ax
+0024: 75 53                ; jne 0x79
+0026: 41 8d 49 17          ; lea ecx, [r9 + 0x17]
+002a: 39 d1                ; cmp ecx, edx
+002c: 75 4b                ; jne 0x79
+002e: bb ff ff ff ff       ; mov ebx, 0xffffffff
+0033: 31 c0                ; xor eax, eax
+0035: 4c 39 c8             ; cmp rax, r9
+0038: 73 30                ; jae 0x6a
+003a: 4c 8d 58 0f          ; lea r11, [rax + 0xf]
+003e: 49 39 d3             ; cmp r11, rdx
+0041: 73 36                ; jae 0x79
+0043: 46 0f b6 14 1e       ; movzx r10d, byte ptr [rsi + r11]
+0048: 39 d0                ; cmp eax, edx
+004a: 73 2d                ; jae 0x79
+004c: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+0050: 44 31 d3             ; xor ebx, r10d
+0053: b9 08 00 00 00       ; mov ecx, 8
+0058: d1 eb                ; shr ebx, 1
+005a: 73 06                ; jae 0x62
+005c: 81 f3 20 83 b8 ed    ; xor ebx, 0xedb88320
+0062: ff c9                ; dec ecx
+0064: 75 f2                ; jne 0x58
+0066: ff c0                ; inc eax
+0068: eb cb                ; jmp 0x35
+006a: f7 d3                ; not ebx
+006c: 39 5c 16 f8          ; cmp dword ptr [rsi + rdx - 8], ebx
+0070: 75 07                ; jne 0x79
+0072: 44 39 4c 16 fc       ; cmp dword ptr [rsi + rdx - 4], r9d
+0077: 74 05                ; je 0x7e
+0079: 31 c0                ; xor eax, eax
+007b: 48 ff c8             ; dec rax
+007e: 5b                   ; pop rbx
+007f: c3                   ; ret

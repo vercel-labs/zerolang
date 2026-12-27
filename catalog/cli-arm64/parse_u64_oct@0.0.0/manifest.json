@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/parse_u64_oct",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:7da3a5ec3032f0c581f3674893c95fb1ca9b4b6be117447bf5e7497b02b6faeb",
+    "aarch64/proof-card.md": "sha256:09e8628f8bed999f9a6959964769c494c86fa9b3297e25c3843cfb779a48962f",
+    "contract.json": "sha256:e94fcd054b01844ad23f1a984cc8c017bdae56cec4ffcc26352c52bd524cb217",
+    "intent.md": "sha256:b82077b219dbe45340e4887299c06f14c7b099e0a930d924f01876af85a1d390",
+    "src/aarch64/parse_u64_oct.hex": "sha256:3300b6f8c0d9f49471c1efec9e2e1390a6c5aa1c5fef2bcd1f4693d290e9017d",
+    "tests/public.json": "sha256:74d1b83773ccdf375aa0f94ddba1fd8b0f1fe0f9f3150541317d38c0246f03dc"
+  },
+  "bundle_digest": "sha256:2b0fa553c019667b00ac23915a7547f6e9f8bde166b281416e7b178550f2ae04",
+  "tests_digest": "sha256:3b227a6a7e88a9f10ce59b3807af0887476e8393de7a482bcbbe79bb091a8edd"
+}

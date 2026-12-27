@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "hash-arm64/fletcher32_u8",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d3779966d3d5dc8a942e22a210ca357bfe9f0b4c1fdc8f5996d93cc72e6ad0a8",
+    "aarch64/proof-card.md": "sha256:c2c054f4f0726b71d7fbda2eba3a56e153f2a56b826f37b16ea85984df73c1cb",
+    "contract.json": "sha256:1919ff636f29dcce7fc073355803075446d00749579abf836b8fd6153672a81b",
+    "intent.md": "sha256:f65c3b8b29bdb52ff046bef1e174354d68cc270f4c3990e050003aaf2323d15c",
+    "src/aarch64/fletcher32_u8.hex": "sha256:f5d4486b48d6d9534c24530318be452fc4ccaabc12a76b7419857e2c14fff1c0",
+    "tests/public.json": "sha256:74a746b30d0b2686d0ae456c948df68b723433f296432a4c14c507befbb8ad26"
+  },
+  "bundle_digest": "sha256:705724b5f7a5cff1f82ece71e6461f8d30f4f9d30c0cabe1b887869129aea4f6",
+  "tests_digest": "sha256:c40fc1c3ea3cb724bc5741871f8d6c6b63d4f33addba8783c17d57838bfedda6"
+}

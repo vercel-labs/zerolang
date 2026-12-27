@@ -1,0 +1,36 @@
+; path/normalize_slashes (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable, span len), rsi = src (readable, span len), rdx = len -> rax = normalized byte length
+0000: 31 c0             ; xor eax, eax
+0002: 31 c9             ; xor ecx, ecx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 45 31 c9          ; xor r9d, r9d
+000a: 48 39 d1          ; loop: cmp rcx, rdx
+000d: 73 3e             ; jae done
+000f: 44 0f b6 14 0e    ; movzx r10d, byte ptr [rsi + rcx]
+0014: 41 83 fa 2f       ; cmp r10d, 0x2f
+0018: 75 0e             ; jne non_slash
+001a: 41 b8 01 00 00 00 ; mov r8d, 1
+0020: 41 b9 01 00 00 00 ; mov r9d, 1
+0026: eb 20             ; jmp next
+0028: 45 85 c0          ; non_slash: test r8d, r8d
+002b: 74 0f             ; jz emit_b
+002d: 48 39 d0          ; cmp rax, rdx
+0030: 73 1b             ; jae done
+0032: c6 04 07 2f       ; mov byte ptr [rdi + rax], 0x2f
+0036: 48 ff c0          ; inc rax
+0039: 45 31 c0          ; xor r8d, r8d
+003c: 48 39 d0          ; emit_b: cmp rax, rdx
+003f: 73 0c             ; jae done
+0041: 44 88 14 07       ; mov byte ptr [rdi + rax], r10b
+0045: 48 ff c0          ; inc rax
+0048: 48 ff c1          ; next: inc rcx
+004b: eb bd             ; jmp loop
+004d: 48 85 c0          ; done: test rax, rax
+0050: 75 12             ; jnz ret_ok
+0052: 45 85 c9          ; test r9d, r9d
+0055: 74 0d             ; jz ret_ok
+0057: 48 85 d2          ; test rdx, rdx
+005a: 74 08             ; jz ret_ok
+005c: c6 07 2f          ; mov byte ptr [rdi], 0x2f
+005f: b8 01 00 00 00    ; mov eax, 1
+0064: c3                ; ret_ok: ret

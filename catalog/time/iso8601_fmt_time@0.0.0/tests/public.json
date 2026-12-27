@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "midnight",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "hour": 0, "minute": 0, "second": 0 },
+      "returns": { "written": 8 },
+      "post": { "dst": "30303a30303a3030" }
+    },
+    {
+      "name": "noon",
+      "buffers": { "dst": "0000000000000000" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "hour": 12, "minute": 0, "second": 0 },
+      "returns": { "written": 8 },
+      "post": { "dst": "31323a30303a3030" }
+    },
+    {
+      "name": "end_of_day",
+      "buffers": { "dst": "ffffffffffffffff" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "hour": 23, "minute": 59, "second": 59 },
+      "returns": { "written": 8 },
+      "post": { "dst": "32333a35393a3539" }
+    },
+    {
+      "name": "leap_second",
+      "buffers": { "dst": "5555555555555555" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "hour": 23, "minute": 59, "second": 60 },
+      "returns": { "written": 8 },
+      "post": { "dst": "32333a35393a3630" }
+    },
+    {
+      "name": "single_digits",
+      "buffers": { "dst": "0000000000000000" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "hour": 7, "minute": 8, "second": 9 },
+      "returns": { "written": 8 },
+      "post": { "dst": "30373a30383a3039" }
+    },
+    {
+      "name": "unaligned_canary_offset_1",
+      "buffers": { "dst": "aa0000000000000000bb" },
+      "params": { "dst": { "buffer": "dst", "offset": 1, "len": 8 }, "hour": 14, "minute": 35, "second": 42 },
+      "returns": { "written": 8 },
+      "post": { "dst": "aa31343a33353a3432bb" }
+    }
+  ]
+}

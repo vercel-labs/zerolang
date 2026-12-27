@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ulid/inc_monotonic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:595fd0f5b997b6417b5c5070f3fc870e50e56e255ad71c0adb03d8e25ab8d065",
+    "intent.md": "sha256:7c0260d02ce08210cb1e165a5d213b60883da8b10eadeecafad2c84ef6fbfd25",
+    "tests/public.json": "sha256:cf4081cd1e5b7d22b5b04a92de754485d1219c9e261bdbbf82d75781c5efa587",
+    "x86_64/code.hex": "sha256:549b19901aa7b9db75a9a8963037803a4d49c16f4fef65c47c4eee6ace283007",
+    "x86_64/convention.md": "sha256:7adedd68d51d78268cbb613463b5ccee7030ba559e5686f78a3f1417c2060725",
+    "x86_64/proof-card.md": "sha256:27620f4333fce35ba7698c9c7dfb924e8dd29e9ff520fae409e15dd37c2689c2"
+  },
+  "bundle_digest": "sha256:3efde6c5855a4eb5bd33cd0c694a8ea84505d4dc698c3678198935720e6a1b9e",
+  "tests_digest": "sha256:88221e47dadbc6034ae1ae2b3de06fda018e59e96f385c01ea91412a59691001"
+}

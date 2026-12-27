@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/day_of_year",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:cb5e2b6836d8ed2d21fa5635de177f789a92ae926f0876fe801f875a36f74d2a",
+    "aarch64/proof-card.md": "sha256:b476ccea0c5e747a7f46cc557fc5a0a97e428d40febb526f2f87ddf03ca85763",
+    "contract.json": "sha256:d8e24ff0bdc7b43f41db92968813877639bb48da1fce4197c9e4a0cde159f91c",
+    "intent.md": "sha256:9cf01b23cb630f671f683ac56e1e3378fc4b2281380ace4266478586ced1bb63",
+    "src/aarch64/day_of_year.hex": "sha256:98f2b41a657ffaa8b3919058bd172f1e3661bb8c211094955b4cb7d844cb1b41",
+    "tests/public.json": "sha256:15272f361b8b1cc126dacc296ce284372ae1b3029f790239be5408a3a745d0df"
+  },
+  "bundle_digest": "sha256:930cea40fcd434ca1ce934c62ea9abf1651706c327dd115c7cf889adaebe477b",
+  "tests_digest": "sha256:fc2fc5205963ef453b8c5e2992f35dd694b8503e0445e59d0e23aaccc5add95c"
+}

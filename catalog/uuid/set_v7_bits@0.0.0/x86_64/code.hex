@@ -1,0 +1,10 @@
+0000: 0f b6 47 06          ; movzx eax, byte ptr [rdi+6]
+0004: 83 e0 0f             ; and eax, 0x0f
+0007: 83 c8 70             ; or eax, 0x70
+000a: 88 47 06             ; mov byte ptr [rdi+6], al
+000d: 0f b6 47 08          ; movzx eax, byte ptr [rdi+8]
+0011: 83 e0 3f             ; and eax, 0x3f
+0014: 0d 80 00 00 00       ; or eax, 0x80
+0019: 88 47 08             ; mov byte ptr [rdi+8], al
+001c: 31 c0                ; xor eax, eax
+001e: c3                   ; ret

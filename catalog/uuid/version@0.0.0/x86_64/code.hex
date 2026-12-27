@@ -1,0 +1,4 @@
+0000: 0f b6 47 06          ; movzx eax, byte ptr [rdi+6]
+0004: c1 e8 04             ; shr eax, 4
+0007: 83 e0 0f             ; and eax, 0x0f
+000a: c3                   ; ret

@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "space_0x20", "buffers": {}, "params": { "byte": 32 }, "returns": { "is_ws": 1 } },
+    { "name": "tab_0x09", "buffers": {}, "params": { "byte": 9 }, "returns": { "is_ws": 1 } },
+    { "name": "lf_0x0a", "buffers": {}, "params": { "byte": 10 }, "returns": { "is_ws": 1 } },
+    { "name": "cr_0x0d", "buffers": {}, "params": { "byte": 13 }, "returns": { "is_ws": 1 } },
+    { "name": "nul_0x00", "buffers": {}, "params": { "byte": 0 }, "returns": { "is_ws": 0 } },
+    { "name": "bs_0x08", "buffers": {}, "params": { "byte": 8 }, "returns": { "is_ws": 0 } },
+    { "name": "vt_0x0b_not_json_ws", "buffers": {}, "params": { "byte": 11 }, "returns": { "is_ws": 0 } },
+    { "name": "ff_0x0c_not_json_ws", "buffers": {}, "params": { "byte": 12 }, "returns": { "is_ws": 0 } },
+    { "name": "so_0x0e", "buffers": {}, "params": { "byte": 14 }, "returns": { "is_ws": 0 } },
+    { "name": "us_0x1f", "buffers": {}, "params": { "byte": 31 }, "returns": { "is_ws": 0 } },
+    { "name": "bang_0x21", "buffers": {}, "params": { "byte": 33 }, "returns": { "is_ws": 0 } },
+    { "name": "letter_a", "buffers": {}, "params": { "byte": 97 }, "returns": { "is_ws": 0 } },
+    { "name": "nbsp_0xa0_not_json_ws", "buffers": {}, "params": { "byte": 160 }, "returns": { "is_ws": 0 } },
+    { "name": "max_0xff", "buffers": {}, "params": { "byte": 255 }, "returns": { "is_ws": 0 } }
+  ]
+}

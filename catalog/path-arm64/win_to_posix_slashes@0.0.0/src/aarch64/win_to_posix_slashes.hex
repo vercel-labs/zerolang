@@ -1,0 +1,14 @@
+; path-arm64/win_to_posix_slashes (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable, span len), x1 = src (readable, span len), x2 = len -> x0 = len
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 7f 00 02 eb  ; loop: cmp x3, x2
+0008: 02 01 00 54  ; b.hs done
+000c: 24 68 63 38  ; ldrb w4, [x1, x3]
+0010: 9f 70 01 71  ; cmp w4, #0x5c
+0014: 41 00 00 54  ; b.ne store
+0018: e4 05 80 52  ; movz w4, #0x2f
+001c: 04 68 23 38  ; store: strb w4, [x0, x3]
+0020: 63 04 00 91  ; add x3, x3, #1
+0024: f8 ff ff 17  ; b loop
+0028: e0 03 02 aa  ; done: mov x0, x2
+002c: c0 03 5f d6  ; ret

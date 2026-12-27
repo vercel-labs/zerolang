@@ -1,0 +1,9 @@
+0000: 01 fc 7f d3 ; lsr x1, x0, #63
+0004: c1 00 00 b5 ; cbnz x1, fail
+0008: 01 2c 00 12 ; and w1, w0, #0xfff
+000c: 3f fc 3f 71 ; cmp w1, #0xfff
+0010: 60 00 00 54 ; b.eq fail
+0014: 00 04 00 91 ; add x0, x0, #1
+0018: 02 00 00 14 ; b done
+001c: 00 00 80 92 ; fail: movn x0, #0
+0020: c0 03 5f d6 ; done: ret

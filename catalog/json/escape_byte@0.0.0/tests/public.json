@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "plain_A", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 65 }, "returns": { "written": 1 }, "post": { "dst": "41a5a5a5a5a5" } },
+    { "name": "space_0x20", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 32 }, "returns": { "written": 1 }, "post": { "dst": "20a5a5a5a5a5" } },
+    { "name": "del_0x7f", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 127 }, "returns": { "written": 1 }, "post": { "dst": "7fa5a5a5a5a5" } },
+    { "name": "quote_0x22", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 34 }, "returns": { "written": 2 }, "post": { "dst": "5c22a5a5a5a5" } },
+    { "name": "backslash_0x5c", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 92 }, "returns": { "written": 2 }, "post": { "dst": "5c5ca5a5a5a5" } },
+    { "name": "bs_0x08", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 8 }, "returns": { "written": 2 }, "post": { "dst": "5c62a5a5a5a5" } },
+    { "name": "tab_0x09", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 9 }, "returns": { "written": 2 }, "post": { "dst": "5c74a5a5a5a5" } },
+    { "name": "lf_0x0a", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 10 }, "returns": { "written": 2 }, "post": { "dst": "5c6ea5a5a5a5" } },
+    { "name": "ff_0x0c", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 12 }, "returns": { "written": 2 }, "post": { "dst": "5c66a5a5a5a5" } },
+    { "name": "cr_0x0d", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 13 }, "returns": { "written": 2 }, "post": { "dst": "5c72a5a5a5a5" } },
+    { "name": "nul_0x00", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 0 }, "returns": { "written": 6 }, "post": { "dst": "5c7530303030" } },
+    { "name": "vt_0x0b", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 11 }, "returns": { "written": 6 }, "post": { "dst": "5c7530303062" } },
+    { "name": "dle_0x10", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 16 }, "returns": { "written": 6 }, "post": { "dst": "5c7530303130" } },
+    { "name": "us_0x1f", "buffers": { "dst": "a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 6 }, "byte": 31 }, "returns": { "written": 6 }, "post": { "dst": "5c7530303166" } }
+  ]
+}

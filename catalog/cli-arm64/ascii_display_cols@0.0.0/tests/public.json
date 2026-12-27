@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "cols": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "buf": "68656c6c6f20776f726c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "cols": 11
+      }
+    },
+    {
+      "name": "colored",
+      "buffers": {
+        "buf": "1b5b33316d68656c6c6f1b5b306d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "cols": 5
+      }
+    },
+    {
+      "name": "colored_with_newline",
+      "buffers": {
+        "buf": "1b5b313b33326d4f4b1b5b6d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "cols": 2
+      }
+    },
+    {
+      "name": "controls_only",
+      "buffers": {
+        "buf": "090d0a077f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "cols": 0
+      }
+    },
+    {
+      "name": "non_csi_esc",
+      "buffers": {
+        "buf": "1b5861"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "cols": 2
+      }
+    },
+    {
+      "name": "double_esc_csi",
+      "buffers": {
+        "buf": "1b1b5b33316d5a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "cols": 1
+      }
+    },
+    {
+      "name": "high_bytes_ignored",
+      "buffers": {
+        "buf": "6180ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "cols": 1
+      }
+    }
+  ]
+}

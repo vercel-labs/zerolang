@@ -1,0 +1,15 @@
+; codec-arm64/hex_nibble (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = hex nibble (0..15) for [0-9A-Fa-f], or -1
+0000: 01 c0 00 51 ; sub w1, w0, #0x30
+0004: 3f 28 00 71 ; cmp w1, #10
+0008: 23 01 00 54 ; b.lo ret_w1
+000c: 01 00 1b 32 ; orr w1, w0, #0x20
+0010: 21 84 01 51 ; sub w1, w1, #0x61
+0014: 3f 18 00 71 ; cmp w1, #6
+0018: 62 00 00 54 ; b.hs err
+001c: 21 28 00 11 ; add w1, w1, #10
+0020: 03 00 00 14 ; b ret_w1
+0024: 00 00 80 92 ; err: movn x0, #0
+0028: c0 03 5f d6 ; ret
+002c: e0 03 01 2a ; ret_w1: mov w0, w1
+0030: c0 03 5f d6 ; ret

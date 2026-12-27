@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "buf/deque_u64_init",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:463eec929a70b2a9a731b630df6a7619f8c61a2b8192129e56b037d7001182ef",
+    "intent.md": "sha256:188e627e6c4925707d928997bdf50f070363966410db9bbe8ff7b4fec04e4576",
+    "tests/public.json": "sha256:d4704dad4f57db03543c7c0e4fab27e7e6fc864026868759407704058365c3fa",
+    "x86_64/code.hex": "sha256:677092717bbdcaf1fdcddc7bd089f9b4f5f82f0aeb66e36ceefd783b0d4d3cde",
+    "x86_64/convention.md": "sha256:fc451edfebf0d4071ffb74007dcb920772bf8fb3dc4d38f29455890d887362ad",
+    "x86_64/proof-card.md": "sha256:9ca4649e5dc570273e332c62d5f3818bcf159fc46889f36b59b83129a7389c8a"
+  },
+  "bundle_digest": "sha256:69733cb038f33d6a1824cb6ca0b726c7f53d0f31cfbcaf937563c72ec50810e5",
+  "tests_digest": "sha256:210cdb049588d24cf3ae217088becfda073e34d0bc86f6773edc0df67c83c4b5"
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "major_1_same_line", "buffers": { "a": "010000000200000003000000", "b": "010000000900000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 1 } },
+    { "name": "major_1_vs_2_incompat", "buffers": { "a": "010000000200000003000000", "b": "020000000200000003000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 0 } },
+    { "name": "zero_major_same_minor", "buffers": { "a": "000000000200000003000000", "b": "000000000200000009000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 1 } },
+    { "name": "zero_major_diff_minor", "buffers": { "a": "000000000200000003000000", "b": "000000000300000003000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 0 } },
+    { "name": "zero_zero_same_patch", "buffers": { "a": "000000000000000005000000", "b": "000000000000000005000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 1 } },
+    { "name": "zero_zero_diff_patch", "buffers": { "a": "000000000000000005000000", "b": "000000000000000006000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "compatible": 0 } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "ident_len": 0 } },
+    { "name": "single_ident", "buffers": { "buf": "616c706861" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "ident_len": 5 } },
+    { "name": "two_idents_alpha_1", "buffers": { "buf": "616c7068612e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "ident_len": 5 } },
+    { "name": "leading_dot_zero", "buffers": { "buf": "2e616c706861" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "ident_len": 0 } },
+    { "name": "multi_idents", "buffers": { "buf": "782e372e7a2e3932" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "ident_len": 1 } }
+  ]
+}

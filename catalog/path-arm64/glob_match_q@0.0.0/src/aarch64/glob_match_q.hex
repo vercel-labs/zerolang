@@ -1,0 +1,20 @@
+; path-arm64/glob_match_q (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pat, x1 = text, x2 = len -> x0 = 1 if pat[0..len) matches text[0..len) with '?' matching non-'/'
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 7f 00 02 eb  ; loop: cmp x3, x2
+0008: 82 01 00 54  ; b.hs ret_one
+000c: 04 68 63 38  ; ldrb w4, [x0, x3]
+0010: 25 68 63 38  ; ldrb w5, [x1, x3]
+0014: 9f fc 00 71  ; cmp w4, #0x3f
+0018: 81 00 00 54  ; b.ne lit
+001c: bf bc 00 71  ; cmp w5, #0x2f
+0020: 00 01 00 54  ; b.eq ret_zero
+0024: 03 00 00 14  ; b next
+0028: 9f 00 05 6b  ; lit: cmp w4, w5
+002c: a1 00 00 54  ; b.ne ret_zero
+0030: 63 04 00 91  ; next: add x3, x3, #1
+0034: f4 ff ff 17  ; b loop
+0038: 20 00 80 d2  ; ret_one: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; ret_zero: movz x0, #0
+0044: c0 03 5f d6  ; ret

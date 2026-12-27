@@ -1,0 +1,19 @@
+0000: 89 f8                ; mov eax, edi
+0002: b9 46 23 01 00       ; mov ecx, 74566
+0007: 48 0f af c1          ; imul rax, rcx
+000b: 48 c1 e8 1c          ; shr rax, 28
+000f: 69 c8 10 0e 00 00    ; imul ecx, eax, 3600
+0015: 89 fa                ; mov edx, edi
+0017: 29 ca                ; sub edx, ecx
+0019: 69 ca 89 08 00 00    ; imul ecx, edx, 2185
+001f: c1 e9 11             ; shr ecx, 17
+0022: 44 6b c1 3c          ; imul r8d, ecx, 60
+0026: 44 29 c2             ; sub edx, r8d
+0029: c1 e0 10             ; shl eax, 16
+002c: c1 e1 08             ; shl ecx, 8
+002f: 09 c8                ; or eax, ecx
+0031: 09 d0                ; or eax, edx
+0033: 3d 3b 3b 17 00       ; cmp eax, 0x173b3b
+0038: 76 02                ; jbe done
+003a: 31 c0                ; xor eax, eax
+003c: c3                   ; done: ret

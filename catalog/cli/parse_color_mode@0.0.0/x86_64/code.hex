@@ -1,0 +1,34 @@
+; cli/parse_color_mode (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = 0 ("never"), 1 ("auto"), 2 ("always") case-insensitive, else -1
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 72 5b                ; jb invalid
+0006: 48 83 fe 06          ; cmp rsi, 6
+000a: 77 55                ; ja invalid
+000c: 8b 07                ; mov eax, dword ptr [rdi]
+000e: 0d 20 20 20 20       ; or eax, 0x20202020
+0013: 48 83 fe 04          ; cmp rsi, 4
+0017: 75 0d                ; jne try5
+0019: 3d 61 75 74 6f       ; cmp eax, 0x6f747561
+001e: 75 41                ; jne invalid
+0020: b8 01 00 00 00       ; mov eax, 1
+0025: c3                   ; ret
+0026: 48 83 fe 05          ; try5: cmp rsi, 5
+002a: 75 16                ; jne try6
+002c: 3d 6e 65 76 65       ; cmp eax, 0x6576656e
+0031: 75 2e                ; jne invalid
+0033: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+0037: 83 c9 20             ; or ecx, 0x20
+003a: 83 f9 72             ; cmp ecx, 0x72
+003d: 75 22                ; jne invalid
+003f: 31 c0                ; xor eax, eax
+0041: c3                   ; ret
+0042: 3d 61 6c 77 61       ; try6: cmp eax, 0x61776c61
+0047: 75 18                ; jne invalid
+0049: 0f b7 4f 04          ; movzx ecx, word ptr [rdi + 4]
+004d: 81 c9 20 20 00 00    ; or ecx, 0x2020
+0053: 81 f9 79 73 00 00    ; cmp ecx, 0x7379
+0059: 75 06                ; jne invalid
+005b: b8 02 00 00 00       ; mov eax, 2
+0060: c3                   ; ret
+0061: 48 c7 c0 ff ff ff ff ; invalid: mov rax, -1
+0068: c3                   ; ret

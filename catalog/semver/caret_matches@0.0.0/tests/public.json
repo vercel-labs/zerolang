@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "caret_1_2_3_exact", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000003000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "caret_1_2_3_higher_minor", "buffers": { "req": "010000000200000003000000", "cand": "010000000900000000000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "caret_1_2_3_higher_patch", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000009000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "caret_1_2_3_lower_patch", "buffers": { "req": "010000000200000003000000", "cand": "010000000200000002000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "caret_1_2_3_lower_minor", "buffers": { "req": "010000000200000003000000", "cand": "010000000100000063000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "caret_1_2_3_next_major", "buffers": { "req": "010000000200000003000000", "cand": "020000000000000000000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "caret_0_2_3_higher_patch", "buffers": { "req": "000000000200000003000000", "cand": "000000000200000009000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "caret_0_2_3_next_minor_rejected", "buffers": { "req": "000000000200000003000000", "cand": "000000000300000000000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } },
+    { "name": "caret_0_0_3_exact", "buffers": { "req": "000000000000000003000000", "cand": "000000000000000003000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 1 } },
+    { "name": "caret_0_0_3_next_patch_rejected", "buffers": { "req": "000000000000000003000000", "cand": "000000000000000004000000" }, "params": { "req": { "buffer": "req", "offset": 0, "len": 12 }, "cand": { "buffer": "cand", "offset": 0, "len": 12 } }, "returns": { "matches": 0 } }
+  ]
+}

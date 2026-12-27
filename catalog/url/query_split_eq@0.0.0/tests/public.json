@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "eq_offset": -1 } },
+    { "name": "simple_kv", "buffers": { "buf": "666f6f3d626172" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "eq_offset": 3 } },
+    { "name": "empty_key_eq_val", "buffers": { "buf": "3d76616c" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_offset": 0 } },
+    { "name": "empty_value", "buffers": { "buf": "6b65793d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_offset": 3 } },
+    { "name": "multiple_eq_returns_first", "buffers": { "buf": "613d623d63" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "eq_offset": 1 } },
+    { "name": "bare_key_to_eof", "buffers": { "buf": "666c6167" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_offset": -1 } },
+    { "name": "stops_at_amp_before_next_eq", "buffers": { "buf": "666c616726613d31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "eq_offset": -1 } },
+    { "name": "stops_at_hash_before_eq", "buffers": { "buf": "666c616723613d31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "eq_offset": -1 } },
+    { "name": "leading_amp", "buffers": { "buf": "26613d31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_offset": -1 } },
+    { "name": "kv_before_amp", "buffers": { "buf": "783d3126793d32" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "eq_offset": 1 } }
+  ]
+}

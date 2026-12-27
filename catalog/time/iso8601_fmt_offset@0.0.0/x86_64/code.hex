@@ -1,0 +1,33 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 78 05                ; js is_neg
+0005: c6 07 2b             ; mov byte ptr [rdi], 0x2b
+0008: eb 06                ; jmp abs_ok
+000a: c6 07 2d             ; is_neg: mov byte ptr [rdi], 0x2d
+000d: 48 f7 de             ; neg rsi
+0010: 89 f0                ; abs_ok: mov eax, esi
+0012: b9 46 23 01 00       ; mov ecx, 74566
+0017: 48 0f af c1          ; imul rax, rcx
+001b: 48 c1 e8 1c          ; shr rax, 28
+001f: 69 c8 10 0e 00 00    ; imul ecx, eax, 3600
+0025: 29 ce                ; sub esi, ecx
+0027: 69 d6 89 08 00 00    ; imul edx, esi, 2185
+002d: c1 ea 11             ; shr edx, 17
+0030: 6b c8 67             ; imul ecx, eax, 103
+0033: c1 e9 0a             ; shr ecx, 10
+0036: 6b f1 0a             ; imul esi, ecx, 10
+0039: 29 f0                ; sub eax, esi
+003b: 83 c1 30             ; add ecx, 0x30
+003e: 88 4f 01             ; mov byte ptr [rdi+1], cl
+0041: 04 30                ; add al, 0x30
+0043: 88 47 02             ; mov byte ptr [rdi+2], al
+0046: c6 47 03 3a          ; mov byte ptr [rdi+3], 0x3a
+004a: 6b c2 67             ; imul eax, edx, 103
+004d: c1 e8 0a             ; shr eax, 10
+0050: 6b c8 0a             ; imul ecx, eax, 10
+0053: 29 ca                ; sub edx, ecx
+0055: 04 30                ; add al, 0x30
+0057: 88 47 04             ; mov byte ptr [rdi+4], al
+005a: 83 c2 30             ; add edx, 0x30
+005d: 88 57 05             ; mov byte ptr [rdi+5], dl
+0060: b8 06 00 00 00       ; mov eax, 6
+0065: c3                   ; ret

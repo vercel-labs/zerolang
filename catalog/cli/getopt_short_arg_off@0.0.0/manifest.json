@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/getopt_short_arg_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d29af006b81c33fad646b4dfb05b13ad4c83002a902d341c4bd87b60b9899c55",
+    "intent.md": "sha256:a618d76fe0f7939d050c2fc5a98f6852f6b21116f864de288940e0ee0306e635",
+    "tests/public.json": "sha256:efad3aaa1fefec16f2d89debd03aa1bdb4a16ed6509e2531cd8e2c829959dcb8",
+    "x86_64/code.hex": "sha256:73bd3a9469863b1a290e3a8206800019a3745321f69774ff141a496718aad5d2",
+    "x86_64/convention.md": "sha256:ae424e5be942f4c6f1afa06f26715b8dec8f4ec89aad0933d24227435dc27755",
+    "x86_64/proof-card.md": "sha256:7a4206ed225b5a7b4468e0f0886f9184d800c2e8b6684f6a4acc43334a539e7f"
+  },
+  "bundle_digest": "sha256:583ce0e1c46da12366d88784801e13067d1ef4c07260cfdb4c72460e7cc2b2eb",
+  "tests_digest": "sha256:2c845eab36c79c959d0671bf1ffc9a7e427c60c3beaa651effce14dea6c17048"
+}

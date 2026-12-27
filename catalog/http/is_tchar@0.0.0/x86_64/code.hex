@@ -1,0 +1,14 @@
+; http/is_tchar (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (0..255) -> rax = 1 if RFC 9110 §5.6.2 tchar, else 0
+0000: 31 c0                         ; xor eax, eax
+0002: 83 ff 7f                      ; cmp edi, 0x7f
+0005: 73 23                         ; jae done
+0007: 89 f9                         ; mov ecx, edi
+0009: 48 ba 00 00 00 00 fa 6c ff 03 ; mov rdx, 0x03ff6cfa00000000
+0013: 83 f9 40                      ; cmp ecx, 0x40
+0016: 72 0a                         ; jb shift
+0018: 48 ba fe ff ff c7 ff ff ff 57 ; mov rdx, 0x57ffffffc7fffffe
+0022: 48 d3 ea                      ; shift: shr rdx, cl
+0025: 89 d0                         ; mov eax, edx
+0027: 83 e0 01                      ; and eax, 1
+002a: c3                            ; done: ret

@@ -1,0 +1,43 @@
+; cli/env_key_prefix_match (linux-x86_64, zerolang-leaf-v1)
+; rdi = entry, rsi = key_eq, rdx = len -> rax = 1 if entry[0..len) matches valid POSIX "KEY=" probe key_eq[0..len), else 0
+0000: 48 83 fa 02    ; cmp rdx, 2
+0004: 72 71          ; jb ret_zero
+0006: 4c 8d 42 ff    ; lea r8, [rdx - 1]
+000a: 42 0f b6 04 06 ; movzx eax, byte ptr [rsi + r8]
+000f: 83 f8 3d       ; cmp eax, 0x3d
+0012: 75 63          ; jne ret_zero
+0014: 42 0f b6 04 07 ; movzx eax, byte ptr [rdi + r8]
+0019: 83 f8 3d       ; cmp eax, 0x3d
+001c: 75 59          ; jne ret_zero
+001e: 0f b6 06       ; movzx eax, byte ptr [rsi]
+0021: 44 0f b6 0f    ; movzx r9d, byte ptr [rdi]
+0025: 44 39 c8       ; cmp eax, r9d
+0028: 75 4d          ; jne ret_zero
+002a: 83 f8 5f       ; cmp eax, 0x5f
+002d: 74 0b          ; je first_ok
+002f: 83 c8 20       ; or eax, 0x20
+0032: 83 e8 61       ; sub eax, 0x61
+0035: 83 f8 19       ; cmp eax, 25
+0038: 77 3d          ; ja ret_zero
+003a: b9 01 00 00 00 ; first_ok: mov ecx, 1
+003f: 4c 39 c1       ; loop: cmp rcx, r8
+0042: 73 2d          ; jae ret_one
+0044: 0f b6 04 0e    ; movzx eax, byte ptr [rsi + rcx]
+0048: 44 0f b6 0c 0f ; movzx r9d, byte ptr [rdi + rcx]
+004d: 44 39 c8       ; cmp eax, r9d
+0050: 75 25          ; jne ret_zero
+0052: 83 f8 5f       ; cmp eax, 0x5f
+0055: 74 15          ; je next
+0057: 44 8d 50 d0    ; lea r10d, [rax - 0x30]
+005b: 41 83 fa 09    ; cmp r10d, 9
+005f: 76 0b          ; jbe next
+0061: 83 c8 20       ; or eax, 0x20
+0064: 83 e8 61       ; sub eax, 0x61
+0067: 83 f8 19       ; cmp eax, 25
+006a: 77 0b          ; ja ret_zero
+006c: 48 ff c1       ; next: inc rcx
+006f: eb ce          ; jmp loop
+0071: b8 01 00 00 00 ; ret_one: mov eax, 1
+0076: c3             ; ret
+0077: 31 c0          ; ret_zero: xor eax, eax
+0079: c3             ; ret

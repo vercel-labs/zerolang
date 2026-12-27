@@ -1,0 +1,34 @@
+; path-arm64/normalize_slashes (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable, span len), x1 = src (readable, span len), x2 = len -> x0 = normalized byte length
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 06 00 80 d2  ; movz x6, #0
+0010: e8 05 80 52  ; movz w8, #0x2f
+0014: 9f 00 02 eb  ; loop: cmp x4, x2
+0018: 62 02 00 54  ; b.hs done
+001c: 27 68 64 38  ; ldrb w7, [x1, x4]
+0020: ff bc 00 71  ; cmp w7, #0x2f
+0024: 81 00 00 54  ; b.ne non_slash
+0028: 25 00 80 d2  ; movz x5, #1
+002c: 26 00 80 d2  ; movz x6, #1
+0030: 0b 00 00 14  ; b next
+0034: c5 00 00 b4  ; non_slash: cbz x5, emit_b
+0038: 7f 00 02 eb  ; cmp x3, x2
+003c: 42 01 00 54  ; b.hs done
+0040: 08 68 23 38  ; strb w8, [x0, x3]
+0044: 63 04 00 91  ; add x3, x3, #1
+0048: 05 00 80 d2  ; movz x5, #0
+004c: 7f 00 02 eb  ; emit_b: cmp x3, x2
+0050: a2 00 00 54  ; b.hs done
+0054: 07 68 23 38  ; strb w7, [x0, x3]
+0058: 63 04 00 91  ; add x3, x3, #1
+005c: 84 04 00 91  ; next: add x4, x4, #1
+0060: ed ff ff 17  ; b loop
+0064: a3 00 00 b5  ; done: cbnz x3, ret_ok
+0068: 86 00 00 b4  ; cbz x6, ret_ok
+006c: 62 00 00 b4  ; cbz x2, ret_ok
+0070: 08 00 00 39  ; strb w8, [x0, #0]
+0074: 23 00 80 d2  ; movz x3, #1
+0078: e0 03 03 aa  ; ret_ok: mov x0, x3
+007c: c0 03 5f d6  ; ret

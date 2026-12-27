@@ -1,0 +1,21 @@
+; cli-arm64/envz_val_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = entry, x1 = len -> x0 = offset of value after '=' (requiring non-empty key with no NUL), or -1
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 03 02 00 54  ; b.lo fail
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: c3 01 00 34  ; cbz w3, fail
+0010: 7f f4 00 71  ; cmp w3, #0x3d
+0014: 80 01 00 54  ; b.eq fail
+0018: 22 00 80 d2  ; movz x2, #1
+001c: 5f 00 01 eb  ; loop: cmp x2, x1
+0020: 22 01 00 54  ; b.hs fail
+0024: 03 68 62 38  ; ldrb w3, [x0, x2]
+0028: e3 00 00 34  ; cbz w3, fail
+002c: 7f f4 00 71  ; cmp w3, #0x3d
+0030: 60 00 00 54  ; b.eq found
+0034: 42 04 00 91  ; add x2, x2, #1
+0038: f9 ff ff 17  ; b loop
+003c: 40 04 00 91  ; found: add x0, x2, #1
+0040: c0 03 5f d6  ; ret
+0044: 00 00 80 92  ; fail: movn x0, #0
+0048: c0 03 5f d6  ; ret

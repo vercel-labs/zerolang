@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "hash/fletcher32_u8",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:554a3df34affa368bba90cf1fd70a3aa2e67b5ce6862809f05df61838a6d95a6",
+    "intent.md": "sha256:56b69307fd1c1d95ed8d5db8c119998f36a26123153616add619b4e5d3abd1ae",
+    "tests/public.json": "sha256:74a746b30d0b2686d0ae456c948df68b723433f296432a4c14c507befbb8ad26",
+    "x86_64/code.hex": "sha256:7764431a8240fba7513a8c151da7a5bf09e357a934af44e5f333f691bce41eed",
+    "x86_64/convention.md": "sha256:31d26964aff3adbd833542fde476ee85272fb5471f5f2712377f8bcf2e7f598d",
+    "x86_64/proof-card.md": "sha256:b6097eb9ecaf8d751563d8eae05e71e5d2ae00071114500b761593af8c72ea7b"
+  },
+  "bundle_digest": "sha256:544d2703481f1dae5ba93c79130e0afacab45bc794069c3e16219dc0b20d9c8d",
+  "tests_digest": "sha256:c40fc1c3ea3cb724bc5741871f8d6c6b63d4f33addba8783c17d57838bfedda6"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/csv_list_next_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:066b8cd76be769447e3fb710d973f85b062e2b4459d16e026ba4f436985f6dca",
+    "intent.md": "sha256:eac72549b11e1e1c820c2fb5b1b25023394d741d00ca7749dbb6f7c8686dec24",
+    "tests/public.json": "sha256:04b06d53361082709f8445d3527a250dc643c9375adee8d015ab45869736c3f9",
+    "x86_64/code.hex": "sha256:c0a6a42218c6d5352d4c971deb887fbea6e57e5aba393073691926b79e65b2d0",
+    "x86_64/convention.md": "sha256:fef2a4ddd869508b26a6aa1a9c3364df5e305a0aacc876c114ed5e206dec2b97",
+    "x86_64/proof-card.md": "sha256:3057c6c7be24bfc93f06c502ceaaa3b319c4d829f94c4aa83e9b3d49cdd2f68f"
+  },
+  "bundle_digest": "sha256:162b3b230d0c51e8222befb76ab4b5897ddd4be091901a5a1eaa03f700fdcdc8",
+  "tests_digest": "sha256:47dc05ec526c5034a587abd25741594a08b4f8618c76d20d4e4d09f624caf4e5"
+}
