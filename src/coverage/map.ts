@@ -27,6 +27,7 @@ import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
   resolveElfSymbol,
+  type LoadSegment,
   type ResolvedElfSymbol,
 } from "../foreign/elf-symbols.ts";
 import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
@@ -1110,7 +1111,7 @@ export type ForeignSymbolCoverageMapResult =
       signatureId: ForeignSignatureId;
       callerStackBytes: number;
       abiCtx: ForeignAbiVerifyContext;
-      loadSegments: readonly { flags: number; vaddr: number; fileOffset: number; fileSize: number; memSize: number }[];
+      loadSegments: LoadSegment[];
     }
   | {
       ok: false;

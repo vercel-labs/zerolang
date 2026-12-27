@@ -29,7 +29,7 @@ import {
   objGet,
   parseJson,
 } from "../catalog/json.ts";
-import { MAX_FOREIGN_ELF_BYTES, readForeignElfFileBounded } from "../foreign/elf-symbols.ts";
+import { MAX_FOREIGN_ELF_BYTES, readForeignElfFileBounded, type LoadSegment } from "../foreign/elf-symbols.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import {
@@ -2218,7 +2218,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     if (runElfMode) {
       // Refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill executable tail) or
       // overlapping executable file ranges so unrelated VAs can never alias the verified symbol's file offset.
-      const execLoads: { fileOffset: number; fileSize: number; memSize: number }[] = [];
+      const execLoads: LoadSegment[] = [];
       for (let s = 0; s < built.loadSegments.length; s++) {
         const seg = built.loadSegments[s]!;
         if ((seg.flags & 1) === 0) continue; // PF_X = 1
