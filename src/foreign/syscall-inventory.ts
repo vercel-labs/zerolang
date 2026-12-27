@@ -131,6 +131,7 @@ const R_AARCH64_JUMP_SLOT = 1026;
 const MAX_PLT_SECTIONS = 4096;
 const MAX_PLT_RELOCS = 8192;
 const MAX_PLT_CALL_SITES = 4096;
+const MAX_PLT_SCAN_BYTES = 16 * 1024 * 1024;
 
 function readU16Le(bytes: Uint8Array, off: number): number {
   return (bytes[off] as number) | ((bytes[off + 1] as number) << 8);
@@ -364,13 +365,43 @@ function scanPltAndGotCalls(
   }
 
   // 2. Build PLT stub VA -> imported symbol name map from .plt / .plt.sec / .plt.got.
+  // Deduplicate overlapping/aliased PLT sections by file-offset range and enforce MAX_PLT_SCAN_BYTES.
   const pltVaToSym = new Map<number, string>();
   const pltRanges: { start: number; end: number }[] = [];
+  const rawPltSpans: { addr: number; offset: number; size: number }[] = [];
   for (let i = 0; i < secs.length; i++) {
     const s = secs[i]!;
     if ((s.flags & SHF_EXECINSTR) === 0 || s.size === 0 || s.offset + s.size > elfBytes.length) continue;
     if (s.name !== ".plt" && s.name !== ".plt.sec" && s.name !== ".plt.got") continue;
     pltRanges.push({ start: s.addr, end: s.addr + s.size });
+    rawPltSpans.push({ addr: s.addr, offset: s.offset, size: s.size });
+  }
+  rawPltSpans.sort((a, b) => (a.offset !== b.offset ? a.offset - b.offset : b.size - a.size));
+  let totalPltScannedBytes = 0;
+  let maxPltFileEnd = 0;
+  for (let i = 0; i < rawPltSpans.length; i++) {
+    const sp = rawPltSpans[i]!;
+    const fileStart = sp.offset;
+    const fileEnd = sp.offset + sp.size;
+    if (fileEnd <= maxPltFileEnd) {
+      // Completely covered by an earlier aliased/overlapping PLT section — skip to prevent scan multiplication.
+      continue;
+    }
+    const skip = fileStart < maxPltFileEnd ? maxPltFileEnd - fileStart : 0;
+    const scanOffset = fileStart + skip;
+    const scanAddr = sp.addr + skip;
+    let scanSize = fileEnd - scanOffset;
+    if (totalPltScannedBytes + scanSize > MAX_PLT_SCAN_BYTES) {
+      scanSize = MAX_PLT_SCAN_BYTES - totalPltScannedBytes;
+      pltTruncated = true;
+    }
+    if (scanSize <= 0) {
+      pltTruncated = true;
+      break;
+    }
+    totalPltScannedBytes += scanSize;
+    maxPltFileEnd = scanOffset + scanSize;
+    const s = { addr: scanAddr, offset: scanOffset, size: scanSize };
     if (elf.target === "linux-x86_64") {
       for (let off = 0; off + 6 <= s.size; off++) {
         if ((elfBytes[s.offset + off] as number) === 0xff && (elfBytes[s.offset + off + 1] as number) === 0x25) {
@@ -492,16 +523,38 @@ function scanPltAndGotCalls(
     }
   };
 
-  for (let s = 0; s < elf.loadSegments.length && !pltTruncated; s++) {
+  // 3. Scan executable PT_LOAD segments (outside .plt*), deduplicated by file range and capped by MAX_PLT_SCAN_BYTES.
+  const execSegSpans: { vaddr: number; fileOffset: number; fileSize: number }[] = [];
+  for (let s = 0; s < elf.loadSegments.length; s++) {
     const seg = elf.loadSegments[s]!;
     if ((seg.flags & PF_X) === 0) continue;
-    const start = seg.fileOffset;
-    const len = seg.fileSize;
-    if (start < 0 || len <= 0 || start + len > elfBytes.length) continue;
+    if (seg.fileOffset < 0 || seg.fileSize <= 0 || seg.fileOffset + seg.fileSize > elfBytes.length) continue;
+    execSegSpans.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, fileSize: seg.fileSize });
+  }
+  execSegSpans.sort((a, b) => (a.fileOffset !== b.fileOffset ? a.fileOffset - b.fileOffset : b.fileSize - a.fileSize));
+  let maxSegFileEnd = 0;
+  for (let s = 0; s < execSegSpans.length && !pltTruncated; s++) {
+    const seg = execSegSpans[s]!;
+    const segEnd = seg.fileOffset + seg.fileSize;
+    if (segEnd <= maxSegFileEnd) continue;
+    const skip = seg.fileOffset < maxSegFileEnd ? maxSegFileEnd - seg.fileOffset : 0;
+    const start = seg.fileOffset + skip;
+    const baseVa = seg.vaddr + skip;
+    let len = segEnd - start;
+    if (totalPltScannedBytes + len > MAX_PLT_SCAN_BYTES) {
+      len = MAX_PLT_SCAN_BYTES - totalPltScannedBytes;
+      pltTruncated = true;
+    }
+    if (len <= 0) {
+      pltTruncated = true;
+      break;
+    }
+    totalPltScannedBytes += len;
+    maxSegFileEnd = start + len;
 
     if (elf.target === "linux-x86_64") {
       for (let i = 0; i < len && !pltTruncated; i++) {
-        const va = seg.vaddr + i;
+        const va = baseVa + i;
         if (inPltSection(va)) continue;
         const b0 = elfBytes[start + i] as number;
         if ((b0 === 0xe8 || b0 === 0xe9) && i + 5 <= len) {
@@ -525,7 +578,7 @@ function scanPltAndGotCalls(
       }
     } else if (elf.target === "linux-aarch64") {
       for (let i = 0; i + 4 <= len && !pltTruncated; i += 4) {
-        const va = seg.vaddr + i;
+        const va = baseVa + i;
         if (inPltSection(va)) continue;
         const w = readU32Le(elfBytes, start + i);
         const top6 = (w >>> 26) & 0x3f;
