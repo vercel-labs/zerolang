@@ -46,6 +46,10 @@ import {
 } from "./coverage-bridge.ts";
 import { validateProveReportV2 } from "./schema.ts";
 import { computeQuerySetDigest, type ActiveSolver, type SmtCheckStatus, type SolvedQueryRecord } from "./solver.ts";
+import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
+
+const MAX_RECEIPT_JSON_BYTES = 16 * 1024 * 1024;
+const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 
 export type ReceiptPolicyOptions = {
   readonly requireFunctional?: boolean;
@@ -102,15 +106,18 @@ function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | 
     const calleeTargetVal = objGet(o, "callee_target");
     const calleeTarget =
       calleeTargetVal === null || calleeTargetVal.kind === "null" ? null : asString(calleeTargetVal);
+    const detailVal = objGet(o, "detail");
     if (
       vcName === null ||
+      vcName.length === 0 ||
       (role !== "non_vacuity" &&
         role !== "original" &&
         role !== "reduced_part" &&
         role !== "lia_fastpath" &&
         role !== "refute_confirmation") ||
-      (partIdxVal !== null && partIdxVal.kind !== "null" && partIdx === null) ||
+      (partIdxVal !== null && partIdxVal.kind !== "null" && (partIdx === null || partIdx < 0)) ||
       qSha === null ||
+      !SHA256_RE.test(qSha) ||
       (solver !== "z3" && solver !== "bitwuzla") ||
       (status !== "unsat" &&
         status !== "sat" &&
@@ -118,11 +125,13 @@ function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | 
         status !== "timeout" &&
         status !== "error") ||
       ms === null ||
-      redChecked === null
+      ms < 0 ||
+      redChecked === null ||
+      (calleeTargetVal !== null && calleeTargetVal.kind !== "null" && calleeTarget === null) ||
+      (detailVal !== null && detailVal.kind !== "str")
     ) {
       return null;
     }
-    const detailVal = objGet(o, "detail");
     const detail = detailVal !== null && detailVal.kind === "str" ? detailVal.value : undefined;
     out.push({
       vc_name: vcName,
@@ -140,43 +149,183 @@ function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | 
   return out;
 }
 
-/**
- * Verifies from the HMAC-bound `solved_queries` records (already matched against
- * `solved_query_set_sha256`) that every proof VC in `vcs` was independently proved
- * `unsat` by at least two distinct active solvers (`z3` and `bitwuzla`).
- */
-function hasSealedDualSolverAgreement(root: JsonObject, queries: readonly SolvedQueryRecord[]): boolean {
+function hasRejectedReduction(root: JsonObject): boolean {
   const vcsArr = asArr(objGet(root, "vcs"));
-  if (vcsArr === null || vcsArr.length === 0) return false;
-  const proofVcNames: string[] = [];
+  if (vcsArr === null) return true;
   for (let i = 0; i < vcsArr.length; i++) {
     const vo = asObj(vcsArr[i] ?? null);
-    if (vo === null) return false;
-    const kind = asString(objGet(vo, "kind"));
-    const name = asString(objGet(vo, "name"));
-    if (name === null) return false;
-    if (kind === "proof") proofVcNames.push(name);
+    if (vo === null) return true;
+    if (asString(objGet(vo, "reduction_status")) === "rejected") {
+      return true;
+    }
   }
-  if (proofVcNames.length === 0) return false;
+  return false;
+}
 
-  const solversByVc = new Map<string, Set<ActiveSolver>>();
+type SealedQueryAnalysis = {
+  readonly contradicted: boolean;
+  readonly formulaChecked: boolean;
+  readonly dualSolverAgreed: boolean;
+};
+
+type QueryGroupState = {
+  readonly vcKey: string;
+  readonly role: SolvedQueryRecord["role"];
+  readonly partIndex: number | null;
+  readonly unsatSolvers: Set<ActiveSolver>;
+  readonly satSolvers: Set<ActiveSolver>;
+  readonly otherSolvers: Set<ActiveSolver>;
+};
+
+function isProofQueryRole(role: SolvedQueryRecord["role"]): boolean {
+  return role === "original" || role === "reduced_part" || role === "lia_fastpath";
+}
+
+/**
+ * Analyzes HMAC-sealed `solved_queries` (already matched against `solved_query_set_sha256`)
+ * cross-checked with `vcs` so tampering unsealed `vcs` or `crosscheck` can never hide a
+ * solver disagreement, forge non-vacuity, drop an un-crosschecked VC, or merge split parts.
+ */
+function analyzeSealedQueries(
+  root: JsonObject,
+  queries: readonly SolvedQueryRecord[],
+): SealedQueryAnalysis {
+  const groups = new Map<string, QueryGroupState>();
+  const allProofVcKeys = new Set<string>();
+  let topLevelNonVacSat = false;
+  let topLevelNonVacBad = false;
+  let contradicted = false;
+
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i]!;
-    if (q.status !== "unsat") continue;
-    let s = solversByVc.get(q.vc_name);
-    if (s === undefined) {
-      s = new Set<ActiveSolver>();
-      solversByVc.set(q.vc_name, s);
+    const calleeKey = q.callee_target ?? "";
+    const vcKey = `${calleeKey}\0${q.vc_name}`;
+    const groupKey = `${vcKey}\0${q.role}\0${q.part_index === null ? "" : String(q.part_index)}\0${q.query_sha256}`;
+    let g = groups.get(groupKey);
+    if (g === undefined) {
+      g = {
+        vcKey,
+        role: q.role,
+        partIndex: q.part_index,
+        unsatSolvers: new Set<ActiveSolver>(),
+        satSolvers: new Set<ActiveSolver>(),
+        otherSolvers: new Set<ActiveSolver>(),
+      };
+      groups.set(groupKey, g);
     }
-    s.add(q.solver);
-  }
-  for (let i = 0; i < proofVcNames.length; i++) {
-    const solvers = solversByVc.get(proofVcNames[i]!);
-    if (solvers === undefined || solvers.size < 2) {
-      return false;
+    if (q.status === "unsat") g.unsatSolvers.add(q.solver);
+    else if (q.status === "sat") g.satSolvers.add(q.solver);
+    else g.otherSolvers.add(q.solver);
+
+    if (q.role === "non_vacuity") {
+      if (q.status === "unsat") {
+        contradicted = true;
+      }
+      if (q.callee_target === null) {
+        if (q.status === "sat") topLevelNonVacSat = true;
+        else topLevelNonVacBad = true;
+      }
+    } else if (q.role === "refute_confirmation") {
+      if (q.status === "sat") {
+        contradicted = true;
+      }
+    } else if (isProofQueryRole(q.role)) {
+      allProofVcKeys.add(vcKey);
     }
   }
-  return true;
+
+  let anyProofQueryDisagreedOrPartial = false;
+  const groupsByVc = new Map<string, QueryGroupState[]>();
+  for (const g of groups.values()) {
+    if (g.unsatSolvers.size > 0 && g.satSolvers.size > 0) {
+      contradicted = true;
+    }
+    if (isProofQueryRole(g.role)) {
+      if (g.unsatSolvers.size > 0 && (g.satSolvers.size > 0 || g.otherSolvers.size > 0)) {
+        anyProofQueryDisagreedOrPartial = true;
+      }
+      let list = groupsByVc.get(g.vcKey);
+      if (list === undefined) {
+        list = [];
+        groupsByVc.set(g.vcKey, list);
+      }
+      list.push(g);
+    }
+  }
+
+  if (contradicted) {
+    return { contradicted: true, formulaChecked: false, dualSolverAgreed: false };
+  }
+
+  if (!checkCompleteVcs(root).ok || hasRejectedReduction(root) || !topLevelNonVacSat || topLevelNonVacBad) {
+    return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
+  }
+
+  // Union proof VC names declared in `vcs` with every proof VC present in sealed `solved_queries`.
+  const vcsArr = asArr(objGet(root, "vcs"));
+  if (vcsArr === null || vcsArr.length === 0) {
+    return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
+  }
+  let topLevelProofVcCount = 0;
+  for (let i = 0; i < vcsArr.length; i++) {
+    const vo = asObj(vcsArr[i] ?? null);
+    if (vo === null) return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
+    const kind = asString(objGet(vo, "kind"));
+    const name = asString(objGet(vo, "name"));
+    if (name === null || name.length === 0) {
+      return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
+    }
+    if (kind === "proof") {
+      topLevelProofVcCount += 1;
+      allProofVcKeys.add(`\0${name}`);
+    }
+  }
+  if (topLevelProofVcCount === 0 || allProofVcKeys.size === 0) {
+    return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
+  }
+
+  let allSingleProved = true;
+  let allDualAgreed = !anyProofQueryDisagreedOrPartial;
+
+  for (const vcKey of allProofVcKeys) {
+    const vcGroups = groupsByVc.get(vcKey);
+    if (vcGroups === undefined || vcGroups.length === 0) {
+      allSingleProved = false;
+      allDualAgreed = false;
+      break;
+    }
+
+    let wholeSingle = false;
+    let wholeDual = false;
+    let hasReducedParts = false;
+    let allPartsSingle = true;
+    let allPartsDual = true;
+
+    for (let i = 0; i < vcGroups.length; i++) {
+      const g = vcGroups[i]!;
+      if (g.role === "original" || g.role === "lia_fastpath") {
+        if (g.unsatSolvers.size >= 1) wholeSingle = true;
+        if (g.unsatSolvers.size >= 2) wholeDual = true;
+      } else if (g.role === "reduced_part") {
+        hasReducedParts = true;
+        if (g.unsatSolvers.size < 1) allPartsSingle = false;
+        if (g.unsatSolvers.size < 2) allPartsDual = false;
+      }
+    }
+
+    if (!wholeSingle && !(hasReducedParts && allPartsSingle)) {
+      allSingleProved = false;
+    }
+    if (!wholeDual && !(hasReducedParts && allPartsDual)) {
+      allDualAgreed = false;
+    }
+  }
+
+  return {
+    contradicted: false,
+    formulaChecked: allSingleProved,
+    dualSolverAgreed: allSingleProved && allDualAgreed,
+  };
 }
 
 /**
@@ -188,6 +337,13 @@ export function receiptToAssuranceInput(
   jsonText: string,
   opts: ReceiptPolicyOptions = {},
 ): ReceiptTranslationResult {
+  if (Buffer.byteLength(jsonText, "utf8") > MAX_RECEIPT_JSON_BYTES) {
+    return {
+      ok: false,
+      code: "receipt-too-large",
+      message: `receipt JSON exceeds ${String(MAX_RECEIPT_JSON_BYTES)} B cap`,
+    };
+  }
   const schemaCheck = validateProveReportV2(jsonText);
   if (!schemaCheck.ok) {
     return { ok: false, code: schemaCheck.code, message: schemaCheck.message };
@@ -210,6 +366,7 @@ export function receiptToAssuranceInput(
   const profile = asString(objGet(root, "profile")) ?? "";
   const solver = asString(objGet(root, "solver")) ?? "";
   const solverMode = asString(objGet(root, "solver_mode")) ?? "";
+  const solverBinarySha = asString(objGet(root, "solver_binary_sha256"));
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const seal = asString(objGet(root, "seal"));
@@ -218,6 +375,9 @@ export function receiptToAssuranceInput(
   const pathCoverage = extractPathCoverage(root);
   const sc = parseSideChannelFromReceipt(objGet(root, "side_channel"));
   const threadsSeal = parseThreadsSealFromReceipt(root);
+  if (objGet(root, "concurrency_model") !== null && threadsSeal === null) {
+    return { ok: false, code: "receipt-invalid-threads", message: "malformed concurrency/threads attestation fields" };
+  }
   const assumedCalleesRes = parseAssumedCalleesFromReceipt(root);
   if (!assumedCalleesRes.ok) {
     return { ok: false, code: "receipt-invalid-callees", message: assumedCalleesRes.message };
@@ -253,7 +413,7 @@ export function receiptToAssuranceInput(
 
   const key = opts.evaluatorKey !== undefined ? opts.evaluatorKey : readEvaluatorKey();
   let sealValid = false;
-  if (subject !== null && pathCoverage !== null && sc !== null && key !== null) {
+  if (subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
     const sealPayload: ProofSealPayload = {
       schema,
       lowering,
@@ -273,7 +433,7 @@ export function receiptToAssuranceInput(
       solver,
       solver_version: asString(objGet(root, "solver_version")),
       solver_mode: solverMode,
-      solver_binary_sha256: asString(objGet(root, "solver_binary_sha256")),
+      solver_binary_sha256: solverBinarySha,
       solver_trusted: solverTrusted,
       rlimit: asSafeInt(objGet(root, "rlimit")),
       side_channel: sc,
@@ -325,7 +485,8 @@ export function receiptToAssuranceInput(
     okVal &&
     (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED") &&
     solver !== "none" &&
-    solver !== "not_applicable"
+    solver !== "not_applicable" &&
+    solverMode !== "none"
   ) {
     // Recompute solved_queries digest against the HMAC-sealed solved_query_set_sha256!
     const queries = parseSolvedQueriesFromReceipt(root);
@@ -336,26 +497,32 @@ export function receiptToAssuranceInput(
       recomputedQuerySetSha !== solvedQuerySetSha
     ) {
       functional.push("contradiction_observed");
-    } else if (checkCompleteVcs(root).ok) {
-      functional.push("formula_checked");
-      // Require BOTH unsealed crosscheck summary AND sealed dual-solver agreement in solved_queries.
-      if (
-        ccEnabled &&
-        ccAgreed > 0 &&
-        ccDisagreed === 0 &&
-        ccIneligible === 0 &&
-        hasSealedDualSolverAgreement(root, queries!)
-      ) {
-        functional.push("solver_crosschecked");
-      }
-      if (opts.proofReplayed === true) {
-        functional.push("proof_replayed");
+    } else {
+      const analysis = analyzeSealedQueries(root, queries!);
+      if (analysis.contradicted) {
+        functional.push("contradiction_observed");
+      } else if (analysis.formulaChecked) {
+        functional.push("formula_checked");
+        // Require BOTH unsealed crosscheck summary AND sealed exact-query dual-solver agreement across all VCs.
+        if (
+          ccEnabled &&
+          ccAgreed > 0 &&
+          ccDisagreed === 0 &&
+          ccIneligible === 0 &&
+          analysis.dualSolverAgreed
+        ) {
+          functional.push("solver_crosschecked");
+        }
+        if (opts.proofReplayed === true) {
+          functional.push("proof_replayed");
+        }
       }
     }
   }
 
   if (solver !== "none" && solver !== "not_applicable" && solver.length > 0) {
-    if (!solverTrusted) {
+    const hasPinnedSha = solverBinarySha !== null && SHA256_RE.test(solverBinarySha);
+    if (!solverTrusted || !hasPinnedSha) {
       addUniquePremise(premises, "unpinned_path");
     } else if (opts.compiledSolverPinVerified !== true) {
       addUniquePremise(premises, "local_self_pinned");
@@ -363,23 +530,39 @@ export function receiptToAssuranceInput(
   }
 
   if (sc !== null && sc.checked === true) {
+    const hostJitUnverified = sc.host_jit_erasure_unverified === true;
+    if (hostJitUnverified) {
+      addUniquePremise(premises, "wasm_host_jit_unverified");
+    }
     if (sc.ok === true && sc.constant_time === true) {
       ctTiming.push("ct_taint_checked");
     } else if (sc.ok === false) {
       ctTiming.push("contradiction_observed");
     }
-    if (opts.hardwareTimingModeAttested === true) {
+    if (sc.ok === true && sc.constant_time === true && !hostJitUnverified && opts.hardwareTimingModeAttested === true) {
       ctTiming.push("hardware_mode_attested");
     } else {
       addUniquePremise(premises, "cpu_timing_mode_unattested");
     }
-    if (sc.secret_erasure === "proved") {
+    if (sc.secret_erasure === "failed") {
+      secretErasure.push("contradiction_observed");
+    } else if (sc.secret_erasure === "proved" && !hostJitUnverified) {
       secretErasure.push("erasure_checked");
     }
   }
 
-  if (asBool(objGet(root, "host_memory_model_unverified")) === true) {
+  if (
+    asBool(objGet(root, "host_memory_model_unverified")) === true ||
+    (threadsSeal !== null && threadsSeal.host_memory_model_unverified === true)
+  ) {
     addUniquePremise(premises, "wasm_host_memory_model_unverified");
+  }
+  if (
+    threadsSeal !== null &&
+    (isConditionalConcurrencyModel(threadsSeal.concurrency_model) ||
+      (threadsSeal.assumptions !== undefined && threadsSeal.assumptions.length > 0))
+  ) {
+    addUniquePremise(premises, "waived");
   }
 
   if (ledgerRes.ledger !== null) {
@@ -391,8 +574,18 @@ export function receiptToAssuranceInput(
       ) {
         continue;
       }
-      if (!entry.attested && KNOWN_PREMISES.has(entry.id)) {
-        addUniquePremise(premises, entry.id as AssurancePremiseFlag);
+      if (!entry.attested) {
+        if (entry.id === "wasm_host_jit_erasure_unverified") {
+          addUniquePremise(premises, "wasm_host_jit_unverified");
+        } else if (KNOWN_PREMISES.has(entry.id)) {
+          addUniquePremise(premises, entry.id as AssurancePremiseFlag);
+        } else {
+          return {
+            ok: false,
+            code: "receipt-unknown-assumption",
+            message: `unattested unknown assumption '${entry.id}' cannot be evaluated safely`,
+          };
+        }
       }
     }
   }

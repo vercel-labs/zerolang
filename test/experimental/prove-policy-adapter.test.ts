@@ -301,3 +301,224 @@ test("policy adapter rejects forged seals, spoofed unsealed crosscheck, tampered
   assert.equal(badJson.ok, false);
   assert.equal(badJson.contradicted, true);
 });
+
+test("policy adapter fails closed against unsealed vcs stripping, hidden sealed disagreements, split reduced_part, unknown assumptions, and empty keys", () => {
+  const prove = runCli([
+    "--experimental=prove", "prove",
+    "--dir", "catalog/crypto/ct_is_zero@0.0.0",
+    "--mode", "side-channel",
+    "--solver", "z3",
+  ]);
+  assert.equal(prove.status, 0);
+  const base = JSON.parse(prove.stdout) as Record<string, unknown>;
+  const sha1 = "sha256:" + "a".repeat(64);
+  const sha2 = "sha256:" + "b".repeat(64);
+
+  const sealCustom = (
+    queries: SolvedQueryRecord[],
+    vcs: Record<string, unknown>[],
+    extra: Record<string, unknown> = {},
+  ): string => {
+    const rec: Record<string, unknown> = {
+      ...base,
+      lowering: "x64-ir-v1",
+      ir_schema: "zerolang-ir-x64-v1",
+      ok: true,
+      verdict: "FUNCTIONAL_PROVED",
+      proof_mode: "functional",
+      solver: "z3",
+      solver_version: "Z3 5.4.1",
+      solver_mode: "single",
+      solver_binary_sha256: sha1,
+      solver_trusted: true,
+      secondary_solver: "bitwuzla",
+      secondary_solver_version: "0.11.1",
+      solved_query_set_sha256: computeQuerySetDigest(queries),
+      vcs,
+      solved_queries: queries,
+      side_channel: { checked: false },
+      crosscheck: { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 },
+      ...extra,
+    };
+    const payload: ProofSealPayload = {
+      schema: rec.schema as string,
+      lowering: rec.lowering as string,
+      ir_schema: rec.ir_schema as string | null,
+      ok: rec.ok as boolean,
+      verdict: rec.verdict as string,
+      target: rec.target as string,
+      proof_mode: rec.proof_mode as string,
+      profile: rec.profile as string,
+      code_sha256: rec.code_sha256 as string,
+      rodata_sha256: rec.rodata_sha256 as string | null,
+      contract_sha256: rec.contract_sha256 as string | null,
+      spec_sha256: rec.spec_sha256 as string,
+      hints_sha256: rec.hints_sha256 as string | null,
+      vc_set_sha256: rec.vc_set_sha256 as string,
+      solved_query_set_sha256: rec.solved_query_set_sha256 as string | null,
+      solver: rec.solver as string,
+      solver_version: rec.solver_version as string | null,
+      solver_mode: rec.solver_mode as string,
+      solver_binary_sha256: rec.solver_binary_sha256 as string | null,
+      solver_trusted: rec.solver_trusted as boolean,
+      rlimit: rec.rlimit as number | null,
+      side_channel: rec.side_channel as ProofSealPayload["side_channel"],
+      subject: rec.subject as ProofSubject,
+      path_coverage: rec.path_coverage as ProofPathCoverage,
+      threads: null,
+      assumed_callees: null,
+      assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
+    };
+    rec.seal = computeProofReceiptSeal(payload, TEST_KEY);
+    return JSON.stringify(rec);
+  };
+
+  const nvVc = {
+    name: "vc_non_vacuity",
+    kind: "non_vacuity",
+    status: "sat",
+    ms: 1,
+    sha256: sha1,
+    reduction_checked: false,
+    reduction_status: "none",
+    solved_query_digests: [sha1],
+  };
+  const vc1 = {
+    name: "vc_1",
+    kind: "proof",
+    status: "unsat",
+    ms: 1,
+    sha256: sha1,
+    reduction_checked: false,
+    reduction_status: "none",
+    solved_query_digests: [sha1],
+  };
+  const nvQ: SolvedQueryRecord = {
+    vc_name: "vc_non_vacuity",
+    role: "non_vacuity",
+    part_index: null,
+    query_sha256: sha1,
+    solver: "z3",
+    status: "sat",
+    ms: 1,
+    reduction_checked: false,
+    callee_target: null,
+  };
+
+  // 1. Deleting an un-crosschecked VC from unsealed `vcs` MUST NOT earn `solver_crosschecked`.
+  const strippedVcs = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_2", role: "original", part_index: null, query_sha256: sha2, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rStripped = evaluateProofReceiptPolicy("deployed-execution", strippedVcs, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rStripped.ok, false);
+  assert.equal(rStripped.effectiveAxes.functional.includes("solver_crosschecked"), false);
+
+  // 2. Sealed solver disagreement (`z3` unsat vs `bitwuzla` sat) with spoofed unsealed `crosscheck.disagreed=0`
+  //    MUST still trigger unconditional contradiction invalidation.
+  const hiddenDisagree = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "sat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rDisagree = evaluateProofReceiptPolicy("conditional-release", hiddenDisagree, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rDisagree.ok, false);
+  assert.equal(rDisagree.contradicted, true);
+
+  // 3. Split `reduced_part` (z3 only proves part 0, bitwuzla only proves part 1) MUST NOT earn `solver_crosschecked`.
+  const splitParts = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "reduced_part", part_index: 0, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: true, callee_target: null },
+      { vc_name: "vc_1", role: "reduced_part", part_index: 1, query_sha256: sha2, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: true, callee_target: null },
+    ],
+    [nvVc, { ...vc1, reduction_checked: true, reduction_status: "checked", solved_query_digests: [sha1, sha2] }],
+  );
+  const rSplit = evaluateProofReceiptPolicy("deployed-execution", splitParts, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rSplit.ok, false);
+  assert.equal(rSplit.effectiveAxes.functional.includes("solver_crosschecked"), false);
+
+  // 4. Forged `non_vacuity` only in unsealed `vcs` (missing from sealed `solved_queries`) MUST NOT earn `formula_checked`.
+  const missingSealedNv = sealCustom(
+    [
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rMissingNv = evaluateProofReceiptPolicy("local-replay", missingSealedNv, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+  });
+  assert.equal(rMissingNv.ok, false);
+  assert.equal(rMissingNv.effectiveAxes.functional.includes("formula_checked"), false);
+
+  // 5. Unknown unattested assumption in `assumption_ledger` MUST fail closed.
+  const unknownPremise = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+    {
+      assumption_ledger: [
+        { id: "unmodeled_future_premise", category: "platform", attested: false, summary: "not yet attested" },
+      ],
+    },
+  );
+  const rUnknown = evaluateProofReceiptPolicy("deployed-execution", unknownPremise, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rUnknown.ok, false);
+  assert.equal(rUnknown.contradicted, true);
+
+  // 6. Empty evaluator key and missing solver_binary_sha256 fail closed.
+  const validDual = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rEmptyKey = evaluateProofReceiptPolicy("local-replay", validDual, { evaluatorKey: "" });
+  assert.equal(rEmptyKey.ok, false);
+  assert.equal(rEmptyKey.contradicted, true);
+
+  const missingBinSha = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+    { solver_binary_sha256: null, solver_trusted: true },
+  );
+  const rNoBinSha = evaluateProofReceiptPolicy("conditional-release", missingBinSha, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+  });
+  assert.equal(rNoBinSha.ok, false);
+  assert.ok(rNoBinSha.failures.some((f) => f.code === "forbidden-premise" && f.detail.includes("unpinned_path")));
+});
