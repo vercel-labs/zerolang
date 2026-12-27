@@ -55,9 +55,17 @@ test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span a
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];
-  const makeCallerContract = (srcSpan: number, maxLen: number, dstSpan: number, dstAccess: "write" | "read", dstRegion: "scratch" | "rodata") => ({
+  const makeCallerContract = (
+    srcSpan: number,
+    maxLen: number,
+    dstSpan: number,
+    dstAccess: "write" | "read",
+    dstRegion: "scratch" | "rodata",
+    srcRegion: "buf" | "scratch" = "buf",
+    disjointPairs: [string, string][] = [["rdi", "rdx"]],
+  ) => ({
     ...loaded.contract,
-    id: `test/semver_parse_core_caller_${String(srcSpan)}_${String(dstSpan)}_${dstAccess}`,
+    id: `test/semver_parse_core_caller_${String(srcSpan)}_${String(dstSpan)}_${dstAccess}_${srcRegion}`,
     isa_profile: "zerolang-func-v2",
     code_bytes: callerBytes.length,
     abi: {
@@ -68,7 +76,7 @@ test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span a
           name: "src",
           kind: "ptr" as const,
           access: "read" as const,
-          regions: ["buf" as const],
+          regions: [srcRegion],
           span_bytes: { op: "const" as const, value: srcSpan },
           align: 1 as const,
           nullable: false,
@@ -88,6 +96,10 @@ test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span a
       clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
       preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
       stack_bytes: 8,
+    },
+    memory: {
+      ...loaded.contract.memory,
+      disjoint_pairs: disjointPairs,
     },
   });
   const callCtx: CallContext = {
@@ -114,6 +126,10 @@ test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span a
   const roDst = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(32, 32, 12, "read", "rodata"));
   assert.equal(roDst.ok, false, "read-only dst must fail closed");
   if (!roDst.ok) assert.equal(roDst.code, "contract-precondition-failed");
+
+  const aliasDst = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(32, 32, 12, "write", "scratch", "scratch", []));
+  assert.equal(aliasDst.ok, false, "potentially overlapping src and dst must fail closed");
+  if (!aliasDst.ok) assert.equal(aliasDst.code, "aliasing-unproven");
 });
 
 test("calling semver/is_compatible via FUNC_V2_PROFILE enforces two 12-byte readable structs", () => {

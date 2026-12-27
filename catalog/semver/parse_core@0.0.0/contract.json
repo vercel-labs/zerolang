@@ -98,7 +98,12 @@
   },
   "memory": {
     "side_effect_class": "mem_write",
-    "disjoint_pairs": [],
+    "disjoint_pairs": [
+      [
+        "rdi",
+        "rdx"
+      ]
+    ],
     "writes_only_declared_params": true
   },
   "termination": {
