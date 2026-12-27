@@ -337,4 +337,38 @@ test("security review: AArch64 emulator profiling enforces configured cpuMs ceil
   });
   assert.equal(cpuOk.ok, true, `expected finite loop to finish within generous cpuMs: ${cpuOk.error} ${cpuOk.detail}`);
   assert.equal(cpuOk.outcome, "returned");
+
+  // Regression (PR #1110 review): wall time exceeding cpuMs while CPU usage stays below cpuMs and
+  // wall time stays below timeoutMs must NOT trigger a premature memory-limit failure in EmuMemory.
+  const exit0Elf = buildMinimalElf64(183, [
+    0xc8, 0x0b, 0x80, 0xd2, // movz x8, #94 (exit_group)
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ]);
+  const realDateNow = Date.now;
+  let nowCalls = 0;
+  const baseNow = realDateNow();
+  Date.now = () => {
+    nowCalls += 1;
+    // First call captures startMs; subsequent calls simulate 50 ms of wall preemption (> cpuMs=20, < timeoutMs=5000).
+    return nowCalls === 1 ? baseNow : baseNow + 50;
+  };
+  let wallPastCpuRes;
+  try {
+    wallPastCpuRes = runGuestProf({
+      elf: exit0Elf,
+      targetArch: "linux-aarch64",
+      allowSyscalls: "exit_group",
+      limits: { timeoutMs: 5000, cpuMs: 20 },
+    });
+  } finally {
+    Date.now = realDateNow;
+  }
+  assert.equal(
+    wallPastCpuRes.ok,
+    true,
+    `wall time past cpuMs with low CPU usage must not fail before timeoutMs: ${wallPastCpuRes.error} (${wallPastCpuRes.detail})`,
+  );
+  assert.equal(wallPastCpuRes.outcome, "returned");
+  assert.equal(wallPastCpuRes.exitCode, 0);
 });
