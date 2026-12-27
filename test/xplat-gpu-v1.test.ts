@@ -284,6 +284,10 @@ test("a stream of large draws is refused at a pixel-work budget instead of runni
   const rHeavy = gpu.submit(heavy.endPass().presentSwapchain(0).build());
   assert.equal(rHeavy.ok, false, "80 full-target draws must not be run as 21 million pixel writes");
   if (!rHeavy.ok) assert.equal(rHeavy.code, "gpu-work-budget-exceeded");
+  // Refused before anything was committed: the refused stream's own texture never existed, so the
+  // same id can be created again and the earlier commands left no trace.
+  const retry = gpu.submit(new GpuCommandStreamBuilder().createTexture2D(1, 16, 16, GPU_TEX_FMT.BGRA8_UNORM_SRGB).build());
+  assert.equal(retry.ok, true, retry.ok ? "" : `refused stream left side effects: ${retry.message}`);
 
   // Positive control: the same commands on a small target stay inside the budget.
   const small = new GpuCommandStreamBuilder()

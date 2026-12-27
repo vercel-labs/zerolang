@@ -213,6 +213,9 @@ export type GpuResourceState = {
 export type GpuValidationOptions = {
   readonly maxMemBytes?: number;
   readonly allowUnverifiedShaders?: boolean;
+  /** Pixel size of the swapchain a stream renders to; a pass on target 0 writes all of it. */
+  readonly swapchainWidth?: number;
+  readonly swapchainHeight?: number;
 };
 
 export type GpuCommandSummary = {
@@ -374,6 +377,23 @@ export function validateGpuCommandStream(
   const shadow = new Map<number, ShadowRes>(existingResources);
   let curMem = existingMemBytes;
   let inPass = false;
+  // Pixel writes this stream charges to the null backend, checked here so an over-budget stream is
+  // refused before it can modify a resource, the framebuffer, or the presentation counter.
+  let pixelWork = 0;
+  let passW = 0;
+  let passH = 0;
+  const chargeWork = (at: number): { ok: false; code: string; offset: number; message: string } | null => {
+    pixelWork += passW * passH;
+    if (pixelWork > GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT) {
+      return {
+        ok: false,
+        code: "gpu-work-budget-exceeded",
+        offset: at,
+        message: `submitted stream charges ${String(pixelWork)} pixel writes, over the ${String(GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT)} budget`,
+      };
+    }
+    return null;
+  };
   let boundPipeKind = 0;
   let boundPipeId = 0;
   const boundVbs = new Map<number, { readonly resId: number; readonly offset: number; readonly stride: number }>();
@@ -490,6 +510,10 @@ export function validateGpuCommandStream(
           return { ok: false, code: "gpu-texture-fmt-invalid", offset: pos, message: "render pass color target must be BGRA8_UNORM_SRGB or RGBA8_UNORM" };
         }
       }
+      passW = targetId === 0 ? (opts.swapchainWidth ?? 0) : (shadow.get(targetId)!.width as number);
+      passH = targetId === 0 ? (opts.swapchainHeight ?? 0) : (shadow.get(targetId)!.height as number);
+      const clearOver = chargeWork(pos);
+      if (clearOver !== null) return clearOver;
       inPass = true;
       boundPipeKind = 0;
       boundPipeId = 0;
@@ -535,6 +559,8 @@ export function validateGpuCommandStream(
       if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "DRAW requires an active render pass" };
       if (boundPipeKind === 0 || boundPipeId === 0) return { ok: false, code: "gpu-no-pipeline-bound", offset: pos, message: "DRAW requires a bound pipeline" };
       if (payloadBytes !== 16) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "DRAW expects 16 B payload" };
+      const drawOver = chargeWork(pos);
+      if (drawOver !== null) return drawOver;
       const vCount = dv.getUint32(pos + 8, true);
       const iCount = dv.getUint32(pos + 12, true);
       const firstV = dv.getUint32(pos + 16, true);
@@ -668,7 +694,11 @@ export class GpuNullBackend {
     for (const [id, r] of this.resources) {
       shadow.set(id, { kind: r.kind, byteSize: r.byteSize, usage: r.usage, width: r.width, height: r.height, fmt: r.fmt });
     }
-    const val = validateGpuCommandStream(stream, shadow, this.liveMemBytes, this.opts);
+    const val = validateGpuCommandStream(stream, shadow, this.liveMemBytes, {
+      ...this.opts,
+      swapchainWidth: this.swapchainW,
+      swapchainHeight: this.swapchainH,
+    });
     if (!val.ok) return val;
 
     // Commit validated commands atomically!
@@ -678,21 +708,6 @@ export class GpuNullBackend {
     let activeW = this.swapchainW;
     let activeH = this.swapchainH;
     let activeFmt: number = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
-    let pixelWork = 0;
-    // A stream's draws and clears each write their whole target; charging them here keeps a
-    // stream of many large draws from running for hours of pixel loops.
-    const chargePixelWork = (pixels: number, at: number): { ok: false; code: string; offset: number; message: string } | null => {
-      pixelWork += pixels;
-      if (pixelWork > GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT) {
-        return {
-          ok: false,
-          code: "gpu-work-budget-exceeded",
-          offset: at,
-          message: `submitted stream charges ${String(pixelWork)} pixel writes, over the ${String(GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT)} budget`,
-        };
-      }
-      return null;
-    };
     let boundPipeKind = 0;
     let boundPipeId = 0;
 
@@ -750,8 +765,6 @@ export class GpuNullBackend {
           activeH = t.height;
           activeFmt = t.fmt;
         }
-        const clearOver = chargePixelWork(activeW * activeH, pos);
-        if (clearOver !== null) return clearOver;
         // `clear` is canonical `0xAARRGGBB`; store bytes in the target's exact channel order!
         const b = clear & 0xff;
         const g = (clear >>> 8) & 0xff;
@@ -769,8 +782,6 @@ export class GpuNullBackend {
         boundPipeId = dv.getUint32(pos + 12, true);
       } else if (op === GPU_CMD.DRAW) {
         const vCount = dv.getUint32(pos + 8, true);
-        const drawOver = chargePixelWork(activeW * activeH, pos);
-        if (drawOver !== null) return drawOver;
         const frameSeed = (this.framesPresented + 1) * 31 + boundPipeKind * 17 + boundPipeId * 7 + vCount;
         const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
         // Deterministic non-blank animated pattern honoring target channel order (`RGBA8` vs `BGRA8`)!
