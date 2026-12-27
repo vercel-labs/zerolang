@@ -1473,5 +1473,16 @@ refused as `cov-empty-target`.
     and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
     duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
     `verify-core` failures fail closed.
+- Fixed-slot callee closures (`closure.json`, schema `zerolang-closure-v1`):
+  - `zerolang-manifest-v2` bundles with `kind: "set"` may seal `closure.json`
+    (`schema: "zerolang-closure-v1"`) declaring `id`, `version`, `target` (`"linux-x86_64"` or
+    `"linux-aarch64"`), page-aligned `base_va`, `total_bytes` (`<= 262144`, multiple of `16`),
+    up to `64` disjoint 16-byte-aligned fixed-capacity `slots`, and a strictly acyclic `edges`
+    call graph (`closure-cycle` fails closed).
+  - Bytes are authored directly and verified verbatim with zero relocation or rewriting:
+    `verifyClosureBundle` validates all manifest seals, decodes every slot's final bytes,
+    proves every direct `call`/`bl` targets an allowed `entry_offset` of a declared `edges`
+    destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
+    discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
 
 

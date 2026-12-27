@@ -1,0 +1,530 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+  CLOSURE_SCHEMA,
+  validateClosureManifest,
+  verifyClosureBundle,
+} from "../src/catalog/closure.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+
+function toHexLines(bytes: readonly number[]): string {
+  return bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+}
+
+function makeX64Contract(
+  id: string,
+  bytes: readonly number[],
+  stackBytes: number,
+  stackAlign: 8 | 16,
+  maxRet: number,
+  roSha: string,
+  maxIdx: number = 255,
+): Record<string, unknown> {
+  return {
+    schema: "zerolang-contract-v1",
+    id,
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: sha256Buffer(Buffer.from(bytes)),
+    code_bytes: bytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "tbl",
+          kind: "ptr",
+          access: "read",
+          regions: ["rodata"],
+          span_bytes: { op: "const", value: 256 },
+          align: 1,
+          nullable: false,
+          exact_rodata_digest: roSha,
+        },
+        {
+          reg: "rsi",
+          name: "idx",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: maxIdx,
+        },
+      ],
+      returns: [
+        { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: maxRet },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rsp", "rbp", "r12", "r13", "r14", "r15"],
+      stack_bytes: stackBytes,
+      stack_align: stackAlign,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+}
+
+function makeArm64Contract(
+  id: string,
+  bytes: readonly number[],
+  stackBytes: number,
+  maxRet: number,
+  roSha: string,
+  maxIdx: number = 255,
+): Record<string, unknown> {
+  return {
+    schema: "zerolang-contract-v1",
+    id,
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-func-arm64-v2",
+    verification_mode: "self_verified",
+    code_sha256: sha256Buffer(Buffer.from(bytes)),
+    code_bytes: bytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "tbl",
+          kind: "ptr",
+          access: "read",
+          regions: ["rodata"],
+          span_bytes: { op: "const", value: 256 },
+          align: 1,
+          nullable: false,
+          exact_rodata_digest: roSha,
+        },
+        {
+          reg: "x1",
+          name: "idx",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: maxIdx,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "out", kind: "int", width: 64, signed: false, min: 0, max: maxRet },
+      ],
+      clobbers: [
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+        "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+        "x16", "x17", "flags",
+      ],
+      preserves: [
+        "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25",
+        "x26", "x27", "x28", "x29", "x30", "sp",
+      ],
+      stack_bytes: stackBytes,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+}
+
+function writeSealedClosureSet(
+  dir: string,
+  archDir: "x86_64" | "aarch64",
+  id: string,
+  target: "linux-x86_64" | "linux-aarch64",
+  slots: readonly {
+    slot_id: string;
+    offset: number;
+    capacity: number;
+    bytes: readonly number[];
+    contract: Record<string, unknown>;
+  }[],
+  edges: readonly { from: string; to: string }[],
+): void {
+  mkdirSync(join(dir, "src", archDir), { recursive: true });
+  mkdirSync(join(dir, "contracts"), { recursive: true });
+
+  const filesMap: Record<string, string> = {};
+  const writeAndSeal = (rel: string, content: string): void => {
+    const buf = Buffer.from(content, "utf8");
+    writeFileSync(join(dir, rel), buf);
+    filesMap[rel] = sha256Buffer(buf);
+  };
+
+  writeAndSeal("intent.md", `# Fixed-slot diamond closure (${target})\n`);
+
+  const closureSlots: {
+    slot_id: string;
+    offset: number;
+    capacity: number;
+    code_hex: string;
+    contract: string;
+    entry_offsets: number[];
+  }[] = [];
+
+  for (const s of slots) {
+    const hexRel = `src/${archDir}/${s.slot_id}.hex`;
+    const conRel = `contracts/${s.slot_id}.json`;
+    writeAndSeal(hexRel, toHexLines(s.bytes));
+    writeAndSeal(conRel, JSON.stringify(s.contract, null, 2) + "\n");
+    closureSlots.push({
+      slot_id: s.slot_id,
+      offset: s.offset,
+      capacity: s.capacity,
+      code_hex: hexRel,
+      contract: conRel,
+      entry_offsets: [0],
+    });
+  }
+
+  const closureObj = {
+    schema: CLOSURE_SCHEMA,
+    id,
+    version: "0.0.0",
+    target,
+    base_va: 0x401000,
+    total_bytes: 0x400,
+    slots: closureSlots,
+    edges,
+  };
+  writeAndSeal("closure.json", JSON.stringify(closureObj, null, 2) + "\n");
+
+  const entries = Object.entries(filesMap).map(([path, sha256]) => ({ path, sha256 }));
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify(
+      {
+        schema: "zerolang-manifest-v2",
+        kind: "set",
+        id,
+        version: "0.0.0",
+        files: filesMap,
+        bundle_digest: computeBundleDigest(entries, "set"),
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+}
+
+test("validateClosureManifest enforces strict DAG acyclicity and slot disjointness", () => {
+  const baseObj = {
+    schema: CLOSURE_SCHEMA,
+    id: "demo/dag",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    base_va: 0x401000,
+    total_bytes: 512,
+    slots: [
+      { slot_id: "a", offset: 0, capacity: 256, code_hex: "src/x86_64/a.hex", contract: "contracts/a.json", entry_offsets: [0] },
+      { slot_id: "b", offset: 256, capacity: 256, code_hex: "src/x86_64/b.hex", contract: "contracts/b.json", entry_offsets: [0] },
+    ],
+    edges: [{ from: "a", to: "b" }],
+  };
+  const ok = parseJson(JSON.stringify(baseObj));
+  assert.equal(ok.ok && validateClosureManifest(ok.value).ok, true);
+
+  // Negative 1: cycle a -> b -> a MUST fail closed with closure-cycle.
+  const cyc = parseJson(JSON.stringify({ ...baseObj, edges: [{ from: "a", to: "b" }, { from: "b", to: "a" }] }));
+  assert.equal(cyc.ok, true);
+  if (cyc.ok) {
+    const r = validateClosureManifest(cyc.value);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.ok(r.errors.some((e) => e.message.includes("closure-cycle")));
+  }
+
+  // Negative 2: overlapping slots MUST fail closed.
+  const overlap = parseJson(
+    JSON.stringify({
+      ...baseObj,
+      slots: [
+        { slot_id: "a", offset: 0, capacity: 256, code_hex: "src/x86_64/a.hex", contract: "contracts/a.json", entry_offsets: [0] },
+        { slot_id: "b", offset: 128, capacity: 256, code_hex: "src/x86_64/b.hex", contract: "contracts/b.json", entry_offsets: [0] },
+      ],
+    }),
+  );
+  assert.equal(overlap.ok && !validateClosureManifest(overlap.value).ok, true);
+});
+
+test("Native Diamond Milestone: hand-authored 4-slot fixed-slot diamond closures verify on both x86-64 and AArch64 and fail closed on undeclared/interior/precondition violations", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-closure-diamond-"));
+  const roSha = "sha256:" + "d".repeat(64);
+  try {
+    // -------------------------------------------------------------------------
+    // 1. Hand-authored x86-64 4-slot diamond: top -> {left, right} -> leaf(rodata)
+    //    Slots: top@0x000, left@0x100, right@0x200, leaf@0x300 (cap 0x100 each)
+    // -------------------------------------------------------------------------
+    // leaf @ 0x300: movzx eax, byte ptr [rdi + rsi]; ret
+    const x64Leaf = [0x0f, 0xb6, 0x04, 0x37, 0xc3];
+
+    // left @ 0x100: call leaf (+0x200); add rax, 1; ret
+    //   0x00: e8 fb 01 00 00  (next=0x05, target=0x200 -> rel32 = 0x1fb)
+    //   0x05: 48 83 c0 01     (add rax, 1)
+    //   0x09: c3              (ret)
+    const x64Left = [0xe8, 0xfb, 0x01, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x01, 0xc3];
+
+    // right @ 0x200: call leaf (+0x100); add rax, rax; ret
+    //   0x00: e8 fb 00 00 00  (next=0x05, target=0x100 -> rel32 = 0x0fb)
+    //   0x05: 48 01 c0        (add rax, rax)
+    //   0x08: c3              (ret)
+    const x64Right = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0x48, 0x01, 0xc0, 0xc3];
+
+    // top @ 0x000: save rbx, r12, r13 (24 B + 8 B ret = 32 B -> 16-byte aligned!)
+    //   0x00: 53              push rbx
+    //   0x01: 41 54           push r12
+    //   0x03: 41 55           push r13
+    //   0x05: 48 89 fb        mov rbx, rdi     (save rodata ptr)
+    //   0x08: 49 89 f4        mov r12, rsi     (save idx)
+    //   0x0b: e8 f0 00 00 00  call left@0x100  (next=0x10, rel32=0x100-0x10=0xf0)
+    //   0x10: 49 89 c5        mov r13, rax     (save left result)
+    //   0x13: 48 89 df        mov rdi, rbx     (restore rodata ptr)
+    //   0x16: 4c 89 e6        mov rsi, r12     (restore idx)
+    //   0x19: e8 e2 01 00 00  call right@0x200 (next=0x1e, rel32=0x200-0x1e=0x1e2)
+    //   0x1e: 4c 01 e8        add rax, r13     (left + right)
+    //   0x21: 41 5d           pop r13
+    //   0x23: 41 5c           pop r12
+    //   0x25: 5b              pop rbx
+    //   0x26: c3              ret
+    const x64Top = [
+      0x53,
+      0x41, 0x54,
+      0x41, 0x55,
+      0x48, 0x89, 0xfb,
+      0x49, 0x89, 0xf4,
+      0xe8, 0xf0, 0x00, 0x00, 0x00,
+      0x49, 0x89, 0xc5,
+      0x48, 0x89, 0xdf,
+      0x4c, 0x89, 0xe6,
+      0xe8, 0xe2, 0x01, 0x00, 0x00,
+      0x4c, 0x01, 0xe8,
+      0x41, 0x5d,
+      0x41, 0x5c,
+      0x5b,
+      0xc3,
+    ];
+
+    const x64Dir = join(tmp, "x64_diamond@0.0.0");
+    writeSealedClosureSet(
+      x64Dir,
+      "x86_64",
+      "demo/x64_diamond",
+      "linux-x86_64",
+      [
+        { slot_id: "top", offset: 0x000, capacity: 0x100, bytes: x64Top, contract: makeX64Contract("demo/top", x64Top, 40, 8, 1024, roSha) },
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64Left, contract: makeX64Contract("demo/left", x64Left, 8, 8, 256, roSha) },
+        { slot_id: "right", offset: 0x200, capacity: 0x100, bytes: x64Right, contract: makeX64Contract("demo/right", x64Right, 8, 8, 510, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha) },
+      ],
+      [
+        { from: "top", to: "left" },
+        { from: "top", to: "right" },
+        { from: "left", to: "leaf" },
+        { from: "right", to: "leaf" },
+      ],
+    );
+
+    const x64Res = verifyClosureBundle(x64Dir);
+    assert.equal(x64Res.ok, true, x64Res.ok ? "" : x64Res.message);
+    if (x64Res.ok) {
+      assert.equal(x64Res.slots_verified, 4);
+      assert.equal(x64Res.edges_verified, 4);
+      assert.equal(x64Res.decoded_call_sites, 4);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Hand-authored AArch64 4-slot diamond: top -> {left, right} -> leaf(rodata)
+    //    Slots: top@0x000, left@0x100, right@0x200, leaf@0x300 (cap 0x100 each)
+    // -------------------------------------------------------------------------
+    // leaf @ 0x300: ldrb w0, [x0, x1]; and w0, w0, #0xff; ret
+    const armLeaf = [0x00, 0x68, 0x61, 0x38, 0x00, 0x1c, 0x00, 0x12, 0xc0, 0x03, 0x5f, 0xd6];
+
+    // left @ 0x100:
+    //   0x00: stp x29, x30, [sp, #-16]! -> fd 7b bf a9
+    //   0x04: bl +0x1fc (to 0x300; imm26 = 0x1fc/4 = 0x7f) -> 7f 00 00 94
+    //   0x08: add x0, x0, #1 -> 00 04 00 91
+    //   0x0c: ldp x29, x30, [sp], #16 -> fd 7b c1 a8
+    //   0x10: ret -> c0 03 5f d6
+    const armLeft = [
+      0xfd, 0x7b, 0xbf, 0xa9,
+      0x7f, 0x00, 0x00, 0x94,
+      0x00, 0x04, 0x00, 0x91,
+      0xfd, 0x7b, 0xc1, 0xa8,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ];
+
+    // right @ 0x200:
+    //   0x00: stp x29, x30, [sp, #-16]! -> fd 7b bf a9
+    //   0x04: bl +0xfc (to 0x300; imm26 = 0xfc/4 = 0x3f) -> 3f 00 00 94
+    //   0x08: add x0, x0, x0 -> 00 00 00 8b
+    //   0x0c: ldp x29, x30, [sp], #16 -> fd 7b c1 a8
+    //   0x10: ret -> c0 03 5f d6
+    const armRight = [
+      0xfd, 0x7b, 0xbf, 0xa9,
+      0x3f, 0x00, 0x00, 0x94,
+      0x00, 0x00, 0x00, 0x8b,
+      0xfd, 0x7b, 0xc1, 0xa8,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ];
+
+    // top @ 0x000:
+    //   0x00: stp x29, x30, [sp, #-48]! -> fd 7b bd a9
+    //   0x04: stp x19, x20, [sp, #16]   -> f3 53 01 a9
+    //   0x08: str x21, [sp, #32]        -> f5 13 00 f9
+    //   0x0c: mov x19, x0               -> f3 03 00 aa
+    //   0x10: mov x20, x1               -> f4 03 01 aa
+    //   0x14: bl +0xec (to 0x100; imm26 = 0xec/4 = 0x3b) -> 3b 00 00 94
+    //   0x18: mov x21, x0               -> f5 03 00 aa
+    //   0x1c: mov x0, x19               -> e0 03 13 aa
+    //   0x20: mov x1, x20               -> e1 03 14 aa
+    //   0x24: bl +0x1dc (to 0x200; imm26 = 0x1dc/4 = 0x77) -> 77 00 00 94
+    //   0x28: add x0, x0, x21           -> 00 00 15 8b
+    //   0x2c: ldr x21, [sp, #32]        -> f5 13 40 f9
+    //   0x30: ldp x19, x20, [sp, #16]   -> f3 53 41 a9
+    //   0x34: ldp x29, x30, [sp], #48   -> fd 7b c3 a8
+    //   0x38: ret                       -> c0 03 5f d6
+    const armTop = [
+      0xfd, 0x7b, 0xbd, 0xa9,
+      0xf3, 0x53, 0x01, 0xa9,
+      0xf5, 0x13, 0x00, 0xf9,
+      0xf3, 0x03, 0x00, 0xaa,
+      0xf4, 0x03, 0x01, 0xaa,
+      0x3b, 0x00, 0x00, 0x94,
+      0xf5, 0x03, 0x00, 0xaa,
+      0xe0, 0x03, 0x13, 0xaa,
+      0xe1, 0x03, 0x14, 0xaa,
+      0x77, 0x00, 0x00, 0x94,
+      0x00, 0x00, 0x15, 0x8b,
+      0xf5, 0x13, 0x40, 0xf9,
+      0xf3, 0x53, 0x41, 0xa9,
+      0xfd, 0x7b, 0xc3, 0xa8,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ];
+
+    const armDir = join(tmp, "arm64_diamond@0.0.0");
+    writeSealedClosureSet(
+      armDir,
+      "aarch64",
+      "demo/arm64_diamond",
+      "linux-aarch64",
+      [
+        { slot_id: "top", offset: 0x000, capacity: 0x100, bytes: armTop, contract: makeArm64Contract("demo/top", armTop, 64, 1024, roSha) },
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: armLeft, contract: makeArm64Contract("demo/left", armLeft, 16, 256, roSha) },
+        { slot_id: "right", offset: 0x200, capacity: 0x100, bytes: armRight, contract: makeArm64Contract("demo/right", armRight, 16, 510, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: armLeaf, contract: makeArm64Contract("demo/leaf", armLeaf, 0, 255, roSha) },
+      ],
+      [
+        { from: "top", to: "left" },
+        { from: "top", to: "right" },
+        { from: "left", to: "leaf" },
+        { from: "right", to: "leaf" },
+      ],
+    );
+
+    const armRes = verifyClosureBundle(armDir);
+    assert.equal(armRes.ok, true, armRes.ok ? "" : armRes.message);
+    if (armRes.ok) {
+      assert.equal(armRes.slots_verified, 4);
+      assert.equal(armRes.edges_verified, 4);
+      assert.equal(armRes.decoded_call_sites, 4);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Negative Controls
+    // -------------------------------------------------------------------------
+    // Neg A: undeclared edge (`right -> leaf` omitted from `edges`) -> MUST fail closed (`closure-undeclared-edge`).
+    const undeclDir = join(tmp, "neg_undeclared@0.0.0");
+    writeSealedClosureSet(
+      undeclDir,
+      "x86_64",
+      "demo/neg_undeclared",
+      "linux-x86_64",
+      [
+        { slot_id: "top", offset: 0x000, capacity: 0x100, bytes: x64Top, contract: makeX64Contract("demo/top", x64Top, 40, 8, 1024, roSha) },
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64Left, contract: makeX64Contract("demo/left", x64Left, 8, 8, 256, roSha) },
+        { slot_id: "right", offset: 0x200, capacity: 0x100, bytes: x64Right, contract: makeX64Contract("demo/right", x64Right, 8, 8, 510, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha) },
+      ],
+      [
+        { from: "top", to: "left" },
+        { from: "top", to: "right" },
+        { from: "left", to: "leaf" },
+      ],
+    );
+    const undeclRes = verifyClosureBundle(undeclDir);
+    assert.equal(undeclRes.ok, false);
+    if (!undeclRes.ok) assert.equal(undeclRes.code, "closure-undeclared-edge");
+
+    // Neg B: interior call target (`left` aims 1 byte into `leaf`, rel32 = 0x1fc) -> MUST fail closed (`entry-into-interior`).
+    const x64LeftInterior = [0xe8, 0xfc, 0x01, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x01, 0xc3];
+    const interiorDir = join(tmp, "neg_interior@0.0.0");
+    writeSealedClosureSet(
+      interiorDir,
+      "x86_64",
+      "demo/neg_interior",
+      "linux-x86_64",
+      [
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64LeftInterior, contract: makeX64Contract("demo/left", x64LeftInterior, 8, 8, 256, roSha) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha) },
+      ],
+      [{ from: "left", to: "leaf" }],
+    );
+    const intRes = verifyClosureBundle(interiorDir);
+    assert.equal(intRes.ok, false);
+    if (!intRes.ok) assert.equal(intRes.code, "entry-into-interior");
+
+    // Neg C: compositional precondition violation (`left` accepts idx <= 255, `leaf` only accepts idx <= 127) -> MUST refuse!
+    const precondDir = join(tmp, "neg_precond@0.0.0");
+    writeSealedClosureSet(
+      precondDir,
+      "x86_64",
+      "demo/neg_precond",
+      "linux-x86_64",
+      [
+        { slot_id: "left", offset: 0x100, capacity: 0x100, bytes: x64Left, contract: makeX64Contract("demo/left", x64Left, 8, 8, 256, roSha, 255) },
+        { slot_id: "leaf", offset: 0x300, capacity: 0x100, bytes: x64Leaf, contract: makeX64Contract("demo/leaf", x64Leaf, 0, 8, 255, roSha, 127) },
+      ],
+      [{ from: "left", to: "leaf" }],
+    );
+    const preRes = verifyClosureBundle(precondDir);
+    assert.equal(preRes.ok, false);
+    if (!preRes.ok) assert.equal(preRes.code, "contract-precondition-failed");
+
+    // Neg D: unsealed closure.json on disk fails validateBundleDir.
+    const unsealedDir = join(tmp, "neg_unsealed@0.0.0");
+    mkdirSync(join(unsealedDir, "src/x86_64"), { recursive: true });
+    writeFileSync(join(unsealedDir, "intent.md"), "# unsealed\n", "utf8");
+    writeFileSync(join(unsealedDir, "src/x86_64/a.hex"), "31 c0 c3\n", "utf8");
+    writeFileSync(join(unsealedDir, "closure.json"), "{}\n", "utf8");
+    const uFiles: Record<string, string> = {
+      "intent.md": sha256Buffer(Buffer.from("# unsealed\n", "utf8")),
+      "src/x86_64/a.hex": sha256Buffer(Buffer.from("31 c0 c3\n", "utf8")),
+    };
+    writeFileSync(
+      join(unsealedDir, "manifest.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-manifest-v2",
+          kind: "set",
+          id: "demo/neg_unsealed",
+          version: "0.0.0",
+          files: uFiles,
+          bundle_digest: computeBundleDigest(Object.entries(uFiles).map(([path, sha256]) => ({ path, sha256 })), "set"),
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    assert.equal(validateBundleDir(unsealedDir).ok, false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
