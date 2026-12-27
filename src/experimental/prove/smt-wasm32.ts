@@ -5242,6 +5242,14 @@ function emitWasmProofVcsImpl(
       }
       const preRank = lowerRank(inv, lpState, cutBudget, lpDecls, lpAsserts, lpSpanCache, lpSpanId);
 
+      // Promote any FP NaN declarations/constraints created while lowering cutpoint
+      // invariant / ranking expressions directly into `lpDecls` / `lpAsserts` so
+      // `preInv` / `preRank` never depend on path-local `ex.extraDecls` symbols.
+      for (let ei = 0; ei < lpState.extraDecls.length; ei++) lpDecls.push(lpState.extraDecls[ei] as string);
+      for (let ei = 0; ei < lpState.extraAsserts.length; ei++) lpAsserts.push(lpState.extraAsserts[ei] as string);
+      lpState.extraDecls.length = 0;
+      lpState.extraAsserts.length = 0;
+
       const lpRun = runWasmAcyclic(
         body.insns,
         cfg,

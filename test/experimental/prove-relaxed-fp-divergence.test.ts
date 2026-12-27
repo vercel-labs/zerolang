@@ -731,3 +731,129 @@ test("multi-site relaxed_madd allocates distinct per-site Booleans, NaN inputs a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cutpoint invariant containing FP arithmetic declares NaN symbols in divergence queries (loop regression)", { skip: !HAS_Z3 }, () => {
+  // f(n: i32, a: f32, b: f32, c: f32) -> f32
+  // local4 = f32.add(a, b)
+  // block {
+  //   loop {                                  // insn index 5 (cutpoint!)
+  //     if (i32.eqz(n)) br 1
+  //     local4 = extract_lane 0 (f32x4.relaxed_madd(splat(local4), splat(1.0), splat(c)))
+  //     n = n - 1
+  //     br 0
+  //   }
+  // }
+  // return local4
+  const loopWasm = buildWasmMod(
+    [0x7f, 0x7d, 0x7d, 0x7d],
+    [0x7d],
+    [
+      0x20, 0x01,             // 0: local.get 1 (a)
+      0x20, 0x02,             // 1: local.get 2 (b)
+      0x92,                   // 2: f32.add
+      0xbc,                   // 3: i32.reinterpret_f32
+      0x21, 0x04,             // 4: local.set 4 (acc_bits)
+      0x02, 0x40,             // 5: block
+      0x03, 0x40,             // 6: loop (cutpoint)
+      0x20, 0x00,             // 7: local.get 0 (n)
+      0x45,                   // 8: i32.eqz
+      0x0d, 0x01,             // 9: br_if 1
+      0x20, 0x04, 0xbe, 0xfd, 0x13, // 10-12: f32x4.splat(f32.reinterpret_i32(acc_bits))
+      0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13, // 13-14: f32x4.splat(1.0)
+      0x43, 0x00, 0x00, 0x00, 0x00, 0xfd, 0x13, // 15-16: f32x4.splat(+0.0)
+      0xfd, 0x85, 0x02,       // 17: f32x4.relaxed_madd
+      0xfd, 0x1f, 0x00,       // 18: f32x4.extract_lane 0
+      0xbc,                   // 19: i32.reinterpret_f32
+      0x21, 0x04,             // 20: local.set 4 (acc_bits)
+      0x20, 0x00,             // 21: local.get 0 (n)
+      0x41, 0x01,             // 22: i32.const 1
+      0x6b,                   // 23: i32.sub
+      0x21, 0x00,             // 24: local.set 0 (n)
+      0x0c, 0x00,             // 25: br 0
+      0x0b,                   // 26: end loop
+      0x0b,                   // 27: end block
+      0x20, 0x04,             // 28: local.get 4 (acc_bits)
+      0xbe,                   // 29: f32.reinterpret_i32
+    ],
+    [0x01, 0x01, 0x7f],       // 1 local: local4: i32
+  );
+
+  const spec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "n", kind: "int", sort: "u32" },
+      { name: "a", kind: "float", sort: "f32" },
+      { name: "b", kind: "float", sort: "f32" },
+      { name: "c", kind: "float", sort: "f32" },
+    ],
+    returns: [{ name: "r", sort: "f32" }],
+    requires: [
+      { op: "ule", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u32", v: 4 } },
+      { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: "0x3f800000" } }, // 1.0
+      { op: "fp_bit_eq", a: { op: "param", name: "b" }, b: { op: "lit", sort: "f32", v: "0x40000000" } }, // 2.0
+      { op: "fp_bit_eq", a: { op: "param", name: "c" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }, // +0.0
+    ],
+    ensures: [
+      {
+        op: "fp_eq",
+        a: { op: "result", name: "r" },
+        b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+      },
+    ],
+  };
+
+  // Cutpoint invariant uses `fp_add` (triggers `spec_fpnan_*` declaration during `lowerInv`)
+  const hints = {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    invariants: [
+      {
+        offset: 7,
+        expr: {
+          op: "and",
+          args: [
+            { op: "ule", a: { op: "reg", name: "local0", sort: "u32" }, b: { op: "lit", sort: "u32", v: 4 } },
+            { op: "eq", a: { op: "reg", name: "local4", sort: "u32" }, b: { op: "lit", sort: "u32", v: 0x40400000 } },
+            {
+              op: "fp_bit_eq",
+              a: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+              b: { op: "lit", sort: "f32", v: "0x40400000" },
+            },
+          ],
+        },
+        ranking: { op: "zext", target: "u64", x: { op: "reg", name: "local0", sort: "u32" } },
+      },
+    ],
+  };
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-relaxed-loop-fp-inv-"));
+  try {
+    const wasmPath = join(dir, "loop.wasm");
+    const specPath = join(dir, "loop.spec.json");
+    const hintsPath = join(dir, "loop.hints.json");
+    writeFileSync(wasmPath, loopWasm);
+    writeFileSync(specPath, JSON.stringify(spec, null, 2), "utf8");
+    writeFileSync(hintsPath, JSON.stringify(hints, null, 2), "utf8");
+    const res = runCli([
+      "--experimental=prove", "prove", "--no-cache",
+      "--target", "wasm32",
+      "--wasm-features", "relaxed-simd",
+      "--fp-model", "ieee",
+      "--wasm", wasmPath,
+      "--func", "f",
+      "--spec", specPath,
+      "--hints", hintsPath,
+      "--solver", "z3",
+      "--json",
+    ]);
+    const raw = res.stdout.trim().length > 0 ? res.stdout : res.stderr;
+    const json = JSON.parse(raw) as ProveJsonReport;
+    assert.equal(res.status, 0, raw);
+    assert.equal(json.ok, true, raw);
+    assert.equal(json.verdict, "PROVED", raw);
+    assert.equal(json.relaxed_divergence?.status, "independent", raw);
+    assert.equal(validateProveReportV2(raw).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
