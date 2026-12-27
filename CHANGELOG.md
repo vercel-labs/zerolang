@@ -26,6 +26,10 @@
 - `run-elf`, `zero fuzz` and `zero trace-elf` support dynamically linked PIE binaries ([#1157](https://github.com/vercel-labs/zerolang/pull/1157))
 - Verifier bounds tracking is fixed across calls, memory growth and shared memory ([#1110](https://github.com/vercel-labs/zerolang/pull/1110)), two verifier bounds soundness holes are fixed ([#1237](https://github.com/vercel-labs/zerolang/pull/1237)), and the parallel verify pool fails closed ([#1228](https://github.com/vercel-labs/zerolang/pull/1228))
 
+### Contributors
+
+- @ctate
+
 <!-- release:end -->
 
 ## 0.18.2
