@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "hdr": ""
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "tok_off": -1
+      }
+    },
+    {
+      "name": "too_short",
+      "buffers": {
+        "hdr": "42656172657220"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "tok_off": -1
+      }
+    },
+    {
+      "name": "standard_bearer",
+      "buffers": {
+        "hdr": "4265617265722065794a6862476369"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "tok_off": 7
+      }
+    },
+    {
+      "name": "lowercase_multi_ws",
+      "buffers": {
+        "hdr": "62656172657220200920746f6b"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "tok_off": 10
+      }
+    },
+    {
+      "name": "uppercase_bearer",
+      "buffers": {
+        "hdr": "4245415245522078"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "tok_off": 7
+      }
+    },
+    {
+      "name": "only_spaces_after_bearer",
+      "buffers": {
+        "hdr": "42656172657220202020"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "tok_off": -1
+      }
+    },
+    {
+      "name": "basic_scheme_rejected",
+      "buffers": {
+        "hdr": "42617369632064584e6c636a707759584e7a"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "tok_off": -1
+      }
+    },
+    {
+      "name": "no_space_after_bearer",
+      "buffers": {
+        "hdr": "426561726572546f6b656e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "tok_off": -1
+      }
+    },
+    {
+      "name": "tab_sep_ok",
+      "buffers": {
+        "hdr": "42656172657209616263"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "tok_off": 7
+      }
+    }
+  ]
+}

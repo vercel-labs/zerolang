@@ -1,0 +1,46 @@
+; jwt/compact_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = tok, rsi = len -> rax = 1 if valid 3-part RFC 7519 compact JWS/JWT (header.payload.sig, each unpadded Base64URL with len%4!=1), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 31 d2          ; xor edx, edx
+0004: 45 31 c0       ; xor r8d, r8d
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 4a          ; jae end
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 83 f8 2e       ; cmp eax, 0x2e
+0013: 75 1b          ; jne not_dot
+0015: 85 d2          ; test edx, edx
+0017: 74 55          ; jz fail
+0019: 89 d0          ; mov eax, edx
+001b: 83 e0 03       ; and eax, 3
+001e: 83 f8 01       ; cmp eax, 1
+0021: 74 4b          ; je fail
+0023: 41 ff c0       ; inc r8d
+0026: 41 83 f8 02    ; cmp r8d, 2
+002a: 77 42          ; ja fail
+002c: 31 d2          ; xor edx, edx
+002e: eb 21          ; jmp next
+0030: 83 f8 2d       ; not_dot: cmp eax, 0x2d
+0033: 74 1a          ; je ok_char
+0035: 83 f8 5f       ; cmp eax, 0x5f
+0038: 74 15          ; je ok_char
+003a: 44 8d 48 d0    ; lea r9d, [rax - 0x30]
+003e: 41 83 f9 09    ; cmp r9d, 9
+0042: 76 0b          ; jbe ok_char
+0044: 83 c8 20       ; or eax, 0x20
+0047: 83 e8 61       ; sub eax, 0x61
+004a: 83 f8 19       ; cmp eax, 25
+004d: 77 1f          ; ja fail
+004f: ff c2          ; ok_char: inc edx
+0051: 48 ff c1       ; next: inc rcx
+0054: eb b1          ; jmp loop
+0056: 41 83 f8 02    ; end: cmp r8d, 2
+005a: 75 12          ; jne fail
+005c: 85 d2          ; test edx, edx
+005e: 74 0e          ; jz fail
+0060: 83 e2 03       ; and edx, 3
+0063: 83 fa 01       ; cmp edx, 1
+0066: 74 06          ; je fail
+0068: b8 01 00 00 00 ; mov eax, 1
+006d: c3             ; ret
+006e: 31 c0          ; fail: xor eax, eax
+0070: c3             ; ret
