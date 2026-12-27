@@ -98,6 +98,9 @@ const DEFAULT_MAX_TRANSCRIPT_ENTRIES = 8192;
 const DEFAULT_REFRESH_MHZ = 60_000;
 const DEFAULT_VBLANK_PERIOD_NS = 16_666_667;
 const INPUT_QUEUE_CAPACITY = 256;
+const MAX_HEADLESS_ALLOC_BYTES = 64 * 1024 * 1024;
+const REPLAY_ALLOC_MIN_VA = 0x10000000;
+const REPLAY_ALLOC_MAX_VA = 0x70000000;
 
 export type ScheduledInputEvent = {
   readonly timestamp_ns: number;
@@ -615,6 +618,7 @@ function runHeadlessAppInternal(
 
   let activeWindowSlot: HeadlessHandleSlot | null = null;
   let activeAudioSlot: HeadlessHandleSlot | null = null;
+  const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
   const stdoutChunks: number[] = [];
   const stderrChunks: number[] = [];
   const presentedDigests: PayloadDigestRef[] = [];
@@ -677,6 +681,19 @@ function runHeadlessAppInternal(
   let detail = "";
 
   const finalize = (): HeadlessAppRunSuccess => {
+    if (replayTranscript !== null && outcome !== "replay-mismatch") {
+      if (
+        replayCursor !== replayTranscript.entries.length ||
+        outcome !== replayTranscript.outcome ||
+        exitCode !== replayTranscript.exit_code ||
+        signal !== replayTranscript.signal ||
+        presentedDigests.length !== replayTranscript.frames_presented ||
+        audioDigests.length !== replayTranscript.audio_writes
+      ) {
+        outcome = "replay-mismatch";
+        detail = `terminal outcome mismatch (observed=${outcome}/exit=${String(exitCode)}/sig=${String(signal)}/entries=${String(replayCursor)}, recorded=${replayTranscript.outcome}/exit=${String(replayTranscript.exit_code)}/sig=${String(replayTranscript.signal)}/entries=${String(replayTranscript.entries.length)})`;
+      }
+    }
     const baseT: Omit<HostCallTranscriptV2, "transcript_sha256"> = {
       schema: HOST_TRANSCRIPT_V2_SCHEMA,
       isa: "aarch64",
@@ -793,8 +810,47 @@ function runHeadlessAppInternal(
           const outBytes = hexToBytes(outHex);
           const outArgIdx = spec.args.findIndex((a) => a.kind === "ptr_w");
           if (outArgIdx >= 0) {
+            if (!mem.canWriteRange(rawArgs[outArgIdx]!, outBytes.length)) {
+              outcome = "replay-mismatch";
+              detail = `replay out_hex write fault at seq ${String(rec.seq)} (${spec.name})`;
+              return finalize();
+            }
             mem.writeGuestBytes(rawArgs[outArgIdx]!, outBytes, outBytes.length);
           }
+        }
+        if (slotIdx === 4 && result >= 0) {
+          const reqLen = rawArgs[0]!;
+          if (reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mem_alloc invalid size ${String(reqLen)}`;
+            return finalize();
+          }
+          const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
+          if (
+            !Number.isSafeInteger(result) ||
+            result < REPLAY_ALLOC_MIN_VA ||
+            result % EMU_PAGE_SIZE !== 0 ||
+            !Number.isSafeInteger(result + aligned) ||
+            result + aligned > REPLAY_ALLOC_MAX_VA ||
+            !mem.mapFreshPages(result, aligned, PERM_R | PERM_W, true)
+          ) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mem_alloc refused invalid or overlapping range 0x${result.toString(16)} (${String(aligned)} B)`;
+            return finalize();
+          }
+          liveAllocs.set(result, aligned);
+        } else if (slotIdx === 5 && result === 0) {
+          const ptr = rawArgs[0]!;
+          const reqLen = rawArgs[1]!;
+          const mapped = liveAllocs.get(ptr);
+          const aligned = reqLen > 0 ? alignUp(reqLen, EMU_PAGE_SIZE) : 0;
+          if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mem_free invalid live allocation 0x${ptr.toString(16)}`;
+            return finalize();
+          }
+          mem.unmapPages(ptr, mapped);
+          liveAllocs.delete(ptr);
         }
         if (slotIdx === 36 && payloadIn !== null && result >= 0) presentedDigests.push(payloadIn);
         if (slotIdx === 41 && payloadIn !== null && result >= 0) audioDigests.push(payloadIn);
@@ -893,12 +949,30 @@ function runHeadlessAppInternal(
       } else if (slotIdx === 4) {
         // host_mem_alloc(len)
         const reqLen = rawArgs[0]!;
-        if (reqLen <= 0 || reqLen > 64 * 1024 * 1024) {
+        if (reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
           result = reqLen <= 0 ? HOST_ERRNO.EINVAL : HOST_ERRNO.ENOMEM;
         } else {
           const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
           const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
-          result = addr <= 0 ? HOST_ERRNO.ENOMEM : addr;
+          if (addr <= 0) {
+            result = HOST_ERRNO.ENOMEM;
+          } else {
+            liveAllocs.set(addr, aligned);
+            result = addr;
+          }
+        }
+      } else if (slotIdx === 5) {
+        // host_mem_free(ptr, len)
+        const ptr = rawArgs[0]!;
+        const reqLen = rawArgs[1]!;
+        const mapped = liveAllocs.get(ptr);
+        const aligned = reqLen > 0 ? alignUp(reqLen, EMU_PAGE_SIZE) : 0;
+        if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+          result = HOST_ERRNO.EINVAL;
+        } else {
+          mem.unmapPages(ptr, mapped);
+          liveAllocs.delete(ptr);
+          result = 0;
         }
       } else if (slotIdx === 6) {
         // host_clock_mono_ns()
@@ -1145,6 +1219,9 @@ function runHeadlessAppInternal(
           const reqFrames = Math.floor(byteLen / s.audioBytesPerFrame);
           const freeFrames = Math.max(0, s.audioCapFrames - s.audioQueuedFrames);
           const acceptedFrames = Math.min(reqFrames, freeFrames);
+          if (s.audioQueuedFrames === 0 && acceptedFrames > 0) {
+            s.audioLastDrainNs = virtualNowNs;
+          }
           s.audioQueuedFrames += acceptedFrames;
           const acceptedBytes = acceptedFrames * s.audioBytesPerFrame;
           audioDigests.push(payloadIn);
@@ -1193,23 +1270,49 @@ function runHeadlessAppInternal(
           result = HOST_ERRNO.EINVAL;
         } else {
           let wakeNs = Math.max(virtualNowNs, deadlineNs);
-          if (
-            (flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_INPUT) !== 0 &&
-            scriptedCursor < pendingScripted.length &&
-            pendingScripted[scriptedCursor]!.timestamp_ns < wakeNs
-          ) {
-            wakeNs = Math.max(virtualNowNs, pendingScripted[scriptedCursor]!.timestamp_ns);
+          // Already-pending sticky CLOSE or queued input (when WAKE_ON_INPUT) wakes immediately at virtualNowNs!
+          const wakeOnInput = (flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_INPUT) !== 0;
+          const wakeOnAudio = (flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_AUDIO) !== 0;
+          if (s.winStickyClose || (wakeOnInput && s.winInputQueue.length > 0)) {
+            wakeNs = virtualNowNs;
+          } else {
+            // Check earliest scheduled input (or sticky WIN_CLOSE) before deadlineNs.
+            if (wakeOnInput && scriptedCursor < pendingScripted.length) {
+              const nextInputNs = pendingScripted[scriptedCursor]!.timestamp_ns;
+              if (nextInputNs < wakeNs) wakeNs = Math.max(virtualNowNs, nextInputNs);
+            } else {
+              for (let si = scriptedCursor; si < pendingScripted.length; si++) {
+                const ev = pendingScripted[si]!;
+                if (ev.timestamp_ns >= wakeNs) break;
+                if (ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
+                  wakeNs = Math.max(virtualNowNs, ev.timestamp_ns);
+                  break;
+                }
+              }
+            }
+            // Check earliest audio <= 50% watermark wake time when WAKE_ON_AUDIO is requested!
+            if (wakeOnAudio && activeAudioSlot !== null && activeAudioSlot.active) {
+              const watermark = Math.floor(activeAudioSlot.audioCapFrames / 2);
+              if (activeAudioSlot.audioQueuedFrames <= watermark) {
+                wakeNs = virtualNowNs;
+              } else {
+                const framesToDrain = activeAudioSlot.audioQueuedFrames - watermark;
+                const deltaNs = Math.ceil((framesToDrain * 1_000_000_000) / activeAudioSlot.audioRate);
+                const audioWakeNs = Math.max(virtualNowNs, activeAudioSlot.audioLastDrainNs + deltaNs);
+                if (audioWakeNs < wakeNs) wakeNs = audioWakeNs;
+              }
+            }
           }
           virtualNowNs = wakeNs;
           pumpScheduledInputUpTo(virtualNowNs);
           drainAudioUpTo(virtualNowNs);
           let reason = 0;
           if (s.winStickyClose) reason |= HOST_TIMER_WAKE_REASON.CLOSE;
-          if ((flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_INPUT) !== 0 && s.winInputQueue.length > 0) {
+          if (wakeOnInput && s.winInputQueue.length > 0) {
             reason |= HOST_TIMER_WAKE_REASON.INPUT;
           }
           if (
-            (flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_AUDIO) !== 0 &&
+            wakeOnAudio &&
             activeAudioSlot !== null &&
             activeAudioSlot.audioQueuedFrames * 2 <= activeAudioSlot.audioCapFrames
           ) {

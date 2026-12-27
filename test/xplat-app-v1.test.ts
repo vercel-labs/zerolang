@@ -461,4 +461,125 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
   const capRes = runHeadlessAppV2({ ...runOpts, maxTranscriptEntries: 5 });
   assert.equal(capRes.ok, true);
   if (capRes.ok) assert.equal(capRes.outcome, "transcript-cap-exceeded");
+
+  // 6. Terminal-outcome replay mismatch fails closed even if all entries match!
+  const badTermBase = { ...live.transcript, outcome: "fault" as const, exit_code: null, signal: 11 };
+  const badTermTranscript: HostCallTranscriptV2 = {
+    ...badTermBase,
+    transcript_sha256: computeTranscriptV2Digest(badTermBase),
+  };
+  const repBadTerm = replayHeadlessAppV2(runOpts, badTermTranscript);
+  assert.equal(repBadTerm.ok, true);
+  if (repBadTerm.ok) assert.equal(repBadTerm.outcome, "replay-mismatch");
+});
+
+test("Headless Replay v2 supports host_mem_alloc/free + replay mapping, WAKE_ON_AUDIO watermark pacing, and immediate WAKE_ON_INPUT on queued input", () => {
+  // Core 1: allocate 4096 B, write to [ptr], free 4096 B, exit(0).
+  // Checks: host_mem_free returns 0 (not -ENOSYS), replay maps fresh pages & unmaps on free, and overlapping replay alloc fails closed!
+  const allocCore: number[] = [];
+  allocCore.push(...armMovZ(0, 4096));
+  allocCore.push(...armBl(allocCore.length, slotOffset(4))); // host_mem_alloc -> x0
+  allocCore.push(...armMovReg(19, 0));
+  allocCore.push(...armMovZ(1, 0x1234));
+  allocCore.push(...armStr32(1, 19, 0)); // touch allocated page (faults if replay fails to map!)
+  allocCore.push(...armMovReg(0, 19), ...armMovZ(1, 4096));
+  allocCore.push(...armBl(allocCore.length, slotOffset(5))); // host_mem_free -> 0
+  allocCore.push(...armMovZ(0, 0));
+  allocCore.push(...armBl(allocCore.length, slotOffset(0))); // host_exit(0)
+
+  const allocOpts = {
+    coreBytes: allocCore,
+    allowedHostSlots: ["host_exit", "host_mem_alloc", "host_mem_free"],
+    allowUnverified: true,
+  };
+  const allocLive = runHeadlessAppV2(allocOpts);
+  assert.equal(allocLive.ok, true, allocLive.ok ? "" : allocLive.message);
+  if (!allocLive.ok) return;
+  assert.equal(allocLive.outcome, "exited");
+  assert.equal(allocLive.transcript.entries[1]!.slot_name, "host_mem_free");
+  assert.equal(allocLive.transcript.entries[1]!.result, 0);
+
+  // Positive replay of alloc + write + free succeeds!
+  const allocRep = replayHeadlessAppV2(allocOpts, allocLive.transcript);
+  assert.equal(allocRep.ok, true);
+  if (allocRep.ok) assert.equal(allocRep.outcome, "exited");
+
+  // Negative replay: forged alloc pointer inside core code VA (0x4000) fails closed!
+  const forgedEntries = allocLive.transcript.entries.map((e) =>
+    e.slot_index === 4 ? { ...e, result: 0x4000 } : e,
+  );
+  const forgedBase = { ...allocLive.transcript, entries: forgedEntries };
+  const forgedRes = replayHeadlessAppV2(allocOpts, {
+    ...forgedBase,
+    transcript_sha256: computeTranscriptV2Digest(forgedBase),
+  });
+  assert.equal(forgedRes.ok, true);
+  if (forgedRes.ok) assert.equal(forgedRes.outcome, "replay-mismatch");
+
+  // Core 2: WAKE_ON_AUDIO wakes at 50% watermark BEFORE 500ms deadline with 0 underruns,
+  // and WAKE_ON_INPUT wakes IMMEDIATELY (without advancing time) when input is already queued!
+  const schedCore: number[] = [];
+  schedCore.push(...armLdr64(19, 0, 40)); // x19 = scratch
+  // Create window
+  schedCore.push(...armMovZ(1, 320), ...armStr32(1, 19, 0));
+  schedCore.push(...armMovZ(1, 180), ...armStr32(1, 19, 4));
+  schedCore.push(...armMovZ(1, HOST_WIN_FLAGS.RESIZABLE), ...armStr32(1, 19, 8));
+  schedCore.push(...armMovReg(0, 19), ...armMovReg(1, 19), ...armMovZ(2, 0));
+  schedCore.push(...armBl(schedCore.length, slotOffset(33)));
+  schedCore.push(...armMovReg(20, 0)); // x20 = win_h
+  // Open 48000 Hz stereo S16 audio (1024 frames = 4096 B) and fill 1024 frames
+  schedCore.push(...armMovZ(1, 48000), ...armStr32(1, 19, 64));
+  schedCore.push(...armMovZ(1, 2), ...armStr32(1, 19, 68));
+  schedCore.push(...armMovZ(1, HOST_AUDIO_FMT.S16_LE), ...armStr32(1, 19, 72));
+  schedCore.push(...armMovZ(1, 1024), ...armStr32(1, 19, 76));
+  schedCore.push(...armAddImm(0, 19, 64));
+  schedCore.push(...armBl(schedCore.length, slotOffset(40)));
+  schedCore.push(...armMovReg(21, 0)); // x21 = audio_h
+  schedCore.push(...armMovReg(0, 21), ...armAddImm(1, 19, 1024), ...armMovZ(2, 4096));
+  schedCore.push(...armBl(schedCore.length, slotOffset(41))); // fill 1024/1024 frames!
+  // Wait until deadline = 500_000_000 ns (0x1dcd_6500) with WAKE_ON_AUDIO -> must wake around ~11.67 ms (512 frames left, 0 underruns)!
+  schedCore.push(...armMovReg(0, 20));
+  schedCore.push(...armMovZ(1, 0x6500, 0), 0xa1, 0xb9, 0xa3, 0xf2); // movk x1, #0x1dcd, lsl #16 -> 500_000_000
+  schedCore.push(...armMovZ(2, HOST_TIMER_WAIT_FLAGS.WAKE_ON_AUDIO));
+  schedCore.push(...armBl(schedCore.length, slotOffset(44)));
+  // Query audio status -> must show 0 underruns!
+  schedCore.push(...armMovReg(0, 21), ...armAddImm(1, 19, 128));
+  schedCore.push(...armBl(schedCore.length, slotOffset(42)));
+  // Now call host_timer_wait_until(win_h, 500_000_000, WAKE_ON_INPUT) while input at 5_000_000 ns is ALREADY queued!
+  // Must wake IMMEDIATELY at current virtualNowNs without advancing toward 500 ms!
+  schedCore.push(...armMovReg(0, 20));
+  schedCore.push(...armMovZ(1, 0x6500, 0), 0xa1, 0xb9, 0xa3, 0xf2);
+  schedCore.push(...armMovZ(2, HOST_TIMER_WAIT_FLAGS.WAKE_ON_INPUT));
+  schedCore.push(...armBl(schedCore.length, slotOffset(44)));
+  schedCore.push(...armMovZ(0, 0));
+  schedCore.push(...armBl(schedCore.length, slotOffset(0)));
+
+  const schedRes = runHeadlessAppV2({
+    coreBytes: schedCore,
+    allowedHostSlots: [
+      "host_exit",
+      "host_win_create",
+      "host_audio_open",
+      "host_audio_write",
+      "host_audio_status",
+      "host_timer_wait_until",
+    ],
+    scriptedInput: [
+      { timestamp_ns: 5_000_000, kind: HOST_INPUT_KIND.KEY_DOWN, code: 4 },
+    ],
+  });
+  assert.equal(schedRes.ok, true, schedRes.ok ? "" : schedRes.message);
+  if (!schedRes.ok) return;
+  assert.equal(schedRes.outcome, "exited");
+  const timerCalls = schedRes.transcript.entries.filter((e) => e.slot_name === "host_timer_wait_until");
+  assert.equal(timerCalls.length, 2);
+  // First timer call (WAKE_ON_AUDIO): woke at ~11.67 ms (< 20 ms, NOT 500 ms!) with AUDIO bit set and 0 underruns!
+  assert.ok(timerCalls[0]!.virtual_ns < 20_000_000, `expected audio watermark wakeup < 20ms, got ${String(timerCalls[0]!.virtual_ns)}`);
+  assert.equal((timerCalls[0]!.result & 2) !== 0, true, "expected AUDIO wake reason");
+  const stEntry = schedRes.transcript.entries.find((e) => e.slot_name === "host_audio_status")!;
+  const stBuf = Buffer.from(stEntry.out_hex, "hex");
+  assert.equal(stBuf.readUInt32LE(8), 0, "expected 0 audio underruns at watermark wakeup");
+  // Second timer call (WAKE_ON_INPUT with already-queued input): did NOT advance virtual_ns at all!
+  assert.equal(timerCalls[1]!.virtual_ns, timerCalls[0]!.virtual_ns, "already-queued input must wake immediately without advancing virtual_ns");
+  assert.equal((timerCalls[1]!.result & 4) !== 0, true, "expected INPUT wake reason");
 });
