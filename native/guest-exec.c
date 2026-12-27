@@ -5729,6 +5729,81 @@ static int open_isolated_stdin_fd(const uint8_t *input, uint64_t input_len) {
 #define AT_EMPTY_PATH 0x1000
 #endif
 
+static int is_allowed_dynamic_interp(const char *interp) {
+#if GUEST_ELF_MACHINE == 62
+  return strcmp(interp, "/lib64/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/ld-musl-x86_64.so.1") == 0;
+#elif GUEST_ELF_MACHINE == 183
+  return strcmp(interp, "/lib/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/ld-musl-aarch64.so.1") == 0;
+#else
+  (void)interp;
+  return 0;
+#endif
+}
+
+static int install_dyn_pie_arch_seccomp(void) {
+  /* Kernel-enforced architecture lock installed BEFORE execveat: kills any 32-bit compat
+   * (int 0x80) or x32 ABI syscall immediately with SECCOMP_RET_KILL_PROCESS so syscall
+   * numbers inspected by ptrace can never suffer compat-ABI confusion. */
+  struct sock_filter filter[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+#ifdef __x86_64__
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+#endif
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {
+      .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+      .filter = filter,
+  };
+  return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+}
+
+static int read_tracee_cstr(pid_t pid, uint64_t addr, char *out, size_t max_len) {
+  if (addr == 0 || max_len < 2) return -1;
+  size_t pos = 0;
+  while (pos + 1 < max_len) {
+    uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
+    size_t skip = (size_t)((addr + pos) - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1L && errno != 0) return -1;
+    const uint8_t *bytes = (const uint8_t *)&word;
+    for (size_t k = skip; k < sizeof(unsigned long) && pos + 1 < max_len; k++) {
+      uint8_t c = bytes[k];
+      out[pos++] = (char)c;
+      if (c == '\0') return 0;
+    }
+  }
+  out[max_len - 1] = '\0';
+  return -1;
+}
+
+static int is_allowed_dyn_pie_ro_path(const char *path) {
+  if (path == NULL || path[0] != '/') return 0;
+  if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
+  if (strncmp(path, "/lib/", 5) == 0 ||
+      strncmp(path, "/lib64/", 7) == 0 ||
+      strncmp(path, "/usr/lib/", 9) == 0 ||
+      strncmp(path, "/usr/lib64/", 11) == 0 ||
+      strcmp(path, "/etc/ld.so.cache") == 0 ||
+      strcmp(path, "/etc/ld.so.preload") == 0 ||
+      strcmp(path, "/dev/null") == 0 ||
+      strcmp(path, "/dev/urandom") == 0 ||
+      strcmp(path, "/proc/self/maps") == 0 ||
+      strcmp(path, "/proc/self/auxv") == 0) {
+    return 1;
+  }
+  return 0;
+}
+
 static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char **error) {
   if (len < 64) {
     *error = "elf-header-short";
@@ -5776,6 +5851,10 @@ static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char *
         *error = "elf-interpreter";
         return -1;
       }
+      if (!is_allowed_dynamic_interp((const char *)(p + poff))) {
+        *error = "elf-interpreter";
+        return -1;
+      }
       have_interp = 1;
     } else if (ptype == PT_LOAD && pmemsz > 0) {
       if ((pflags & (PF_W | PF_X)) == (PF_W | PF_X)) {
@@ -5801,8 +5880,8 @@ static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char *
   return 0;
 }
 
-static int dynamic_pie_syscall_allowed(int nr) {
-  /* Unconditionally forbid dangerous process/network/kernel-escape syscalls after exec. */
+static int dynamic_pie_syscall_allowed(pid_t pid, const guest_regs_t *regs, int nr) {
+  /* Unconditionally forbid process/thread creation, network, kernel-escape, and fs-mutation syscalls. */
   if (nr == SYS_execve
 #ifdef SYS_execveat
       || nr == SYS_execveat
@@ -5813,7 +5892,69 @@ static int dynamic_pie_syscall_allowed(int nr) {
 #ifdef SYS_vfork
       || nr == SYS_vfork
 #endif
+      || nr == SYS_clone
+#ifdef SYS_clone3
+      || nr == SYS_clone3
+#endif
       || nr == SYS_ptrace
+#ifdef SYS_io_uring_setup
+      || nr == SYS_io_uring_setup
+#endif
+#ifdef SYS_userfaultfd
+      || nr == SYS_userfaultfd
+#endif
+#ifdef SYS_memfd_create
+      || nr == SYS_memfd_create
+#endif
+#ifdef SYS_process_vm_readv
+      || nr == SYS_process_vm_readv || nr == SYS_process_vm_writev
+#endif
+      || nr == SYS_kill
+#ifdef SYS_tkill
+      || nr == SYS_tkill
+#endif
+#ifdef SYS_openat2
+      || nr == SYS_openat2
+#endif
+#ifdef SYS_creat
+      || nr == SYS_creat
+#endif
+#ifdef SYS_unlink
+      || nr == SYS_unlink
+#endif
+      || nr == SYS_unlinkat
+#ifdef SYS_rename
+      || nr == SYS_rename
+#endif
+#ifdef SYS_renameat
+      || nr == SYS_renameat
+#endif
+#ifdef SYS_renameat2
+      || nr == SYS_renameat2
+#endif
+#ifdef SYS_mkdir
+      || nr == SYS_mkdir
+#endif
+      || nr == SYS_mkdirat
+#ifdef SYS_rmdir
+      || nr == SYS_rmdir
+#endif
+#ifdef SYS_chmod
+      || nr == SYS_chmod
+#endif
+      || nr == SYS_fchmod || nr == SYS_fchmodat
+#ifdef SYS_chown
+      || nr == SYS_chown
+#endif
+      || nr == SYS_fchown || nr == SYS_fchownat
+#ifdef SYS_symlink
+      || nr == SYS_symlink
+#endif
+      || nr == SYS_symlinkat
+#ifdef SYS_link
+      || nr == SYS_link
+#endif
+      || nr == SYS_linkat || nr == SYS_truncate || nr == SYS_ftruncate
 #ifdef SYS_socket
       || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
       nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
@@ -5825,13 +5966,62 @@ static int dynamic_pie_syscall_allowed(int nr) {
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
   }
+  /* Strict read-only system-library confinement on openat/open (closes arbitrary host file R/W). */
+  if (nr == SYS_openat
+#ifdef SYS_open
+      || nr == SYS_open
+#endif
+  ) {
+    uint64_t path_ptr = 0, flags = 0;
+#if defined(__x86_64__)
+    if (nr == SYS_openat) {
+      path_ptr = regs->rsi;
+      flags = regs->rdx;
+    } else {
+      path_ptr = regs->rdi;
+      flags = regs->rsi;
+    }
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    flags = regs->regs[2];
+#endif
+    if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) {
+      return 0;
+    }
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+  }
+  /* Restrict tgkill strictly to self (permits glibc abort() both with and without PID namespace). */
+  if (nr == SYS_tgkill) {
+    int64_t tgid = 0, tid = 0, sig_arg = 0;
+#if defined(__x86_64__)
+    tgid = (int64_t)regs->rdi;
+    tid = (int64_t)regs->rsi;
+    sig_arg = (int64_t)regs->rdx;
+#elif defined(__aarch64__)
+    tgid = (int64_t)regs->regs[0];
+    tid = (int64_t)regs->regs[1];
+    sig_arg = (int64_t)regs->regs[2];
+#endif
+    int self_host = (tgid == (int64_t)pid && tid == (int64_t)pid);
+    int self_pidns = (tgid == 1 && tid == 1 && sig_arg == SIGABRT);
+    if (!self_host && !self_pidns) return 0;
+  }
   for (int i = 0; i < g_declared_count; i++) {
     if (g_declared[i] == nr) return 1;
   }
   if (g_is_runtime_profile >= 1) {
     /* Allow glibc dynamic-linker startup stat/access checks on x86-64/arm64. */
 #ifdef SYS_access
-    if (nr == SYS_access) return 1;
+    if (nr == SYS_access) {
+      char path_buf[256];
+#if defined(__x86_64__)
+      if (read_tracee_cstr(pid, regs->rdi, path_buf, sizeof path_buf) != 0) return 0;
+      if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+#endif
+      return 1;
+    }
 #endif
 #ifdef SYS_stat
     if (nr == SYS_stat) return 1;
@@ -5932,7 +6122,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
       continue;
     }
-    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK)) {
+    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK || ev == PTRACE_EVENT_CLONE)) {
       st->outcome = OUT_SECCOMP;
       st->sig = SIGSYS;
       kill(pid, SIGKILL);
@@ -5945,7 +6135,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
           guest_regs_t regs;
           if (guest_get_regs(pid, &regs) == 0) {
             int nr = (int)guest_reg_syscall_nr(&regs);
-            if (!dynamic_pie_syscall_allowed(nr)) {
+            if (!dynamic_pie_syscall_allowed(pid, &regs, nr)) {
               st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
               st->sig = SIGSYS;
               st->outcome = OUT_SECCOMP;
@@ -6911,6 +7101,7 @@ int main(int argc, char **argv) {
       close_fds_from(4);
       (void)personality(ADDR_NO_RANDOMIZE);
       if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(125);
+      if (install_dyn_pie_arch_seccomp() != 0) _exit(125);
       struct rlimit rl;
       uint64_t cpu_s = (cpu_ms + 999u) / 1000u;
       if (cpu_s < 1u) cpu_s = 1u;

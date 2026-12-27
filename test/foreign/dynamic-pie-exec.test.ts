@@ -100,6 +100,59 @@ test("foreign clang: run-elf --elf-mode dynamic-pie executes dynamically linked 
     const badJson = JSON.parse(badRes.stdout) as { ok: boolean; outcome: string };
     assert.equal(badJson.ok, false);
     assert.equal(badJson.outcome, "seccomp");
+
+    // 4. Negative security check: reading /etc/passwd or writing /tmp is killed fail-closed with seccomp.
+    const badReadBin = compilePie(
+      dir,
+      "bad_read",
+      [
+        "#include <fcntl.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        '  int fd = open("/etc/passwd", O_RDONLY);',
+        "  if (fd >= 0) close(fd);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badReadRes = runCli(["run-elf", "--elf", badReadBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badReadRes.status, 0);
+    assert.equal((JSON.parse(badReadRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    const badWriteBin = compilePie(
+      dir,
+      "bad_write",
+      [
+        "#include <fcntl.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        '  int fd = open("/tmp/zerolang-should-never-exist", O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+        "  if (fd >= 0) close(fd);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badWriteRes = runCli(["run-elf", "--elf", badWriteBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badWriteRes.status, 0);
+    assert.equal((JSON.parse(badWriteRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 5. Negative security check: 32-bit int 0x80 compat syscall is killed by seccomp arch lock.
+    const badInt80Bin = compilePie(
+      dir,
+      "bad_int80",
+      [
+        "int main(void) {",
+        '  __asm__ volatile("mov $1, %%eax; xor %%ebx, %%ebx; int $0x80" ::: "eax", "ebx");',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badInt80Res = runCli(["run-elf", "--elf", badInt80Bin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badInt80Res.status, 0);
+    assert.equal((JSON.parse(badInt80Res.stdout) as { ok: boolean }).ok, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
