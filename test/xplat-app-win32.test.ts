@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { XPLAT_112K_LAYOUT } from "../src/xplat/index.ts";
+
 const ROOT = resolve(import.meta.dirname, "..");
 
 test("native/app-template-win32.c enforces pinned embedded PE payload, W^X VirtualProtect, SysV<->Win64 stack trampoline, high-res timer, checked atomic save, and live alloc tracking", () => {
@@ -52,4 +54,22 @@ test("native/app-template-win32.c enforces pinned embedded PE payload, W^X Virtu
   assert.ok(src.includes("#define ZL_WAKE_DEADLINE    (1U << 0)"), "must return the shared deadline reason bit");
   assert.ok(src.includes("reason |= ZL_WAKE_DEADLINE"), "must compose the wake reason mask");
   assert.equal(src.includes("#define ZL_WAKE_DEADLINE    0U"), false, "an expired deadline must not report 0");
+});
+
+test("the Windows app template advertises exactly the scratch length the verifier substitutes", () => {
+  // A load of HostContext+48 is replaced with XPLAT_112K_LAYOUT.scratchBytes during verification, so
+  // a guest proves its destination buffer against that length. If the host advertises more at run
+  // time, the same guest passes verification and then has more written past its buffer than it
+  // reserved; the two numbers must be the same one.
+  const src = readFileSync(resolve(ROOT, "native/app-template-win32.c"), "utf8");
+  const match = /#define ZL_SCRATCH_BYTES\s+(0x[0-9a-fA-F]+|\d+)ULL/.exec(src);
+  assert.ok(match !== null, "the template defines ZL_SCRATCH_BYTES");
+  if (match === null) return;
+  assert.equal(
+    Number(match[1]),
+    XPLAT_112K_LAYOUT.scratchBytes,
+    "the host's advertised scratch length must equal the length the verifier substitutes",
+  );
+  assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES;"), "the template writes that length to HostContext+48");
+  assert.ok(src.includes("VirtualAlloc(scratch_va, ZL_SCRATCH_BYTES, MEM_COMMIT, PAGE_READWRITE)"), "and commits exactly that region RW");
 });
