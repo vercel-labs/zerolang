@@ -78,11 +78,39 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  verify:
-    name: Verify (Node and scriptc --strict parity)
-    needs: build-zero
+  build-guest:
+    name: Build (guest helpers)
     runs-on: ubuntu-latest
-    # Keep headroom as the verified catalog grows; scriptc --strict tests run in parallel in verify-strict.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+          clang --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build guest helpers
+        run: node scripts/build-guest.ts
+
+      - name: Upload built guest helpers
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-guest-linux-x64
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-node:
+    name: Verify (Node tests)
+    needs: build-guest
+    runs-on: ubuntu-latest
+    # Runs against dist/guest-exec without waiting for the scriptc --strict build.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -106,14 +134,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download built dist binaries
+      - name: Download built guest helpers
         uses: actions/download-artifact@v4
         with:
-          name: zero-dist-linux-x64
+          name: zero-guest-linux-x64
           path: dist
 
-      - name: Restore executable permissions on dist binaries
-        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+      - name: Restore executable permissions on guest helpers
+        run: chmod +x dist/guest-exec dist/guest-debug dist/guest-prof
 
       - name: Allow user namespaces for the guest helper only
         # GitHub's runner image refuses unprivileged user namespaces outright, and the guest helper
@@ -145,6 +173,48 @@ jobs:
 
       - name: Test under Node
         run: pnpm run test:node
+
+  verify:
+    name: Verify (Node and scriptc --strict parity)
+    needs: build-zero
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built dist binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zero-dist-linux-x64
+          path: dist
+
+      - name: Restore executable permissions on dist binaries
+        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+
+      - name: Allow user namespaces for the guest helper only
+        run: |
+          set -euo pipefail
+          sudo tee /etc/apparmor.d/zerolang-guest-exec >/dev/null <<PROFILE
+          #include <tunables/global>
+          profile zerolang-guest-exec "${GITHUB_WORKSPACE}/dist/guest-exec" flags=(unconfined) {
+            userns,
+            #include if exists <local/zerolang-guest-exec>
+          }
+          PROFILE
+          sudo apparmor_parser -r -W /etc/apparmor.d/zerolang-guest-exec
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
