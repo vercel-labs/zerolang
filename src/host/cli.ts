@@ -1301,6 +1301,7 @@ export type ElfOptions = {
   watchpoints: Watchpoint[];
   /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
   elfMode: ElfMode;
+  guardHeap: boolean;
   /** Opt-in upper bound on non-executable zero-filled BSS segment size (`--max-bss-bytes`). */
   maxBssBytes?: number;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
@@ -1352,6 +1353,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     breakOffsets: [],
     watchpoints: [],
     elfMode: "strict",
+    guardHeap: false,
     maxVirtualBytes: 0,
     allowAdvisoryRss: false,
     cgroupRoot: "",
@@ -1375,6 +1377,10 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--guard-heap") {
+      options.guardHeap = true;
       continue;
     }
     if (flag === "--allow-advisory-rss") {
@@ -1745,9 +1751,22 @@ function runElfCommand(args: readonly string[]): number {
     }
   }
 
+  if (options.guardHeap && options.elfMode !== "dynamic-pie") {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "usage",
+        detail: "--guard-heap requires --elf-mode dynamic-pie",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+
   const reply = runElf({
     elf: options.elf as Uint8Array,
     elfMode: options.elfMode === "static-pie" || options.elfMode === "dynamic-pie" ? options.elfMode : undefined,
+    guardHeap: options.guardHeap,
     maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
     allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
     cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
@@ -2680,6 +2699,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.requireNamespaces = false;
       continue;
     }
+    if (flag === "--guard-heap") {
+      options.guardHeap = true;
+      continue;
+    }
     const value: string | undefined = args[i + 1];
     if (value === undefined) {
       return fuzzUsage(flag + " needs a value");
@@ -2801,6 +2824,9 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   options.elf = elfRead.bytes;
   if (options.elfMode === "dynamic-pie" && !explicitAllowSyscalls) {
     options.allowSyscalls = "runtime-libc";
+  }
+  if (options.guardHeap === true && options.elfMode !== "dynamic-pie") {
+    return fuzzUsage("--guard-heap requires --elf-mode dynamic-pie");
   }
   options.limits = clampLimits(options.limits);
   /* The generator must not build an input the helper would refuse. */

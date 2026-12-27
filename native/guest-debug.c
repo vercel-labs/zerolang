@@ -1092,11 +1092,41 @@ static int is_allowed_dbg_canonical_ro_path(const char *path) {
          strcmp(path, "/dev/urandom") == 0;
 }
 
+static char g_dbg_guard_heap_path[PATH_MAX];
+
+static int resolve_dbg_sibling_guard_heap(char *out, size_t out_size) {
+  char exe_path[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe_path, sizeof exe_path - 1);
+  if (n <= 0 || (size_t)n >= sizeof exe_path) return -1;
+  exe_path[n] = '\0';
+  char *slash = strrchr(exe_path, '/');
+  if (slash == NULL) return -1;
+  *slash = '\0';
+  char cand[PATH_MAX];
+  int wn = snprintf(cand, sizeof cand, "%s/libguest-guard-alloc.so", exe_path);
+  if (wn <= 0 || (size_t)wn >= sizeof cand) return -1;
+  int fd = open(cand, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  struct stat st;
+  int ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+  close(fd);
+  if (!ok) return -1;
+  char resolved[PATH_MAX];
+  if (realpath(cand, resolved) == NULL) return -1;
+  if (strlen(resolved) >= out_size) return -1;
+  snprintf(out, out_size, "%s", resolved);
+  return 0;
+}
+
 static int is_allowed_dbg_dyn_ro_path(const char *path) {
   if (path == NULL || path[0] != '/') return 0;
   if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
   if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
     return 1;
+  }
+  if (g_dbg_guard_heap_path[0] != '\0' && strcmp(path, g_dbg_guard_heap_path) == 0) {
+    char resolved_gh[PATH_MAX];
+    return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_dbg_guard_heap_path) == 0;
   }
   if (!is_allowed_dbg_canonical_ro_path(path)) return 0;
   char resolved[PATH_MAX];
@@ -1572,11 +1602,16 @@ int main(int argc, char **argv) {
   peek_req peeks[MAX_PEEKS];
   int peek_count = 0;
   int allow_no_namespaces = 0;
+  int guard_heap = 0;
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "--allow-no-namespaces") == 0) {
       allow_no_namespaces = 1;
+      continue;
+    }
+    if (strcmp(a, "--guard-heap") == 0) {
+      guard_heap = 1;
       continue;
     }
     if (i + 1 >= argc) return fail(2, "usage", a);
@@ -1671,6 +1706,12 @@ int main(int argc, char **argv) {
   }
 
   if (elf_path == NULL) return fail(2, "usage", "--elf is required");
+  if (guard_heap) {
+    if (!dynamic_pie_mode) return fail(2, "usage", "--guard-heap requires --elf-mode dynamic-pie");
+    if (resolve_dbg_sibling_guard_heap(g_dbg_guard_heap_path, sizeof g_dbg_guard_heap_path) != 0) {
+      return fail(2, "guard-heap-unavailable", "libguest-guard-alloc.so not found beside guest-debug");
+    }
+  }
   (void)step_from_addr;
   (void)step_from_relative;
 
@@ -1815,7 +1856,13 @@ int main(int argc, char **argv) {
         dyn_argv[ai + 1] = (char *)guest_argv[ai];
       }
       dyn_argv[1 + (guest_argc < MAX_ARGV ? guest_argc : MAX_ARGV)] = NULL;
-      char *dyn_envp[1] = {NULL};
+      char preload_env[PATH_MAX + 16];
+      char *dyn_envp[2] = {NULL, NULL};
+      if (g_dbg_guard_heap_path[0] != '\0') {
+        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", g_dbg_guard_heap_path);
+        if (pn <= 0 || (size_t)pn >= sizeof preload_env) _exit(125);
+        dyn_envp[0] = preload_env;
+      }
 #ifdef SYS_execveat
       syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
 #endif

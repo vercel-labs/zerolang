@@ -5443,9 +5443,14 @@ function traceElfCommand(args: Args): number {
       return usageError("trace-elf --elf-mode must be strict, static-pie, or dynamic-pie");
     }
   }
+  const guardHeap = hasFlag(args, "guard-heap");
+  if (guardHeap && elfMode !== "dynamic-pie") {
+    return usageError("trace-elf --guard-heap requires --elf-mode dynamic-pie");
+  }
   const report = runTraceElf({
     elfPath,
     elfMode,
+    guardHeap,
     projectDir: flagValue(args, "project"),
     unverified: hasFlag(args, "unverified"),
     targetArch,

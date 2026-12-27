@@ -73,6 +73,7 @@ export type TracePredictionResult = {
 export type TraceElfOptions = {
   readonly elfPath: string;
   readonly elfMode?: ElfMode;
+  readonly guardHeap?: boolean;
   readonly projectDir?: string | null;
   readonly unverified?: boolean;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64" | null;
@@ -761,6 +762,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
   const reply = runGuestDebug({
     elf: elfBytes,
     elfMode: opts.elfMode,
+    guardHeap: opts.guardHeap === true,
     argv: opts.argv,
     stdin: opts.stdin,
     targetArch,

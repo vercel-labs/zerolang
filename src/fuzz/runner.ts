@@ -52,8 +52,10 @@ import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 export type FuzzOptions = {
   /** The whole program, as read from disk. */
   elf: Uint8Array;
-  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"` / `"dynamic-pie"`). */
   elfMode?: ElfMode;
+  /** Opt-in guard-page / PROT_NONE-on-free quarantine allocator for dynamic-PIE binaries. */
+  guardHeap?: boolean;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
   maxVirtualBytes?: number;
   /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
@@ -285,6 +287,7 @@ function guestFixturePath(options: FuzzOptions, dir: string, name: string): stri
   const probe: RunReply = runElf({
     elf: options.elf,
     elfMode: options.elfMode,
+    guardHeap: options.guardHeap === true,
     maxVirtualBytes: options.maxVirtualBytes,
     allowAdvisoryRss: options.allowAdvisoryRss,
     cgroupRoot: options.cgroupRoot,
@@ -322,6 +325,7 @@ function runCase(
   const reply = runElf({
     elf: options.elf,
     elfMode: options.elfMode,
+    guardHeap: options.guardHeap === true,
     maxVirtualBytes: options.maxVirtualBytes,
     allowAdvisoryRss: options.allowAdvisoryRss,
     cgroupRoot: options.cgroupRoot,
