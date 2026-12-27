@@ -3,6 +3,7 @@
  * verbatim bytes, enforces declared DAG call edges, and discharges compositional
  * contracts via `verifyLeaf` with `CallContext` on `linux-x86_64` and `linux-aarch64`.
  */
+import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { archById, type ArchId } from "../arch/descriptor.ts";
@@ -16,6 +17,8 @@ import {
   MAX_CLOSURE_BYTES,
   MAX_CLOSURE_EDGES,
   MAX_CLOSURE_SLOTS,
+  MAX_CLOSURE_SLOT_CONTRACT_BYTES,
+  MAX_CLOSURE_SLOT_HEX_BYTES,
   validateClosureManifest,
   type ClosureEdgeSpec,
   type ClosureManifest,
@@ -31,6 +34,8 @@ export {
   MAX_CLOSURE_BYTES,
   MAX_CLOSURE_EDGES,
   MAX_CLOSURE_SLOTS,
+  MAX_CLOSURE_SLOT_CONTRACT_BYTES,
+  MAX_CLOSURE_SLOT_HEX_BYTES,
   validateClosureManifest,
   type ClosureEdgeSpec,
   type ClosureManifest,
@@ -84,7 +89,27 @@ function readSealedFile(
  */
 export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
   const absDir = resolve(bundleDir);
-  const val = validateBundleDir(absDir);
+  let rootReal: string;
+  try {
+    const dirSt = lstatSync(absDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+      return {
+        ok: false,
+        code: "bundle-invalid",
+        slot_id: null,
+        message: "closure bundle directory must be a non-symlink directory",
+      };
+    }
+    rootReal = realpathSync(absDir);
+  } catch (error) {
+    return {
+      ok: false,
+      code: "bundle-invalid",
+      slot_id: null,
+      message: (error as Error).message,
+    };
+  }
+  const val = validateBundleDir(rootReal);
   if (!val.ok || val.bundleDigest === null) {
     const first = val.errors[0];
     return {
@@ -95,7 +120,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     };
   }
 
-  const manifestLoaded = readContainedRegularFile(absDir, join(absDir, "manifest.json"));
+  const manifestLoaded = readContainedRegularFile(rootReal, join(rootReal, "manifest.json"));
   if (manifestLoaded.ok === false) {
     return { ok: false, code: "bundle-invalid", slot_id: null, message: manifestLoaded.message };
   }
@@ -109,10 +134,15 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     return { ok: false, code: "bundle-invalid", slot_id: null, message: `${first.path}: ${first.message}` };
   }
   const manifest = manifestCheck.value;
-  const manifestDigest =
-    manifest.schema === "zerolang-manifest-v2"
-      ? computeBundleDigest(manifest.files, manifest.kind)
-      : computeBundleDigest(manifest.files);
+  if (manifest.schema !== "zerolang-manifest-v2" || manifest.kind !== "set") {
+    return {
+      ok: false,
+      code: "bundle-invalid",
+      slot_id: null,
+      message: 'closure.json requires a zerolang-manifest-v2 bundle with kind "set"',
+    };
+  }
+  const manifestDigest = computeBundleDigest(manifest.files, manifest.kind);
   if (manifestDigest !== val.bundleDigest) {
     return {
       ok: false,
@@ -127,7 +157,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     sealedDigests.set(entry.path, entry.sha256);
   }
 
-  const closureLoaded = readSealedFile(absDir, CLOSURE_FILENAME, sealedDigests);
+  const closureLoaded = readSealedFile(rootReal, CLOSURE_FILENAME, sealedDigests);
   if (closureLoaded.ok === false) {
     return {
       ok: false,
@@ -185,9 +215,17 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
 
   for (let i = 0; i < closure.slots.length; i++) {
     const slot = closure.slots[i]!;
-    const cLoaded = readSealedFile(absDir, slot.contract, sealedDigests);
+    const cLoaded = readSealedFile(rootReal, slot.contract, sealedDigests);
     if (cLoaded.ok === false) {
       return { ok: false, code: cLoaded.code, slot_id: slot.slot_id, message: cLoaded.message };
+    }
+    if (cLoaded.data.length > MAX_CLOSURE_SLOT_CONTRACT_BYTES) {
+      return {
+        ok: false,
+        code: "contract-invalid",
+        slot_id: slot.slot_id,
+        message: `${slot.contract} (${String(cLoaded.data.length)} B) exceeds ${String(MAX_CLOSURE_SLOT_CONTRACT_BYTES)} B cap`,
+      };
     }
     const cParsed = parseJson(cLoaded.data.toString("utf8"));
     if (!cParsed.ok) {
@@ -237,9 +275,17 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       };
     }
 
-    const hLoaded = readSealedFile(absDir, slot.code_hex, sealedDigests);
+    const hLoaded = readSealedFile(rootReal, slot.code_hex, sealedDigests);
     if (hLoaded.ok === false) {
       return { ok: false, code: hLoaded.code, slot_id: slot.slot_id, message: hLoaded.message };
+    }
+    if (hLoaded.data.length > MAX_CLOSURE_SLOT_HEX_BYTES) {
+      return {
+        ok: false,
+        code: "hex-invalid",
+        slot_id: slot.slot_id,
+        message: `${slot.code_hex} (${String(hLoaded.data.length)} B) exceeds ${String(MAX_CLOSURE_SLOT_HEX_BYTES)} B cap`,
+      };
     }
     const parsedHex = parseHexInput(hLoaded.data.toString("utf8"));
     if (parsedHex.ok === false) {

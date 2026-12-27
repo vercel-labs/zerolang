@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
   CLOSURE_SCHEMA,
+  MAX_CLOSURE_BYTES,
+  MAX_CLOSURE_SLOT_CONTRACT_BYTES,
+  MAX_CLOSURE_SLOT_HEX_BYTES,
   validateClosureManifest,
   verifyClosureBundle,
 } from "../src/catalog/closure.ts";
@@ -726,5 +729,165 @@ test("validateClosureManifest stops before graph walk on oversized/undeclared ed
       assert.equal(hugeSlotsRes.errors.length, 1);
       assert.match(hugeSlotsRes.errors[0]!.message, /exceeds maximum/);
     }
+  }
+
+  // Canonical user-space VA range overflow (`base_va + total_bytes > 0x7fffffff_f000`) fails closed.
+  const vaOverflowRaw = parseJson(
+    JSON.stringify({
+      schema: CLOSURE_SCHEMA,
+      id: "demo/va_overflow",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x7fffffff_0000,
+      total_bytes: 0x40000,
+      slots: [
+        {
+          slot_id: "s0",
+          offset: 0,
+          capacity: 16,
+          code_hex: "src/x86_64/s0.hex",
+          contract: "contracts/s0.json",
+          entry_offsets: [0],
+        },
+      ],
+      edges: [],
+    }),
+  );
+  assert.equal(vaOverflowRaw.ok, true);
+  if (vaOverflowRaw.ok) {
+    const vaRes = validateClosureManifest(vaOverflowRaw.value);
+    assert.equal(vaRes.ok, false);
+    if (!vaRes.ok) {
+      assert.equal(vaRes.errors.some((e) => e.message.includes("canonical user-space")), true);
+    }
+  }
+});
+
+test("closure validation caps closure.json/slot files in both validateBundleDir and verifyClosureBundle and rejects symlinked bundle roots", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-closure-hardening-"));
+  const roSha = "sha256:" + "d".repeat(64);
+  const writeSealedFiles = (
+    dir: string,
+    id: string,
+    version: string,
+    files: Record<string, string>,
+  ): void => {
+    mkdirSync(dir, { recursive: true });
+    const filesMap: Record<string, string> = {};
+    for (const [rel, text] of Object.entries(files)) {
+      const full = join(dir, rel);
+      mkdirSync(join(full, ".."), { recursive: true });
+      const buf = Buffer.from(text, "utf8");
+      writeFileSync(full, buf);
+      filesMap[rel] = sha256Buffer(buf);
+    }
+    const entries = Object.entries(filesMap).map(([path, sha256]) => ({ path, sha256 }));
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-manifest-v2",
+          kind: "set",
+          id,
+          version,
+          files: filesMap,
+          bundle_digest: computeBundleDigest(entries, "set"),
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+  };
+  try {
+    const leafBytes = [0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    const leafContract = makeX64Contract("demo/s0", leafBytes, 0, 8, 255, roSha);
+    const closureObj = {
+      schema: CLOSURE_SCHEMA,
+      id: "demo/hardening",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x401000,
+      total_bytes: 0x100,
+      slots: [
+        {
+          slot_id: "s0",
+          offset: 0,
+          capacity: 0x100,
+          code_hex: "src/x86_64/s0.hex",
+          contract: "contracts/s0.json",
+          entry_offsets: [0],
+        },
+      ],
+      edges: [],
+    };
+
+    // 1. Oversized closure.json (> MAX_CLOSURE_BYTES) fails in validateBundleDir without a bogus "not sealed" error.
+    const bigClDir = join(tmp, "big-closure");
+    writeSealedFiles(bigClDir, "demo/hardening", "0.0.0", {
+      "intent.md": "# demo\n",
+      "closure.json": " ".repeat(MAX_CLOSURE_BYTES + 128) + JSON.stringify(closureObj),
+      "src/x86_64/s0.hex": toHexLines(leafBytes),
+      "contracts/s0.json": JSON.stringify(leafContract),
+    });
+    const bigClVal = validateBundleDir(bigClDir);
+    assert.equal(bigClVal.ok, false);
+    assert.equal(bigClVal.errors.some((e) => e.message.includes("exceeds") && e.path === "files.closure.json"), true);
+    assert.equal(bigClVal.errors.some((e) => e.message.includes("not sealed")), false);
+
+    // 2. Oversized slot.contract (> MAX_CLOSURE_SLOT_CONTRACT_BYTES) fails closed before JSON parsing.
+    const bigContractDir = join(tmp, "big-contract");
+    writeSealedFiles(bigContractDir, "demo/hardening", "0.0.0", {
+      "intent.md": "# demo\n",
+      "closure.json": JSON.stringify(closureObj),
+      "src/x86_64/s0.hex": toHexLines(leafBytes),
+      "contracts/s0.json": " ".repeat(MAX_CLOSURE_SLOT_CONTRACT_BYTES + 128) + JSON.stringify(leafContract),
+    });
+    const bigContractRes = verifyClosureBundle(bigContractDir);
+    assert.equal(bigContractRes.ok, false);
+    if (!bigContractRes.ok) {
+      assert.equal(bigContractRes.code, "contract-invalid");
+      assert.match(bigContractRes.message, /exceeds/);
+    }
+
+    // 3. Oversized slot.code_hex (> MAX_CLOSURE_SLOT_HEX_BYTES) fails closed before hex parsing.
+    const bigHexDir = join(tmp, "big-hex");
+    writeSealedFiles(bigHexDir, "demo/hardening", "0.0.0", {
+      "intent.md": "# demo\n",
+      "closure.json": JSON.stringify(closureObj),
+      "src/x86_64/s0.hex": " ".repeat(MAX_CLOSURE_SLOT_HEX_BYTES + 128) + toHexLines(leafBytes),
+      "contracts/s0.json": JSON.stringify(leafContract),
+    });
+    const bigHexRes = verifyClosureBundle(bigHexDir);
+    assert.equal(bigHexRes.ok, false);
+    if (!bigHexRes.ok) {
+      assert.equal(bigHexRes.code, "hex-invalid");
+      assert.match(bigHexRes.message, /exceeds/);
+    }
+
+    // 4. Valid bundle passes via direct path and via symlinked ancestor dir, but symlinked bundle root is refused.
+    const realParent = join(tmp, "real-parent");
+    const goodDir = join(realParent, "good");
+    writeSealedFiles(goodDir, "demo/hardening", "0.0.0", {
+      "intent.md": "# demo\n",
+      "closure.json": JSON.stringify(closureObj),
+      "src/x86_64/s0.hex": toHexLines(leafBytes),
+      "contracts/s0.json": JSON.stringify(leafContract),
+    });
+    const parentSym = join(tmp, "parent-sym");
+    symlinkSync(realParent, parentSym);
+    const viaAncestorRes = verifyClosureBundle(join(parentSym, "good"));
+    assert.equal(viaAncestorRes.ok, true, JSON.stringify(viaAncestorRes));
+
+    const rootSym = join(tmp, "root-sym");
+    symlinkSync(goodDir, rootSym);
+    const rootSymRes = verifyClosureBundle(rootSym);
+    assert.equal(rootSymRes.ok, false);
+    if (!rootSymRes.ok) {
+      assert.equal(rootSymRes.code, "bundle-invalid");
+      assert.match(rootSymRes.message, /non-symlink directory/);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

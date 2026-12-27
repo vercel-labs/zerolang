@@ -11,7 +11,7 @@ import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
-import { CLOSURE_FILENAME, validateClosureManifest, type ClosureManifest } from "./closure-schema.ts";
+import { CLOSURE_FILENAME, MAX_CLOSURE_BYTES, validateClosureManifest, type ClosureManifest } from "./closure-schema.ts";
 import { DATA_PACK_FILENAME, validateDataPack, type DataPackManifest } from "./data-pack.ts";
 import { validateDepsManifest } from "./deps.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
@@ -457,6 +457,11 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
           path: "files.closure.json",
           message: 'closure.json is only valid inside a zerolang-manifest-v2 bundle with kind "set"',
         });
+      } else if (data.length > MAX_CLOSURE_BYTES) {
+        issues.push({
+          path: "files.closure.json",
+          message: `closure.json (${String(data.length)} B) exceeds ${String(MAX_CLOSURE_BYTES)} B cap`,
+        });
       } else {
         const clParsed = parseJson(data.toString("utf8"));
         if (!clParsed.ok) {
@@ -710,7 +715,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
-  } else {
+  } else if (!sealedPathSet.has(CLOSURE_FILENAME)) {
     let unsealedClosure = false;
     try {
       lstatSync(join(dirPath, CLOSURE_FILENAME));

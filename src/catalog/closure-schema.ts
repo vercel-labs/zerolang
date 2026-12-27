@@ -17,8 +17,11 @@ import type { SchemaIssue, ValidationResult } from "./schema.ts";
 export const CLOSURE_SCHEMA = "zerolang-closure-v1";
 export const CLOSURE_FILENAME = "closure.json";
 export const MAX_CLOSURE_BYTES = 262_144; // 256 KiB
+export const MAX_CLOSURE_SLOT_CONTRACT_BYTES = MAX_CLOSURE_BYTES; // 256 KiB
+export const MAX_CLOSURE_SLOT_HEX_BYTES = MAX_CLOSURE_BYTES * 4; // 1 MiB
 export const MAX_CLOSURE_SLOTS = 64;
 export const MAX_CLOSURE_EDGES = 256;
+const MAX_CANONICAL_USER_VA_END = 0x7fffffff_f000;
 
 const CLOSURE_ID_RE = /^[a-z][a-z0-9_-]*\/[a-z][a-z0-9_]*$/;
 const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -108,6 +111,12 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
     errors.push({
       path: "total_bytes",
       message: `total_bytes must be a multiple of 16 in [16, ${String(MAX_CLOSURE_BYTES)}]`,
+    });
+  }
+  if (baseVa !== null && totalBytes !== null && baseVa + totalBytes > MAX_CANONICAL_USER_VA_END) {
+    errors.push({
+      path: "base_va",
+      message: "closure VA range [base_va, base_va + total_bytes) exceeds canonical user-space address ceiling",
     });
   }
 
@@ -271,7 +280,7 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
       }
     }
 
-    if (!hasInvalidEdge && edges.length > 0 && slots.length > 0) {
+    if (errors.length === 0 && !hasInvalidEdge && edges.length > 0 && slots.length > 0) {
       // Iterative 3-color DFS capped by declared slot count (never recurses on untrusted edges).
       const maxNodes = slots.length;
       const color = new Map<string, number>();
