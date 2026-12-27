@@ -38,6 +38,8 @@ function buildStrippedGoElf(opts: {
   reachableTrap?: boolean;
   immEndingC3Cc?: boolean;
   forwardCallBeforeRet?: boolean;
+  indirectJumpTrailingCc?: boolean;
+  overlapPclnHeader?: boolean;
   dynsymIfunc?: boolean;
 } = {}): Uint8Array {
   const arch = opts.arch ?? "x86_64";
@@ -67,6 +69,11 @@ function buildStrippedGoElf(opts: {
     buf[textOff + 3] = 0x01;
     buf[textOff + 4] = 0xc3;
     for (let k = 5; k < rawSpan; k++) buf[textOff + k] = 0xcc;
+  } else if (opts.indirectJumpTrailingCc) {
+    // `jmp rax` (`ff e0`) + 14 bytes `0xcc` -> indirect jump MUST NOT trim trailing padding!
+    buf[textOff + 0] = 0xff;
+    buf[textOff + 1] = 0xe0;
+    for (let k = 2; k < rawSpan; k++) buf[textOff + k] = 0xcc;
   } else if (opts.forwardCallBeforeRet) {
     // `call +0x100` (`e8 00 01 00 00`) + `ret` (`c3`) + 10 bytes `0xcc` -> forward external call MUST still trim trailing padding!
     buf[textOff + 0] = 0xe8;
@@ -112,8 +119,8 @@ function buildStrippedGoElf(opts: {
   buf[roOff + 7] = 8;
   w64(buf, roOff + 8, opts.nonMonotonicFtab ? 2 : 1); // nfunc
   w64(buf, roOff + 24, opts.textStartHeader ?? 0);
-  w64(buf, roOff + 32, 0x50); // funcnameOffset
-  w64(buf, roOff + 64, 0x80); // pclnOffset
+  w64(buf, roOff + 32, opts.overlapPclnHeader ? 16 : 0x50); // funcnameOffset
+  w64(buf, roOff + 64, opts.overlapPclnHeader ? 16 : 0x80); // pclnOffset
 
   // funcname table at roOff + 0x50: "main.SumBytes\0"
   const fnName = "main.SumBytes\0";
@@ -309,6 +316,22 @@ test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArc
     const s = resolveElfSymbol(fwdCall, pFwd.elf, "main.SumBytes");
     assert.equal(s.ok, true);
     if (s.ok) assert.equal(s.resolved.size, 6);
+  }
+
+  // 8. Security regressions: indirect jump MUST NOT trim trailing padding; pcln header overlap fails closed.
+  const indJmp = buildStrippedGoElf({ arch: "x86_64", indirectJumpTrailingCc: true });
+  const pInd = parseForeignElf(indJmp);
+  assert.equal(pInd.ok, true);
+  if (pInd.ok) {
+    const s = resolveElfSymbol(indJmp, pInd.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) assert.equal(s.resolved.size, 16);
+  }
+  const overlapHdr = parseForeignElf(buildStrippedGoElf({ arch: "x86_64", overlapPclnHeader: true }));
+  assert.equal(overlapHdr.ok, true);
+  if (overlapHdr.ok) {
+    assert.equal(overlapHdr.elf.sourceTable, "none");
+    assert.equal(overlapHdr.elf.symbols.length, 0);
   }
 });
 

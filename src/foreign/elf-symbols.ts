@@ -874,7 +874,9 @@ function parseGoPclntabSection(
     pclnOffset === null ||
     nfunc <= 0 ||
     nfunc > MAX_ELF_SYMS ||
+    funcnameOffset < GOPCLNTAB_HEADER_BYTES ||
     funcnameOffset >= pclnSec.size ||
+    pclnOffset < GOPCLNTAB_HEADER_BYTES ||
     pclnOffset >= pclnSec.size
   ) {
     return null;
@@ -924,7 +926,7 @@ function parseGoPclntabSection(
     }
     prevEndOff = nextEntryOff;
     if (nextEntryOff === entryOff) continue;
-    if (funcOff > pclnTailSize - 8) {
+    if (funcOff < ftabBytes || funcOff > pclnTailSize - 8) {
       return null;
     }
     const fEntryOff = readU32(bytes, ftabBase + funcOff);
@@ -1359,26 +1361,39 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
           if (symbols.length === 0) {
             symbols = goSyms;
           } else {
-            // Preserve STT_GNU_IFUNC markers stickily so merging `.gopclntab` can never drop an
-            // IFUNC refusal on any symbol or virtual address marked IFUNC in `.dynsym`.
+            // Preserve STT_GNU_IFUNC markers stickily (by both VA and symbol name, and before
+            // filling MAX_ELF_SYMS) so merging `.gopclntab` can never drop or evict an IFUNC refusal.
             const ifuncVaddrs = new Set<number>();
+            const ifuncNames = new Set<string>();
+            const seen = new Set<string>();
+            const merged: ElfSymbolEntry[] = [];
             for (let i = 0; i < symbols.length; i++) {
               const s = symbols[i] as ElfSymbolEntry;
               if (s.kind === "ifunc") {
                 ifuncVaddrs.add(s.vaddr);
+                ifuncNames.add(s.name);
+                const key = s.name + "@" + String(s.vaddr);
+                if (!seen.has(key) && merged.length < MAX_ELF_SYMS) {
+                  seen.add(key);
+                  merged.push(s);
+                }
               }
             }
-            const seen = new Set<string>();
-            const merged: ElfSymbolEntry[] = [];
-            for (let i = 0; i < goSyms.length; i++) {
+            for (let i = 0; i < goSyms.length && merged.length < MAX_ELF_SYMS; i++) {
               const g = goSyms[i] as ElfSymbolEntry;
-              const entry: ElfSymbolEntry = ifuncVaddrs.has(g.vaddr) ? { ...g, kind: "ifunc" } : g;
-              seen.add(entry.name + "@" + String(entry.vaddr));
-              merged.push(entry);
+              const isIfunc = ifuncVaddrs.has(g.vaddr) || ifuncNames.has(g.name);
+              const entry: ElfSymbolEntry = isIfunc ? { ...g, kind: "ifunc" } : g;
+              const key = entry.name + "@" + String(entry.vaddr);
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(entry);
+              }
             }
-            for (let i = 0; i < symbols.length; i++) {
+            for (let i = 0; i < symbols.length && merged.length < MAX_ELF_SYMS; i++) {
               const s = symbols[i] as ElfSymbolEntry;
-              if (!seen.has(s.name + "@" + String(s.vaddr)) && merged.length < MAX_ELF_SYMS) {
+              const key = s.name + "@" + String(s.vaddr);
+              if (!seen.has(key)) {
+                seen.add(key);
                 merged.push(s);
               }
             }
@@ -1518,11 +1533,14 @@ function trimUnreachableX64Int3Padding(codeBytes: number[], vaddr: number): numb
   const insns = dec.insns;
   const term = insns[insns.length - 1] as DecodedInsn;
   if (term.offset + term.length !== trimEnd) return codeBytes;
-  if (term.opClass !== "ret" && term.opClass !== "jmp" && term.opClass !== "jmp_indirect") {
+  if (term.opClass !== "ret" && term.opClass !== "jmp") {
     return codeBytes;
   }
   for (let i = 0; i < insns.length; i++) {
     const ins = insns[i] as DecodedInsn;
+    if (ins.opClass === "jmp_indirect") {
+      return codeBytes;
+    }
     if (ins.branchTarget !== null && ins.branchTarget >= trimEnd && ins.branchTarget < codeBytes.length) {
       return codeBytes;
     }
