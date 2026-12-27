@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0",
+      "params": {
+        "c": 48
+      },
+      "returns": {
+        "nibble": 0
+      }
+    },
+    {
+      "name": "vec_1",
+      "params": {
+        "c": 57
+      },
+      "returns": {
+        "nibble": 9
+      }
+    },
+    {
+      "name": "vec_2",
+      "params": {
+        "c": 65
+      },
+      "returns": {
+        "nibble": 10
+      }
+    },
+    {
+      "name": "vec_3",
+      "params": {
+        "c": 70
+      },
+      "returns": {
+        "nibble": 15
+      }
+    },
+    {
+      "name": "vec_4",
+      "params": {
+        "c": 97
+      },
+      "returns": {
+        "nibble": 10
+      }
+    },
+    {
+      "name": "vec_5",
+      "params": {
+        "c": 102
+      },
+      "returns": {
+        "nibble": 15
+      }
+    },
+    {
+      "name": "vec_6",
+      "params": {
+        "c": 47
+      },
+      "returns": {
+        "nibble": -1
+      }
+    },
+    {
+      "name": "vec_7",
+      "params": {
+        "c": 71
+      },
+      "returns": {
+        "nibble": -1
+      }
+    },
+    {
+      "name": "vec_8",
+      "params": {
+        "c": 103
+      },
+      "returns": {
+        "nibble": -1
+      }
+    },
+    {
+      "name": "vec_9",
+      "params": {
+        "c": 0
+      },
+      "returns": {
+        "nibble": -1
+      }
+    }
+  ]
+}
