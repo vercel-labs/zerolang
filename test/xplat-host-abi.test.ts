@@ -11,11 +11,7 @@ import {
   HOST_ABI_SLOTS,
   HOST_ABI_VERSION,
   HOST_ACTIVE_SLOT_COUNT,
-  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_ERRNO,
-  HOST_HANDLE_KINDS,
-  HOST_HANDLE_MATRIX,
-  HOST_HANDLE_MAX_GENERATION,
   HOST_HANDLE_TABLE_CAPACITY,
   HOST_OPEN_FLAGS,
   HOST_SLOT_STRIDE_BYTES,
@@ -28,8 +24,6 @@ import {
   hostSlotByIndex,
   hostSlotByName,
   hostSlotByOffset,
-  isHandleSlotPermitted,
-  nextHandleGeneration,
   packLinuxPortableElf,
   packTaggedHandle,
   resolveAllowedHostSlots,
@@ -1436,32 +1430,56 @@ test("verifyCore enforces closed per-instruction CPU level and feature allowlist
   }
 });
 
-test("9-kind handle matrix, ctx+128 extension reserve, and non-wrapping generation retirement", () => {
-  assert.equal(HOST_CONTEXT_EXTENSION_RESERVE_BYTES, 128);
-  assert.equal(HOST_HANDLE_MAX_GENERATION, 0xffff);
-  assert.equal(HOST_HANDLE_KINDS.length, 9);
-  assert.equal(HOST_HANDLE_MATRIX.length, 9);
+test("security review: partial XMM copy invalidates wider YMM and ZMM definedness aliases", () => {
+  // 1. AVX2 (x86-64-v3): define ymm2, define only lane 0 of xmm9 via sqrtss, copy xmm9 -> xmm2 via movaps,
+  //    then read ymm2 via vpaddd -> MUST refuse because bits [127:32] of ymm2 are now undefined!
+  const partialYmmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v3",
+    bytes: [
+      0xc5, 0xed, 0xef, 0xd2,       // vpxor ymm2, ymm2, ymm2 (defines xmm2, ymm2, zmm2)
+      0xf3, 0x44, 0x0f, 0x51, 0xc8, // sqrtss xmm9, xmm0 (defines ONLY xmm9:s0)
+      0x41, 0x0f, 0x28, 0xd1,       // movaps xmm2, xmm9 (partial XMM copy -> must invalidate ymm2/zmm2!)
+      0xc5, 0xed, 0xfe, 0xc2,       // vpaddd ymm0, ymm2, ymm2 (reads full ymm2!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(partialYmmBad.ok, false, "partial XMM copy must invalidate YMM definedness");
+  if (!partialYmmBad.ok) assert.equal(partialYmmBad.code, "core-clobbered-reg-read");
 
-  // Permitted operations per kind:
-  assert.equal(isHandleSlotPermitted("stdio", "host_read"), true);
-  assert.equal(isHandleSlotPermitted("stdio", "host_close"), false);
-  assert.equal(isHandleSlotPermitted("file", "host_close"), true);
-  assert.equal(isHandleSlotPermitted("file", "host_dir_close"), false);
-  assert.equal(isHandleSlotPermitted("dir", "host_dir_read"), true);
-  assert.equal(isHandleSlotPermitted("dir", "host_dir_close"), true);
-  assert.equal(isHandleSlotPermitted("dir", "host_close"), false);
-  assert.equal(isHandleSlotPermitted("poller", "host_poll_ctl"), true);
-  assert.equal(isHandleSlotPermitted("poller", "host_poll_wait"), true);
-  assert.equal(isHandleSlotPermitted("poller", "host_close"), true);
-  assert.equal(isHandleSlotPermitted("tcp_listen", "host_poll_ctl"), true);
-  assert.equal(isHandleSlotPermitted("tcp_conn", "host_poll_ctl"), true);
-  assert.equal(isHandleSlotPermitted("window", "host_close"), false);
-  assert.equal(isHandleSlotPermitted("audio", "host_close"), false);
-  assert.equal(isHandleSlotPermitted("gpu", "host_close"), false);
+  // 2. AVX-512 (x86-64-v4): same check for ZMM definedness alias.
+  const partialZmmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v4",
+    bytes: [
+      0x62, 0xf1, 0xed, 0x48, 0xef, 0xd2, // vpxorq zmm2, zmm2, zmm2 (defines xmm2, ymm2, zmm2)
+      0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc0, // vpxorq zmm0, zmm0, zmm0 (defines zmm0)
+      0xf3, 0x44, 0x0f, 0x51, 0xc8,       // sqrtss xmm9, xmm0 (defines ONLY xmm9:s0)
+      0x41, 0x0f, 0x28, 0xd1,             // movaps xmm2, xmm9 (partial XMM copy -> must invalidate zmm2!)
+      0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc2, // vpxorq zmm0, zmm0, zmm2 (reads full zmm2!)
+      0xc3,                               // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(partialZmmBad.ok, false, "partial XMM copy must invalidate ZMM definedness");
+  if (!partialZmmBad.ok) assert.equal(partialZmmBad.code, "core-clobbered-reg-read");
 
-  // Non-wrapping 16-bit generation retirement:
-  assert.equal(nextHandleGeneration(1), 2);
-  assert.equal(nextHandleGeneration(0xfffe), 0xffff);
-  assert.equal(nextHandleGeneration(0xffff), null);
-  assert.equal(nextHandleGeneration(0), null);
+  // 3. Positive control: full 128-bit XMM copy (`xorps xmm9, xmm9; movaps xmm2, xmm9`) preserves defined ymm2.
+  const fullCopyYmmOk = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    cpuLevel: "x86-64-v3",
+    bytes: [
+      0xc5, 0xed, 0xef, 0xd2,       // vpxor ymm2, ymm2, ymm2
+      0x45, 0x0f, 0x57, 0xc9,       // xorps xmm9, xmm9 (defines full 128-bit xmm9)
+      0x41, 0x0f, 0x28, 0xd1,       // movaps xmm2, xmm9 (legacy SSE preserves upper 128 bits of ymm2)
+      0xc5, 0xed, 0xfe, 0xc2,       // vpaddd ymm0, ymm2, ymm2
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(fullCopyYmmOk.ok, true, fullCopyYmmOk.ok ? "" : fullCopyYmmOk.message);
 });

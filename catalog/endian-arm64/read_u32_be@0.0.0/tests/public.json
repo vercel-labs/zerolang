@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "00000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "00000001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "buf": "80000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 2147483648
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "buf": "ffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 4294967295
+      }
+    },
+    {
+      "name": "ordered_bytes",
+      "buffers": {
+        "buf": "01020304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 16909060
+      }
+    },
+    {
+      "name": "deadbeef",
+      "buffers": {
+        "buf": "deadbeef"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 3735928559
+      }
+    },
+    {
+      "name": "unaligned_offset_1",
+      "buffers": {
+        "buf": "ff12345678aa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 305419896
+      }
+    },
+    {
+      "name": "unaligned_offset_3",
+      "buffers": {
+        "buf": "112233a0b0c0d044"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 3,
+          "len": 4
+        }
+      },
+      "returns": {
+        "value": 2695938256
+      }
+    }
+  ]
+}
