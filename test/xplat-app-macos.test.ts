@@ -88,6 +88,36 @@ test("ZLAPPV1 packer enforces verifyWriteSafety fail-closed and refuses unverifi
   const badTrunc = verifyAppPayloadV1(packed.payload.subarray(0, 32));
   assert.equal(badTrunc.ok, false);
   if (!badTrunc.ok) assert.equal(badTrunc.code, "app-payload-truncated");
+
+  // Positive + Negative 4 (`r5064426017`): AArch64 core passing `core+0x40000` rodata to `host_write`
+  // MUST pass when within `rodata.length` (4 B) and FAIL CLOSED when exceeding `rodata.length` (8 B)
+  // or when targeting legacy `core+0x14000`!
+  // adrp x1, +0x40000 (64 pages: immhi=16, immlo=0 -> 0x90000201 -> 01 02 00 90)
+  // mov x0, #1 (20 00 80 d2); mov x2, #4 (82 00 80 d2); bl host_write(2); mov x0, #0; bl host_exit(0)
+  const roWrite4 = [
+    0x01, 0x02, 0x00, 0x90, // adrp x1, +0x40000
+    0x20, 0x00, 0x80, 0xd2, // mov x0, #1
+    0x82, 0x00, 0x80, 0xd2, // mov x2, #4
+    ...armBl(12, slotOffset(2)),
+    0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+    ...armBl(20, slotOffset(0)),
+  ];
+  const rRoOk = packAppPayloadV1({ coreBytes: roWrite4, rodataBytes: rodata, allowedSlotIndices: [0, 2] });
+  assert.equal(rRoOk.ok, true, rRoOk.ok ? "" : rRoOk.message);
+
+  // Over-reading 8 B past 4 B rodata fails closed!
+  const roWrite8 = [...roWrite4];
+  roWrite8[8] = 0x02; // mov x2, #8 (0xd2800102 -> 02 01 80 d2)
+  roWrite8[9] = 0x01;
+  const rRoOver = packAppPayloadV1({ coreBytes: roWrite8, rodataBytes: rodata, allowedSlotIndices: [0, 2] });
+  assert.equal(rRoOver.ok, false);
+
+  // Legacy `core+0x14000` (20 pages -> immhi=5 -> 0x900000a1 -> a1 00 00 90) fails closed!
+  const roLegacy = [...roWrite4];
+  roLegacy[0] = 0xa1;
+  roLegacy[1] = 0x00;
+  const rRoLegacy = packAppPayloadV1({ coreBytes: roLegacy, rodataBytes: rodata, allowedSlotIndices: [0, 2] });
+  assert.equal(rRoLegacy.ok, false);
 });
 
 test("verifyPinnedTemplateImage enforces pinned template SHA-256 and strict byte-for-byte re-derivation", () => {

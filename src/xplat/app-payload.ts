@@ -131,11 +131,14 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   }
 
   // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
+  // Uses exact `xplat-gui-v1` rodata placement (`core + 0x40000`) and actual mapped rodata byte length.
   const ws = verifyWriteSafety({
     isa: "aarch64",
     bytes: Array.from(core),
     allowedHostSlots: baseSlotNames,
     entryMode: "core-program",
+    rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
+    rodataLimitBytes: rodata.length,
   });
   if (!ws.ok) {
     return {
