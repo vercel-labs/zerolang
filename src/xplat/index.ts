@@ -35,6 +35,23 @@ export {
 } from "./targets.ts";
 
 export {
+  APP_PAYLOAD_ACTIVE_SLOTS,
+  APP_PAYLOAD_FLAGS,
+  APP_PAYLOAD_HEADER_BYTES,
+  APP_PAYLOAD_MAGIC,
+  APP_PAYLOAD_MAX_CORE_BYTES,
+  APP_PAYLOAD_MAX_RODATA_BYTES,
+  APP_PAYLOAD_VERSION,
+  APP_SUB_OP_BITS,
+  packAppPayloadV1,
+  verifyAppPayloadV1,
+  verifyPinnedTemplateImage,
+  type PackAppPayloadOptions,
+  type PackAppPayloadResult,
+  type VerifyAppPayloadResult,
+} from "./app-payload.ts";
+
+export {
   PORTABLE_RECEIPT_SCHEMA,
   VERIFIED_SUBJECT_SCHEMA,
   canonicalizeHostSlots,

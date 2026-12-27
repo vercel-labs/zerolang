@@ -407,9 +407,20 @@ function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   }
 }
 
-function resolvePcRelRodata(targetVa: number): AbsVal {
-  if (targetVa >= RODATA_BASE_VA && targetVa < RODATA_END_VA) {
-    const off = targetVa - RODATA_BASE_VA;
+export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
+  readonly rodataOffsetFromCore?: number;
+  /** Override maximum readable `.rodata` byte length (defaults to 16 KiB for `xplat-112k-v1`). */
+  readonly rodataLimitBytes?: number;
+};
+
+function resolvePcRelRodata(
+  targetVa: number,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
+): AbsVal {
+  if (targetVa >= rodataBaseVa && targetVa < rodataEndVa) {
+    const off = targetVa - rodataBaseVa;
     return { kind: "ptr", region: "rodata", lo: off, hi: off, allocId: -1 };
   }
   return VAL_TOP;
@@ -525,9 +536,11 @@ function evalMemAddr(
   curDepth: number,
   insnOffset: number = 0,
   insnLength: number = 0,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
 ): AbsVal {
   if (ripRelative) {
-    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp);
+    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp, rodataBaseVa, rodataEndVa);
   }
   let acc: AbsVal = { kind: "const", value: disp };
   if (base !== null) {
@@ -634,6 +647,7 @@ function checkReadableRange(
   curDepth: number,
   savedSlots: Map<number, string>,
   liveAllocs: Map<number, number>,
+  rodataLimitBytes: number = XPLAT_112K_LAYOUT.rodataBytes,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
   if (addr.kind !== "ptr") {
     return { ok: false, reason: `read buffer is '${addr.kind}', not a proved readable region pointer` };
@@ -691,11 +705,11 @@ function checkReadableRange(
   }
 
   if (addr.region === "rodata") {
-    const limit = XPLAT_112K_LAYOUT.rodataBytes;
+    const limit = rodataLimitBytes;
     if (addr.lo < 0 || addr.hi + byteWidth > limit) {
       return {
         ok: false,
-        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds 16 KiB rodata region [0, ${String(limit)})`,
+        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds rodata region [0, ${String(limit)})`,
       };
     }
     return { ok: true };
@@ -895,7 +909,7 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
  * Every store and every host-call output buffer (`ptr_w`) must be statically proved in
  * bounds inside `stack` (excluding return/callee-saved slots), `scratch`, or live `alloc(id)`.
  */
-export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
+export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyResult {
   // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
   const coreRes = verifyCore(opts);
   if (!coreRes.ok) {
@@ -903,6 +917,15 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
   }
 
   const isa = opts.isa;
+  const rodataBaseVa =
+    opts.rodataOffsetFromCore !== undefined
+      ? CORE_BASE_VA + opts.rodataOffsetFromCore
+      : RODATA_BASE_VA;
+  const rodataLimitBytes =
+    opts.rodataLimitBytes !== undefined
+      ? opts.rodataLimitBytes
+      : XPLAT_112K_LAYOUT.rodataBytes;
+  const rodataEndVa = rodataBaseVa + rodataLimitBytes;
   const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) return fail(slotRes.code, 0, slotRes.message);
   const allowedSlotByIndex = new Map<number, HostSlotSpec>();
@@ -1070,6 +1093,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
                   curDepth,
                   state.savedSlots,
                   state.liveAllocs,
+                  rodataLimitBytes,
                 );
                 if (!chk.ok) {
                   return fail(
@@ -1454,7 +1478,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             const ma = insn.memAccess[0]!;
             next.regs.set(
               dst,
-              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length),
+              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa),
             );
           }
         } else if (isa === "aarch64" && (op === "adrp" || op === "adr") && insn.immediate !== null) {
@@ -1462,7 +1486,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             op === "adrp"
               ? Math.floor((CORE_BASE_VA + insn.offset) / 4096) * 4096 + insn.immediate
               : CORE_BASE_VA + insn.offset + insn.immediate;
-          next.regs.set(dst, resolvePcRelRodata(targetVa));
+          next.regs.set(dst, resolvePcRelRodata(targetVa, rodataBaseVa, rodataEndVa));
         } else if (
           (op === "mov" || op === "movzx" || op === "movz" || op === "ldr" || op === "ldrb") &&
           insn.memAccess.length === 1 &&
