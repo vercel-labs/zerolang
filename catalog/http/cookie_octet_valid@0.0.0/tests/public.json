@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "space_no",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bang_yes",
+      "params": {
+        "ch": 33
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dquote_no",
+      "params": {
+        "ch": 34
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "hash_yes",
+      "params": {
+        "ch": 35
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "comma_no",
+      "params": {
+        "ch": 44
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "semi_no",
+      "params": {
+        "ch": 59
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "eq_yes",
+      "params": {
+        "ch": 61
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bslash_no",
+      "params": {
+        "ch": 92
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "tilde_yes",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "del_no",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "high_bit_no",
+      "params": {
+        "ch": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

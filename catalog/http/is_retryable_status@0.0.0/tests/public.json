@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ok_200",
+      "params": {
+        "status_code": 200
+      },
+      "returns": {
+        "retryable": 0
+      }
+    },
+    {
+      "name": "not_found_404",
+      "params": {
+        "status_code": 404
+      },
+      "returns": {
+        "retryable": 0
+      }
+    },
+    {
+      "name": "timeout_408",
+      "params": {
+        "status_code": 408
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "too_early_425",
+      "params": {
+        "status_code": 425
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "rate_limit_429",
+      "params": {
+        "status_code": 429
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "ise_500",
+      "params": {
+        "status_code": 500
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "not_impl_501",
+      "params": {
+        "status_code": 501
+      },
+      "returns": {
+        "retryable": 0
+      }
+    },
+    {
+      "name": "bad_gw_502",
+      "params": {
+        "status_code": 502
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "unavail_503",
+      "params": {
+        "status_code": 503
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "gw_timeout_504",
+      "params": {
+        "status_code": 504
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "http_ver_505",
+      "params": {
+        "status_code": 505
+      },
+      "returns": {
+        "retryable": 0
+      }
+    }
+  ]
+}

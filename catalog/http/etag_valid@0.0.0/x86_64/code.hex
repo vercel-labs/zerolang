@@ -1,0 +1,34 @@
+; http/etag_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid RFC 9110 §8.8.3 entity-tag ("..." or W/"...", etagc = 0x21, 0x23..0x7e, 0x80..0xff), else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 53          ; jb fail
+0006: b9 01 00 00 00 ; mov ecx, 1
+000b: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000e: 83 f8 22       ; cmp eax, 0x22
+0011: 74 1b          ; je loop
+0013: 83 f8 57       ; cmp eax, 0x57
+0016: 75 41          ; jne fail
+0018: 48 83 fe 04    ; cmp rsi, 4
+001c: 72 3b          ; jb fail
+001e: 0f b7 47 01    ; movzx eax, word ptr [rdi + 1]
+0022: 3d 2f 22 00 00 ; cmp eax, 0x222f
+0027: 75 30          ; jne fail
+0029: b9 03 00 00 00 ; mov ecx, 3
+002e: 48 39 f1       ; loop: cmp rcx, rsi
+0031: 73 26          ; jae fail
+0033: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0037: 83 f8 22       ; cmp eax, 0x22
+003a: 74 0f          ; je got_close
+003c: 83 f8 7f       ; cmp eax, 0x7f
+003f: 74 18          ; je fail
+0041: 83 f8 21       ; cmp eax, 0x21
+0044: 72 13          ; jb fail
+0046: 48 ff c1       ; inc rcx
+0049: eb e3          ; jmp loop
+004b: 48 ff c1       ; got_close: inc rcx
+004e: 48 39 f1       ; cmp rcx, rsi
+0051: 75 06          ; jne fail
+0053: b8 01 00 00 00 ; mov eax, 1
+0058: c3             ; ret
+0059: 31 c0          ; fail: xor eax, eax
+005b: c3             ; ret

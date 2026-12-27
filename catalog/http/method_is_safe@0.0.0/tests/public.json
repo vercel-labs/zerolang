@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "method": ""
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "get",
+      "buffers": {
+        "method": "474554"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_safe": 1
+      }
+    },
+    {
+      "name": "head",
+      "buffers": {
+        "method": "48454144"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_safe": 1
+      }
+    },
+    {
+      "name": "trace",
+      "buffers": {
+        "method": "5452414345"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_safe": 1
+      }
+    },
+    {
+      "name": "options",
+      "buffers": {
+        "method": "4f5054494f4e53"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "is_safe": 1
+      }
+    },
+    {
+      "name": "post_unsafe",
+      "buffers": {
+        "method": "504f5354"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "put_unsafe",
+      "buffers": {
+        "method": "505554"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "delete_unsafe",
+      "buffers": {
+        "method": "44454c455445"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "patch_unsafe",
+      "buffers": {
+        "method": "5041544348"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "lowercase_get_rejected",
+      "buffers": {
+        "method": "676574"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    },
+    {
+      "name": "almost_options",
+      "buffers": {
+        "method": "4f5054494f4e58"
+      },
+      "params": {
+        "method": {
+          "buffer": "method",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "is_safe": 0
+      }
+    }
+  ]
+}

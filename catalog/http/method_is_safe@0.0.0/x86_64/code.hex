@@ -1,0 +1,41 @@
+; http/method_is_safe (linux-x86_64, zerolang-leaf-v1)
+; rdi = method, rsi = len -> rax = 1 if RFC 9110 §9.2.1 safe HTTP method (GET, HEAD, OPTIONS, TRACE), else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 75 15          ; jne try4
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 47 45 00 00 ; cmp eax, 0x4547
+000e: 75 5f          ; jne ret_zero
+0010: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0014: 83 f8 54       ; cmp eax, 0x54
+0017: 74 50          ; je ret_one
+0019: eb 54          ; jmp ret_zero
+001b: 48 83 fe 04    ; try4: cmp rsi, 4
+001f: 75 0b          ; jne try5
+0021: 8b 07          ; mov eax, dword ptr [rdi]
+0023: 3d 48 45 41 44 ; cmp eax, 0x44414548
+0028: 74 3f          ; je ret_one
+002a: eb 43          ; jmp ret_zero
+002c: 48 83 fe 05    ; try5: cmp rsi, 5
+0030: 75 14          ; jne try7
+0032: 8b 07          ; mov eax, dword ptr [rdi]
+0034: 3d 54 52 41 43 ; cmp eax, 0x43415254
+0039: 75 34          ; jne ret_zero
+003b: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+003f: 83 f8 45       ; cmp eax, 0x45
+0042: 74 25          ; je ret_one
+0044: eb 29          ; jmp ret_zero
+0046: 48 83 fe 07    ; try7: cmp rsi, 7
+004a: 75 23          ; jne ret_zero
+004c: 8b 07          ; mov eax, dword ptr [rdi]
+004e: 3d 4f 50 54 49 ; cmp eax, 0x4954504f
+0053: 75 1a          ; jne ret_zero
+0055: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+0059: 3d 4f 4e 00 00 ; cmp eax, 0x4e4f
+005e: 75 0f          ; jne ret_zero
+0060: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+0064: 83 f8 53       ; cmp eax, 0x53
+0067: 75 06          ; jne ret_zero
+0069: b8 01 00 00 00 ; ret_one: mov eax, 1
+006e: c3             ; ret
+006f: 31 c0          ; ret_zero: xor eax, eax
+0071: c3             ; ret

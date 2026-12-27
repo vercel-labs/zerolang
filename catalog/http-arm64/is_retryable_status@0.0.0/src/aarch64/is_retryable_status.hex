@@ -1,0 +1,17 @@
+; http-arm64/is_retryable_status (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = status_code (100..599) -> x0 = 1 if transient retryable HTTP status (408, 425, 429, 500, 502, 503, 504), else 0
+0000: 1f 60 06 71  ; cmp w0, #408
+0004: 80 01 00 54  ; b.eq ret_one
+0008: 1f a4 06 71  ; cmp w0, #425
+000c: 40 01 00 54  ; b.eq ret_one
+0010: 1f b4 06 71  ; cmp w0, #429
+0014: 00 01 00 54  ; b.eq ret_one
+0018: 1f d0 07 71  ; cmp w0, #500
+001c: c0 00 00 54  ; b.eq ret_one
+0020: 01 d8 07 51  ; sub w1, w0, #502
+0024: 3f 08 00 71  ; cmp w1, #2
+0028: 69 00 00 54  ; b.ls ret_one
+002c: 00 00 80 d2  ; movz x0, #0
+0030: c0 03 5f d6  ; ret
+0034: 20 00 80 d2  ; ret_one: movz x0, #1
+0038: c0 03 5f d6  ; ret
