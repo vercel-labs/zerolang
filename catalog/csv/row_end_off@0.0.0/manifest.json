@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "csv/row_end_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e00af452f33c8b13bb0c6bdd882ee467990b62118dda829aa06e3f7dcd75c044",
+    "intent.md": "sha256:1a3af4856d7edd8655c12c420c107047683ff490ae05598a75bce7ba1ad687a6",
+    "tests/public.json": "sha256:f6a8015400a496d7d1c07093a6e57c8fb6514e73cce3a04cbfc063d23d756099",
+    "x86_64/code.hex": "sha256:ee77a1d6c91446c3b2678f45c6f446270c40fd728ba132afd4d16ab89f8f6e98",
+    "x86_64/convention.md": "sha256:770ad06577c651685a1f47f01e04394eefdf82be566d2620a47ae59baa64e661",
+    "x86_64/proof-card.md": "sha256:6c9fb92b42487f3a132993f90d75e7d44fa21187a8d49dc1cd6fb0b44142d835"
+  },
+  "bundle_digest": "sha256:37c4af155ed67aa07868f5fb78b6f75f8c0489039c5cb9663915192b96b43c6a",
+  "tests_digest": "sha256:b6efb15631c31b468543709eb8af547372d8b301497329e95b293226608aa876"
+}

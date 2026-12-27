@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "field": ""
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "risky": 0
+      }
+    },
+    {
+      "name": "eq_formula",
+      "buffers": {
+        "field": "3d434d447c27202f432063616c6327214130"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "plus_formula",
+      "buffers": {
+        "field": "2b312b31"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "minus_formula",
+      "buffers": {
+        "field": "2d312b31"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "at_formula",
+      "buffers": {
+        "field": "4053554d28312b3129"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "tab_trigger",
+      "buffers": {
+        "field": "093d31"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "cr_trigger",
+      "buffers": {
+        "field": "0d3d31"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "risky": 1
+      }
+    },
+    {
+      "name": "plain_safe",
+      "buffers": {
+        "field": "416c696365"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "risky": 0
+      }
+    },
+    {
+      "name": "escaped_apostrophe_safe",
+      "buffers": {
+        "field": "273d53554d28413129"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "risky": 0
+      }
+    },
+    {
+      "name": "eq_not_at_start_safe",
+      "buffers": {
+        "field": "613d62"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "risky": 0
+      }
+    }
+  ]
+}

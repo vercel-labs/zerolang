@@ -1,0 +1,23 @@
+; csv-arm64/row_end_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = offset of first unquoted CR or LF (or len if balanced quotes), or -1 if unclosed quote
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: a2 01 00 54  ; b.hs finish
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f 88 00 71  ; cmp w3, #0x22
+0018: 61 00 00 54  ; b.ne chk_eol
+001c: 84 00 40 d2  ; eor x4, x4, #1
+0020: 06 00 00 14  ; b next
+0024: a4 00 00 b5  ; chk_eol: cbnz x4, next
+0028: 7f 28 00 71  ; cmp w3, #0x0a
+002c: c0 00 00 54  ; b.eq ret_ok
+0030: 7f 34 00 71  ; cmp w3, #0x0d
+0034: 80 00 00 54  ; b.eq ret_ok
+0038: 42 04 00 91  ; next: add x2, x2, #1
+003c: f3 ff ff 17  ; b loop
+0040: 64 00 00 b5  ; finish: cbnz x4, fail
+0044: e0 03 02 aa  ; ret_ok: mov x0, x2
+0048: c0 03 5f d6  ; ret
+004c: 00 00 80 92  ; fail: movn x0, #0
+0050: c0 03 5f d6  ; ret

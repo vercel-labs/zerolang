@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "csv-arm64/formula_risk",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:69f689309ed9a7f6ff22d7f7f679141af44d4a183e299a70c67010e28c86333e",
+    "aarch64/proof-card.md": "sha256:1c5f71d8c2fdb5d2dc3e4d3f08730e797254d98e067c776f43e300021cce5dbd",
+    "contract.json": "sha256:89aa693fd33d7d6cefd9a4510773ec6e2396254f77982ecc8b4383a65b457725",
+    "intent.md": "sha256:96c1b72fbcdb4cce597b9d9434856ab379e17d156ed2064f8f0b7b6137fcc73e",
+    "src/aarch64/formula_risk.hex": "sha256:848b8feef905efcfd194efead9aa0c7df3ed5c8d07d8f92827152e752f327053",
+    "tests/public.json": "sha256:0e49eb8343a4d61a4563c2df9f31e7864a177950774a23513b831fcd4513cfcd"
+  },
+  "bundle_digest": "sha256:ffbb1e3ef6fd68b23a6215cbfb76ee172a7eb22acb3d4a8383b996048eac4b1f",
+  "tests_digest": "sha256:b5a2bf9216ac6c408a9dd3f7a16bd433e264cda82a319ba6f94f15ddb269b1b1"
+}

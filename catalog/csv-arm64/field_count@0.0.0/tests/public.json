@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "row": ""
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "fields": 0
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "row": "616c706861"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "fields": 1
+      }
+    },
+    {
+      "name": "three_plain",
+      "buffers": {
+        "row": "612c622c63"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "fields": 3
+      }
+    },
+    {
+      "name": "trailing_empty",
+      "buffers": {
+        "row": "612c"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "fields": 2
+      }
+    },
+    {
+      "name": "only_commas",
+      "buffers": {
+        "row": "2c2c"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "fields": 3
+      }
+    },
+    {
+      "name": "quoted_commas_ignored",
+      "buffers": {
+        "row": "22612c62222c22632c64222c65"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "fields": 3
+      }
+    },
+    {
+      "name": "escaped_quotes_with_commas",
+      "buffers": {
+        "row": "22612c622222632c64222c65"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "fields": 2
+      }
+    },
+    {
+      "name": "empty_quoted_fields",
+      "buffers": {
+        "row": "22222c2222"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "fields": 2
+      }
+    },
+    {
+      "name": "unclosed_quote_err",
+      "buffers": {
+        "row": "22612c62"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "fields": -1
+      }
+    },
+    {
+      "name": "unclosed_after_escape_err",
+      "buffers": {
+        "row": "22612222"
+      },
+      "params": {
+        "row": {
+          "buffer": "row",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "fields": -1
+      }
+    }
+  ]
+}
