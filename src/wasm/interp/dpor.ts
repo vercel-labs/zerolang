@@ -401,7 +401,7 @@ export function exploreWasmThreadsDpor(
       // Find the MOST RECENT conflicting access `e_i` by another thread before `e_j`.
       for (let i = j - 1; i >= 0; i--) {
         scanSteps += 1;
-        if ((scanSteps & 1023) === 0 && Date.now() > wallDeadlineMs) {
+        if (wallDeadlineMs >= 0 && (scanSteps & 1023) === 0 && Date.now() > wallDeadlineMs) {
           timedOutInBacktrack = true;
           break outer;
         }

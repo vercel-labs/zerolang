@@ -342,4 +342,40 @@ test("P4.6 DPOR: timeoutMs < 0 disables scheduler timeout while timeoutMs === 0 
   assert.equal(zeroTimeoutRep.ok, false);
   assert.equal(zeroTimeoutRep.code, "dpor-worker-error");
   assert.match(zeroTimeoutRep.message, /timeout/i);
+
+  // Backtrack generation with > 1,024 event-pair comparisons must also honor timeoutMs: -1.
+  const loopWriteBody: number[] = [
+    0x41, 0x3c,             // i32.const 60 (120 shared writes across 2 threads -> >1,024 pairs)
+    0x21, 0x01,             // local.set 1
+    0x03, 0x40,             // loop
+    0x41, 0x00,             // i32.const 0
+    0x41, 0x01,             // i32.const 1
+    0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add
+    0x1a,                   // drop
+    0x20, 0x01,             // local.get 1
+    0x41, 0x01,             // i32.const 1
+    0x6b,                   // i32.sub
+    0x22, 0x01,             // local.tee 1
+    0x0d, 0x00,             // br_if 0
+    0x0b,                   // end
+  ];
+  const sec = (id: number, body: number[]): number[] => [id, body.length, ...body];
+  const manyEventsMod = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 1, 0x7f, 0]),
+    ...sec(2, [1, 3, 0x65, 0x6e, 0x76, 3, 0x6d, 0x65, 0x6d, 0x02, 0x03, 1, 1]),
+    ...sec(3, [1, 0]),
+    ...sec(7, [1, 6, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x00, 0]),
+    ...sec(10, [1, loopWriteBody.length + 4, 1, 1, 0x7f, ...loopWriteBody, 0x0b]),
+  ]);
+  const manyEventsNoTimeout = runWasmThreadsDporTest(manyEventsMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 0, len: 4 },
+    maxSchedules: 2,
+    timeoutMs: -1,
+  });
+  assert.equal(manyEventsNoTimeout.ok, true, manyEventsNoTimeout.message);
+  assert.equal(manyEventsNoTimeout.code, "dpor-clean");
+  assert.equal(manyEventsNoTimeout.schedules_explored, 2);
 });
