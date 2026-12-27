@@ -6310,7 +6310,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) {
       return 0;
     }
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
   }
@@ -6336,7 +6336,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     path_ptr = regs->regs[1];
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (path_buf[0] == '\0') {
       /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
@@ -6372,7 +6372,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
 #elif defined(__aarch64__)
     path_ptr = regs->regs[0];
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
   }

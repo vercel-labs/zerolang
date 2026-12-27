@@ -1425,7 +1425,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const 
     flags = regs->regs[2];
 #endif
     if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) return 0;
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
   }
@@ -1451,7 +1451,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const 
     path_ptr = regs->regs[1];
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (path_buf[0] == '\0') {
       if ((nr != SYS_newfstatat
@@ -1486,7 +1486,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const 
 #elif defined(__aarch64__)
     path_ptr = regs->regs[0];
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
   }
@@ -1520,7 +1520,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const 
   if (g_is_runtime_profile >= 1) {
 #ifdef SYS_access
     if (nr == SYS_access) {
-      char path_buf[256];
+      char path_buf[PATH_MAX];
 #if defined(__x86_64__)
       if (read_dbg_tracee_cstr(pid, regs->rdi, path_buf, sizeof path_buf) != 0) return 0;
       if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
