@@ -1016,7 +1016,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "havocMem": {
-          if (stmt.access.kind === "write") {
+          if (stmt.access.kind !== "read") {
             if (
               !stmt.access.ripRelative &&
               stmt.access.base !== null &&
@@ -1093,6 +1093,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
       insn.opWidth === 64 &&
       insn.srcReg === null &&
       insn.dstReg !== null &&
+      insn.dstReg !== profile.stackReg &&
       insn.memAccess.length === 0 &&
       insn.dstSubReg !== "high8" &&
       insn.immediate !== null &&
@@ -1593,7 +1594,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           break;
         }
         case "havocMem": {
-          if (stmt.access.kind === "write") {
+          if (stmt.access.kind !== "read") {
             if (
               !stmt.access.ripRelative &&
               stmt.access.base !== null &&

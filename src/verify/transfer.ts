@@ -1400,12 +1400,47 @@ function transferInsnArm64(
   if (
     isReturnInsn(insn) ||
     op === "nop" ||
+    op === "dmb" ||
+    op === "yield" ||
     insn.opClass === "bti" ||
     insn.opClass === "jmp" ||
     insn.opClass === "jcc" ||
     insn.opClass === "cmp" ||
     insn.opClass === "test"
   ) {
+    return null;
+  }
+
+  if (insn.opClass === "atomic") {
+    // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
+    // `ldadd*`, `swp*`, `cas*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
+        recordArm64FrameStoreAt(state, m.disp, m.width, null);
+      }
+    }
+    // Exclusive store (`stxr*`/`stlxr*`) writes status `0` (success) or `1` (retry) into Ws.
+    if (op.startsWith("stxr") || op.startsWith("stlxr")) {
+      if (insn.dstReg !== null) {
+        writeReg(state, insn.dstReg, "low32", intVal(0, 1, null, null), arch);
+      }
+      return null;
+    }
+    // Acquire loads, exclusive loads, and LSE RMW ops observe concurrent memory: widen written
+    // GPRs to unknown values bounded only by operand width (`top` for 64-bit).
+    const bound =
+      insn.opWidth === 8
+        ? intVal(0, 0xff, null, null)
+        : insn.opWidth === 16
+          ? intVal(0, 0xffff, null, null)
+          : insn.opWidth === 32
+            ? intVal(0, 0xffffffff, null, null)
+            : topVal();
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const written = insn.writesRegs[i] as string;
+      writeReg(state, written, insn.opWidth === 64 ? "full64" : "low32", bound, arch);
+    }
     return null;
   }
 
@@ -1818,6 +1853,25 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return transferInsnArm64(state, insn, profile, arch);
   }
   const op = insn.opName;
+
+  if (op === "pause") {
+    return null;
+  }
+
+  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`):
+  // another thread may have written the target memory word, so any register loaded by `xadd`
+  // or `cmpxchg` is widened to an unknown value bounded only by 32-bit zero-extension (`top`
+  // for 8/16/64-bit). Memory writes and stack-slot invalidation are handled by `applyInsn`.
+  if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg") {
+    for (const written of insn.writesRegs) {
+      if (insn.opWidth === 32) {
+        writeReg(state, written, "low32", intVal(0, 0xffffffff, null, null));
+      } else {
+        writeReg(state, written, "full64", topVal());
+      }
+    }
+    return null;
+  }
 
   if (op === "mov") {
     if (insn.dstReg !== null) {
@@ -2742,12 +2796,17 @@ function syncValueWalks(
   if (!isPtr(value) || value.walks.length === 0) {
     return value;
   }
+  const isCallOrSys =
+    insn !== null && (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall");
   const kept: Walk[] = [];
   for (const walk of value.walks) {
     const touched1 = (writtenMask & (1 << walk.reg)) !== 0;
     const touched2 = walk.reg2 >= 0 && (writtenMask & (1 << walk.reg2)) !== 0;
     if (!touched1 && !touched2) {
       kept.push({ reg: walk.reg, reg2: walk.reg2, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
+      continue;
+    }
+    if (isCallOrSys) {
       continue;
     }
     let nextSum = walk.sum;
@@ -3136,6 +3195,7 @@ export function applyInsn(
       insn.opWidth === 64 &&
       insn.srcReg === null &&
       insn.dstReg !== null &&
+      insn.dstReg !== profile.stackReg &&
       insn.memAccess.length === 0 &&
       insn.dstSubReg !== "high8" &&
       insn.immediate !== null &&
@@ -3973,7 +4033,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (normCc === "ne") {
       // `high8` tests bits 15..8 (not bits 7..0), so the narrowest low slice proven non-zero is 16.
       const nzWidth: NonZeroWidth = flags.sub === "high8" && flags.width === 8 ? 16 : flags.width;
-      if (isInt(value) && value.hi <= widthMax(flags.width)) {
+      if (isInt(value) && value.hi <= widthMax(flags.width) && flags.sub !== "high8") {
         // A non-zero multiple of `align` (non-negative int with value % align === 0) is at least `align`.
         const minNz = value.align > 1 ? value.align : 1;
         const ok = tightenRegister(next, flags.reg, minNz, MAX_TRACKED);
