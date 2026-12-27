@@ -1,0 +1,4 @@
+# endian/read_u32_le (linux-x86_64, zerolang-leaf-v1)
+# rdi = buf (readable span >= 4 bytes, align 1) -> rax = unsigned 32-bit LE value
+8b 07  # mov eax, dword ptr [rdi]
+c3     # ret

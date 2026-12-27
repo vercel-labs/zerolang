@@ -1,0 +1,5 @@
+# endian/read_u64_be (linux-x86_64, zerolang-func-v3)
+# rdi = buf (readable span >= 8 bytes, align 1) -> rax = unsigned 64-bit BE value
+48 8b 07  # mov rax, qword ptr [rdi]
+48 0f c8  # bswap rax
+c3        # ret

@@ -1,0 +1,5 @@
+# endian-arm64/read_u32_be (linux-aarch64, zerolang-func-arm64-v2)
+# x0 = buf (readable span >= 4 bytes, align 1) -> x0 = unsigned 32-bit BE value
+00 00 40 b9  # ldr w0, [x0]
+00 08 c0 5a  # rev w0, w0
+c0 03 5f d6  # ret

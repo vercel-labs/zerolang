@@ -1,0 +1,5 @@
+# endian-arm64/read_u16_le (linux-aarch64, zerolang-leaf-arm64-v1)
+# x0 = buf (readable span >= 2 bytes, align 1) -> x0 = unsigned 16-bit LE value
+00 00 40 79  # ldrh w0, [x0]
+00 3c 00 12  # and w0, w0, #0xffff
+c0 03 5f d6  # ret
