@@ -148,4 +148,53 @@ test("check-ci-pins fails closed on bypasses (multiline pipe, var URL, commented
   for (const v of rUnpinnedRefs.violations) {
     assert.equal(v.rule, "floating-action-ref");
   }
+
+  // Multi-output `curl -o a -o b`, remote-name `-O`, config `-K`, and multi-URL single-`-o` MUST fail closed (`#discussion_r5067762947`).
+  const rMultiOutput = auditWorkflowText(
+    "multi-output.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL "https://example.com/a.tar.gz" -o /tmp/a.tar.gz "https://example.com/b.tar.gz" -o /tmp/b.tar.gz',
+      `      echo "${sha}  /tmp/a.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rMultiOutput.violations.length, 1);
+  assert.equal(rMultiOutput.violations[0]!.rule, "unchecksummed-download");
+
+  const rCurlRemoteName = auditWorkflowText(
+    "remote-name.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL -o /tmp/a.tar.gz "https://example.com/a.tar.gz" -O "https://example.com/b.tar.gz"',
+      `      echo "${sha}  /tmp/a.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rCurlRemoteName.violations.length, 1);
+  assert.equal(rCurlRemoteName.violations[0]!.rule, "unchecksummed-download");
+
+  const rCurlConfig = auditWorkflowText(
+    "curl-config.yml",
+    [
+      "steps:",
+      "  - run: |",
+      "      curl -fsSL -K /tmp/urls.cfg -o /tmp/a.tar.gz",
+      `      echo "${sha}  /tmp/a.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rCurlConfig.violations.length, 1);
+  assert.equal(rCurlConfig.violations[0]!.rule, "unchecksummed-download");
+
+  const rMultiUrl = auditWorkflowText(
+    "multi-url.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL -o /tmp/a.tar.gz "https://example.com/a.tar.gz" "https://example.com/b.tar.gz"',
+      `      echo "${sha}  /tmp/a.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rMultiUrl.violations.length, 1);
+  assert.equal(rMultiUrl.violations[0]!.rule, "unchecksummed-download");
 });

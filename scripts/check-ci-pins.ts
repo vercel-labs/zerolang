@@ -84,16 +84,43 @@ function buildLogicalLines(content: string): LogicalLine[] {
 }
 
 function extractDownloadTarget(cmd: string): string | null {
-  const curlMatch = /(?:^|\s)(?:-o\s*|--output(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/.exec(cmd);
-  if (curlMatch !== null) {
-    const target = curlMatch[1] ?? curlMatch[2] ?? curlMatch[3] ?? "";
+  const isCurl = /(?:^|[\s;|&(])(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?curl\b/i.test(cmd);
+  const isWget = /(?:^|[\s;|&(])(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?wget\b/i.test(cmd);
+
+  // Refuse multi-URL downloads in a single invocation so every artifact requires its own checksummed step.
+  const urlMatches = cmd.match(/\b(?:https?|ftp):\/\/[^\s"';|&]+/gi);
+  if (urlMatches !== null && urlMatches.length > 1) {
+    return null;
+  }
+
+  if (isCurl) {
+    // Refuse implicit remote-name, config-file, or chained `--next` / `-:` curl forms that can download unchecked artifacts.
+    if (/(?:^|\s)(?:-[A-Za-z]*O[A-Za-z]*|--remote-name(?:-all)?|-K\b|--config(?:=|\s)|--next\b|-:\b)/.test(cmd)) {
+      return null;
+    }
+    const matches = Array.from(
+      cmd.matchAll(/(?:^|\s)(?:-o\s*|--output(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g),
+    );
+    if (matches.length !== 1) return null;
+    const m = matches[0]!;
+    const target = m[1] ?? m[2] ?? m[3] ?? "";
     return target.length > 0 && target !== "-" ? target : null;
   }
-  const wgetMatch = /(?:^|\s)(?:-O\s*|--output-document(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/.exec(cmd);
-  if (wgetMatch !== null) {
-    const target = wgetMatch[1] ?? wgetMatch[2] ?? wgetMatch[3] ?? "";
+
+  if (isWget) {
+    // Refuse `-i`/`--input-file` batch downloads or multiple `-O`/`--output-document` targets.
+    if (/(?:^|\s)(?:-i\b|--input-file(?:=|\s))/.test(cmd)) {
+      return null;
+    }
+    const matches = Array.from(
+      cmd.matchAll(/(?:^|\s)(?:-O\s*|--output-document(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g),
+    );
+    if (matches.length !== 1) return null;
+    const m = matches[0]!;
+    const target = m[1] ?? m[2] ?? m[3] ?? "";
     return target.length > 0 && target !== "-" ? target : null;
   }
+
   return null;
 }
 
@@ -119,7 +146,7 @@ function hasUnsafeChaining(cmd: string): boolean {
       if (ch === "$" && cmd[i + 1] === "(") return true;
     }
     if (!inSingle && !inDouble) {
-      if (ch === "|" || ch === ";" || ch === "&") return true;
+      if (ch === "|" || ch === ";" || ch === "&" || ch === ">") return true;
       if (ch === "<" && cmd[i + 1] === "(") return true;
     }
   }
