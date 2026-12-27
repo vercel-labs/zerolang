@@ -1,0 +1,15 @@
+; url/query_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = end offset of RFC 3986 query before '#'/EOF, or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 1d                ; jae done
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 23             ; cmp ecx, 0x23
+000e: 74 14                ; je done
+0010: 83 e9 21             ; sub ecx, 0x21
+0013: 83 f9 5e             ; cmp ecx, 0x5e
+0016: 73 05                ; jae err
+0018: 48 ff c0             ; inc rax
+001b: eb e5                ; jmp loop
+001d: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0024: c3                   ; done: ret
