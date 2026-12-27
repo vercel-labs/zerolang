@@ -7,6 +7,8 @@
  */
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
+import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import {
   cpuLevelRank,
   minCpuLevelForProfile,
@@ -189,27 +191,32 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
       if (subsetErr !== null) return subsetErr;
 
       const slice = opts.bytes.slice(p.rangeStart, p.rangeEnd);
-      // Lockstep hardware-feature scan on every placed catalog routine so optional ISA features
-      // disallowed at `declaredPortableLevel` cannot slip past `verifyCore`'s authored-only scan.
+      // Lockstep hardware-feature scan on every placed catalog routine (fail-closed!) so optional
+      // ISA features disallowed at `declaredPortableLevel` cannot slip past `verifyCore`.
       if (opts.isa === "x86_64") {
         const x64Scan = scanX64RequiredIsaBytes(slice, false);
-        if (x64Scan.ok) {
-          if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
-            return fail(
-              "composed-cpu-level-exceeded",
-              p.rangeStart,
-              `placed routine '${p.contract.id}@${p.contract.version}' requires ${x64Scan.level} (exceeds ${declaredPortableLevel})`,
-            );
-          }
-          const allowedFeatMask = x64LevelToFeatureMask(cpuRes.policyLevel);
-          const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
-          if (extraFeats !== 0) {
-            return fail(
-              "composed-cpu-feature-disallowed",
-              p.rangeStart,
-              `placed routine '${p.contract.id}@${p.contract.version}' requires optional x86-64 feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
-            );
-          }
+        if (!x64Scan.ok) {
+          return fail(
+            "composed-cpu-feature-disallowed",
+            p.rangeStart + x64Scan.offset,
+            `placed routine '${p.contract.id}@${p.contract.version}' failed x86-64 ISA scan: ${x64Scan.message}`,
+          );
+        }
+        if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
+          return fail(
+            "composed-cpu-level-exceeded",
+            p.rangeStart,
+            `placed routine '${p.contract.id}@${p.contract.version}' requires ${x64Scan.level} (exceeds ${declaredPortableLevel})`,
+          );
+        }
+        const allowedFeatMask = x64LevelToFeatureMask(cpuRes.policyLevel);
+        const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
+        if (extraFeats !== 0) {
+          return fail(
+            "composed-cpu-feature-disallowed",
+            p.rangeStart,
+            `placed routine '${p.contract.id}@${p.contract.version}' requires optional x86-64 feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+          );
         }
       } else {
         const armScan = scanArm64RequiredFeatures(slice, true);
@@ -223,6 +230,56 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
           );
         }
       }
+
+      // Enforce portable xplat runtime invariants on every placed slice (no raw syscalls, atomics,
+      // segment prefixes, DF=1 `std`, x86-64 below-SP red-zone accesses, AArch64 `x18`, or nested calls).
+      const decSlice = opts.isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
+      if (!decSlice.ok) {
+        return fail(decSlice.code, p.rangeStart + decSlice.offset, decSlice.message);
+      }
+      for (let k = 0; k < decSlice.insns.length; k++) {
+        const insn = decSlice.insns[k]!;
+        const at = p.rangeStart + insn.offset;
+        if (insn.opClass === "syscall" || insn.opName === "syscall" || insn.opName === "svc") {
+          return fail("composed-syscall-forbidden", at, `placed routine contains raw ${insn.opName}`);
+        }
+        if (insn.opClass === "atomic" || insn.opClass === "barrier" || insn.lockPrefix === true) {
+          return fail("composed-atomic-forbidden", at, `placed routine contains atomic/barrier '${insn.opName}' disallowed in single-threaded portable v1 cores`);
+        }
+        if (insn.segPrefix !== undefined) {
+          return fail("composed-segment-prefix-forbidden", at, `placed routine contains segment prefix '${insn.segPrefix}:'`);
+        }
+        if (insn.opClass === "call" || insn.opClass === "jmp_indirect") {
+          return fail("composed-nested-call-forbidden", at, `placed routine contains '${insn.opName}' disallowed in leaf composed placement`);
+        }
+        if (opts.isa === "x86_64") {
+          if (insn.opName === "std") {
+            return fail("composed-df-forbidden", at, "placed routine contains std (DF=1)");
+          }
+          if (insn.opClass !== "push") {
+            for (let m = 0; m < insn.memAccess.length; m++) {
+              const ma = insn.memAccess[m]!;
+              if (!ma.ripRelative && ma.base === "rsp" && ma.disp < 0) {
+                return fail("composed-red-zone-forbidden", at, `placed routine accesses x86-64 red zone [rsp${String(ma.disp)}]`);
+              }
+            }
+          }
+        } else {
+          for (let r = 0; r < insn.readsRegs.length; r++) {
+            const rn = insn.readsRegs[r]!;
+            if (rn === "x18" || rn === "w18") {
+              return fail("composed-platform-reg-forbidden", at, "placed routine reads platform register x18/w18");
+            }
+          }
+          for (let r = 0; r < insn.writesRegs.length; r++) {
+            const rn = insn.writesRegs[r]!;
+            if (rn === "x18" || rn === "w18") {
+              return fail("composed-platform-reg-forbidden", at, "placed routine writes platform register x18/w18");
+            }
+          }
+        }
+      }
+
       const catReport = verifyContractBytes(p.contract, slice);
       if (!catReport.ok) {
         return fail(
