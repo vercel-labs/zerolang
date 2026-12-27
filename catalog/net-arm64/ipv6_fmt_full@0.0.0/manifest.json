@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv6_fmt_full",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5a975fe32c84a3b9dbe23ee9e89a32985f30a899c084f037a944202f42052112",
+    "aarch64/proof-card.md": "sha256:4e4c5558ef0c5ac40f9919a80d677e754774d06b99dcaffc9b3019a1b5586bed",
+    "contract.json": "sha256:0c9d5d42412879f5e096590195e151b14c9947158b49654d8084b5c99ec03bf7",
+    "intent.md": "sha256:6d95d9770319dc25152fd3448c89e9b905e1cd0fd2145fb5ca6e297b6dc916b5",
+    "src/aarch64/ipv6_fmt_full.hex": "sha256:c74c100156ea7d7cbfb4d5affd086f91c569de8637f4544eb83ed43c1cea632c",
+    "tests/public.json": "sha256:53cab0481e924ac421a764b0e6d19be088b557fcee5b7cb503f31b1dc2647020"
+  },
+  "bundle_digest": "sha256:d8d4e94c7d1b0f5034d6c2f969c1de2eeffd52421147bfd521c1c45b281698d4",
+  "tests_digest": "sha256:e6c07f6e2985637748779651baa2c678fd80651acec9b8ac67cf68f1cc795b3b"
+}

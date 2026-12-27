@@ -1,0 +1,26 @@
+; http/header_colon (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset of ':' after 1*tchar field-name, or -1
+0000: 31 c0                         ; xor eax, eax
+0002: 49 b8 00 00 00 00 fa 6c ff 03 ; mov r8, 0x03ff6cfa00000000
+000c: 49 b9 fe ff ff c7 ff ff ff 57 ; mov r9, 0x57ffffffc7fffffe
+0016: 48 39 f0                      ; loop: cmp rax, rsi
+0019: 73 2c                         ; jae err
+001b: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+001f: 83 f9 3a                      ; cmp ecx, 0x3a
+0022: 74 1d                         ; je chk_nonempty
+0024: 83 f9 7f                      ; cmp ecx, 0x7f
+0027: 73 1e                         ; jae err
+0029: 4c 89 c2                      ; mov rdx, r8
+002c: 83 f9 40                      ; cmp ecx, 0x40
+002f: 72 03                         ; jb check
+0031: 4c 89 ca                      ; mov rdx, r9
+0034: 48 d3 ea                      ; check: shr rdx, cl
+0037: 83 e2 01                      ; and edx, 1
+003a: 74 0b                         ; je err
+003c: 48 ff c0                      ; inc rax
+003f: eb d5                         ; jmp loop
+0041: 48 85 c0                      ; chk_nonempty: test rax, rax
+0044: 74 01                         ; je err
+0046: c3                            ; ret
+0047: 48 c7 c0 ff ff ff ff          ; err: mov rax, -1
+004e: c3                            ; ret

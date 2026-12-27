@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arena/checkpoint",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2f90aeef31aa69dfcf7cf092edb381e2f51b0f116accca3f94d3603318f0e1e0",
+    "intent.md": "sha256:fb6391728edf12ecd395e68d3bbe33958e8fd91d8348578a28627d94872606cb",
+    "tests/public.json": "sha256:5436704efc1cc2b353d7a5a0b55d78a80b7f527e09ffd95441b93d5147541a90",
+    "x86_64/code.hex": "sha256:41d587d4d0c91ffe9025d33f0cfaf43c030b4972fac5f16659d71111ccf79122",
+    "x86_64/convention.md": "sha256:a2f84994ec840da01251d9730f306504e6994c96d80838c4d6992f1ea9952603",
+    "x86_64/proof-card.md": "sha256:e16810d2fea0d590cc953729859008e2947cc88584f48451c4553090f9ef8c22"
+  },
+  "bundle_digest": "sha256:b64b529c4ef38b8691ca21561d7e451bd64f88ebbdda62bb5c9315b9bf9ff89d",
+  "tests_digest": "sha256:8ee853edffff6e7c75cf48f38d1d58c20f5a5e4c6f4d2c7030385c5069fe0ca5"
+}

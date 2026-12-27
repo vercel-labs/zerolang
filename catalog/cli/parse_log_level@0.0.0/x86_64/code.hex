@@ -1,0 +1,40 @@
+; cli/parse_log_level (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = 0..4 ("debug","info","warn","error","fatal") case-insensitive, else -1
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 72 67                ; jb invalid
+0006: 48 83 fe 05          ; cmp rsi, 5
+000a: 77 61                ; ja invalid
+000c: 8b 07                ; mov eax, dword ptr [rdi]
+000e: 0d 20 20 20 20       ; or eax, 0x20202020
+0013: 48 83 fe 04          ; cmp rsi, 4
+0017: 75 1a                ; jne is5
+0019: 3d 69 6e 66 6f       ; cmp eax, 0x6f666e69
+001e: 75 06                ; jne chk_warn
+0020: b8 01 00 00 00       ; mov eax, 1
+0025: c3                   ; ret
+0026: 3d 77 61 72 6e       ; chk_warn: cmp eax, 0x6e726177
+002b: 75 40                ; jne invalid
+002d: b8 02 00 00 00       ; mov eax, 2
+0032: c3                   ; ret
+0033: 0f b6 4f 04          ; is5: movzx ecx, byte ptr [rdi + 4]
+0037: 83 c9 20             ; or ecx, 0x20
+003a: 83 f9 67             ; cmp ecx, 0x67
+003d: 75 0a                ; jne chk_err
+003f: 3d 64 65 62 75       ; cmp eax, 0x75626564
+0044: 75 27                ; jne invalid
+0046: 31 c0                ; xor eax, eax
+0048: c3                   ; ret
+0049: 83 f9 72             ; chk_err: cmp ecx, 0x72
+004c: 75 0d                ; jne chk_fat
+004e: 3d 65 72 72 6f       ; cmp eax, 0x6f727265
+0053: 75 18                ; jne invalid
+0055: b8 03 00 00 00       ; mov eax, 3
+005a: c3                   ; ret
+005b: 83 f9 6c             ; chk_fat: cmp ecx, 0x6c
+005e: 75 0d                ; jne invalid
+0060: 3d 66 61 74 61       ; cmp eax, 0x61746166
+0065: 75 06                ; jne invalid
+0067: b8 04 00 00 00       ; mov eax, 4
+006c: c3                   ; ret
+006d: 48 c7 c0 ff ff ff ff ; invalid: mov rax, -1
+0074: c3                   ; ret

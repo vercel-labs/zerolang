@@ -1,0 +1,22 @@
+0000: 48 89 f0             ; mov rax, rsi
+0003: 88 47 05             ; mov byte ptr [rdi+5], al
+0006: 48 c1 e8 08          ; shr rax, 8
+000a: 88 47 04             ; mov byte ptr [rdi+4], al
+000d: 48 c1 e8 08          ; shr rax, 8
+0011: 88 47 03             ; mov byte ptr [rdi+3], al
+0014: 48 c1 e8 08          ; shr rax, 8
+0018: 88 47 02             ; mov byte ptr [rdi+2], al
+001b: 48 c1 e8 08          ; shr rax, 8
+001f: 88 47 01             ; mov byte ptr [rdi+1], al
+0022: 48 c1 e8 08          ; shr rax, 8
+0026: 88 07                ; mov byte ptr [rdi], al
+0028: 0f b6 47 06          ; movzx eax, byte ptr [rdi+6]
+002c: 83 e0 0f             ; and eax, 0x0f
+002f: 83 c8 70             ; or eax, 0x70
+0032: 88 47 06             ; mov byte ptr [rdi+6], al
+0035: 0f b6 47 08          ; movzx eax, byte ptr [rdi+8]
+0039: 83 e0 3f             ; and eax, 0x3f
+003c: 0d 80 00 00 00       ; or eax, 0x80
+0041: 88 47 08             ; mov byte ptr [rdi+8], al
+0044: 31 c0                ; xor eax, eax
+0046: c3                   ; ret

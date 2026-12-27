@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-arm64/heap_u64_sift_up",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5edab0c9726f940cc64c914aaa9305c288dc361ffec59616517e7d111b6f8a80",
+    "aarch64/proof-card.md": "sha256:b643b73569f9f2d74a7cb1c103baf1669c99c8aa0693ec9971e35320a8de92eb",
+    "contract.json": "sha256:bb3d76fc5622fb930e49574773959364499b773fa298ef419fd56eafed2c79fa",
+    "intent.md": "sha256:cc41b48975b90f6ad608e9f4925a7c32aa9f03439c228feb1b079bab6078f26b",
+    "src/aarch64/heap_u64_sift_up.hex": "sha256:cf13bdc3628a30293d69066bdd355200e9e13bd21f80563d5ff95bef052eec01",
+    "tests/public.json": "sha256:5b378b4d2b358f1812d846d9f2ea6752f87b29142de75ac23a933daa25536bc2"
+  },
+  "bundle_digest": "sha256:e7a424665875f719b426596445b9f86b1742b2972217abb6378930817082fca9",
+  "tests_digest": "sha256:2f9340d611ba5c9353108d36d5b7802662945bb68049083080387e8734be6211"
+}

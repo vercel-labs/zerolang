@@ -1,0 +1,19 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 48 89 ca             ; loop: mov rdx, rcx
+0005: 48 d1 ea             ; shr rdx, 1
+0008: 0f b6 04 17          ; movzx eax, byte ptr [rdi+rdx]
+000c: f6 c1 01             ; test cl, 1
+000f: 75 05                ; jne low_nib
+0011: c1 e8 04             ; shr eax, 4
+0014: eb 03                ; jmp to_hex
+0016: 83 e0 0f             ; low_nib: and eax, 0x0f
+0019: 83 f8 0a             ; to_hex: cmp eax, 10
+001c: 72 02                ; jb is_dec
+001e: 04 27                ; add al, 39
+0020: 04 30                ; is_dec: add al, 48
+0022: 88 04 0e             ; mov byte ptr [rsi+rcx], al
+0025: 48 ff c1             ; inc rcx
+0028: 48 83 f9 20          ; cmp rcx, 32
+002c: 72 d4                ; jb loop
+002e: b8 20 00 00 00       ; mov eax, 32
+0033: c3                   ; ret

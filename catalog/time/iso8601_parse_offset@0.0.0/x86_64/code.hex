@@ -1,0 +1,48 @@
+0000: 48 83 fe 01          ; cmp rsi, 1
+0004: 75 0c                ; jne chk_6
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 0c 20                ; or al, 0x20
+000b: 3c 7a                ; cmp al, 0x7a
+000d: 75 69                ; jne bad
+000f: 31 c0                ; xor eax, eax
+0011: c3                   ; ret
+0012: 48 83 fe 06          ; chk_6: cmp rsi, 6
+0016: 75 60                ; jne bad
+0018: 80 7f 03 3a          ; cmp byte ptr [rdi+3], 0x3a
+001c: 75 5a                ; jne bad
+001e: 0f b6 17             ; movzx edx, byte ptr [rdi]
+0021: 80 fa 2b             ; cmp dl, 0x2b
+0024: 74 05                ; je parse
+0026: 80 fa 2d             ; cmp dl, 0x2d
+0029: 75 4d                ; jne bad
+002b: 0f b6 47 01          ; parse: movzx eax, byte ptr [rdi+1]
+002f: 2c 30                ; sub al, 0x30
+0031: 3c 02                ; cmp al, 2
+0033: 77 43                ; ja bad
+0035: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi+2]
+0039: 83 e9 30             ; sub ecx, 0x30
+003c: 83 f9 09             ; cmp ecx, 9
+003f: 77 37                ; ja bad
+0041: 6b c0 0a             ; imul eax, eax, 10
+0044: 01 c8                ; add eax, ecx
+0046: 3c 17                ; cmp al, 23
+0048: 77 2e                ; ja bad
+004a: 44 6b c0 3c          ; imul r8d, eax, 60
+004e: 0f b6 47 04          ; movzx eax, byte ptr [rdi+4]
+0052: 2c 30                ; sub al, 0x30
+0054: 3c 05                ; cmp al, 5
+0056: 77 20                ; ja bad
+0058: 0f b6 4f 05          ; movzx ecx, byte ptr [rdi+5]
+005c: 83 e9 30             ; sub ecx, 0x30
+005f: 83 f9 09             ; cmp ecx, 9
+0062: 77 14                ; ja bad
+0064: 6b c0 0a             ; imul eax, eax, 10
+0067: 01 c8                ; add eax, ecx
+0069: 44 01 c0             ; add eax, r8d
+006c: 6b c0 3c             ; imul eax, eax, 60
+006f: 80 fa 2d             ; cmp dl, 0x2d
+0072: 75 03                ; jne done
+0074: 48 f7 d8             ; neg rax
+0077: c3                   ; done: ret
+0078: 48 c7 c0 80 ae fe ff ; bad: mov rax, -86400
+007f: c3                   ; ret

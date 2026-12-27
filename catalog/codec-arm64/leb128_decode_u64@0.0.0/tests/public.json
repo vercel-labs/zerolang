@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "00"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "consumed_or_err": 1
+      },
+      "post": {
+        "out_val": "0000000000000000"
+      }
+    },
+    {
+      "name": "max_1b_127",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "7f"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "consumed_or_err": 1
+      },
+      "post": {
+        "out_val": "7f00000000000000"
+      }
+    },
+    {
+      "name": "dwarf_624485",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "e58e26aa"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "consumed_or_err": 3
+      },
+      "post": {
+        "out_val": "6587090000000000"
+      }
+    },
+    {
+      "name": "max_u64_10b",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "ffffffffffffffffff01"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "consumed_or_err": 10
+      },
+      "post": {
+        "out_val": "ffffffffffffffff"
+      }
+    },
+    {
+      "name": "truncated_eagain",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "8080"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "consumed_or_err": -11
+      },
+      "post": {
+        "out_val": "0000000000000000"
+      }
+    },
+    {
+      "name": "overflow_10th_byte_einval",
+      "buffers": {
+        "out_val": "0000000000000000",
+        "src": "ffffffffffffffffff02"
+      },
+      "params": {
+        "out_val": {
+          "buffer": "out_val",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "consumed_or_err": -22
+      },
+      "post": {
+        "out_val": "0000000000000000"
+      }
+    }
+  ]
+}

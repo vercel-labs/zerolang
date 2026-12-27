@@ -1,0 +1,9 @@
+; net/ipv4_is_loopback (linux-x86_64, zerolang-leaf-v1)
+; rdi = packed big-endian u32 IPv4 -> rax = 1 if RFC 6890 loopback (127.0.0.0/8), else 0
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: 89 f9          ; mov ecx, edi
+0007: c1 e9 18       ; shr ecx, 24
+000a: 83 f9 7f       ; cmp ecx, 0x7f
+000d: 74 02          ; je done
+000f: 31 c0          ; xor eax, eax
+0011: c3             ; done: ret

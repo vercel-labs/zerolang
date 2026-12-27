@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "pat": ""
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "literal_path",
+      "buffers": {
+        "pat": "7372632f6d61696e2e7273"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "star",
+      "buffers": {
+        "pat": "2a2e7273"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    },
+    {
+      "name": "question",
+      "buffers": {
+        "pat": "66696c653f2e747874"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    },
+    {
+      "name": "lbracket",
+      "buffers": {
+        "pat": "615b302d395d"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    },
+    {
+      "name": "rbracket",
+      "buffers": {
+        "pat": "615d62"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    },
+    {
+      "name": "escaped_star",
+      "buffers": {
+        "pat": "5c2a"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "escaped_question",
+      "buffers": {
+        "pat": "615c3f62"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "escaped_brackets",
+      "buffers": {
+        "pat": "5c5b615c5d"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "escaped_backslash_then_star",
+      "buffers": {
+        "pat": "5c5c2a"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    },
+    {
+      "name": "trailing_backslash",
+      "buffers": {
+        "pat": "666f6f5c"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_meta": 0
+      }
+    },
+    {
+      "name": "escaped_star_then_real_q",
+      "buffers": {
+        "pat": "5c2a3f"
+      },
+      "params": {
+        "pat": {
+          "buffer": "pat",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "has_meta": 1
+      }
+    }
+  ]
+}

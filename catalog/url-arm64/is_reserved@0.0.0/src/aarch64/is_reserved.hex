@@ -1,0 +1,14 @@
+; url-arm64/is_reserved (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = 1 if RFC 3986 §2.2 reserved delimiter, else 0
+0000: 00 80 00 51 ; sub w0, w0, #0x20
+0004: 1f 00 01 71 ; cmp w0, #0x40
+0008: 02 01 00 54 ; b.hs ret_zero
+000c: 41 fb 93 d2 ; movz x1, #0x9fda
+0010: 01 80 b5 f2 ; movk x1, #0xac00, lsl #16
+0014: 21 00 c0 f2 ; movk x1, #0x0001, lsl #32
+0018: 01 00 e5 f2 ; movk x1, #0x2800, lsl #48
+001c: 20 24 c0 9a ; lsr x0, x1, x0
+0020: 00 00 40 92 ; and x0, x0, #1
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 d2 ; ret_zero: movz x0, #0
+002c: c0 03 5f d6 ; ret

@@ -1,0 +1,14 @@
+; codec/hex_nibble (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (0..255) -> rax = hex nibble (0..15) for [0-9A-Fa-f], or -1
+0000: 89 f8                ; mov eax, edi
+0002: 83 e8 30             ; sub eax, 0x30
+0005: 83 f8 0a             ; cmp eax, 10
+0008: 72 17                ; jb done
+000a: 83 c8 20             ; or eax, 0x20
+000d: 83 e8 31             ; sub eax, 0x31
+0010: 83 f8 06             ; cmp eax, 6
+0013: 73 05                ; jae err
+0015: 83 c0 0a             ; add eax, 10
+0018: eb 07                ; jmp done
+001a: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0021: c3                   ; done: ret

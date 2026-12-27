@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_0_0_0", "buffers": { "ver": "000000000000000000000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 } }, "returns": { "is_zero": 1 } },
+    { "name": "nonzero_patch", "buffers": { "ver": "000000000000000001000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 } }, "returns": { "is_zero": 0 } },
+    { "name": "nonzero_minor", "buffers": { "ver": "000000000100000000000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 } }, "returns": { "is_zero": 0 } },
+    { "name": "nonzero_major", "buffers": { "ver": "010000000000000000000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 } }, "returns": { "is_zero": 0 } },
+    { "name": "unaligned_zero", "buffers": { "ver": "ff000000000000000000000000ff" }, "params": { "ver": { "buffer": "ver", "offset": 1, "len": 12 } }, "returns": { "is_zero": 1 } }
+  ]
+}

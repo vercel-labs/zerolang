@@ -1,0 +1,25 @@
+; http-arm64/token_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = length of leading RFC 9110 §5.6.2 tchar run
+0000: 44 9f cd d2 ; movz x4, #0x6cfa, lsl #32
+0004: e4 7f e0 f2 ; movk x4, #0x03ff, lsl #48
+0008: c5 ff 9f d2 ; movz x5, #0xfffe
+000c: e5 ff b8 f2 ; movk x5, #0xc7ff, lsl #16
+0010: e5 ff df f2 ; movk x5, #0xffff, lsl #32
+0014: e5 ff ea f2 ; movk x5, #0x57ff, lsl #48
+0018: 02 00 80 d2 ; movz x2, #0
+001c: 5f 00 01 eb ; loop: cmp x2, x1
+0020: a2 01 00 54 ; b.hs done
+0024: 03 68 62 38 ; ldrb w3, [x0, x2]
+0028: 7f fc 01 71 ; cmp w3, #0x7f
+002c: 42 01 00 54 ; b.hs done
+0030: e6 03 04 aa ; mov x6, x4
+0034: 7f 00 01 71 ; cmp w3, #0x40
+0038: 43 00 00 54 ; b.lo check
+003c: e6 03 05 aa ; mov x6, x5
+0040: c6 24 c3 9a ; check: lsr x6, x6, x3
+0044: c6 00 40 92 ; and x6, x6, #1
+0048: 66 00 00 b4 ; cbz x6, done
+004c: 42 04 00 91 ; add x2, x2, #1
+0050: f3 ff ff 17 ; b loop
+0054: e0 03 02 aa ; done: mov x0, x2
+0058: c0 03 5f d6 ; ret

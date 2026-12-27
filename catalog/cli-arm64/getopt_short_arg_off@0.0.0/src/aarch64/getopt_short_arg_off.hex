@@ -1,0 +1,25 @@
+; cli-arm64/getopt_short_arg_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len, x2 = flag -> x0 = inline arg offset (>0), 0 if end of cluster, or -1 if absent
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 83 02 00 54  ; b.lo not_found
+0008: 04 00 40 39  ; ldrb w4, [x0, #0]
+000c: 9f b4 00 71  ; cmp w4, #0x2d
+0010: 21 02 00 54  ; b.ne not_found
+0014: 04 04 40 39  ; ldrb w4, [x0, #1]
+0018: 9f b4 00 71  ; cmp w4, #0x2d
+001c: c0 01 00 54  ; b.eq not_found
+0020: 23 00 80 d2  ; movz x3, #1
+0024: 7f 00 01 eb  ; loop: cmp x3, x1
+0028: 62 01 00 54  ; b.hs not_found
+002c: 04 68 63 38  ; ldrb w4, [x0, x3]
+0030: 9f 00 02 6b  ; cmp w4, w2
+0034: 60 00 00 54  ; b.eq found
+0038: 63 04 00 91  ; add x3, x3, #1
+003c: fa ff ff 17  ; b loop
+0040: 60 04 00 91  ; found: add x0, x3, #1
+0044: 1f 00 01 eb  ; cmp x0, x1
+0048: 43 00 00 54  ; b.lo ret_ok
+004c: 00 00 80 d2  ; movz x0, #0
+0050: c0 03 5f d6  ; ret_ok: ret
+0054: 00 00 80 92  ; not_found: movn x0, #0
+0058: c0 03 5f d6  ; ret

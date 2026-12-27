@@ -1,0 +1,27 @@
+0000: 02 00 40 b9 ; ldr w2, [x0]
+0004: 23 00 40 b9 ; ldr w3, [x1]
+0008: 5f 00 03 6b ; cmp w2, w3
+000c: 81 02 00 54 ; b.ne ret_0
+0010: 04 04 40 b9 ; ldr w4, [x0, #4]
+0014: 25 04 40 b9 ; ldr w5, [x1, #4]
+0018: a2 00 00 34 ; cbz w2, major_zero
+001c: bf 00 04 6b ; cmp w5, w4
+0020: e3 01 00 54 ; b.lo ret_0
+0024: 08 02 00 54 ; b.hi ret_1
+0028: 04 00 00 14 ; b chk_patch
+002c: bf 00 04 6b ; major_zero: cmp w5, w4
+0030: 61 01 00 54 ; b.ne ret_0
+0034: c4 00 00 34 ; cbz w4, exact_patch
+0038: 02 08 40 b9 ; chk_patch: ldr w2, [x0, #8]
+003c: 23 08 40 b9 ; ldr w3, [x1, #8]
+0040: 7f 00 02 6b ; cmp w3, w2
+0044: 02 01 00 54 ; b.hs ret_1
+0048: 05 00 00 14 ; b ret_0
+004c: 02 08 40 b9 ; exact_patch: ldr w2, [x0, #8]
+0050: 23 08 40 b9 ; ldr w3, [x1, #8]
+0054: 7f 00 02 6b ; cmp w3, w2
+0058: 60 00 00 54 ; b.eq ret_1
+005c: 00 00 80 d2 ; ret_0: movz x0, #0
+0060: c0 03 5f d6 ; ret
+0064: 20 00 80 d2 ; ret_1: movz x0, #1
+0068: c0 03 5f d6 ; ret

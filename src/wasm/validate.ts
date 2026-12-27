@@ -120,6 +120,8 @@ export type WasmValidateOptions = {
   features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
+  /** Opt in to LLVM-style non-shared memories without an explicit max limit when `memory.grow` is forbidden (`min <= profile.memory.maxPages`). */
+  allowUnboundedMemory?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
@@ -2005,8 +2007,24 @@ export function validateDecodedWasmModule(
       disagreements: [],
     };
   }
-  const allowMemoryGrow =
-    profile !== null
+  const allowUnboundedMemory = options.allowUnboundedMemory === true;
+  if (allowUnboundedMemory && options.allowBoundedMemoryGrow === true) {
+    return {
+      ok: false,
+      code: "memory-grow-unbounded",
+      message: "cannot combine allowUnboundedMemory with allowBoundedMemoryGrow",
+      section: "memory",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const allowMemoryGrow = allowUnboundedMemory
+    ? false
+    : profile !== null
       ? resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)
       : true;
   const requirePadded = options.requirePadded ?? false;
@@ -2143,7 +2161,7 @@ export function validateDecodedWasmModule(
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports);
+      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports, allowUnboundedMemory);
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,
@@ -2184,14 +2202,26 @@ export function validateDecodedWasmModule(
       if (profile !== null) {
         const memCheck = validateWasmMemoryLimits(lim, profile);
         if (memCheck.ok === false) {
-          return failRes({
-            code: memCheck.code,
-            message: memCheck.message,
-            section: "import",
-            funcIndex: null,
-            offset: null,
-            bytesHex: null,
-          });
+          const allowNoMax =
+            allowUnboundedMemory &&
+            !allowMemoryGrow &&
+            profile.threads !== true &&
+            lim.max === null &&
+            lim.shared !== true &&
+            (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
+            (lim.minHi ?? 0) === 0 &&
+            lim.min >= 0 &&
+            lim.min <= profile.memory.maxPages;
+          if (!allowNoMax) {
+            return failRes({
+              code: memCheck.code,
+              message: memCheck.message,
+              section: "import",
+              funcIndex: null,
+              offset: null,
+              bytesHex: null,
+            });
+          }
         }
       }
       if (lim.shared === true) usesSharedMemory = true;
@@ -2320,14 +2350,26 @@ export function validateDecodedWasmModule(
     if (profile !== null) {
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
-        return failRes({
-          code: memCheck.code,
-          message: memCheck.message,
-          section: "memory",
-          funcIndex: null,
-          offset: null,
-          bytesHex: null,
-        });
+        const allowNoMax =
+          allowUnboundedMemory &&
+          !allowMemoryGrow &&
+          profile.threads !== true &&
+          lim.max === null &&
+          lim.shared !== true &&
+          (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
+          (lim.minHi ?? 0) === 0 &&
+          lim.min >= 0 &&
+          lim.min <= profile.memory.maxPages;
+        if (!allowNoMax) {
+          return failRes({
+            code: memCheck.code,
+            message: memCheck.message,
+            section: "memory",
+            funcIndex: null,
+            offset: null,
+            bytesHex: null,
+          });
+        }
       }
     }
     if (lim.shared === true) usesSharedMemory = true;

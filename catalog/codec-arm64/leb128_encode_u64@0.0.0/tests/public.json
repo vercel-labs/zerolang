@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "00aaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "max_1b",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0x7f"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "7faaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "min_2b",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0x80"
+        }
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "8001aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "dwarf_624485",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0x98765"
+        }
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "e58e26aaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u32_max",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "ffffffff0faaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u64_max",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "value": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "written": 10
+      },
+      "post": {
+        "dst": "ffffffffffffffffff01"
+      }
+    }
+  ]
+}

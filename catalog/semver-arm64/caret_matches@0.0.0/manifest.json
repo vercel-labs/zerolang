@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "semver-arm64/caret_matches",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fbea068d99c375dbcdf000f4788c25bc24649975171c57a698db27961190f172",
+    "aarch64/proof-card.md": "sha256:989a2c54316a4234c15d5efc70858b677fa3dadd8e245a1e5813c06be4ab94bb",
+    "contract.json": "sha256:3d4fe3bbf5090b3c4cc482778271618fc0e44a077a876b7713d29b8622b3c52b",
+    "intent.md": "sha256:21c7d517a9880c76cd8fc742b7848402261db383888354b6ecfeb0efaeb649a5",
+    "src/aarch64/caret_matches.hex": "sha256:599dd0a37306b30a4fd8ea0c99ded4e6bc991c8a8452d77349c30af6e8c9b205",
+    "tests/public.json": "sha256:9ff8fd56832429433fdf8355df3958e3c1f972a8a9e54476743ba50af2cc20b0"
+  },
+  "bundle_digest": "sha256:0c987a8f21cd5fdc5f90e806702701db2bc1b6ecd0c2b45341b63bc8972f1f4f",
+  "tests_digest": "sha256:d1443af8c53a1e0102ea2eed9cc63e6359531184978ab113774534fa873239a7"
+}

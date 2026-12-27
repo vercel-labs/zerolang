@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mem-arm64/trim_crlf_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b2bf859f733bc1d402ab7bcd8256f5c8b19d301ec2d02e995e7c6b90a733219c",
+    "aarch64/proof-card.md": "sha256:c2c594255cee03bc4e97caf18dbaadb74d0912d4c97a8de6b086bd8d2d13aab0",
+    "contract.json": "sha256:676af2bc2c4a57165efdbd9f27e28217eacbdbf0f0ee039cdb60cb38bd410e45",
+    "intent.md": "sha256:3e1d618d3935fbdbe4a65959b6895741053e7d0e5d1a707937780c7e5b93d5fd",
+    "src/aarch64/trim_crlf_len.hex": "sha256:0898067695e58acbb4f9e33a64d295b24f53d40c9e121dcbbcc1da328b69cef0",
+    "tests/public.json": "sha256:e039dc8dea65928e4ba2ad348b109b8b124b44168013e988cb23c2ced6fb8c61"
+  },
+  "bundle_digest": "sha256:2886af9bb5f59cdc141585199032b095bc1dfa8a225a7af0f09f51ffc24e1c3b",
+  "tests_digest": "sha256:5a8580060f8adc143d90f4f456fd0aafa89e8a8c1ede47c5084968d26e5c1178"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sort-arm64/dedup_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:e4f276724a6327bedaad646fd90934e3d91149f2e7784ff738f3de7a0fa59dc7",
+    "aarch64/proof-card.md": "sha256:91a10839859286c7802af21dd23b12c28f25541c90de215ac9826d3210593039",
+    "contract.json": "sha256:1179a9260b493bde1e0c99446f30b9a38e4295efc60cf5f0b717a65d36412db3",
+    "intent.md": "sha256:c74fdad1f8b6e729bf1b6c6b28935e7acc6b28d085e505a6dd509c7f8d51aa44",
+    "src/aarch64/dedup_u64.hex": "sha256:663414862309f5d4350bca55b8ff8e00da4fef84dd2cf2112ac11761a58dc7e8",
+    "tests/public.json": "sha256:dfdf62890871c7d5ec90fabfda31890085d746322227d0f43c7c00d25f02f5c3"
+  },
+  "bundle_digest": "sha256:925385f28c92191c6f650988003e07fca4ac4f82a3f92d1b0f07174cf88d04c2",
+  "tests_digest": "sha256:e17a20639f8106ea0d65840ab252d80302cf38d80b13059d5e1febe2941df5a0"
+}

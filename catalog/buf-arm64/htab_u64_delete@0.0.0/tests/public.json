@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "delete_hit_marks_tombstone",
+      "buffers": {
+        "states": "01010000",
+        "keys": "0a00000000000000140000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x14"
+        }
+      },
+      "returns": {
+        "slot_or_err": 1
+      },
+      "post": {
+        "states": "01020000"
+      }
+    },
+    {
+      "name": "delete_wrap_past_tomb",
+      "buffers": {
+        "states": "01000201",
+        "keys": "6300000000000000000000000000000063000000000000004d00000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x63"
+        }
+      },
+      "returns": {
+        "slot_or_err": 0
+      },
+      "post": {
+        "states": "02000201"
+      }
+    },
+    {
+      "name": "delete_absent_unchanged",
+      "buffers": {
+        "states": "01000100",
+        "keys": "0a0000000000000000000000000000001e000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x1e"
+        }
+      },
+      "returns": {
+        "slot_or_err": -1
+      },
+      "post": {
+        "states": "01000100"
+      }
+    },
+    {
+      "name": "delete_oob_einval",
+      "buffers": {
+        "states": "0100",
+        "keys": "0a000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 16
+        },
+        "cap": 2,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0xa"
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      },
+      "post": {
+        "states": "0100"
+      }
+    }
+  ]
+}

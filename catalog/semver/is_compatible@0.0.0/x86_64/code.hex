@@ -1,0 +1,17 @@
+0000: 8b 07                ; mov eax, dword ptr [rdi]
+0002: 3b 06                ; cmp eax, dword ptr [rsi]
+0004: 75 18                ; jne ret_0
+0006: 85 c0                ; test eax, eax
+0008: 75 17                ; jne ret_1
+000a: 8b 47 04             ; mov eax, dword ptr [rdi+4]
+000d: 3b 46 04             ; cmp eax, dword ptr [rsi+4]
+0010: 75 0c                ; jne ret_0
+0012: 85 c0                ; test eax, eax
+0014: 75 0b                ; jne ret_1
+0016: 8b 47 08             ; mov eax, dword ptr [rdi+8]
+0019: 3b 46 08             ; cmp eax, dword ptr [rsi+8]
+001c: 74 03                ; je ret_1
+001e: 31 c0                ; ret_0: xor eax, eax
+0020: c3                   ; ret
+0021: b8 01 00 00 00       ; ret_1: mov eax, 1
+0026: c3                   ; ret

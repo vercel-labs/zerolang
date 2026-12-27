@@ -1,0 +1,16 @@
+; compress-arm64/rle_run_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1, align 1), x1 = len -> x0 = leading equal-byte run length
+0000: 81 01 00 b4 ; cbz x1, 0x30
+0004: 02 00 40 39 ; ldrb w2, [x0]
+0008: 23 00 80 d2 ; movz x3, #1
+000c: 7f 00 01 eb ; cmp x3, x1
+0010: c2 00 00 54 ; b.hs 0x28
+0014: 04 68 63 38 ; ldrb w4, [x0, x3]
+0018: 9f 00 02 6b ; cmp w4, w2
+001c: 61 00 00 54 ; b.ne 0x28
+0020: 63 04 00 91 ; add x3, x3, #1
+0024: fa ff ff 17 ; b 0x0c
+0028: e0 03 03 aa ; mov x0, x3
+002c: c0 03 5f d6 ; ret
+0030: 00 00 80 d2 ; movz x0, #0
+0034: c0 03 5f d6 ; ret

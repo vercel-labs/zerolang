@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/gzip_stored_decode",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:23e843830b9748c7a28df870c7248df6eb6ecb062d05b31b54bb5ccd20bba01f",
+    "aarch64/proof-card.md": "sha256:89f7e783f91d9b2bcfe35846491f68b2e5023662e2131c756fc1e7c5edf983c6",
+    "contract.json": "sha256:fabe54e4ae45e7505d21f4c58922ac0c3408a0019702d2a6a628af12f295358f",
+    "intent.md": "sha256:f3aeda3e97ae694da3999a8415eecd56cdaf49a5d33283a0b456f8d7df601f7c",
+    "src/aarch64/gzip_stored_decode.hex": "sha256:077df7f79e97cdd2039c714e402c2e760ac9cabac810f05a8eb24b2d922b0ebb",
+    "tests/public.json": "sha256:57257123bbaeac34efc92ea4e215903126d0ff71dfc50a80ac77cc40f70b0b17"
+  },
+  "bundle_digest": "sha256:7ccac43cb53235c8c26b713880cc72269c1a76052521fd1a8cb13a35db55af05",
+  "tests_digest": "sha256:484e491ab0d7a4ce2a825d14dad4d5ae14ef510ba802fae34b1837d31ad946f3"
+}

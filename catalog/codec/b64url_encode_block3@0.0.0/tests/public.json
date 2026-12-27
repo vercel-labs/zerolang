@@ -1,0 +1,155 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc_Man",
+      "buffers": {
+        "dst": "00000000",
+        "src": "4d616e"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "54574675"
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "dst": "00000000",
+        "src": "000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "41414141"
+      }
+    },
+    {
+      "name": "all_ff_underscores",
+      "buffers": {
+        "dst": "00000000",
+        "src": "ffffff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "5f5f5f5f"
+      }
+    },
+    {
+      "name": "dash_and_underscore",
+      "buffers": {
+        "dst": "00000000",
+        "src": "fbefbe"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "2d2d2d2d"
+      }
+    },
+    {
+      "name": "digits_range",
+      "buffers": {
+        "dst": "00000000",
+        "src": "d35db7"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "30313233"
+      }
+    },
+    {
+      "name": "mixed_bytes",
+      "buffers": {
+        "dst": "00000000",
+        "src": "f83eff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "2d44375f"
+      }
+    }
+  ]
+}

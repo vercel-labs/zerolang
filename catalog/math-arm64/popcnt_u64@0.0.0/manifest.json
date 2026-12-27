@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/popcnt_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8cce25f36d3d4bb7c45ae07ad31caf10cdb2223e0c5bc375f6aced3cce906e28",
+    "aarch64/proof-card.md": "sha256:ae9425f0e39a957c2e089f1838b03d815f5358b0f28e55038e8fbaa1e26fdb43",
+    "contract.json": "sha256:9c02ceff80560fabb0452d9f89b79c8126f3eff5bcd60c5dd8ec275264636d35",
+    "intent.md": "sha256:6f8f6287e17d95814d493fd5bb186643b6c0d975ca349b6361c3ab0e99178371",
+    "src/aarch64/popcnt_u64.hex": "sha256:764b8b749c024c402e890ba0d34c730f63158f5037a9b8091e49d4bf9591760b",
+    "tests/public.json": "sha256:447ed9d1eefec1cd6af336ea561e6f84a1d51a85c1a57760f3fb61921b80b609"
+  },
+  "bundle_digest": "sha256:205dd448afdcd41f85bfb346637e518bb3283a38d0bb3828a92d79a0eccaba33",
+  "tests_digest": "sha256:f63a27647c6a1c8c8e4fe50945a7fac54af0967c7c6b3a7a0d5d0273c3f3ca99"
+}

@@ -146,9 +146,10 @@ test("x86-64 conditional syscall inventory classifies constant, dynamic, hidden-
   assert.equal(rep.whole_image_status, "unknown");
   assert.equal(rep.inventory_status, "conditional");
   assert.equal(rep.target, "linux-x86_64");
-  assert.equal(rep.site_count, 5);
+  assert.equal(rep.site_count, 4);
+  assert.equal(rep.false_positive_bytes_filtered, 1);
   assert.equal(rep.conditional_count, 2);
-  assert.equal(rep.unknown_count, 3);
+  assert.equal(rep.unknown_count, 2);
   assert.deepEqual(rep.conditional_syscalls, ["execve", "exit_group"]);
   assert.deepEqual(rep.forbidden_candidates, ["execve"]);
 
@@ -164,8 +165,7 @@ test("x86-64 conditional syscall inventory classifies constant, dynamic, hidden-
   assert.equal(bySym.get("do_dyn")?.status, "unknown");
   assert.equal(bySym.get("do_dyn")?.in_decoded_insn, true);
 
-  assert.equal(bySym.get("imm_bytes")?.status, "unknown");
-  assert.equal(bySym.get("imm_bytes")?.in_decoded_insn, false);
+  assert.equal(bySym.get("imm_bytes"), undefined);
 
   assert.equal(bySym.get("do_int80")?.status, "unknown");
   assert.equal(bySym.get("do_int80")?.encoding, "int80");

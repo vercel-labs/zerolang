@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "val_0_A", "buffers": {}, "params": { "val": 0 }, "returns": { "ascii": 65 } },
+    { "name": "val_12_M", "buffers": {}, "params": { "val": 12 }, "returns": { "ascii": 77 } },
+    { "name": "val_25_Z", "buffers": {}, "params": { "val": 25 }, "returns": { "ascii": 90 } },
+    { "name": "val_26_2", "buffers": {}, "params": { "val": 26 }, "returns": { "ascii": 50 } },
+    { "name": "val_28_4", "buffers": {}, "params": { "val": 28 }, "returns": { "ascii": 52 } },
+    { "name": "val_31_7", "buffers": {}, "params": { "val": 31 }, "returns": { "ascii": 55 } },
+    { "name": "val_32_oob", "buffers": {}, "params": { "val": 32 }, "returns": { "ascii": -1 } },
+    { "name": "val_64_oob", "buffers": {}, "params": { "val": 64 }, "returns": { "ascii": -1 } },
+    { "name": "val_128_oob", "buffers": {}, "params": { "val": 128 }, "returns": { "ascii": -1 } },
+    { "name": "val_255_oob", "buffers": {}, "params": { "val": 255 }, "returns": { "ascii": -1 } }
+  ]
+}

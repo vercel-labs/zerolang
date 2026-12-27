@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "equal_0_0_0", "buffers": { "a": "000000000000000000000000", "b": "000000000000000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0x0" } } },
+    { "name": "equal_1_2_3", "buffers": { "a": "010000000200000003000000", "b": "010000000200000003000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0x0" } } },
+    { "name": "lt_major", "buffers": { "a": "01000000ffffffffffffffff", "b": "020000000000000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0xffffffffffffffff" } } },
+    { "name": "gt_major_unsigned", "buffers": { "a": "000000800000000000000000", "b": "ffffff7fffffffffffffffff" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0x1" } } },
+    { "name": "lt_minor", "buffers": { "a": "010000000200000009000000", "b": "010000000300000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0xffffffffffffffff" } } },
+    { "name": "gt_minor", "buffers": { "a": "010000000a00000000000000", "b": "010000000200000063000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0x1" } } },
+    { "name": "lt_patch", "buffers": { "a": "010000000200000003000000", "b": "010000000200000004000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0xffffffffffffffff" } } },
+    { "name": "gt_patch", "buffers": { "a": "010000000200000005000000", "b": "010000000200000004000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "order": { "u64": "0x1" } } }
+  ]
+}

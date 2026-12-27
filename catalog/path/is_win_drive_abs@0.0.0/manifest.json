@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "path/is_win_drive_abs",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d6f87deee84ed789f87b3c906491bdc4b47eb157e0b2239e12e5fcd50249f42c",
+    "intent.md": "sha256:c48ed8051e5961a8f8ee924d47939759f16a9320119dcc3118dbc08f3af6152c",
+    "tests/public.json": "sha256:79bd58a2356f24b0037143f4658d34801587824fe39a964e3512a294cbee5cf5",
+    "x86_64/code.hex": "sha256:75145a594cf21e69d56260977d65bd3607a8d2cc9e8df1d90d53158df64c3c6a",
+    "x86_64/convention.md": "sha256:a63b6b100ae84135ad8cbaa843c4aaa446de5bdd111bcf6c193080cb36fd4e19",
+    "x86_64/proof-card.md": "sha256:1bf159de64553d1b5af396027e97dec03a5aebdc28dbfb66bbdbb69bcb33b084"
+  },
+  "bundle_digest": "sha256:6df4c85e2d0af44c4b824d3a1aae73c0c9ceaa0d37d80c52c2e647362297cc37",
+  "tests_digest": "sha256:326a1ec013068e7f825688a8ae10830bcadc6b2b8cb748153b0e0e663b587a76"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "arena-arm64/reset",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:15f911200b731f015f22eaeaad69501eb1a0f7f12b5fc5d1275d803ad8b79c32",
+    "aarch64/proof-card.md": "sha256:2f3289e733f8d120d9c25efc7bf6f2b708c6fc322bf1f28531d63f167bd2e310",
+    "contract.json": "sha256:87b3b9f81dd07a2c1173283bd8ff9287d37350999b1f13854a49712ce388d4e0",
+    "intent.md": "sha256:c46c09f68ce8c66a536b475631e82295dc40ea41048dc7e5355e5016eec43c04",
+    "src/aarch64/reset.hex": "sha256:40d1bebf9d2a9421c27070b5a7ecb02dbfcce4b2e819f647696e4fdf1aa15c60",
+    "tests/public.json": "sha256:3ce4e00096a6d1d447f886fd2e1fa49188111788ac939114a87ba328e4c5007a"
+  },
+  "bundle_digest": "sha256:0857d28bb1e57bb9342afb864b66ed048c7e57317c8cc687d50bfea4391e9294",
+  "tests_digest": "sha256:a7a6d7071308e8c9109a913ad95a33a759da70832d66f47ab09cbe5ccb1c7714"
+}

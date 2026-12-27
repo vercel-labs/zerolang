@@ -1,0 +1,31 @@
+; net/ipv6_fmt_hextet (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= 4B), rsi = u16 hextet -> rax = lowercase minimal hex bytes written (1..4)
+0000: 31 c0          ; xor eax, eax
+0002: 85 f6          ; test esi, esi
+0004: 75 09          ; jne non_zero
+0006: c6 07 30       ; mov byte ptr [rdi], 0x30
+0009: b8 01 00 00 00 ; mov eax, 1
+000e: c3             ; ret
+000f: b9 0c 00 00 00 ; non_zero: mov ecx, 12
+0014: 45 31 c0       ; xor r8d, r8d
+0017: 49 83 f8 04    ; loop: cmp r8, 4
+001b: 73 2f          ; jae done
+001d: 89 f2          ; mov edx, esi
+001f: d3 ea          ; shr edx, cl
+0021: 83 e2 0f       ; and edx, 0x0f
+0024: 85 d2          ; test edx, edx
+0026: 75 05          ; jne emit
+0028: 48 85 c0       ; test rax, rax
+002b: 74 17          ; je skip
+002d: 48 83 f8 04    ; emit: cmp rax, 4
+0031: 73 19          ; jae done
+0033: 83 fa 0a       ; cmp edx, 10
+0036: 72 03          ; jb is_dig
+0038: 83 c2 27       ; add edx, 0x27
+003b: 83 c2 30       ; is_dig: add edx, 0x30
+003e: 88 14 07       ; mov byte ptr [rdi + rax], dl
+0041: 48 ff c0       ; inc rax
+0044: 83 e9 04       ; skip: sub ecx, 4
+0047: 49 ff c0       ; inc r8
+004a: eb cb          ; jmp loop
+004c: c3             ; done: ret
