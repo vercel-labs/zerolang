@@ -27,7 +27,11 @@ a command line only for a command the build answers to, so a suggestion never ex
 
 - `src/`: `zero`, one command for the project tool, the evaluator, the verifier, and the
   benchmark harness.
-- `native/`: `guest-exec`, a small audited Linux C helper for isolation and tracing.
+- `native/`: `guest-exec` isolation helpers and audited OS host runtime templates (such as
+  `app-template-macos.m` for opt-in `host-abi-app-v1`). Host templates are lab/runtime
+  equipment compiled from audited source with zero prebuilt binaries committed to git; guest
+  program bytes (`core_code`, `core_rodata`, catalog placements) remain strictly zero
+  generated code.
 - `bench/`: benchmark manifests, providers, oracles, and reports.
 - `catalog/`: verified routine catalog bundles (`<name>@<version>/`).
 - `test/`: tests for the tooling.
