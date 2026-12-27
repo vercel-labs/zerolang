@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/is_stdio_hyphen",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9a727e41686644dca1f8c599f77374482e639dc4eb56865965ee7cdd06461f1a",
+    "intent.md": "sha256:f0a5fc93ca6b886a57733914f72712b9fc959966a2cf29a599df8eca0e3422d8",
+    "tests/public.json": "sha256:66975eb360fbcdf521101d09731e1182e0a82d87d85d44f3e3d2506a2984064b",
+    "x86_64/code.hex": "sha256:c7c2344282e014887ff1dd89d4bbfc6a1fae85ea95da905f870f184597a24a63",
+    "x86_64/convention.md": "sha256:ba9611d2eaf8ce288a8ee622fe0d99a84a5481a6b3d013dc08f513864eed1085",
+    "x86_64/proof-card.md": "sha256:4f9e3f5856ce1cc7072f20006f935f6a3aa93cef24c61619351558a1c37f5262"
+  },
+  "bundle_digest": "sha256:b421084ce0b978a587c4397b45b9802e9d4123ed12a2b97494ea2c7c42f0e312",
+  "tests_digest": "sha256:38534357a68fa85017039d2f5bb6922814997d79146bf584af5a1e72fe9bb40f"
+}
