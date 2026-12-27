@@ -85,7 +85,7 @@ export type ForeignSyscallInventoryReport = {
   target: ForeignTargetId;
   elf_type: ForeignElfType;
   symtab_present: boolean;
-  source_table: "symtab" | "dynsym" | "none";
+  source_table: "symtab" | "dynsym" | "gopclntab" | "none";
   exec_bytes: number;
   reloc_count: number;
   reloc_audit_digest: string;

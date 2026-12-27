@@ -127,7 +127,7 @@ export type ParsedForeignElf = {
   relocCount: number;
   relocAuditDigest: string;
   symtabPresent: boolean;
-  sourceTable: "symtab" | "dynsym" | "none";
+  sourceTable: "symtab" | "dynsym" | "gopclntab" | "none";
   symbols: ElfSymbolEntry[];
   symbolsByName: Map<string, ElfSymbolEntry[]>;
 };
@@ -383,6 +383,7 @@ function relocWriteWidth(target: ForeignTargetId, rType: number): number | null 
 }
 
 type SectionHeader = {
+  nameOff: number;
   type: number;
   flags: number;
   addr: number;
@@ -794,6 +795,137 @@ function parseSymbolSection(
 }
 
 /** Parses an ELF64 binary, validates effective `PT_LOAD` mapping and relocations, and lists function symbols. */
+const GOPCLNTAB_MAGIC_118 = 0xfffffff0;
+const GOPCLNTAB_MAGIC_120 = 0xfffffff1;
+const GOPCLNTAB_HEADER_BYTES = 72;
+
+/**
+ * Bounded, fail-closed parser for Go 1.18–1.26+ `.gopclntab` function tables in stripped ELF64
+ * binaries (`go build -ldflags="-s -w"`). Returns `null` if the section is malformed, unmapped,
+ * or does not match a recognized 64-bit Go pclntab header.
+ */
+function parseGoPclntabSection(
+  bytes: Uint8Array,
+  pclnSec: SectionHeader,
+  textSec: SectionHeader | null,
+  textSecIdx: number,
+  target: ForeignTargetId,
+  loadSegments: readonly LoadSegment[],
+): ElfSymbolEntry[] | null {
+  if (pclnSec.size < GOPCLNTAB_HEADER_BYTES || pclnSec.size > MAX_STRTAB_BYTES) {
+    return null;
+  }
+  if (pclnSec.offset > bytes.length || pclnSec.size > bytes.length - pclnSec.offset) {
+    return null;
+  }
+  if ((pclnSec.flags & SHF_ALLOC) !== 0) {
+    const mappedOff = vaRangeToFileOffset(loadSegments, pclnSec.addr, pclnSec.size);
+    if (mappedOff === null || mappedOff !== pclnSec.offset) {
+      return null;
+    }
+  }
+
+  const base = pclnSec.offset;
+  const magic = readU32(bytes, base);
+  if (magic !== GOPCLNTAB_MAGIC_120 && magic !== GOPCLNTAB_MAGIC_118) {
+    return null;
+  }
+  const pad1 = bytes[base + 4] as number;
+  const pad2 = bytes[base + 5] as number;
+  const minLC = bytes[base + 6] as number;
+  const ptrSize = bytes[base + 7] as number;
+  const expectedMinLC = target === "linux-x86_64" ? 1 : 4;
+  if (pad1 !== 0 || pad2 !== 0 || ptrSize !== 8 || minLC !== expectedMinLC) {
+    return null;
+  }
+
+  const nfunc = readU64Safe(bytes, base + 8);
+  const textStart = readU64Safe(bytes, base + 24);
+  const funcnameOffset = readU64Safe(bytes, base + 32);
+  const pclnOffset = readU64Safe(bytes, base + 64);
+  if (
+    nfunc === null ||
+    textStart === null ||
+    funcnameOffset === null ||
+    pclnOffset === null ||
+    nfunc <= 0 ||
+    nfunc > MAX_ELF_SYMS ||
+    funcnameOffset >= pclnSec.size ||
+    pclnOffset >= pclnSec.size
+  ) {
+    return null;
+  }
+
+  const ftabEntriesPlusSentinel = addSafe(nfunc, 1);
+  const ftabBytes = ftabEntriesPlusSentinel === null ? null : mulSafe(ftabEntriesPlusSentinel, 8);
+  if (ftabBytes === null || ftabBytes > pclnSec.size - pclnOffset) {
+    return null;
+  }
+
+  const baseTextVa = textStart !== 0 ? textStart : textSec !== null ? textSec.addr : -1;
+  if (baseTextVa < 0) {
+    return null;
+  }
+
+  const ftabBase = base + pclnOffset;
+  const pclnTailSize = pclnSec.size - pclnOffset;
+  const funcnameBase = base + funcnameOffset;
+  const funcnameSize = pclnSec.size - funcnameOffset;
+  const out: ElfSymbolEntry[] = [];
+
+  for (let i = 0; i < nfunc; i++) {
+    const rec = ftabBase + i * 8;
+    const entryOff = readU32(bytes, rec);
+    const funcOff = readU32(bytes, rec + 4);
+    const nextEntryOff = readU32(bytes, rec + 8);
+    if (nextEntryOff <= entryOff) continue;
+    if (funcOff > pclnTailSize - 8) {
+      return null;
+    }
+    const fEntryOff = readU32(bytes, ftabBase + funcOff);
+    const nameOff = readU32(bytes, ftabBase + funcOff + 4);
+    if (fEntryOff !== entryOff || nameOff >= 0x80000000 || nameOff >= funcnameSize) {
+      return null;
+    }
+    const name = readCStringBounded(bytes, funcnameBase, funcnameSize, nameOff);
+    if (name === null || name.length === 0) continue;
+
+    const vaddr = addSafe(baseTextVa, entryOff);
+    const rawSize = nextEntryOff - entryOff;
+    if (vaddr === null || rawSize <= 0) continue;
+    const fileOff = execSymbolFileOffset(loadSegments, vaddr, rawSize);
+    if (fileOff === null) continue;
+
+    // Go's x86-64 linker pads inter-function spans to 16-byte boundaries with `0xcc` (INT3).
+    // Safely trim trailing `0xcc` alignment padding (1..15 bytes) ONLY when the span ends on a
+    // 16-byte boundary and the byte immediately preceding the `0xcc` run is `0xc3` (`ret`).
+    let size = rawSize;
+    if (target === "linux-x86_64" && (vaddr + rawSize) % 16 === 0 && rawSize > 1) {
+      let pad = 0;
+      const maxPad = rawSize - 1 < 15 ? rawSize - 1 : 15;
+      while (pad < maxPad && (bytes[fileOff + rawSize - 1 - pad] as number) === 0xcc) {
+        pad += 1;
+      }
+      if (pad > 0 && (bytes[fileOff + rawSize - 1 - pad] as number) === 0xc3) {
+        size = rawSize - pad;
+      }
+    }
+
+    out.push({
+      name,
+      vaddr,
+      fileOffset: fileOff,
+      size,
+      shndx: textSecIdx >= 0 ? textSecIdx : 0,
+      binding: "global",
+      kind: "func",
+      executable: true,
+    });
+  }
+
+  return out.length > 0 ? out : null;
+}
+
 export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   if (bytes.length > MAX_FOREIGN_ELF_BYTES) {
     return fail("elf-too-large", `ELF image is ${String(bytes.length)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte cap`);
@@ -840,6 +972,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   const phnum = readU16(bytes, 56);
   const shentsize = readU16(bytes, 58);
   const rawShnum = readU16(bytes, 60);
+  const rawShstrndx = readU16(bytes, 62);
 
   if (ehsize !== ELF_HEADER_BYTES || phentsize !== 56 || phnum === 0 || phnum > MAX_ELF_PHNUM) {
     return fail("elf-malformed", "invalid ELF64 program header table geometry");
@@ -924,23 +1057,29 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     }
   }
 
-  // Parse section headers if present (supporting SHN_XINDEX via section 0 sh_size).
+  // Parse section headers if present (supporting SHN_XINDEX via section 0 sh_size / sh_link).
   const sections: SectionHeader[] = [];
+  let shstrndx = rawShstrndx;
   if (shoff !== 0) {
     if (shentsize !== 64) {
       return fail("elf-malformed", `e_shentsize is ${String(shentsize)}, expected 64`);
     }
     let shnum = rawShnum;
-    if (shnum === 0) {
+    if (shnum === 0 || shstrndx === SHN_XINDEX) {
       const firstEnd = addSafe(shoff, 64);
       if (firstEnd === null || firstEnd > bytes.length) {
         return fail("elf-malformed", "section header 0 extends past end of file");
       }
-      const extShnum = readU64Safe(bytes, shoff + 32);
-      if (extShnum === null || extShnum > MAX_ELF_SHNUM) {
-        return fail("elf-malformed", `extended section count exceeds ${String(MAX_ELF_SHNUM)} cap`);
+      if (shnum === 0) {
+        const extShnum = readU64Safe(bytes, shoff + 32);
+        if (extShnum === null || extShnum > MAX_ELF_SHNUM) {
+          return fail("elf-malformed", `extended section count exceeds ${String(MAX_ELF_SHNUM)} cap`);
+        }
+        shnum = extShnum;
       }
-      shnum = extShnum;
+      if (shstrndx === SHN_XINDEX) {
+        shstrndx = readU32(bytes, shoff + 40);
+      }
     }
     if (shnum > MAX_ELF_SHNUM) {
       return fail("elf-malformed", `section count ${String(shnum)} exceeds ${String(MAX_ELF_SHNUM)} cap`);
@@ -961,6 +1100,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
         return fail("elf-malformed", `section header ${String(i)} field exceeds safe integer range`);
       }
       sections.push({
+        nameOff: readU32(bytes, pos),
         type: readU32(bytes, pos + 4),
         flags,
         addr,
@@ -1125,7 +1265,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   }
   const relocAuditDigest = "sha256:" + relocHash.digest("hex");
 
-  // Locate .symtab (preferred) or .dynsym fallback.
+  // Locate .symtab (preferred), .dynsym, or Go .gopclntab fallback for stripped binaries.
   let symtabIdx = -1;
   let dynsymIdx = -1;
   let symtabShndxIdx = -1;
@@ -1137,7 +1277,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   }
 
   let symbols: ElfSymbolEntry[] = [];
-  let sourceTable: "symtab" | "dynsym" | "none" = "none";
+  let sourceTable: "symtab" | "dynsym" | "gopclntab" | "none" = "none";
   const chosenIdx = symtabIdx >= 0 ? symtabIdx : dynsymIdx;
   if (chosenIdx >= 0) {
     sourceTable = symtabIdx >= 0 ? "symtab" : "dynsym";
@@ -1153,6 +1293,52 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     const parsedSyms = parseSymbolSection(bytes, symSec, strSec, shndxSec, loadSegments);
     if (parsedSyms.ok === false) return parsedSyms;
     symbols = parsedSyms.symbols;
+  }
+
+  // When `.symtab` is stripped (e.g. `go build -ldflags="-s -w"`), recover function symbols from
+  // `.gopclntab` (Go 1.18–1.26+) if present and structurally valid.
+  if (symtabIdx < 0 && shstrndx > 0 && shstrndx < sections.length) {
+    const shstrSec = sections[shstrndx] as SectionHeader;
+    if (
+      shstrSec.type === SHT_STRTAB &&
+      shstrSec.size <= MAX_STRTAB_BYTES &&
+      shstrSec.offset <= bytes.length &&
+      shstrSec.size <= bytes.length - shstrSec.offset
+    ) {
+      let pclnIdx = -1;
+      let textSecIdx = -1;
+      for (let i = 0; i < sections.length; i++) {
+        const sec = sections[i] as SectionHeader;
+        const sname = readCStringBounded(bytes, shstrSec.offset, shstrSec.size, sec.nameOff);
+        if (sname === ".gopclntab" && pclnIdx < 0) pclnIdx = i;
+        else if (sname === ".text" && textSecIdx < 0) textSecIdx = i;
+      }
+      if (pclnIdx >= 0) {
+        const pclnSec = sections[pclnIdx] as SectionHeader;
+        const textSec = textSecIdx >= 0 ? (sections[textSecIdx] as SectionHeader) : null;
+        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments);
+        if (goSyms !== null) {
+          if (symbols.length === 0) {
+            symbols = goSyms;
+          } else {
+            const seen = new Set<string>();
+            for (let i = 0; i < goSyms.length; i++) {
+              const g = goSyms[i] as ElfSymbolEntry;
+              seen.add(g.name + "@" + String(g.vaddr));
+            }
+            const merged: ElfSymbolEntry[] = goSyms.slice();
+            for (let i = 0; i < symbols.length; i++) {
+              const s = symbols[i] as ElfSymbolEntry;
+              if (!seen.has(s.name + "@" + String(s.vaddr)) && merged.length < MAX_ELF_SYMS) {
+                merged.push(s);
+              }
+            }
+            symbols = merged;
+          }
+          sourceTable = "gopclntab";
+        }
+      }
+    }
   }
 
   const symbolsByName = new Map<string, ElfSymbolEntry[]>();

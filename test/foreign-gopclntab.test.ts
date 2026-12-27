@@ -1,0 +1,207 @@
+/**
+ * Toolchain-free positive and negative tests for Go `.gopclntab` symbol recovery in
+ * stripped ELF64 binaries (`parseForeignElf` and `resolveElfSymbol`).
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { parseForeignElf, resolveElfSymbol } from "../src/foreign/elf-symbols.ts";
+
+function w16(buf: Uint8Array, off: number, v: number): void {
+  buf[off] = v & 0xff;
+  buf[off + 1] = (v >>> 8) & 0xff;
+}
+
+function w32(buf: Uint8Array, off: number, v: number): void {
+  buf[off] = v & 0xff;
+  buf[off + 1] = (v >>> 8) & 0xff;
+  buf[off + 2] = (v >>> 16) & 0xff;
+  buf[off + 3] = (v >>> 24) & 0xff;
+}
+
+function w64(buf: Uint8Array, off: number, v: number): void {
+  w32(buf, off, v >>> 0);
+  w32(buf, off + 4, Math.floor(v / 4294967296) >>> 0);
+}
+
+function buildStrippedGoElf(opts: {
+  arch?: "x86_64" | "aarch64";
+  magic?: number;
+  textStartHeader?: number;
+  corruptFuncOff?: boolean;
+  mismatchEntryOff?: boolean;
+  unmappedPclntab?: boolean;
+  nonRetTrailingCc?: boolean;
+} = {}): Uint8Array {
+  const arch = opts.arch ?? "x86_64";
+  const isArm64 = arch === "aarch64";
+  const buf = new Uint8Array(0x4000);
+
+  const textOff = 0x1000;
+  const textVa = 0x401000;
+  const roOff = 0x2000;
+  const roVa = 0x402000;
+  const shstrOff = 0x3000;
+  const shoff = 0x3200;
+
+  // Function bytes at textOff (16-byte aligned span):
+  // x86-64: `xor eax, eax; ret` (3 bytes) + 13 bytes of `0xcc` INT3 padding (or non-ret `0x90` + `0xcc`!).
+  // arm64:  `mov x0, #0; ret` (8 bytes).
+  let rawSpan = 16;
+  if (isArm64) {
+    rawSpan = 8;
+    w32(buf, textOff + 0, 0xd2800000);
+    w32(buf, textOff + 4, 0xd65f03c0);
+  } else if (opts.nonRetTrailingCc) {
+    buf[textOff + 0] = 0x90;
+    buf[textOff + 1] = 0x90;
+    buf[textOff + 2] = 0x90;
+    for (let k = 3; k < 16; k++) buf[textOff + k] = 0xcc;
+  } else {
+    buf[textOff + 0] = 0x31;
+    buf[textOff + 1] = 0xc0;
+    buf[textOff + 2] = 0xc3;
+    for (let k = 3; k < 16; k++) buf[textOff + k] = 0xcc;
+  }
+
+  // Build `.gopclntab` at roOff (size 0x100):
+  // Header: 72 bytes
+  //   +0:  magic (0xfffffff1)
+  //   +4:  pad1=0, pad2=0, minLC=(1 or 4), ptrSize=8
+  //   +8:  nfunc = 1
+  //   +24: textStart = opts.textStartHeader ?? 0
+  //   +32: funcnameOffset = 0x50
+  //   +64: pclnOffset = 0x80
+  const pclnSize = 0x100;
+  w32(buf, roOff + 0, opts.magic ?? 0xfffffff1);
+  buf[roOff + 4] = 0;
+  buf[roOff + 5] = 0;
+  buf[roOff + 6] = isArm64 ? 4 : 1;
+  buf[roOff + 7] = 8;
+  w64(buf, roOff + 8, 1); // nfunc = 1
+  w64(buf, roOff + 24, opts.textStartHeader ?? 0);
+  w64(buf, roOff + 32, 0x50); // funcnameOffset
+  w64(buf, roOff + 64, 0x80); // pclnOffset
+
+  // funcname table at roOff + 0x50: "main.SumBytes\0"
+  const fnName = "main.SumBytes\0";
+  for (let i = 0; i < fnName.length; i++) buf[roOff + 0x50 + i] = fnName.charCodeAt(i);
+
+  // functab at roOff + 0x80:
+  //   entry 0: entryOff = 0, funcOff = 16 (relative to pclnOffset)
+  //   sentinel: nextEntryOff = rawSpan
+  //   _func at roOff + 0x80 + 16: entryOff = 0 (or 4 for mismatch), nameOff = 0
+  w32(buf, roOff + 0x80 + 0, 0);
+  w32(buf, roOff + 0x80 + 4, opts.corruptFuncOff ? 0xfff0 : 16);
+  w32(buf, roOff + 0x80 + 8, rawSpan);
+  w32(buf, roOff + 0x80 + 16, opts.mismatchEntryOff ? 4 : 0);
+  w32(buf, roOff + 0x80 + 20, 0);
+
+  // .shstrtab at shstrOff: "\0.text\0.gopclntab\0.shstrtab\0"
+  const shstr = "\0.text\0.gopclntab\0.shstrtab\0";
+  for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+  const offTextName = 1;
+  const offPclnName = 7;
+  const offShstrName = 18;
+
+  // ELF64 header
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 2); // ET_EXEC
+  w16(buf, 18, isArm64 ? 183 : 62);
+  w32(buf, 20, 1);
+  w64(buf, 24, textVa);
+  w64(buf, 32, 64); // e_phoff
+  w64(buf, 40, shoff); // e_shoff
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 2); // 2 PT_LOAD segments (RX text + RO rodata)
+  w16(buf, 58, 64);
+  w16(buf, 60, 4); // 4 section headers: null, .text, .gopclntab, .shstrtab
+  w16(buf, 62, 3); // e_shstrndx = 3
+
+  // PT_LOAD 0: RX .text
+  w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+  w64(buf, 64 + 8, textOff); w64(buf, 64 + 16, textVa); w64(buf, 64 + 24, textVa);
+  w64(buf, 64 + 32, 0x1000); w64(buf, 64 + 40, 0x1000); w64(buf, 64 + 48, 0x1000);
+
+  // PT_LOAD 1: R .gopclntab
+  w32(buf, 120 + 0, 1); w32(buf, 120 + 4, 4);
+  w64(buf, 120 + 8, roOff); w64(buf, 120 + 16, roVa); w64(buf, 120 + 24, roVa);
+  w64(buf, 120 + 32, 0x1000); w64(buf, 120 + 40, 0x1000); w64(buf, 120 + 48, 0x1000);
+
+  // Section 1: .text
+  const s1 = shoff + 64;
+  w32(buf, s1 + 0, offTextName); w32(buf, s1 + 4, 1); w64(buf, s1 + 8, 6);
+  w64(buf, s1 + 16, textVa); w64(buf, s1 + 24, textOff); w64(buf, s1 + 32, rawSpan);
+
+  // Section 2: .gopclntab
+  const s2 = shoff + 128;
+  w32(buf, s2 + 0, offPclnName); w32(buf, s2 + 4, 1); w64(buf, s2 + 8, 2); // SHF_ALLOC
+  w64(buf, s2 + 16, opts.unmappedPclntab ? 0x900000 : roVa);
+  w64(buf, s2 + 24, roOff);
+  w64(buf, s2 + 32, pclnSize);
+
+  // Section 3: .shstrtab
+  const s3 = shoff + 192;
+  w32(buf, s3 + 0, offShstrName); w32(buf, s3 + 4, 3); w64(buf, s3 + 8, 0);
+  w64(buf, s3 + 16, 0); w64(buf, s3 + 24, shstrOff); w64(buf, s3 + 32, shstr.length);
+
+  return buf;
+}
+
+test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArch64 ELFs and trims x64 ret+int3 padding", () => {
+  // 1. x86-64 Go 1.20+ (textStart === 0 -> derives from .text sh_addr, trims 13 trailing 0xcc after 0xc3 ret -> 3 bytes).
+  const x64Elf = buildStrippedGoElf({ arch: "x86_64" });
+  const pX64 = parseForeignElf(x64Elf);
+  assert.equal(pX64.ok, true);
+  if (!pX64.ok) return;
+  assert.equal(pX64.elf.symtabPresent, false);
+  assert.equal(pX64.elf.sourceTable, "gopclntab");
+  const symX64 = resolveElfSymbol(x64Elf, pX64.elf, "main.SumBytes");
+  assert.equal(symX64.ok, true);
+  if (symX64.ok) {
+    assert.equal(symX64.resolved.vaddr, 0x401000);
+    assert.equal(symX64.resolved.size, 3);
+    assert.deepEqual(symX64.resolved.codeBytes, [0x31, 0xc0, 0xc3]);
+  }
+
+  // 2. AArch64 Go 1.18+ (explicit textStart in header, minLC = 4).
+  const armElf = buildStrippedGoElf({ arch: "aarch64", magic: 0xfffffff0, textStartHeader: 0x401000 });
+  const pArm = parseForeignElf(armElf);
+  assert.equal(pArm.ok, true);
+  if (!pArm.ok) return;
+  assert.equal(pArm.elf.sourceTable, "gopclntab");
+  const symArm = resolveElfSymbol(armElf, pArm.elf, "main.SumBytes");
+  assert.equal(symArm.ok, true);
+  if (symArm.ok) {
+    assert.equal(symArm.resolved.vaddr, 0x401000);
+    assert.equal(symArm.resolved.size, 8);
+  }
+
+  // 3. Non-ret trailing 0xcc bytes are NOT blindly stripped (ret guard prevents corrupting displacements).
+  const nonRet = buildStrippedGoElf({ arch: "x86_64", nonRetTrailingCc: true });
+  const pNonRet = parseForeignElf(nonRet);
+  assert.equal(pNonRet.ok, true);
+  if (pNonRet.ok) {
+    const s = resolveElfSymbol(nonRet, pNonRet.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) assert.equal(s.resolved.size, 16);
+  }
+});
+
+test("parseForeignElf fails closed on malformed, mismatched, or unmapped .gopclntab sections", () => {
+  for (const bad of [
+    buildStrippedGoElf({ magic: 0xdeadbeef }),
+    buildStrippedGoElf({ corruptFuncOff: true }),
+    buildStrippedGoElf({ mismatchEntryOff: true }),
+    buildStrippedGoElf({ unmappedPclntab: true }),
+  ]) {
+    const parsed = parseForeignElf(bad);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.elf.sourceTable, "none");
+      assert.equal(parsed.elf.symbols.length, 0);
+    }
+  }
+});
