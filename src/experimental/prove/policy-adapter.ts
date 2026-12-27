@@ -1,11 +1,22 @@
 /**
- * Adapter translating validated `zerolang-proof-receipt-v2` JSON receipts into
- * typed `AssuranceEvaluationInput` records for the shared assurance policy
- * arbiter (`src/verify/assurance-policy.ts`).
+ * Adapter translating validated, HMAC-verified `zerolang-proof-receipt-v2` JSON
+ * receipts into typed `AssuranceEvaluationInput` records for the shared
+ * assurance policy arbiter (`src/verify/assurance-policy.ts`).
+ *
+ * Security invariants:
+ * - Always validates receipt structure via `validateProveReportV2`.
+ * - Always verifies the evaluator HMAC-SHA256 seal in constant time via
+ *   `verifyProofReceiptSeal` (never trusts a non-null `seal` string alone).
+ *   A missing seal marks `local_self_signed`; a present-but-invalid seal marks
+ *   `contradiction_observed` (unconditionally failing every policy).
+ * - Requires complete VCs (`checkCompleteVcs`) before granting `formula_checked`.
+ * - Maps `REFUTED`, `VACUOUS`, failed side-channel checks, and crosscheck
+ *   disagreements to `contradiction_observed`.
  *
  * Plain erasable TypeScript for `scriptc --strict`.
  */
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../../catalog/json.ts";
+import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
   evaluateAssurancePolicy,
   type AssuranceEvaluationInput,
@@ -14,13 +25,27 @@ import {
   type DeployablePolicyId,
   type EvidenceFact,
 } from "../../verify/assurance-policy.ts";
-import { parseAssumptionLedgerFromReceipt, parseSideChannelFromReceipt } from "./coverage-bridge.ts";
+import {
+  verifyProofReceiptSeal,
+  type ProofSealPayload,
+} from "./attestation.ts";
+import {
+  checkCompleteVcs,
+  extractPathCoverage,
+  extractProofSubject,
+  parseAssumptionLedgerFromReceipt,
+  parseAssumedCalleesFromReceipt,
+  parseSideChannelFromReceipt,
+  parseThreadsSealFromReceipt,
+} from "./coverage-bridge.ts";
 import { validateProveReportV2 } from "./schema.ts";
 
 export type ReceiptPolicyOptions = {
   readonly requireFunctional?: boolean;
   readonly requireConstantTime?: boolean;
   readonly requireSecretErasure?: boolean;
+  /** Evaluator HMAC key used to verify `receipt.seal`. Defaults to `readEvaluatorKey()`. */
+  readonly evaluatorKey?: string | null;
   /** True only when the caller has verified the receipt's solver binary against a compiled release pin. */
   readonly compiledSolverPinVerified?: boolean;
   /** True only when an independent proof checker replayed the proof artifact. */
@@ -53,7 +78,8 @@ function addUniquePremise(out: AssurancePremiseFlag[], flag: AssurancePremiseFla
 
 /**
  * Translates a `zerolang-proof-receipt-v2` JSON string into a typed
- * `AssuranceEvaluationInput`. Fails closed on invalid JSON or schema violations.
+ * `AssuranceEvaluationInput`. Fails closed on invalid JSON, schema violations,
+ * missing/forged HMAC seals, or incomplete VCs.
  */
 export function receiptToAssuranceInput(
   jsonText: string,
@@ -72,12 +98,30 @@ export function receiptToAssuranceInput(
     return { ok: false, code: "receipt-invalid", message: "receipt root must be an object" };
   }
 
+  const schema = asString(objGet(root, "schema")) ?? "";
+  const lowering = asString(objGet(root, "lowering")) ?? "";
   const okVal = asBool(objGet(root, "ok")) === true;
   const verdict = asString(objGet(root, "verdict")) ?? "";
+  const target = asString(objGet(root, "target")) ?? "";
+  const proofMode = asString(objGet(root, "proof_mode")) ?? "";
   const profile = asString(objGet(root, "profile")) ?? "";
   const solver = asString(objGet(root, "solver")) ?? "";
+  const solverMode = asString(objGet(root, "solver_mode")) ?? "";
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
   const seal = asString(objGet(root, "seal"));
+
+  const subject = extractProofSubject(root);
+  const pathCoverage = extractPathCoverage(root);
+  const sc = parseSideChannelFromReceipt(objGet(root, "side_channel"));
+  const threadsSeal = parseThreadsSealFromReceipt(root);
+  const assumedCalleesRes = parseAssumedCalleesFromReceipt(root);
+  if (!assumedCalleesRes.ok) {
+    return { ok: false, code: "receipt-invalid-callees", message: assumedCalleesRes.message };
+  }
+  const ledgerRes = parseAssumptionLedgerFromReceipt(root);
+  if (!ledgerRes.ok) {
+    return { ok: false, code: "receipt-invalid-assumptions", message: ledgerRes.message };
+  }
 
   const cf: EvidenceFact[] = [];
   const spatial: EvidenceFact[] = [];
@@ -88,7 +132,52 @@ export function receiptToAssuranceInput(
   const secretErasure: EvidenceFact[] = [];
   const premises: AssurancePremiseFlag[] = [];
 
-  if (profile !== "smt-only" && profile.length > 0) {
+  // Cryptographically verify the evaluator HMAC-SHA256 seal (never trust a non-null string alone).
+  if (seal === null) {
+    addUniquePremise(premises, "local_self_signed");
+  } else {
+    const key = opts.evaluatorKey !== undefined ? opts.evaluatorKey : readEvaluatorKey();
+    let sealValid = false;
+    if (subject !== null && pathCoverage !== null && sc !== null && key !== null) {
+      const sealPayload: ProofSealPayload = {
+        schema,
+        lowering,
+        ir_schema: asString(objGet(root, "ir_schema")),
+        ok: okVal,
+        verdict,
+        target,
+        proof_mode: proofMode,
+        profile,
+        code_sha256: asString(objGet(root, "code_sha256")) ?? "",
+        rodata_sha256: asString(objGet(root, "rodata_sha256")),
+        contract_sha256: asString(objGet(root, "contract_sha256")),
+        spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",
+        hints_sha256: asString(objGet(root, "hints_sha256")),
+        vc_set_sha256: asString(objGet(root, "vc_set_sha256")) ?? "",
+        solved_query_set_sha256: asString(objGet(root, "solved_query_set_sha256")),
+        solver,
+        solver_version: asString(objGet(root, "solver_version")),
+        solver_mode: solverMode,
+        solver_binary_sha256: asString(objGet(root, "solver_binary_sha256")),
+        solver_trusted: solverTrusted,
+        rlimit: asSafeInt(objGet(root, "rlimit")),
+        side_channel: sc,
+        subject,
+        path_coverage: pathCoverage,
+        threads: threadsSeal,
+        assumed_callees: assumedCalleesRes.callees,
+        assumption_ledger: ledgerRes.ledger,
+      };
+      sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
+    }
+    if (!sealValid) {
+      // Forged or tampered seal unconditionally invalidates every axis.
+      functional.push("contradiction_observed");
+      addUniquePremise(premises, "local_self_signed");
+    }
+  }
+
+  if (okVal && profile !== "smt-only" && profile.length > 0) {
     cf.push("static_decoded", "dual_decoder_checked", "cfg_closed");
     spatial.push("spatial_checked");
     temporal.push("temporal_checked");
@@ -107,7 +196,8 @@ export function receiptToAssuranceInput(
     okVal &&
     (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED") &&
     solver !== "none" &&
-    solver !== "not_applicable"
+    solver !== "not_applicable" &&
+    checkCompleteVcs(root).ok
   ) {
     functional.push("formula_checked");
     if (ccEnabled && ccAgreed > 0 && ccDisagreed === 0 && ccIneligible === 0) {
@@ -126,11 +216,6 @@ export function receiptToAssuranceInput(
     }
   }
 
-  if (seal === null) {
-    addUniquePremise(premises, "local_self_signed");
-  }
-
-  const sc = parseSideChannelFromReceipt(objGet(root, "side_channel"));
   if (sc !== null && sc.checked === true) {
     if (sc.ok === true && sc.constant_time === true) {
       ctTiming.push("ct_taint_checked");
@@ -151,10 +236,6 @@ export function receiptToAssuranceInput(
     addUniquePremise(premises, "wasm_host_memory_model_unverified");
   }
 
-  const ledgerRes = parseAssumptionLedgerFromReceipt(root);
-  if (!ledgerRes.ok) {
-    return { ok: false, code: "receipt-invalid-assumptions", message: ledgerRes.message };
-  }
   if (ledgerRes.ledger !== null) {
     for (let i = 0; i < ledgerRes.ledger.length; i++) {
       const entry = ledgerRes.ledger[i]!;
@@ -171,7 +252,10 @@ export function receiptToAssuranceInput(
   }
 
   const assumedCallees = asArr(objGet(root, "assumed_callees"));
-  if (assumedCallees !== null && assumedCallees.length > 0 && verdict === "CONDITIONAL_PROVED") {
+  if (
+    verdict === "CONDITIONAL_PROVED" ||
+    (assumedCallees !== null && assumedCallees.length > 0)
+  ) {
     addUniquePremise(premises, "waived");
   }
 
