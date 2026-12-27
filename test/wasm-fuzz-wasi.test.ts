@@ -142,7 +142,23 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     assert.equal(crashJson.faults[0]!.trap, "unreachable");
     assert.equal(crashJson.faults[0]!.input, "21");
 
-    // 3. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
+    // 3. Oracle flags catch non-zero exit (or forbidden stdout) cleanly and reject invalid bounds.
+    const exitOracle = runWasmFuzz({
+      wasmBytes: cleanWasm,
+      filePath: "clean.wasm",
+      iterations: 3,
+      seed: 1,
+      oracle: { assertExit: 7 },
+    });
+    assert.equal(exitOracle.kind, "report");
+    if (exitOracle.kind === "report") {
+      assert.equal(exitOracle.report.ok, false);
+      assert.equal(exitOracle.report.crashes, 1);
+      assert.match(exitOracle.report.faults[0]!.detail, /oracle-exit:0!=7/);
+    }
+    assert.equal(runCli(["fuzz", "--wasm", crashPath, "--assert-exit", "300"]).status, 2);
+
+    // 4. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
     const badWasm = buildWasiStdinFuzzModule({ badImport: true });
     const badRes = runWasmFuzz({ wasmBytes: badWasm, filePath: "bad.wasm", iterations: 5 });
     assert.equal(badRes.kind, "refusal");
