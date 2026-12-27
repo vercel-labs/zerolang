@@ -286,6 +286,7 @@ export {
   type VirtualHostOutcome,
   type VirtualHostRunOptions,
   type VirtualHostRunResult,
+  type VirtualMemorySnapshotRegion,
 } from "./virtual-host.ts";
 export {
   WIN32_X64_BCRYPT_IAT_RVA,

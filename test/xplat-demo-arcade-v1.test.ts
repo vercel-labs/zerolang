@@ -12,9 +12,20 @@ import {
   packLinuxPortableElf,
   runArm64PortableEmulated,
   verifyWriteSafety,
+  VIRTUAL_HOST_LAYOUT,
 } from "../src/xplat/index.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+
+/** The demo paints a 32x16 grid of little-endian 0xffffe040 pixels into scratch+0. */
+const FRAMEBUFFER_BYTES = 32 * 16 * 4;
+const FRAMEBUFFER_PIXEL = 0xffffe040;
+
+/** Reads one painted pixel of the rendered grid. */
+function pixelAt(framebuffer: Uint8Array, x: number, y: number): number {
+  const dv = new DataView(framebuffer.buffer, framebuffer.byteOffset, framebuffer.byteLength);
+  return dv.getUint32((y * 32 + x) * 4, true);
+}
 
 function oracleArcade(ticks: Uint8Array): { ballX: number; ballY: number; paddleX: number; score: number } {
   const n = Math.min(ticks.length, 64);
@@ -72,7 +83,12 @@ test("examples/app-arcade-v1 paired cores verify statically, match physics oracl
   missTicks.fill(1, 0, 12);
 
   const runArm = (ticks: Uint8Array) => {
-    const res = runArm64PortableEmulated({ coreBytes: armParsed.bytes, allowedHostSlots: slots, stdin: ticks });
+    const res = runArm64PortableEmulated({
+      coreBytes: armParsed.bytes,
+      allowedHostSlots: slots,
+      stdin: ticks,
+      snapshotRegions: [{ va: VIRTUAL_HOST_LAYOUT.scratchVa, length: FRAMEBUFFER_BYTES }],
+    });
     assert.equal(res.ok, true);
     assert.equal(res.outcome, "exited");
     assert.equal(res.exitCode, 0);
@@ -80,6 +96,7 @@ test("examples/app-arcade-v1 paired cores verify statically, match physics oracl
     const dv = new DataView(res.stdout.buffer, res.stdout.byteOffset, res.stdout.byteLength);
     return {
       raw: res.stdout,
+      framebuffer: res.snapshots?.[0] ?? new Uint8Array(0),
       ballX: dv.getUint32(0, true),
       ballY: dv.getUint32(4, true),
       paddleX: dv.getUint32(8, true),
@@ -140,6 +157,60 @@ test("examples/app-arcade-v1 paired cores verify statically, match physics oracl
   }
   assert.equal(nonBlankFrames, 4, "all 4 measured frames must be non-blank");
   assert.equal(frameDigests.size, 4, "all 4 measured frames must produce distinct state digests");
+
+  // Rendered pixels, not only the 16-byte physics words: every tick paints the ball at the grid
+  // cell the physics reports, so a blank framebuffer cannot pass this test.
+  const renderedCells = new Set<number>();
+  for (let nTicks = 1; nTicks <= 4; nTicks++) {
+    const frame = runArm(catchTicks.subarray(0, nTicks));
+    assert.equal(frame.framebuffer.length, FRAMEBUFFER_BYTES, "framebuffer snapshot must cover the 32x16 grid");
+    assert.equal(
+      pixelAt(frame.framebuffer, frame.ballX, frame.ballY),
+      FRAMEBUFFER_PIXEL,
+      `tick ${String(nTicks)} must paint the rendered ball at (${String(frame.ballX)},${String(frame.ballY)})`,
+    );
+    for (let i = 0; i < FRAMEBUFFER_BYTES; i += 4) {
+      const px = pixelAt(frame.framebuffer, (i / 4) % 32, Math.floor(i / 4 / 32));
+      if (px !== 0) {
+        assert.equal(px, FRAMEBUFFER_PIXEL, "only the ball pixel colour may appear in the grid");
+        renderedCells.add(i);
+      }
+    }
+  }
+  assert.equal(renderedCells.size, 4, "four animated ticks must paint four distinct cells");
+
+  // Negative fixture: blanking the framebuffer store leaves the physics words correct and the
+  // rendered grid empty, so the pixel assertions above are what catches a blank framebuffer.
+  const blankedCore = [...armParsed.bytes];
+  blankedCore.splice(0x124, 4, 0x1f, 0x20, 0x03, 0xd5); // str w9,[x19,x12,lsl #2] -> nop
+  const blankRun = runArm64PortableEmulated({
+    coreBytes: blankedCore,
+    allowedHostSlots: slots,
+    stdin: catchTicks,
+    snapshotRegions: [{ va: VIRTUAL_HOST_LAYOUT.scratchVa, length: FRAMEBUFFER_BYTES }],
+  });
+  assert.equal(blankRun.ok, true);
+  if (blankRun.ok) {
+    assert.equal(blankRun.outcome, "exited");
+    const dv = new DataView(blankRun.stdout.buffer, blankRun.stdout.byteOffset, blankRun.stdout.byteLength);
+    assert.deepEqual(
+      {
+        ballX: dv.getUint32(0, true),
+        ballY: dv.getUint32(4, true),
+        paddleX: dv.getUint32(8, true),
+        score: dv.getUint32(12, true),
+      },
+      expCatch,
+      "blanking the renderer must leave the physics words unchanged",
+    );
+    const blank = blankRun.snapshots?.[0] ?? new Uint8Array(0);
+    assert.equal(blank.length, FRAMEBUFFER_BYTES);
+    assert.equal(
+      blank.some((b) => b !== 0),
+      false,
+      "a blanked framebuffer must report no painted pixels",
+    );
+  }
 
   // Negative fixture: removing the framebuffer `cmp rax, 0x200; jae` guard fails write-safety closed!
   const badX64 = [...x64Parsed.bytes];
