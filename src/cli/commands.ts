@@ -111,7 +111,11 @@ import { checkArm64Offsets } from "../arm64/hex-tools.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
-import { decodeWasmModule as decodePrimaryWasmModule } from "../wasm/decode.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmImmediate,
+} from "../wasm/decode.ts";
 import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
@@ -2290,7 +2294,85 @@ function rebaseBranchOperands(operands: string, rebasedTarget: number): string {
   return operands.slice(0, comma + 2) + targetText;
 }
 
-/** `zero disassemble`: read-only disassembly of hex bytes or an ELF64 function symbol. */
+function formatWasmImmediate(imm: WasmImmediate): string {
+  switch (imm.kind) {
+    case "none":
+      return "";
+    case "blocktype":
+      if (imm.blockType.kind === "empty") return "";
+      if (imm.blockType.kind === "valtype") return `(result ${imm.blockType.valType})`;
+      return `(type ${String(imm.blockType.typeIndex)})`;
+    case "u32":
+      return String(imm.value);
+    case "i32":
+      return String(imm.value);
+    case "i64": {
+      if (imm.hi === 0) return String(imm.lo >>> 0);
+      if (imm.hi === 0xffffffff && (imm.lo & 0x80000000) !== 0) {
+        return String(imm.lo | 0);
+      }
+      const hiHex = (imm.hi >>> 0).toString(16).padStart(8, "0");
+      const loHex = (imm.lo >>> 0).toString(16).padStart(8, "0");
+      return "0x" + (hiHex + loHex).replace(/^0+/, "");
+    }
+    case "f32":
+      return "0x" + (imm.bits >>> 0).toString(16).padStart(8, "0");
+    case "f64": {
+      const hiHex = (imm.hi >>> 0).toString(16).padStart(8, "0");
+      const loHex = (imm.lo >>> 0).toString(16).padStart(8, "0");
+      return "0x" + hiHex + loHex;
+    }
+    case "br_table": {
+      const cap = imm.targets.length < 64 ? imm.targets.length : 64;
+      const parts: string[] = [];
+      for (let i = 0; i < cap; i++) parts.push(String(imm.targets[i]));
+      if (imm.targets.length > cap) parts.push("...");
+      parts.push(String(imm.defaultTarget));
+      return parts.join(" ");
+    }
+    case "call_indirect":
+      return `type=${String(imm.typeIndex)} table=${String(imm.tableIndex)}`;
+    case "select_typed":
+      return imm.valTypes.join(" ");
+    case "memarg": {
+      const offStr =
+        imm.offsetHi === 0
+          ? String(imm.offset >>> 0)
+          : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
+      return `align=${String(imm.align)} offset=${offStr}`;
+    }
+    case "memarg_lane": {
+      const offStr =
+        imm.offsetHi === 0
+          ? String(imm.offset >>> 0)
+          : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
+      return `align=${String(imm.align)} offset=${offStr} lane=${String(imm.lane)}`;
+    }
+    case "mem_zero":
+      return "0";
+    case "mem_copy":
+      return "0 0";
+    case "mem_init":
+      return `${String(imm.dataIndex)} 0`;
+    case "u32_pair":
+      return `${String(imm.first)} ${String(imm.second)}`;
+    case "reftype":
+      return imm.refType;
+    case "v128": {
+      const hex: string[] = [];
+      for (let i = 0; i < imm.bytes.length; i++) {
+        hex.push((imm.bytes[i] as number).toString(16).padStart(2, "0"));
+      }
+      return "0x" + hex.join("");
+    }
+    case "shuffle":
+      return imm.lanes.join(" ");
+    case "lane":
+      return String(imm.lane);
+  }
+}
+
+/** `zero disassemble`: read-only disassembly of hex bytes, an ELF64 symbol, or a WebAssembly module. */
 function disassembleCommand(args: Args): number {
   const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
   if (mode.ok === false) {
@@ -2382,66 +2464,74 @@ function disassembleCommand(args: Args): number {
 
     let selectedFuncIndex: number | null = null;
     if (funcArg !== null) {
-      for (let i = 0; i < mod.exports.length; i++) {
-        const exp = mod.exports[i]!;
-        if (exp.kind === "func" && exp.name === funcArg) {
-          selectedFuncIndex = exp.index;
-          break;
-        }
-      }
-      if (selectedFuncIndex === null && /^[0-9]+$/.test(funcArg)) {
-        selectedFuncIndex = Number(funcArg);
-      }
-      if (selectedFuncIndex === null) {
-        const obj = { ok: false, code: "wasm-func-not-found", message: `function "${funcArg}" not found in ${wasmArg}` };
+      const resolvedSel = resolveWasmDefinedFuncSelector(mod, funcArg);
+      if (resolvedSel.ok === false) {
+        const obj = { ok: false, code: resolvedSel.code, message: resolvedSel.message };
         emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
         return EXIT_REJECTED;
       }
+      selectedFuncIndex = resolvedSel.funcIndex;
     }
 
     const MAX_DISASM_WASM_INSNS = 65536;
+    const MAX_DISASM_WASM_OUTPUT_BYTES = 8 * 1024 * 1024;
+    const functions: {
+      func_index: number;
+      name: string;
+      body_offset: number;
+      body_size: number;
+    }[] = [];
     const instructions: {
       func_index: number;
-      func_name: string;
       offset: number;
       length: number;
       bytes: string;
       mnemonic: string;
+      operands: string;
       category: string;
     }[] = [];
     const rawLines: string[] = [];
     let funcMatched = false;
-    let funcCount = 0;
     let truncated = false;
+    let approxOutputBytes = 0;
 
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const body = mod.codes[ci]!;
       if (selectedFuncIndex !== null && body.funcIndex !== selectedFuncIndex) continue;
       funcMatched = true;
-      funcCount += 1;
-      const fnName = exportByFunc.get(body.funcIndex) ?? `func_${String(body.funcIndex)}`;
+      const rawName = exportByFunc.get(body.funcIndex) ?? `func_${String(body.funcIndex)}`;
+      const safeFnName = rawName.replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 256);
+      functions.push({
+        func_index: body.funcIndex,
+        name: safeFnName,
+        body_offset: body.bodyOffset,
+        body_size: body.bodySize,
+      });
+      approxOutputBytes += safeFnName.length + 64;
       if (raw) {
-        const safeFnName = fnName.replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 256);
         rawLines.push(`; func ${safeFnName} (#${String(body.funcIndex)}) offset=0x${body.bodyOffset.toString(16)} size=${String(body.bodySize)}`);
       }
       for (let k = 0; k < body.insns.length; k++) {
-        if (instructions.length >= MAX_DISASM_WASM_INSNS) {
+        if (instructions.length >= MAX_DISASM_WASM_INSNS || approxOutputBytes >= MAX_DISASM_WASM_OUTPUT_BYTES) {
           truncated = true;
           break;
         }
         const insn = body.insns[k]!;
+        const operands = formatWasmImmediate(insn.imm);
         instructions.push({
           func_index: body.funcIndex,
-          func_name: fnName,
           offset: insn.offset,
           length: insn.length,
           bytes: insn.bytesHex,
           mnemonic: insn.mnemonic,
+          operands,
           category: insn.category,
         });
+        approxOutputBytes += insn.bytesHex.length + insn.mnemonic.length + operands.length + 80;
         if (raw) {
+          const text = operands.length > 0 ? `${insn.mnemonic} ${operands}` : insn.mnemonic;
           rawLines.push(
-            `${insn.offset.toString(16).padStart(6, "0")}: ${insn.bytesHex.padEnd(20, " ")} ${insn.mnemonic}`,
+            `${insn.offset.toString(16).padStart(6, "0")}: ${insn.bytesHex.padEnd(20, " ")} ${text}`,
           );
         }
       }
@@ -2449,7 +2539,7 @@ function disassembleCommand(args: Args): number {
     }
 
     if (selectedFuncIndex !== null && !funcMatched) {
-      const obj = { ok: false, code: "wasm-func-not-found", message: `defined function #${String(selectedFuncIndex)} not found in ${wasmArg}` };
+      const obj = { ok: false, code: "wasm-unknown-func", message: `defined function #${String(selectedFuncIndex)} not found in ${wasmArg}` };
       emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
       return EXIT_REJECTED;
     }
@@ -2463,9 +2553,10 @@ function disassembleCommand(args: Args): number {
       code: "disassembled",
       target: "wasm32",
       wasm_sha256: wasmSha256,
-      func_count: funcCount,
+      func_count: functions.length,
       count: instructions.length,
       truncated,
+      functions,
       instructions,
     };
     emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));

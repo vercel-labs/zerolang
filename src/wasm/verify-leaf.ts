@@ -33,6 +33,7 @@ import { crossCheckWasmInstructions, crossCheckWasmModule, type WasmDisagreement
 import {
   decodeWasmInstructions,
   decodeWasmModule,
+  resolveWasmDefinedFuncSelector,
   type WasmBlockType,
   type WasmDecodedModule,
   type WasmInsn,
@@ -8761,37 +8762,24 @@ export function verifyWasmModuleLeaf(
   let selectedFuncIndex: number | null = null;
   if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
     const sel = options.funcSelector;
-    let resolved = -1;
-    if (typeof sel === "number") {
-      resolved = sel;
-    } else if (/^[0-9]+$/.test(sel)) {
-      resolved = parseInt(sel, 10);
-    } else {
-      for (let i = 0; i < mod.exports.length; i++) {
-        const exp = mod.exports[i]!;
-        if (exp.kind === "func" && exp.name === sel) {
-          resolved = exp.index;
-          break;
-        }
-      }
-    }
-    if (resolved < importedFuncs || resolved >= importedFuncs + mod.codes.length) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(mod, sel);
+    if (resolvedSel.ok === false) {
       return {
         ...base,
-        code: "wasm-unknown-func",
-        message: `function "${String(sel)}" is not a defined function in this module`,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
         violatedInvariant: "decoding",
         oracle: oracleInfo,
       };
     }
-    selectedFuncIndex = resolved;
+    selectedFuncIndex = resolvedSel.funcIndex;
     if (mod.start !== null && mod.start >= importedFuncs && mod.start < importedFuncs + mod.codes.length) {
       const startCi = mod.start - importedFuncs;
-      if (startCi !== resolved - importedFuncs) {
+      if (startCi !== resolvedSel.codeIndex) {
         rootCodeIndices.push(startCi);
       }
     }
-    rootCodeIndices.push(resolved - importedFuncs);
+    rootCodeIndices.push(resolvedSel.codeIndex);
   } else {
     for (let i = 0; i < mod.codes.length; i++) {
       rootCodeIndices.push(i);

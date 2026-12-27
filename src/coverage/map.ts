@@ -29,7 +29,11 @@ import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { discoverJumpTables } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
-import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmInsn as PrimaryWasmInsn,
+} from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
@@ -784,17 +788,38 @@ export function buildWasmCoverageMap(
     byteList.push(wasmBytes[i] as number);
   }
 
-  const hasFuncSelector = funcSelector !== null && funcSelector.length > 0;
+  const isMem64 = isWasm64Target(target);
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
+  if (primary.ok === false) {
+    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
+  }
+
+  // Resolve optional `--func` selector ONCE via the shared resolver before verifying, so
+  // verifier and coverage map are guaranteed to target the exact same function index.
+  let selectedFuncIndex: number | null = null;
+  if (funcSelector !== null && funcSelector.length > 0) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(primary.module, funcSelector);
+    if (resolvedSel.ok === false) {
+      return {
+        ok: false,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
+        offset: null,
+      };
+    }
+    selectedFuncIndex = resolvedSel.funcIndex;
+  }
+
   const verifyOpts: {
     profile: typeof wasmAbi.profile;
     features: typeof normFeatures;
-    funcSelector?: string;
+    funcSelector?: number;
   } = {
     profile: wasmAbi.profile,
     features: normFeatures,
   };
-  if (hasFuncSelector) {
-    verifyOpts.funcSelector = funcSelector as string;
+  if (selectedFuncIndex !== null) {
+    verifyOpts.funcSelector = selectedFuncIndex;
   }
   const verified = verifyWasmModuleLeaf(byteList, verifyOpts);
   if (verified.ok === false) {
@@ -806,11 +831,6 @@ export function buildWasmCoverageMap(
     };
   }
 
-  const isMem64 = isWasm64Target(target);
-  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
-  if (primary.ok === false) {
-    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
-  }
   const interp = decodeInterpWasmModule(wasmBytes, { features: normFeatures });
   if (interp.ok === false) {
     return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
@@ -823,30 +843,6 @@ export function buildWasmCoverageMap(
       message: "primary and interpreter wasm decoders disagree on function count",
       offset: null,
     };
-  }
-
-  // Resolve optional `--func` selector to a concrete `funcIndex`.
-  let selectedFuncIndex: number | null = null;
-  if (hasFuncSelector) {
-    const sel = funcSelector as string;
-    for (let i = 0; i < primary.module.exports.length; i++) {
-      const exp = primary.module.exports[i]!;
-      if (exp.kind === "func" && exp.name === sel) {
-        selectedFuncIndex = exp.index;
-        break;
-      }
-    }
-    if (selectedFuncIndex === null && /^[0-9]+$/.test(sel)) {
-      selectedFuncIndex = Number(sel);
-    }
-    if (selectedFuncIndex === null) {
-      return {
-        ok: false,
-        code: "cov-func-not-found",
-        message: `WebAssembly function "${sel}" not found in module`,
-        offset: null,
-      };
-    }
   }
 
   // Build export name map: funcIndex -> first exported name (sanitized against control chars/commas).

@@ -749,6 +749,32 @@ function symbolsCommand(args: readonly string[]): number {
       }
     }
 
+    const MAX_WASM_SYMBOLS_LISTED = 65536;
+    const MAX_WASM_TYPE_VALS = 131072;
+    const MAX_WASM_NAME_CHARS = 256;
+    const MAX_EXPORTS_PER_FUNC = 16;
+
+    const clipName = (rawName: string): string =>
+      rawName.length > MAX_WASM_NAME_CHARS ? rawName.slice(0, MAX_WASM_NAME_CHARS) : rawName;
+
+    const typesOut: { type_index: number; params: string[]; results: string[] }[] = [];
+    let totalTypeVals = 0;
+    let typesTruncated = false;
+    for (let ti = 0; ti < mod.types.length; ti++) {
+      const ft = mod.types[ti]!;
+      const count = ft.params.length + ft.results.length;
+      if (totalTypeVals + count > MAX_WASM_TYPE_VALS) {
+        typesTruncated = true;
+        break;
+      }
+      totalTypeVals += count;
+      typesOut.push({
+        type_index: ti,
+        params: ft.params.slice(),
+        results: ft.results.slice(),
+      });
+    }
+
     const listed: {
       func_index: number;
       name: string;
@@ -756,15 +782,13 @@ function symbolsCommand(args: readonly string[]): number {
       import_module: string | null;
       import_name: string | null;
       kind: "import" | "defined";
-      params: string[];
-      results: string[];
+      type_index: number | null;
       body_offset: number | null;
       body_size: number | null;
       exported: boolean;
     }[] = [];
 
-    const MAX_WASM_SYMBOLS_LISTED = 65536;
-    let listedTruncated = false;
+    let listedTruncated = typesTruncated;
 
     let importedFuncCount = 0;
     for (let i = 0; i < mod.imports.length; i++) {
@@ -772,8 +796,8 @@ function symbolsCommand(args: readonly string[]): number {
       if (imp.desc.kind !== "func") continue;
       const funcIndex = importedFuncCount;
       importedFuncCount += 1;
-      const expNames = exportsByFunc.get(funcIndex) ?? [];
-      const primaryName = expNames.length > 0 ? (expNames[0] as string) : `${imp.module}.${imp.name}`;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `${imp.module}.${imp.name}`;
       if (
         matchArg !== null &&
         matchArg.length > 0 &&
@@ -786,31 +810,32 @@ function symbolsCommand(args: readonly string[]): number {
         listedTruncated = true;
         continue;
       }
-      const ft = mod.types[imp.desc.typeIndex];
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
       listed.push({
         func_index: funcIndex,
-        name: primaryName,
+        name: clipName(primaryName),
         export_names: expNames,
-        import_module: imp.module,
-        import_name: imp.name,
+        import_module: clipName(imp.module),
+        import_name: clipName(imp.name),
         kind: "import",
-        params: ft !== undefined ? ft.params.slice() : [],
-        results: ft !== undefined ? ft.results.slice() : [],
+        type_index: imp.desc.typeIndex,
         body_offset: null,
         body_size: null,
-        exported: expNames.length > 0,
+        exported: expNamesRaw.length > 0,
       });
     }
 
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const body = mod.codes[ci]!;
       const funcIndex = body.funcIndex;
-      const expNames = exportsByFunc.get(funcIndex) ?? [];
-      const primaryName = expNames.length > 0 ? (expNames[0] as string) : `func_${String(funcIndex)}`;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `func_${String(funcIndex)}`;
       if (matchArg !== null && matchArg.length > 0) {
         let matched = primaryName.indexOf(matchArg) >= 0;
-        for (let k = 0; !matched && k < expNames.length; k++) {
-          if ((expNames[k] as string).indexOf(matchArg) >= 0) matched = true;
+        for (let k = 0; !matched && k < expNamesRaw.length; k++) {
+          if ((expNamesRaw[k] as string).indexOf(matchArg) >= 0) matched = true;
         }
         if (!matched) continue;
       }
@@ -818,20 +843,21 @@ function symbolsCommand(args: readonly string[]): number {
         listedTruncated = true;
         continue;
       }
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
       const typeIdx = mod.functions[ci];
-      const ft = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
       listed.push({
         func_index: funcIndex,
-        name: primaryName,
+        name: clipName(primaryName),
         export_names: expNames,
         import_module: null,
         import_name: null,
         kind: "defined",
-        params: ft !== undefined ? ft.params.slice() : [],
-        results: ft !== undefined ? ft.results.slice() : [],
+        type_index: typeIdx !== undefined ? typeIdx : null,
         body_offset: body.bodyOffset,
         body_size: body.bodySize,
-        exported: expNames.length > 0,
+        exported: expNamesRaw.length > 0,
       });
     }
 
@@ -845,6 +871,7 @@ function symbolsCommand(args: readonly string[]): number {
       defined_func_count: mod.codes.length,
       export_count: mod.exports.length,
       truncated: listedTruncated,
+      types: typesOut,
       symbols: listed,
     };
     process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");

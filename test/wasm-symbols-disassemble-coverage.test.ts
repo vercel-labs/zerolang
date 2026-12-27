@@ -2,16 +2,17 @@
  * Toolchain-free tests for WebAssembly `--wasm` parity across `zero symbols`, `zero disassemble`,
  * and `--func`-scoped `zero coverage --wasm`.
  *
- * Uses a minimal hand-encoded `.wasm` module containing two exported functions:
- * - `add_one(x: i64) -> i64`: pure verified leaf
- * - `unbounded()`: contains an uncertified infinite loop (fails whole-module verification)
- *
  * Verifies:
- * - `zero symbols --wasm` lists defined/exported functions with signatures and offsets, supports `--match`
- * - `zero disassemble --wasm [--func]` decodes instructions in JSON and `--raw` modes
- * - `zero coverage --wasm --func add_one` succeeds on `add_one` even when `unbounded` fails whole-module
- *   verification, and reports `whole_run_complete: false` and `whole_image_verified: false`
- * - negative cases: malformed wasm, unknown `--func`, conflicting `--elf --wasm`
+ * - `zero symbols --wasm` emits a deduplicated `types[]` table referenced by `type_index` per symbol
+ *   (preventing quadratic type expansion), supports `--match`, and refuses malformed/conflicting flags
+ * - `zero disassemble --wasm [--func]` emits function names once in `functions[]` (capped and
+ *   sanitized, never repeated per instruction), decodes instruction operands (`local.get 0`,
+ *   `i64.const 1`, `br 0`, etc.) in both JSON and `--raw` modes
+ * - `zero coverage --wasm --func add_one` scopes verification and coverage to one function with
+ *   `whole_run_complete: false` and `whole_image_verified: false`
+ * - security regression: a numeric export name `"0"` pointing to unverified function 1 is refused
+ *   fail-closed (`wasm-ambiguous-func`) identically by `verify-wasm-leaf`, `coverage --wasm --func`,
+ *   and `disassemble --wasm --func`
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -28,12 +29,9 @@ import { runCli } from "./harness.ts";
  * - func 1 (`unbounded`): () -> () => loop; br 0; end; end
  */
 function buildTwoFuncWasm(): Uint8Array {
-  const bytes: number[] = [
-    // magic + version
+  return Uint8Array.from([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     // Type section (id=1): 2 types
-    //   type 0: (i64) -> (i64)
-    //   type 1: () -> ()
     0x01, 0x09,
     0x02,
     0x60, 0x01, 0x7e, 0x01, 0x7e,
@@ -50,17 +48,41 @@ function buildTwoFuncWasm(): Uint8Array {
     0x07, 0x61, 0x64, 0x64, 0x5f, 0x6f, 0x6e, 0x65, 0x00, 0x00,
     0x09, 0x75, 0x6e, 0x62, 0x6f, 0x75, 0x6e, 0x64, 0x65, 0x64, 0x00, 0x01,
     // Code section (id=10): 2 bodies
-    //   body 0 (len 7): 0 locals, local.get 0 (20 00), i64.const 1 (42 01), i64.add (7c), end (0b)
-    //   body 1 (len 7): 0 locals, loop void (03 40), br 0 (0c 00), end (0b), end (0b)
     0x0a, 0x11,
     0x02,
     0x07, 0x00, 0x20, 0x00, 0x42, 0x01, 0x7c, 0x0b,
     0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
-  ];
-  return Uint8Array.from(bytes);
+  ]);
 }
 
-test("CLI: zero symbols --wasm lists functions, supports --match, and refuses malformed/conflicting flags", () => {
+/**
+ * Security test module where export `"0"` points to unverified function 1 (`unbounded`), while
+ * verified function 0 (`add_one`) sits at index 0. Selecting `--func 0` is ambiguous and must fail closed.
+ */
+function buildAmbiguousNumericExportWasm(): Uint8Array {
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x09,
+    0x02,
+    0x60, 0x01, 0x7e, 0x01, 0x7e,
+    0x60, 0x00, 0x00,
+    0x03, 0x03,
+    0x02, 0x00, 0x01,
+    0x05, 0x04,
+    0x01, 0x01, 0x01, 0x01,
+    // Export section: "add_one" -> func 0, "0" -> func 1
+    0x07, 0x0f,
+    0x02,
+    0x07, 0x61, 0x64, 0x64, 0x5f, 0x6f, 0x6e, 0x65, 0x00, 0x00,
+    0x01, 0x30, 0x00, 0x01,
+    0x0a, 0x11,
+    0x02,
+    0x07, 0x00, 0x20, 0x00, 0x42, 0x01, 0x7c, 0x0b,
+    0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
+  ]);
+}
+
+test("CLI: zero symbols --wasm emits deduplicated types table + type_index, supports --match, refuses bad flags", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-sym-"));
   try {
     const wasmPath = join(dir, "two.wasm");
@@ -72,16 +94,21 @@ test("CLI: zero symbols --wasm lists functions, supports --match, and refuses ma
       ok: boolean;
       format: string;
       defined_func_count: number;
-      symbols: { name: string; func_index: number; params: string[]; results: string[]; exported: boolean }[];
+      types: { type_index: number; params: string[]; results: string[] }[];
+      symbols: { name: string; func_index: number; type_index: number; exported: boolean; params?: unknown }[];
     };
     assert.equal(json.ok, true);
     assert.equal(json.format, "wasm");
     assert.equal(json.defined_func_count, 2);
+    assert.equal(json.types.length, 2);
+    assert.deepEqual(json.types[0]!.params, ["i64"]);
+    assert.deepEqual(json.types[0]!.results, ["i64"]);
     assert.equal(json.symbols.length, 2);
     assert.equal(json.symbols[0]!.name, "add_one");
-    assert.deepEqual(json.symbols[0]!.params, ["i64"]);
-    assert.deepEqual(json.symbols[0]!.results, ["i64"]);
+    assert.equal(json.symbols[0]!.type_index, 0);
     assert.equal(json.symbols[0]!.exported, true);
+    // Shared type arrays are referenced by type_index rather than duplicated into each symbol.
+    assert.equal(json.symbols[0]!.params, undefined);
 
     const matched = runCli(["symbols", "--wasm", wasmPath, "--match", "unbounded"]);
     assert.equal(matched.status, 0, matched.stderr + matched.stdout);
@@ -101,7 +128,7 @@ test("CLI: zero symbols --wasm lists functions, supports --match, and refuses ma
   }
 });
 
-test("CLI: zero disassemble --wasm [--func] decodes instructions in JSON and --raw and refuses unknown func", () => {
+test("CLI: zero disassemble --wasm emits functions once and includes decoded operands in JSON and --raw", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-disasm-"));
   try {
     const wasmPath = join(dir, "two.wasm");
@@ -113,16 +140,27 @@ test("CLI: zero disassemble --wasm [--func] decodes instructions in JSON and --r
       ok: boolean;
       target: string;
       func_count: number;
-      instructions: { mnemonic: string; func_name: string }[];
+      functions: { func_index: number; name: string }[];
+      instructions: { mnemonic: string; operands: string; func_index: number; func_name?: unknown }[];
     };
     assert.equal(json.ok, true);
     assert.equal(json.target, "wasm32");
     assert.equal(json.func_count, 1);
-    assert.equal(json.instructions.some((i) => i.mnemonic.includes("i64.add")), true);
+    assert.equal(json.functions.length, 1);
+    assert.equal(json.functions[0]!.name, "add_one");
+    // Export name is emitted once in functions[], not repeated on every instruction.
+    assert.equal(json.instructions[0]!.func_name, undefined);
+    // Decoded operands are present in JSON.
+    const localGet = json.instructions.find((i) => i.mnemonic === "local.get");
+    const i64Const = json.instructions.find((i) => i.mnemonic === "i64.const");
+    assert.equal(localGet?.operands, "0");
+    assert.equal(i64Const?.operands, "1");
 
     const raw = runCli(["disassemble", "--wasm", wasmPath, "--func", "add_one", "--raw"]);
     assert.equal(raw.status, 0, raw.stderr + raw.stdout);
     assert.match(raw.stdout, /func add_one/);
+    assert.match(raw.stdout, /local\.get 0/);
+    assert.match(raw.stdout, /i64\.const 1/);
     assert.match(raw.stdout, /i64\.add/);
 
     const missing = runCli(["disassemble", "--wasm", wasmPath, "--func", "nope"]);
@@ -132,12 +170,14 @@ test("CLI: zero disassemble --wasm [--func] decodes instructions in JSON and --r
   }
 });
 
-test("CLI: zero coverage --wasm --func scopes verification and coverage to one function with whole_run_complete=false", () => {
+test("CLI: zero coverage --wasm --func scopes verification/coverage and refuses ambiguous numeric export names", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-cov-"));
   try {
     const wasmPath = join(dir, "two.wasm");
+    const ambigPath = join(dir, "ambig.wasm");
     const casesPath = join(dir, "cases.json");
     writeFileSync(wasmPath, buildTwoFuncWasm());
+    writeFileSync(ambigPath, buildAmbiguousNumericExportWasm());
     writeFileSync(
       casesPath,
       JSON.stringify({
@@ -145,11 +185,9 @@ test("CLI: zero coverage --wasm --func scopes verification and coverage to one f
       }),
     );
 
-    // Whole-module coverage fails because `unbounded` fails verification.
     const whole = runCli(["coverage", "--wasm", wasmPath, "--cases", casesPath, "--format", "json"]);
     assert.equal(whole.status, 1);
 
-    // `--func add_one` succeeds, covers `add_one` 100%, and explicitly sets whole_run_complete=false.
     const scoped = runCli(["coverage", "--wasm", wasmPath, "--func", "add_one", "--cases", casesPath, "--format", "json"]);
     assert.equal(scoped.status, 0, scoped.stderr + scoped.stdout);
     const json = JSON.parse(scoped.stdout) as {
@@ -164,6 +202,19 @@ test("CLI: zero coverage --wasm --func scopes verification and coverage to one f
     assert.equal(json.summary.routines.total, 1);
     assert.equal(json.summary.routines.covered, 1);
     assert.equal(json.summary.instructions.covered, json.summary.instructions.total);
+
+    // Security regression: numeric export "0" -> func 1 (unverified) must fail closed on all 3 tools.
+    const covAmbig = runCli(["coverage", "--wasm", ambigPath, "--func", "0", "--cases", casesPath, "--format", "json"]);
+    assert.equal(covAmbig.status, 1);
+    assert.equal((JSON.parse(covAmbig.stdout) as { code: string }).code, "wasm-ambiguous-func");
+
+    const verAmbig = runCli(["verify-wasm-leaf", "--wasm", ambigPath, "--func", "0"]);
+    assert.equal(verAmbig.status, 1);
+    assert.equal((JSON.parse(verAmbig.stdout) as { code: string }).code, "wasm-ambiguous-func");
+
+    const disAmbig = runCli(["disassemble", "--wasm", ambigPath, "--func", "0"]);
+    assert.equal(disAmbig.status, 1);
+    assert.equal((JSON.parse(disAmbig.stdout) as { code: string }).code, "wasm-ambiguous-func");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
