@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "ascii_hello",
+      "buffers": {
+        "buf": "68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "count": 5
+      }
+    },
+    {
+      "name": "two_byte_cafe",
+      "buffers": {
+        "buf": "636166c3a9"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "count": 4
+      }
+    },
+    {
+      "name": "three_byte_cjk",
+      "buffers": {
+        "buf": "e697a5e69cace8aa9e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "four_byte_emoji",
+      "buffers": {
+        "buf": "61f09f988062"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "only_continuations",
+      "buffers": {
+        "buf": "809fbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": 0
+      }
+    }
+  ]
+}
