@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "lbrace_0x7b", "buffers": {}, "params": { "byte": 123 }, "returns": { "delta": 1 } },
+    { "name": "lbracket_0x5b", "buffers": {}, "params": { "byte": 91 }, "returns": { "delta": 1 } },
+    { "name": "rbrace_0x7d", "buffers": {}, "params": { "byte": 125 }, "returns": { "delta": -1 } },
+    { "name": "rbracket_0x5d", "buffers": {}, "params": { "byte": 93 }, "returns": { "delta": -1 } },
+    { "name": "nul_0x00", "buffers": {}, "params": { "byte": 0 }, "returns": { "delta": 0 } },
+    { "name": "lparen_0x28", "buffers": {}, "params": { "byte": 40 }, "returns": { "delta": 0 } },
+    { "name": "rparen_0x29", "buffers": {}, "params": { "byte": 41 }, "returns": { "delta": 0 } },
+    { "name": "comma_0x2c", "buffers": {}, "params": { "byte": 44 }, "returns": { "delta": 0 } },
+    { "name": "colon_0x3a", "buffers": {}, "params": { "byte": 58 }, "returns": { "delta": 0 } },
+    { "name": "Z_0x5a", "buffers": {}, "params": { "byte": 90 }, "returns": { "delta": 0 } },
+    { "name": "backslash_0x5c", "buffers": {}, "params": { "byte": 92 }, "returns": { "delta": 0 } },
+    { "name": "caret_0x5e", "buffers": {}, "params": { "byte": 94 }, "returns": { "delta": 0 } },
+    { "name": "pipe_0x7c", "buffers": {}, "params": { "byte": 124 }, "returns": { "delta": 0 } },
+    { "name": "max_0xff", "buffers": {}, "params": { "byte": 255 }, "returns": { "delta": 0 } }
+  ]
+}

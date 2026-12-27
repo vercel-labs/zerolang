@@ -1,0 +1,12 @@
+; json-arm64/needs_escape (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = 1 if RFC 8259 string char must be escaped (<0x20, 0x22, 0x5C), else 0
+0000: 1f 80 00 71 ; cmp w0, #0x20
+0004: e3 00 00 54 ; b.lo ret_one
+0008: 1f 88 00 71 ; cmp w0, #0x22
+000c: a0 00 00 54 ; b.eq ret_one
+0010: 1f 70 01 71 ; cmp w0, #0x5c
+0014: 60 00 00 54 ; b.eq ret_one
+0018: 00 00 80 d2 ; movz x0, #0
+001c: c0 03 5f d6 ; ret
+0020: 20 00 80 d2 ; ret_one: movz x0, #1
+0024: c0 03 5f d6 ; ret
