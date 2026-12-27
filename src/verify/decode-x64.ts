@@ -1077,7 +1077,7 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0x28, pp: 1, w: -1, mnemonic: "vmovapd", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x29, pp: 1, w: -1, mnemonic: "vmovapd", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x12, pp: 2, w: -1, mnemonic: "vmovsldup", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x12, pp: 3, w: -1, mnemonic: "vmovddup", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x12, pp: 3, w: -1, mnemonic: "vmovddup", opClass: "avx_fp", layout: "vec2_ddup", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x16, pp: 2, w: -1, mnemonic: "vmovshdup", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x7e, pp: 2, w: -1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vmovq_load", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0xd6, pp: 1, w: -1, mnemonic: "vmovq", opClass: "avx_mov", layout: "vmovq_store", encoding: "vex", ll: 128 },
@@ -1133,16 +1133,16 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0x2c, pp: 3, w: -1, mnemonic: "vcvttsd2si", opClass: "avx_fp", layout: "vcvt_fp2si8", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x2d, pp: 2, w: -1, mnemonic: "vcvtss2si", opClass: "avx_fp", layout: "vcvt_fp2si4", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x2d, pp: 3, w: -1, mnemonic: "vcvtsd2si", opClass: "avx_fp", layout: "vcvt_fp2si8", encoding: "vex", ll: 128 },
-  { map: 1, opcode: 0x5a, pp: 0, w: -1, mnemonic: "vcvtps2pd", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0x5a, pp: 1, w: -1, mnemonic: "vcvtpd2ps", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5a, pp: 0, w: -1, mnemonic: "vcvtps2pd", opClass: "avx_fp", layout: "vec2_widen", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x5a, pp: 1, w: -1, mnemonic: "vcvtpd2ps", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x5a, pp: 2, w: -1, mnemonic: "vcvtss2sd", opClass: "avx_fp", layout: "vec3_s4", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x5a, pp: 3, w: -1, mnemonic: "vcvtsd2ss", opClass: "avx_fp", layout: "vec3_s8", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x5b, pp: 0, w: -1, mnemonic: "vcvtdq2ps", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x5b, pp: 1, w: -1, mnemonic: "vcvtps2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x5b, pp: 2, w: -1, mnemonic: "vcvttps2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0xe6, pp: 1, w: -1, mnemonic: "vcvttpd2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0xe6, pp: 2, w: -1, mnemonic: "vcvtdq2pd", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
-  { map: 1, opcode: 0xe6, pp: 3, w: -1, mnemonic: "vcvtpd2dq", opClass: "avx_fp", layout: "vec2", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 1, w: -1, mnemonic: "vcvttpd2dq", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 2, w: -1, mnemonic: "vcvtdq2pd", opClass: "avx_fp", layout: "vec2_widen", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xe6, pp: 3, w: -1, mnemonic: "vcvtpd2dq", opClass: "avx_fp", layout: "vec2_narrow", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xc2, pp: 0, w: -1, mnemonic: "vcmpps", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xc2, pp: 1, w: -1, mnemonic: "vcmppd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xc2, pp: 2, w: -1, mnemonic: "vcmpss", opClass: "avx_fp", layout: "vec3imm_s4", encoding: "vex", ll: 128 },
@@ -2065,24 +2065,36 @@ function decodeVectorLayout(
     });
   }
 
-  if (layout === "vec2") {
+  if (layout === "vec2" || layout === "vec2_widen" || layout === "vec2_narrow" || layout === "vec2_ddup") {
     if (st.vvvv !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
     }
-    const op0r = readModRM(cur, p, memBytes, "read");
+    const dstWidth: 128 | 256 | 512 = layout === "vec2_narrow" ? 128 : ll;
+    const srcRegWidth: 128 | 256 | 512 = layout === "vec2_widen" ? 128 : ll;
+    const srcMemBytes =
+      layout === "vec2_widen"
+        ? ll === 256
+          ? 16
+          : 8
+        : layout === "vec2_ddup" && ll === 128
+          ? 8
+          : memBytes;
+    const op0r = readModRM(cur, p, srcMemBytes, "read");
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    const dst = vecReg(op0.reg, ll);
-    const src = op0.mod === 3 ? vecReg(op0.rm, ll) : null;
+    const dst = vecReg(op0.reg, dstWidth);
+    const src = op0.mod === 3 ? vecReg(op0.rm, srcRegWidth) : null;
     const reads: string[] = [];
     if (src !== null) reads.push(src);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    const srcMemWidth: 64 | 128 | 256 | 512 =
+      srcMemBytes === 8 ? 64 : srcMemBytes === 16 ? 128 : srcMemBytes === 32 ? 256 : 512;
     return readableInsn(offset, cur, opClass, {
       opName: name,
       dstReg: dst,
       srcReg: src,
-      opWidth: ll,
-      srcWidth: ll,
+      opWidth: dstWidth,
+      srcWidth: src !== null ? srcRegWidth : srcMemWidth,
       readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],
