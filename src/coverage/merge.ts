@@ -358,8 +358,10 @@ export function mergeCovRawFiles(
     saturated,
     tool_version: toolVersion,
     backend: backendList.join("+"),
-    ...(sawWholeRunComplete ? { whole_run_complete: wholeRunComplete } : {}),
   };
+  if (sawWholeRunComplete) {
+    manifest.whole_run_complete = wholeRunComplete;
+  }
 
   const provenance: CoverageProvenance = allDirect ? "direct" : "script";
   const sealKey = allDirect && allSealedValid && evaluatorKey !== null ? evaluatorKey : null;

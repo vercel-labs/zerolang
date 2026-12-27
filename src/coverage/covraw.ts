@@ -573,8 +573,10 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
     map_digest,
     selector_mode: selectorRaw as SelectorMode,
     exclusions_digest: exclDigest.value,
-    ...(verification_subject_digest !== undefined ? { verification_subject_digest } : {}),
   };
+  if (verification_subject_digest !== undefined) {
+    subject.verification_subject_digest = verification_subject_digest;
+  }
 
   const manObj = asObj(objGet(root, "manifest"));
   if (manObj === null) {
@@ -628,8 +630,10 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
     saturated,
     tool_version,
     backend,
-    ...(whole_run_complete !== undefined ? { whole_run_complete } : {}),
   };
+  if (whole_run_complete !== undefined) {
+    manifest.whole_run_complete = whole_run_complete;
+  }
 
   const entriesArr = asArr(objGet(root, "entries"));
   const insnsArr = asArr(objGet(root, "insns"));

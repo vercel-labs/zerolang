@@ -1073,7 +1073,7 @@ export type ForeignSymbolCoverageMapResult =
       provenance: ElfSymbolProvenance;
       profile: LeafProfile;
       abiId: ForeignAbiId;
-      signatureId: ForeignSignatureId | null;
+      signatureId: ForeignSignatureId;
       callerStackBytes: number;
       abiCtx: ForeignAbiVerifyContext;
     }
@@ -1183,10 +1183,11 @@ export function buildForeignSymbolCoverageMap(
     };
   }
 
+  const effectiveSig: ForeignSignatureId = abiRes.signatureId ?? "buf-len-to-u64";
   const builtSubject = buildSymbolSubjectAndProvenance(sym, {
     profileId: profile.id,
     abiId: abiRes.spec.id,
-    signatureId: abiRes.signatureId,
+    signatureId: effectiveSig,
     callerStackBytes: abiRes.callerStackBytes,
   });
 
@@ -1226,7 +1227,7 @@ export function buildForeignSymbolCoverageMap(
     provenance: builtSubject.provenance,
     profile,
     abiId: abiRes.spec.id,
-    signatureId: abiRes.signatureId,
+    signatureId: effectiveSig,
     callerStackBytes: abiRes.callerStackBytes,
     abiCtx: abiRes.verifyCtx,
   };

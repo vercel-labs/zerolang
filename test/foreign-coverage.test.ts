@@ -411,6 +411,39 @@ test("CLI: zero coverage --elf --symbol works on AArch64 ELF (arm64-emu) and enf
     const noSym = runCli(["coverage", "--elf", elfPath]);
     assert.equal(noSym.status, 2);
 
+    // Omitting both --abi and --signature defaults cleanly without subject-digest-mismatch.
+    const defaultAbiRun = runCli([
+      "coverage",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--stdin-hex", "01",
+      "--format", "json",
+    ]);
+    assert.equal(defaultAbiRun.status, 0, defaultAbiRun.stderr + defaultAbiRun.stdout);
+    const defaultAbiJson = JSON.parse(defaultAbiRun.stdout) as { ok: boolean; whole_run_complete: boolean };
+    assert.equal(defaultAbiJson.ok, true);
+    assert.equal(defaultAbiJson.whole_run_complete, false);
+
+    // --run-elf with --u64-arg fails closed with exit 2.
+    const badRunElfU64 = runCli([
+      "coverage",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--run-elf",
+      "--u64-arg", "1",
+    ]);
+    assert.equal(badRunElfU64.status, 2);
+
+    // Permanently forbidden syscall in --run-elf --allow-syscalls fails closed with exit 1.
+    const badRunElfSc = runCli([
+      "coverage",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--run-elf",
+      "--allow-syscalls", "execve",
+    ]);
+    assert.equal(badRunElfSc.status, 1);
+
     // Two inputs hitting both branch arms of `branch_fn` (empty vs non-empty stdin).
     const run = runCli([
       "coverage",

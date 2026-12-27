@@ -465,10 +465,10 @@ export class CoverageAccumulator {
       map_digest: this.map.map_digest,
       selector_mode: this.map.selector_mode,
       exclusions_digest: input.exclusionsDigest,
-      ...(this.map.verification_subject_digest !== undefined && this.map.verification_subject_digest !== null
-        ? { verification_subject_digest: this.map.verification_subject_digest }
-        : {}),
     };
+    if (this.map.verification_subject_digest !== undefined && this.map.verification_subject_digest !== null) {
+      subject.verification_subject_digest = this.map.verification_subject_digest;
+    }
 
     return buildCovRawFile({
       provenance: input.provenance,

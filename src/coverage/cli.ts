@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import {
   asArr,
   asObj,
@@ -43,6 +44,7 @@ import {
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
+import { isPermanentlyForbiddenSyscall } from "../verify/syscall-catalog.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import {
   CoverageAccumulator,
@@ -1619,13 +1621,96 @@ type ForeignCoverageCase = {
   u64Arg?: ForeignU64Words;
 };
 
-function parseForeignCasesJson(text: string): { ok: true; cases: ForeignCoverageCase[] } | { ok: false; message: string } {
+const MAX_FOREIGN_COV_CASES = 1024;
+const MAX_FOREIGN_COV_RUN_ELF_STDIN = 65536;
+const MAX_FOREIGN_COV_ARGV = 128;
+const MAX_FOREIGN_COV_ARG_BYTES = 4096;
+const MAX_FOREIGN_COV_RSS_BYTES = 1024 * 1024 * 1024;
+const MAX_FOREIGN_COV_VIRTUAL_BYTES = 16 * 1024 * 1024 * 1024;
+
+function isValidPathToken(val: string): boolean {
+  return val.length > 0 && val.length <= 4096 && val.indexOf("\0") < 0;
+}
+
+function makeEntryGatedArm64LeafSink(acc: CoverageAccumulator, fileOffset: number): Arm64CoverageSink {
+  let entered = false;
+  return {
+    onEntry: (localOff: number) => {
+      if (localOff === 0) {
+        entered = true;
+        acc.recordEntry(fileOffset);
+      }
+    },
+    onInsn: (localOff: number) => {
+      if (entered) {
+        acc.recordInsn(fileOffset + localOff);
+      }
+    },
+    onBranch: (localOff: number, taken: boolean) => {
+      if (entered) {
+        acc.recordBranchDecision(fileOffset + localOff, taken);
+      }
+    },
+  };
+}
+
+function makeEntryGatedArm64ElfSink(
+  acc: CoverageAccumulator,
+  startOffset: number,
+  endOffset: number,
+): Arm64CoverageSink {
+  let entered = false;
+  return {
+    onEntry: (fileOff: number) => {
+      if (fileOff === startOffset) {
+        entered = true;
+        acc.recordEntry(fileOff);
+      }
+    },
+    onInsn: (fileOff: number) => {
+      if (fileOff === startOffset && !entered) {
+        entered = true;
+        acc.recordEntry(fileOff);
+      }
+      if (entered && fileOff >= startOffset && fileOff < endOffset) {
+        acc.recordInsn(fileOff);
+      }
+    },
+    onBranch: (fileOff: number, taken: boolean) => {
+      if (entered && fileOff >= startOffset && fileOff < endOffset) {
+        acc.recordBranchDecision(fileOff, taken);
+      }
+    },
+  };
+}
+
+function validateForeignRunElfSyscalls(spec: string): string | null {
+  const named: readonly string[] = ["elf-static", "leaf", "runtime-libc", "runtime-go", "runtime-rust"];
+  if (named.indexOf(spec) >= 0) return null;
+  const parts = spec.split(/[,\s]+/);
+  for (let i = 0; i < parts.length; i++) {
+    const tok = (parts[i] as string).trim();
+    if (tok.length === 0) continue;
+    if (isPermanentlyForbiddenSyscall(tok)) {
+      return `syscall "${tok}" is permanently forbidden`;
+    }
+  }
+  return null;
+}
+
+function parseForeignCasesJson(
+  text: string,
+  maxInputBytes: number,
+): { ok: true; cases: ForeignCoverageCase[] } | { ok: false; message: string } {
   const parsed = parseJson(text);
   if (parsed.ok === false) return { ok: false, message: "invalid cases JSON: " + parsed.message };
   const rootObj = asObj(parsed.value);
   const arr = rootObj !== null ? asArr(objGet(rootObj, "cases")) : asArr(parsed.value);
   if (arr === null || arr.length === 0) {
     return { ok: false, message: "cases JSON must contain a non-empty cases array" };
+  }
+  if (arr.length > MAX_FOREIGN_COV_CASES) {
+    return { ok: false, message: `cases JSON exceeds ${String(MAX_FOREIGN_COV_CASES)}-case limit` };
   }
   const out: ForeignCoverageCase[] = [];
   for (let i = 0; i < arr.length; i++) {
@@ -1640,6 +1725,9 @@ function parseForeignCasesJson(text: string): { ok: true; cases: ForeignCoverage
       if (s === null) return { ok: false, message: name + ": stdin_hex must be a string" };
       const b = parseHexBytesStrict(s);
       if (b === null) return { ok: false, message: name + ": stdin_hex is not valid hex" };
+      if (b.length > maxInputBytes) {
+        return { ok: false, message: `${name}: stdin_hex (${String(b.length)} bytes) exceeds ${String(maxInputBytes)}-byte limit` };
+      }
       stdin = b;
     }
     const u64Val = objGet(item, "u64_arg");
@@ -1745,7 +1833,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     } else if (tok === "--caller-stack-bytes") {
       const val = i < args.length ? (args[i] as string) : null;
       const parsed = val !== null ? parseNonNegIntFlag(val, "--caller-stack-bytes") : null;
-      if (parsed === null) return usageErr("invalid --caller-stack-bytes value");
+      if (parsed === null || parsed > 4096 || parsed % 8 !== 0) return usageErr("invalid --caller-stack-bytes value");
       callerStackBytes = parsed;
       i += 1;
     } else if (tok === "--run-elf") {
@@ -1759,19 +1847,25 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
       i += 1;
     } else if (tok === "--allow-syscalls") {
       const val = i < args.length ? (args[i] as string) : null;
-      if (val === null || val.startsWith("--")) return usageErr("--allow-syscalls requires a value");
+      if (val === null || val.startsWith("--") || val.length === 0 || val.length > 4096) {
+        return usageErr("--allow-syscalls requires a value");
+      }
       allowSyscalls = val;
       i += 1;
     } else if (tok === "--rss-bytes") {
       const val = i < args.length ? (args[i] as string) : null;
       const parsed = val !== null ? parseNonNegIntFlag(val, "--rss-bytes") : null;
-      if (parsed === null || parsed <= 0) return usageErr("invalid --rss-bytes value");
+      if (parsed === null || parsed <= 0 || parsed > MAX_FOREIGN_COV_RSS_BYTES) {
+        return usageErr(`--rss-bytes must be in [1, ${String(MAX_FOREIGN_COV_RSS_BYTES)}]`);
+      }
       rssBytes = parsed;
       i += 1;
     } else if (tok === "--max-virtual-bytes") {
       const val = i < args.length ? (args[i] as string) : null;
       const parsed = val !== null ? parseNonNegIntFlag(val, "--max-virtual-bytes") : null;
-      if (parsed === null || parsed <= 0) return usageErr("invalid --max-virtual-bytes value");
+      if (parsed === null || parsed <= 0 || parsed > MAX_FOREIGN_COV_VIRTUAL_BYTES) {
+        return usageErr(`--max-virtual-bytes must be in [1, ${String(MAX_FOREIGN_COV_VIRTUAL_BYTES)}]`);
+      }
       maxVirtualBytes = parsed;
       i += 1;
     } else if (tok === "--allow-advisory-rss") {
@@ -1780,20 +1874,34 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
       requireNamespaces = false;
     } else if (tok === "--argv") {
       const val = i < args.length ? (args[i] as string) : null;
-      if (val === null) return usageErr("--argv requires a value");
+      if (val === null || val.length > MAX_FOREIGN_COV_ARG_BYTES || val.indexOf("\0") >= 0) {
+        return usageErr("invalid --argv value");
+      }
+      if (argvList.length >= MAX_FOREIGN_COV_ARGV) {
+        return usageErr(`at most ${String(MAX_FOREIGN_COV_ARGV)} --argv entries are allowed`);
+      }
       argvList.push(val);
       i += 1;
     } else if (tok === "--stdin-hex") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null) return usageErr("--stdin-hex requires hex bytes");
+      if (val.length > MAX_FOREIGN_COV_RUN_ELF_STDIN * 2 + 4096) {
+        return usageErr("--stdin-hex exceeds maximum input length");
+      }
       const bytes = parseHexBytesStrict(val);
       if (bytes === null) return usageErr("--stdin-hex is not valid hex");
+      if (stdinHexCases.length >= MAX_FOREIGN_COV_CASES) {
+        return usageErr(`at most ${String(MAX_FOREIGN_COV_CASES)} --stdin-hex cases are allowed`);
+      }
       stdinHexCases.push(bytes);
       i += 1;
     } else if (tok === "--u64-arg") {
       const val = i < args.length ? (args[i] as string) : null;
       const parsed = val !== null ? parseU64Words(val) : null;
       if (parsed === null) return usageErr("invalid --u64-arg value");
+      if (u64ArgCases.length >= MAX_FOREIGN_COV_CASES) {
+        return usageErr(`at most ${String(MAX_FOREIGN_COV_CASES)} --u64-arg cases are allowed`);
+      }
       u64ArgCases.push(parsed);
       i += 1;
     } else if (tok === "--cases") {
@@ -1871,17 +1979,30 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     }
   }
 
-  if (elfPath === null || elfPath.length === 0) {
+  if (elfPath === null || !isValidPathToken(elfPath)) {
     return usageErr("foreign ELF coverage requires --elf <path>");
   }
-  if (symbolName === null || symbolName.length === 0) {
+  if (symbolName === null || symbolName.length === 0 || symbolName.length > 4096 || symbolName.indexOf("\0") >= 0) {
     return usageErr("foreign ELF coverage requires --symbol <name> (whole foreign binaries are never verified)");
   }
+  if (casesPath !== null && !isValidPathToken(casesPath)) return usageErr("invalid --cases path");
+  if (coverageDir !== null && !isValidPathToken(coverageDir)) return usageErr("invalid --coverage-dir path");
+  if (outputPath !== null && !isValidPathToken(outputPath)) return usageErr("invalid --out path");
+  if (listingDir !== null && !isValidPathToken(listingDir)) return usageErr("invalid --listing-dir path");
   if ((format === "lcov" || format === "cobertura") && outputPath === null) {
     return usageErr("--format " + format + " requires -o <path>");
   }
   if (reportOnly && counterInputs.length === 0) {
     return usageErr("coverage report --elf requires --counters <file-or-dir>");
+  }
+  if (runElfMode) {
+    if (u64ArgCases.length > 0) {
+      return usageErr("--u64-arg cannot be combined with --run-elf");
+    }
+    const badSc = validateForeignRunElfSyscalls(allowSyscalls);
+    if (badSc !== null) {
+      return refuse("syscall-permanently-forbidden", badSc);
+    }
   }
 
   const readRes = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
@@ -1939,48 +2060,93 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   } else {
     const acc = new CoverageAccumulator(map);
     const limits: GuestLimits = {
-      ...DEFAULT_LIMITS,
-      ...(rssBytes !== null ? { rssBytes } : {}),
+      timeoutMs: DEFAULT_LIMITS.timeoutMs,
+      cpuMs: DEFAULT_LIMITS.cpuMs,
+      rssBytes: rssBytes !== null ? rssBytes : DEFAULT_LIMITS.rssBytes,
+      stdoutCap: DEFAULT_LIMITS.stdoutCap,
+      stderrCap: DEFAULT_LIMITS.stderrCap,
     };
-    let expectedCases = 0;
+    const maxInputBytes = runElfMode ? MAX_FOREIGN_COV_RUN_ELF_STDIN : built.profile.maxInputBytes;
+    const cases: ForeignCoverageCase[] = [];
+    if (casesPath !== null) {
+      const rawCases = readBoundedRegularFile(casesPath);
+      if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
+      const parsedCases = parseForeignCasesJson(rawCases.text, maxInputBytes);
+      if (parsedCases.ok === false) return usageErr(parsedCases.message);
+      for (let k = 0; k < parsedCases.cases.length; k++) {
+        const c = parsedCases.cases[k]!;
+        if (runElfMode && c.u64Arg !== undefined) {
+          return usageErr(c.name + ": u64_arg cannot be used with --run-elf");
+        }
+        cases.push(c);
+      }
+    }
+    for (let k = 0; k < stdinHexCases.length; k++) {
+      const buf = stdinHexCases[k]!;
+      if (buf.length > maxInputBytes) {
+        return usageErr(`--stdin-hex (${String(buf.length)} bytes) exceeds ${String(maxInputBytes)}-byte limit`);
+      }
+      cases.push({ name: "stdin_" + String(k), stdin: buf });
+    }
+    for (let k = 0; k < u64ArgCases.length; k++) {
+      cases.push({ name: "u64_" + String(k), stdin: new Uint8Array(0), u64Arg: u64ArgCases[k]! });
+    }
+    if (cases.length > MAX_FOREIGN_COV_CASES) {
+      return usageErr(`total case count (${String(cases.length)}) exceeds ${String(MAX_FOREIGN_COV_CASES)}-case limit`);
+    }
+    if (cases.length === 0) {
+      cases.push({
+        name: "default_0",
+        stdin: new Uint8Array(0),
+        u64Arg: !runElfMode && built.signatureId === "u64-to-u64" ? { lo: 0, hi: 0, hex: "0x0" } : undefined,
+      });
+    }
+
+    const expectedCases = cases.length;
     let completedCases = 0;
     let allCasesPassed = true;
     let truncated = false;
+    const useArm64Emu = isArm64EmuBackend(sym.target);
     let backendName = "";
 
     if (runElfMode) {
-      expectedCases = 1;
-      backendName = "guest-exec-foreign-elf";
-      const stdinBytes = stdinHexCases.length > 0 ? stdinHexCases[0]! : new Uint8Array(0);
-      const res = runElf({
-        elf: readRes.bytes,
-        elfMode,
-        maxVirtualBytes,
-        allowAdvisoryRss,
-        argv: argvList,
-        stdin: stdinBytes,
-        fixtureDir: null,
-        allowSyscalls,
-        limits,
-        maxCode: 64 * 1024 * 1024,
-        maxInput: 65536,
-        stackBytes: 1024 * 1024,
-        requireNamespaces,
-        collectCoverage: true,
-      });
-      if (res.error !== "") {
-        return backendErr(res.error, res.detail);
-      }
-      if (res.run.coverage !== null && res.run.coverage !== undefined) {
-        if (res.run.coverage.truncated) truncated = true;
-        acc.recordForeignElfEntryGatedCoverage(res.run.coverage);
-      }
-      if (res.run.outcome === "exited" && res.run.exit === 0) {
-        completedCases = 1;
-        acc.commitCase("test");
-      } else {
-        allCasesPassed = false;
-        acc.discardCase();
+      backendName = useArm64Emu ? "arm64-emu-foreign-elf" : "guest-exec-foreign-elf";
+      for (let k = 0; k < cases.length; k++) {
+        const tc = cases[k]!;
+        const emuElfSink: Arm64CoverageSink | undefined = useArm64Emu
+          ? makeEntryGatedArm64ElfSink(acc, sym.fileOffset, sym.fileOffset + sym.size)
+          : undefined;
+        const res = runElf({
+          elf: readRes.bytes,
+          elfMode,
+          maxVirtualBytes,
+          allowAdvisoryRss,
+          argv: argvList,
+          stdin: tc.stdin,
+          fixtureDir: null,
+          allowSyscalls,
+          limits,
+          maxCode: 64 * 1024 * 1024,
+          maxInput: MAX_FOREIGN_COV_RUN_ELF_STDIN,
+          stackBytes: 1024 * 1024,
+          requireNamespaces,
+          coverage: emuElfSink,
+          collectCoverage: !useArm64Emu,
+        });
+        if (res.error !== "") {
+          return backendErr(res.error, res.detail);
+        }
+        if (!useArm64Emu && res.run.coverage !== null && res.run.coverage !== undefined) {
+          if (res.run.coverage.truncated) truncated = true;
+          acc.recordForeignElfEntryGatedCoverage(res.run.coverage);
+        }
+        if (res.run.outcome === "exited" && res.run.exit === 0) {
+          completedCases += 1;
+          acc.commitCase("test");
+        } else {
+          allCasesPassed = false;
+          acc.discardCase();
+        }
       }
     } else {
       if (!isLeafCoverageBackendAvailable(sym.target)) {
@@ -1989,51 +2155,13 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
           "leaf coverage collection is not available on this host for target " + sym.target,
         );
       }
-      const useArm64Emu = isArm64EmuBackend(sym.target);
       backendName = useArm64Emu ? "arm64-emu-foreign" : "guest-exec-foreign";
 
-      const cases: ForeignCoverageCase[] = [];
-      if (casesPath !== null) {
-        const rawCases = readBoundedRegularFile(casesPath);
-        if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
-        const parsedCases = parseForeignCasesJson(rawCases.text);
-        if (parsedCases.ok === false) return usageErr(parsedCases.message);
-        for (let k = 0; k < parsedCases.cases.length; k++) cases.push(parsedCases.cases[k]!);
-      }
-      for (let k = 0; k < stdinHexCases.length; k++) {
-        cases.push({ name: "stdin_" + String(k), stdin: stdinHexCases[k]! });
-      }
-      for (let k = 0; k < u64ArgCases.length; k++) {
-        cases.push({ name: "u64_" + String(k), stdin: new Uint8Array(0), u64Arg: u64ArgCases[k]! });
-      }
-      if (cases.length === 0) {
-        cases.push({
-          name: "default_0",
-          stdin: new Uint8Array(0),
-          u64Arg: built.signatureId === "u64-to-u64" ? { lo: 0, hi: 0, hex: "0x0" } : undefined,
-        });
-      }
-
-      expectedCases = cases.length;
       const codeBytes = Uint8Array.from(sym.codeBytes);
       for (let k = 0; k < cases.length; k++) {
         const tc = cases[k]!;
-        let emuEntered = false;
-        const emuSink = useArm64Emu
-          ? {
-              onEntry: (localOff: number) => {
-                if (localOff === 0) {
-                  emuEntered = true;
-                  acc.recordEntry(sym.fileOffset + localOff);
-                }
-              },
-              onInsn: (localOff: number) => {
-                if (emuEntered) acc.recordInsn(sym.fileOffset + localOff);
-              },
-              onBranch: (localOff: number, taken: boolean) => {
-                if (emuEntered) acc.recordBranchDecision(sym.fileOffset + localOff, taken);
-              },
-            }
+        const emuSink: Arm64CoverageSink | undefined = useArm64Emu
+          ? makeEntryGatedArm64LeafSink(acc, sym.fileOffset)
           : undefined;
 
         const res = runGuest({
@@ -2053,7 +2181,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
             subject: built.subject,
             provenance: built.provenance,
             abiId: built.abiId,
-            signatureId: built.signatureId ?? "buf-len-to-u64",
+            signatureId: built.signatureId,
             callerStackBytes: built.callerStackBytes,
             abiCtx: built.abiCtx,
             u64Arg: tc.u64Arg,
