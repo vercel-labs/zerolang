@@ -52,6 +52,17 @@ export {
 } from "./app-payload.ts";
 
 export {
+  APPS_GATE_SCHEMA,
+  APPS_GATE_THRESHOLDS,
+  scoreAppsGate,
+  type AppGateTrialRecord,
+  type AppsGateDataset,
+  type AppsGateFailure,
+  type AppsGateScoreReport,
+  type FourClassByteAccounting,
+} from "./apps-gate.ts";
+
+export {
   PORTABLE_RECEIPT_SCHEMA,
   VERIFIED_SUBJECT_SCHEMA,
   canonicalizeHostSlots,
