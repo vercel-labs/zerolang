@@ -101,9 +101,31 @@ test("P3.2 security audit: native/guest-debug.c includes OS headers, enforces pr
   assert.ok(src.includes("CLONE_NEWNET") && src.includes("guest_net_bring_up_lo") && src.includes("guest_net_apply_netns_limits"));
   // Finding 5: non-blocking stdin pipe + launcher timeout
   assert.ok(src.includes("fcntl(in_pipe[1], F_SETFL, O_NONBLOCK)"), "stdin pipe must be non-blocking");
-  // Sec3 findings: clone denied; shared metadata copied into supervisor-private memory + validated + unmapped before guest runs
-  assert.ok(!src.includes('{"clone", SYS_clone}'), "clone must not be admitted in single-threaded guest-debug");
+  // Sec3 findings: clone denied outside the opt-in thread profile; shared metadata copied into
+  // supervisor-private memory + validated + unmapped before guest runs.
+  // Threads are opt-in only: `runtime-libc-threads` (and no other spec) declares clone, and every
+  // single-threaded spec still refuses a caller-named clone with `multithread-unsupported`.
   assert.ok(src.includes("multithread-unsupported"), "clone request must fail closed with multithread-unsupported");
+  assert.ok(src.includes('strcmp(spec, "runtime-libc-threads")'), "threads must be gated on the runtime-libc-threads spec");
+  assert.ok(src.includes("static int g_allow_multithread = 0;"), "multithread admission must default to off");
+  assert.ok(src.includes("if (!g_allow_multithread) return 0;"), "clone admission must consult the multithread gate on every call");
+  assert.ok(
+    src.includes("if (!g_allow_multithread || args_size < 64 || args_size > 128) return 0;"),
+    "clone3 argument sizes must be bounded and gated on the multithread opt-in",
+  );
+  assert.ok(src.includes("MAX_DBG_DYN_THREADS"), "thread bookkeeping must be capped");
+  assert.ok(
+    src.includes("CLONE_NEWUSER") && src.includes("CLONE_PTRACE") && src.includes("CLONE_UNTRACED") && src.includes("CLONE_VFORK"),
+    "opt-in clone must refuse namespace, ptrace and vfork flags",
+  );
+  const runtimeLibcListStart = src.indexOf("static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {");
+  assert.ok(runtimeLibcListStart > 0, "runtime-libc syscall list must exist");
+  const runtimeLibcList = src.slice(runtimeLibcListStart, src.indexOf("};", runtimeLibcListStart));
+  assert.ok(!/"clone/.test(runtimeLibcList), "single-threaded runtime-libc must never declare clone");
+  assert.ok(
+    src.includes('snprintf(bad, bad_size, "multithread-unsupported:%s", tok)'),
+    "a caller-named clone in --allow-syscalls must be refused",
+  );
   assert.ok(src.includes("memcpy(&priv_meta, shared, sizeof priv_meta)"), "supervisor must copy shared metadata to private memory before resuming guest");
   assert.ok(src.includes("priv_meta.region_count > MAX_REGIONS"), "supervisor must clamp region_count to MAX_REGIONS");
   const tsSrc = readFileSync(join(ROOT, "src", "host", "guest-debug.ts"), "utf8");
