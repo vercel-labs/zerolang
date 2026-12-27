@@ -101,29 +101,19 @@ static bool zl_tensor_supported(const struct ggml_tensor * t) {
 
 static inline void zl_quantize_q8_0_row(const float * __restrict x, zl_act_q8_0_40_t * __restrict out,
                                         uint64_t b0, uint64_t b1, int32_t bias_mul) {
-    for (uint64_t b = b0; b < b1; ++b) {
-        const float * xb = x + b * 32;
-        float amax = 0.0f;
-        for (int j = 0; j < 32; ++j) {
-            float av = xb[j] < 0.0f ? -xb[j] : xb[j];
-            if (av > amax) amax = av;
+    block_q8_0 tmp[64];
+    uint64_t b = b0;
+    while (b < b1) {
+        const uint64_t n = std::min<uint64_t>(64, b1 - b);
+        quantize_row_q8_0(x + b * 32, tmp, (int64_t)(n * 32));
+        for (uint64_t i = 0; i < n; ++i) {
+            out[b + i].dy = ggml_fp16_to_fp32(tmp[i].d);
+            std::memcpy(out[b + i].y32, tmp[i].qs, 32);
+            int32_t sum_y = 0;
+            for (int j = 0; j < 32; ++j) sum_y += tmp[i].qs[j];
+            out[b + i].bias_sum_y = bias_mul * sum_y;
         }
-        const float d = amax / 127.0f;
-        const float id = d ? 1.0f / d : 0.0f;
-        const ggml_half dh = ggml_fp32_to_fp16(d);
-        out[b].dy = ggml_fp16_to_fp32(dh);
-        int8_t qs[32];
-        int32_t sum_y = 0;
-        for (int j = 0; j < 32; ++j) {
-            float v = xb[j] * id;
-            int iv = (int)(v >= 0.0f ? v + 0.5f : v - 0.5f);
-            if (iv > 127) iv = 127;
-            if (iv < -128) iv = -128;
-            qs[j] = (int8_t)iv;
-            sum_y += iv;
-        }
-        std::memcpy(out[b].y32, qs, 32);
-        out[b].bias_sum_y = bias_mul * sum_y;
+        b += n;
     }
 }
 
@@ -248,6 +238,8 @@ public:
 
         if (op->op == GGML_OP_GET_ROWS) {
             if (src1->type != GGML_TYPE_I32 || op->type != GGML_TYPE_F32) return false;
+            if (!ggml_is_contiguous(src1) || !ggml_is_contiguous(op)) return false;
+            if (src1->ne[2] != 1 || src1->ne[3] != 1) return false;
             const int64_t nr = src1->ne[0] * src1->ne[1];
             const int ith = params->ith, nth = params->nth;
             const int64_t per = (nr + nth - 1) / nth;
@@ -265,7 +257,7 @@ public:
         }
 
         if (op->op != GGML_OP_MUL_MAT || src1->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) return false;
-        if (src1->ne[2] != 1 || src1->ne[3] != 1) return false;
+        if (src1->ne[2] != 1 || src1->ne[3] != 1 || !ggml_is_contiguous(src1) || !ggml_is_contiguous(op)) return false;
 
         const ggml_type wtype = src0->type;
         const int64_t K = src0->ne[0];
@@ -496,10 +488,14 @@ public:
         if (!zl_tensor_supported(s0)) return false;
         if (s1->buffer && !ggml_backend_buft_is_host(s1->buffer->buft)) return false;
         if (op->op == GGML_OP_MUL_MAT) {
-            return s1->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32;
+            return s1->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
+                   s1->ne[2] == 1 && s1->ne[3] == 1 &&
+                   ggml_is_contiguous(s1) && ggml_is_contiguous(op);
         }
         if (op->op == GGML_OP_GET_ROWS) {
-            return s1->type == GGML_TYPE_I32 && op->type == GGML_TYPE_F32 && s1->ne[2] == 1 && s1->ne[3] == 1;
+            return s1->type == GGML_TYPE_I32 && op->type == GGML_TYPE_F32 &&
+                   s1->ne[2] == 1 && s1->ne[3] == 1 &&
+                   ggml_is_contiguous(s1) && ggml_is_contiguous(op);
         }
         return false;
     }

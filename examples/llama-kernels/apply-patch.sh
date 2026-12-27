@@ -46,7 +46,7 @@ cp "${HOOK_DIR}/zl_llama_kernels.h" "${CPU_DIR}/zl_llama_kernels.h"
 cp "${HOOK_DIR}/zl_llama_hook.cpp" "${CPU_DIR}/zl_llama_hook.cpp"
 
 python3 - "${CPU_DIR}" "${KERNEL_DIR}" << 'PY'
-import pathlib, sys
+import json, pathlib, sys
 
 cpu_dir = pathlib.Path(sys.argv[1])
 kernel_dir = sys.argv[2]
@@ -59,12 +59,12 @@ if "zl_llama_hook.cpp" not in cm:
     if marker not in cm:
         raise SystemExit(f"FATAL: expected '{marker}' in {cm_path}")
     cm = cm.replace(marker, marker + "\n        ggml-cpu/zl_llama_hook.cpp", 1)
-    prop = (
-        f'set_source_files_properties(ggml-cpu/zl_llama_hook.cpp PROPERTIES '
-        f'COMPILE_DEFINITIONS "ZL_DEFAULT_KERNEL_DIR=\\"{kernel_dir}\\"")\n'
-    )
-    cm = prop + cm
     cm_path.write_text(cm)
+
+# Write generated default kernel directory header so the patched binary finds the .hex files from any cwd
+(cpu_dir / "zl_llama_kernel_dir.h").write_text(
+    f"#pragma once\n#define ZL_DEFAULT_KERNEL_DIR {json.dumps(kernel_dir)}\n"
+)
 
 # 2. Patch ggml/src/ggml-cpu/ggml-cpu.cpp to register CPU_ZL_REPACK16 extra buffer type
 cpp_path = cpu_dir / "ggml-cpu.cpp"

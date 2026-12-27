@@ -1,10 +1,17 @@
 #pragma once
+#if defined(__has_include)
+#  if __has_include("zl_llama_kernel_dir.h")
+#    include "zl_llama_kernel_dir.h"
+#  endif
+#endif
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifdef __cplusplus
@@ -140,9 +147,20 @@ static inline int zl_hex_nibble(char ch) {
 }
 
 static size_t zl_parse_hex_file(const char * path, uint8_t * dst, size_t max_bytes) {
-    FILE * f = fopen(path, "rb");
-    if (!f) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
         fprintf(stderr, "FATAL: cannot open verified kernel hex file: %s\n", path);
+        abort();
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 65536) {
+        fprintf(stderr, "FATAL: kernel hex file must be a regular file <= 64 KiB: %s\n", path);
+        close(fd);
+        abort();
+    }
+    FILE * f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
         abort();
     }
     size_t count = 0;
@@ -187,13 +205,17 @@ static void * zl_load_verified_hex_wx(
     char path_buf[4096];
     const char * path = getenv(env_name);
     if (!path || !path[0]) {
+        int n = 0;
 #ifdef ZL_DEFAULT_KERNEL_DIR
-        snprintf(path_buf, sizeof(path_buf), "%s/%s", ZL_DEFAULT_KERNEL_DIR, default_filename);
-        path = path_buf;
+        n = snprintf(path_buf, sizeof(path_buf), "%s/%s", ZL_DEFAULT_KERNEL_DIR, default_filename);
 #else
-        snprintf(path_buf, sizeof(path_buf), "examples/llama-kernels/kernels/%s", default_filename);
-        path = path_buf;
+        n = snprintf(path_buf, sizeof(path_buf), "examples/llama-kernels/kernels/%s", default_filename);
 #endif
+        if (n <= 0 || (size_t)n >= sizeof(path_buf)) {
+            fprintf(stderr, "FATAL: kernel path exceeds buffer size\n");
+            abort();
+        }
+        path = path_buf;
     }
 
     uint8_t raw[4096];
