@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "dquote",
+      "params": {
+        "ch": 34
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "lparen",
+      "params": {
+        "ch": 40
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "rparen",
+      "params": {
+        "ch": 41
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "comma",
+      "params": {
+        "ch": 44
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "slash",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "colon",
+      "params": {
+        "ch": 58
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "semicolon",
+      "params": {
+        "ch": 59
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "at",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "lbracket",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "backslash",
+      "params": {
+        "ch": 92
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "rbracket",
+      "params": {
+        "ch": 93
+      },
+      "returns": {
+        "is_tspecial": 1
+      }
+    },
+    {
+      "name": "space_not_tspecial",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "is_tspecial": 0
+      }
+    },
+    {
+      "name": "hyphen_not_tspecial",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "is_tspecial": 0
+      }
+    },
+    {
+      "name": "plus_not_tspecial",
+      "params": {
+        "ch": 43
+      },
+      "returns": {
+        "is_tspecial": 0
+      }
+    },
+    {
+      "name": "letter_a_not_tspecial",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "is_tspecial": 0
+      }
+    },
+    {
+      "name": "underscore_not_tspecial",
+      "params": {
+        "ch": 95
+      },
+      "returns": {
+        "is_tspecial": 0
+      }
+    }
+  ]
+}
