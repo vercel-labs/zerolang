@@ -1473,5 +1473,20 @@ refused as `cov-empty-target`.
     and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
     duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
     `verify-core` failures fail closed.
+- Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
+  (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
+  - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`
+    (`schema: "zerolang-data-pack-v1"`) declaring `id`, `version`, `format` (`"raw-table" |
+    "tzif-pack" | "ucd-pack" | "cldr-pack" | "lookup-trie"`), `license`, `upstream_source`,
+    and up to `64` binary tables under `data/` (total `<= 16 MiB`, power-of-two `align` in
+    `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
+    that every declared table is sealed in `manifest.json` with matching byte length and
+    SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
+  - `verifyWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`) statically proves that a
+    WebAssembly module's second linear memory (`memidx === 1`) is module-owned, non-shared,
+    32-bit, unexported, bounded to `<= 4` pages (`256 KiB`), and strictly store-free across
+    every function body (refusing scalar/SIMD/atomic stores, `memory.grow`, `memory.fill`,
+    `memory.init`, and `memory.copy` with destination `memidx === 1` while permitting loads
+    and `memory.copy` with source `memidx === 1`).
 
 

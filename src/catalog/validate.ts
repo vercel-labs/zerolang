@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { DATA_PACK_FILENAME, validateDataPack, type DataPackManifest } from "./data-pack.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -421,6 +422,9 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   let loadedCodeBin: Buffer | null = null;
   let decodedRodataHex: Buffer | null = null;
   let loadedRodataBin: Buffer | null = null;
+  let validatedDataPack: DataPackManifest | null = null;
+  const sealedFileSizes = new Map<string, number>();
+  const sealedFileDigests = new Map<string, string>();
   for (const entry of manifest.files) {
     if (entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
@@ -434,11 +438,50 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     const data = loaded.data;
     checkedFiles += 1;
     const actual = sha256Buffer(data);
+    sealedFileSizes.set(entry.path, data.length);
+    sealedFileDigests.set(entry.path, actual);
     if (actual !== entry.sha256) {
       issues.push({
         path: "files." + entry.path,
         message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
       });
+    }
+    if (entry.path === DATA_PACK_FILENAME) {
+      if (!isV2 || manifest.kind !== "data") {
+        issues.push({
+          path: "files.data-pack.json",
+          message: 'data-pack.json is only valid inside a zerolang-manifest-v2 bundle with kind "data"',
+        });
+      } else {
+        const dpParsed = parseJson(data.toString("utf8"));
+        if (!dpParsed.ok) {
+          issues.push({ path: "files.data-pack.json", message: `invalid JSON: ${dpParsed.message}` });
+        } else {
+          const dpCheck = validateDataPack(dpParsed.value);
+          if (!dpCheck.ok) {
+            for (const err of dpCheck.errors) {
+              issues.push({
+                path: "files.data-pack.json" + (err.path.length > 0 ? "." + err.path : ""),
+                message: err.message,
+              });
+            }
+          } else {
+            validatedDataPack = dpCheck.value;
+            if (dpCheck.value.id !== manifest.id) {
+              issues.push({
+                path: "files.data-pack.json.id",
+                message: `data-pack id (${dpCheck.value.id}) disagrees with manifest id (${manifest.id})`,
+              });
+            }
+            if (dpCheck.value.version !== manifest.version) {
+              issues.push({
+                path: "files.data-pack.json.version",
+                message: `data-pack version (${dpCheck.value.version}) disagrees with manifest version (${manifest.version})`,
+              });
+            }
+          }
+        }
+      }
     }
     if (isV2 && entry.path.startsWith("contracts/") && entry.path.endsWith(".json")) {
       const cParsed = parseJson(data.toString("utf8"));
@@ -591,6 +634,46 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       } else {
         loadedCodeBin = loaded.data;
       }
+    }
+  }
+  if (validatedDataPack !== null) {
+    for (let ti = 0; ti < validatedDataPack.tables.length; ti++) {
+      const tbl = validatedDataPack.tables[ti]!;
+      const sealedSize = sealedFileSizes.get(tbl.path);
+      const sealedSha = sealedFileDigests.get(tbl.path);
+      if (sealedSize === undefined || sealedSha === undefined) {
+        issues.push({
+          path: `files.data-pack.json.tables[${String(ti)}].path`,
+          message: `table ${tbl.name} (${tbl.path}) is not sealed in manifest.json`,
+        });
+      } else {
+        if (sealedSize !== tbl.bytes) {
+          issues.push({
+            path: `files.data-pack.json.tables[${String(ti)}].bytes`,
+            message: `${tbl.path} is ${String(sealedSize)} bytes, data-pack declares ${String(tbl.bytes)}`,
+          });
+        }
+        if (sealedSha !== tbl.sha256) {
+          issues.push({
+            path: `files.data-pack.json.tables[${String(ti)}].sha256`,
+            message: `${tbl.path} digest (${sealedSha}) disagrees with data-pack (${tbl.sha256})`,
+          });
+        }
+      }
+    }
+  } else {
+    let unsealedPack = false;
+    try {
+      lstatSync(join(dirPath, DATA_PACK_FILENAME));
+      unsealedPack = true;
+    } catch {
+      unsealedPack = false;
+    }
+    if (unsealedPack) {
+      issues.push({
+        path: "files.data-pack.json",
+        message: "data-pack.json exists on disk but is not sealed in manifest.json",
+      });
     }
   }
   if (decodedCodeHex !== null && loadedCodeBin !== null) {
