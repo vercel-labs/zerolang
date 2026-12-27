@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # pull_request, merge_group, and push to next run the full suite (except docs/CHANGELOG-only PRs).
+  # push to main runs a fast subset (static/assurance checks, AX/hex smoke, and
+  # cached catalog verification) since merge_group already gated the commit and
+  # main-release-smoke.yml builds and smoke-tests all release binaries on main.
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
@@ -103,6 +107,7 @@ jobs:
         run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
 
       - name: Install clang and lld
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld
@@ -120,6 +125,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Restore scriptc helper permissions
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: node scripts/fix-scriptc-modes.mjs
 
       - name: Typecheck
@@ -144,9 +150,11 @@ jobs:
         run: pnpm run check:tcb-manifest
 
       - name: Build zero with scriptc --strict
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build
 
       - name: Upload built dist binaries
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: zero-dist-linux-x64
@@ -154,13 +162,48 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  verify:
-    name: Verify (Node and scriptc --strict parity)
-    needs: [changes, build-zero]
-    if: needs.changes.outputs.run_ci == 'true'
+  build-guest:
+    name: Build (guest helpers)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
-    # Keep headroom as the verified catalog grows; scriptc --strict tests run in parallel in verify-strict.
-    timeout-minutes: 60
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+          clang --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build guest helpers
+        run: node scripts/build-guest.ts
+
+      - name: Upload built guest helpers
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-guest-linux-x64
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-node:
+    name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
+    needs: [changes, build-guest]
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    # Four shards of test:node in parallel against dist/guest-exec without waiting for build-zero;
+    # parity runs once after all shards and build-zero succeed.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -183,14 +226,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download built dist binaries
+      - name: Download built guest helpers
         uses: actions/download-artifact@v4
         with:
-          name: zero-dist-linux-x64
+          name: zero-guest-linux-x64
           path: dist
 
-      - name: Restore executable permissions on dist binaries
-        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+      - name: Restore executable permissions on guest helpers
+        run: chmod +x dist/guest-exec dist/guest-debug dist/guest-prof
 
       - name: Allow user namespaces for the guest helper only
         # GitHub's runner image refuses unprivileged user namespaces outright, and the guest helper
@@ -220,8 +263,51 @@ jobs:
             exit 1
           }
 
-      - name: Test under Node
-        run: pnpm run test:node
+      - name: Test under Node (shard ${{ matrix.shard }} of 4)
+        run: node --test --test-shard=${{ matrix.shard }}/4 test/*.test.ts test/experimental/*.test.ts
+
+  verify:
+    name: Verify (Node and scriptc --strict parity)
+    needs: [build-zero, verify-node]
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built dist binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zero-dist-linux-x64
+          path: dist
+
+      - name: Restore executable permissions on dist binaries
+        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+
+      - name: Allow user namespaces for the guest helper only
+        run: |
+          set -euo pipefail
+          sudo tee /etc/apparmor.d/zerolang-guest-exec >/dev/null <<PROFILE
+          #include <tunables/global>
+          profile zerolang-guest-exec "${GITHUB_WORKSPACE}/dist/guest-exec" flags=(unconfined) {
+            userns,
+            #include if exists <local/zerolang-guest-exec>
+          }
+          PROFILE
+          sudo apparmor_parser -r -W /etc/apparmor.d/zerolang-guest-exec
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
@@ -229,7 +315,7 @@ jobs:
   verify-strict:
     name: Verify (scriptc --strict binary tests)
     needs: [changes, build-zero]
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -290,7 +376,7 @@ jobs:
   crosscheck:
     name: Verify (third decoder cross-check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -331,7 +417,7 @@ jobs:
   arm64-crosscheck:
     name: Verify (AArch64 llvm-mc third decoder cross-check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -365,7 +451,7 @@ jobs:
   wasm-crosscheck:
     name: Verify (wasm-tools 1.264.0 decode check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -402,7 +488,7 @@ jobs:
   wasm-lockstep:
     name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -445,7 +531,7 @@ jobs:
   prove:
     name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }}, shard ${{ matrix.shard }} of 3)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     # Three shards of the same suite, each on its own runner: the whole run outgrew a single
     # twenty-five minute job, and the budget stays where it is.
@@ -524,7 +610,7 @@ jobs:
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -548,7 +634,7 @@ jobs:
   xplat-darwin-arm64:
     name: Verify (macOS Apple silicon non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -577,7 +663,7 @@ jobs:
   xplat-win32-x64:
     name: Verify (Windows x86-64 non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -615,7 +701,7 @@ jobs:
   xplat-win32-arm64:
     name: Verify (Windows ARM64 non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
@@ -802,6 +888,8 @@ jobs:
     needs:
       - changes
       - build-zero
+      - build-guest
+      - verify-node
       - verify
       - verify-strict
       - crosscheck
@@ -822,6 +910,8 @@ jobs:
       - name: Evaluate CI gate
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           RUN_CI: ${{ needs.changes.outputs.run_ci }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -829,6 +919,8 @@ jobs:
           set -euo pipefail
           node -e '
             const needs = JSON.parse(process.env.NEEDS_JSON);
+            const eventName = process.env.EVENT_NAME;
+            const ref = process.env.REF;
             const runCi = process.env.RUN_CI;
             const docsOnly = process.env.DOCS_ONLY;
             if (needs.changes?.result !== "success") {
@@ -846,6 +938,20 @@ jobs:
                 process.exit(1);
               }
               console.log("Docs/CHANGELOG-only PR: heavy CI jobs skipped cleanly.");
+              process.exit(0);
+            }
+            if (eventName === "push" && ref === "refs/heads/main") {
+              const requiredOnPushMain = new Set(["build-zero", "ax-and-bench-gate", "catalog-verify"]);
+              const bad = entries.filter(([job, info]) =>
+                requiredOnPushMain.has(job)
+                  ? info.result !== "success"
+                  : info.result !== "skipped" && info.result !== "success"
+              );
+              if (bad.length > 0) {
+                console.error("CI gate failed on push to main:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
+                process.exit(1);
+              }
+              console.log("Push to main fast subset succeeded.");
               process.exit(0);
             }
             const notSuccess = entries.filter(([, info]) => info.result !== "success");

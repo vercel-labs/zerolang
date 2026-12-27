@@ -34,7 +34,7 @@ export const MAX_WALK_COEFF = 65536;
  * The relation is exact, not an interval: it is kept only while both sides can be tracked
  * exactly, and dropped the moment a step cannot be accounted for.
  */
-export type Walk = { reg: number; coeff: number; lenScale: number; sum: number };
+export type Walk = { reg: number; reg2: number; coeff: number; lenScale: number; sum: number };
 
 /**
  * The regions a routine may only read: the immutable input the leaf ABI hands it, and the
@@ -1310,7 +1310,7 @@ export function ptrWalking(
 export function copyWalks(walks: readonly Walk[]): Walk[] {
   const out: Walk[] = [];
   for (const walk of walks) {
-    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
+    out.push({ reg: walk.reg, reg2: walk.reg2, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
   }
   return out;
 }
@@ -1323,7 +1323,7 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
     if (sum < -WALK_CAP || sum > WALK_CAP) {
       continue;
     }
-    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum });
+    out.push({ reg: walk.reg, reg2: walk.reg2, coeff: walk.coeff, lenScale: walk.lenScale, sum });
   }
   return out;
 }
@@ -1338,7 +1338,21 @@ export function evalWalkInterval(
   counter: IntVal,
   lenLo: number,
   lenHi: number,
+  counter2?: IntVal | null,
 ): { lo: number; hi: number } | null {
+  if (walk.reg2 >= 0) {
+    if (walk.coeff !== 1 || walk.lenScale !== 1 || counter2 === undefined || counter2 === null) {
+      return null;
+    }
+    const baseLo = lenLo + walk.sum;
+    const baseHi = lenHi + walk.sum;
+    const lo = baseLo - counter.hi - counter2.hi;
+    const hi = baseHi - counter.lo - counter2.lo;
+    if (!Number.isSafeInteger(baseLo) || !Number.isSafeInteger(baseHi) || !Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) {
+      return null;
+    }
+    return { lo, hi };
+  }
   if (
     walk.coeff === 0 ||
     Math.abs(walk.coeff) > MAX_WALK_COEFF ||
@@ -1390,6 +1404,7 @@ export function addWalk(
   sum: number,
   coeff: number = 1,
   lenScale: number = 1,
+  reg2: number = -1,
 ): Walk[] {
   if (
     coeff === 0 ||
@@ -1400,8 +1415,11 @@ export function addWalk(
   ) {
     return copyWalks(walks);
   }
+  if (reg2 >= 0 && (reg2 === reg || coeff !== 1 || lenScale !== 1)) {
+    return copyWalks(walks);
+  }
   for (const walk of walks) {
-    if (walk.reg === reg && walk.coeff === coeff && walk.lenScale === lenScale) {
+    if (walk.reg === reg && walk.reg2 === reg2 && walk.coeff === coeff && walk.lenScale === lenScale) {
       return copyWalks(walks);
     }
   }
@@ -1409,7 +1427,7 @@ export function addWalk(
     return copyWalks(walks);
   }
   const out = copyWalks(walks);
-  out.push({ reg, coeff, lenScale, sum });
+  out.push({ reg, reg2, coeff, lenScale, sum });
   return out;
 }
 
@@ -1420,11 +1438,12 @@ export function commonWalks(a: readonly Walk[], b: readonly Walk[]): Walk[] {
     for (const right of b) {
       if (
         left.reg === right.reg &&
+        left.reg2 === right.reg2 &&
         left.coeff === right.coeff &&
         left.lenScale === right.lenScale &&
         left.sum === right.sum
       ) {
-        out.push({ reg: left.reg, coeff: left.coeff, lenScale: left.lenScale, sum: left.sum });
+        out.push({ reg: left.reg, reg2: left.reg2, coeff: left.coeff, lenScale: left.lenScale, sum: left.sum });
       }
     }
   }
@@ -1438,6 +1457,7 @@ export function equalWalks(a: readonly Walk[], b: readonly Walk[]): boolean {
     for (const right of b) {
       if (
         left.reg === right.reg &&
+        left.reg2 === right.reg2 &&
         left.coeff === right.coeff &&
         left.lenScale === right.lenScale &&
         left.sum === right.sum
@@ -1579,6 +1599,7 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
     }
     let offLo = value.offLo;
     let offHi = value.offHi;
+    let walks = value.walks;
     for (const walk of value.walks) {
       if (walk.reg < 0 || walk.reg >= next.regs.length) {
         continue;
@@ -1587,7 +1608,20 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
       if (counter.tag !== "int") {
         continue;
       }
-      const interval = evalWalkInterval(walk, counter, next.lenLo, next.lenHi);
+      let counter2: IntVal | null = null;
+      if (walk.reg2 >= 0) {
+        if (walk.reg2 >= next.regs.length) continue;
+        const c2 = next.regs[walk.reg2] as RegVal;
+        if (c2.tag !== "int") continue;
+        counter2 = c2;
+        // When either summand reaches exact 0, collapse `off + 0 + v(other) == L + sum` to a 1-reg walk!
+        if (counter.lo === 0 && counter.hi === 0) {
+          walks = addWalk(walks, walk.reg2, walk.sum, 1, 1);
+        } else if (c2.lo === 0 && c2.hi === 0) {
+          walks = addWalk(walks, walk.reg, walk.sum, 1, 1);
+        }
+      }
+      const interval = evalWalkInterval(walk, counter, next.lenLo, next.lenHi, counter2);
       if (interval === null) {
         continue;
       }
@@ -1598,12 +1632,12 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
         offHi = interval.hi;
       }
     }
-    if (offLo !== value.offLo || offHi !== value.offHi) {
+    if (offLo !== value.offLo || offHi !== value.offHi || !equalWalks(walks, value.walks)) {
       next.regs[i] = ptrWalking(
         offLo,
         offHi,
         value.maxOffMinusLen,
-        value.walks,
+        walks,
         value.base,
         value.nullable,
         value.bases,
@@ -1628,6 +1662,22 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
               const zv = next.regs[z];
               if (zv !== undefined && isInt(zv) && zv.lo === 0 && zv.hi === 0) {
                 addRegSumLen(next, z, reg, 0, true);
+              } else if (zv !== undefined && zv.tag === "ptr" && !zv.nullable && zv.offLo === zv.offHi) {
+                const updatedWalks = addWalk(zv.walks, reg, zv.offLo, 1, 1);
+                if (!equalWalks(updatedWalks, zv.walks)) {
+                  next.regs[z] = ptrWalking(
+                    zv.offLo,
+                    zv.offHi,
+                    zv.maxOffMinusLen,
+                    updatedWalks,
+                    zv.base,
+                    zv.nullable,
+                    zv.bases,
+                    zv.align,
+                    ptrOffAlign(zv),
+                    ptrAbsAlign(zv),
+                  );
+                }
               }
             }
           }
@@ -2653,7 +2703,14 @@ function walksUpperBound(
     if (walk.reg < 0 || walk.reg >= regs.length) continue;
     const counter = regs[walk.reg] as RegVal;
     if (counter.tag !== "int") continue;
-    const interval = evalWalkInterval(walk, counter, 0, lenHi);
+    let counter2: IntVal | null = null;
+    if (walk.reg2 >= 0) {
+      if (walk.reg2 >= regs.length) continue;
+      const c2 = regs[walk.reg2] as RegVal;
+      if (c2.tag !== "int") continue;
+      counter2 = c2;
+    }
+    const interval = evalWalkInterval(walk, counter, 0, lenHi, counter2);
     if (interval !== null && interval.hi >= 0 && interval.hi <= MAX_TRACKED && (best === null || interval.hi < best)) {
       best = interval.hi;
     }
@@ -2694,7 +2751,12 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
     // `offset <= L + k` weakens upward, like every upper relation. A joint relation
     // with a counter survives only when the back edge delivers the same one, so a
     // pointer that outruns its counter loses the relation instead of growing it.
-    const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+    const rel =
+      oldV.maxOffMinusLen !== null &&
+      newV.maxOffMinusLen !== null &&
+      newV.maxOffMinusLen <= oldV.maxOffMinusLen
+        ? oldV.maxOffMinusLen
+        : null;
     return ptrWalking(
       offLo,
       offHi,
@@ -2852,7 +2914,12 @@ export function widenState(
         regs[i] = topVal();
         continue;
       }
-      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+      const rel =
+        oldV.maxOffMinusLen !== null &&
+        newV.maxOffMinusLen !== null &&
+        newV.maxOffMinusLen <= oldV.maxOffMinusLen
+          ? oldV.maxOffMinusLen
+          : null;
       regs[i] = ptrWalking(
         offLo,
         offHi,
@@ -2955,6 +3022,7 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
       for (const aw of a.walks) {
         if (
           aw.reg === bw.reg &&
+          aw.reg2 === bw.reg2 &&
           aw.coeff === bw.coeff &&
           aw.lenScale === bw.lenScale &&
           aw.sum === bw.sum
