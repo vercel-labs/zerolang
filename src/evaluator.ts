@@ -2751,6 +2751,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
   const recursionArg = flagValue(args, "--recursion");
@@ -2862,6 +2863,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     checkRaceFreedom,
     ownership: ownershipSpec,
     allowBoundedMemoryGrow,
+    allowUnboundedMemory,
     hostImports,
     features: wasmFeatures,
     patchMode,
@@ -2896,12 +2898,14 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
     const wasmCacheDirArg = flagValue(args, "--cache-dir");
     const wasmFull = args.indexOf("--full") >= 0;
-    const wasmVerifyCache = createVerifyCacheCapability({
-      command: "verify-wasm-leaf",
-      full: wasmFull,
-      cacheDir: wasmCacheDirArg,
-      toolVersion: VERSION,
-    });
+    const wasmVerifyCache = allowUnboundedMemory
+      ? null
+      : createVerifyCacheCapability({
+          command: "verify-wasm-leaf",
+          full: wasmFull,
+          cacheDir: wasmCacheDirArg,
+          toolVersion: VERSION,
+        });
     let result: ReturnType<typeof verifyWasmModuleLeaf>;
     try {
       result = verifyWasmModuleLeaf(bytes, {
@@ -2984,6 +2988,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const requirePadded = args.includes("--require-padded");
   const noSimd = args.includes("--no-simd");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
@@ -3098,6 +3103,7 @@ function validateWasmCommand(args: readonly string[]): number {
     requirePadded,
     maxModuleBytes,
     allowBoundedMemoryGrow,
+    allowUnboundedMemory,
     hostImports,
     features: wasmFeatures,
   });
