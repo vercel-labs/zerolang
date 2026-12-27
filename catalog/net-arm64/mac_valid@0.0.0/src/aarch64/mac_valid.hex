@@ -1,0 +1,34 @@
+; net-arm64/mac_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if 17-byte IEEE 802 MAC address (XX:XX:XX:XX:XX:XX or XX-XX-XX-XX-XX-XX, consistent sep), else 0
+0000: 3f 44 00 f1  ; cmp x1, #17
+0004: a1 03 00 54  ; b.ne fail
+0008: 04 08 40 39  ; ldrb w4, [x0, #2]
+000c: 9f e8 00 71  ; cmp w4, #0x3a
+0010: 60 00 00 54  ; b.eq sep_ok
+0014: 9f b4 00 71  ; cmp w4, #0x2d
+0018: 01 03 00 54  ; b.ne fail
+001c: 02 00 80 d2  ; sep_ok: movz x2, #0
+0020: 05 00 80 52  ; movz w5, #0
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: 42 02 00 54  ; b.hs ok
+002c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0030: bf 08 00 71  ; cmp w5, #2
+0034: a1 00 00 54  ; b.ne chk_hex
+0038: 7f 00 04 6b  ; cmp w3, w4
+003c: e1 01 00 54  ; b.ne fail
+0040: 05 00 80 52  ; movz w5, #0
+0044: 09 00 00 14  ; b next
+0048: 66 c0 00 51  ; chk_hex: sub w6, w3, #0x30
+004c: df 24 00 71  ; cmp w6, #9
+0050: a9 00 00 54  ; b.ls hex_ok
+0054: 66 00 1b 32  ; orr w6, w3, #0x20
+0058: c6 84 01 51  ; sub w6, w6, #0x61
+005c: df 14 00 71  ; cmp w6, #5
+0060: c8 00 00 54  ; b.hi fail
+0064: a5 04 00 11  ; hex_ok: add w5, w5, #1
+0068: 42 04 00 91  ; next: add x2, x2, #1
+006c: ee ff ff 17  ; b loop
+0070: 20 00 80 d2  ; ok: movz x0, #1
+0074: c0 03 5f d6  ; ret
+0078: 00 00 80 d2  ; fail: movz x0, #0
+007c: c0 03 5f d6  ; ret

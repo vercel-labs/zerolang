@@ -1,0 +1,12 @@
+; net-arm64/ipv4_in_cidr (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = addr (ipv4_be32), x1 = net (ipv4_be32), x2 = prefix_len (0..32) -> x0 = 1 if addr is in net/prefix_len, else 0
+0000: c2 00 00 b4  ; cbz x2, ret_one
+0004: 03 00 01 4a  ; eor w3, w0, w1
+0008: 04 04 80 52  ; movz w4, #32
+000c: 84 00 02 4b  ; sub w4, w4, w2
+0010: 63 24 c4 1a  ; lsr w3, w3, w4
+0014: 63 00 00 35  ; cbnz w3, ret_zero
+0018: 20 00 80 d2  ; ret_one: movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret_zero: movz x0, #0
+0024: c0 03 5f d6  ; ret

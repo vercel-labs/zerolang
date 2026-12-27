@@ -1,0 +1,34 @@
+; net/mac_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if 17-byte IEEE 802 MAC address (XX:XX:XX:XX:XX:XX or XX-XX-XX-XX-XX-XX, consistent sep), else 0
+0000: 48 83 fe 11    ; cmp rsi, 17
+0004: 75 50          ; jne fail
+0006: 44 0f b6 47 02 ; movzx r8d, byte ptr [rdi + 2]
+000b: 41 83 f8 3a    ; cmp r8d, 0x3a
+000f: 74 06          ; je sep_ok
+0011: 41 83 f8 2d    ; cmp r8d, 0x2d
+0015: 75 3f          ; jne fail
+0017: 31 c9          ; sep_ok: xor ecx, ecx
+0019: 45 31 c9       ; xor r9d, r9d
+001c: 48 39 f1       ; loop: cmp rcx, rsi
+001f: 73 2f          ; jae ok
+0021: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0025: 41 83 f9 02    ; cmp r9d, 2
+0029: 75 0a          ; jne chk_hex
+002b: 44 39 c0       ; cmp eax, r8d
+002e: 75 26          ; jne fail
+0030: 45 31 c9       ; xor r9d, r9d
+0033: eb 16          ; jmp next
+0035: 8d 50 d0       ; chk_hex: lea edx, [rax - 0x30]
+0038: 83 fa 09       ; cmp edx, 9
+003b: 76 0b          ; jbe hex_ok
+003d: 83 c8 20       ; or eax, 0x20
+0040: 83 e8 61       ; sub eax, 0x61
+0043: 83 f8 05       ; cmp eax, 5
+0046: 77 0e          ; ja fail
+0048: 41 ff c1       ; hex_ok: inc r9d
+004b: 48 ff c1       ; next: inc rcx
+004e: eb cc          ; jmp loop
+0050: b8 01 00 00 00 ; ok: mov eax, 1
+0055: c3             ; ret
+0056: 31 c0          ; fail: xor eax, eax
+0058: c3             ; ret

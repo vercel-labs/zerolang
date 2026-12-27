@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "colon_mixed_case",
+      "buffers": {
+        "buf": "30303a31413a32623a33633a34443a3565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen_broadcast",
+      "buffers": {
+        "buf": "66662d66662d66662d66662d66662d6666"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "zeros_colon",
+      "buffers": {
+        "buf": "30303a30303a30303a30303a30303a3030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "mixed_separators_rejected",
+      "buffers": {
+        "buf": "30303a31312d32323a33333a34343a3535"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_hex_g_rejected",
+      "buffers": {
+        "buf": "30303a31313a32323a33333a34343a3567"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "dot_sep_rejected",
+      "buffers": {
+        "buf": "30302e31312e32322e33332e34342e3535"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "too_short",
+      "buffers": {
+        "buf": "30303a31313a32323a33333a34343a35"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "too_long",
+      "buffers": {
+        "buf": "30303a31313a32323a33333a34343a35353a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
