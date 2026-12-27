@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    },
+    {
+      "name": "equals",
+      "buffers": {
+        "line": "686f7374203d203132372e302e302e31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "sep_off": 5
+      }
+    },
+    {
+      "name": "colon",
+      "buffers": {
+        "line": "706f72743a2038303830"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "sep_off": 4
+      }
+    },
+    {
+      "name": "empty_value_eq",
+      "buffers": {
+        "line": "6b3d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "sep_off": 1
+      }
+    },
+    {
+      "name": "leading_eq_rejected",
+      "buffers": {
+        "line": "3d76616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    },
+    {
+      "name": "leading_colon_rejected",
+      "buffers": {
+        "line": "3a76616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    },
+    {
+      "name": "no_sep",
+      "buffers": {
+        "line": "7374616e64616c6f6e65"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    },
+    {
+      "name": "lf_before_sep",
+      "buffers": {
+        "line": "610a3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    },
+    {
+      "name": "nul_before_sep",
+      "buffers": {
+        "line": "61003d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "sep_off": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+; ini-arm64/dotenv_export_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = offset of key after leading SP/HTAB and optional "export" + SP/HTAB+
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; ws1: cmp x2, x1
+0008: e2 04 00 54  ; b.hs ret_start
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: 60 00 00 54  ; b.eq ws1_inc
+0018: 7f 24 00 71  ; cmp w3, #0x09
+001c: 61 00 00 54  ; b.ne try_exp
+0020: 42 04 00 91  ; ws1_inc: add x2, x2, #1
+0024: f8 ff ff 17  ; b ws1
+0028: a5 0c 8f d2  ; try_exp: movz x5, #0x7865
+002c: 05 ee ad f2  ; movk x5, #0x6f70, lsl #16
+0030: 45 8e ce f2  ; movk x5, #0x7472, lsl #32
+0034: e4 03 02 aa  ; mov x4, x2
+0038: 45 01 00 b4  ; exp_loop: cbz x5, exp_ws_req
+003c: 9f 00 01 eb  ; cmp x4, x1
+0040: 22 03 00 54  ; b.hs ret_start
+0044: 03 68 64 38  ; ldrb w3, [x0, x4]
+0048: a6 1c 00 12  ; and w6, w5, #0xff
+004c: 7f 00 06 6b  ; cmp w3, w6
+0050: a1 02 00 54  ; b.ne ret_start
+0054: a5 fc 48 d3  ; lsr x5, x5, #8
+0058: 84 04 00 91  ; add x4, x4, #1
+005c: f7 ff ff 17  ; b exp_loop
+0060: 9f 00 01 eb  ; exp_ws_req: cmp x4, x1
+0064: 02 02 00 54  ; b.hs ret_start
+0068: 03 68 64 38  ; ldrb w3, [x0, x4]
+006c: 7f 80 00 71  ; cmp w3, #0x20
+0070: 60 00 00 54  ; b.eq ws2_loop
+0074: 7f 24 00 71  ; cmp w3, #0x09
+0078: 61 01 00 54  ; b.ne ret_start
+007c: 84 04 00 91  ; ws2_loop: add x4, x4, #1
+0080: 9f 00 01 eb  ; cmp x4, x1
+0084: 02 01 00 54  ; b.hs ret_start
+0088: 03 68 64 38  ; ldrb w3, [x0, x4]
+008c: 7f 80 00 71  ; cmp w3, #0x20
+0090: 60 ff ff 54  ; b.eq ws2_loop
+0094: 7f 24 00 71  ; cmp w3, #0x09
+0098: 20 ff ff 54  ; b.eq ws2_loop
+009c: e0 03 04 aa  ; mov x0, x4
+00a0: c0 03 5f d6  ; ret
+00a4: e0 03 02 aa  ; ret_start: mov x0, x2
+00a8: c0 03 5f d6  ; ret

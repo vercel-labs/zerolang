@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ini/dotenv_export_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:554a87382ca43b95750c043acb1aff64d09acbc04ba4a6fe2ff627c8ad76217f",
+    "intent.md": "sha256:545e9a7149456d0196bd6b97e4a16155f39d1fc78c5319cceb55ae1af07624c5",
+    "tests/public.json": "sha256:62c026e237d3a9c2001fe019e4b633728d82e9481949ab49902e35f27a1a5148",
+    "x86_64/code.hex": "sha256:c83ad3d0826b56aaae06771e44924022168c20c54213444b69e7faaa74523b71",
+    "x86_64/convention.md": "sha256:64111866dbe991c16bfeb7a7a57e2d96b3f2ee2764276a9999b8066f8bc708f2",
+    "x86_64/proof-card.md": "sha256:1d7c082652a83743cfb0b91e81c9230a91ddeaca05c508a469ecb60d85e9fe4a"
+  },
+  "bundle_digest": "sha256:98b459cacb1cca64e84b623f64668bbb5584a2f575116e49b9cecefe8bfa2b35",
+  "tests_digest": "sha256:2cb2a944a0e8eafcc301803c33f6ec5c0f659b48b2ada3bc9c1ecdaf97240105"
+}

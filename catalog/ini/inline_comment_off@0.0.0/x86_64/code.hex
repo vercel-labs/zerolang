@@ -1,0 +1,42 @@
+; ini/inline_comment_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = val, rsi = len -> rax = offset of first unquoted '#' or ';' (respecting '...' and "..." with escapes), or len
+0000: 31 c0          ; xor eax, eax
+0002: 31 d2          ; xor edx, edx
+0004: 45 31 c0       ; xor r8d, r8d
+0007: 48 39 f0       ; loop: cmp rax, rsi
+000a: 73 55          ; jae done
+000c: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+0010: 45 85 c0       ; test r8d, r8d
+0013: 74 05          ; jz not_esc
+0015: 45 31 c0       ; xor r8d, r8d
+0018: eb 42          ; jmp next
+001a: 85 d2          ; not_esc: test edx, edx
+001c: 74 21          ; jz unquoted
+001e: 83 fa 01       ; cmp edx, 1
+0021: 75 09          ; jne in_dquote
+0023: 83 f9 27       ; cmp ecx, 0x27
+0026: 75 34          ; jne next
+0028: 31 d2          ; xor edx, edx
+002a: eb 30          ; jmp next
+002c: 83 f9 5c       ; in_dquote: cmp ecx, 0x5c
+002f: 75 05          ; jne chk_dq
+0031: 41 ff c0       ; inc r8d
+0034: eb 26          ; jmp next
+0036: 83 f9 22       ; chk_dq: cmp ecx, 0x22
+0039: 75 21          ; jne next
+003b: 31 d2          ; xor edx, edx
+003d: eb 1d          ; jmp next
+003f: 83 f9 23       ; unquoted: cmp ecx, 0x23
+0042: 74 1d          ; je done
+0044: 83 f9 3b       ; cmp ecx, 0x3b
+0047: 74 18          ; je done
+0049: 83 f9 27       ; cmp ecx, 0x27
+004c: 75 04          ; jne chk_open_dq
+004e: ff c2          ; inc edx
+0050: eb 0a          ; jmp next
+0052: 83 f9 22       ; chk_open_dq: cmp ecx, 0x22
+0055: 75 05          ; jne next
+0057: ba 02 00 00 00 ; mov edx, 2
+005c: 48 ff c0       ; next: inc rax
+005f: eb a6          ; jmp loop
+0061: c3             ; done: ret
