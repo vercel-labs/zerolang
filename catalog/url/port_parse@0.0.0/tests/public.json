@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "port_0", "buffers": { "buf": "30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "port": 0 } },
+    { "name": "port_80", "buffers": { "buf": "3830" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "port": 80 } },
+    { "name": "port_443", "buffers": { "buf": "343433" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "port": 443 } },
+    { "name": "port_8080", "buffers": { "buf": "38303830" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "port": 8080 } },
+    { "name": "port_65535_max", "buffers": { "buf": "3635353335" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "port": 65535 } },
+    { "name": "leading_zeros_00080", "buffers": { "buf": "3030303830" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "port": 80 } },
+    { "name": "port_65536_overflow", "buffers": { "buf": "3635353336" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "port": -1 } },
+    { "name": "port_99999_overflow", "buffers": { "buf": "3939393939" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "port": -1 } },
+    { "name": "six_digits_rejected", "buffers": { "buf": "303030303830" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "port": -1 } },
+    { "name": "empty_rejected", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "port": -1 } },
+    { "name": "non_digit_rejected", "buffers": { "buf": "383061" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "port": -1 } },
+    { "name": "leading_plus_rejected", "buffers": { "buf": "2b3830" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "port": -1 } }
+  ]
+}

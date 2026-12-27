@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "host_end": 0 } },
+    { "name": "empty_before_path", "buffers": { "buf": "2f70617468" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "host_end": 0 } },
+    { "name": "host_before_port", "buffers": { "buf": "6578616d706c652e636f6d3a383038302f61" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 18 }, "len": 18 }, "returns": { "host_end": 11 } },
+    { "name": "host_before_slash", "buffers": { "buf": "6578616d706c652e636f6d2f61" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "host_end": 11 } },
+    { "name": "host_before_query", "buffers": { "buf": "6578616d706c652e636f6d3f713d31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "host_end": 11 } },
+    { "name": "host_before_frag", "buffers": { "buf": "6578616d706c652e636f6d23746f70" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "host_end": 11 } },
+    { "name": "ipv4_to_eof", "buffers": { "buf": "3132372e302e302e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "host_end": 9 } },
+    { "name": "ipv6_literal_with_port", "buffers": { "buf": "5b3a3a315d3a3434332f78" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "host_end": 5 } },
+    { "name": "ipv6_literal_to_eof", "buffers": { "buf": "5b323030313a6462383a3a315d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "host_end": 13 } },
+    { "name": "empty_brackets_rejected", "buffers": { "buf": "5b5d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "host_end": -1 } },
+    { "name": "unterminated_bracket", "buffers": { "buf": "5b3a3a31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "host_end": -1 } },
+    { "name": "bad_char_in_literal", "buffers": { "buf": "5b3a3a675d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "host_end": -1 } },
+    { "name": "space_in_host_rejected", "buffers": { "buf": "62616420686f73742f61" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "host_end": -1 } },
+    { "name": "del_in_host_rejected", "buffers": { "buf": "6261647f686f7374" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "host_end": -1 } }
+  ]
+}

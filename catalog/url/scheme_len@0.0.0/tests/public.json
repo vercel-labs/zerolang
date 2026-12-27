@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "https", "buffers": { "buf": "68747470733a2f2f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "scheme_len": 5 } },
+    { "name": "http_upper", "buffers": { "buf": "485454503a2f2f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "scheme_len": 4 } },
+    { "name": "coap_plus_tcp", "buffers": { "buf": "636f61702b7463703a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "scheme_len": 8 } },
+    { "name": "git_dash_dot_digit", "buffers": { "buf": "7a312d2e2b3a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "scheme_len": 5 } },
+    { "name": "single_letter", "buffers": { "buf": "613a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "scheme_len": 1 } },
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "scheme_len": -1 } },
+    { "name": "leading_colon", "buffers": { "buf": "3a2f2f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "scheme_len": -1 } },
+    { "name": "leading_digit_rejected", "buffers": { "buf": "31687474703a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "scheme_len": -1 } },
+    { "name": "leading_plus_rejected", "buffers": { "buf": "2b687474703a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "scheme_len": -1 } },
+    { "name": "underscore_rejected", "buffers": { "buf": "68745f74703a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "scheme_len": -1 } },
+    { "name": "missing_colon", "buffers": { "buf": "6874747073" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "scheme_len": -1 } },
+    { "name": "space_before_colon", "buffers": { "buf": "68742074703a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "scheme_len": -1 } }
+  ]
+}
