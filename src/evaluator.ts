@@ -111,6 +111,11 @@ import {
   parseWasmFingerprintJson,
 } from "./wasm/fingerprint.ts";
 import {
+  MAX_FOREIGN_LEAF_BYTES,
+  buildPinnedElfCallTable,
+  type PinnedElfCallTarget,
+} from "./foreign/call-table.ts";
+import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
   intervalUnionBytes,
@@ -118,6 +123,7 @@ import {
   readForeignElfFileBounded,
   resolveElfSymbol,
   type ByteInterval,
+  type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "./foreign/abi.ts";
@@ -377,7 +383,9 @@ function resolveForeignSymbolFromFlags(
   symbolArg: string | null,
   symbolVaArg: string | null,
   targetArg: string | null,
-): { ok: true; resolved: ResolvedElfSymbol } | { ok: false; status: number } {
+):
+  | { ok: true; resolved: ResolvedElfSymbol; elfBytes: Uint8Array; parsedElf: ParsedForeignElf }
+  | { ok: false; status: number } {
   if (symbolArg === null || symbolArg.length === 0) {
     return { ok: false, status: usageError("--elf requires --symbol <name>") };
   }
@@ -426,7 +434,7 @@ function resolveForeignSymbolFromFlags(
     process.stdout.write(JSON.stringify(resolved, null, 2) + "\n");
     return { ok: false, status: EXIT_REJECTED };
   }
-  return { ok: true, resolved: resolved.resolved };
+  return { ok: true, resolved: resolved.resolved, elfBytes: read.bytes, parsedElf: parsedElf.elf };
 }
 
 function sanitizeHexCommentSymbol(symbol: string): string {
@@ -890,9 +898,11 @@ function verifyCommand(args: readonly string[]): number {
   const signatureArg = flagValue(args, "--signature");
   const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const callsArg = flagValue(args, "--calls");
+  const elfCallsArg = flagValue(args, "--elf-calls");
   const callerVaArg = flagValue(args, "--caller-va");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
+  const maxLeafBytesArg = flagValue(args, "--max-leaf-bytes");
   const contractArg = flagValue(args, "--contract");
   const rodataHexArg = flagValue(args, "--rodata-hex");
   const rodataVaArg = flagValue(args, "--rodata-va");
@@ -908,12 +918,24 @@ function verifyCommand(args: readonly string[]): number {
   if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>");
   }
+  if (elfCallsArg !== null) {
+    if (elfArg === null) {
+      return usageError("--elf-calls requires --elf <path> --symbol <name>");
+    }
+    if (callsArg !== null) {
+      return usageError("--elf-calls cannot be combined with --calls");
+    }
+  }
 
   let resolvedSymbol: ResolvedElfSymbol | null = null;
+  let resolvedElfBytes: Uint8Array | null = null;
+  let resolvedParsedElf: ParsedForeignElf | null = null;
   if (elfArg !== null) {
     const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
     if (res.ok === false) return res.status;
     resolvedSymbol = res.resolved;
+    resolvedElfBytes = res.elfBytes;
+    resolvedParsedElf = res.parsedElf;
   }
 
   const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
@@ -1008,6 +1030,15 @@ function verifyCommand(args: readonly string[]): number {
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
+  }
+  if (maxLeafBytesArg !== null) {
+    const parsedMax = parseNonNegativeInt(maxLeafBytesArg);
+    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+      return usageError(
+        `--max-leaf-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxLeafBytes: parsedMax };
   }
 
   let bytesToVerify: readonly number[];
@@ -1132,6 +1163,38 @@ function verifyCommand(args: readonly string[]): number {
     effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
   }
 
+  let pinnedCallTargets: PinnedElfCallTarget[] | null = null;
+  if (elfCallsArg !== null && resolvedSymbol !== null && resolvedElfBytes !== null && resolvedParsedElf !== null) {
+    const trimmed = elfCallsArg.trim();
+    if (trimmed.length === 0) {
+      return usageError("--elf-calls must be \"auto\" or a comma-separated list of symbol names");
+    }
+    const mode: "auto" | string[] =
+      trimmed === "auto"
+        ? "auto"
+        : trimmed
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
+    if (mode !== "auto" && mode.length === 0) {
+      return usageError("--elf-calls must list at least one symbol name or \"auto\"");
+    }
+    const builtTable = buildPinnedElfCallTable(resolvedElfBytes, resolvedParsedElf, resolvedSymbol, {
+      mode,
+      profile,
+      arch,
+      abiCtx,
+    });
+    if (builtTable.ok === false) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, code: builtTable.code, message: builtTable.message }, null, 2) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    callCtx = builtTable.callCtx;
+    pinnedCallTargets = builtTable.pinnedTargets;
+  }
+
   const leafCacheDirArg = flagValue(args, "--cache-dir");
   const leafFull = args.indexOf("--full") >= 0;
   const leafVerifyCache = createVerifyCacheCapability({
@@ -1182,6 +1245,7 @@ function verifyCommand(args: readonly string[]): number {
             profile: result.leaf.profile,
             instructions: result.instructions.length,
             elf_symbol: provenance,
+            ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
           }) + "\n",
         );
       } else {
@@ -1194,12 +1258,23 @@ function verifyCommand(args: readonly string[]): number {
             bytesHex: result.bytesHex,
             violatedInvariant: result.violatedInvariant,
             elf_symbol: provenance,
+            ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
           }) + "\n",
         );
       }
       return result.ok ? EXIT_OK : EXIT_REJECTED;
     }
-    process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ...result,
+          elf_symbol: provenance,
+          ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
