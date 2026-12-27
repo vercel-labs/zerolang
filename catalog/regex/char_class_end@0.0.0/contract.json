@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:4052b2490923006c37d51e06b9af4680b59a14823c5017ec7ca295d579a82b72",
-  "code_bytes": 88,
+  "code_sha256": "sha256:1b40511cc717c9fee560e32f488a3c7009f51f9dc10d83df8fffe1743f3d5d78",
+  "code_bytes": 128,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -59,12 +59,12 @@
       "rcx",
       "rdx",
       "r8",
+      "r9",
       "flags"
     ],
     "preserves": [
       "rsi",
       "rdi",
-      "r9",
       "r10",
       "r11",
       "rbx",

@@ -3,13 +3,13 @@
   "id": "regex/group_end_off",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:ef6ea43c69ad6befb123a36e534efbe28d48b33c2ecf33e9bbbe2e5e619d72e2",
-    "intent.md": "sha256:813285104080772be3e1279e3575d3ae0a9f7bb2fc1dc3fd2b596df910c40d77",
-    "tests/public.json": "sha256:c7f0b4288a4d13761d1c506921dc52b351e87823db1523d5fd6d62157cfb4a79",
-    "x86_64/code.hex": "sha256:9d96faa698394e1248774eef5791e888757c9c2065ce39c53f1365b6b9ee67d8",
+    "contract.json": "sha256:1796b3a4ae4f331f666fefdbd10a700574aaa1c133041ff1a1c0188142d4b9d7",
+    "intent.md": "sha256:0802de4b8208fbd8386f17818e3f82507f03187d7fbc5ee52ced70f1628a63f6",
+    "tests/public.json": "sha256:3089aaeb08e3ea8dba390db094552683909b179877c8b1bcad5a70509c46e034",
+    "x86_64/code.hex": "sha256:1b6975a14e5934b4ebe20e16427db2920a581485f8695c504aca716d580d9b68",
     "x86_64/convention.md": "sha256:294de0a97f4124260484cd5a6f6ea1fd4f2cd99f944ded2e0b8674ae2a5db28a",
-    "x86_64/proof-card.md": "sha256:526b2476e3c4d6dceb562a284e15a84e6a9babeeed5bb220f6fd296bb979f9d3"
+    "x86_64/proof-card.md": "sha256:9803b4527320fcbd31e66df5f8b524250c371cb5e6fbcee32feb5c7a4125903a"
   },
-  "bundle_digest": "sha256:557ce7a38f5ed7feeae93fea7ba86fc58e2050cdc5bc896fdb5c75b255b710fc",
-  "tests_digest": "sha256:118bca346b903184802b5fdc2a7086d2347186fbd2d658225ce7b110c1c86e4e"
+  "bundle_digest": "sha256:a395c967edba9b5f56af78c7e5f05491ddd0a5ec549f21c1c526097195bd7424",
+  "tests_digest": "sha256:7a858c9b50262425e120c628070a0d3ea24b2151f70f1d64d413562212eb18b2"
 }

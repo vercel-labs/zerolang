@@ -170,6 +170,125 @@
       "returns": {
         "close_off": -1
       }
+    },
+    {
+      "name": "posix_alpha_class",
+      "buffers": {
+        "buf": "5b5b3a616c7068613a5d5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "close_off": 10
+      }
+    },
+    {
+      "name": "posix_digit_plus_range",
+      "buffers": {
+        "buf": "5b5b3a64696769743a5d612d665d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "close_off": 13
+      }
+    },
+    {
+      "name": "posix_negated_space",
+      "buffers": {
+        "buf": "5b5e5b3a73706163653a5d5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "close_off": 11
+      }
+    },
+    {
+      "name": "posix_equiv_class",
+      "buffers": {
+        "buf": "5b5b3d613d5d5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "posix_collating_elem",
+      "buffers": {
+        "buf": "5b5b2e63682e5d5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "close_off": 7
+      }
+    },
+    {
+      "name": "posix_unclosed_outer",
+      "buffers": {
+        "buf": "5b5b3a616c7068613a5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "literal_inner_lbrack",
+      "buffers": {
+        "buf": "5b615b625d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": 4
+      }
     }
   ]
 }

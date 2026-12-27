@@ -5,8 +5,8 @@
   "target": "linux-aarch64",
   "isa_profile": "zerolang-leaf-arm64-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:38a5efc81d2a9156b7bd32088e2adaafecce76314ec93407cdbda5e2adf810f7",
-  "code_bytes": 128,
+  "code_sha256": "sha256:14d069a1975ab0e734deb7fd25a6b690ef149964e19c9ac6e4f8abb578d6c4ba",
+  "code_bytes": 240,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -60,11 +60,11 @@
       "x3",
       "x4",
       "x5",
+      "x6",
       "flags"
     ],
     "preserves": [
       "x1",
-      "x6",
       "x7",
       "x8",
       "x9",

@@ -5,8 +5,8 @@
   "target": "linux-aarch64",
   "isa_profile": "zerolang-leaf-arm64-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:3fe4150ba358fedc9ed218ef7496a5287aac227c647cc4cee1b16d9b688d3659",
-  "code_bytes": 168,
+  "code_sha256": "sha256:f3cde2deaaa8b9432b5fab794bbe60c267a5062d6f286fa4ff08868110189390",
+  "code_bytes": 216,
   "rodata": null,
   "allowed_entry_offsets": [
     0

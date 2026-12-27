@@ -170,6 +170,74 @@
       "returns": {
         "close_off": -1
       }
+    },
+    {
+      "name": "leading_rbrack_in_class_with_rparen",
+      "buffers": {
+        "buf": "285b5d295d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "negated_leading_rbrack_in_class_with_rparen",
+      "buffers": {
+        "buf": "285b5e5d295d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "leading_rbrack_class_only_inner_rparen",
+      "buffers": {
+        "buf": "285b5d295d6129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "posix_class_inside_group",
+      "buffers": {
+        "buf": "285b5b3a616c7068613a5d5d29"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "close_off": 12
+      }
     }
   ]
 }
