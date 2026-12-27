@@ -71,4 +71,39 @@ test("runWasmConformancePartition negative control flags misclassified bucket ex
   assert.equal(single.bucket, "spec_invalid_refused");
   assert.equal(single.spec_valid, false);
   assert.equal(single.profile_accepted, false);
+
+  // Valid Wasm 2.0 module exceeding validator control-depth cap (1025 nested `block ... end`)
+  // MUST be classified as `validator_limit_inconclusive` (NEVER `spec_invalid_refused`) and fail `ok`.
+  const depth = 1025;
+  const bodyBytes: number[] = [0x00]; // 0 local groups
+  for (let i = 0; i < depth; i++) bodyBytes.push(0x02, 0x40); // block (void)
+  for (let i = 0; i < depth + 1; i++) bodyBytes.push(0x0b); // end * (depth + 1)
+  const encodeUleb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+  const bodyLenLeb = encodeUleb(bodyBytes.length);
+  const codeSectionPayload = [0x01, ...bodyLenLeb, ...bodyBytes];
+  const deepValidModule: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x64, 0x00, 0x00,
+    0x0a, ...encodeUleb(codeSectionPayload.length), ...codeSectionPayload,
+  ];
+  const deepEntry = classifyWasmConformanceVector({ id: "valid-deep-blocks", bytes: deepValidModule });
+  assert.equal(deepEntry.bucket, "validator_limit_inconclusive");
+  assert.equal(deepEntry.spec_code, "wasm-control-depth");
+
+  const deepReport = runWasmConformancePartition([{ id: "valid-deep-blocks", bytes: deepValidModule }]);
+  assert.equal(deepReport.ok, false);
+  assert.equal(deepReport.counts.spec_invalid_refused, 0);
+  assert.equal(deepReport.counts.validator_limit_inconclusive, 1);
 });

@@ -21,7 +21,27 @@ export type WasmPartitionBucket =
   | "spec_valid_profile_accepted"
   | "spec_valid_profile_refused"
   | "spec_invalid_refused"
+  | "validator_limit_inconclusive"
   | "soundness_violation_invalid_accepted";
+
+const VALIDATOR_INCONCLUSIVE_CODES = new Set([
+  "wasm-validation-budget",
+  "wasm-decode-limit",
+  "wasm-locals-limit",
+  "wasm-stack-depth-limit",
+  "wasm-control-depth",
+  "wasm-feature-unsupported",
+  "wasm-profile-feature-conflict",
+]);
+
+export function isValidatorInconclusiveCode(code: string | null): boolean {
+  if (code === null) return false;
+  return (
+    VALIDATOR_INCONCLUSIVE_CODES.has(code) ||
+    code.endsWith("-limit") ||
+    code.endsWith("-budget")
+  );
+}
 
 export type WasmConformanceVector = {
   readonly id: string;
@@ -59,6 +79,8 @@ export function classifyWasmConformanceVector(
     bucket = "spec_valid_profile_accepted";
   } else if (specRes.ok && !profRes.ok) {
     bucket = "spec_valid_profile_refused";
+  } else if (!specRes.ok && isValidatorInconclusiveCode(specRes.code)) {
+    bucket = "validator_limit_inconclusive";
   } else if (!specRes.ok && !profRes.ok) {
     bucket = "spec_invalid_refused";
   } else {
@@ -83,6 +105,7 @@ export function runWasmConformancePartition(
     spec_valid_profile_accepted: 0,
     spec_valid_profile_refused: 0,
     spec_invalid_refused: 0,
+    validator_limit_inconclusive: 0,
     soundness_violation_invalid_accepted: 0,
   };
   const entries: WasmPartitionEntry[] = [];
@@ -96,6 +119,11 @@ export function runWasmConformancePartition(
     if (entry.bucket === "soundness_violation_invalid_accepted") {
       mismatches.push(`${vec.id}: spec-invalid module (${entry.spec_code ?? "unknown"}) was accepted by profile`);
     }
+    if (entry.bucket === "validator_limit_inconclusive") {
+      mismatches.push(
+        `${vec.id}: validator resource limit reached (${entry.spec_code ?? "unknown"}); spec validity inconclusive`,
+      );
+    }
     if (vec.expected_bucket !== undefined && entry.bucket !== vec.expected_bucket) {
       mismatches.push(
         `${vec.id}: expected bucket ${vec.expected_bucket}, got ${entry.bucket} (spec=${String(entry.spec_valid)}/${entry.spec_code ?? "ok"}, profile=${String(entry.profile_accepted)}/${entry.profile_code ?? "ok"})`,
@@ -107,13 +135,17 @@ export function runWasmConformancePartition(
     counts.spec_valid_profile_accepted +
     counts.spec_valid_profile_refused +
     counts.spec_invalid_refused +
+    counts.validator_limit_inconclusive +
     counts.soundness_violation_invalid_accepted;
   if (totalPartitioned !== vectors.length) {
     mismatches.push(`partition sum ${String(totalPartitioned)} !== total vectors ${String(vectors.length)}`);
   }
 
   return {
-    ok: mismatches.length === 0 && counts.soundness_violation_invalid_accepted === 0,
+    ok:
+      mismatches.length === 0 &&
+      counts.soundness_violation_invalid_accepted === 0 &&
+      counts.validator_limit_inconclusive === 0,
     profile: profile.id,
     total_vectors: vectors.length,
     counts,
