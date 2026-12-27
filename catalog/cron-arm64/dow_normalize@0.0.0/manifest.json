@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cron-arm64/dow_normalize",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1e46097917e7b9a3884cad03c4d90252e2d06daf44b2f190dafd44aca5825486",
+    "aarch64/proof-card.md": "sha256:66b74dc6853e128eefa157c40354f2fa4cbfd2c27f7b48b247a75b2545e6431b",
+    "contract.json": "sha256:2b1a8a0297f4b877dded556216a098fc18d4e9fccb2fc0049d46b0169f446a2d",
+    "intent.md": "sha256:648363b8cd8cbd86a3966e69ec90be0148a0530f721069d610223393425c22c3",
+    "src/aarch64/dow_normalize.hex": "sha256:a04f5f0a99790ad323fb63e7e6fa1d6c318e4e6889a5531596c7c32e74f4b5ea",
+    "tests/public.json": "sha256:1f5f72342d2146b90790f64ac7d298e7aad6c9ab5152259b853e0005e9ec3c3c"
+  },
+  "bundle_digest": "sha256:f44d0e28e9b5afb13f8295cb6b465b81f28c3a9d79ea4b1b3768efb29122a830",
+  "tests_digest": "sha256:15f5ce857de8da953ff1bd236479373e1fb21ef49318ceaf536de8272bc1f34b"
+}
