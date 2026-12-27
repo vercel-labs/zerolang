@@ -19,7 +19,7 @@ export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
-  field: "count" | "offset" | "length" | "class" | "operands" | "formKey";
+  field: "count" | "offset" | "length" | "class" | "operands" | "formKey" | "branchTarget";
   ours: string | number;
   oracle: string | number;
 };
