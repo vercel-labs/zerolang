@@ -38,6 +38,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSInt,
   isSyntheticRoRegionId,
   markWritten,
   normalizeState,
@@ -898,7 +899,22 @@ function applyContractCall(
       const callerMax = evalIntLimit(param.max, profile);
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
-      if (!isInt(val)) {
+      let lo: number;
+      let hi: number;
+      if (isInt(val)) {
+        lo = val.lo;
+        hi = val.hi;
+      } else if (
+        param.signed &&
+        isSInt(val) &&
+        (param.width === 64
+          ? val.width === 64
+          : param.width === 32 &&
+            (val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)))
+      ) {
+        lo = val.lo;
+        hi = val.hi;
+      } else {
         return {
           ok: false,
           violation: badCall(
@@ -913,17 +929,17 @@ function applyContractCall(
           ),
         };
       }
-      if (val.lo < param.min || val.hi > maxAllowed) {
+      if (lo < param.min || hi > maxAllowed) {
         return {
           ok: false,
           violation: badCall(
             "contract-precondition-failed",
             insn,
             `${label} precondition`,
-            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(lo)}, ${String(hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
             target,
             `${param.reg} (${param.name}): int [${String(param.min)}, ${maxLabel}]`,
-            `${param.reg}: int [${String(val.lo)}, ${String(val.hi)}]`,
+            `${param.reg}: int [${String(lo)}, ${String(hi)}]`,
             `add an explicit range guard on ${param.reg} branching to an error path when ${param.reg} < ${String(param.min)} or ${param.reg} > ${maxLabel}`,
           ),
         };
