@@ -53,7 +53,8 @@ import {
   type RegVal,
   type RegionState,
 } from "./domain.ts";
-import { REG64, type LeafProfile } from "./isa-profile.ts";
+import { arm64ProfileById } from "./isa-arm64.ts";
+import { REG64, profileById, type LeafProfile } from "./isa-profile.ts";
 import { recursiveCycleParticipants } from "./recursion.ts";
 
 export type CallTarget = {
@@ -847,6 +848,26 @@ function applyContractCall(
     }
   }
 
+  const calleeProfile =
+    arch.id === "linux-aarch64"
+      ? arm64ProfileById(contract.isa_profile)
+      : profileById(contract.isa_profile);
+  if (calleeProfile === null) {
+    return {
+      ok: false,
+      violation: badCall(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `${label} to ${contract.id}@${contract.version} names unknown ISA profile "${contract.isa_profile}" for ${arch.id}`,
+        target,
+        `known ISA profile for ${arch.id}`,
+        `callee profile is "${contract.isa_profile}"`,
+        `declare a valid ${arch.id} ISA profile on ${contract.id}@${contract.version}`,
+      ),
+    };
+  }
+
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
@@ -872,7 +893,9 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
-      const maxAllowed = evalIntLimit(param.max, profile);
+      const calleeMax = evalIntLimit(param.max, calleeProfile);
+      const callerMax = evalIntLimit(param.max, profile);
+      const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
       if (!isInt(val)) {
         return {
@@ -1214,7 +1237,7 @@ function applyContractCall(
       } else if (ret.max === "profile.max_tracked") {
         hi = ret.width < 64 && !ret.signed ? Math.pow(2, ret.width) - 1 : Infinity;
       } else {
-        hi = evalIntLimit(ret.max, profile);
+        hi = evalIntLimit(ret.max, calleeProfile);
       }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {

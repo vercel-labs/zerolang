@@ -548,6 +548,7 @@ test("prove never issues a proof-like receipt without a solver and verify-receip
         subject: base["subject"] as ProofSealPayload["subject"],
         path_coverage: base["path_coverage"] as ProofSealPayload["path_coverage"],
         threads: null,
+        assumption_ledger: (base["assumption_ledger"] as ProofSealPayload["assumption_ledger"]) ?? null,
       };
       base["seal"] = computeProofReceiptSeal(payload, keyHex);
       return base;
