@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0",
+      "buffers": {
+        "state": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x2800001"
+        }
+      },
+      "post": {
+        "state": "0700000000000000000000000000000002000400000000000000000000c00000"
+      }
+    },
+    {
+      "name": "vec_1",
+      "buffers": {
+        "state": "efcdab89674523011032547698badcfe157c4a7fb979379eb9e5e41c6d4758bf"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x6b768dc15e0c0bb5"
+        }
+      },
+      "post": {
+        "state": "461a1be392b8a740ea83b5804686c861fab1c19276d024ea56adbe9f3028f51a"
+      }
+    },
+    {
+      "name": "vec_2",
+      "buffers": {
+        "state": "ffffffffffffffffffffffffffffffff01000000000000000200000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x7fffff"
+        }
+      },
+      "post": {
+        "state": "02000000000000000100000000000000feff010000000000ffffffffffbfffff"
+      }
+    },
+    {
+      "name": "vec_3",
+      "buffers": {
+        "state": "0000000000000080000000000000004000000000000000200000000000000010"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x8000000000480000"
+        }
+      },
+      "post": {
+        "state": "00000000000000d000000000000000e000000000000000a000000000000a0000"
+      }
+    },
+    {
+      "name": "vec_4",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

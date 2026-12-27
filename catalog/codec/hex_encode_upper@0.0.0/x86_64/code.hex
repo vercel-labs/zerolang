@@ -1,0 +1,24 @@
+; codec/hex_encode_upper (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= 2*len), rsi = src (readable >= len), rdx = len -> rax = 2*len
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 d1       ; loop: cmp rcx, rdx
+0005: 73 34          ; jae done
+0007: 0f b6 04 0e    ; movzx eax, byte ptr [rsi + rcx]
+000b: 41 89 c0       ; mov r8d, eax
+000e: c1 e8 04       ; shr eax, 4
+0011: 83 f8 0a       ; cmp eax, 10
+0014: 72 03          ; jb hi_dig
+0016: 83 c0 07       ; add eax, 7
+0019: 83 c0 30       ; hi_dig: add eax, 0x30
+001c: 88 04 4f       ; mov byte ptr [rdi + rcx*2], al
+001f: 41 83 e0 0f    ; and r8d, 0x0f
+0023: 41 83 f8 0a    ; cmp r8d, 10
+0027: 72 04          ; jb lo_dig
+0029: 41 83 c0 07    ; add r8d, 7
+002d: 41 83 c0 30    ; lo_dig: add r8d, 0x30
+0031: 44 88 44 4f 01 ; mov byte ptr [rdi + rcx*2 + 1], r8b
+0036: 48 ff c1       ; inc rcx
+0039: eb c7          ; jmp loop
+003b: 48 89 d0       ; done: mov rax, rdx
+003e: 48 01 d0       ; add rax, rdx
+0041: c3             ; ret

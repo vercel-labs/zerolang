@@ -78,6 +78,7 @@ export {
 export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
 export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
+export const MAX_HARDENING_IMAGE_BYTES: number = 64 * 1024 * 1024;
 export const MAX_BSS_BYTES: number = 256 * 1024 * 1024;
 export const MAX_ELF_RANGES: number = 4096;
 export const MAX_BSS_BYTES_USAGE: string =
@@ -625,7 +626,7 @@ export type DataRange = {
   used_length: number;
 };
 
-export type ElfLayout = "envelope" | "standalone";
+export type ElfLayout = "envelope" | "standalone" | "hardening";
 export type ElfCetPolicy = "optional" | "required";
 
 export type ElfVerifyOptions = {
@@ -741,6 +742,12 @@ export type ElfHardeningFacts = {
   arm64_bti?: boolean;
   arm64_pac?: boolean;
   entry_bti?: boolean;
+  pie?: boolean;
+  relro?: "none" | "partial" | "full";
+  has_interp?: boolean;
+  interp?: string | null;
+  has_dynamic?: boolean;
+  has_tls?: boolean;
 };
 
 export type ElfFacts = {
@@ -765,6 +772,7 @@ export type ElfVerifyResult = {
   violatedInvariant: string | null;
   elf: ElfFacts;
   syscalls: SyscallSite[];
+  whole_image_verified?: boolean;
 };
 
 function parseHexBytes(hex: string): number[] {
@@ -3684,5 +3692,853 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     ok: true,
     code: "verified",
     message: "ELF64 image verified",
+  };
+}
+
+const PT_GNU_EH_FRAME = 0x6474e550;
+const DT_NULL = 0;
+const DT_BIND_NOW = 24;
+const DT_FLAGS = 30;
+const DT_FLAGS_1 = 0x6ffffffb;
+const DF_BIND_NOW = 0x8;
+const DF_1_NOW = 0x1;
+const MAX_HARDENING_PHNUM = 1024;
+const MAX_HARDENING_INTERP_BYTES = 256;
+const MAX_HARDENING_DYNAMIC_ENTRIES = 4096;
+const MAX_HARDENING_NOTE_BYTES = 65536;
+
+function u16Le(buf: Uint8Array, off: number): number {
+  return (buf[off] as number) | ((buf[off + 1] as number) << 8);
+}
+
+function u32Le(buf: Uint8Array, off: number): number {
+  return (
+    ((buf[off] as number) |
+      ((buf[off + 1] as number) << 8) |
+      ((buf[off + 2] as number) << 16) |
+      ((buf[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function u64LeSafe(buf: Uint8Array, off: number): number | null {
+  const lo = u32Le(buf, off);
+  const hi = u32Le(buf, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function parseGnuPropertyNoteBytes(
+  image: Uint8Array,
+  start: number,
+  size: number,
+): GnuPropertyResult {
+  if (size > MAX_HARDENING_NOTE_BYTES) {
+    return {
+      ok: false,
+      offset: start,
+      message: `PT_GNU_PROPERTY note (${String(size)} bytes) exceeds ${String(MAX_HARDENING_NOTE_BYTES)}-byte bound`,
+    };
+  }
+  const end = start + size;
+  if (size < 16 || end > image.length || size % 8 !== 0) {
+    return {
+      ok: false,
+      offset: start,
+      message: "PT_GNU_PROPERTY note must be at least 16 bytes, 8-byte aligned, and inside the image",
+    };
+  }
+  let pos = start;
+  let foundPropertyNote = false;
+  let feature1Seen = false;
+  let feature1And = 0xffffffff;
+  let isa1NeededOr = 0;
+  let arm64Feature1Seen = false;
+  let arm64Feature1And = 0xffffffff;
+  while (pos < end) {
+    if (pos + 12 > end) {
+      return { ok: false, offset: pos, message: "truncated Elf64_Nhdr inside PT_GNU_PROPERTY" };
+    }
+    const namesz = u32Le(image, pos);
+    const descsz = u32Le(image, pos + 4);
+    const ntype = u32Le(image, pos + 8);
+    const namePos = pos + 12;
+    if (namesz > end - namePos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note name inside PT_GNU_PROPERTY" };
+    }
+    // ELF64 PT_GNU_PROPERTY aligns header+name to 8 bytes (matching Linux fs/binfmt_elf.c & glibc dl-prop.h).
+    const headerAndNameAligned = Math.ceil((12 + namesz) / 8) * 8;
+    if (headerAndNameAligned > end - pos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
+    const descPos = pos + headerAndNameAligned;
+    if (descsz > end - descPos) {
+      return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
+    }
+    const descAligned = Math.ceil(descsz / 8) * 8;
+    if (descAligned > end - descPos) {
+      return { ok: false, offset: pos, message: "truncated note padding inside PT_GNU_PROPERTY" };
+    }
+    const nextNote = descPos + descAligned;
+    const isGnu =
+      namesz === 4 &&
+      (image[namePos] as number) === 0x47 &&
+      (image[namePos + 1] as number) === 0x4e &&
+      (image[namePos + 2] as number) === 0x55 &&
+      (image[namePos + 3] as number) === 0x00;
+    if (isGnu && ntype === NT_GNU_PROPERTY_TYPE_0) {
+      foundPropertyNote = true;
+      let p = descPos;
+      const descEnd = descPos + descsz;
+      while (p < descEnd) {
+        if (p + 8 > descEnd) {
+          return { ok: false, offset: p, message: "truncated GNU property header inside PT_GNU_PROPERTY" };
+        }
+        const prType = u32Le(image, p);
+        const prDatasz = u32Le(image, p + 4);
+        const dataPos = p + 8;
+        if (prDatasz > descEnd - dataPos) {
+          return { ok: false, offset: p, message: "GNU property data runs past note descriptor" };
+        }
+        const step = Math.ceil((8 + prDatasz) / 8) * 8;
+        if (step > descEnd - p) {
+          return { ok: false, offset: p, message: "GNU property padding runs past note descriptor" };
+        }
+        if (prType === GNU_PROPERTY_X86_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_FEATURE_1_AND must have 4-byte payload" };
+          }
+          const bits = u32Le(image, dataPos);
+          feature1Seen = true;
+          feature1And = (feature1And & bits) >>> 0;
+        } else if (prType === GNU_PROPERTY_X86_ISA_1_NEEDED) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_X86_ISA_1_NEEDED must have 4-byte payload" };
+          }
+          isa1NeededOr = (isa1NeededOr | u32Le(image, dataPos)) >>> 0;
+        } else if (prType === GNU_PROPERTY_AARCH64_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_AARCH64_FEATURE_1_AND must have 4-byte payload" };
+          }
+          const bits = u32Le(image, dataPos);
+          arm64Feature1Seen = true;
+          arm64Feature1And = (arm64Feature1And & bits) >>> 0;
+        }
+        p += step;
+      }
+    }
+    pos = nextNote;
+  }
+  if (!foundPropertyNote) {
+    return { ok: false, offset: start, message: "PT_GNU_PROPERTY contains no NT_GNU_PROPERTY_TYPE_0 note" };
+  }
+  const ibt = feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0;
+  const shstk = feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0;
+  const arm64Bti = arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_BTI) !== 0;
+  const arm64Pac = arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_PAC) !== 0;
+  return { ok: true, ibt, shstk, isa1Needed: isa1NeededOr, arm64Bti, arm64Pac };
+}
+
+/**
+ * Audits ELF64 binary hardening invariants (`nx_stack`, `wx`, `guard_gaps`, `cet`/`bti-pac`,
+ * `pie`, `relro`) on static or dynamically linked x86-64 and AArch64 ELF64 images up to
+ * `MAX_HARDENING_IMAGE_BYTES` (64 MiB). Does not verify executable instructions
+ * (`whole_image_verified: false`).
+ */
+export function verifyElfHardening(
+  image: Uint8Array,
+  options: {
+    maxImageBytes?: number;
+    expectedTarget?: string | null;
+    cet?: ElfCetPolicy;
+    btiPac?: ElfCetPolicy;
+    requireGuardGaps?: boolean;
+  } = {},
+): ElfVerifyResult {
+  const maxBytesRaw = options.maxImageBytes ?? MAX_HARDENING_IMAGE_BYTES;
+  const maxBytes =
+    Number.isFinite(maxBytesRaw) && maxBytesRaw >= MAX_IMAGE_BYTES && maxBytesRaw <= MAX_HARDENING_IMAGE_BYTES
+      ? Math.floor(maxBytesRaw)
+      : MAX_HARDENING_IMAGE_BYTES;
+  const sha = "sha256:" + createHash("sha256").update(image).digest("hex");
+  const base: ElfVerifyResult = {
+    ok: false,
+    code: "",
+    message: "",
+    offset: null,
+    bytesHex: null,
+    violatedInvariant: null,
+    whole_image_verified: false,
+    elf: {
+      bytes: image.length,
+      sha256: sha,
+      type: 0,
+      machine: 0,
+      entry: 0,
+      segments: [],
+      regions: [],
+      envelope: {
+        vaddr: 0,
+        file_offset: 0,
+        bytes: 0,
+        sha256: "",
+      },
+      hardening: {
+        wx: false,
+        nx_stack: false,
+        guard_gaps: false,
+        cet_ibt: false,
+        cet_shstk: false,
+        cet_marker_present: false,
+        cet_runtime_enforced: "unverified",
+        entry_endbr64: false,
+        pie: false,
+        relro: "none",
+        has_interp: false,
+        interp: null,
+        has_dynamic: false,
+        has_tls: false,
+      },
+    },
+    syscalls: [],
+  };
+
+  const refuse = (code: string, message: string, offset: number | null, invariant: string): ElfVerifyResult => ({
+    ...base,
+    ok: false,
+    code,
+    message,
+    offset,
+    violatedInvariant: invariant,
+  });
+
+  if (image.length > maxBytes) {
+    return refuse(
+      "elf-layout",
+      "the image is " + String(image.length) + " bytes, past the " + String(maxBytes) + "-byte bound",
+      null,
+      "image bound",
+    );
+  }
+  if (image.length < ELF_HEADER_BYTES) {
+    return refuse("elf-malformed", "the file is shorter than an ELF64 header", 0, "ELF header");
+  }
+  if (
+    (image[0] as number) !== 0x7f ||
+    (image[1] as number) !== 0x45 ||
+    (image[2] as number) !== 0x4c ||
+    (image[3] as number) !== 0x46
+  ) {
+    return refuse("elf-malformed", "the file does not begin with the ELF magic bytes", 0, "ELF header");
+  }
+  if ((image[4] as number) !== 2 || (image[5] as number) !== 1 || (image[6] as number) !== 1) {
+    return refuse("elf-malformed", "only 64-bit little-endian version-1 ELF images are supported", 4, "ELF header");
+  }
+
+  const type = u16Le(image, 16);
+  const machine = u16Le(image, 18);
+  const version = u32Le(image, 20);
+  const entry = u64LeSafe(image, 24);
+  const phoff = u64LeSafe(image, 32);
+  const ehsize = u16Le(image, 52);
+  const phentsize = u16Le(image, 54);
+  const phnum = u16Le(image, 56);
+  base.elf.type = type;
+  base.elf.machine = machine;
+  base.elf.entry = entry ?? 0;
+  base.elf.hardening.pie = type === ET_DYN;
+
+  if (version !== 1 || ehsize !== ELF_HEADER_BYTES || entry === null || phoff === null) {
+    return refuse("elf-malformed", "ELF64 header fields are inconsistent or exceed 2^53", 0, "ELF header");
+  }
+  if (type !== ET_EXEC && type !== ET_DYN) {
+    return refuse("elf-type", "ELF type is " + String(type) + "; expected ET_EXEC (2) or ET_DYN (3)", 16, "ELF type");
+  }
+  const arch =
+    machine === X86_64_ARCH.elfMachine
+      ? X86_64_ARCH
+      : machine === AARCH64_ARCH.elfMachine
+        ? AARCH64_ARCH
+        : null;
+  if (arch === null) {
+    return refuse(
+      "elf-machine",
+      "ELF machine is " + String(machine) + "; expected EM_X86_64 (62) or EM_AARCH64 (183)",
+      18,
+      "ELF machine",
+    );
+  }
+  if (options.expectedTarget !== undefined && options.expectedTarget !== null && arch.id !== options.expectedTarget) {
+    return refuse(
+      "elf-machine",
+      "ELF machine target " + arch.id + " does not match requested --target " + options.expectedTarget,
+      18,
+      "ELF target",
+    );
+  }
+  if (phnum === 0 || phnum > MAX_HARDENING_PHNUM || phentsize !== PROGRAM_HEADER_BYTES) {
+    return refuse(
+      "elf-malformed",
+      "ELF64 program header table has invalid entry size or count (" + String(phnum) + ")",
+      54,
+      "program headers",
+    );
+  }
+  if (phoff > image.length || phnum * PROGRAM_HEADER_BYTES > image.length - phoff) {
+    return refuse("elf-malformed", "program header table runs past the end of the file", phoff, "program headers");
+  }
+
+  type HardeningLoad = {
+    index: number;
+    flags: number;
+    fileOffset: number;
+    vaddr: number;
+    fileSize: number;
+    memorySize: number;
+    align: number;
+  };
+  const segments: SegmentFacts[] = [];
+  const loads: HardeningLoad[] = [];
+  let stackHeader: { at: number; flags: number } | null = null;
+  let propertyHeader: { at: number; flags: number; fileOffset: number; vaddr: number; fileSize: number; memorySize: number; align: number } | null = null;
+  let relroHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
+  let dynamicHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
+  let hasRelro = false;
+
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * PROGRAM_HEADER_BYTES;
+    const pType = u32Le(image, at);
+    const pFlags = u32Le(image, at + 4);
+    const pOffset = u64LeSafe(image, at + 8);
+    const pVaddr = u64LeSafe(image, at + 16);
+    const pFilesz = u64LeSafe(image, at + 32);
+    const pMemsz = u64LeSafe(image, at + 40);
+    const pAlign = u64LeSafe(image, at + 48);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null || pAlign === null) {
+      return refuse("elf-malformed", "program header " + String(index) + " holds a field past 2^53", at, "program headers");
+    }
+    segments.push({
+      index,
+      type: pType,
+      flags: pFlags,
+      perms: permsOf(pFlags),
+      file_offset: pOffset,
+      vaddr: pVaddr,
+      file_size: pFilesz,
+      memory_size: pMemsz,
+      align: pAlign,
+    });
+
+    if (pType === PT_INTERP) {
+      if (base.elf.hardening.has_interp === true) {
+        return refuse("elf-program-header", "the image has more than one PT_INTERP header", at, "program headers");
+      }
+      base.elf.hardening.has_interp = true;
+      if (pFilesz > 0 && pOffset <= image.length && pFilesz <= image.length - pOffset) {
+        const cap = pFilesz < MAX_HARDENING_INTERP_BYTES ? pFilesz : MAX_HARDENING_INTERP_BYTES;
+        let interpStr = "";
+        for (let k = 0; k < cap; k++) {
+          const b = image[pOffset + k] as number;
+          if (b === 0) break;
+          interpStr += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : "?";
+        }
+        base.elf.hardening.interp = interpStr;
+      }
+      continue;
+    }
+    if (pType === PT_DYNAMIC) {
+      if (dynamicHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_DYNAMIC header", at, "program headers");
+      }
+      base.elf.hardening.has_dynamic = true;
+      if (pOffset <= image.length && pFilesz <= image.length - pOffset && pFilesz <= pMemsz) {
+        dynamicHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
+      }
+      continue;
+    }
+    if (pType === PT_TLS) {
+      base.elf.hardening.has_tls = true;
+      continue;
+    }
+    if (pType === PT_GNU_RELRO) {
+      if (relroHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_RELRO header", at, "program headers");
+      }
+      relroHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
+      continue;
+    }
+    if (pType === PT_GNU_STACK) {
+      if (stackHeader !== null) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_STACK header", at, "program headers");
+      }
+      stackHeader = { at, flags: pFlags };
+      continue;
+    }
+    if (pType === PT_LOAD) {
+      loads.push({
+        index,
+        flags: pFlags,
+        fileOffset: pOffset,
+        vaddr: pVaddr,
+        fileSize: pFilesz,
+        memorySize: pMemsz,
+        align: pAlign,
+      });
+      continue;
+    }
+    if (pType === PT_GNU_PROPERTY) {
+      if (propertyHeader !== null) {
+        return refuse("elf-cet", "the image has more than one PT_GNU_PROPERTY header", at, "CET properties");
+      }
+      propertyHeader = {
+        at,
+        flags: pFlags,
+        fileOffset: pOffset,
+        vaddr: pVaddr,
+        fileSize: pFilesz,
+        memorySize: pMemsz,
+        align: pAlign,
+      };
+      continue;
+    }
+    if (
+      pType === PT_NOTE ||
+      pType === PT_PHDR ||
+      pType === PT_GNU_EH_FRAME ||
+      pType >= 0x60000000
+    ) {
+      continue;
+    }
+    return refuse("elf-program-header", "program header " + String(index) + " has unsupported type " + String(pType), at, "program headers");
+  }
+  base.elf.segments = segments;
+
+  // RELRO + BIND_NOW detection from PT_GNU_RELRO + PT_DYNAMIC:
+  // Require PT_GNU_RELRO to be non-empty, file-backed, and strictly contained inside a writable PT_LOAD
+  // with matching VA/file-offset congruence; require PT_DYNAMIC to be strictly contained inside a
+  // readable PT_LOAD with matching VA/file-offset congruence; and require DT_PLTGOT (when present)
+  // to be covered by PT_GNU_RELRO plus BIND_NOW before reporting "full" RELRO.
+  if (
+    relroHeader !== null &&
+    relroHeader.memorySize > 0 &&
+    relroHeader.fileSize > 0 &&
+    relroHeader.fileSize <= relroHeader.memorySize &&
+    relroHeader.fileOffset <= image.length &&
+    relroHeader.fileSize <= image.length - relroHeader.fileOffset &&
+    relroHeader.vaddr <= Number.MAX_SAFE_INTEGER - relroHeader.memorySize
+  ) {
+    const relroStart = relroHeader.vaddr;
+    const relroEnd = relroHeader.vaddr + relroHeader.memorySize;
+    let containedInWritableLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_W) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
+      if (
+        relroStart >= load.vaddr &&
+        relroEnd <= load.vaddr + load.memorySize &&
+        relroHeader.fileOffset >= load.fileOffset &&
+        relroHeader.fileSize <= (load.fileOffset + load.fileSize) - relroHeader.fileOffset &&
+        relroHeader.vaddr - load.vaddr === relroHeader.fileOffset - load.fileOffset
+      ) {
+        containedInWritableLoad = true;
+        break;
+      }
+    }
+    let dynInLoad = false;
+    if (dynamicHeader !== null && dynamicHeader.vaddr <= Number.MAX_SAFE_INTEGER - dynamicHeader.memorySize) {
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
+        if (
+          dynamicHeader.vaddr >= load.vaddr &&
+          dynamicHeader.vaddr + dynamicHeader.memorySize <= load.vaddr + load.memorySize &&
+          dynamicHeader.fileOffset >= load.fileOffset &&
+          dynamicHeader.fileSize <= (load.fileOffset + load.fileSize) - dynamicHeader.fileOffset &&
+          dynamicHeader.vaddr - load.vaddr === dynamicHeader.fileOffset - load.fileOffset
+        ) {
+          dynInLoad = true;
+          break;
+        }
+      }
+    }
+    let bindNow = false;
+    let pltGotVa: number | null = null;
+    let jmpRelVa: number | null = null;
+    let pltRelSz: number | null = null;
+    let pltRelType: number | null = null;
+    let relaVa: number | null = null;
+    let relaSz: number | null = null;
+    let relaEnt: number | null = null;
+    if (dynamicHeader !== null && dynInLoad) {
+      const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
+      for (let i = 0; i < entryCount; i++) {
+        const off = dynamicHeader.fileOffset + i * 16;
+        const tag = u64LeSafe(image, off);
+        const val = u64LeSafe(image, off + 8);
+        if (tag === null) continue;
+        if (tag === DT_NULL) break;
+        if (tag === 2 && val !== null) {
+          // DT_PLTRELSZ
+          pltRelSz = val;
+        } else if (tag === 3 && val !== null) {
+          // DT_PLTGOT
+          pltGotVa = val;
+        } else if (tag === 7 && val !== null) {
+          // DT_RELA
+          relaVa = val;
+        } else if (tag === 8 && val !== null) {
+          // DT_RELASZ
+          relaSz = val;
+        } else if (tag === 9 && val !== null) {
+          // DT_RELAENT
+          relaEnt = val;
+        } else if (tag === 20 && val !== null) {
+          // DT_PLTREL
+          pltRelType = val;
+        } else if (tag === 23 && val !== null) {
+          // DT_JMPREL
+          jmpRelVa = val;
+        } else if (tag === DT_BIND_NOW) {
+          bindNow = true;
+        } else if (tag === DT_FLAGS && val !== null && (val & DF_BIND_NOW) !== 0) {
+          bindNow = true;
+        } else if (tag === DT_FLAGS_1 && val !== null && (val & DF_1_NOW) !== 0) {
+          bindNow = true;
+        }
+      }
+    }
+    // Compute glibc/musl loader-effective RELRO range using the architecture's maximum Linux runtime page size
+    // (64 KiB on AArch64 so 4/16/64 KiB kernels are all covered; 4 KiB on x86-64).
+    // `_dl_protect_relro` calls `mprotect(ALIGN_DOWN(start, page), ALIGN_DOWN(end, page) - ALIGN_DOWN(start, page), PROT_READ)`.
+    // Any sub-page RELRO where `effRelroEnd <= effRelroStart` protects ZERO bytes at runtime!
+    const effectivePageBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+    const effRelroStart = Math.floor(relroStart / effectivePageBytes) * effectivePageBytes;
+    const effRelroEnd = Math.floor(relroEnd / effectivePageBytes) * effectivePageBytes;
+    const hasEffectiveRelro = effRelroEnd > effRelroStart;
+    const dynCovered =
+      dynamicHeader === null ||
+      (dynInLoad &&
+        dynamicHeader.vaddr >= relroStart &&
+        dynamicHeader.vaddr + dynamicHeader.memorySize <= effRelroEnd);
+
+    const resolveRelocTableOffset = (tableVa: number, tableSz: number): number | null => {
+      if (tableSz <= 0 || tableVa > Number.MAX_SAFE_INTEGER - tableSz) return null;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.fileSize) continue;
+        if (tableVa >= load.vaddr && tableVa + tableSz <= load.vaddr + load.fileSize) {
+          const fOff = load.fileOffset + (tableVa - load.vaddr);
+          if (fOff <= image.length && tableSz <= image.length - fOff) {
+            return fOff;
+          }
+        }
+      }
+      return null;
+    };
+
+    const slotInRelro = (slotVa: number): boolean =>
+      slotVa >= relroStart && slotVa <= Number.MAX_SAFE_INTEGER - 8 && slotVa + 8 <= effRelroEnd;
+
+    let gotCovered = true;
+    const hasJmpRel = jmpRelVa !== null || (pltRelSz !== null && pltRelSz > 0);
+    if (pltGotVa !== null) {
+      const headerBytes = hasJmpRel ? 24 : 8;
+      if (
+        pltGotVa < relroStart ||
+        pltGotVa > Number.MAX_SAFE_INTEGER - headerBytes ||
+        pltGotVa + headerBytes > effRelroEnd
+      ) {
+        gotCovered = false;
+      }
+    } else if (hasJmpRel) {
+      gotCovered = false;
+    }
+
+    // Verify EVERY PLT function slot targeted by DT_JMPREL (R_*_JUMP_SLOT) lies inside [relroStart, effRelroEnd).
+    if (gotCovered && hasJmpRel) {
+      const entSize = pltRelType === 17 ? 16 : 24; // DT_REL (17) = 16 B, DT_RELA (7) = 24 B
+      if (
+        jmpRelVa === null ||
+        pltRelSz === null ||
+        pltRelSz <= 0 ||
+        (pltRelType !== null && pltRelType !== 7 && pltRelType !== 17) ||
+        pltRelSz % entSize !== 0
+      ) {
+        gotCovered = false;
+      } else {
+        const count = pltRelSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(jmpRelVa, pltRelSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          for (let i = 0; i < count; i++) {
+            const slotVa = u64LeSafe(image, tableOff + i * entSize);
+            if (slotVa === null || !slotInRelro(slotVa)) {
+              gotCovered = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Verify every GLOB_DAT / JUMP_SLOT entry in DT_RELA also lies inside [relroStart, effRelroEnd).
+    if (gotCovered && relaVa !== null && relaSz !== null && relaSz > 0) {
+      const entSize = relaEnt ?? 24;
+      if (entSize < 24 || relaSz % entSize !== 0) {
+        gotCovered = false;
+      } else {
+        const count = relaSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(relaVa, relaSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          const globDatType = arch.id === X86_64_ARCH.id ? 6 : 1025;
+          const jumpSlotType = arch.id === X86_64_ARCH.id ? 7 : 1026;
+          for (let i = 0; i < count; i++) {
+            const recOff = tableOff + i * entSize;
+            const slotVa = u64LeSafe(image, recOff);
+            const rType = u32Le(image, recOff + 8);
+            if (rType === globDatType || rType === jumpSlotType) {
+              if (slotVa === null || !slotInRelro(slotVa)) {
+                gotCovered = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (containedInWritableLoad && hasEffectiveRelro && dynCovered && gotCovered) {
+      base.elf.hardening.relro = bindNow ? "full" : "partial";
+    } else if (containedInWritableLoad && hasEffectiveRelro) {
+      base.elf.hardening.relro = "partial";
+    }
+  }
+
+  // 1. NX stack check.
+  if (stackHeader === null) {
+    return refuse(
+      "elf-stack",
+      "the image has no PT_GNU_STACK header, so its stack would be executable",
+      phoff,
+      "stack permissions",
+    );
+  }
+  if ((stackHeader.flags & PF_X) !== 0) {
+    return refuse("elf-stack", "the image requests an executable stack", stackHeader.at + 4, "stack permissions");
+  }
+  base.elf.hardening.nx_stack = true;
+
+  if (loads.length === 0) {
+    return refuse("elf-layout", "the image has no PT_LOAD segment", phoff, "segments");
+  }
+
+  // 2. W^X, readability, file bounds, and ELF congruence on all PT_LOAD segments.
+  for (let i = 0; i < loads.length; i++) {
+    const load = loads[i]!;
+    if ((load.fileOffset % arch.pageBytes) !== (load.vaddr % arch.pageBytes)) {
+      return refuse(
+        "elf-segment-unaligned",
+        "segment " + String(load.index) + " is not page-congruent (offset " + String(load.fileOffset) +
+          ", address " + String(load.vaddr) + ")",
+        null,
+        "segments",
+      );
+    }
+    if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
+      return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
+    }
+    if (load.fileOffset > image.length || load.fileSize > image.length - load.fileOffset) {
+      return refuse(
+        "elf-layout",
+        "segment " + String(load.index) + " runs past the " + String(image.length) + "-byte image",
+        null,
+        "segments",
+      );
+    }
+    if (load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) {
+      return refuse("elf-layout", "segment " + String(load.index) + " virtual address range overflows 2^53", null, "segments");
+    }
+    if (load.fileSize > load.memorySize) {
+      return refuse("elf-layout", "segment " + String(load.index) + " has p_filesz larger than p_memsz", null, "segments");
+    }
+    if ((load.flags & PF_R) === 0) {
+      return refuse("elf-wx", "segment " + String(load.index) + " is not readable", null, "segment permissions");
+    }
+    if ((load.flags & PF_W) !== 0 && (load.flags & PF_X) !== 0) {
+      return refuse("elf-wx", "segment " + String(load.index) + " is both writable and executable", null, "segment permissions");
+    }
+    if ((load.flags & PF_X) !== 0 && load.memorySize > load.fileSize) {
+      return refuse(
+        "elf-wx",
+        "executable segment " + String(load.index) + " has p_memsz larger than p_filesz (zero-filled tail in an executable segment)",
+        null,
+        "segment permissions",
+      );
+    }
+  }
+  base.elf.hardening.wx = true;
+
+  // 3. Sorted memory range overlap & guard-gap audit.
+  const byAddress = loads.slice();
+  byAddress.sort((a, b) => a.vaddr - b.vaddr);
+  let hasGuardGaps = true;
+  const guardGapBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+  for (let i = 1; i < byAddress.length; i++) {
+    const previous = byAddress[i - 1]!;
+    const current = byAddress[i]!;
+    if (previous.vaddr + previous.memorySize > current.vaddr) {
+      return refuse(
+        "elf-segment-overlap",
+        "segments " + String(previous.index) + " and " + String(current.index) + " overlap in memory",
+        null,
+        "segments",
+      );
+    }
+    const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    const curMapPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
+    if (curMapPageStart < prevMapPageEnd) {
+      const wxConflict =
+        ((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
+        ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0);
+      return refuse(
+        wxConflict ? "elf-wx" : "elf-segment-overlap",
+        "segments " + String(previous.index) + " and " + String(current.index) +
+          (wxConflict
+            ? " share a mapped page with both writable and executable permissions"
+            : " overlap once rounded to " + String(guardGapBytes) + "-byte pages"),
+        null,
+        wxConflict ? "segment permissions" : "segments",
+      );
+    }
+    const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    const curPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
+    if (curPageStart < prevPageEnd + guardGapBytes) {
+      hasGuardGaps = false;
+      if (options.requireGuardGaps === true) {
+        return refuse(
+          "elf-guard-gap",
+          "segments " + String(previous.index) + " and " + String(current.index) +
+            " lack a " + String(guardGapBytes) + "-byte unmapped guard gap between them",
+          null,
+          "guard pages",
+        );
+      }
+    }
+  }
+  base.elf.hardening.guard_gaps = hasGuardGaps;
+
+  // 4. CET / BTI-PAC GNU property note + entry landing pad audit.
+  // Match Linux kernel & ld.so validation: PT_GNU_PROPERTY must be read-only, 8-byte aligned,
+  // file-backed, non-empty (>= 16 B), and strictly contained inside a readable PT_LOAD segment.
+  if (propertyHeader !== null) {
+    let propInLoad = false;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
+      if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
+      if (
+        propertyHeader.fileOffset >= load.fileOffset &&
+        propertyHeader.fileSize <= (load.fileOffset + load.fileSize) - propertyHeader.fileOffset &&
+        propertyHeader.vaddr >= load.vaddr &&
+        propertyHeader.memorySize <= (load.vaddr + load.memorySize) - propertyHeader.vaddr &&
+        propertyHeader.vaddr - load.vaddr === propertyHeader.fileOffset - load.fileOffset
+      ) {
+        propInLoad = true;
+        break;
+      }
+    }
+    if (
+      (propertyHeader.flags & PF_R) === 0 ||
+      (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+      propertyHeader.fileSize < 16 ||
+      propertyHeader.fileSize !== propertyHeader.memorySize ||
+      propertyHeader.align !== 8 ||
+      (propertyHeader.fileOffset % 8) !== 0 ||
+      (propertyHeader.vaddr % 8) !== 0 ||
+      propertyHeader.fileOffset > image.length ||
+      propertyHeader.fileSize > image.length - propertyHeader.fileOffset ||
+      !propInLoad
+    ) {
+      return refuse(
+        "elf-cet",
+        "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and contained inside a read-only PT_LOAD segment",
+        propertyHeader.at,
+        "CET properties",
+      );
+    }
+    const parsedProp = parseGnuPropertyNoteBytes(image, propertyHeader.fileOffset, propertyHeader.fileSize);
+    if (parsedProp.ok === false) {
+      return refuse("elf-cet", parsedProp.message, parsedProp.offset, "CET properties");
+    }
+    base.elf.hardening.cet_ibt = parsedProp.ibt;
+    base.elf.hardening.cet_shstk = parsedProp.shstk;
+    base.elf.hardening.cet_marker_present = parsedProp.ibt && parsedProp.shstk;
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.arm64_bti = parsedProp.arm64Bti;
+      base.elf.hardening.arm64_pac = parsedProp.arm64Pac;
+    }
+  }
+
+  // Locate entry point inside an executable PT_LOAD and inspect landing pad strictly within loaded p_filesz.
+  let entryOffset: number | null = null;
+  let entrySegFileEnd = 0;
+  for (let i = 0; i < loads.length; i++) {
+    const load = loads[i]!;
+    if ((load.flags & PF_X) !== 0 && entry >= load.vaddr && entry < load.vaddr + load.fileSize) {
+      entryOffset = load.fileOffset + (entry - load.vaddr);
+      entrySegFileEnd = load.fileOffset + load.fileSize;
+      break;
+    }
+  }
+  if (entryOffset === null) {
+    return refuse("elf-layout", "entry point 0x" + entry.toString(16) + " does not fall inside an executable PT_LOAD segment", 24, "entry point");
+  }
+  if (arch.id === X86_64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
+    base.elf.hardening.entry_endbr64 =
+      (image[entryOffset] as number) === 0xf3 &&
+      (image[entryOffset + 1] as number) === 0x0f &&
+      (image[entryOffset + 2] as number) === 0x1e &&
+      (image[entryOffset + 3] as number) === 0xfa;
+  } else if (arch.id === AARCH64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
+    const w = u32Le(image, entryOffset);
+    // AArch64 BTI c / j / jc / paciasp / pacibsp landing pads
+    base.elf.hardening.entry_bti =
+      w === 0xd503245f ||
+      w === 0xd503249f ||
+      w === 0xd50324df ||
+      w === 0xd503233f ||
+      w === 0xd503237f;
+  }
+
+  if (options.cet === "required") {
+    if (arch.id !== X86_64_ARCH.id) {
+      return refuse("elf-cet", "--cet required applies only to x86-64 ELF64 images", null, "CET properties");
+    }
+    if (!base.elf.hardening.cet_marker_present) {
+      return refuse("elf-cet", "image lacks GNU_PROPERTY_X86_FEATURE_1_AND (IBT + SHSTK)", null, "CET properties");
+    }
+    if (!base.elf.hardening.entry_endbr64) {
+      return refuse("elf-cet", "entry point does not begin with endbr64", entryOffset, "CET properties");
+    }
+  }
+  if (options.btiPac === "required") {
+    if (arch.id !== AARCH64_ARCH.id) {
+      return refuse("elf-cet", "--bti-pac required applies only to AArch64 ELF64 images", null, "BTI/PAC properties");
+    }
+    if (base.elf.hardening.arm64_bti !== true || base.elf.hardening.arm64_pac !== true) {
+      return refuse("elf-cet", "image lacks GNU_PROPERTY_AARCH64_FEATURE_1_AND (BTI + PAC)", null, "BTI/PAC properties");
+    }
+    if (base.elf.hardening.entry_bti !== true) {
+      return refuse("elf-cet", "entry point does not begin with a BTI/PAC landing pad", entryOffset, "BTI/PAC properties");
+    }
+  }
+
+  return {
+    ...base,
+    ok: true,
+    code: "verified",
+    message: "ELF64 hardening verified (whole_image_verified: false; executable code not statically verified)",
   };
 }

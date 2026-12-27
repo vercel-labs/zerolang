@@ -1,0 +1,32 @@
+0000: 03 00 40 f9 ; ldr x3, [x0]
+0004: 63 0c c0 da ; rev x3, x3
+0008: 04 04 40 f9 ; ldr x4, [x0, #8]
+000c: 84 0c c0 da ; rev x4, x4
+0010: 42 03 80 d2 ; movz x2, #26
+0014: 42 04 00 d1 ; enc_loop: sub x2, x2, #1
+0018: 85 10 00 12 ; and w5, w4, #31
+001c: 84 fc 45 d3 ; lsr x4, x4, #5
+0020: 66 10 45 d3 ; lsl x6, x3, #59
+0024: 84 00 06 aa ; orr x4, x4, x6
+0028: 63 fc 45 d3 ; lsr x3, x3, #5
+002c: bf 28 00 71 ; cmp w5, #10
+0030: 62 00 00 54 ; b.hs is_alpha
+0034: a5 c0 00 11 ; add w5, w5, #0x30
+0038: 0e 00 00 14 ; b store
+003c: a5 dc 00 11 ; is_alpha: add w5, w5, #0x37
+0040: bf 24 01 71 ; cmp w5, #0x49
+0044: 63 01 00 54 ; b.lo store
+0048: a5 04 00 11 ; add w5, w5, #1
+004c: bf 30 01 71 ; cmp w5, #0x4c
+0050: 03 01 00 54 ; b.lo store
+0054: a5 04 00 11 ; add w5, w5, #1
+0058: bf 3c 01 71 ; cmp w5, #0x4f
+005c: a3 00 00 54 ; b.lo store
+0060: a5 04 00 11 ; add w5, w5, #1
+0064: bf 54 01 71 ; cmp w5, #0x55
+0068: 43 00 00 54 ; b.lo store
+006c: a5 04 00 11 ; add w5, w5, #1
+0070: 25 68 22 38 ; store: strb w5, [x1, x2]
+0074: 02 fd ff b5 ; cbnz x2, enc_loop
+0078: 00 00 80 d2 ; movz x0, #0
+007c: c0 03 5f d6 ; ret

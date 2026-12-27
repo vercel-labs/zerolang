@@ -586,6 +586,17 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
   return out;
 }
 
+const QUERY_TO_ID_ABBREV: ReadonlyMap<string, string> = new Map<string, string>([
+  ["option", "opt"],
+  ["options", "opt"],
+  ["equals", "eq"],
+  ["equal", "eq"],
+  ["decimal", "dec"],
+  ["environment", "env"],
+  ["compare", "cmp"],
+  ["header", "hdr"],
+]);
+
 function scoreBundle(
   bundle: IndexedBundle,
   queryRaw: string,
@@ -605,7 +616,7 @@ function scoreBundle(
   let score = 0;
   const isAliasMatch = aliasHits.has(bundle.id);
   if (isAliasMatch) {
-    score += 40;
+    score += 60;
   }
 
   let idSpecificMatched = 0;
@@ -615,33 +626,54 @@ function scoreBundle(
     const tok = specificTokens[i] as string;
     const freq = df.get(tok) ?? 0;
     const idf = Math.log((corpusSize + 1) / (freq + 1)) + 1;
-    let matchedId = bundle.idTokens.has(tok);
-    let matchedDoc = bundle.docTokens.has(tok);
+    const exactId = bundle.idTokens.has(tok);
+    const abbrevTok = QUERY_TO_ID_ABBREV.get(tok) ?? null;
+    const abbrevId = !exactId && abbrevTok !== null && bundle.idTokens.has(abbrevTok);
+    const exactDoc = bundle.docTokens.has(tok);
+    let prefixIdTok: string | null = null;
+    let prefixDocTok: string | null = null;
 
-    if (!matchedId && tok.length >= 4) {
+    if (!exactId && !abbrevId && tok.length >= 4) {
       for (const dt of bundle.idTokens) {
         if (dt.length >= 4 && (dt.startsWith(tok) || tok.startsWith(dt))) {
-          matchedId = true;
+          prefixIdTok = dt;
           break;
         }
       }
     }
-    if (!matchedDoc && tok.length >= 4) {
+    if (!exactId && !abbrevId && !exactDoc && prefixIdTok === null && tok.length >= 4) {
       for (const dt of bundle.docTokens) {
         if (dt.length >= 4 && (dt.startsWith(tok) || tok.startsWith(dt))) {
-          matchedDoc = true;
+          prefixDocTok = dt;
           break;
         }
       }
     }
 
-    if (matchedId) {
+    if (exactId) {
       idSpecificMatched += 1;
       docSpecificMatched += 1;
       score += 6 * idf;
-    } else if (matchedDoc) {
+    } else if (abbrevId && abbrevTok !== null) {
+      idSpecificMatched += 1;
+      docSpecificMatched += 1;
+      const abbrevFreq = Math.max(freq, df.get(abbrevTok) ?? 0);
+      const abbrevIdf = Math.log((corpusSize + 1) / (abbrevFreq + 1)) + 1;
+      score += 4.5 * abbrevIdf;
+    } else if (prefixIdTok !== null) {
+      idSpecificMatched += 1;
+      docSpecificMatched += 1;
+      const prefixFreq = Math.max(freq, df.get(prefixIdTok) ?? 0);
+      const prefixIdf = Math.log((corpusSize + 1) / (prefixFreq + 1)) + 1;
+      score += 3 * prefixIdf;
+    } else if (exactDoc) {
       docSpecificMatched += 1;
       score += 3 * idf;
+    } else if (prefixDocTok !== null) {
+      docSpecificMatched += 1;
+      const prefixFreq = Math.max(freq, df.get(prefixDocTok) ?? 0);
+      const prefixIdf = Math.log((corpusSize + 1) / (prefixFreq + 1)) + 1;
+      score += 1.5 * prefixIdf;
     }
   }
 

@@ -1,0 +1,45 @@
+; cli-arm64/parse_u64_hex (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = val, x1 = status (0=OK, 1=EMPTY, 2=INVALID, 3=OVERFLOW), optional 0x/0X prefix
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 3f 08 00 f1  ; cmp x1, #2
+0008: 23 01 00 54  ; b.lo start
+000c: 04 00 40 39  ; ldrb w4, [x0, #0]
+0010: 9f c0 00 71  ; cmp w4, #0x30
+0014: c1 00 00 54  ; b.ne start
+0018: 04 04 40 39  ; ldrb w4, [x0, #1]
+001c: 84 00 1b 32  ; orr w4, w4, #0x20
+0020: 9f e0 01 71  ; cmp w4, #0x78
+0024: 41 00 00 54  ; b.ne start
+0028: 43 00 80 d2  ; movz x3, #2
+002c: 7f 00 01 eb  ; start: cmp x3, x1
+0030: c2 02 00 54  ; b.hs err_empty
+0034: 02 00 80 d2  ; movz x2, #0
+0038: 7f 00 01 eb  ; loop: cmp x3, x1
+003c: 02 02 00 54  ; b.hs ok
+0040: 04 68 63 38  ; ldrb w4, [x0, x3]
+0044: 85 c0 00 51  ; sub w5, w4, #0x30
+0048: bf 24 00 71  ; cmp w5, #9
+004c: c9 00 00 54  ; b.ls got_d
+0050: 85 00 1b 32  ; orr w5, w4, #0x20
+0054: a5 84 01 51  ; sub w5, w5, #0x61
+0058: bf 14 00 71  ; cmp w5, #5
+005c: c8 01 00 54  ; b.hi err_invalid
+0060: a5 28 00 11  ; add w5, w5, #10
+0064: 46 fc 7c d3  ; got_d: lsr x6, x2, #60
+0068: c6 01 00 b5  ; cbnz x6, err_overflow
+006c: 42 ec 7c d3  ; lsl x2, x2, #4
+0070: 42 00 05 aa  ; orr x2, x2, x5
+0074: 63 04 00 91  ; add x3, x3, #1
+0078: f0 ff ff 17  ; b loop
+007c: e0 03 02 aa  ; ok: mov x0, x2
+0080: 01 00 80 d2  ; movz x1, #0
+0084: c0 03 5f d6  ; ret
+0088: 00 00 80 d2  ; err_empty: movz x0, #0
+008c: 21 00 80 d2  ; movz x1, #1
+0090: c0 03 5f d6  ; ret
+0094: 00 00 80 d2  ; err_invalid: movz x0, #0
+0098: 41 00 80 d2  ; movz x1, #2
+009c: c0 03 5f d6  ; ret
+00a0: 00 00 80 d2  ; err_overflow: movz x0, #0
+00a4: 61 00 80 d2  ; movz x1, #3
+00a8: c0 03 5f d6  ; ret

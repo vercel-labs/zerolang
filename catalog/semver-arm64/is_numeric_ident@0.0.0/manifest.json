@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "semver-arm64/is_numeric_ident",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:70e68cf3123cbe6b441a02d2aa11929cc61fc666fde796f59f15533a85085f1f",
+    "aarch64/proof-card.md": "sha256:ce7f27f8cc4f5ef526b82d0c86f6f48a902998767d7ebc2c0fbeee264736337f",
+    "contract.json": "sha256:65ec62f1f3eca43af0ad4fe706dbd197f5f27fd0095720a01b82882ee00b001b",
+    "intent.md": "sha256:9eb968bd5ab8f585a2e3ed1ce7814f3b91d8521b6e766e2a60d83e175f51f0ed",
+    "src/aarch64/is_numeric_ident.hex": "sha256:f428f0b3218dccf36c713ed27d66315ebcaddc11b18aa57b133c63e0741e5d8d",
+    "tests/public.json": "sha256:34e88a466abc5c87c97d1458972835fb1fe1b80d77cb34d8ed11d4f1bfaadb1d"
+  },
+  "bundle_digest": "sha256:4bcc8596d19530057582c687acba711d61330adfbdba184d9020411e8bab262b",
+  "tests_digest": "sha256:9b1036ab38dd1340798e8927c7c0bef0cac747298df5aa0e992a6addb261b601"
+}

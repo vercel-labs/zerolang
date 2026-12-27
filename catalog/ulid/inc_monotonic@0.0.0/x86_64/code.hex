@@ -1,0 +1,49 @@
+0000: 0f b7 47 06          ; movzx eax, word ptr [rdi+6]
+0004: 3d ff ff 00 00       ; cmp eax, 0xffff
+0009: 75 0a                ; jne do_inc
+000b: 48 8b 47 08          ; mov rax, qword ptr [rdi+8]
+000f: 48 83 f8 ff          ; cmp rax, -1
+0013: 74 65                ; je ovf
+0015: 8a 47 0f             ; do_inc: mov al, byte ptr [rdi+15]
+0018: fe c0                ; inc al
+001a: 88 47 0f             ; mov byte ptr [rdi+15], al
+001d: 75 58                ; jnz done
+001f: 8a 47 0e             ; mov al, byte ptr [rdi+14]
+0022: fe c0                ; inc al
+0024: 88 47 0e             ; mov byte ptr [rdi+14], al
+0027: 75 4e                ; jnz done
+0029: 8a 47 0d             ; mov al, byte ptr [rdi+13]
+002c: fe c0                ; inc al
+002e: 88 47 0d             ; mov byte ptr [rdi+13], al
+0031: 75 44                ; jnz done
+0033: 8a 47 0c             ; mov al, byte ptr [rdi+12]
+0036: fe c0                ; inc al
+0038: 88 47 0c             ; mov byte ptr [rdi+12], al
+003b: 75 3a                ; jnz done
+003d: 8a 47 0b             ; mov al, byte ptr [rdi+11]
+0040: fe c0                ; inc al
+0042: 88 47 0b             ; mov byte ptr [rdi+11], al
+0045: 75 30                ; jnz done
+0047: 8a 47 0a             ; mov al, byte ptr [rdi+10]
+004a: fe c0                ; inc al
+004c: 88 47 0a             ; mov byte ptr [rdi+10], al
+004f: 75 26                ; jnz done
+0051: 8a 47 09             ; mov al, byte ptr [rdi+9]
+0054: fe c0                ; inc al
+0056: 88 47 09             ; mov byte ptr [rdi+9], al
+0059: 75 1c                ; jnz done
+005b: 8a 47 08             ; mov al, byte ptr [rdi+8]
+005e: fe c0                ; inc al
+0060: 88 47 08             ; mov byte ptr [rdi+8], al
+0063: 75 12                ; jnz done
+0065: 8a 47 07             ; mov al, byte ptr [rdi+7]
+0068: fe c0                ; inc al
+006a: 88 47 07             ; mov byte ptr [rdi+7], al
+006d: 75 08                ; jnz done
+006f: 8a 47 06             ; mov al, byte ptr [rdi+6]
+0072: fe c0                ; inc al
+0074: 88 47 06             ; mov byte ptr [rdi+6], al
+0077: 31 c0                ; done: xor eax, eax
+0079: c3                   ; ret
+007a: b8 01 00 00 00       ; ovf: mov eax, 1
+007f: c3                   ; ret

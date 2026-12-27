@@ -1,0 +1,33 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 45 31 c9             ; xor r9d, r9d
+0008: 48 39 f1             ; loop: cmp rcx, rsi
+000b: 73 43                ; jae done
+000d: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+0011: 3c 2b                ; cmp al, 0x2b
+0013: 75 0d                ; jne not_plus
+0015: 45 85 c9             ; test r9d, r9d
+0018: 75 0d                ; jne set_b2
+001a: 41 b9 01 00 00 00    ; mov r9d, 1
+0020: eb 29                ; jmp next
+0022: 45 85 c9             ; not_plus: test r9d, r9d
+0025: 74 08                ; je chk_dash
+0027: 41 b9 02 00 00 00    ; set_b2: mov r9d, 2
+002d: eb 1c                ; jmp next
+002f: 3c 2d                ; chk_dash: cmp al, 0x2d
+0031: 75 0d                ; jne chk_pre
+0033: 45 85 c0             ; test r8d, r8d
+0036: 75 0d                ; jne set_p2
+0038: 41 b8 01 00 00 00    ; mov r8d, 1
+003e: eb 0b                ; jmp next
+0040: 45 85 c0             ; chk_pre: test r8d, r8d
+0043: 74 06                ; je next
+0045: 41 b8 02 00 00 00    ; set_p2: mov r8d, 2
+004b: 48 ff c1             ; next: inc rcx
+004e: eb b8                ; jmp loop
+0050: 44 89 c0             ; done: mov eax, r8d
+0053: d1 e8                ; shr eax, 1
+0055: 41 83 e1 02          ; and r9d, 2
+0059: 44 09 c8             ; or eax, r9d
+005c: 83 e0 03             ; and eax, 3
+005f: c3                   ; ret

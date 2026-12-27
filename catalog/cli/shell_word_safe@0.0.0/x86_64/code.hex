@@ -1,0 +1,29 @@
+; cli/shell_word_safe (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = 1 if non-empty and all bytes in [A-Za-z0-9_./:=+-], else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 3d          ; jz ret_zero
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 30          ; jae ret_one
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 8d 50 d2       ; lea edx, [rax - 0x2e]
+0013: 83 fa 0c       ; cmp edx, 12
+0016: 76 1f          ; jbe next
+0018: 83 f8 2b       ; cmp eax, 0x2b
+001b: 74 1a          ; je next
+001d: 83 f8 2d       ; cmp eax, 0x2d
+0020: 74 15          ; je next
+0022: 83 f8 3d       ; cmp eax, 0x3d
+0025: 74 10          ; je next
+0027: 83 f8 5f       ; cmp eax, 0x5f
+002a: 74 0b          ; je next
+002c: 83 c8 20       ; or eax, 0x20
+002f: 83 e8 61       ; sub eax, 0x61
+0032: 83 f8 19       ; cmp eax, 25
+0035: 77 0b          ; ja ret_zero
+0037: 48 ff c1       ; next: inc rcx
+003a: eb cb          ; jmp loop
+003c: b8 01 00 00 00 ; ret_one: mov eax, 1
+0041: c3             ; ret
+0042: 31 c0          ; ret_zero: xor eax, eax
+0044: c3             ; ret

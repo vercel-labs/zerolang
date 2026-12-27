@@ -12,7 +12,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["symbols", ["elf", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
   ["syscalls-inventory", ["elf", "match", "compact", "no-compact"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "allow-unbounded-memory", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],
-  ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
+  ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "max-image-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "allow-unbounded-memory", "host-imports-file", "wasm-features", "scope"]],
   ["catalog validate", ["dir", "contract", "wasm-features", "help"]],
   ["catalog verify", ["dir", "contract", "hex", "wasm-features", "help"]],

@@ -1,0 +1,52 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 31 d2                ; xor edx, edx
+0007: 0f b6 04 0f          ; dec_loop: movzx eax, byte ptr [rdi+rcx]
+000b: 2c 30                ; sub al, 0x30
+000d: 3c 09                ; cmp al, 9
+000f: 76 2a                ; jbe chk_first
+0011: 2c 11                ; sub al, 0x11
+0013: 24 df                ; and al, 0xdf
+0015: 3c 19                ; cmp al, 25
+0017: 77 64                ; ja bad
+0019: 3c 08                ; cmp al, 8
+001b: 74 60                ; je bad
+001d: 72 1a                ; jb add10
+001f: fe c8                ; dec al
+0021: 3c 0a                ; cmp al, 10
+0023: 74 58                ; je bad
+0025: 72 12                ; jb add10
+0027: fe c8                ; dec al
+0029: 3c 0c                ; cmp al, 12
+002b: 74 50                ; je bad
+002d: 72 0a                ; jb add10
+002f: fe c8                ; dec al
+0031: 3c 11                ; cmp al, 17
+0033: 74 48                ; je bad
+0035: 72 02                ; jb add10
+0037: fe c8                ; dec al
+0039: 04 0a                ; add10: add al, 10
+003b: 85 c9                ; chk_first: test ecx, ecx
+003d: 75 04                ; jnz shift_in
+003f: 3c 07                ; cmp al, 7
+0041: 77 3a                ; ja bad
+0043: 49 c1 e0 05          ; shift_in: shl r8, 5
+0047: 49 89 d1             ; mov r9, rdx
+004a: 49 c1 e9 3b          ; shr r9, 59
+004e: 4d 09 c8             ; or r8, r9
+0051: 48 c1 e2 05          ; shl rdx, 5
+0055: 48 09 c2             ; or rdx, rax
+0058: ff c1                ; inc ecx
+005a: 83 f9 1a             ; cmp ecx, 26
+005d: 72 a8                ; jb dec_loop
+005f: b9 08 00 00 00       ; mov ecx, 8
+0064: 44 88 44 0e ff       ; st_loop: mov byte ptr [rsi+rcx-1], r8b
+0069: 88 54 0e 07          ; mov byte ptr [rsi+rcx+7], dl
+006d: 49 c1 e8 08          ; shr r8, 8
+0071: 48 c1 ea 08          ; shr rdx, 8
+0075: ff c9                ; dec ecx
+0077: 75 eb                ; jnz st_loop
+0079: 8d 41 01             ; lea eax, [rcx+1]
+007c: c3                   ; ret
+007d: 31 c0                ; bad: xor eax, eax
+007f: c3                   ; ret

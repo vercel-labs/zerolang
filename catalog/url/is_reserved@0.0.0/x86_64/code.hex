@@ -1,0 +1,12 @@
+; url/is_reserved (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (0..255) -> rax = 1 if RFC 3986 §2.2 reserved delimiter, else 0
+0000: 31 c0                         ; xor eax, eax
+0002: 89 f9                         ; mov ecx, edi
+0004: 83 e9 20                      ; sub ecx, 0x20
+0007: 83 f9 40                      ; cmp ecx, 0x40
+000a: 73 12                         ; jae done
+000c: 48 ba da 9f 00 ac 01 00 00 28 ; mov rdx, 0x28000001ac009fda
+0016: 48 d3 ea                      ; shr rdx, cl
+0019: 89 d0                         ; mov eax, edx
+001b: 83 e0 01                      ; and eax, 1
+001e: c3                            ; done: ret

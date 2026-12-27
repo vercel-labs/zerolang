@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/hex_nibble_encode",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:137206a0d5f59a7ddcab9d3308394d2dc15aadded38c57bea044d969e36be9a2",
+    "aarch64/proof-card.md": "sha256:1db4cf128a5f472bcec57e89ed057cea5a4f1ae34c11f382a381209001fe2dca",
+    "contract.json": "sha256:bc7b805a0c8b94a7b13051e8ea46534c27cfce75021f20431c7053d473270d2e",
+    "intent.md": "sha256:800b0ae3434b247053c37d59444cde43ead1966b90011ffa529b5656f39d028a",
+    "src/aarch64/hex_nibble_encode.hex": "sha256:1002a1cb426023f884062af9915147993107e014ec88db91ad16baf6a3d22ace",
+    "tests/public.json": "sha256:3a8f0908a621d73fd26f0fecd9b0b154100d186494dab3cd450224b4ffa5768f"
+  },
+  "bundle_digest": "sha256:74eea622b92d1de83bcf31b085845275cd5bfb87634f76d7dfb0594fc60dcbe4",
+  "tests_digest": "sha256:888d376ee01c509eb13d00066f2a00c7e1063de90bc4ff39963d77e3aeb3750a"
+}

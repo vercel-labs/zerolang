@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "parse_0_0_0", "buffers": { "src": "302e302e30", "dst": "a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 5 }, "len": 5, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 1 }, "post": { "dst": "000000000000000000000000" } },
+    { "name": "parse_1_2_3", "buffers": { "src": "312e322e33", "dst": "a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 5 }, "len": 5, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 1 }, "post": { "dst": "010000000200000003000000" } },
+    { "name": "parse_10_20_300", "buffers": { "src": "31302e32302e333030", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 9 }, "len": 9, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 1 }, "post": { "dst": "0a000000140000002c010000" } },
+    { "name": "parse_max_u32_major", "buffers": { "src": "343239343936373239352e312e30", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 14 }, "len": 14, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 1 }, "post": { "dst": "ffffffff0100000000000000" } },
+    { "name": "unaligned_canary", "buffers": { "src": "ff312e322e33ee", "dst": "aa000000000000000000000000bb" }, "params": { "src": { "buffer": "src", "offset": 1, "len": 5 }, "len": 5, "dst": { "buffer": "dst", "offset": 1, "len": 12 } }, "returns": { "ok": 1 }, "post": { "dst": "aa010000000200000003000000bb" } },
+    { "name": "reject_empty", "buffers": { "src": "", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 0 }, "len": 0, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } },
+    { "name": "reject_leading_zero", "buffers": { "src": "30312e322e33", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 6 }, "len": 6, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } },
+    { "name": "reject_u32_overflow", "buffers": { "src": "343239343936373239362e312e30", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 14 }, "len": 14, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } },
+    { "name": "reject_two_parts", "buffers": { "src": "312e32", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } },
+    { "name": "reject_four_parts", "buffers": { "src": "312e322e332e34", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 7 }, "len": 7, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } },
+    { "name": "reject_trailing_suffix", "buffers": { "src": "312e322e332d61", "dst": "000000000000000000000000" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 7 }, "len": 7, "dst": { "buffer": "dst", "offset": 0, "len": 12 } }, "returns": { "ok": 0 } }
+  ]
+}

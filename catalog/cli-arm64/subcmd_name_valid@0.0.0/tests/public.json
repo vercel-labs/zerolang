@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "name": ""
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "single_lower",
+      "buffers": {
+        "name": "61"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "word",
+      "buffers": {
+        "name": "6275696c64"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphenated",
+      "buffers": {
+        "name": "78706c61742d766572696679"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscore_digits",
+      "buffers": {
+        "name": "746573745f7632"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "upper_first_rejected",
+      "buffers": {
+        "name": "4275696c64"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "upper_mid_rejected",
+      "buffers": {
+        "name": "6d79436d64"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_hyphen_rejected",
+      "buffers": {
+        "name": "2d68656c70"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "leading_digit_rejected",
+      "buffers": {
+        "name": "3272756e"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "colon_rejected",
+      "buffers": {
+        "name": "613a62"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_rejected",
+      "buffers": {
+        "name": "72756e20616c6c"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

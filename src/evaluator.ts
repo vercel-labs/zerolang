@@ -24,7 +24,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
-import { parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
+import { packHexFast, parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
@@ -34,7 +34,9 @@ import {
   ENVELOPE_SHA256,
   ENVELOPE_VA,
   MAX_BSS_BYTES,
+  MAX_HARDENING_IMAGE_BYTES,
   MAX_IMAGE_BYTES,
+  verifyElfHardening,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
@@ -1776,11 +1778,13 @@ function readElfFileBounded(path: string): ElfFileRead {
 }
 
 const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
+const MAX_HARDENING_HEX_SOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_INDIRECT_TARGETS = 1024;
 const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
 
 function readHexFileBoundedForElf(
   path: string,
+  maxHexSourceBytes: number = MAX_ELF_HEX_SOURCE_BYTES,
 ): { ok: true; text: string } | { ok: false; detail: string } {
   if (path.length === 0 || path.indexOf("\0") >= 0) {
     return { ok: false, detail: `invalid path "${path}"` };
@@ -1805,10 +1809,10 @@ function readHexFileBoundedForElf(
     if (stat.isFile() === false) {
       return { ok: false, detail: `${path} is not a regular file` };
     }
-    if (stat.size > MAX_ELF_HEX_SOURCE_BYTES) {
-      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    if (stat.size > maxHexSourceBytes) {
+      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(maxHexSourceBytes)}-byte bound` };
     }
-    const limit = MAX_ELF_HEX_SOURCE_BYTES + 1;
+    const limit = maxHexSourceBytes + 1;
     const chunk = Buffer.alloc(65536);
     const parts: Buffer[] = [];
     let total = 0;
@@ -1820,8 +1824,8 @@ function readHexFileBoundedForElf(
       parts.push(Buffer.from(chunk.subarray(0, n)));
       total += n;
     }
-    if (total > MAX_ELF_HEX_SOURCE_BYTES) {
-      return { ok: false, detail: `${path} exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    if (total > maxHexSourceBytes) {
+      return { ok: false, detail: `${path} exceeds ${String(maxHexSourceBytes)}-byte bound` };
     }
     return { ok: true, text: Buffer.concat(parts, total).toString("utf8") };
   } catch {
@@ -1843,6 +1847,60 @@ function parseNonNegInt(raw: string): number | null {
   return value;
 }
 
+type ElfRawRead =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; kind: "too-large"; size: number }
+  | { ok: false; kind: "unreadable"; detail: string };
+
+function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
+  if (path.length === 0 || path.indexOf("\0") >= 0) {
+    return { ok: false, kind: "unreadable", detail: `invalid path "${path}"` };
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, ELF_HEX_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    let cap = Math.min(maxBytes, 65536);
+    let out = new Uint8Array(cap);
+    let total = 0;
+    const probe = Buffer.alloc(1);
+    while (true) {
+      if (total === out.length) {
+        if (total >= maxBytes) {
+          const extra = readSync(fd, probe, 0, 1, null);
+          if (extra > 0) {
+            return { ok: false, kind: "too-large", size: total + 1 };
+          }
+          break;
+        }
+        const nextCap = Math.min(maxBytes, Math.max(cap * 2, cap + 65536));
+        const grown = new Uint8Array(nextCap);
+        grown.set(out.subarray(0, total));
+        out = grown;
+        cap = nextCap;
+      }
+      const n = readSync(fd, out, total, out.length - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    return { ok: true, bytes: out.subarray(0, total) };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const fileArg = flagValue(args, "--file");
@@ -1852,6 +1910,7 @@ function verifyElfCommand(args: readonly string[]): number {
   const profileArg = flagValue(args, "--profile");
   const allowSyscallsArg = flagValue(args, "--allow-syscalls");
   const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const maxImageArg = flagValue(args, "--max-image-bytes");
   const cetArg = flagValue(args, "--cet");
   const btiPacArg = flagValue(args, "--bti-pac");
   const indirectArg = flagValue(args, "--indirect-targets");
@@ -1867,13 +1926,29 @@ function verifyElfCommand(args: readonly string[]): number {
   }
   let layout: ElfLayout = projectArg !== null ? "envelope" : "standalone";
   if (layoutArg !== null) {
-    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
-      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    if (layoutArg !== "envelope" && layoutArg !== "standalone" && layoutArg !== "hardening") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope", "standalone", or "hardening"`);
     }
     if (projectArg === null && layoutArg === "envelope") {
       return usageError("verify-elf --layout envelope requires --project <dir>");
     }
+    if (projectArg !== null && layoutArg === "hardening") {
+      return usageError("verify-elf --layout hardening cannot be combined with --project");
+    }
     layout = layoutArg;
+  }
+  let maxImageBytes: number = layout === "hardening" ? MAX_HARDENING_IMAGE_BYTES : MAX_IMAGE_BYTES;
+  if (maxImageArg !== null) {
+    if (layout !== "hardening") {
+      return usageError("--max-image-bytes is only supported with --layout hardening");
+    }
+    const parsedMax = parseNonNegInt(maxImageArg);
+    if (parsedMax === null || parsedMax < MAX_IMAGE_BYTES || parsedMax > MAX_HARDENING_IMAGE_BYTES) {
+      return usageError(
+        `--max-image-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_HARDENING_IMAGE_BYTES)}`,
+      );
+    }
+    maxImageBytes = parsedMax;
   }
   let maxBssBytes: number | undefined = undefined;
   if (maxBssArg !== null) {
@@ -1915,6 +1990,80 @@ function verifyElfCommand(args: readonly string[]): number {
       }
       indirectTargets.push(parsedVa);
     }
+  }
+
+  if (layout === "hardening") {
+    if (profileArg !== null) {
+      return usageError("--profile is not supported with --layout hardening");
+    }
+    if (allowSyscallsArg !== null) {
+      return usageError("--allow-syscalls is not supported with --layout hardening");
+    }
+    if (maxBssArg !== null) {
+      return usageError("--max-bss-bytes is not supported with --layout hardening");
+    }
+    if (indirectArg !== null) {
+      return usageError("--indirect-targets is not supported with --layout hardening");
+    }
+    if (targetArg !== null && targetArg !== "linux-x86_64" && targetArg !== "linux-aarch64") {
+      return usageError(`unknown --target "${targetArg}" for --layout hardening; expected "linux-x86_64" or "linux-aarch64"`);
+    }
+    let rawBytes: Uint8Array;
+    if (fileArg !== null) {
+      const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
+      const textRes = readHexFileBoundedForElf(fileArg, hexBound);
+      if (textRes.ok === false) return usageError(textRes.detail);
+      const packedHex = packHexFast(textRes.text, maxImageBytes, maxImageBytes);
+      if (packedHex.ok === false) return usageError(`${fileArg}: ${packedHex.error.message}`);
+      rawBytes = new Uint8Array(packedHex.buffer.buffer, packedHex.buffer.byteOffset, packedHex.buffer.byteLength);
+    } else {
+      const readRaw = readElfRawBounded(elfArg as string, maxImageBytes);
+      if (readRaw.ok === false) {
+        if (readRaw.kind === "unreadable") return usageError(readRaw.detail);
+        const refused: ElfVerifyResult = {
+          ok: false,
+          code: "elf-layout",
+          message: "the image is " + String(readRaw.size) + " bytes, past the " + String(maxImageBytes) + "-byte bound",
+          offset: null,
+          bytesHex: null,
+          violatedInvariant: "image bound",
+          whole_image_verified: false,
+          elf: {
+            bytes: readRaw.size,
+            sha256: "",
+            type: 0,
+            machine: 0,
+            entry: 0,
+            segments: [],
+            regions: [],
+            envelope: { vaddr: 0, file_offset: 0, bytes: 0, sha256: "" },
+            hardening: {
+              wx: false,
+              nx_stack: false,
+              guard_gaps: false,
+              cet_ibt: false,
+              cet_shstk: false,
+              cet_marker_present: false,
+              cet_runtime_enforced: "unverified",
+              entry_endbr64: false,
+            },
+          },
+          syscalls: [],
+        };
+        process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
+        return EXIT_REJECTED;
+      }
+      rawBytes = readRaw.bytes;
+    }
+    const result = verifyElfHardening(rawBytes, {
+      maxImageBytes,
+      expectedTarget: targetArg,
+      cet,
+      btiPac,
+      requireGuardGaps,
+    });
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
 
   let imageBytes: number[];

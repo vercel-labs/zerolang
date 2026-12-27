@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "nil_eq_nil", "buffers": { "a": "00000000000000000000000000000000", "b": "00000000000000000000000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 1 } },
+    { "name": "v4_eq_v4", "buffers": { "a": "919108f752d143209bacf847db4148a8", "b": "919108f752d143209bacf847db4148a8" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 1 } },
+    { "name": "diff_byte_0", "buffers": { "a": "919108f752d143209bacf847db4148a8", "b": "909108f752d143209bacf847db4148a8" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 0 } },
+    { "name": "diff_byte_7", "buffers": { "a": "919108f752d143209bacf847db4148a8", "b": "919108f752d143219bacf847db4148a8" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 0 } },
+    { "name": "diff_byte_8", "buffers": { "a": "919108f752d143209bacf847db4148a8", "b": "919108f752d143209aacf847db4148a8" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 0 } },
+    { "name": "diff_byte_15", "buffers": { "a": "919108f752d143209bacf847db4148a8", "b": "919108f752d143209bacf847db4148a9" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 16 }, "b": { "buffer": "b", "offset": 0, "len": 16 } }, "returns": { "equal": 0 } },
+    { "name": "unaligned_equal", "buffers": { "a": "ff017f22e279b07cc398c4dc0c0c07398faa", "b": "1122017f22e279b07cc398c4dc0c0c07398f33" }, "params": { "a": { "buffer": "a", "offset": 1, "len": 16 }, "b": { "buffer": "b", "offset": 2, "len": 16 } }, "returns": { "equal": 1 } }
+  ]
+}
