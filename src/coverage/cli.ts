@@ -20,14 +20,35 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { MAX_JSON_CHARS } from "../catalog/json.ts";
+import {
+  asArr,
+  asObj,
+  asString,
+  MAX_JSON_CHARS,
+  objGet,
+  parseJson,
+} from "../catalog/json.ts";
+import { MAX_FOREIGN_ELF_BYTES, readForeignElfFileBounded } from "../foreign/elf-symbols.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
+import {
+  DEFAULT_LIMITS,
+  isArm64EmuBackend,
+  isLeafCoverageBackendAvailable,
+  runElf,
+  runGuest,
+  type ElfMode,
+  type GuestLimits,
+} from "../host/guest-exec.ts";
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "./collect.ts";
+import {
+  CoverageAccumulator,
+  runProjectLeafCasesWithCoverage,
+  writeCovRawToDir,
+} from "./collect.ts";
 import { emitCoberturaXml, type CoberturaEmitResult } from "./cobertura.ts";
 import { parseCovRawJson, serializeCovRawFile } from "./covraw.ts";
 import {
@@ -43,7 +64,11 @@ import {
 } from "./gate.ts";
 import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
-import { buildProjectCoverageMap, buildWasmCoverageMap } from "./map.ts";
+import {
+  buildForeignSymbolCoverageMap,
+  buildProjectCoverageMap,
+  buildWasmCoverageMap,
+} from "./map.ts";
 import { parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
@@ -1531,7 +1556,625 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
-/** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>` / `--wasm <path>`. */
+function parseHexBytesStrict(raw: string): Uint8Array | null {
+  const cleaned = raw.replace(/\s+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  if (cleaned.length > 0 && !/^[0-9a-fA-F]+$/.test(cleaned)) return null;
+  const out = new Uint8Array(cleaned.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+type ForeignU64Words = { lo: number; hi: number; hex: string };
+
+function formatU64Hex(lo: number, hi: number): string {
+  const hiHex = (hi >>> 0).toString(16).padStart(8, "0");
+  const loHex = (lo >>> 0).toString(16).padStart(8, "0");
+  const full = (hiHex + loHex).replace(/^0+/, "");
+  return "0x" + (full.length === 0 ? "0" : full);
+}
+
+function parseU64Words(raw: string): ForeignU64Words | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  let lo = 0;
+  let hi = 0;
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 16 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    const padded = hex.padStart(16, "0");
+    hi = parseInt(padded.slice(0, 8), 16) >>> 0;
+    lo = parseInt(padded.slice(8, 16), 16) >>> 0;
+    return { lo, hi, hex: formatU64Hex(lo, hi) };
+  }
+  if (!/^[0-9]+$/.test(s)) return null;
+  for (let i = 0; i < s.length; i++) {
+    const digit = s.charCodeAt(i) - 48;
+    const loNext = lo * 10 + digit;
+    const carry = Math.floor(loNext / 4294967296);
+    lo = (loNext - carry * 4294967296) >>> 0;
+    const hiNext = hi * 10 + carry;
+    if (hiNext > 0xffffffff) return null;
+    hi = hiNext >>> 0;
+  }
+  return { lo, hi, hex: formatU64Hex(lo, hi) };
+}
+
+function parseAddressInt(raw: string): number | null {
+  const s = raw.trim();
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 13 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    const n = parseInt(hex, 16);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return parseNonNegIntFlag(s, "--symbol-va");
+}
+
+type ForeignCoverageCase = {
+  name: string;
+  stdin: Uint8Array;
+  u64Arg?: ForeignU64Words;
+};
+
+function parseForeignCasesJson(text: string): { ok: true; cases: ForeignCoverageCase[] } | { ok: false; message: string } {
+  const parsed = parseJson(text);
+  if (parsed.ok === false) return { ok: false, message: "invalid cases JSON: " + parsed.message };
+  const rootObj = asObj(parsed.value);
+  const arr = rootObj !== null ? asArr(objGet(rootObj, "cases")) : asArr(parsed.value);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "cases JSON must contain a non-empty cases array" };
+  }
+  const out: ForeignCoverageCase[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const item = asObj(arr[i]!);
+    if (item === null) return { ok: false, message: "cases[" + String(i) + "] must be an object" };
+    const nameRaw = asString(objGet(item, "name"));
+    const name = nameRaw !== null && nameRaw.length > 0 ? nameRaw : "case_" + String(i);
+    const stdinHexVal = objGet(item, "stdin_hex");
+    let stdin: Uint8Array = new Uint8Array(0);
+    if (stdinHexVal !== null && stdinHexVal.kind !== "null") {
+      const s = asString(stdinHexVal);
+      if (s === null) return { ok: false, message: name + ": stdin_hex must be a string" };
+      const b = parseHexBytesStrict(s);
+      if (b === null) return { ok: false, message: name + ": stdin_hex is not valid hex" };
+      stdin = b;
+    }
+    const u64Val = objGet(item, "u64_arg");
+    let u64Arg: ForeignU64Words | undefined = undefined;
+    if (u64Val !== null && u64Val.kind !== "null") {
+      const s = asString(u64Val);
+      if (s === null) return { ok: false, message: name + ": u64_arg must be a decimal or 0x hex string" };
+      const w = parseU64Words(s);
+      if (w === null) return { ok: false, message: name + ": invalid u64_arg " + s };
+      u64Arg = w;
+    }
+    out.push({ name, stdin, u64Arg });
+  }
+  return { ok: true, cases: out };
+}
+
+function hasElfFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--elf" || a.startsWith("--elf=")) return true;
+  }
+  return false;
+}
+
+function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boolean): number {
+  let elfPath: string | null = null;
+  let symbolName: string | null = null;
+  let symbolVa: number | null = null;
+  let targetArg: string | null = null;
+  let profileArg: string | null = null;
+  let abiArg: string | null = null;
+  let signatureArg: string | null = null;
+  let callerStackBytes = 0;
+  let runElfMode = false;
+  let elfMode: ElfMode = "strict";
+  let allowSyscalls = "elf-static";
+  let rssBytes: number | null = null;
+  let maxVirtualBytes: number | undefined = undefined;
+  let allowAdvisoryRss = false;
+  let requireNamespaces = true;
+  const argvList: string[] = [];
+  const stdinHexCases: Uint8Array[] = [];
+  const u64ArgCases: ForeignU64Words[] = [];
+  let casesPath: string | null = null;
+  const counterInputs: string[] = [];
+  let coverageDir: string | null = null;
+  let outputPath: string | null = null;
+  let listingDir: string | null = null;
+  let format: "json" | "summary" | "lcov" | "cobertura" = "json";
+  let showView = false;
+  let onlyUncovered = false;
+  let requireSealed = false;
+  let minBytesBp: number | null = null;
+  let minInsnsBp: number | null = null;
+  let minBranchesBp: number | null = null;
+  let minRoutinesBp: number | null = null;
+  let minLinesBp: number | null = null;
+
+  let i = 0;
+  while (i < args.length) {
+    const tok = args[i] as string;
+    i += 1;
+    if (tok === "--elf") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--elf requires a file path");
+      elfPath = val;
+      i += 1;
+    } else if (tok.startsWith("--elf=")) {
+      elfPath = tok.slice("--elf=".length);
+    } else if (tok === "--symbol") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--symbol requires a symbol name");
+      symbolName = val;
+      i += 1;
+    } else if (tok.startsWith("--symbol=")) {
+      symbolName = tok.slice("--symbol=".length);
+    } else if (tok === "--symbol-va") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseAddressInt(val) : null;
+      if (parsed === null) return usageErr("invalid --symbol-va value");
+      symbolVa = parsed;
+      i += 1;
+    } else if (tok === "--target") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--target requires a target id");
+      targetArg = val;
+      i += 1;
+    } else if (tok === "--profile") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--profile requires a profile id");
+      profileArg = val;
+      i += 1;
+    } else if (tok === "--abi") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--abi requires an ABI id");
+      abiArg = val;
+      i += 1;
+    } else if (tok === "--signature") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--signature requires a signature id");
+      signatureArg = val;
+      i += 1;
+    } else if (tok === "--caller-stack-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--caller-stack-bytes") : null;
+      if (parsed === null) return usageErr("invalid --caller-stack-bytes value");
+      callerStackBytes = parsed;
+      i += 1;
+    } else if (tok === "--run-elf") {
+      runElfMode = true;
+    } else if (tok === "--elf-mode") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val !== "strict" && val !== "static-pie") {
+        return usageErr("--elf-mode must be strict or static-pie");
+      }
+      elfMode = val;
+      i += 1;
+    } else if (tok === "--allow-syscalls") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--allow-syscalls requires a value");
+      allowSyscalls = val;
+      i += 1;
+    } else if (tok === "--rss-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--rss-bytes") : null;
+      if (parsed === null || parsed <= 0) return usageErr("invalid --rss-bytes value");
+      rssBytes = parsed;
+      i += 1;
+    } else if (tok === "--max-virtual-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--max-virtual-bytes") : null;
+      if (parsed === null || parsed <= 0) return usageErr("invalid --max-virtual-bytes value");
+      maxVirtualBytes = parsed;
+      i += 1;
+    } else if (tok === "--allow-advisory-rss") {
+      allowAdvisoryRss = true;
+    } else if (tok === "--allow-no-namespaces") {
+      requireNamespaces = false;
+    } else if (tok === "--argv") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null) return usageErr("--argv requires a value");
+      argvList.push(val);
+      i += 1;
+    } else if (tok === "--stdin-hex") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null) return usageErr("--stdin-hex requires hex bytes");
+      const bytes = parseHexBytesStrict(val);
+      if (bytes === null) return usageErr("--stdin-hex is not valid hex");
+      stdinHexCases.push(bytes);
+      i += 1;
+    } else if (tok === "--u64-arg") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseU64Words(val) : null;
+      if (parsed === null) return usageErr("invalid --u64-arg value");
+      u64ArgCases.push(parsed);
+      i += 1;
+    } else if (tok === "--cases") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--cases requires a JSON file path");
+      casesPath = val;
+      i += 1;
+    } else if (tok === "--counters") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--counters requires a file or directory path");
+      counterInputs.push(val);
+      i += 1;
+    } else if (tok === "--coverage-dir") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--coverage-dir requires a directory path");
+      coverageDir = val;
+      i += 1;
+    } else if (tok === "-o" || tok === "--out") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr(tok + " requires a file path");
+      outputPath = val;
+      i += 1;
+    } else if (tok === "--listing-dir") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--listing-dir requires a directory path");
+      listingDir = val;
+      i += 1;
+    } else if (tok === "--format") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val !== "json" && val !== "summary" && val !== "lcov" && val !== "cobertura") {
+        return usageErr("--format must be json, summary, lcov, or cobertura");
+      }
+      format = val;
+      i += 1;
+    } else if (tok === "--show") {
+      showView = true;
+    } else if (tok === "--only-uncovered") {
+      onlyUncovered = true;
+    } else if (tok === "--require-sealed") {
+      requireSealed = true;
+    } else if (tok === "--min" || tok === "--min-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr(tok + " requires a percentage in [0, 100]");
+      minBytesBp = bp;
+      i += 1;
+    } else if (tok === "--min-insns") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-insns requires a percentage in [0, 100]");
+      minInsnsBp = bp;
+      i += 1;
+    } else if (tok === "--min-branches") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-branches requires a percentage in [0, 100]");
+      minBranchesBp = bp;
+      i += 1;
+    } else if (tok === "--min-routines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-routines requires a percentage in [0, 100]");
+      minRoutinesBp = bp;
+      i += 1;
+    } else if (tok === "--min-lines") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const bp = val !== null ? parseThresholdBp(val) : null;
+      if (bp === null) return usageErr("--min-lines requires a percentage in [0, 100]");
+      minLinesBp = bp;
+      i += 1;
+    } else if (tok === "--json") {
+      format = "json";
+    } else {
+      return usageErr("unknown flag for foreign ELF coverage: " + tok);
+    }
+  }
+
+  if (elfPath === null || elfPath.length === 0) {
+    return usageErr("foreign ELF coverage requires --elf <path>");
+  }
+  if (symbolName === null || symbolName.length === 0) {
+    return usageErr("foreign ELF coverage requires --symbol <name> (whole foreign binaries are never verified)");
+  }
+  if ((format === "lcov" || format === "cobertura") && outputPath === null) {
+    return usageErr("--format " + format + " requires -o <path>");
+  }
+  if (reportOnly && counterInputs.length === 0) {
+    return usageErr("coverage report --elf requires --counters <file-or-dir>");
+  }
+
+  const readRes = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (readRes.ok === false) {
+    if (readRes.kind === "too-large") {
+      return refuse(
+        "elf-too-large",
+        elfPath + " is " + String(readRes.size) + " bytes, past the " + String(MAX_FOREIGN_ELF_BYTES) + "-byte limit",
+      );
+    }
+    return usageErr(readRes.detail);
+  }
+
+  const built = buildForeignSymbolCoverageMap(readRes.bytes, {
+    symbol: symbolName,
+    symbolVa,
+    label: elfPath + "#" + symbolName,
+    target: targetArg,
+    profile: profileArg,
+    abi: abiArg,
+    signature: signatureArg,
+    callerStackBytes,
+  });
+  if (built.ok === false) {
+    if (built.isUsage === true) return usageErr(built.message);
+    return refuse(built.code, built.message);
+  }
+
+  const map = built.map;
+  const sym = built.resolvedSymbol;
+  const key = readEvaluatorKey();
+  const thresholds: GateThresholds = {
+    minBytesBp,
+    minInsnsBp,
+    minBranchesBp,
+    minRoutinesBp,
+    minLinesBp,
+    maxExcludedBp: 0,
+  };
+  const gateActive = hasAnyMinThreshold(thresholds);
+
+  let covFiles: CovRawFile[] = [];
+  if (counterInputs.length > 0) {
+    const expanded = expandCounterPaths(counterInputs);
+    if (expanded.ok === false) return refuse(expanded.code, expanded.message);
+    if (expanded.files.length === 0) return refuse("cov-merge-empty", "no counter files found");
+    for (let k = 0; k < expanded.files.length; k++) {
+      const fpath = expanded.files[k] as string;
+      const ftext = readBoundedRegularFile(fpath);
+      if (ftext.ok === false) return refuse(ftext.code, ftext.message);
+      const parsed = parseCovRawJson(ftext.text, map);
+      if (parsed.ok === false) return refuse(parsed.code, fpath + ": " + parsed.message);
+      covFiles.push(parsed.file);
+    }
+  } else {
+    const acc = new CoverageAccumulator(map);
+    const limits: GuestLimits = {
+      ...DEFAULT_LIMITS,
+      ...(rssBytes !== null ? { rssBytes } : {}),
+    };
+    let expectedCases = 0;
+    let completedCases = 0;
+    let allCasesPassed = true;
+    let truncated = false;
+    let backendName = "";
+
+    if (runElfMode) {
+      expectedCases = 1;
+      backendName = "guest-exec-foreign-elf";
+      const stdinBytes = stdinHexCases.length > 0 ? stdinHexCases[0]! : new Uint8Array(0);
+      const res = runElf({
+        elf: readRes.bytes,
+        elfMode,
+        maxVirtualBytes,
+        allowAdvisoryRss,
+        argv: argvList,
+        stdin: stdinBytes,
+        fixtureDir: null,
+        allowSyscalls,
+        limits,
+        maxCode: 64 * 1024 * 1024,
+        maxInput: 65536,
+        stackBytes: 1024 * 1024,
+        requireNamespaces,
+        collectCoverage: true,
+      });
+      if (res.error !== "") {
+        return backendErr(res.error, res.detail);
+      }
+      if (res.run.coverage !== null && res.run.coverage !== undefined) {
+        if (res.run.coverage.truncated) truncated = true;
+        acc.recordForeignElfEntryGatedCoverage(res.run.coverage);
+      }
+      if (res.run.outcome === "exited" && res.run.exit === 0) {
+        completedCases = 1;
+        acc.commitCase("test");
+      } else {
+        allCasesPassed = false;
+        acc.discardCase();
+      }
+    } else {
+      if (!isLeafCoverageBackendAvailable(sym.target)) {
+        return backendErr(
+          "cov-backend-unavailable",
+          "leaf coverage collection is not available on this host for target " + sym.target,
+        );
+      }
+      const useArm64Emu = isArm64EmuBackend(sym.target);
+      backendName = useArm64Emu ? "arm64-emu-foreign" : "guest-exec-foreign";
+
+      const cases: ForeignCoverageCase[] = [];
+      if (casesPath !== null) {
+        const rawCases = readBoundedRegularFile(casesPath);
+        if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
+        const parsedCases = parseForeignCasesJson(rawCases.text);
+        if (parsedCases.ok === false) return usageErr(parsedCases.message);
+        for (let k = 0; k < parsedCases.cases.length; k++) cases.push(parsedCases.cases[k]!);
+      }
+      for (let k = 0; k < stdinHexCases.length; k++) {
+        cases.push({ name: "stdin_" + String(k), stdin: stdinHexCases[k]! });
+      }
+      for (let k = 0; k < u64ArgCases.length; k++) {
+        cases.push({ name: "u64_" + String(k), stdin: new Uint8Array(0), u64Arg: u64ArgCases[k]! });
+      }
+      if (cases.length === 0) {
+        cases.push({
+          name: "default_0",
+          stdin: new Uint8Array(0),
+          u64Arg: built.signatureId === "u64-to-u64" ? { lo: 0, hi: 0, hex: "0x0" } : undefined,
+        });
+      }
+
+      expectedCases = cases.length;
+      const codeBytes = Uint8Array.from(sym.codeBytes);
+      for (let k = 0; k < cases.length; k++) {
+        const tc = cases[k]!;
+        let emuEntered = false;
+        const emuSink = useArm64Emu
+          ? {
+              onEntry: (localOff: number) => {
+                if (localOff === 0) {
+                  emuEntered = true;
+                  acc.recordEntry(sym.fileOffset + localOff);
+                }
+              },
+              onInsn: (localOff: number) => {
+                if (emuEntered) acc.recordInsn(sym.fileOffset + localOff);
+              },
+              onBranch: (localOff: number, taken: boolean) => {
+                if (emuEntered) acc.recordBranchDecision(sym.fileOffset + localOff, taken);
+              },
+            }
+          : undefined;
+
+        const res = runGuest({
+          code: codeBytes,
+          stdin: tc.stdin,
+          limits,
+          trace: false,
+          maxSteps: 0,
+          unverified: false,
+          requireNamespaces,
+          profileId: built.profile.id,
+          targetArch: sym.target,
+          coverage: emuSink,
+          collectCoverage: !useArm64Emu,
+          foreign: {
+            resolvedSymbol: sym,
+            subject: built.subject,
+            provenance: built.provenance,
+            abiId: built.abiId,
+            signatureId: built.signatureId ?? "buf-len-to-u64",
+            callerStackBytes: built.callerStackBytes,
+            abiCtx: built.abiCtx,
+            u64Arg: tc.u64Arg,
+          },
+        });
+        if (res.error !== "") {
+          if (res.error === "unverified" || res.error === "subject-digest-mismatch") {
+            return refuse(res.error, res.detail);
+          }
+          return backendErr(res.error, res.detail);
+        }
+        if (!useArm64Emu && res.run.coverage !== null && res.run.coverage !== undefined) {
+          if (res.run.coverage.truncated) truncated = true;
+          acc.recordForeignLeafEntryGatedCoverage(res.run.coverage, sym.fileOffset);
+        }
+        if (res.run.outcome === "returned") {
+          completedCases += 1;
+          acc.commitCase("test");
+        } else {
+          allCasesPassed = false;
+          acc.discardCase();
+        }
+      }
+    }
+
+    const covraw = acc.finalize({
+      provenance: "direct",
+      sliceOffset: sym.fileOffset,
+      sliceLength: sym.size,
+      wasmFuncIndex: null,
+      exclusionsDigest: null,
+      manifest: {
+        tests_digest: null,
+        expected_cases: expectedCases,
+        completed_cases: completedCases,
+        expected_shards: 1,
+        completed_shards: 1,
+        all_cases_passed: allCasesPassed,
+        complete: allCasesPassed && !truncated && completedCases === expectedCases,
+        truncated,
+        tool_version: TOOL_VERSION,
+        backend: backendName,
+        whole_run_complete: false,
+      },
+      evaluatorKey: allCasesPassed && !truncated ? key : null,
+    });
+
+    if (coverageDir !== null) {
+      try {
+        writeCovRawToDir(coverageDir, covraw, null);
+      } catch (err) {
+        const msg: string = err instanceof Error ? err.message : String(err);
+        return refuse("cov-write-failed", "cannot write foreign coverage file: " + msg);
+      }
+    }
+    covFiles = [covraw];
+  }
+
+  const mergedRes = mergeCovRawFiles(covFiles, {
+    map,
+    evaluatorKey: key,
+    requireSealed: requireSealed || gateActive,
+  });
+  if (mergedRes.ok === false) return refuse(mergedRes.code, mergedRes.message);
+
+  const summaryReport = summarizeCoverage(map, mergedRes.merged, { scope: "authored" });
+  summaryReport.whole_run_complete = false;
+  summaryReport.whole_image_verified = false;
+  summaryReport.verification_subject_digest = built.subject.verification_subject_digest;
+  summaryReport.elf_symbol = built.provenance;
+
+  if (gateActive) {
+    const verdict = evaluateCoverageGate(summaryReport, thresholds, false);
+    summaryReport.gate = verdict;
+    if (!verdict.passed) {
+      summaryReport.ok = false;
+      summaryReport.code = verdict.code;
+    }
+  }
+
+  if (showView) {
+    emit(renderHexView(map, mergedRes.merged, { onlyUncovered }));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "cobertura" && outputPath !== null) {
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let cob: CoberturaEmitResult;
+    try {
+      cob = emitCoberturaXml(map, mergedRes.merged, {
+        toolVersion: TOOL_VERSION,
+        listingDir: effectiveListingDir,
+        writeListings: true,
+      });
+      writeFileSafeNoFollow(outputPath, cob.xml, null);
+    } catch (err) {
+      return refuse("cov-write-failed", "cannot write Cobertura XML: " + (err as Error).message);
+    }
+    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "cobertura", output: outputPath, listing_dir: effectiveListingDir, listing_files: cob.listingFiles.length, lines_valid: cob.linesValid, lines_covered: cob.linesCovered, branches_valid: cob.branchesValid, branches_covered: cob.branchesCovered, whole_run_complete: false, whole_image_verified: false, verification_subject_digest: built.subject.verification_subject_digest }, null, 2));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "lcov" && outputPath !== null) {
+    const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+    let lcov: LcovEmitResult;
+    try {
+      lcov = emitLcovTested(map, mergedRes.merged, { listingDir: effectiveListingDir, writeListings: true });
+      writeFileSafeNoFollow(outputPath, lcov.text, null);
+    } catch (err) {
+      return refuse("cov-write-failed", "cannot write LCOV export: " + (err as Error).message);
+    }
+    emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "lcov", output: outputPath, lines_found: lcov.linesFound, lines_hit: lcov.linesHit, branches_found: lcov.branchesFound, branches_hit: lcov.branchesHit, whole_run_complete: false, whole_image_verified: false, verification_subject_digest: built.subject.verification_subject_digest }, null, 2));
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (format === "summary") {
+    emit(formatSummaryTable(summaryReport));
+  } else {
+    emit(JSON.stringify(summaryReport, null, 2));
+  }
+  return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+/** Dispatches `zero coverage <subcommand>` or one-step `zero coverage --project <dir>` / `--wasm <path>` / `--elf <path> --symbol <name>`. */
 export function coverageCommand(args: readonly string[]): number {
   for (let k = 0; k < args.length; k++) {
     const a = args[k] as string;
@@ -1553,14 +2196,18 @@ export function coverageCommand(args: readonly string[]): number {
   const sub = args.length > 0 ? (args[0] as string) : "";
   if (sub === "" || sub === "--help" || sub === "-h") {
     return usageErr(
-      "usage: zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir> | zero coverage --wasm <path> --cases <json>",
+      "usage: zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... | zero coverage --project <dir> | zero coverage --wasm <path> --cases <json> | zero coverage --elf <path> --symbol <name>",
     );
   }
   if (sub === "merge") {
     return runMergeSubcommand(args.slice(1));
   }
   if (sub === "report") {
-    return runReportOrOneStep(args.slice(1), true);
+    const rest = args.slice(1);
+    if (hasElfFlag(rest)) {
+      return runForeignElfCoverageCommand(rest, true);
+    }
+    return runReportOrOneStep(rest, true);
   }
   if (sub === "show") {
     return runShowSubcommand(args.slice(1));
@@ -1569,9 +2216,15 @@ export function coverageCommand(args: readonly string[]): number {
     return runExportSubcommand(args.slice(1));
   }
   if (sub === "collect") {
+    if (hasElfFlag(args.slice(1))) {
+      return runForeignElfCoverageCommand(args.slice(1), false);
+    }
     return runWasmCoverageCommand(args.slice(1));
   }
   if (sub.startsWith("--")) {
+    if (hasElfFlag(args)) {
+      return runForeignElfCoverageCommand(args, false);
+    }
     for (let k = 0; k < args.length; k++) {
       const a = args[k] as string;
       if (a === "--wasm" || a.startsWith("--wasm=")) {

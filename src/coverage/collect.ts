@@ -234,6 +234,117 @@ export class CoverageAccumulator {
     }
   }
 
+  /**
+   * Entry-gated ingestion of native leaf counters for a verified foreign ELF symbol anchored at
+   * `rangeFileOffset`. Credits instruction and branch hits ONLY when the symbol's entry
+   * (`offset 0`) was actually executed during the run.
+   */
+  public recordForeignLeafEntryGatedCoverage(cov: GuestCoverage, rangeFileOffset: number): boolean {
+    if (cov.saturated) this.saturated = true;
+    let entered = false;
+    for (let i = 0; i < cov.insns.length; i++) {
+      const pair = cov.insns[i]!;
+      if ((pair[0] as number) === 0 && (pair[1] as number) > 0) {
+        entered = true;
+        break;
+      }
+    }
+    if (!entered) {
+      return false;
+    }
+    this.recordNativeLeafCoverage(rangeFileOffset, cov);
+    return true;
+  }
+
+  /**
+   * Entry-gated ingestion of whole-ELF native counters for one or more verified foreign symbols.
+   * For each mapped symbol routine, hits inside `[file_offset, file_offset + used_length)` are
+   * credited ONLY if the routine's `entry_image_offset` was actually entered during the run;
+   * hits outside mapped symbols or in unentered routines are discarded.
+   */
+  public recordForeignElfEntryGatedCoverage(cov: GuestCoverage): boolean {
+    if (cov.saturated) this.saturated = true;
+    const hitOffsets = new Set<number>();
+    for (let i = 0; i < cov.insns.length; i++) {
+      const pair = cov.insns[i]!;
+      if ((pair[1] as number) > 0) {
+        hitOffsets.add(pair[0] as number);
+      }
+    }
+
+    const routineByEntry = new Map<number, { range_id: string; start: number; end: number }>();
+    for (let i = 0; i < this.map.routines.length; i++) {
+      const r = this.map.routines[i]!;
+      routineByEntry.set(r.entry_image_offset, {
+        range_id: r.range_id,
+        start: r.file_offset,
+        end: r.file_offset + r.used_length,
+      });
+    }
+
+    const externalEntries = new Map<string, number>();
+    for (let i = 0; i < cov.edges.length; i++) {
+      const edge = cov.edges[i]!;
+      const fromOff = edge[0] as number;
+      const toOff = edge[1] as number;
+      const hits = edge[2] as number;
+      const targetRoutine = routineByEntry.get(toOff);
+      if (targetRoutine !== undefined && hits > 0 && (fromOff < targetRoutine.start || fromOff >= targetRoutine.end)) {
+        const prev = externalEntries.get(targetRoutine.range_id) ?? 0;
+        const next = saturatingAdd(prev, hits);
+        externalEntries.set(targetRoutine.range_id, next.value);
+        if (next.saturated) this.saturated = true;
+      }
+    }
+
+    const enteredRanges = new Set<string>();
+    for (let i = 0; i < this.map.routines.length; i++) {
+      const r = this.map.routines[i]!;
+      const ext = externalEntries.get(r.range_id) ?? 0;
+      if (ext > 0) {
+        enteredRanges.add(r.range_id);
+        const prev = this.caseEntries.get(r.range_id) ?? 0;
+        const next = saturatingAdd(prev, ext);
+        this.caseEntries.set(r.range_id, next.value);
+        if (next.saturated) this.saturated = true;
+      } else if (hitOffsets.has(r.entry_image_offset)) {
+        enteredRanges.add(r.range_id);
+        this.recordEntry(r.entry_image_offset);
+      }
+    }
+
+    if (enteredRanges.size === 0) {
+      return false;
+    }
+
+    for (let i = 0; i < cov.insns.length; i++) {
+      const pair = cov.insns[i]!;
+      const off = pair[0] as number;
+      const hits = pair[1] as number;
+      const mapped = this.map.insn_by_offset.get(off);
+      if (mapped === undefined || !enteredRanges.has(mapped.range_id)) continue;
+      this.recordInsnHits(off, hits);
+    }
+
+    for (let i = 0; i < cov.edges.length; i++) {
+      const edge = cov.edges[i]!;
+      const fromOff = edge[0] as number;
+      const toOff = edge[1] as number;
+      const hits = edge[2] as number;
+      const br = this.map.branch_by_offset.get(fromOff);
+      if (br === undefined || !enteredRanges.has(br.range_id)) continue;
+      for (let k = 0; k < br.arms.length; k++) {
+        const armSpec = br.arms[k]!;
+        if (armSpec.target_offset === toOff) {
+          this.recordBranchHits(fromOff, armSpec.arm, hits);
+          break;
+        }
+      }
+    }
+
+    return true;
+  }
+
   /** Builds an `Arm64CoverageSink` for a leaf run anchored at `rangeFileOffset`. */
   public makeArm64LeafSink(rangeFileOffset: number): Arm64CoverageSink {
     return {
@@ -354,6 +465,9 @@ export class CoverageAccumulator {
       map_digest: this.map.map_digest,
       selector_mode: this.map.selector_mode,
       exclusions_digest: input.exclusionsDigest,
+      ...(this.map.verification_subject_digest !== undefined && this.map.verification_subject_digest !== null
+        ? { verification_subject_digest: this.map.verification_subject_digest }
+        : {}),
     };
 
     return buildCovRawFile({

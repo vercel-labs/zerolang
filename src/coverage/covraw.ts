@@ -112,6 +112,10 @@ export function computeCheckedSums(
 }
 
 function serializeSubject(s: CoverageSubject): string {
+  const subjDigest =
+    s.verification_subject_digest !== undefined && s.verification_subject_digest !== null
+      ? "," + q("verification_subject_digest") + ":" + q(s.verification_subject_digest)
+      : "";
   return (
     "{" +
     q("target") + ":" + q(s.target) + "," +
@@ -122,11 +126,16 @@ function serializeSubject(s: CoverageSubject): string {
     q("map_digest") + ":" + q(s.map_digest) + "," +
     q("selector_mode") + ":" + q(s.selector_mode) + "," +
     q("exclusions_digest") + ":" + optStr(s.exclusions_digest) +
+    subjDigest +
     "}"
   );
 }
 
 function serializeManifest(m: CovRawManifest): string {
+  const wholeRunField =
+    m.whole_run_complete !== undefined
+      ? "," + q("whole_run_complete") + ":" + (m.whole_run_complete ? "true" : "false")
+      : "";
   return (
     "{" +
     q("tests_digest") + ":" + optStr(m.tests_digest) + "," +
@@ -140,6 +149,7 @@ function serializeManifest(m: CovRawManifest): string {
     q("saturated") + ":" + (m.saturated ? "true" : "false") + "," +
     q("tool_version") + ":" + q(m.tool_version) + "," +
     q("backend") + ":" + q(m.backend) +
+    wholeRunField +
     "}"
   );
 }
@@ -545,6 +555,15 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
   ) {
     return { ok: false, code: "cov-raw-invalid", message: "invalid subject fields" };
   }
+  const rawSubjDigest = objGet(subjObj, "verification_subject_digest");
+  let verification_subject_digest: string | undefined = undefined;
+  if (rawSubjDigest !== null && rawSubjDigest.kind !== "null") {
+    const s = asString(rawSubjDigest);
+    if (s === null || !isSha256Digest(s)) {
+      return { ok: false, code: "cov-raw-invalid", message: "invalid subject verification_subject_digest" };
+    }
+    verification_subject_digest = s;
+  }
   const subject: CoverageSubject = {
     target,
     image_sha256,
@@ -554,6 +573,7 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
     map_digest,
     selector_mode: selectorRaw as SelectorMode,
     exclusions_digest: exclDigest.value,
+    ...(verification_subject_digest !== undefined ? { verification_subject_digest } : {}),
   };
 
   const manObj = asObj(objGet(root, "manifest"));
@@ -587,6 +607,15 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
   ) {
     return { ok: false, code: "cov-raw-invalid", message: "invalid manifest fields" };
   }
+  const rawWholeRunComplete = objGet(manObj, "whole_run_complete");
+  let whole_run_complete: boolean | undefined = undefined;
+  if (rawWholeRunComplete !== null) {
+    const b = asBool(rawWholeRunComplete);
+    if (b === null) {
+      return { ok: false, code: "cov-raw-invalid", message: "invalid manifest whole_run_complete" };
+    }
+    whole_run_complete = b;
+  }
   const manifest: CovRawManifest = {
     tests_digest: testsDigest.value,
     expected_cases,
@@ -599,6 +628,7 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
     saturated,
     tool_version,
     backend,
+    ...(whole_run_complete !== undefined ? { whole_run_complete } : {}),
   };
 
   const entriesArr = asArr(objGet(root, "entries"));
@@ -745,7 +775,12 @@ export function parseCovRawJson(text: string, map: CoverageMap | null = null): C
   }
 
   if (map !== null) {
-    if (subject.target !== map.target || subject.image_sha256 !== map.image_sha256 || subject.map_digest !== map.map_digest) {
+    if (
+      subject.target !== map.target ||
+      subject.image_sha256 !== map.image_sha256 ||
+      subject.map_digest !== map.map_digest ||
+      (subject.verification_subject_digest ?? null) !== (map.verification_subject_digest ?? null)
+    ) {
       return { ok: false, code: "cov-raw-invalid", message: "counter subject does not match verified coverage map" };
     }
     if (subject.selector_mode !== map.selector_mode) {

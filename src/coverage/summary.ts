@@ -282,7 +282,7 @@ export function summarizeCoverage(
     pct_of_gross_bytes: pctTenths(totalBytes.excluded, grossBytes.total),
   };
 
-  return {
+  const report: CoverageSummaryReport = {
     schema: COVERAGE_REPORT_SCHEMA,
     ok: true,
     code: "ok",
@@ -301,6 +301,14 @@ export function summarizeCoverage(
     summary,
     routines: routineSummaries,
   };
+  if (map.verification_subject_digest !== undefined && map.verification_subject_digest !== null) {
+    report.verification_subject_digest = map.verification_subject_digest;
+    report.whole_image_verified = false;
+    report.whole_run_complete = false;
+  } else if (counters !== null && counters.manifest.whole_run_complete !== undefined) {
+    report.whole_run_complete = counters.manifest.whole_run_complete;
+  }
+  return report;
 }
 
 function fmtPct(value: number | null): string {
