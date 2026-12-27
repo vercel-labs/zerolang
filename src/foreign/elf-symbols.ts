@@ -890,6 +890,19 @@ function parseGoPclntabSection(
 
   let baseTextVa = -1;
   if (textStart !== 0) {
+    if (execSymbolFileOffset(loadSegments, textStart, 1) === null) {
+      return null;
+    }
+    if (
+      textSec !== null &&
+      (textSec.flags & (SHF_ALLOC | 4)) === (SHF_ALLOC | 4) &&
+      textSec.size > 0
+    ) {
+      const textEnd = addSafe(textSec.addr, textSec.size);
+      if (textEnd === null || textStart < textSec.addr || textStart >= textEnd) {
+        return null;
+      }
+    }
     baseTextVa = textStart;
   } else if (
     textSec !== null &&
@@ -935,14 +948,15 @@ function parseGoPclntabSection(
       return null;
     }
     const name = readCStringBounded(bytes, funcnameBase, funcnameSize, nameOff);
-    if (name === null || name.length === 0) continue;
+    if (name === null) return null;
+    if (name.length === 0) continue;
 
     const vaddr = addSafe(baseTextVa, entryOff);
     const rawSize = nextEntryOff - entryOff;
     const vaddrEnd = vaddr === null ? null : addSafe(vaddr, rawSize);
-    if (vaddr === null || vaddrEnd === null || rawSize <= 0) continue;
+    if (vaddr === null || vaddrEnd === null || rawSize <= 0) return null;
     const fileOff = execSymbolFileOffset(loadSegments, vaddr, rawSize);
-    if (fileOff === null) continue;
+    if (fileOff === null) return null;
 
     out.push({
       name,
@@ -1516,8 +1530,10 @@ export function resolveElfExecutableRange(
  * - Refuses to trim if any branch/jump in the remaining prefix targets an offset at or past
  *   the trim point.
  */
+const MAX_GO_TRIM_DECODE_BYTES = 1024 * 1024;
+
 function trimUnreachableX64Int3Padding(codeBytes: number[], vaddr: number): number[] {
-  if (codeBytes.length < 2) return codeBytes;
+  if (codeBytes.length < 2 || codeBytes.length > MAX_GO_TRIM_DECODE_BYTES) return codeBytes;
   const vaddrEnd = addSafe(vaddr, codeBytes.length);
   if (vaddrEnd === null || vaddrEnd % 16 !== 0) return codeBytes;
   let pad = 0;

@@ -40,6 +40,7 @@ function buildStrippedGoElf(opts: {
   forwardCallBeforeRet?: boolean;
   indirectJumpTrailingCc?: boolean;
   overlapPclnHeader?: boolean;
+  unmappedSecondFunc?: boolean;
   dynsymIfunc?: boolean;
 } = {}): Uint8Array {
   const arch = opts.arch ?? "x86_64";
@@ -117,7 +118,7 @@ function buildStrippedGoElf(opts: {
   buf[roOff + 5] = 0;
   buf[roOff + 6] = isArm64 ? 4 : 1;
   buf[roOff + 7] = 8;
-  w64(buf, roOff + 8, opts.nonMonotonicFtab ? 2 : 1); // nfunc
+  w64(buf, roOff + 8, opts.nonMonotonicFtab || opts.unmappedSecondFunc ? 2 : 1); // nfunc
   w64(buf, roOff + 24, opts.textStartHeader ?? 0);
   w64(buf, roOff + 32, opts.overlapPclnHeader ? 16 : 0x50); // funcnameOffset
   w64(buf, roOff + 64, opts.overlapPclnHeader ? 16 : 0x80); // pclnOffset
@@ -138,6 +139,17 @@ function buildStrippedGoElf(opts: {
     w32(buf, roOff + 0x80 + 16, 32);
     w32(buf, roOff + 0x80 + 24, 16);
     w32(buf, roOff + 0x80 + 28, 0);
+  } else if (opts.unmappedSecondFunc) {
+    // Entry 0 is valid [0, 16); entry 1 spans [16, 0x80000) past PT_LOAD -> must fail closed!
+    w32(buf, roOff + 0x80 + 0, 0);
+    w32(buf, roOff + 0x80 + 4, 24);
+    w32(buf, roOff + 0x80 + 8, 16);
+    w32(buf, roOff + 0x80 + 12, 32);
+    w32(buf, roOff + 0x80 + 16, 0x80000);
+    w32(buf, roOff + 0x80 + 24, 0);
+    w32(buf, roOff + 0x80 + 28, 0);
+    w32(buf, roOff + 0x80 + 32, 16);
+    w32(buf, roOff + 0x80 + 36, 0);
   } else {
     w32(buf, roOff + 0x80 + 0, 0);
     w32(buf, roOff + 0x80 + 4, opts.corruptFuncOff ? 0xfff0 : 16);
@@ -332,6 +344,12 @@ test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArc
   if (overlapHdr.ok) {
     assert.equal(overlapHdr.elf.sourceTable, "none");
     assert.equal(overlapHdr.elf.symbols.length, 0);
+  }
+  const unmappedSecond = parseForeignElf(buildStrippedGoElf({ arch: "x86_64", unmappedSecondFunc: true }));
+  assert.equal(unmappedSecond.ok, true);
+  if (unmappedSecond.ok) {
+    assert.equal(unmappedSecond.elf.sourceTable, "none");
+    assert.equal(unmappedSecond.elf.symbols.length, 0);
   }
 });
 
