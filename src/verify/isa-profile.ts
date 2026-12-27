@@ -190,6 +190,27 @@ export const FUNC_V3_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const STREAM_PROFILE: LeafProfile = {
+  id: "zerolang-stream-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-stream-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 65536,
+  maxStackBytes: 1024,
+  maxFrameBytes: 1024,
+  maxLocalBytes: 1024,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 export const SIMD_PROFILE: LeafProfile = {
   id: "zerolang-simd-v1",
   target: X86_64_ARCH.id,
@@ -403,6 +424,9 @@ function baseX64ProfileById(baseId: string): LeafProfile | null {
   if (baseId === FUNC_V3_PROFILE.id) {
     return FUNC_V3_PROFILE;
   }
+  if (baseId === STREAM_PROFILE.id) {
+    return STREAM_PROFILE;
+  }
   if (baseId === SIMD_PROFILE.id) {
     return SIMD_PROFILE;
   }
@@ -540,6 +564,14 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  */
 export function funcV3ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return x64FormTableVerdict("zerolang-func-v3", insn);
+}
+
+/**
+ * The zerolang-stream-v1 allowlist policy: `zerolang-func-v3` scalar integer functions
+ * with 64 KiB verified streaming spans and 1 KiB local stack frames.
+ */
+export function streamProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-stream-v1", insn);
 }
 
 /**
