@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_is_multicast",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c00642cfa6c663fee3325f226d0eb90e6d694336a19d723cac9679232ef743de",
+    "aarch64/proof-card.md": "sha256:a774e54e8d24e75c1913b361ac1e2d0f047b7b16201ff26356d0760225d902f6",
+    "contract.json": "sha256:ea1219f90dfbe0f29c6fe24244efb3893f8f038fb8fb4a2d46a6fea148c40508",
+    "intent.md": "sha256:3ec4a9181520614b83e4aa2470e169fdb85a0cbf1459d1dd641030029c5c9dcf",
+    "src/aarch64/ipv4_is_multicast.hex": "sha256:15cb0ce7d47dde78ab207e5999db69d3830cf48c935c0b2a1844ecc7b5e7ad95",
+    "tests/public.json": "sha256:7071fc7e495748470880e165cab8d75da456bdd7e56f7575e6706dbbd0052cab"
+  },
+  "bundle_digest": "sha256:17c546b1360e9db14300a6b295c33cf8097390d8a2362a45da161bbb0b0532c7",
+  "tests_digest": "sha256:630751416b61c90208970d126c9262d267571f8a035a6f30638abed98c74e1f9"
+}

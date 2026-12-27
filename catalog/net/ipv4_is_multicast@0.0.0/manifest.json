@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv4_is_multicast",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a15916db4588f23e5a9b2eefff4157322950f632f9861a45cce9b39d4ead4aa4",
+    "intent.md": "sha256:335a494035b464ebeac871970af7fedb4646b338b6570d0b64ce9468f712b6b7",
+    "tests/public.json": "sha256:7071fc7e495748470880e165cab8d75da456bdd7e56f7575e6706dbbd0052cab",
+    "x86_64/code.hex": "sha256:45c53f455624b965918025832c7b0ef3c65922d1516634d610474924938cf242",
+    "x86_64/convention.md": "sha256:4662df2c5d4784da0b672b0bc832ecc5fd02ffd195b9eab50e4a03c0e23e69b5",
+    "x86_64/proof-card.md": "sha256:e9b13bbff89ced8ab3c0d573dce89b271ab2b84d7983272d537d0a6ff6918ca3"
+  },
+  "bundle_digest": "sha256:d320797d1152bb5b97a131e64de703d56b4056693c1759d37a043ee7cc261bc0",
+  "tests_digest": "sha256:630751416b61c90208970d126c9262d267571f8a035a6f30638abed98c74e1f9"
+}

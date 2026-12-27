@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "slash_0",
+      "params": {
+        "prefix_len": 0
+      },
+      "returns": {
+        "mask": 0
+      }
+    },
+    {
+      "name": "slash_1",
+      "params": {
+        "prefix_len": 1
+      },
+      "returns": {
+        "mask": 2147483648
+      }
+    },
+    {
+      "name": "slash_8",
+      "params": {
+        "prefix_len": 8
+      },
+      "returns": {
+        "mask": 4278190080
+      }
+    },
+    {
+      "name": "slash_16",
+      "params": {
+        "prefix_len": 16
+      },
+      "returns": {
+        "mask": 4294901760
+      }
+    },
+    {
+      "name": "slash_24",
+      "params": {
+        "prefix_len": 24
+      },
+      "returns": {
+        "mask": 4294967040
+      }
+    },
+    {
+      "name": "slash_31",
+      "params": {
+        "prefix_len": 31
+      },
+      "returns": {
+        "mask": 4294967294
+      }
+    },
+    {
+      "name": "slash_32",
+      "params": {
+        "prefix_len": 32
+      },
+      "returns": {
+        "mask": 4294967295
+      }
+    }
+  ]
+}

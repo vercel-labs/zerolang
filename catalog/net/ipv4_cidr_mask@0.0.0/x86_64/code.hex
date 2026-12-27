@@ -1,0 +1,10 @@
+; net/ipv4_cidr_mask (linux-x86_64, zerolang-leaf-v1)
+; rdi = prefix_len (0..32) -> rax = packed big-endian 32-bit IPv4 subnet mask
+0000: 31 c0          ; xor eax, eax
+0002: 85 ff          ; test edi, edi
+0004: 74 0c          ; jz done
+0006: b9 20 00 00 00 ; mov ecx, 32
+000b: 29 f9          ; sub ecx, edi
+000d: 83 c8 ff       ; or eax, -1
+0010: d3 e0          ; shl eax, cl
+0012: c3             ; done: ret

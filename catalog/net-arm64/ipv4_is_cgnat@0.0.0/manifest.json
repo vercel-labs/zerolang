@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_is_cgnat",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fe2abbc3fd99ac4448b0953156c39cda52e4e68612c93a0e53b4ec99e20bc834",
+    "aarch64/proof-card.md": "sha256:c0bc632ac454ca94a52bd953332f41d5c1704ecf18d81ae7c45b8012d30aebae",
+    "contract.json": "sha256:dacd98f8f78e1055717a70e5767625ad75b1feb2e8c24acfad67fe54116829d5",
+    "intent.md": "sha256:8d486f47a60ab5aec52674b8565725533d144b12f6e2bb58f0ee7a124e9b105e",
+    "src/aarch64/ipv4_is_cgnat.hex": "sha256:26c8e5f2e1a6aeeddf5ab2c93e3f601954bcb273e761f8b69e63812481f26086",
+    "tests/public.json": "sha256:6363bde695f4a4d3f376a1f8399271385fe8142bb1f75aa28bf94322cde9c933"
+  },
+  "bundle_digest": "sha256:812421183157eb354ad2e5efd2a24ae52bcf909e5a753de489eecd9cd58e3c4b",
+  "tests_digest": "sha256:4a7296317be77ad57c29330e72e97d4c78443bbf234dd2369eb8e602e3ca88c2"
+}

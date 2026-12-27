@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_boundary",
+      "params": {
+        "ipv4_be32": 1681915903
+      },
+      "returns": {
+        "is_cgnat": 0
+      }
+    },
+    {
+      "name": "start",
+      "params": {
+        "ipv4_be32": 1681915904
+      },
+      "returns": {
+        "is_cgnat": 1
+      }
+    },
+    {
+      "name": "tailscale_mid",
+      "params": {
+        "ipv4_be32": 1684300900
+      },
+      "returns": {
+        "is_cgnat": 1
+      }
+    },
+    {
+      "name": "end",
+      "params": {
+        "ipv4_be32": 1686110207
+      },
+      "returns": {
+        "is_cgnat": 1
+      }
+    },
+    {
+      "name": "above_boundary",
+      "params": {
+        "ipv4_be32": 1686110208
+      },
+      "returns": {
+        "is_cgnat": 0
+      }
+    },
+    {
+      "name": "loopback",
+      "params": {
+        "ipv4_be32": 2130706433
+      },
+      "returns": {
+        "is_cgnat": 0
+      }
+    }
+  ]
+}
