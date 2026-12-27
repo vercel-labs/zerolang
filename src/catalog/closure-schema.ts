@@ -223,34 +223,41 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
   const adj = new Map<string, string[]>();
   if (rawEdges === null) {
     errors.push({ path: "edges", message: "edges must be an array" });
+  } else if (rawEdges.length > MAX_CLOSURE_EDGES) {
+    errors.push({ path: "edges", message: `edges exceeds maximum of ${String(MAX_CLOSURE_EDGES)}` });
   } else {
-    if (rawEdges.length > MAX_CLOSURE_EDGES) {
-      errors.push({ path: "edges", message: `edges exceeds maximum of ${String(MAX_CLOSURE_EDGES)}` });
-    }
     const seenEdges = new Set<string>();
+    let hasInvalidEdge = false;
     for (let i = 0; i < rawEdges.length; i++) {
       const p = `edges[${String(i)}]`;
       const item = asObj(rawEdges[i]!);
       if (item === null) {
         errors.push({ path: p, message: "edge must be an object" });
+        hasInvalidEdge = true;
         continue;
       }
       checkAllowedClosureKeys(item, ["from", "to"], p, errors);
       const from = asString(objGet(item, "from"));
       const to = asString(objGet(item, "to"));
-      if (from === null || !slotIds.has(from)) {
+      const fromValid = from !== null && slotIds.has(from);
+      const toValid = to !== null && slotIds.has(to);
+      if (!fromValid) {
         errors.push({ path: p + ".from", message: "edge.from must name a declared slot_id" });
+        hasInvalidEdge = true;
       }
-      if (to === null || !slotIds.has(to)) {
+      if (!toValid) {
         errors.push({ path: p + ".to", message: "edge.to must name a declared slot_id" });
+        hasInvalidEdge = true;
       }
-      if (from !== null && to !== null) {
+      if (fromValid && toValid && from !== null && to !== null) {
         if (from === to) {
           errors.push({ path: p, message: `self-loop edge on slot ${from} is forbidden` });
+          hasInvalidEdge = true;
         } else {
           const ek = `${from}->${to}`;
           if (seenEdges.has(ek)) {
             errors.push({ path: p, message: `duplicate edge ${ek}` });
+            hasInvalidEdge = true;
           } else {
             seenEdges.add(ek);
             edges.push({ from, to });
@@ -265,35 +272,50 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
       }
     }
 
-    const color = new Map<string, number>();
-    let cycleFound: string | null = null;
-    const dfs = (u: string): void => {
-      color.set(u, 1);
-      const outs = adj.get(u);
-      if (outs !== undefined) {
-        for (let i = 0; i < outs.length; i++) {
-          const v = outs[i]!;
-          const c = color.get(v) ?? 0;
-          if (c === 1) {
-            cycleFound = `${u} -> ${v}`;
-            return;
-          }
-          if (c === 0) {
-            dfs(v);
-            if (cycleFound !== null) return;
+    if (!hasInvalidEdge && edges.length > 0 && slots.length > 0) {
+      // Iterative 3-color DFS capped by declared slot count (never recurses on untrusted edges).
+      const maxNodes = slots.length;
+      const color = new Map<string, number>();
+      let cycleFound: string | null = null;
+      let visitedNodes = 0;
+      const stack: { node: string; nextIdx: number }[] = [];
+
+      for (let si = 0; si < slots.length && cycleFound === null; si++) {
+        const start = slots[si]!.slot_id;
+        if ((color.get(start) ?? 0) !== 0) continue;
+        color.set(start, 1);
+        visitedNodes += 1;
+        stack.push({ node: start, nextIdx: 0 });
+
+        while (stack.length > 0 && cycleFound === null) {
+          const frame = stack[stack.length - 1]!;
+          const outs = adj.get(frame.node);
+          if (outs !== undefined && frame.nextIdx < outs.length) {
+            const v = outs[frame.nextIdx]!;
+            frame.nextIdx += 1;
+            const c = color.get(v) ?? 0;
+            if (c === 1) {
+              cycleFound = `${frame.node} -> ${v}`;
+              break;
+            }
+            if (c === 0) {
+              if (visitedNodes >= maxNodes || stack.length >= maxNodes) {
+                cycleFound = `${frame.node} -> ${v}`;
+                break;
+              }
+              color.set(v, 1);
+              visitedNodes += 1;
+              stack.push({ node: v, nextIdx: 0 });
+            }
+          } else {
+            color.set(frame.node, 2);
+            stack.pop();
           }
         }
       }
-      color.set(u, 2);
-    };
-    for (const s of slots) {
-      if ((color.get(s.slot_id) ?? 0) === 0) {
-        dfs(s.slot_id);
-        if (cycleFound !== null) break;
+      if (cycleFound !== null) {
+        errors.push({ path: "edges", message: `closure-cycle: cyclic call graph (${cycleFound})` });
       }
-    }
-    if (cycleFound !== null) {
-      errors.push({ path: "edges", message: `closure-cycle: cyclic call graph (${cycleFound})` });
     }
   }
 

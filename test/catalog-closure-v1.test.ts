@@ -616,3 +616,81 @@ test("Native Diamond Milestone: hand-authored 4-slot fixed-slot diamond closures
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("validateClosureManifest stops before graph walk on oversized/undeclared edge chains and runs cycle check iteratively", () => {
+  // Oversized 20,000-edge chain of undeclared nodes must fail cleanly without blowing the call stack.
+  const hugeEdges: { from: string; to: string }[] = [{ from: "s0", to: "u0" }];
+  for (let i = 0; i < 19999; i++) {
+    hugeEdges.push({ from: `u${String(i)}`, to: `u${String(i + 1)}` });
+  }
+  const hugeRaw = parseJson(
+    JSON.stringify({
+      schema: CLOSURE_SCHEMA,
+      id: "demo/huge_edges",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x401000,
+      total_bytes: 0x100,
+      slots: [
+        { slot_id: "s0", offset: 0, capacity: 0x100, code_hex: "src/x86_64/s0.hex", contract: "contracts/s0.json", entry_offsets: [0] },
+      ],
+      edges: hugeEdges,
+    }),
+  );
+  assert.equal(hugeRaw.ok, true);
+  if (hugeRaw.ok) {
+    const res = validateClosureManifest(hugeRaw.value);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.errors.some((e) => e.path === "edges" && e.message.includes("exceeds maximum")), true);
+    }
+  }
+
+  // Full 64-slot linear DAG passes iterative DFS, and adding a back-edge s63 -> s0 fails with closure-cycle.
+  const slots64 = Array.from({ length: 64 }, (_, i) => ({
+    slot_id: `s${String(i)}`,
+    offset: i * 0x40,
+    capacity: 0x40,
+    code_hex: `src/x86_64/s${String(i)}.hex`,
+    contract: `contracts/s${String(i)}.json`,
+    entry_offsets: [0],
+  }));
+  const chain64 = Array.from({ length: 63 }, (_, i) => ({ from: `s${String(i)}`, to: `s${String(i + 1)}` }));
+  const dagRaw = parseJson(
+    JSON.stringify({
+      schema: CLOSURE_SCHEMA,
+      id: "demo/chain64",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x401000,
+      total_bytes: 64 * 0x40,
+      slots: slots64,
+      edges: chain64,
+    }),
+  );
+  assert.equal(dagRaw.ok, true);
+  if (dagRaw.ok) {
+    const dagRes = validateClosureManifest(dagRaw.value);
+    assert.equal(dagRes.ok, true, dagRes.ok ? "" : JSON.stringify(dagRes.errors));
+  }
+  const cycRaw = parseJson(
+    JSON.stringify({
+      schema: CLOSURE_SCHEMA,
+      id: "demo/chain64_cycle",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x401000,
+      total_bytes: 64 * 0x40,
+      slots: slots64,
+      edges: [...chain64, { from: "s63", to: "s0" }],
+    }),
+  );
+  assert.equal(cycRaw.ok, true);
+  if (cycRaw.ok) {
+    const cycRes = validateClosureManifest(cycRaw.value);
+    assert.equal(cycRes.ok, false);
+    if (!cycRes.ok) {
+      assert.equal(cycRes.errors.some((e) => e.message.includes("closure-cycle")), true);
+    }
+  }
+});
