@@ -1,0 +1,179 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "direct_hit",
+      "buffers": {
+        "states": "01000000",
+        "keys": "2a00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x2a"
+        }
+      },
+      "returns": {
+        "slot_or_err": 0
+      }
+    },
+    {
+      "name": "probe_past_tomb_and_wrap",
+      "buffers": {
+        "states": "01000201",
+        "keys": "6300000000000000000000000000000063000000000000004d00000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x63"
+        }
+      },
+      "returns": {
+        "slot_or_err": 0
+      }
+    },
+    {
+      "name": "stop_at_empty",
+      "buffers": {
+        "states": "01000100",
+        "keys": "2a00000000000000000000000000000063000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x1"
+        },
+        "target_key": {
+          "u64": "0x63"
+        }
+      },
+      "returns": {
+        "slot_or_err": -1
+      }
+    },
+    {
+      "name": "full_table_miss",
+      "buffers": {
+        "states": "01010101",
+        "keys": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 32
+        },
+        "cap": 4,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x9"
+        }
+      },
+      "returns": {
+        "slot_or_err": -1
+      }
+    },
+    {
+      "name": "oob_start_einval",
+      "buffers": {
+        "states": "0100",
+        "keys": "01000000000000000000000000000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 16
+        },
+        "cap": 2,
+        "start_idx": {
+          "u64": "0x2"
+        },
+        "target_key": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      }
+    },
+    {
+      "name": "zero_cap_einval",
+      "buffers": {
+        "states": "",
+        "keys": ""
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 0
+        },
+        "keys": {
+          "buffer": "keys",
+          "offset": 0,
+          "len": 0
+        },
+        "cap": 0,
+        "start_idx": {
+          "u64": "0x0"
+        },
+        "target_key": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "slot_or_err": -22
+      }
+    }
+  ]
+}
