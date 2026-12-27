@@ -1,0 +1,31 @@
+0000: 48 c7 c0 ff ff ff ff ; mov rax,-1
+0007: 48 85 ff             ; test rdi,rdi
+000a: 78 4b                ; js 0x57
+000c: 48 85 f6             ; test rsi,rsi
+000f: 78 46                ; js 0x57
+0011: 48 85 d2             ; test rdx,rdx
+0014: 7e 41                ; jle 0x57
+0016: 48 85 c9             ; test rcx,rcx
+0019: 7e 3c                ; jle 0x57
+001b: 4d 85 c0             ; test r8,r8
+001e: 7e 37                ; jle 0x57
+0020: 4d 85 c9             ; test r9,r9
+0023: 7e 32                ; jle 0x57
+0025: 49 89 d2             ; mov r10,rdx
+0028: 49 89 cb             ; mov r11,rcx
+002b: 48 89 f8             ; mov rax,rdi
+002e: 31 d2                ; xor edx,edx
+0030: 49 f7 f2             ; div r10
+0033: 4c 39 c0             ; cmp rax,r8
+0036: 73 18                ; jae 0x50
+0038: 48 89 c7             ; mov rdi,rax
+003b: 48 89 f0             ; mov rax,rsi
+003e: 31 d2                ; xor edx,edx
+0040: 49 f7 f3             ; div r11
+0043: 4c 39 c8             ; cmp rax,r9
+0046: 73 08                ; jae 0x50
+0048: 49 0f af c0          ; imul rax,r8
+004c: 48 01 f8             ; add rax,rdi
+004f: c3                   ; ret
+0050: 48 c7 c0 ff ff ff ff ; mov rax,-1
+0057: c3                   ; ret

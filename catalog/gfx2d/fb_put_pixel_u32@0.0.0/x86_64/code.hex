@@ -1,0 +1,15 @@
+0000: 31 c0                ; xor eax,eax
+0002: 48 85 c9             ; test rcx,rcx
+0005: 78 1d                ; js 0x24
+0007: 4d 85 c0             ; test r8,r8
+000a: 78 18                ; js 0x24
+000c: 48 39 d1             ; cmp rcx,rdx
+000f: 73 13                ; jae 0x24
+0011: 49 0f af d0          ; imul rdx,r8
+0015: 48 01 ca             ; add rdx,rcx
+0018: 48 39 f2             ; cmp rdx,rsi
+001b: 73 07                ; jae 0x24
+001d: 44 89 0c 97          ; mov DWORD PTR [rdi+rdx*4],r9d
+0021: b0 01                ; mov al,0x1
+0023: c3                   ; ret
+0024: c3                   ; ret

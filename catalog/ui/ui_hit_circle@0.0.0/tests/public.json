@@ -1,0 +1,136 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "center",
+      "params": {
+        "px": 100,
+        "py": 200,
+        "cx": 100,
+        "cy": 200,
+        "r": 25
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "inside_diag",
+      "params": {
+        "px": 103,
+        "py": 204,
+        "cx": 100,
+        "cy": 200,
+        "r": 6
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "on_boundary",
+      "params": {
+        "px": 103,
+        "py": 204,
+        "cx": 100,
+        "cy": 200,
+        "r": 5
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "outside_corner",
+      "params": {
+        "px": 104,
+        "py": 204,
+        "cx": 100,
+        "cy": 200,
+        "r": 5
+      },
+      "returns": {
+        "hit": 0
+      }
+    },
+    {
+      "name": "zero_radius",
+      "params": {
+        "px": 0,
+        "py": 0,
+        "cx": 0,
+        "cy": 0,
+        "r": 0
+      },
+      "returns": {
+        "hit": 0
+      }
+    },
+    {
+      "name": "negative_radius",
+      "params": {
+        "px": 0,
+        "py": 0,
+        "cx": 0,
+        "cy": 0,
+        "r": {
+          "u64": "0xfffffffffffffffb"
+        }
+      },
+      "returns": {
+        "hit": 0
+      }
+    },
+    {
+      "name": "negative_coords_inside",
+      "params": {
+        "px": {
+          "u64": "0xfffffffffffffff3"
+        },
+        "py": {
+          "u64": "0xfffffffffffffff2"
+        },
+        "cx": {
+          "u64": "0xfffffffffffffff6"
+        },
+        "cy": {
+          "u64": "0xfffffffffffffff6"
+        },
+        "r": 5
+      },
+      "returns": {
+        "hit": 1
+      }
+    },
+    {
+      "name": "radius_over_i31_rejected",
+      "params": {
+        "px": 0,
+        "py": 0,
+        "cx": 0,
+        "cy": 0,
+        "r": 2147483648
+      },
+      "returns": {
+        "hit": 0
+      }
+    },
+    {
+      "name": "extreme_distance_no_overflow",
+      "params": {
+        "px": {
+          "u64": "0x7fffffffffffffff"
+        },
+        "py": 0,
+        "cx": {
+          "u64": "0x8000000000000001"
+        },
+        "cy": 0,
+        "r": 100
+      },
+      "returns": {
+        "hit": 0
+      }
+    }
+  ]
+}

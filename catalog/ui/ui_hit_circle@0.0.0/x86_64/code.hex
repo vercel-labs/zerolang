@@ -1,0 +1,28 @@
+0000: 31 c0                ; xor eax,eax
+0002: 4d 85 c0             ; test r8,r8
+0005: 7e 48                ; jle 0x4f
+0007: 49 81 f8 ff ff ff 7f ; cmp r8,0x7fffffff
+000e: 77 3f                ; ja 0x4f
+0010: 48 39 d7             ; cmp rdi,rdx
+0013: 7c 05                ; jl 0x1a
+0015: 48 29 d7             ; sub rdi,rdx
+0018: eb 06                ; jmp 0x20
+001a: 48 29 fa             ; sub rdx,rdi
+001d: 48 89 d7             ; mov rdi,rdx
+0020: 4c 39 c7             ; cmp rdi,r8
+0023: 77 2a                ; ja 0x4f
+0025: 48 39 ce             ; cmp rsi,rcx
+0028: 7c 05                ; jl 0x2f
+002a: 48 29 ce             ; sub rsi,rcx
+002d: eb 06                ; jmp 0x35
+002f: 48 29 f1             ; sub rcx,rsi
+0032: 48 89 ce             ; mov rsi,rcx
+0035: 4c 39 c6             ; cmp rsi,r8
+0038: 77 15                ; ja 0x4f
+003a: 48 0f af ff          ; imul rdi,rdi
+003e: 48 0f af f6          ; imul rsi,rsi
+0042: 48 01 f7             ; add rdi,rsi
+0045: 4d 0f af c0          ; imul r8,r8
+0049: 4c 39 c7             ; cmp rdi,r8
+004c: 0f 96 c0             ; setbe al
+004f: c3                   ; ret

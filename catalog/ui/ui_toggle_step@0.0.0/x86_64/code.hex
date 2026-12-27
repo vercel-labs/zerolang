@@ -1,0 +1,12 @@
+0000: 31 c0                ; xor eax,eax
+0002: 48 85 ff             ; test rdi,rdi
+0005: 74 02                ; je 0x09
+0007: b0 01                ; mov al,0x1
+0009: 48 85 f6             ; test rsi,rsi
+000c: 74 09                ; je 0x17
+000e: 85 c0                ; test eax,eax
+0010: 74 03                ; je 0x15
+0012: 31 c0                ; xor eax,eax
+0014: c3                   ; ret
+0015: b0 01                ; mov al,0x1
+0017: c3                   ; ret

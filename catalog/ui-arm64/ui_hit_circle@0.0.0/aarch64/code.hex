@@ -1,0 +1,23 @@
+0000: 9f 00 00 f1          ; cmp x4,#0x0
+0004: 8d 02 00 54          ; b.le 0x54
+0008: 85 fc 5f d3          ; lsr x5,x4,#31
+000c: 45 02 00 b5          ; cbnz x5,0x54
+0010: 05 00 02 eb          ; subs x5,x0,x2
+0014: 46 00 00 cb          ; sub x6,x2,x0
+0018: a5 a0 86 9a          ; csel x5,x5,x6,ge
+001c: bf 00 04 eb          ; cmp x5,x4
+0020: a8 01 00 54          ; b.hi 0x54
+0024: 26 00 03 eb          ; subs x6,x1,x3
+0028: 67 00 01 cb          ; sub x7,x3,x1
+002c: c6 a0 87 9a          ; csel x6,x6,x7,ge
+0030: df 00 04 eb          ; cmp x6,x4
+0034: 08 01 00 54          ; b.hi 0x54
+0038: a5 7c 05 9b          ; mul x5,x5,x5
+003c: c5 14 06 9b          ; madd x5,x6,x6,x5
+0040: 84 7c 04 9b          ; mul x4,x4,x4
+0044: bf 00 04 eb          ; cmp x5,x4
+0048: 68 00 00 54          ; b.hi 0x54
+004c: 20 00 80 d2          ; mov x0,#0x1
+0050: c0 03 5f d6          ; ret
+0054: 00 00 80 d2          ; mov x0,#0x0
+0058: c0 03 5f d6          ; ret
