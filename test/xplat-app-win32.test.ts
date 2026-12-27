@@ -30,6 +30,8 @@ test("native/app-template-win32.c enforces pinned embedded PE payload, W^X Virtu
   assert.ok(src.includes("ldmxcsr 160(%rsp)"), "must restore caller MXCSR on normal guest return");
   assert.ok(src.includes("ctx64[5] = (uint64_t)(uintptr_t)scratch_va"), "must place scratch_ptr at shared HostContext +40");
   assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES"), "must place scratch_len at shared HostContext +48");
+  assert.ok(src.includes("ctx32[1] = ftz;"), "must reflect FTZ_ACTIVE (bit 0) in HostContext.flags at +4");
+  assert.equal(src.includes("ctx32[1] = 0U;"), false, "HostContext.flags must not hardcode 0 when FTZ/DAZ is enabled");
   assert.ok(src.includes("case 44:"), "must dispatch host_timer_wait_until at slot 44");  assert.ok(src.includes("CREATE_WAITABLE_TIMER_HIGH_RESOLUTION"), "must use high-resolution Win32 waitable timers");
   assert.ok(src.includes("any_audio_ready"), "must check audio_ready before timer wait");
   assert.ok(src.includes("FlushFileBuffers"), "must flush save temp file before atomic replace");

@@ -568,12 +568,13 @@ int main(void) {
     }
 
     /* Exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`):
-     * +0 abi_version (u32), +4 flags (u32), +8 argc, +16 argv, +24 envc, +32 envp,
-     * +40 scratch_ptr, +48 scratch_len, +56 reserved (0). */
+     * +0 abi_version (u32), +4 flags (u32; bit 0 = FTZ_ACTIVE), +8 argc, +16 argv,
+     * +24 envc, +32 envp, +40 scratch_ptr, +48 scratch_len, +56 reserved (0). */
+    uint32_t ftz = (hdr.flags & ZL_PAYLOAD_FLAG_FTZ) ? 1U : 0U;
     uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
     ctx32[0] = 1U;                            /* +0: abi_version */
-    ctx32[1] = 0U;                            /* +4: flags */
+    ctx32[1] = ftz;                           /* +4: flags (bit 0 = FTZ_ACTIVE) */
     ctx64[1] = 0ULL;                          /* +8: argc */
     ctx64[2] = 0ULL;                          /* +16: argv_ptr */
     ctx64[3] = 0ULL;                          /* +24: envc */
@@ -599,7 +600,6 @@ int main(void) {
 
     g_host_stack_top = (uint64_t)(uintptr_t)(hstack + ZL_PAGE_SIZE + ZL_HOST_STACK_SIZE);
     void *guest_sp = (void *)(gstack + ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE);
-    uint32_t ftz = (hdr.flags & ZL_PAYLOAD_FLAG_FTZ) ? 1U : 0U;
 
     int ret = zl_enter_guest_x64(core_va, ctx_page, guest_sp, ftz);
     return ret & 0xff;
