@@ -1,0 +1,11 @@
+; mem/line_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi, align 1), rsi = len -> rax = index of first 0x0a or len
+0000: 31 c0          ; xor eax, eax
+0002: 48 39 f0       ; cmp rax, rsi
+0005: 73 0e          ; jae 0x15
+0007: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 0a       ; cmp ecx, 0xa
+000e: 74 05          ; je 0x15
+0010: 48 ff c0       ; inc rax
+0013: eb ed          ; jmp 0x02
+0015: c3             ; ret
