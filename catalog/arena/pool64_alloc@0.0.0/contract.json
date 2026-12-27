@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "arena/pool64_alloc",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:8c4cb7b95ef8ae8e72fcb350008b40b02347ae6d27e96c85750d7608d4b16ccc",
+  "code_bytes": 93,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "hdr",
+        "kind": "struct_ptr",
+        "struct_type": "pool_hdr_v1",
+        "access": "readwrite",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 24
+        },
+        "align": 8,
+        "nullable": false
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "slot_or_err",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -22,
+        "max": 63
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "r8",
+      "r9",
+      "flags"
+    ],
+    "preserves": [
+      "rsi",
+      "rdi",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "stateful_arena",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 64
+    }
+  }
+}
