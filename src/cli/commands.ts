@@ -4,7 +4,7 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -111,6 +111,7 @@ import { checkArm64Offsets } from "../arm64/hex-tools.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
+import { decodeWasmModule as decodePrimaryWasmModule } from "../wasm/decode.ts";
 import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
@@ -123,7 +124,6 @@ import {
   parseThreadCountsList,
   parseWasmThreadArgSpec,
   runWasmThreadsDeterminismTest,
-  runWasmThreadsDporTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
 import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
@@ -1438,7 +1438,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
@@ -2301,21 +2301,163 @@ function disassembleCommand(args: Args): number {
   const hexArg = flagValue(args, "hex");
   const fileArg = flagValue(args, "file");
   const elfArg = flagValue(args, "elf");
+  const wasmArg = flagValue(args, "wasm");
   const symbolArg = flagValue(args, "symbol");
   const symbolVaRaw = flagValue(args, "symbol-va");
+  const funcArg = flagValue(args, "func");
   const targetArg = flagValue(args, "target");
   const baseRaw = flagValue(args, "base");
 
   const inputCount =
-    (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+    (hexArg !== null ? 1 : 0) +
+    (fileArg !== null ? 1 : 0) +
+    (elfArg !== null ? 1 : 0) +
+    (wasmArg !== null ? 1 : 0);
   if (inputCount === 0) {
-    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, or --wasm <path>");
   }
   if (inputCount > 1) {
-    return usageError("disassemble: pass only one of --hex, --file, or --elf");
+    return usageError("disassemble: pass only one of --hex, --file, --elf, or --wasm");
   }
   if (elfArg === null && (symbolArg !== null || symbolVaRaw !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>");
+  }
+  if (wasmArg === null && funcArg !== null) {
+    return usageError("--func requires --wasm <path>");
+  }
+
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0) {
+      return usageError("disassemble --wasm requires a .wasm file path");
+    }
+    const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+    if (parsedWasmFeatures.ok === false) {
+      return usageError(parsedWasmFeatures.message);
+    }
+    const read = readWasmFileBounded(wasmArg, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_DECODE_MODULE_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const decoded = decodePrimaryWasmModule(read.bytes, { simd: true, features: parsedWasmFeatures.features });
+    if (decoded.ok === false) {
+      const obj = {
+        ok: false,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+        bytesHex: decoded.bytesHex,
+      };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    const mod = decoded.module;
+    const wasmSha256 = "sha256:" + createHash("sha256").update(read.bytes).digest("hex");
+    const exportByFunc = new Map<number, string>();
+    for (let i = 0; i < mod.exports.length; i++) {
+      const exp = mod.exports[i]!;
+      if (exp.kind === "func" && !exportByFunc.has(exp.index)) {
+        exportByFunc.set(exp.index, exp.name);
+      }
+    }
+
+    let selectedFuncIndex: number | null = null;
+    if (funcArg !== null) {
+      for (let i = 0; i < mod.exports.length; i++) {
+        const exp = mod.exports[i]!;
+        if (exp.kind === "func" && exp.name === funcArg) {
+          selectedFuncIndex = exp.index;
+          break;
+        }
+      }
+      if (selectedFuncIndex === null && /^[0-9]+$/.test(funcArg)) {
+        selectedFuncIndex = Number(funcArg);
+      }
+      if (selectedFuncIndex === null) {
+        const obj = { ok: false, code: "wasm-func-not-found", message: `function "${funcArg}" not found in ${wasmArg}` };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+    }
+
+    const MAX_DISASM_WASM_INSNS = 65536;
+    const instructions: {
+      func_index: number;
+      func_name: string;
+      offset: number;
+      length: number;
+      bytes: string;
+      mnemonic: string;
+      category: string;
+    }[] = [];
+    const rawLines: string[] = [];
+    let funcMatched = false;
+    let funcCount = 0;
+    let truncated = false;
+
+    for (let ci = 0; ci < mod.codes.length; ci++) {
+      const body = mod.codes[ci]!;
+      if (selectedFuncIndex !== null && body.funcIndex !== selectedFuncIndex) continue;
+      funcMatched = true;
+      funcCount += 1;
+      const fnName = exportByFunc.get(body.funcIndex) ?? `func_${String(body.funcIndex)}`;
+      if (raw) {
+        rawLines.push(`; func ${fnName} (#${String(body.funcIndex)}) offset=0x${body.bodyOffset.toString(16)} size=${String(body.bodySize)}`);
+      }
+      for (let k = 0; k < body.insns.length; k++) {
+        if (instructions.length >= MAX_DISASM_WASM_INSNS) {
+          truncated = true;
+          break;
+        }
+        const insn = body.insns[k]!;
+        instructions.push({
+          func_index: body.funcIndex,
+          func_name: fnName,
+          offset: insn.offset,
+          length: insn.length,
+          bytes: insn.bytesHex,
+          mnemonic: insn.mnemonic,
+          category: insn.category,
+        });
+        if (raw) {
+          rawLines.push(
+            `${insn.offset.toString(16).padStart(6, "0")}: ${insn.bytesHex.padEnd(20, " ")} ${insn.mnemonic}`,
+          );
+        }
+      }
+      if (truncated) break;
+    }
+
+    if (selectedFuncIndex !== null && !funcMatched) {
+      const obj = { ok: false, code: "wasm-func-not-found", message: `defined function #${String(selectedFuncIndex)} not found in ${wasmArg}` };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+
+    if (raw) {
+      emit(rawLines.join("\n"));
+      return EXIT_OK;
+    }
+    const payload = {
+      ok: true,
+      code: "disassembled",
+      target: "wasm32",
+      wasm_sha256: wasmSha256,
+      func_count: funcCount,
+      count: instructions.length,
+      truncated,
+      instructions,
+    };
+    emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+    return EXIT_OK;
   }
 
   let explicitBase: number | null = null;
@@ -3250,7 +3392,7 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
 const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
   "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
   "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
-  "abort-on-trap", "main-thread-no-wait", "detect-races", "explore-races", "max-schedules",
+  "abort-on-trap", "main-thread-no-wait", "detect-races",
 ];
 
 const DIFF_TEST_ONLY_FLAGS: readonly string[] = [
@@ -3681,40 +3823,6 @@ function testWasmThreadsCommand(args: Args): number {
   const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
   if (parsedWasmFeatures.ok === false) {
     return usageError("test --threads: " + parsedWasmFeatures.message);
-  }
-
-  if (hasFlag(args, "explore-races")) {
-    let maxSchedules: number | undefined = undefined;
-    const maxSchedRaw = flagValue(args, "max-schedules");
-    if (maxSchedRaw !== null) {
-      if (!/^[0-9]+$/.test(maxSchedRaw)) {
-        return usageError("--max-schedules must be a positive integer");
-      }
-      const n = Number(maxSchedRaw);
-      if (!Number.isSafeInteger(n) || n < 1 || n > 1024) {
-        return usageError("--max-schedules must be an integer in [1, 1024]");
-      }
-      maxSchedules = n;
-    }
-    const dporReport = runWasmThreadsDporTest(rawBytes, {
-      threadCounts: parsedCounts.counts,
-      exportName,
-      args: argSpecs.length > 0 ? argSpecs : undefined,
-      memoryWrites,
-      memDump,
-      nsPerStep,
-      fuel,
-      timeoutMs,
-      maxMemoryBytes,
-      abortOnTrap: hasFlag(args, "abort-on-trap"),
-      mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
-      detectRaces: true,
-      exploreRaces: true,
-      maxSchedules,
-      features: parsedWasmFeatures.features,
-    });
-    emit(JSON.stringify(dporReport, null, 2));
-    return dporReport.ok ? EXIT_OK : EXIT_REJECTED;
   }
 
   const report = runWasmThreadsDeterminismTest(rawBytes, {

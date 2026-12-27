@@ -757,6 +757,7 @@ export function buildWasmCoverageMap(
   name: string,
   sourceMap: ByteSourceMap | null = null,
   features: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  funcSelector: string | null = null,
 ): CoverageMapResult {
   const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
@@ -783,8 +784,12 @@ export function buildWasmCoverageMap(
     byteList.push(wasmBytes[i] as number);
   }
 
-  // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
-  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile, features: normFeatures });
+  const hasFuncSelector = funcSelector !== null && funcSelector.length > 0;
+  const verified = verifyWasmModuleLeaf(byteList, {
+    profile: wasmAbi.profile,
+    features: normFeatures,
+    ...(hasFuncSelector ? { funcSelector } : {}),
+  });
   if (verified.ok === false) {
     return {
       ok: false,
@@ -811,6 +816,30 @@ export function buildWasmCoverageMap(
       message: "primary and interpreter wasm decoders disagree on function count",
       offset: null,
     };
+  }
+
+  // Resolve optional `--func` selector to a concrete `funcIndex`.
+  let selectedFuncIndex: number | null = null;
+  if (hasFuncSelector) {
+    const sel = funcSelector as string;
+    for (let i = 0; i < primary.module.exports.length; i++) {
+      const exp = primary.module.exports[i]!;
+      if (exp.kind === "func" && exp.name === sel) {
+        selectedFuncIndex = exp.index;
+        break;
+      }
+    }
+    if (selectedFuncIndex === null && /^[0-9]+$/.test(sel)) {
+      selectedFuncIndex = Number(sel);
+    }
+    if (selectedFuncIndex === null) {
+      return {
+        ok: false,
+        code: "cov-func-not-found",
+        message: `WebAssembly function "${sel}" not found in module`,
+        offset: null,
+      };
+    }
   }
 
   // Build export name map: funcIndex -> first exported name (sanitized against control chars/commas).
@@ -852,6 +881,9 @@ export function buildWasmCoverageMap(
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
     const pBody = primary.module.codes[ci]!;
+    if (selectedFuncIndex !== null && pBody.funcIndex !== selectedFuncIndex) {
+      continue;
+    }
     const iBody = interp.module.codes[ci]!;
     if (pBody.insns.length !== iBody.insns.length) {
       return {
