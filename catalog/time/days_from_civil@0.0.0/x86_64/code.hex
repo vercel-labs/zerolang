@@ -1,0 +1,32 @@
+0000: 48 89 f8                ; mov rax, rdi
+0003: 89 f1                   ; mov ecx, esi
+0005: 83 f9 02                ; cmp ecx, 2
+0008: 77 08                   ; ja m_gt_2
+000a: 48 ff c8                ; dec rax
+000d: 83 c1 09                ; add ecx, 9
+0010: eb 03                   ; jmp m_done
+0012: 83 e9 03                ; m_gt_2: sub ecx, 3
+0015: 48 05 00 09 3d 00       ; m_done: add rax, 4000000
+001b: 41 89 c0                ; mov r8d, eax
+001e: 41 b9 1f 85 eb 51       ; mov r9d, 0x51eb851f
+0024: 49 0f af c1             ; imul rax, r9
+0028: 48 c1 e8 27             ; shr rax, 39
+002c: 44 69 c8 90 01 00 00    ; imul r9d, eax, 400
+0033: 45 29 c8                ; sub r8d, r9d
+0036: 48 69 c0 b1 3a 02 00    ; imul rax, rax, 146097
+003d: 45 69 c8 6d 01 00 00    ; imul r9d, r8d, 365
+0044: 4c 01 c8                ; add rax, r9
+0047: 45 89 c1                ; mov r9d, r8d
+004a: 41 c1 e9 02             ; shr r9d, 2
+004e: 4c 01 c8                ; add rax, r9
+0051: 45 6b c0 29             ; imul r8d, r8d, 41
+0055: 41 c1 e8 0c             ; shr r8d, 12
+0059: 4c 29 c0                ; sub rax, r8
+005c: 69 c9 d3 03 00 00       ; imul ecx, ecx, 979
+0062: 83 c1 10                ; add ecx, 16
+0065: c1 e9 05                ; shr ecx, 5
+0068: 48 01 c8                ; add rax, rcx
+006b: 89 d1                   ; mov ecx, edx
+006d: 48 01 c8                ; add rax, rcx
+0070: 48 2d 7d 9c 1f 57       ; sub rax, 1461689469
+0076: c3                      ; ret
