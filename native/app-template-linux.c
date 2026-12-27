@@ -273,7 +273,13 @@ static void drain_audio(ZLHandle *a, uint64_t now_ns) {
     if (!a || !a->used || a->tag != ZL_HTAG_AUDIO || a->audio_rate == 0) return;
     if (now_ns <= a->audio_last_ns) return;
     uint64_t dt_ns = now_ns - a->audio_last_ns;
-    uint64_t drained = (dt_ns * (uint64_t)a->audio_rate) / 1000000000ULL;
+    /* Overflow-safe (dt_ns * audio_rate) / 1e9 via quotient+remainder split: */
+    uint64_t rate = (uint64_t)a->audio_rate;
+    uint64_t whole_s = dt_ns / 1000000000ULL;
+    uint64_t rem_ns = dt_ns % 1000000000ULL;
+    uint64_t drained = (whole_s > (uint64_t)a->audio_queued_frames)
+        ? (uint64_t)a->audio_queued_frames
+        : (whole_s * rate + (rem_ns * rate) / 1000000000ULL);
     if (drained > 0) {
         a->audio_queued_frames = (drained >= a->audio_queued_frames)
             ? 0U : (uint32_t)(a->audio_queued_frames - drained);
@@ -304,18 +310,23 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         g_guest_exit_code = (int)(a0 & 0xffU);
         _exit(g_guest_exit_code);
     case 1: { /* host_read(fd, buf, len) */
-        if (a0 != 0) return -EBADF;
+        int fd = (a0 == 0) ? STDIN_FILENO : -1;
+        if (fd < 0) {
+            ZLHandle *s = resolve_handle(a0, ZL_HTAG_FD);
+            if (!s || s->fd < 3) return -EBADF;
+            fd = s->fd;
+        }
         if (a2 > ZL_IO_MAX_BYTES) return -EINVAL;
         if (!guest_range_writable(a1, a2)) return -EFAULT;
         if (a2 == 0) return 0;
-        ssize_t n = read(STDIN_FILENO, (void *)(uintptr_t)a1, (size_t)a2);
+        ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
         return (n < 0) ? -errno : (int64_t)n;
     }
     case 2: { /* host_write(fd, buf, len) */
         int fd = (a0 == 1) ? STDOUT_FILENO : (a0 == 2) ? STDERR_FILENO : -1;
         if (fd < 0) {
             ZLHandle *s = resolve_handle(a0, ZL_HTAG_SAVE_FILE);
-            if (!s) return -EBADF;
+            if (!s || s->fd < 3) return -EBADF;
             fd = s->fd;
         }
         if (a2 > ZL_IO_MAX_BYTES) return -EINVAL;
@@ -324,9 +335,9 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
         return (n < 0) ? -errno : (int64_t)n;
     }
-    case 3: { /* host_close(h): strictly permits FILE/SAVE_FILE handles (refuses WINDOW/AUDIO with -EBADF). */
+    case 3: { /* host_close(h): strictly permits FILE/SAVE_FILE handles (refuses WINDOW/AUDIO/stdio with -EBADF). */
         ZLHandle *s = resolve_handle(a0, 0);
-        if (!s || (s->tag != ZL_HTAG_FD && s->tag != ZL_HTAG_SAVE_FILE)) return -EBADF;
+        if (!s || (s->tag != ZL_HTAG_FD && s->tag != ZL_HTAG_SAVE_FILE) || s->fd < 3) return -EBADF;
         int rc = 0;
         if (s->tag == ZL_HTAG_SAVE_FILE) {
             int fs_rc = fsync(s->fd);
@@ -387,6 +398,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     case 6: /* host_clock_ns() */
         return (int64_t)mono_ns();
     case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
+        if (a0 != 0 && !resolve_handle(a0, ZL_HTAG_WINDOW)) return -EBADF;
         if ((a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) != 0) return -EINVAL;
         uint64_t now = mono_ns();
         int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
@@ -434,6 +446,7 @@ __asm__(
     "  movq %rsi, %rdx\n"
     "  movq %rdi, %rsi\n"
     "  movq %r11, %rdi\n"
+    "  cld\n"                       /* SysV ABI requires DF=0 before entering C */
     "  call zl_host_dispatch\n"
     "  movq %rbx, %rsp\n"           /* restore guest rsp */
     "  popq %r15\n"
@@ -567,9 +580,14 @@ int main(void) {
     uint8_t *rodata_va  = core_va + ZL_CORE_MAX_BYTES;      /* core + 0x40000 */
     uint8_t *scratch_va = rodata_va + ZL_RODATA_MAX_BYTES;  /* core + 0x140000 */
 
+    size_t core_pg_len = (size_t)(((uint64_t)hdr.core_len + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL));
+    size_t rodata_pg_len = (hdr.rodata_len > 0U)
+        ? (size_t)(((uint64_t)hdr.rodata_len + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL))
+        : 0U;
+
     if (mprotect(thunks_va, ZL_THUNKS_BYTES, PROT_READ | PROT_WRITE) != 0 ||
-        mprotect(core_va, ZL_CORE_MAX_BYTES, PROT_READ | PROT_WRITE) != 0 ||
-        mprotect(rodata_va, ZL_RODATA_MAX_BYTES, PROT_READ | PROT_WRITE) != 0 ||
+        mprotect(core_va, core_pg_len, PROT_READ | PROT_WRITE) != 0 ||
+        (rodata_pg_len > 0U && mprotect(rodata_va, rodata_pg_len, PROT_READ | PROT_WRITE) != 0) ||
         mprotect(scratch_va, ZL_SCRATCH_BYTES, PROT_READ | PROT_WRITE) != 0) {
         free(pay_buf);
         return 3;
@@ -580,16 +598,18 @@ int main(void) {
         uint8_t *slot_va = core_va - (size_t)(16 * (s + 1));
         emit_x64_thunk(slot_va, s, (int)((g_slot_mask >> s) & 1ULL));
     }
+    /* Trap-pad the unused tail of the final code page (`0xCC` int3); unmapped pages stay PROT_NONE. */
+    memset(core_va, 0xCC, core_pg_len);
     memcpy(core_va, pay_buf + ZL_PAYLOAD_HDR_SIZE, hdr.core_len);
-    if (hdr.rodata_len > 0) {
+    if (hdr.rodata_len > 0U) {
         memcpy(rodata_va, pay_buf + ZL_PAYLOAD_HDR_SIZE + hdr.core_len, hdr.rodata_len);
     }
     free(pay_buf);
 
-    /* Enforce W^X strictly fail-closed! */
+    /* Enforce W^X strictly fail-closed! Unused tail pages of core & rodata remain PROT_NONE. */
     if (mprotect(thunks_va, ZL_THUNKS_BYTES, PROT_READ | PROT_EXEC) != 0 ||
-        mprotect(core_va, ZL_CORE_MAX_BYTES, PROT_READ | PROT_EXEC) != 0 ||
-        mprotect(rodata_va, ZL_RODATA_MAX_BYTES, PROT_READ) != 0) {
+        mprotect(core_va, core_pg_len, PROT_READ | PROT_EXEC) != 0 ||
+        (rodata_pg_len > 0U && mprotect(rodata_va, rodata_pg_len, PROT_READ) != 0)) {
         return 3;
     }
 

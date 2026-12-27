@@ -286,6 +286,75 @@ test("native/app-template-linux.c compiles cleanly with -Werror, refuses unpinne
     const secRun = runRepinned(rawPay, "app-sec-checks");
     assert.equal(secRun.status, 0, `runtime security checks failed (exit=${String(secRun.status)}): ${secRun.stderr}`);
     assert.equal(secRun.stdout, "", "host_write(&HostContext) must not leak any bytes to stdout");
+
+    // 7. Live negative handle/timer checks:
+    //    - host_timer_wait_until(bogus_win_h=0x05010000, 0, 0) -> -9 (-EBADF)
+    //    - host_timer_wait_until(0, 0, 0x80) -> -22 (-EINVAL)
+    //    - host_close(0x05010000) -> -9 (-EBADF)
+    const timerCore: number[] = [];
+    // host_timer_wait_until(0x05010000, 0, 0) -> expect -9
+    timerCore.push(0xbf, 0x00, 0x00, 0x01, 0x05); // mov edi, 0x05010000
+    timerCore.push(0x31, 0xf6, 0x31, 0xd2); // xor esi, esi; xor edx, edx
+    timerCore.push(...x64Call(timerCore.length, slotOffset(44)));
+    timerCore.push(0x48, 0x83, 0xf8, 0xf7); // cmp rax, -9
+    timerCore.push(0x0f, 0x85, 0, 0, 0, 0);
+    const tFail1 = timerCore.length - 4;
+    // host_timer_wait_until(0, 0, 0x80) -> expect -22
+    timerCore.push(0x31, 0xff, 0x31, 0xf6, 0xba, 0x80, 0x00, 0x00, 0x00);
+    timerCore.push(...x64Call(timerCore.length, slotOffset(44)));
+    timerCore.push(0x48, 0x83, 0xf8, 0xea); // cmp rax, -22
+    timerCore.push(0x0f, 0x85, 0, 0, 0, 0);
+    const tFail2 = timerCore.length - 4;
+    // host_close(0x05010000) -> expect -9
+    timerCore.push(0xbf, 0x00, 0x00, 0x01, 0x05);
+    timerCore.push(...x64Call(timerCore.length, slotOffset(3)));
+    timerCore.push(0x48, 0x83, 0xf8, 0xf7); // cmp rax, -9
+    timerCore.push(0x0f, 0x85, 0, 0, 0, 0);
+    const tFail3 = timerCore.length - 4;
+    timerCore.push(0x31, 0xff); // xor edi, edi
+    timerCore.push(...x64Call(timerCore.length, slotOffset(0)));
+    const tFailOff = timerCore.length;
+    timerCore.push(0xbf, 88, 0, 0, 0);
+    timerCore.push(...x64Call(timerCore.length, slotOffset(0)));
+    for (const p of [tFail1, tFail2, tFail3]) {
+      const rel = (tFailOff - (p + 4)) | 0;
+      timerCore[p] = rel & 0xff;
+      timerCore[p + 1] = (rel >>> 8) & 0xff;
+      timerCore[p + 2] = (rel >>> 16) & 0xff;
+      timerCore[p + 3] = (rel >>> 24) & 0xff;
+    }
+    const timerPay = new Uint8Array(72 + timerCore.length);
+    for (let i = 0; i < 8; i++) timerPay[i] = "ZLAPPV1\0".charCodeAt(i);
+    const tdv = new DataView(timerPay.buffer);
+    tdv.setUint32(8, 1, true);
+    tdv.setUint32(12, 0, true);
+    tdv.setUint32(16, (1 << 0) | (1 << 3), true);
+    tdv.setUint32(20, 1 << (44 - 32), true); // slot 44
+    tdv.setUint32(24, 0, true);
+    tdv.setUint32(28, timerCore.length, true);
+    tdv.setUint32(32, 0, true);
+    tdv.setUint32(36, 0, true);
+    const timerBody = Uint8Array.from(timerCore);
+    timerPay.set(createHash("sha256").update(timerBody).digest(), 40);
+    timerPay.set(timerBody, 72);
+    const timerRun = runRepinned(timerPay, "app-timer-handle-checks");
+    assert.equal(timerRun.status, 0, `timer/handle negative checks failed (exit=${String(timerRun.status)})`);
+
+    // 8. Live hardware PROT_NONE test: with rodata_len=0, reading core+0x40000 MUST fault with SIGSEGV!
+    //    mov eax, dword ptr [rip + (0x40000 - 6)] ; 8b 05 fa ff 03 00 ; xor edi, edi ; call host_exit(0)
+    const segvCore: number[] = [0x8b, 0x05, 0xfa, 0xff, 0x03, 0x00, 0x31, 0xff];
+    segvCore.push(...x64Call(segvCore.length, slotOffset(0)));
+    const segvPay = new Uint8Array(72 + segvCore.length);
+    for (let i = 0; i < 8; i++) segvPay[i] = "ZLAPPV1\0".charCodeAt(i);
+    const sdv = new DataView(segvPay.buffer);
+    sdv.setUint32(8, 1, true);
+    sdv.setUint32(16, 1 << 0, true);
+    sdv.setUint32(28, segvCore.length, true);
+    const segvBody = Uint8Array.from(segvCore);
+    segvPay.set(createHash("sha256").update(segvBody).digest(), 40);
+    segvPay.set(segvBody, 72);
+    const segvRun = runRepinned(segvPay, "app-rodata-prot-none");
+    assert.equal(segvRun.signal, "SIGSEGV", `unmapped rodata read must SIGSEGV, got status=${String(segvRun.status)} signal=${String(segvRun.signal)}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
