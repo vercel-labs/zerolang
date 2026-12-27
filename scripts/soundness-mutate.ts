@@ -18,6 +18,7 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  lstatSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -192,7 +193,15 @@ function buildIsolatedMirror(
     if (firstSeg !== undefined) {
       const topDst = join(mirrorDir, firstSeg);
       if (existsSync(topDst)) {
-        rmSync(topDst, { recursive: true, force: true });
+        try {
+          const stats = lstatSync(topDst);
+          if (stats.isSymbolicLink()) {
+            // Only remove if it's a symlink, not a directory with real files
+            rmSync(topDst);
+          }
+        } catch {
+          // Ignore errors reading symlink status
+        }
       }
     }
     ensureRealPath(testRel, false);
