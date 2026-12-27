@@ -116,10 +116,9 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
   const slotIds = new Set<string>();
   if (rawSlots === null || rawSlots.length === 0) {
     errors.push({ path: "slots", message: "slots must be a non-empty array" });
+  } else if (rawSlots.length > MAX_CLOSURE_SLOTS) {
+    errors.push({ path: "slots", message: `slots exceeds maximum of ${String(MAX_CLOSURE_SLOTS)}` });
   } else {
-    if (rawSlots.length > MAX_CLOSURE_SLOTS) {
-      errors.push({ path: "slots", message: `slots exceeds maximum of ${String(MAX_CLOSURE_SLOTS)}` });
-    }
     const expectedArchDir = arch !== null && arch.id === "linux-aarch64" ? "aarch64" : "x86_64";
     for (let i = 0; i < rawSlots.length; i++) {
       const p = `slots[${String(i)}]`;

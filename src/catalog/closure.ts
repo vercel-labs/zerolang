@@ -136,6 +136,14 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       message: closureLoaded.message,
     };
   }
+  if (closureLoaded.data.length > MAX_CLOSURE_BYTES) {
+    return {
+      ok: false,
+      code: "closure-invalid",
+      slot_id: null,
+      message: `${CLOSURE_FILENAME} (${String(closureLoaded.data.length)} B) exceeds ${String(MAX_CLOSURE_BYTES)} B cap`,
+    };
+  }
   const closureParsed = parseJson(closureLoaded.data.toString("utf8"));
   if (!closureParsed.ok) {
     return { ok: false, code: "closure-invalid", slot_id: null, message: closureParsed.message };
@@ -210,6 +218,14 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
         code: "closure-alternate-entry-disallowed",
         slot_id: slot.slot_id,
         message: `slot ${slot.slot_id} contract must declare allowed_entry_offsets: [0]`,
+      };
+    }
+    if (contract.verification_mode !== "self_verified") {
+      return {
+        ok: false,
+        code: "closure-unverified-slot",
+        slot_id: slot.slot_id,
+        message: `slot ${slot.slot_id} contract must declare verification_mode "self_verified"`,
       };
     }
     if (contract.rodata !== null) {
@@ -321,6 +337,14 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           code: "closure-undeclared-edge",
           slot_id: ls.spec.slot_id,
           message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}, which is not declared in closure.edges`,
+        };
+      }
+      if (!isCall) {
+        return {
+          ok: false,
+          code: "closure-non-call-cross-slot",
+          slot_id: ls.spec.slot_id,
+          message: `slot ${ls.spec.slot_id} performs a non-call cross-slot branch to ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}`,
         };
       }
       const entryOff = targetVa - hitSlot.entryVa;

@@ -693,4 +693,38 @@ test("validateClosureManifest stops before graph walk on oversized/undeclared ed
       assert.equal(cycRes.errors.some((e) => e.message.includes("closure-cycle")), true);
     }
   }
+
+  // Oversized slots array (5,000 entries) stops immediately without walking or sorting slots.
+  const hugeSlots: Record<string, unknown>[] = [];
+  for (let i = 0; i < 5000; i++) {
+    hugeSlots.push({
+      slot_id: `s${String(i)}`,
+      offset: i * 16,
+      capacity: 16,
+      code_hex: `src/x86_64/s${String(i)}.hex`,
+      contract: `contracts/s${String(i)}.json`,
+      entry_offsets: [0],
+    });
+  }
+  const hugeSlotsRaw = parseJson(
+    JSON.stringify({
+      schema: CLOSURE_SCHEMA,
+      id: "demo/huge_slots",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      base_va: 0x401000,
+      total_bytes: 0x1000,
+      slots: hugeSlots,
+      edges: [],
+    }),
+  );
+  assert.equal(hugeSlotsRaw.ok, true);
+  if (hugeSlotsRaw.ok) {
+    const hugeSlotsRes = validateClosureManifest(hugeSlotsRaw.value);
+    assert.equal(hugeSlotsRes.ok, false);
+    if (!hugeSlotsRes.ok) {
+      assert.equal(hugeSlotsRes.errors.length, 1);
+      assert.match(hugeSlotsRes.errors[0]!.message, /exceeds maximum/);
+    }
+  }
 });
