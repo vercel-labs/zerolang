@@ -476,6 +476,7 @@ function scanPltAndGotCalls(
   const symStats = new Map<string, { viaPlt: boolean; viaGot: boolean; count: number; implied: string[]; forbidden: boolean }>();
   const condSet = new Set<string>();
   const forbSet = new Set<string>();
+  let hitCallCap = false;
 
   const recordCall = (va: number, fileOff: number, targetSym: string, via: "plt" | "got"): void => {
     const caller = findEnclosingSymbol(elf.symbols, va);
@@ -485,6 +486,7 @@ function scanPltAndGotCalls(
       if (!callerMatch && !targetMatch) return;
     }
     if (pltCalls.length >= MAX_PLT_CALL_SITES) {
+      hitCallCap = true;
       pltTruncated = true;
       return;
     }
@@ -533,7 +535,7 @@ function scanPltAndGotCalls(
   }
   execSegSpans.sort((a, b) => (a.fileOffset !== b.fileOffset ? a.fileOffset - b.fileOffset : b.fileSize - a.fileSize));
   let maxSegFileEnd = 0;
-  for (let s = 0; s < execSegSpans.length && !pltTruncated; s++) {
+  for (let s = 0; s < execSegSpans.length && !hitCallCap; s++) {
     const seg = execSegSpans[s]!;
     const segEnd = seg.fileOffset + seg.fileSize;
     if (segEnd <= maxSegFileEnd) continue;
@@ -553,7 +555,7 @@ function scanPltAndGotCalls(
     maxSegFileEnd = start + len;
 
     if (elf.target === "linux-x86_64") {
-      for (let i = 0; i < len && !pltTruncated; i++) {
+      for (let i = 0; i < len && !hitCallCap; i++) {
         const va = baseVa + i;
         if (inPltSection(va)) continue;
         const b0 = elfBytes[start + i] as number;
@@ -577,7 +579,7 @@ function scanPltAndGotCalls(
         }
       }
     } else if (elf.target === "linux-aarch64") {
-      for (let i = 0; i + 4 <= len && !pltTruncated; i += 4) {
+      for (let i = 0; i + 4 <= len && !hitCallCap; i += 4) {
         const va = baseVa + i;
         if (inPltSection(va)) continue;
         const w = readU32Le(elfBytes, start + i);
