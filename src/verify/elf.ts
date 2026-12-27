@@ -3741,11 +3741,11 @@ function parseGnuPropertyNoteBytes(
     };
   }
   const end = start + size;
-  if (size < 16 || end > image.length || size % 4 !== 0) {
+  if (size < 16 || end > image.length || size % 8 !== 0) {
     return {
       ok: false,
       offset: start,
-      message: "PT_GNU_PROPERTY note must be at least 16 bytes, aligned, and inside the image",
+      message: "PT_GNU_PROPERTY note must be at least 16 bytes, 8-byte aligned, and inside the image",
     };
   }
   let pos = start;
@@ -4030,6 +4030,9 @@ export function verifyElfHardening(
     });
 
     if (pType === PT_INTERP) {
+      if (base.elf.hardening.has_interp === true) {
+        return refuse("elf-program-header", "the image has more than one PT_INTERP header", at, "program headers");
+      }
       base.elf.hardening.has_interp = true;
       if (pFilesz > 0 && pOffset <= image.length && pFilesz <= image.length - pOffset) {
         const cap = pFilesz < MAX_HARDENING_INTERP_BYTES ? pFilesz : MAX_HARDENING_INTERP_BYTES;
@@ -4184,11 +4187,16 @@ export function verifyElfHardening(
         }
       }
     }
+    const dynCovered =
+      dynamicHeader === null ||
+      (dynInLoad &&
+        dynamicHeader.vaddr >= relroStart &&
+        dynamicHeader.vaddr + dynamicHeader.memorySize <= relroEnd);
     const gotCovered =
       pltGotVa !== null
         ? pltGotVa >= relroStart && pltGotVa <= Number.MAX_SAFE_INTEGER - 8 && pltGotVa + 8 <= relroEnd
         : !hasJmpRel;
-    if (containedInWritableLoad && gotCovered) {
+    if (containedInWritableLoad && dynCovered && gotCovered) {
       base.elf.hardening.relro = bindNow ? "full" : "partial";
     } else if (containedInWritableLoad) {
       base.elf.hardening.relro = "partial";

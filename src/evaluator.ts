@@ -1870,7 +1870,7 @@ function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
     if (stat.size > maxBytes) {
       return { ok: false, kind: "too-large", size: stat.size };
     }
-    let cap = stat.size > 0 ? Math.min(stat.size, maxBytes) : Math.min(65536, maxBytes);
+    let cap = Math.min(maxBytes, 65536);
     let out = new Uint8Array(cap);
     let total = 0;
     const probe = Buffer.alloc(1);
@@ -1924,7 +1924,7 @@ function readHexFileStreamingToUint8(
       return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(maxHexSourceBytes)}-byte bound` };
     }
     const chunk = Buffer.alloc(65536);
-    let cap = Math.min(maxDecodedBytes, Math.max(4096, Math.ceil(stat.size / 2)));
+    let cap = Math.min(maxDecodedBytes, 4096);
     let out = new Uint8Array(cap);
     let outLen = 0;
     let totalSrc = 0;
