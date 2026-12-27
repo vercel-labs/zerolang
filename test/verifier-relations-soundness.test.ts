@@ -388,3 +388,81 @@ test("an AArch64 UXTW index is never swapped into the base-pointer position", ()
   assert.equal(res.ok, false, "a zero-extended 32-bit pointer index must not be read as a full X pointer");
   if (!res.ok) assert.equal(res.code, "illegal-memory-access");
 });
+
+test("signed bounds refinement honors (or drops) MOV flag-rewrite offsets", () => {
+  // x86-64 LEAF_PROFILE: rdi = buf, rsi = L in [0, 4096].
+  //   00: 48 83 fe 0b           cmp rsi, 11
+  //   04: 72 24                 jb out                ; L >= 11
+  //   06: 49 c7 c2 ff ff ff ff  mov r10, -1           ; SInt64[-1, -1]
+  //   0d: 48 83 fe 14           cmp rsi, 20
+  //   11: 74 04                 je joined
+  //   13: 49 83 c2 0b           add r10, 11           ; Int[10, 10]
+  //   joined (17):                                    ; r10 = SInt64[-1, 10]
+  //   17: 0f b6 07              movzx eax, byte [rdi] ; Int[0, 255]
+  //   1a: 4c 8d 48 0a           lea r9, [rax + 10]    ; Int[10, 265], regDiff(rax, r9) = -10
+  //   1e: 4c 39 d0              cmp rax, r10          ; cmp64(rax, SInt64[-1, 10])
+  //   21: 4c 89 c8              mov rax, r9           ; flags.lhs = { reg: rax, offset: -10 }
+  //   24: 7f 04                 jg out                ; fallthrough jle: v_before(rax) <= 10 => rax <= 20
+  //   26: 0f b6 04 07           movzx eax, byte [rdi + rax] ; for L=11, buf[0]=10: reads buf[20] (9 B OOB!)
+  //   out (2a):
+  //   2a: c3                    ret
+  const prog = [
+    "48 83 fe 0b",
+    "72 24",
+    "49 c7 c2 ff ff ff ff",
+    "48 83 fe 14",
+    "74 04",
+    "49 83 c2 0b",
+    "0f b6 07",
+    "4c 8d 48 0a",
+    "4c 39 d0",
+    "4c 89 c8",
+    "7f 04",
+    "0f b6 04 07",
+    "c3",
+  ].join(" ");
+  const res = verifyLeaf(hexOf(prog), LEAF_PROFILE);
+  assert.equal(res.ok, false, "signed branch refinement must not ignore MOV flag-rewrite offset on rax");
+  if (!res.ok) assert.equal(res.code, "illegal-memory-access");
+});
+
+test("sum-relation join drops modDiff when incoming paths have different slacks", () => {
+  // x86-64 LEAF_PROFILE: rdi = buf, rsi = L in [0, 4096].
+  //   00: 48 83 fe 04          cmp rsi, 4
+  //   04: 72 25                jb out            ; L >= 4
+  //   06: 48 89 f1             mov rcx, rsi
+  //   09: 48 83 e1 fc          and rcx, -4       ; rcx = L & ~3 (align >= 4, <= L)
+  //   0d: 48 89 f2             mov rdx, rsi
+  //   10: 48 83 e2 03          and rdx, 3        ; adds regSumLen(rcx, rdx, slack=0, modDiff=4)
+  //   14: 48 85 d2             test rdx, rdx
+  //   17: 75 12                jnz out           ; rdx == 0, L % 4 == 0
+  //   19: 48 83 fe 08          cmp rsi, 8
+  //   1d: 74 04                je skip_dec       ; path A: slack = 0, modDiff = 4
+  //   1f: 48 83 e9 01          sub rcx, 1        ; path B (e.g. L=4): rcx = 3 = L-1, slack = -1
+  //   skip_dec (23):                             ; join: slacks differ (0 vs -1) -> MUST drop modDiff!
+  //   23: 48 39 f1             cmp rcx, rsi
+  //   26: 74 03                je out            ; for L=4: 3 != 4 falls through!
+  //   28: 8b 04 0f             mov eax, [rdi + rcx] ; 4-byte read at buf[3..6] on 4-byte buf (3 B OOB!)
+  //   out (2b):
+  //   2b: c3                   ret
+  const prog = [
+    "48 83 fe 04",
+    "72 25",
+    "48 89 f1",
+    "48 83 e1 fc",
+    "48 89 f2",
+    "48 83 e2 03",
+    "48 85 d2",
+    "75 12",
+    "48 83 fe 08",
+    "74 04",
+    "48 83 e9 01",
+    "48 39 f1",
+    "74 03",
+    "8b 04 0f",
+    "c3",
+  ].join(" ");
+  const res = verifyLeaf(hexOf(prog), LEAF_PROFILE);
+  assert.equal(res.ok, false, "sum-relation join across differing slacks must drop modDiff and refuse OOB 4-byte load");
+  if (!res.ok) assert.equal(res.code, "illegal-memory-access");
+});
