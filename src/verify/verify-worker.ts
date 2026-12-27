@@ -84,12 +84,17 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
   if (roArr !== null) {
     for (let i = 0; i < roArr.length; i++) {
       const roObj = asObj(roArr[i]!);
-      if (roObj === null) continue;
+      if (roObj === null) {
+        writeWorkerResponse(data, "", false);
+        return;
+      }
       const vaddr = asSafeInt(objGet(roObj, "vaddr"));
       const fileOffset = asSafeInt(objGet(roObj, "fileOffset"));
       const size = asSafeInt(objGet(roObj, "size"));
-      if (vaddr === null || fileOffset === null || size === null) continue;
-      if (fileOffset < 0 || size < 0 || fileOffset + size > inView.length) continue;
+      if (vaddr === null || fileOffset === null || size === null || fileOffset < 0 || size < 0 || fileOffset + size > inView.length) {
+        writeWorkerResponse(data, "", false);
+        return;
+      }
       const sliceBytes: number[] = new Array<number>(size);
       for (let b = 0; b < size; b++) {
         sliceBytes[b] = inView[fileOffset + b] as number;
@@ -104,13 +109,19 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
   if (targetsArr !== null) {
     for (let i = 0; i < targetsArr.length; i++) {
       const tObj = asObj(targetsArr[i]!);
-      if (tObj === null) continue;
+      if (tObj === null) {
+        writeWorkerResponse(data, "", false);
+        return;
+      }
       const rangeId = asString(objGet(tObj, "rangeId"));
       const entryVa = asSafeInt(objGet(tObj, "entryVa"));
       const allowedArr = asArr(objGet(tObj, "allowedOffsets"));
       const calleesArr = asArr(objGet(tObj, "callees"));
       const contractVal = objGet(tObj, "contract");
-      if (rangeId === null || entryVa === null || contractVal === null) continue;
+      if (rangeId === null || entryVa === null || contractVal === null) {
+        writeWorkerResponse(data, "", false);
+        return;
+      }
       const validated = validateContract(contractVal);
       if (!validated.ok) {
         writeWorkerResponse(data, "", false);
