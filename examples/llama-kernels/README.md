@@ -12,7 +12,7 @@ Verify the `.hex` kernels and run the Tier-2 Z3 fragment proofs:
 node examples/llama-kernels/verify.ts
 ```
 
-Build stock and patched `llama.cpp` in a temporary directory, verify greedy token parity, and benchmark decode (`tg128`) and prefill (`pp512`):
+Build stock and patched `llama.cpp` in a private per-user cache directory (`0700`), verify greedy token parity, and benchmark decode (`tg128`) and prefill (`pp512`):
 
 ```sh
 bash examples/llama-kernels/bench.sh

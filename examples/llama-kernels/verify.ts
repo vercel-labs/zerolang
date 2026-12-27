@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -201,4 +202,53 @@ if (z3Available) {
   console.log("PASS Z3 SMT fragment proof + negative mutation refutation");
 } else {
   console.log("SKIP Z3 SMT fragment proof (z3 not on PATH; set ZERO_REQUIRE_Z3=1 to fail closed)");
+}
+
+// Security regression checks for bench.sh workdir ownership, mode, symlink, and pinned-commit validation
+{
+  const benchSh = join(HERE, "bench.sh");
+  const rootTmp = mkdtempSync(join(tmpdir(), "zl-llama-sec-"));
+  try {
+    // 1. Private 0700 user-owned directory passes
+    const goodDir = join(rootTmp, "good");
+    mkdirSync(goodDir, { mode: 0o700 });
+    chmodSync(goodDir, 0o700);
+    const okRes = spawnSync("bash", [benchSh, "--workdir", goodDir, "--validate-only"], { encoding: "utf8" });
+    assert.equal(okRes.status, 0, `expected private 0700 workdir to pass: ${okRes.stderr}`);
+
+    // 2. Group/world-writable directory is refused fail-closed
+    const wideDir = join(rootTmp, "wide");
+    mkdirSync(wideDir, { mode: 0o777 });
+    chmodSync(wideDir, 0o777);
+    const wideRes = spawnSync("bash", [benchSh, "--workdir", wideDir, "--validate-only"], { encoding: "utf8" });
+    assert.notEqual(wideRes.status, 0, "group/world-writable workdir must be refused");
+    assert.match(wideRes.stderr, /group\/world-writable/i);
+
+    // 3. Symlink workdir is refused fail-closed
+    const linkDir = join(rootTmp, "link");
+    symlinkSync(goodDir, linkDir);
+    const linkRes = spawnSync("bash", [benchSh, "--workdir", linkDir, "--validate-only"], { encoding: "utf8" });
+    assert.notEqual(linkRes.status, 0, "symlink workdir must be refused");
+    assert.match(linkRes.stderr, /symlink/i);
+
+    // 4. Pre-existing checkout at wrong commit SHA is refused before building
+    const badRepoParent = join(rootTmp, "badrepo");
+    mkdirSync(badRepoParent, { mode: 0o700 });
+    chmodSync(badRepoParent, 0o700);
+    const fakePatch = join(badRepoParent, "llama-patched");
+    mkdirSync(fakePatch, { mode: 0o700 });
+    execFileSync("git", ["init", "-q", fakePatch]);
+    execFileSync("git", ["-C", fakePatch, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", fakePatch, "config", "user.name", "Test"]);
+    writeFileSync(join(fakePatch, "README.md"), "fake\n");
+    execFileSync("git", ["-C", fakePatch, "add", "README.md"]);
+    execFileSync("git", ["-C", fakePatch, "commit", "-q", "-m", "fake"]);
+    const shaRes = spawnSync("bash", [benchSh, "--workdir", badRepoParent, "--validate-only"], { encoding: "utf8" });
+    assert.notEqual(shaRes.status, 0, "unpinned llama-patched commit must be refused");
+    assert.match(shaRes.stderr, /expected pinned commit/i);
+
+    console.log("PASS bench.sh workdir security checks (0700 ok, 0777/symlink/unpinned-SHA refused)");
+  } finally {
+    rmSync(rootTmp, { recursive: true, force: true });
+  }
 }

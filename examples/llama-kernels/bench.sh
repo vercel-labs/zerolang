@@ -4,11 +4,13 @@ set -euo pipefail
 # One-command verification, build, greedy parity, and paired benchmark against stock llama.cpp.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-WORKDIR="/tmp/zl-llama-kernels"
+LLAMA_COMMIT="0376b39f91ade6d482b3a863771cb18114c6fa9e"
+WORKDIR=""
 QUANT="q4_0"
 MODEL=""
 THREADS=8
 PAIRS=5
+VALIDATE_ONLY=0
 PROMPT="Explain why deterministic verification of machine code matters in systems engineering."
 
 while [[ $# -gt 0 ]]; do
@@ -18,13 +20,91 @@ while [[ $# -gt 0 ]]; do
     --model) MODEL="$2"; shift 2 ;;
     --threads) THREADS="$2"; shift 2 ;;
     --pairs) PAIRS="$2"; shift 2 ;;
+    --validate-only) VALIDATE_ONLY=1; shift ;;
     -h|--help)
-      echo "Usage: bash examples/llama-kernels/bench.sh [--quant q4_0|q8_0] [--model <gguf>] [--threads N] [--pairs N] [--workdir <dir>]"
+      echo "Usage: bash examples/llama-kernels/bench.sh [--quant q4_0|q8_0] [--model <gguf>] [--threads N] [--pairs N] [--workdir <dir>] [--validate-only]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+umask 077
+
+validate_private_dir() {
+  python3 - "$1" << 'PY'
+import os, stat, sys
+p = sys.argv[1]
+st = os.lstat(p)
+if stat.S_ISLNK(st.st_mode):
+    raise SystemExit(f"FATAL: refusing symlink directory: {p}")
+if not stat.S_ISDIR(st.st_mode):
+    raise SystemExit(f"FATAL: path is not a directory: {p}")
+if st.st_uid != os.getuid():
+    raise SystemExit(f"FATAL: refusing directory not owned by current user (uid={st.st_uid}): {p}")
+if (st.st_mode & 0o022) != 0:
+    raise SystemExit(f"FATAL: refusing group/world-writable directory (mode={oct(stat.S_IMODE(st.st_mode))}): {p}")
+PY
+}
+
+verify_checkout() {
+  local dir="$1"
+  local kind="$2"
+  validate_private_dir "$dir"
+  if [[ ! -d "$dir/.git" || -L "$dir/.git" ]]; then
+    echo "FATAL: $dir is not a real git checkout" >&2
+    exit 1
+  fi
+  local got_sha
+  got_sha="$(git -C "$dir" rev-parse --verify HEAD)"
+  if [[ "$got_sha" != "$LLAMA_COMMIT" ]]; then
+    echo "FATAL: $dir is at commit $got_sha, expected pinned commit $LLAMA_COMMIT" >&2
+    exit 1
+  fi
+  python3 - "$dir" "$kind" << 'PY'
+import subprocess, sys
+d, kind = sys.argv[1], sys.argv[2]
+out = subprocess.check_output(["git", "-C", d, "status", "--porcelain", "-uall"], text=True)
+allowed = set() if kind == "stock" else {
+    "ggml/src/ggml-cpu/CMakeLists.txt",
+    "ggml/src/ggml-cpu/ggml-cpu.cpp",
+    "ggml/src/ggml-cpu/zl_llama_hook.cpp",
+    "ggml/src/ggml-cpu/zl_llama_kernels.h",
+    "ggml/src/ggml-cpu/zl_llama_kernel_dir.h",
+}
+for line in out.splitlines():
+    if not line.strip():
+        continue
+    rel = line[3:].strip()
+    if rel not in allowed:
+        raise SystemExit(f"FATAL: unexpected modified/untracked file in {kind} checkout ({d}): {rel}")
+PY
+}
+
+if [[ -z "$WORKDIR" ]]; then
+  if [[ -n "${XDG_CACHE_HOME:-}" ]]; then
+    WORKDIR="${XDG_CACHE_HOME}/zl-llama-kernels"
+  elif [[ -n "${HOME:-}" ]]; then
+    WORKDIR="${HOME}/.cache/zl-llama-kernels"
+  else
+    WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/zl-llama-kernels.XXXXXX")"
+  fi
+fi
+
+if [[ ! -e "$WORKDIR" && ! -L "$WORKDIR" ]]; then
+  mkdir -p -m 0700 "$WORKDIR"
+fi
+validate_private_dir "$WORKDIR"
+
+STOCK_SRC="${WORKDIR}/llama-stock"
+PATCH_SRC="${WORKDIR}/llama-patched"
+
+if [[ "$VALIDATE_ONLY" -eq 1 ]]; then
+  [[ -e "$STOCK_SRC" || -L "$STOCK_SRC" ]] && verify_checkout "$STOCK_SRC" stock
+  [[ -e "$PATCH_SRC" || -L "$PATCH_SRC" ]] && verify_checkout "$PATCH_SRC" patched
+  echo "PASS workdir validation: ${WORKDIR}"
+  exit 0
+fi
 
 case "$QUANT" in
   q4_0)
@@ -44,8 +124,6 @@ esac
 echo "=== 1. Verify .hex kernels ==="
 (cd "$REPO_ROOT" && node examples/llama-kernels/verify.ts)
 
-mkdir -p "$WORKDIR"
-
 if [[ -z "$MODEL" ]]; then
   MODEL="${WORKDIR}/${MODEL_FILE}"
   if [[ ! -f "$MODEL" ]]; then
@@ -55,20 +133,21 @@ if [[ -z "$MODEL" ]]; then
   fi
 fi
 
-STOCK_SRC="${WORKDIR}/llama-stock"
-PATCH_SRC="${WORKDIR}/llama-patched"
 STOCK_BLD="${WORKDIR}/build-stock"
 PATCH_BLD="${WORKDIR}/build-patched"
 
 echo "=== 3. Prepare pinned llama.cpp checkouts ==="
-if [[ ! -d "$PATCH_SRC/.git" ]]; then
+if [[ ! -e "$PATCH_SRC" && ! -L "$PATCH_SRC" ]]; then
   bash "${SCRIPT_DIR}/apply-patch.sh" --llama-dir "$PATCH_SRC"
 fi
-if [[ ! -d "$STOCK_SRC/.git" ]]; then
+verify_checkout "$PATCH_SRC" patched
+
+if [[ ! -e "$STOCK_SRC" && ! -L "$STOCK_SRC" ]]; then
   git clone --no-hardlinks "$PATCH_SRC" "$STOCK_SRC"
-  git -C "$STOCK_SRC" checkout --force --detach HEAD
+  git -C "$STOCK_SRC" checkout --force --detach "$LLAMA_COMMIT"
   git -C "$STOCK_SRC" clean -fd
 fi
+verify_checkout "$STOCK_SRC" stock
 
 NPROC="$(nproc 2>/dev/null || echo 4)"
 CMAKE_COMMON=(
