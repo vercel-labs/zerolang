@@ -5756,17 +5756,17 @@ static int is_allowed_dynamic_interp(const char *interp) {
 
 static int install_dyn_pie_arch_seccomp(void) {
   /* Kernel-enforced architecture lock + SECCOMP_RET_TRACE installed AFTER parent attaches
-   * PTRACE_O_TRACESECCOMP and BEFORE execveat: kills any 32-bit compat (int 0x80) or x32 ABI
-   * syscall with SECCOMP_RET_KILL_PROCESS, and traps EVERY native syscall entry in the parent
-   * via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
+   * PTRACE_O_TRACESECCOMP and BEFORE execveat: traps any 32-bit compat (int 0x80) or x32 ABI
+   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), and traps EVERY native
+   * syscall entry in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
   struct sock_filter filter[] = {
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
 #ifdef __x86_64__
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
       BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
 #endif
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
   };
