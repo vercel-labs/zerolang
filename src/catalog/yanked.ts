@@ -36,10 +36,9 @@ export const YANKED_FILENAME = "yanked.json";
 export const MAX_YANKED_ENTRIES = 4096;
 export const MAX_YANKED_BYTES = 1024 * 1024;
 
-const YANKED_OPEN_FLAGS: number =
-  constants.O_RDONLY |
-  (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
-  (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+const YANKED_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const YANKED_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const YANKED_OPEN_FLAGS: number = constants.O_RDONLY | YANKED_O_NOFOLLOW | YANKED_O_NONBLOCK;
 
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const ROUTINE_ID_RE = /^[a-z][a-z0-9_-]*\/[a-z][a-z0-9_]*$/;
