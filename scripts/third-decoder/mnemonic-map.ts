@@ -1,0 +1,181 @@
+/**
+ * Standalone x86-64 Zydis mnemonic-to-class mapping for `scripts/third-decoder/compare.ts`.
+ *
+ * Intentionally independent of `src/verify/cross-check.ts` so a bug in the in-process
+ * cross-check table cannot mask a disagreement against the outside Zydis decoder (`FB2-15`).
+ */
+
+type MnemonicGroup = { readonly opClass: string; readonly prefixes: readonly string[] };
+
+const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
+  { opClass: "movzx", prefixes: ["movzx"] },
+  { opClass: "movsx", prefixes: ["movsx"] },
+  { opClass: "mov", prefixes: ["mov"] },
+  { opClass: "lea", prefixes: ["lea"] },
+  { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
+  { opClass: "cmp", prefixes: ["cmp"] },
+  { opClass: "test", prefixes: ["test"] },
+  { opClass: "imul", prefixes: ["imul"] },
+  { opClass: "mul", prefixes: ["mul"] },
+  { opClass: "idiv", prefixes: ["idiv"] },
+  { opClass: "div", prefixes: ["div"] },
+  { opClass: "incdec", prefixes: ["inc", "dec"] },
+  { opClass: "unary", prefixes: ["not", "neg"] },
+  { opClass: "shift", prefixes: ["shl", "sal", "shr", "sar"] },
+  { opClass: "setcc", prefixes: ["set"] },
+  { opClass: "cmovcc", prefixes: ["cmov"] },
+  { opClass: "jmp", prefixes: ["jmp"] },
+  { opClass: "jcc", prefixes: ["j"] },
+  { opClass: "call", prefixes: ["call"] },
+  { opClass: "push", prefixes: ["push"] },
+  { opClass: "pop", prefixes: ["pop"] },
+  { opClass: "ret", prefixes: ["ret"] },
+  { opClass: "nop", prefixes: ["nop"] },
+  { opClass: "xchg", prefixes: ["xchg"] },
+  { opClass: "cdq", prefixes: ["cdq", "cqo", "cwd"] },
+  { opClass: "syscall", prefixes: ["syscall"] },
+  {
+    opClass: "sse_mov",
+    prefixes: [
+      "movaps", "movups", "movapd", "movupd", "movss", "movsd",
+      "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
+      "movmskps", "movdqa", "movdqu", "movd", "movq", "lddqu",
+    ],
+  },
+  {
+    opClass: "sse_arith",
+    prefixes: [
+      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+      "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
+      "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
+      "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+      "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
+      "pabsb", "pabsw", "pabsd",
+      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld",
+    ],
+  },
+  {
+    opClass: "sse_bitwise",
+    prefixes: ["andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd", "pandn", "pand", "por", "pxor"],
+  },
+  {
+    opClass: "sse_cmp",
+    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq", "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq", "ptest"],
+  },
+  {
+    opClass: "sse_shuffle",
+    prefixes: [
+      "shufps", "unpcklps", "unpckhps",
+      "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+      "pshufd", "pshuflw", "pshufhw", "pshufb",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw",
+    ],
+  },
+  {
+    opClass: "sse_shift",
+    prefixes: ["pslldq", "psrldq", "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad"],
+  },
+  { opClass: "sse_bitmask", prefixes: ["pmovmskb"] },
+  {
+    opClass: "sse_cvt",
+    prefixes: [
+      "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+      "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
+    ],
+  },
+  { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  { opClass: "crc32", prefixes: ["crc32"] },
+  { opClass: "rotate", prefixes: ["rol", "ror"] },
+  { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
+  { opClass: "popcnt", prefixes: ["popcnt"] },
+  { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
+  { opClass: "bswap", prefixes: ["bswap"] },
+  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std", "cmc", "pushf", "popf"] },
+  { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
+  { opClass: "pause", prefixes: ["pause"] },
+  { opClass: "cet_endbr", prefixes: ["endbr64"] },
+  { opClass: "cpuid", prefixes: ["cpuid"] },
+  { opClass: "xgetbv", prefixes: ["xgetbv"] },
+  { opClass: "xadd", prefixes: ["xadd"] },
+  { opClass: "cmpxchg", prefixes: ["cmpxchg"] },
+  { opClass: "avx_bitwise", prefixes: ["vpandn", "vpand", "vpor", "vpxor"] },
+  { opClass: "avx_cmp", prefixes: ["vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq", "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq", "vptest"] },
+  {
+    opClass: "avx_shuffle",
+    prefixes: [
+      "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+      "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+      "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vperm2i128", "vpermq", "vpermd", "vinserti128",
+    ],
+  },
+  {
+    opClass: "avx_arith",
+    prefixes: [
+      "vpaddb", "vpaddw", "vpaddd", "vpaddq", "vpaddusb", "vpaddusw", "vpaddsb", "vpaddsw",
+      "vpsubb", "vpsubw", "vpsubd", "vpsubq", "vpsubusb", "vpsubusw", "vpsubsb", "vpsubsw",
+      "vpminub", "vpmaxub", "vpminsw", "vpmaxsw", "vpminsb", "vpminsd", "vpminuw", "vpminud",
+      "vpmaxsb", "vpmaxsd", "vpmaxuw", "vpmaxud", "vpmullw", "vpmulld", "vpmuludq", "vpmaddwd",
+      "vpmaddubsw", "vpsadbw", "vpabsb", "vpabsw", "vpabsd", "vpavgb", "vpavgw",
+    ],
+  },
+  { opClass: "avx_pack", prefixes: ["vpacksswb", "vpackssdw", "vpackuswb", "vpackusdw"] },
+  {
+    opClass: "avx_shift",
+    prefixes: [
+      "vpsllw", "vpslld", "vpsllq", "vpsrlw", "vpsrld", "vpsrlq",
+      "vpsraw", "vpsrad", "vpslldq", "vpsrldq",
+      "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+    ],
+  },
+  { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
+  { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
+  { opClass: "avx_extract", prefixes: ["vextracti128"] },
+  { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
+  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx"] },
+  { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
+  { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
+  { opClass: "evex_fp_arith", prefixes: ["vmulps", "vfmadd231ps"] },
+  { opClass: "evex_cvt", prefixes: ["vcvtph2ps", "vcvtdq2ps"] },
+  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsrldq", "vpsllvd"] },
+  { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
+  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
+  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
+  {
+    opClass: "evex_cmp",
+    prefixes: [
+      "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
+      "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
+      "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
+      "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+    ],
+  },
+  { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
+  { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
+];
+
+export function classifyZydisMnemonic(mnemonic: string, isEvex: boolean, hasXmmOperand: boolean): string {
+  const lower = mnemonic.trim().toLowerCase();
+  if (lower.length === 0) return "";
+  let bestClass = lower;
+  let bestLength = 0;
+  for (const entry of X64_OUTSIDE_GROUPS) {
+    if (entry.opClass.startsWith("avx_") && isEvex) continue;
+    if (entry.opClass.startsWith("evex_") && !isEvex) continue;
+    if (entry.opClass === "string" && hasXmmOperand) continue;
+    if (entry.opClass.startsWith("sse_") && !hasXmmOperand && (lower === "movsd" || lower === "cmpsd")) continue;
+    for (const prefix of entry.prefixes) {
+      if (lower.startsWith(prefix) && prefix.length > bestLength) {
+        bestClass = entry.opClass;
+        bestLength = prefix.length;
+      }
+    }
+  }
+  return bestClass;
+}
