@@ -481,7 +481,12 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass;
     const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
     if (theirClass !== expectedClass) {
       out.push({

@@ -1279,7 +1279,12 @@ function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrF
   return fail(cur, offset, "three-byte opcode 0f 3a " + op3.toString(16) + " is not a form this decoder knows");
 }
 
-function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFailure {
+function decodeVectorOracle(
+  cur: Cursor,
+  offset: number,
+  lead: number,
+  segPrefix?: "fs" | "gs",
+): InsnOrFailure {
   const st: VecRead = {
     map: 1,
     pp: 0,
@@ -1374,6 +1379,7 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   }
 
   const p = vecRex(st);
+  if (segPrefix !== undefined) p.segPrefix = segPrefix;
   const memSize = vecBytes(st.ll);
   const layout = form.layout;
   const modrmAt = cur.pos;
@@ -2219,7 +2225,7 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
     if (rex.op16 || rex.f3 || rex.f2 || rex.present || rex.lock) {
       return fail(cur, offset, "a legacy prefix or REX byte before a VEX or EVEX encoding is not valid");
     }
-    return decodeVectorOracle(cur, offset, op);
+    return decodeVectorOracle(cur, offset, op, rex.segPrefix);
   }
 
   if (op === 0x0f) {
