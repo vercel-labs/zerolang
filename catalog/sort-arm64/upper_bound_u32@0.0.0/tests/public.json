@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "ptr": ""
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0,
+        "target": 5
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "before_all",
+      "buffers": {
+        "ptr": "0a000000140000001e000000"
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 3,
+        "target": 5
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "past_dups",
+      "buffers": {
+        "ptr": "0a0000001400000014000000140000001e000000"
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 5,
+        "target": 20
+      },
+      "returns": {
+        "index": 4
+      }
+    },
+    {
+      "name": "between",
+      "buffers": {
+        "ptr": "0a000000140000001e000000"
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 3,
+        "target": 25
+      },
+      "returns": {
+        "index": 2
+      }
+    },
+    {
+      "name": "at_last",
+      "buffers": {
+        "ptr": "0a000000140000001e000000"
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 3,
+        "target": 30
+      },
+      "returns": {
+        "index": 3
+      }
+    },
+    {
+      "name": "sign_bit",
+      "buffers": {
+        "ptr": "01000000ffffff7f00000080ffffffff"
+      },
+      "params": {
+        "ptr": {
+          "buffer": "ptr",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 4,
+        "target": 2147483648
+      },
+      "returns": {
+        "index": 3
+      }
+    }
+  ]
+}
