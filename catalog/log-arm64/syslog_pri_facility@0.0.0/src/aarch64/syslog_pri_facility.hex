@@ -1,0 +1,5 @@
+; log-arm64/syslog_pri_facility (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pri (0..191) -> x0 = RFC 5424 facility (pri >> 3, 0..23)
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 0c 40 8b  ; add x0, x1, x0, lsr #3
+0008: c0 03 5f d6  ; ret

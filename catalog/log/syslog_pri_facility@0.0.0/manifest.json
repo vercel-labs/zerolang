@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "log/syslog_pri_facility",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9b36172e05d51b1ac3ea6db62449f0ef7da09aa2464d3fbfd0e084bcc7ba1835",
+    "intent.md": "sha256:deea2ea08d4cf2403e860058322297be141c3abf88fe4a300b6d4ff88084ff3a",
+    "tests/public.json": "sha256:2ec3eab25508cf8674f307f3f5ff8efce6c498f83f64565f6029dde3d91d45ea",
+    "x86_64/code.hex": "sha256:38d3685b19bd21ece46d73db7ad1cfab8b1f59e818598affce53eff3a2c6a22f",
+    "x86_64/convention.md": "sha256:f00fc2042ffca90eb2dc700cf1025b32337c7e0014a54ee72e61cc458239029d",
+    "x86_64/proof-card.md": "sha256:61bee7255409471e1e6cedaac5558cc62cb2fe26ee88122d42d7474066cbf6a4"
+  },
+  "bundle_digest": "sha256:1c9e34533ab329fedc5572a3cbe8dbae411b969ee4ad5a74fa49a16d97e29fa3",
+  "tests_digest": "sha256:eb36586b768e9699593d39511f51679296a62f42b2417ab6d425f9012a690676"
+}
