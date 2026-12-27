@@ -10,6 +10,7 @@ import {
   DARWIN_ARM64_LAYOUT,
   DARWIN_ARM64_SHIM_CHUNKS,
   DARWIN_CS_FLAGS,
+  DARWIN_MAX_TOTAL_SHIM_BYTES,
   PORTABLE_CAT_ARM64,
   PORTABLE_ECHO_ARM64,
   buildDarwinDisabledSlotCore,
@@ -33,7 +34,7 @@ test("verifyDarwinAbiSeam proves all 54 Darwin AArch64 shim chunks and derives m
   if (!seam.ok) return;
 
   assert.equal(seam.chunksVerified, DARWIN_ARM64_SHIM_CHUNKS.length);
-  assert.ok(seam.totalAuditedBytes <= 3072, `total=${String(seam.totalAuditedBytes)}`);
+  assert.ok(seam.totalAuditedBytes <= DARWIN_MAX_TOTAL_SHIM_BYTES, `total=${String(seam.totalAuditedBytes)}`);
   assert.ok(seam.maxThunkBytes <= 128, `maxThunk=${String(seam.maxThunkBytes)}`);
   assert.ok(seam.allProvedSyscalls.length >= 30);
   assert.equal(seam.digestHex.length, 64);
@@ -43,6 +44,24 @@ test("verifyDarwinAbiSeam proves all 54 Darwin AArch64 shim chunks and derives m
   if (catSys.ok) {
     assert.deepEqual(catSys.syscallNumbers, [1, 3, 4, 74]);
     assert.deepEqual(catSys.syscallNames, ["exit", "read", "write", "mprotect"]);
+  }
+  // Slot 6 (`host_clock_mono_ns`) uses Mach traps (-89, -3) and is decoupled from slot 7 (`gettimeofday` 116).
+  const monoSys = deriveDarwinSyscallAllowlist(["host_exit", "host_clock_mono_ns"]);
+  assert.equal(monoSys.ok, true);
+  if (monoSys.ok) {
+    assert.deepEqual(monoSys.syscallNumbers, [-89, -3, 1, 74]);
+    assert.deepEqual(monoSys.syscallNames, [
+      "mach_timebase_info_trap",
+      "mach_absolute_time_trap",
+      "exit",
+      "mprotect",
+    ]);
+  }
+  const wallSys = deriveDarwinSyscallAllowlist(["host_exit", "host_clock_wall_ns"]);
+  assert.equal(wallSys.ok, true);
+  if (wallSys.ok) {
+    assert.deepEqual(wallSys.syscallNumbers, [1, 74, 116]);
+    assert.deepEqual(wallSys.syscallNames, ["exit", "mprotect", "gettimeofday"]);
   }
   const badSys = deriveDarwinSyscallAllowlist(["host_exit", "host_nonexistent"]);
   assert.equal(badSys.ok, false);
@@ -86,6 +105,14 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   const r4 = verifyDarwinAbiSeam(badSvc);
   assert.equal(r4.ok, false);
   if (!r4.ok) assert.equal(r4.code, "abi-seam-unknown-syscall");
+
+  // 4b. svc #0x80 with unallowlisted negative Mach trap (`movn x16, #98` -> -99; `svc #0x80; ret`)
+  const badMachTrap: DarwinShimChunk[] = [
+    { name: "bad_mach_trap", va: 0x1000, slotIndex: -1, hex: "50 0c 80 92  01 10 00 d4  c0 03 5f d6" },
+  ];
+  const r4b = verifyDarwinAbiSeam(badMachTrap);
+  assert.equal(r4b.ok, false);
+  if (!r4b.ok) assert.equal(r4b.code, "abi-seam-unknown-syscall");
 
   // 5. Direct bl to unrecognized VA (`bl +0x400; ret`)
   const badCall: DarwinShimChunk[] = [

@@ -2688,6 +2688,78 @@ function prepareProve(
   const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
   const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
 
+  // Pre-attest solver binaries EARLY — before any `--callee` verification or `resolveSolverPlan`
+  // spawns a subprocess (including `--version` probing). With `--require-trusted-solver` this must
+  // run first, or a verified `--callee` (which recursively runs an SMT solver) could execute an
+  // unpinned PATH binary before the trust check is reached.
+  if (requireTrustedSolver && (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "portfolio")) {
+    const preSec: "z3" | "bitwuzla" | null =
+      solverChoice === "portfolio"
+        ? "bitwuzla"
+        : crosscheckSolver
+          ? (solverChoice === "z3" ? "bitwuzla" : "z3")
+          : null;
+    const preAttest = attestSolverBinary(solverChoice, null, preSec);
+    if (preAttest.error !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preAttest.error,
+          }),
+        ),
+      );
+    }
+    if (!preAttest.trusted) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
+  } else if (requireTrustedSolver && solverChoice === "auto") {
+    const z3Pre = attestSolverBinary("z3", null, null);
+    const bwPre = attestSolverBinary("bitwuzla", null, null);
+    const preErr = z3Pre.error ?? bwPre.error;
+    if (preErr !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preErr,
+          }),
+        ),
+      );
+    }
+    if (crosscheckSolver ? !(z3Pre.trusted && bwPre.trusted) : !(z3Pre.trusted || bwPre.trusted)) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
+  }
+
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
     try {

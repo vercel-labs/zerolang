@@ -2336,11 +2336,20 @@ function stepWasmInsn(
         if (!fpStep.ok) return { ok: false, code: fpStep.code, message: fpStep.message };
         return { ok: true, next: [s] };
       }
-      return {
-        ok: false,
-        code: "prove-unmodeled-insn",
-        message: `unsupported wasm instruction '${m}' under --fp-model ieee at offset 0x${ins.offset.toString(16)}`,
-      };
+      // `stepWasmFpInsn` handles every FP instruction ieee models, so `handled:false`
+      // means the opcode is either (a) a non-FP instruction (call, integer, memory,
+      // control flow, ...) that must fall through to the general dispatch below, or
+      // (b) an FP opcode ieee refuses to model (e.g. relaxed-SIMD fp madd, which is
+      // opaque-bv-only). Detect FP opcodes by their `f32`/`f64` name prefix; only
+      // those get the "unsupported under ieee" error, so `call` still reaches the
+      // callee-summary dispatch below.
+      if (m.includes("f32") || m.includes("f64")) {
+        return {
+          ok: false,
+          code: "prove-unmodeled-insn",
+          message: `unsupported wasm instruction '${m}' under --fp-model ieee at offset 0x${ins.offset.toString(16)}`,
+        };
+      }
     }
     // Non-trapping scalar FP unary & conversions returning f32 / f64 / i32 / i64
     if (
@@ -2566,6 +2575,7 @@ function stepWasmInsn(
       activeQuants: [],
       guardConds: [],
       nextQuantId: { n: callSeq * 1024 },
+      quantPrefix: "call" + String(callSeq) + "_",
       accTerm: null,
       elemTerm: null,
       foldFnNames: new Map<string, string>(),
@@ -2682,6 +2692,13 @@ function stepWasmInsn(
 
     for (let i = 0; i < callSpanDecls.length; i++) s.extraDecls.push(callSpanDecls[i] as string);
     for (let i = 0; i < callSpanAsserts.length; i++) s.extraAsserts.push(callSpanAsserts[i] as string);
+    // The callee FP lowering pushes fresh NaN/byte declarations and assertions into
+    // `calleeFrameState.extraDecls`/`extraAsserts` (via `curState`). Those are separate from
+    // the caller's propagatable `callSpanDecls`/`callSpanAsserts`, so forward them into the
+    // caller query too; otherwise the caller's SMT query references undeclared NaN symbols
+    // (a valid caller proof then fails to parse).
+    for (let i = 0; i < calleeFrameState.extraDecls.length; i++) s.extraDecls.push(calleeFrameState.extraDecls[i] as string);
+    for (let i = 0; i < calleeFrameState.extraAsserts.length; i++) s.extraAsserts.push(calleeFrameState.extraAsserts[i] as string);
     for (let i = 0; i < postObls.length; i++) s.trapChecks.push(postObls[i] as string);
     // Assume callee postconditions ONLY under the call's preconditions.
     const reqGuard =
@@ -2723,6 +2740,13 @@ type WasmLowerCtx = {
   activeQuants: { smtVar: string; smtSort: string; inRange: string }[];
   guardConds: string[];
   nextQuantId: { n: number };
+  /**
+   * Per-context qualifier prefix applied to every quantified/NaN helper symbol this ctx names
+   * (`fa_`, `ma_`, `spec_fpnan_`). Empty for a caller frame; `call<seq>_` for a callee frame so
+   * a callee's FP NaN placeholders (and quant symbols) can never share names with the caller's or
+   * with another callee's once their declarations are merged into the caller SMT query.
+   */
+  quantPrefix: string;
   accTerm: string | null;
   elemTerm: string | null;
   foldFnNames: Map<string, string>;
@@ -3555,7 +3579,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "mem_unchanged_all": {
       if (ctx.conditionalPostHavoc !== null) {
-        const fa = "ma_" + String(ctx.nextQuantId.n);
+        const fa = "ma_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
         ctx.nextQuantId.n += 1;
         const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
         const postByte = selectPostByte(ctx.curState.mem, fa, ctx.isMemory64, ctx.conditionalPostHavoc);
@@ -3593,7 +3617,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const wrapped = wrapObligationWithContext(rangePred, ctx);
       if (wrapped === null) return null;
       ctx.divNonZeroObligations.push(wrapped);
-      const fa = "fa_" + String(ctx.nextQuantId.n);
+      const fa = "fa_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
       const fa66 = ctx.isMemory64 ? "((_ zero_extend 2) " + fa + ")" : "((_ zero_extend 34) " + fa + ")";
@@ -3618,7 +3642,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         expr,
         (c) => lowerWasmExpr(c, ctx),
         (fpSort) => {
-          const sym = "spec_fpnan_" + String(ctx.nextQuantId.n);
+          const sym = "spec_fpnan_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
           ctx.nextQuantId.n += 1;
           const decl = "(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))";
           const cstr = fpNanBvConstraint(fpSort, sym);
@@ -4388,6 +4412,7 @@ function emitWasmProofVcsImpl(
     activeQuants: [],
     guardConds: [],
     nextQuantId: { n: 0 },
+    quantPrefix: "",
     accTerm: null,
     elemTerm: null,
     foldFnNames: new Map<string, string>(),
