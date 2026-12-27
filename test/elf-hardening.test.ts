@@ -49,6 +49,7 @@ function buildDynamicPieElf(opts: {
   includeCet?: boolean;
   entryEndbr64?: boolean;
   bindNow?: boolean;
+  omitDynNull?: boolean;
 } = {}): Uint8Array {
   const totalSize = opts.totalSize ?? 0x6000;
   const includeStack = opts.includeStack ?? true;
@@ -121,8 +122,13 @@ function buildDynamicPieElf(opts: {
   } else if (bindNow) {
     w64(buf, dataOff, 24); // DT_BIND_NOW
     w64(buf, dataOff + 8, 0);
-    w64(buf, dataOff + 16, 0); // DT_NULL
-    w64(buf, dataOff + 24, 0);
+    if (opts.omitDynNull) {
+      w64(buf, dataOff + 16, 21); // DT_DEBUG (no DT_NULL terminator -> truncated dynamic table)
+      w64(buf, dataOff + 24, 0);
+    } else {
+      w64(buf, dataOff + 16, 0); // DT_NULL
+      w64(buf, dataOff + 24, 0);
+    }
   } else {
     w64(buf, dataOff, 0); // DT_NULL
     w64(buf, dataOff + 8, 0);
@@ -277,6 +283,11 @@ test("verifyElfHardening audits dynamic PIE > 1 MiB and enforces nx_stack, wx, g
   const writablePlt = verifyElfHardening(buildDynamicPieElf({ pltSlotOutsideRelro: true }));
   assert.equal(writablePlt.ok, true);
   assert.equal(writablePlt.elf.hardening.relro, "partial");
+
+  // Negative 10 (Security Review): truncated / unterminated PT_DYNAMIC (missing DT_NULL) MUST NOT certify "full" RELRO.
+  const truncDyn = verifyElfHardening(buildDynamicPieElf({ omitDynNull: true }));
+  assert.equal(truncDyn.ok, true);
+  assert.equal(truncDyn.elf.hardening.relro, "partial");
 });
 
 test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while default layout stays fail-closed", () => {
