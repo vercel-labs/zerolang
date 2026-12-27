@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "src": "000000"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "max_u24",
+      "buffers": {
+        "src": "ffffff"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 16777215
+      }
+    },
+    {
+      "name": "seq",
+      "buffers": {
+        "src": "563412"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 1193046
+      }
+    },
+    {
+      "name": "msb_only",
+      "buffers": {
+        "src": "000080"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 8388608
+      }
+    },
+    {
+      "name": "lsb_only",
+      "buffers": {
+        "src": "010000"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "mid",
+      "buffers": {
+        "src": "004000"
+      },
+      "params": {
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "value": 16384
+      }
+    }
+  ]
+}
