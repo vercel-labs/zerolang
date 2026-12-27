@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zeros",
+      "params": {
+        "e": {
+          "u64": "0x0"
+        },
+        "f": {
+          "u64": "0x0"
+        },
+        "g": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "ones",
+      "params": {
+        "e": {
+          "u64": "0xffffffff"
+        },
+        "f": {
+          "u64": "0xffffffff"
+        },
+        "g": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffff"
+        }
+      }
+    },
+    {
+      "name": "select_f",
+      "params": {
+        "e": {
+          "u64": "0xffffffff"
+        },
+        "f": {
+          "u64": "0x12345678"
+        },
+        "g": {
+          "u64": "0x87654321"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x12345678"
+        }
+      }
+    },
+    {
+      "name": "select_g",
+      "params": {
+        "e": {
+          "u64": "0x0"
+        },
+        "f": {
+          "u64": "0x12345678"
+        },
+        "g": {
+          "u64": "0x87654321"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x87654321"
+        }
+      }
+    },
+    {
+      "name": "fips_h012",
+      "params": {
+        "e": {
+          "u64": "0x6a09e667"
+        },
+        "f": {
+          "u64": "0xbb67ae85"
+        },
+        "g": {
+          "u64": "0x3c6ef372"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x3e67b715"
+        }
+      }
+    },
+    {
+      "name": "fips_h456",
+      "params": {
+        "e": {
+          "u64": "0x510e527f"
+        },
+        "f": {
+          "u64": "0x9b05688c"
+        },
+        "g": {
+          "u64": "0x1f83d9ab"
+        }
+      },
+      "returns": {
+        "result": {
+          "u64": "0x1f85c98c"
+        }
+      }
+    }
+  ]
+}

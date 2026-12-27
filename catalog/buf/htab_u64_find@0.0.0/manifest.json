@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "buf/htab_u64_find",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:284de756c69aae9d0f3831c32d7f5d6ba8422d7ae19e1c3c65d0cab26234f7fe",
+    "intent.md": "sha256:8b7848bf68ed06a861ba81b2e460665873705be51bd62558f44cb9a64e295f1b",
+    "tests/public.json": "sha256:6d9904977cdbf112ee28d8ece244845d824ad66e73b344dc422a038ca8fe06bd",
+    "x86_64/code.hex": "sha256:99d89650b6b6a00cb1aa86509dced33dbf92c50c11ce0089058fa893df0c9530",
+    "x86_64/convention.md": "sha256:0001edd92fc9f90468ce250bab738e8b2f1848851edb64cc59325b68e971eb2b",
+    "x86_64/proof-card.md": "sha256:3f7531eb3a759980e19b66b08401d14b1c4c3500ec04043c233de346b3d356c7"
+  },
+  "bundle_digest": "sha256:3f6f0a50d6d96d992159aa730786e42309e72b69fbda3f304b8c259e608cb5f2",
+  "tests_digest": "sha256:a37e75ff5167f072fa3a60496298c7decaad578178c6c276c081535e1f7a05b6"
+}

@@ -1,0 +1,16 @@
+; url/query_split_eq (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 0-based offset of first '=' before '&'/'#'/EOF, or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 18                ; jae not_found
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 3d             ; cmp ecx, 0x3d
+000e: 74 16                ; je found
+0010: 83 f9 26             ; cmp ecx, 0x26
+0013: 74 0a                ; je not_found
+0015: 83 f9 23             ; cmp ecx, 0x23
+0018: 74 05                ; je not_found
+001a: 48 ff c0             ; inc rax
+001d: eb e3                ; jmp loop
+001f: 48 c7 c0 ff ff ff ff ; not_found: mov rax, -1
+0026: c3                   ; found: ret

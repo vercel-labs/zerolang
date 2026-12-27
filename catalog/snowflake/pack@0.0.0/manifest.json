@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "snowflake/pack",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6fa8ea7b67c77a300f172468509f83eb16f2857f84e20da1906bee2b27792d11",
+    "intent.md": "sha256:5a4b17536a52f312c903c960d43539dcf41d5cebae895b156f33120ccdf6f1c8",
+    "tests/public.json": "sha256:3a6e9f1fb2698884725488368d31884aeee6ebb4ef86f4b093f57aad6572e256",
+    "x86_64/code.hex": "sha256:7e89e0ea911fe3afa847293e4762cc07be7465006ac742d13a1aa274726ca066",
+    "x86_64/convention.md": "sha256:032ed2153ee2078fd2a2b721090952061caa1be2c6596b435ac9c9e8381c5317",
+    "x86_64/proof-card.md": "sha256:b320ba594824916c1dc30a8e51fe61ac043062e4b53b05c47e7774d252efb7c3"
+  },
+  "bundle_digest": "sha256:e858c252444437a7a2b167babd5998d69e165561815e3d356e5e440fa4147b3c",
+  "tests_digest": "sha256:2e8e9a40924d7c5807b26ceb64de089a921a8ce24c867ce03e6b1845dcdffdfa"
+}

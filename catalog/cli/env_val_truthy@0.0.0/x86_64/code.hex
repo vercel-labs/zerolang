@@ -1,0 +1,39 @@
+; cli/env_val_truthy (linux-x86_64, zerolang-leaf-v1)
+; rdi = val, rsi = len -> rax = 0 for "", "0", "no", "off", "false" (case-insensitive), else 1
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 6a          ; jz ret_zero
+0005: 48 83 fe 01    ; cmp rsi, 1
+0009: 75 08          ; jne try2
+000b: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000e: 83 f8 30       ; cmp eax, 0x30
+0011: 74 5c          ; je ret_zero
+0013: 48 83 fe 02    ; try2: cmp rsi, 2
+0017: 75 0f          ; jne try3
+0019: 0f b7 07       ; movzx eax, word ptr [rdi]
+001c: 0d 20 20 00 00 ; or eax, 0x2020
+0021: 3d 6e 6f 00 00 ; cmp eax, 0x6f6e
+0026: 74 47          ; je ret_zero
+0028: 48 83 fe 03    ; try3: cmp rsi, 3
+002c: 75 1b          ; jne try5
+002e: 0f b7 07       ; movzx eax, word ptr [rdi]
+0031: 0d 20 20 00 00 ; or eax, 0x2020
+0036: 3d 6f 66 00 00 ; cmp eax, 0x666f
+003b: 75 2c          ; jne ret_one
+003d: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0041: 83 c8 20       ; or eax, 0x20
+0044: 83 f8 66       ; cmp eax, 0x66
+0047: 74 26          ; je ret_zero
+0049: 48 83 fe 05    ; try5: cmp rsi, 5
+004d: 75 1a          ; jne ret_one
+004f: 8b 07          ; mov eax, dword ptr [rdi]
+0051: 0d 20 20 20 20 ; or eax, 0x20202020
+0056: 3d 66 61 6c 73 ; cmp eax, 0x736c6166
+005b: 75 0c          ; jne ret_one
+005d: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0061: 83 c8 20       ; or eax, 0x20
+0064: 83 f8 65       ; cmp eax, 0x65
+0067: 74 06          ; je ret_zero
+0069: b8 01 00 00 00 ; ret_one: mov eax, 1
+006e: c3             ; ret
+006f: 31 c0          ; ret_zero: xor eax, eax
+0071: c3             ; ret

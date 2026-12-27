@@ -1,0 +1,36 @@
+; cli/ascii_display_cols (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = count of printable ASCII columns (0x20..0x7e) skipping ANSI CSI sequences
+0000: 31 c0       ; xor eax, eax
+0002: 31 c9       ; xor ecx, ecx
+0004: 45 31 c0    ; xor r8d, r8d
+0007: 48 39 f1    ; loop: cmp rcx, rsi
+000a: 73 4a       ; jae done
+000c: 0f b6 14 0f ; movzx edx, byte ptr [rdi + rcx]
+0010: 45 85 c0    ; test r8d, r8d
+0013: 75 17       ; jnz not_norm
+0015: 83 fa 1b    ; cmp edx, 0x1b
+0018: 75 05       ; jne chk_pr
+001a: 41 ff c0    ; inc r8d
+001d: eb 32       ; jmp next
+001f: 83 ea 20    ; chk_pr: sub edx, 0x20
+0022: 83 fa 5e    ; cmp edx, 0x5e
+0025: 77 2a       ; ja next
+0027: 48 ff c0    ; inc rax
+002a: eb 25       ; jmp next
+002c: 41 83 f8 01 ; not_norm: cmp r8d, 1
+0030: 75 14       ; jne in_csi
+0032: 83 fa 5b    ; cmp edx, 0x5b
+0035: 75 05       ; jne esc_lit
+0037: 41 ff c0    ; inc r8d
+003a: eb 15       ; jmp next
+003c: 83 fa 1b    ; esc_lit: cmp edx, 0x1b
+003f: 74 10       ; je next
+0041: 45 31 c0    ; xor r8d, r8d
+0044: eb d9       ; jmp chk_pr
+0046: 83 ea 40    ; in_csi: sub edx, 0x40
+0049: 83 fa 3e    ; cmp edx, 0x3e
+004c: 77 03       ; ja next
+004e: 45 31 c0    ; xor r8d, r8d
+0051: 48 ff c1    ; next: inc rcx
+0054: eb b1       ; jmp loop
+0056: c3          ; done: ret

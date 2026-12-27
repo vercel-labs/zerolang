@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_A",
+      "buffers": {},
+      "params": {
+        "byte": 65
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "lower_z",
+      "buffers": {},
+      "params": {
+        "byte": 122
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "buffers": {},
+      "params": {
+        "byte": 57
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "dash",
+      "buffers": {},
+      "params": {
+        "byte": 45
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "dot",
+      "buffers": {},
+      "params": {
+        "byte": 46
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "underscore",
+      "buffers": {},
+      "params": {
+        "byte": 95
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "buffers": {},
+      "params": {
+        "byte": 126
+      },
+      "returns": {
+        "unreserved": 1
+      }
+    },
+    {
+      "name": "space_reserved",
+      "buffers": {},
+      "params": {
+        "byte": 32
+      },
+      "returns": {
+        "unreserved": 0
+      }
+    },
+    {
+      "name": "slash_reserved",
+      "buffers": {},
+      "params": {
+        "byte": 47
+      },
+      "returns": {
+        "unreserved": 0
+      }
+    },
+    {
+      "name": "del_7f",
+      "buffers": {},
+      "params": {
+        "byte": 127
+      },
+      "returns": {
+        "unreserved": 0
+      }
+    }
+  ]
+}

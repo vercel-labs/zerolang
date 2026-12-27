@@ -1,0 +1,28 @@
+; cli-arm64/shell_word_safe (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = 1 if non-empty and all bytes in [A-Za-z0-9_./:=+-], else 0
+0000: 01 03 00 b4  ; cbz x1, fail
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 62 02 00 54  ; b.hs ok
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 64 b8 00 51  ; sub w4, w3, #0x2e
+0018: 9f 30 00 71  ; cmp w4, #12
+001c: a9 01 00 54  ; b.ls next
+0020: 7f ac 00 71  ; cmp w3, #0x2b
+0024: 60 01 00 54  ; b.eq next
+0028: 7f b4 00 71  ; cmp w3, #0x2d
+002c: 20 01 00 54  ; b.eq next
+0030: 7f f4 00 71  ; cmp w3, #0x3d
+0034: e0 00 00 54  ; b.eq next
+0038: 7f 7c 01 71  ; cmp w3, #0x5f
+003c: a0 00 00 54  ; b.eq next
+0040: 64 00 1b 32  ; orr w4, w3, #0x20
+0044: 84 84 01 51  ; sub w4, w4, #0x61
+0048: 9f 64 00 71  ; cmp w4, #25
+004c: a8 00 00 54  ; b.hi fail
+0050: 42 04 00 91  ; next: add x2, x2, #1
+0054: ed ff ff 17  ; b loop
+0058: 20 00 80 d2  ; ok: movz x0, #1
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 d2  ; fail: movz x0, #0
+0064: c0 03 5f d6  ; ret

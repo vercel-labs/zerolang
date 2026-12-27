@@ -1,0 +1,46 @@
+; url/percent_decode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= len), rsi = src (readable >= len), rdx = len -> rax = decoded len or -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 49 39 d0             ; loop: cmp r8, rdx
+0008: 73 75                ; jae done
+000a: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+000f: 83 f9 25             ; cmp ecx, 0x25
+0012: 75 55                ; jne emit
+0014: 49 ff c0             ; inc r8
+0017: 49 39 d0             ; cmp r8, rdx
+001a: 73 5c                ; jae err
+001c: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+0021: 83 e9 30             ; sub ecx, 0x30
+0024: 83 f9 0a             ; cmp ecx, 10
+0027: 72 11                ; jb got_hi
+0029: 83 c1 30             ; add ecx, 0x30
+002c: 83 c9 20             ; or ecx, 0x20
+002f: 83 e9 61             ; sub ecx, 0x61
+0032: 83 f9 06             ; cmp ecx, 6
+0035: 73 41                ; jae err
+0037: 83 c1 0a             ; add ecx, 10
+003a: c1 e1 04             ; got_hi: shl ecx, 4
+003d: 41 89 c9             ; mov r9d, ecx
+0040: 49 ff c0             ; inc r8
+0043: 49 39 d0             ; cmp r8, rdx
+0046: 73 30                ; jae err
+0048: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+004d: 83 e9 30             ; sub ecx, 0x30
+0050: 83 f9 0a             ; cmp ecx, 10
+0053: 72 11                ; jb got_lo
+0055: 83 c1 30             ; add ecx, 0x30
+0058: 83 c9 20             ; or ecx, 0x20
+005b: 83 e9 61             ; sub ecx, 0x61
+005e: 83 f9 06             ; cmp ecx, 6
+0061: 73 15                ; jae err
+0063: 83 c1 0a             ; add ecx, 10
+0066: 44 09 c9             ; got_lo: or ecx, r9d
+0069: 48 39 d0             ; emit: cmp rax, rdx
+006c: 73 0a                ; jae err
+006e: 88 0c 07             ; mov byte ptr [rdi + rax], cl
+0071: ff c0                ; inc eax
+0073: 49 ff c0             ; inc r8
+0076: eb 8d                ; jmp loop
+0078: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+007f: c3                   ; done: ret

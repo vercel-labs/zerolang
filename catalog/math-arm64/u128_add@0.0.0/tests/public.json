@@ -1,0 +1,191 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_plus_zero",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000000000000000000",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 0
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "low_carry_into_hi",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "ffffffffffffffff0000000000000000",
+        "b": "01000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 0
+      },
+      "post": {
+        "out": "00000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "hi_carry_out",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "00000000000000000000000000000080",
+        "b": "00000000000000000000000000000080"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 1
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "double_carry_max_plus_1",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "01000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 1
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "max_plus_max",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 1
+      },
+      "post": {
+        "out": "feffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "mixed_limbs",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "a": "1032547698badcfeefcdab8967452301",
+        "b": "22222222222222221111111111111111"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry": 0
+      },
+      "post": {
+        "out": "32547698badcfe2001dfbc9a78563412"
+      }
+    }
+  ]
+}

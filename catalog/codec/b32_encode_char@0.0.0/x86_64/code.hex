@@ -1,0 +1,13 @@
+; codec/b32_encode_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = 5-bit index (0..255) -> rax = RFC 4648 Base32 ASCII byte ('A'..'Z', '2'..'7'), or -1
+0000: 89 f8                ; mov eax, edi
+0002: 83 f8 1a             ; cmp eax, 26
+0005: 73 04                ; jae digits
+0007: 83 c0 41             ; add eax, 0x41
+000a: c3                   ; ret
+000b: 83 f8 20             ; digits: cmp eax, 32
+000e: 73 04                ; jae err
+0010: 83 c0 18             ; add eax, 24
+0013: c3                   ; ret
+0014: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+001b: c3                   ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "", "src": "" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 0 }, "src": { "buffer": "src", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "written": 0 } },
+    { "name": "plain_hello", "buffers": { "dst": "a5a5a5a5a5", "src": "68656c6c6f" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 5 }, "src": { "buffer": "src", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "written": 5 }, "post": { "dst": "68656c6c6f" } },
+    { "name": "percent_20_space", "buffers": { "dst": "a5a5a5a5a5", "src": "6125323062" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 5 }, "src": { "buffer": "src", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "written": 3 }, "post": { "dst": "612062a5a5" } },
+    { "name": "mixed_case_hex_bytes", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5", "src": "253246253361256666253030" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "src": { "buffer": "src", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "written": 4 }, "post": { "dst": "2f3aff00a5a5a5a5a5a5a5a5" } },
+    { "name": "plus_stays_literal", "buffers": { "dst": "a5a5a5", "src": "612b62" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": 3 }, "post": { "dst": "612b62" } },
+    { "name": "percent_25_no_double_decode", "buffers": { "dst": "a5a5a5", "src": "253235" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": 1 }, "post": { "dst": "25a5a5" } },
+    { "name": "reject_trailing_percent", "buffers": { "dst": "a5a5", "src": "6125" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "written": -1 } },
+    { "name": "reject_one_hex_digit", "buffers": { "dst": "a5a5a5", "src": "612532" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": -1 } },
+    { "name": "reject_bad_hi_hex", "buffers": { "dst": "a5a5a5", "src": "254747" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": -1 } },
+    { "name": "reject_bad_lo_hex", "buffers": { "dst": "a5a5a5", "src": "253247" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": -1 } }
+  ]
+}

@@ -1,0 +1,32 @@
+; cli/getopt_spec_lookup (linux-x86_64, zerolang-leaf-v1)
+; rdi = optstr, rsi = len, rdx = flag -> rax = -1 unknown, 0 no arg, 1 required arg (:), 2 optional arg (::)
+0000: 83 fa 3a             ; cmp edx, 0x3a
+0003: 74 45                ; je not_found
+0005: 31 c9                ; xor ecx, ecx
+0007: 48 39 f1             ; loop: cmp rcx, rsi
+000a: 73 3e                ; jae not_found
+000c: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0010: 39 d0                ; cmp eax, edx
+0012: 74 05                ; je found
+0014: 48 ff c1             ; inc rcx
+0017: eb ee                ; jmp loop
+0019: 48 ff c1             ; found: inc rcx
+001c: 48 39 f1             ; cmp rcx, rsi
+001f: 73 20                ; jae ret_zero
+0021: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0025: 83 f8 3a             ; cmp eax, 0x3a
+0028: 75 17                ; jne ret_zero
+002a: 48 ff c1             ; inc rcx
+002d: 48 39 f1             ; cmp rcx, rsi
+0030: 73 12                ; jae ret_one
+0032: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0036: 83 f8 3a             ; cmp eax, 0x3a
+0039: 75 09                ; jne ret_one
+003b: b8 02 00 00 00       ; mov eax, 2
+0040: c3                   ; ret
+0041: 31 c0                ; ret_zero: xor eax, eax
+0043: c3                   ; ret
+0044: b8 01 00 00 00       ; ret_one: mov eax, 1
+0049: c3                   ; ret
+004a: 48 c7 c0 ff ff ff ff ; not_found: mov rax, -1
+0051: c3                   ; ret

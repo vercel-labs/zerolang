@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/parse_size_unit_shift",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:859a9f28d2a119d7bc376c60ce3aa458937d259607ea55fddf5c3e7bdfb6b259",
+    "aarch64/proof-card.md": "sha256:0f62fdded1cf2864a916cd494e0d9cc94da8e22059c7211bbb2b4290c1a7f157",
+    "contract.json": "sha256:cca93a3fa3e4b1517afe109b4793549dc3b781ad44d9044404acb85f1b40eb2a",
+    "intent.md": "sha256:2354f89ba9cfb4d8e7a06fb277fa66d5ebdbf72f7a24bd07020672d8338dcdcc",
+    "src/aarch64/parse_size_unit_shift.hex": "sha256:8547e22551ec275afdbe86ae9bac70920f118c3c35f7a01a236a80b9f8336aeb",
+    "tests/public.json": "sha256:db3abddb361340a11b865222cb6277088c5daa1b6a1da6be3ead8978192c3f3b"
+  },
+  "bundle_digest": "sha256:3b5a32431421c503a22892d37825029a7b13a8ab7040826bbd281c73576f1b53",
+  "tests_digest": "sha256:ca4171c80f14a416e1211f28c6356e9a011e12791990e1072193e16b879a067f"
+}

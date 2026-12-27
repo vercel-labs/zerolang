@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/env_val_truthy",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:870988bd58cb30a8f17fd5f50891c37b81a5d772563aed69c42d4c54fde692d6",
+    "intent.md": "sha256:63ca59ce71dff6d70002734e1f7b2614471243117deddaff116fa4453eab2c33",
+    "tests/public.json": "sha256:2b41531922a42d2ef74ecbc06a6fdd35c6f117094cb0f33a53dd521a91e4609f",
+    "x86_64/code.hex": "sha256:cb1d05905eb942d953bb37f399a47c35311b095cfe8eae587819fb283a522d19",
+    "x86_64/convention.md": "sha256:30b0d61d63c1d62b572102497631a09dc6b90070c2179158dd20a86a1ac6d50a",
+    "x86_64/proof-card.md": "sha256:775be959676e1d4e5929dc3b127117337dd1d5e1ea3b7f2f2a3d07c3874b8563"
+  },
+  "bundle_digest": "sha256:9e0f211974977d277adaac69d487927195af89aa9ef57cf6e50890a53abcdf6f",
+  "tests_digest": "sha256:cddce398ab888114fc4080cbd31d1bd492ca9e79c13e6d9f92370a1abcc6c236"
+}

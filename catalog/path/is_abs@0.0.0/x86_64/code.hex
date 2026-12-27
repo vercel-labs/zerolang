@@ -1,0 +1,9 @@
+; path/is_abs (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if len >= 1 and path[0] == '/', else 0
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 09          ; jz done
+0007: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
+000a: 83 f9 2f       ; cmp ecx, 0x2f
+000d: 0f 94 c0       ; sete al
+0010: c3             ; done: ret

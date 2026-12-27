@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rot_0",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0x123456789abcdef"
+        },
+        "r": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0x123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "rot_1_wrap",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0x1"
+        },
+        "r": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0x8000000000000000"
+        }
+      }
+    },
+    {
+      "name": "rot_28_sha512",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0x123456789abcdef"
+        },
+        "r": {
+          "u64": "0x1c"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0x9abcdef012345678"
+        }
+      }
+    },
+    {
+      "name": "rot_32_swap",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0xdeadbeefcafebabe"
+        },
+        "r": {
+          "u64": "0x20"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0xcafebabedeadbeef"
+        }
+      }
+    },
+    {
+      "name": "rot_63",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0x8000000000000000"
+        },
+        "r": {
+          "u64": "0x3f"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0x1"
+        }
+      }
+    },
+    {
+      "name": "rot_65_mod64",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "0x3"
+        },
+        "r": {
+          "u64": "0x41"
+        }
+      },
+      "returns": {
+        "rotated": {
+          "u64": "0x8000000000000001"
+        }
+      }
+    }
+  ]
+}

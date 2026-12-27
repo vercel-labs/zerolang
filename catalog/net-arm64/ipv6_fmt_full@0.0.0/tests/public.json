@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unspecified_all_zero",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "00000000000000000000000000000000" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "303030303a303030303a303030303a303030303a303030303a303030303a303030303a30303030" }
+    },
+    {
+      "name": "loopback_1",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "00000000000000000000000000000001" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "303030303a303030303a303030303a303030303a303030303a303030303a303030303a30303031" }
+    },
+    {
+      "name": "rfc_doc_2001_db8",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "20010db885a3000000008a2e03707334" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "323030313a306462383a383561333a303030303a303030303a386132653a303337303a37333334" }
+    },
+    {
+      "name": "all_hex_nibbles",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "fe800000000000000123456789abcdef" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "666538303a303030303a303030303a303030303a303132333a343536373a383961623a63646566" }
+    },
+    {
+      "name": "all_ff",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "ffffffffffffffffffffffffffffffff" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "666666663a666666663a666666663a666666663a666666663a666666663a666666663a66666666" }
+    },
+    {
+      "name": "multicast_ff02_1",
+      "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5", "src": "ff020000000000000000000000000001" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 39 }, "src": { "buffer": "src", "offset": 0, "len": 16 } },
+      "returns": { "written": 39 },
+      "post": { "dst": "666630323a303030303a303030303a303030303a303030303a303030303a303030303a30303031" }
+    }
+  ]
+}

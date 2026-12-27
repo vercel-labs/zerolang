@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "envz": ""
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "next_off": 0
+      }
+    },
+    {
+      "name": "single_nul",
+      "buffers": {
+        "envz": "00"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "next_off": 1
+      }
+    },
+    {
+      "name": "leading_nul_then_data",
+      "buffers": {
+        "envz": "00413d31"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "next_off": 1
+      }
+    },
+    {
+      "name": "one_terminated",
+      "buffers": {
+        "envz": "413d3100"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "two_entries",
+      "buffers": {
+        "envz": "413d3100423d3200"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "no_nul",
+      "buffers": {
+        "envz": "504154483d2f62696e"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "next_off": 9
+      }
+    },
+    {
+      "name": "nul_at_end_long",
+      "buffers": {
+        "envz": "504154483d2f62696e00"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "next_off": 10
+      }
+    },
+    {
+      "name": "double_nul",
+      "buffers": {
+        "envz": "0000"
+      },
+      "params": {
+        "envz": {
+          "buffer": "envz",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "next_off": 1
+      }
+    }
+  ]
+}

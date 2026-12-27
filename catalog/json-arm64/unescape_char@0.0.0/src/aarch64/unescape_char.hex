@@ -1,0 +1,31 @@
+; json-arm64/unescape_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = escape char after '\' (0..255) -> x0 = decoded byte, or -1 if invalid
+0000: 1f 88 00 71 ; cmp w0, #0x22
+0004: 60 03 00 54 ; b.eq done
+0008: 1f 70 01 71 ; cmp w0, #0x5c
+000c: 20 03 00 54 ; b.eq done
+0010: 1f bc 00 71 ; cmp w0, #0x2f
+0014: e0 02 00 54 ; b.eq done
+0018: 1f 88 01 71 ; cmp w0, #0x62
+001c: 61 00 00 54 ; b.ne chk_f
+0020: 00 01 80 d2 ; movz x0, #0x08
+0024: c0 03 5f d6 ; ret
+0028: 1f 98 01 71 ; chk_f: cmp w0, #0x66
+002c: 61 00 00 54 ; b.ne chk_n
+0030: 80 01 80 d2 ; movz x0, #0x0c
+0034: c0 03 5f d6 ; ret
+0038: 1f b8 01 71 ; chk_n: cmp w0, #0x6e
+003c: 61 00 00 54 ; b.ne chk_r
+0040: 40 01 80 d2 ; movz x0, #0x0a
+0044: c0 03 5f d6 ; ret
+0048: 1f c8 01 71 ; chk_r: cmp w0, #0x72
+004c: 61 00 00 54 ; b.ne chk_t
+0050: a0 01 80 d2 ; movz x0, #0x0d
+0054: c0 03 5f d6 ; ret
+0058: 1f d0 01 71 ; chk_t: cmp w0, #0x74
+005c: 61 00 00 54 ; b.ne bad
+0060: 20 01 80 d2 ; movz x0, #0x09
+0064: c0 03 5f d6 ; ret
+0068: 00 00 80 92 ; bad: movn x0, #0
+006c: c0 03 5f d6 ; ret
+0070: c0 03 5f d6 ; done: ret

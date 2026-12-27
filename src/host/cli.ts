@@ -1960,6 +1960,9 @@ function wasmFuzzCommand(args: readonly string[]): number {
   let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
   const seedPaths: string[] = [];
   const wasmFeatureArgs: string[] = [];
+  const argv: string[] = [];
+  let fixtureDir: string | null = null;
+  let wasiTestSeed: number | null = null;
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -2041,6 +2044,19 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const v = takeVal();
       if (v === null) return failUsage("--wasm-features requires a feature list (e.g. tail-call)");
       wasmFeatureArgs.push(v);
+    } else if (flag === "--fixture-dir") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--fixture-dir requires a directory path");
+      fixtureDir = v;
+    } else if (flag === "--argv") {
+      const v = takeVal();
+      if (v === null) return failUsage("--argv requires a value");
+      argv.push(v);
+    } else if (flag === "--wasi-test-seed") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
+      wasiTestSeed = n;
     } else {
       return failUsage("unknown flag " + flag);
     }
@@ -2113,6 +2129,9 @@ function wasmFuzzCommand(args: readonly string[]): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    argv: argv.length > 0 ? argv : undefined,
+    fixtureDir,
+    wasiTestSeed,
   });
   if (result.kind === "refusal") {
     const refusal: { ok: boolean; code: string; message: string; line?: number } = {

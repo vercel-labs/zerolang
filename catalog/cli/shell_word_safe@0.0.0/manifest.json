@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/shell_word_safe",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d2f1706c0fd2d5c46306ec893da6da09ff284e5b977856caedf3ae4fd2a7f8e8",
+    "intent.md": "sha256:6803ff26184e4bb7b88b1143ce40941551879a172b7a7304f511f9eea47713ef",
+    "tests/public.json": "sha256:8d18590ca2eed343d6ae36bd8a94c32d59ba077b1e2a543fd0a946f3a9b3cee7",
+    "x86_64/code.hex": "sha256:db1f2fc178dd086adee9bf013a766ea42bfd0e5913f470c3fff8a4148ab23235",
+    "x86_64/convention.md": "sha256:c772451fd0734df0536bddcbc4466cfecca7263702cb55172ff18910fbcc8776",
+    "x86_64/proof-card.md": "sha256:9f7c37be232a6aded80ba49b9058c95e0c859baa78761567fa990b4dcaa0e18f"
+  },
+  "bundle_digest": "sha256:d0e7f92cc6a79a8dc672400c8a956aa56f4523a76aa3e7cad53d4a37b206adf4",
+  "tests_digest": "sha256:fbc3f9dc43fe6d67dfb006ad8ff4b45f19c4d55a2e1e52176470d0b5d0cb2f23"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/is_stdio_hyphen",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:20483fbc0aab22a954776a93f80f1b250e134571ae03e5df74fdf80f47ad1557",
+    "aarch64/proof-card.md": "sha256:28ad743aabe22e191fa65daa6a55ba9daf09fe96c5699391b75e48355e25bc12",
+    "contract.json": "sha256:bb3190e01795f2a286c45aa65371596050fb66ee7cb20ce0680500c7a1826873",
+    "intent.md": "sha256:dfe8709a1ddb1c4c4e216d206527666975cd8b30392f20f1809fc58380306297",
+    "src/aarch64/is_stdio_hyphen.hex": "sha256:6629a356bcbfd026f406f0ff2f3464663219c72f635e58637d03a3bd5dcbf025",
+    "tests/public.json": "sha256:66975eb360fbcdf521101d09731e1182e0a82d87d85d44f3e3d2506a2984064b"
+  },
+  "bundle_digest": "sha256:157be34be28fae414e2582ff3f1a1d5d74d7495dc851bce2f65bbb9899797eeb",
+  "tests_digest": "sha256:38534357a68fa85017039d2f5bb6922814997d79146bf584af5a1e72fe9bb40f"
+}

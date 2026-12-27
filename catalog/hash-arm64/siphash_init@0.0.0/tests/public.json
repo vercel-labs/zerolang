@@ -1,0 +1,155 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ab_spec_key",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0x706050403020100"
+        },
+        "k1": {
+          "u64": "0xf0e0d0c0b0a0908"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "756471736168697465666e656d7f616b6173676d61627f6b7b6c7e726e696b7b"
+      }
+    },
+    {
+      "name": "zero_key",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0x0"
+        },
+        "k1": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "75657370656d6f736d6f646e61726f646172656e6567796c7365747962646574"
+      }
+    },
+    {
+      "name": "all_ones_key",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0xffffffffffffffff"
+        },
+        "k1": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "8a9a8c8f9a92908c92909b919e8d909b9e8d9a919a9886938c9a8b869d9b9a8b"
+      }
+    },
+    {
+      "name": "alt_key",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0xdeadbeefcafebabe"
+        },
+        "k1": {
+          "u64": "0x123456789abcdef"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "cbdf8dba8ad3c2ad82a2cfe706374c65dfc89ba48ad9d4b29ca8dff005214675"
+      }
+    },
+    {
+      "name": "sign_bits",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0x8000000000000000"
+        },
+        "k1": {
+          "u64": "0x7fffffffffffffff"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "75657370656d6ff392909b919e8d901b6172656e656779ec8c9a8b869d9b9a0b"
+      }
+    },
+    {
+      "name": "one_two",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "k0": {
+          "u64": "0x1"
+        },
+        "k1": {
+          "u64": "0x2"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "74657370656d6f736f6f646e61726f646072656e6567796c7165747962646574"
+      }
+    }
+  ]
+}

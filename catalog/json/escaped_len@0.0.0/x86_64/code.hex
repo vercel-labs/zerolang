@@ -1,0 +1,31 @@
+; json/escaped_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 8259 escaped byte length of buf[0..len)
+0000: 31 c0       ; xor eax, eax
+0002: 31 d2       ; xor edx, edx
+0004: 48 39 f2    ; loop: cmp rdx, rsi
+0007: 73 40       ; jae done
+0009: 0f b6 0c 17 ; movzx ecx, byte ptr [rdi + rdx]
+000d: 83 f9 22    ; cmp ecx, 0x22
+0010: 74 29       ; je add2
+0012: 83 f9 5c    ; cmp ecx, 0x5c
+0015: 74 24       ; je add2
+0017: 83 f9 20    ; cmp ecx, 0x20
+001a: 73 25       ; jae add1
+001c: 83 f9 08    ; cmp ecx, 0x08
+001f: 74 1a       ; je add2
+0021: 83 f9 09    ; cmp ecx, 0x09
+0024: 74 15       ; je add2
+0026: 83 f9 0a    ; cmp ecx, 0x0a
+0029: 74 10       ; je add2
+002b: 83 f9 0c    ; cmp ecx, 0x0c
+002e: 74 0b       ; je add2
+0030: 83 f9 0d    ; cmp ecx, 0x0d
+0033: 74 06       ; je add2
+0035: 48 83 c0 06 ; add rax, 6
+0039: eb 09       ; jmp next
+003b: 48 83 c0 02 ; add2: add rax, 2
+003f: eb 03       ; jmp next
+0041: 48 ff c0    ; add1: inc rax
+0044: 48 ff c2    ; next: inc rdx
+0047: eb bb       ; jmp loop
+0049: c3          ; done: ret

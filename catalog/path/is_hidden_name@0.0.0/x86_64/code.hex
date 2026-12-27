@@ -1,0 +1,35 @@
+; path/is_hidden_name (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if final non-slash component starts with '.' and is not "." or "..", else 0
+0000: 31 c0             ; xor eax, eax
+0002: 31 d2             ; xor edx, edx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 48 39 f2          ; loop: cmp rdx, rsi
+000a: 73 4d             ; jae done
+000c: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+0010: 83 f9 2f          ; cmp ecx, 0x2f
+0013: 75 05             ; jne not_slash
+0015: 45 31 c0          ; xor r8d, r8d
+0018: eb 3a             ; jmp next
+001a: 45 85 c0          ; not_slash: test r8d, r8d
+001d: 75 14             ; jnz chk_st1
+001f: 31 c0             ; xor eax, eax
+0021: 83 f9 2e          ; cmp ecx, 0x2e
+0024: 75 05             ; jne set_st4
+0026: 41 ff c0          ; inc r8d
+0029: eb 29             ; jmp next
+002b: 41 b8 04 00 00 00 ; set_st4: mov r8d, 4
+0031: eb 21             ; jmp next
+0033: 41 83 f8 01       ; chk_st1: cmp r8d, 1
+0037: 75 0a             ; jne chk_st2
+0039: 83 f9 2e          ; cmp ecx, 0x2e
+003c: 75 0b             ; jne set_hid
+003e: 41 ff c0          ; inc r8d
+0041: eb 11             ; jmp next
+0043: 41 83 f8 02       ; chk_st2: cmp r8d, 2
+0047: 75 0b             ; jne next
+0049: 41 b8 03 00 00 00 ; set_hid: mov r8d, 3
+004f: b8 01 00 00 00    ; mov eax, 1
+0054: 48 ff c2          ; next: inc rdx
+0057: eb ae             ; jmp loop
+0059: 83 e0 01          ; done: and eax, 1
+005c: c3                ; ret

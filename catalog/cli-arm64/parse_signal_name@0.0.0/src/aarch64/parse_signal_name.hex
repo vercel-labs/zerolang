@@ -1,0 +1,56 @@
+; cli-arm64/parse_signal_name (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = POSIX signal number (HUP=1, INT=2, KILL=9, TERM=15; optional SIG prefix), or -1
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 3f 0c 00 f1  ; cmp x1, #3
+0008: 43 05 00 54  ; b.lo invalid
+000c: 3f 10 00 f1  ; cmp x1, #4
+0010: e9 01 00 54  ; b.ls pack
+0014: 3f 18 00 f1  ; cmp x1, #6
+0018: c3 04 00 54  ; b.lo invalid
+001c: 3f 1c 00 f1  ; cmp x1, #7
+0020: 88 04 00 54  ; b.hi invalid
+0024: 04 00 40 b9  ; ldr w4, [x0, #0]
+0028: 84 5c 18 53  ; lsl w4, w4, #8
+002c: 05 00 84 52  ; movz w5, #0x2000
+0030: 05 04 a4 72  ; movk w5, #0x2020, lsl #16
+0034: 84 00 05 2a  ; orr w4, w4, w5
+0038: 05 60 8e 52  ; movz w5, #0x7300
+003c: 25 ed ac 72  ; movk w5, #0x6769, lsl #16
+0040: 9f 00 05 6b  ; cmp w4, w5
+0044: 61 03 00 54  ; b.ne invalid
+0048: 63 00 80 d2  ; movz x3, #3
+004c: 02 00 80 d2  ; pack: movz x2, #0
+0050: 7f 00 01 eb  ; loop: cmp x3, x1
+0054: e2 00 00 54  ; b.hs check
+0058: 04 68 63 38  ; ldrb w4, [x0, x3]
+005c: 84 00 1b 32  ; orr w4, w4, #0x20
+0060: 42 dc 78 d3  ; lsl x2, x2, #8
+0064: 42 00 04 aa  ; orr x2, x2, x4
+0068: 63 04 00 91  ; add x3, x3, #1
+006c: f9 ff ff 17  ; b loop
+0070: 05 ae 8e d2  ; check: movz x5, #0x7570
+0074: 05 0d a0 f2  ; movk x5, #0x0068, lsl #16
+0078: 5f 00 05 eb  ; cmp x2, x5
+007c: e0 01 00 54  ; b.eq ret_hup
+0080: 85 ce 8d d2  ; movz x5, #0x6e74
+0084: 25 0d a0 f2  ; movk x5, #0x0069, lsl #16
+0088: 5f 00 05 eb  ; cmp x2, x5
+008c: a0 01 00 54  ; b.eq ret_int
+0090: 85 8d 8d d2  ; movz x5, #0x6c6c
+0094: 25 6d ad f2  ; movk x5, #0x6b69, lsl #16
+0098: 5f 00 05 eb  ; cmp x2, x5
+009c: 60 01 00 54  ; b.eq ret_kill
+00a0: a5 4d 8e d2  ; movz x5, #0x726d
+00a4: a5 8c ae f2  ; movk x5, #0x7465, lsl #16
+00a8: 5f 00 05 eb  ; cmp x2, x5
+00ac: 20 01 00 54  ; b.eq ret_term
+00b0: 00 00 80 92  ; invalid: movn x0, #0
+00b4: c0 03 5f d6  ; ret
+00b8: 20 00 80 d2  ; ret_hup: movz x0, #1
+00bc: c0 03 5f d6  ; ret
+00c0: 40 00 80 d2  ; ret_int: movz x0, #2
+00c4: c0 03 5f d6  ; ret
+00c8: 20 01 80 d2  ; ret_kill: movz x0, #9
+00cc: c0 03 5f d6  ; ret
+00d0: e0 01 80 d2  ; ret_term: movz x0, #15
+00d4: c0 03 5f d6  ; ret
