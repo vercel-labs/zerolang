@@ -1,0 +1,5 @@
+# math/align_down_u64@0.0.0
+
+Aligns unsigned 64-bit integer `x` down to a power-of-two boundary `align` (`x & ~(align - 1)`), returning `0` if `align` is `0` or not a power of two.
+
+- Straight-line pure leaf, 0 stack bytes, 0 callee-saved registers modified.
