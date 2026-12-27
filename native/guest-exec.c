@@ -2865,10 +2865,13 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
     uint64_t avail = code_file_len - reg->file_off;
     uint64_t want = reg->name == REG_TEXT && reg->file_size > 0 ? reg->file_size : avail;
     if (want > avail) want = avail;
-    if (want > reg->len) want = reg->len;
+    uint64_t check_base = reg->name == REG_CODE ? g_share->code_base : reg->base;
+    if (check_base < reg->base || check_base > reg->base + reg->len) return 0;
+    uint64_t max_len = (reg->base + reg->len) - check_base;
+    if (want > max_len) want = max_len;
     for (uint64_t off = 0; off < want; off += sizeof(unsigned long)) {
       errno = 0;
-      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(reg->base + off), NULL);
+      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(check_base + off), NULL);
       if (word == -1L && errno != 0) return 0;
       uint64_t rem = want - off;
       size_t cmp_n = rem < sizeof(unsigned long) ? (size_t)rem : sizeof(unsigned long);
