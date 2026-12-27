@@ -153,6 +153,104 @@ test("foreign clang: run-elf --elf-mode dynamic-pie executes dynamically linked 
     const badInt80Res = runCli(["run-elf", "--elf", badInt80Bin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
     assert.notEqual(badInt80Res.status, 0);
     assert.equal((JSON.parse(badInt80Res.stdout) as { ok: boolean }).ok, false);
+
+    // 6. Finding 3 regression: tgkill(1, 1, SIGABRT) and prlimit64(1, ...) / prlimit64(0, ..., &new) are killed fail-closed.
+    const badTgkillBin = compilePie(
+      dir,
+      "bad_tgkill",
+      [
+        "#define _GNU_SOURCE",
+        "#include <signal.h>",
+        "#include <sys/syscall.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  pid_t other = getpid() + 1;",
+        "  syscall(SYS_tgkill, other, other, SIGABRT);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badTgkillRes = runCli(["run-elf", "--elf", badTgkillBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badTgkillRes.status, 0);
+    assert.equal((JSON.parse(badTgkillRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    const badPrlimitBin = compilePie(
+      dir,
+      "bad_prlimit",
+      [
+        "#define _GNU_SOURCE",
+        "#include <sys/resource.h>",
+        "#include <sys/syscall.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  struct rlimit old_rl;",
+        "  pid_t other = getpid() + 1;",
+        "  syscall(SYS_prlimit64, other, RLIMIT_NOFILE, (void *)0, &old_rl);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badPrlimitRes = runCli(["run-elf", "--elf", badPrlimitBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badPrlimitRes.status, 0);
+    assert.equal((JSON.parse(badPrlimitRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 7. Finding 4 regression: requested --rss-bytes (16 MiB) is enforced strictly (32 MiB mmap fails instead of inflating to 512 MiB).
+    const bigMmapBin = compilePie(
+      dir,
+      "big_mmap",
+      [
+        "#include <stdio.h>",
+        "#include <sys/mman.h>",
+        "int main(void) {",
+        "  void *p = mmap(0, 32 * 1024 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+        '  puts(p == MAP_FAILED ? "DENIED" : "ALLOWED");',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const bigMmapRes = runCli([
+      "run-elf",
+      "--elf", bigMmapBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--rss-bytes", "16777216",
+      "--allow-no-namespaces",
+    ]);
+    assert.equal(bigMmapRes.status, 0, bigMmapRes.stderr + bigMmapRes.stdout);
+    const bigMmapJson = JSON.parse(bigMmapRes.stdout) as { ok: boolean; stdout: string };
+    assert.equal(bigMmapJson.ok, true);
+    assert.equal(Buffer.from(bigMmapJson.stdout, "hex").toString("utf8").trim(), "DENIED");
+
+    // 8. Finding 1 regression: trace-elf --max-steps (PTRACE_SINGLESTEP) STILL enforces seccomp policy on disallowed syscalls.
+    const stepBadBin = compilePie(
+      dir,
+      "step_bad_exec",
+      [
+        "#include <unistd.h>",
+        "__attribute__((noinline)) void do_bad(void) {",
+        '  char *av[] = { "/bin/true", NULL };',
+        '  execve("/bin/true", av, NULL);',
+        "}",
+        "int main(void) { do_bad(); return 0; }",
+        "",
+      ].join("\n"),
+    );
+    const stepBadRes = runCli([
+      "trace-elf",
+      "--elf", stepBadBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--step-from", "sym:do_bad",
+      "--max-steps", "500",
+    ]);
+    assert.equal(stepBadRes.status, 1, stepBadRes.stderr + stepBadRes.stdout);
+    const stepBadJson = JSON.parse(stepBadRes.stdout) as { ok: boolean; code: string; outcome: string; seccompSyscall: number };
+    assert.equal(stepBadJson.ok, false);
+    assert.equal(stepBadJson.outcome, "seccomp");
+    assert.equal(stepBadJson.seccompSyscall, 59);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
