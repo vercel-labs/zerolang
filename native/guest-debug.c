@@ -1324,8 +1324,45 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const 
 #ifdef SYS_fchdir
       || nr == SYS_fchdir
 #endif
+#ifdef SYS_utimensat
+      || nr == SYS_utimensat
+#endif
+#ifdef SYS_utimensat_time64
+      || nr == SYS_utimensat_time64
+#endif
+#ifdef SYS_futimesat
+      || nr == SYS_futimesat
+#endif
+#ifdef SYS_utime
+      || nr == SYS_utime
+#endif
+#ifdef SYS_utimes
+      || nr == SYS_utimes
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
+  }
+  /* Closed per-command fcntl allowlist (denies F_SETOWN*, F_SETSIG, and setting O_ASYNC/FASYNC). */
+  if (nr == SYS_fcntl) {
+    uint64_t cmd = 0, arg = 0;
+#if defined(__x86_64__)
+    cmd = regs->rsi;
+    arg = regs->rdx;
+#elif defined(__aarch64__)
+    cmd = regs->regs[1];
+    arg = regs->regs[2];
+#endif
+    int cmd_ok = (cmd == (uint64_t)F_DUPFD || cmd == (uint64_t)F_DUPFD_CLOEXEC ||
+                  cmd == (uint64_t)F_GETFD || cmd == (uint64_t)F_SETFD ||
+                  cmd == (uint64_t)F_GETFL || cmd == (uint64_t)F_SETFL);
+    if (!cmd_ok) return 0;
+    if (cmd == (uint64_t)F_SETFL) {
+      uint64_t async_mask = (uint64_t)O_ASYNC;
+#ifdef FASYNC
+      async_mask |= (uint64_t)FASYNC;
+#endif
+      if ((arg & async_mask) != 0) return 0;
+    }
   }
   /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
   if (nr == SYS_mmap || nr == SYS_mprotect) {

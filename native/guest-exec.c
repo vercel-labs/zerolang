@@ -6054,8 +6054,45 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
 #ifdef SYS_fchdir
       || nr == SYS_fchdir
 #endif
+#ifdef SYS_utimensat
+      || nr == SYS_utimensat
+#endif
+#ifdef SYS_utimensat_time64
+      || nr == SYS_utimensat_time64
+#endif
+#ifdef SYS_futimesat
+      || nr == SYS_futimesat
+#endif
+#ifdef SYS_utime
+      || nr == SYS_utime
+#endif
+#ifdef SYS_utimes
+      || nr == SYS_utimes
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
+  }
+  /* Closed per-command fcntl allowlist (denies F_SETOWN*, F_SETSIG, and setting O_ASYNC/FASYNC). */
+  if (nr == SYS_fcntl) {
+    uint64_t cmd = 0, arg = 0;
+#if defined(__x86_64__)
+    cmd = regs->rsi;
+    arg = regs->rdx;
+#elif defined(__aarch64__)
+    cmd = regs->regs[1];
+    arg = regs->regs[2];
+#endif
+    int cmd_ok = (cmd == (uint64_t)F_DUPFD || cmd == (uint64_t)F_DUPFD_CLOEXEC ||
+                  cmd == (uint64_t)F_GETFD || cmd == (uint64_t)F_SETFD ||
+                  cmd == (uint64_t)F_GETFL || cmd == (uint64_t)F_SETFL);
+    if (!cmd_ok) return 0;
+    if (cmd == (uint64_t)F_SETFL) {
+      uint64_t async_mask = (uint64_t)O_ASYNC;
+#ifdef FASYNC
+      async_mask |= (uint64_t)FASYNC;
+#endif
+      if ((arg & async_mask) != 0) return 0;
+    }
   }
   /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
   if (nr == SYS_mmap || nr == SYS_mprotect) {
@@ -7215,17 +7252,27 @@ int main(int argc, char **argv) {
 
   int dyn_mfd = -1, dyn_stdin_mfd = -1;
   if (elf_mode_dynamic_pie) {
-    dyn_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-pie", MFD_CLOEXEC);
-    if (dyn_mfd < 0 || write_all_fd(dyn_mfd, code, code_len) != 0 || lseek(dyn_mfd, 0, SEEK_SET) < 0) {
+    dyn_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-pie", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (dyn_mfd < 0 || write_all_fd(dyn_mfd, code, code_len) != 0 || lseek(dyn_mfd, 0, SEEK_SET) < 0 ||
+        fcntl(dyn_mfd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0) {
       if (dyn_mfd >= 0) close(dyn_mfd);
       return fail(2, "setup", "memfd_create elf failed");
     }
-    dyn_stdin_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-stdin", MFD_CLOEXEC);
-    if (dyn_stdin_mfd < 0 || (input_len > 0 && write_all_fd(dyn_stdin_mfd, input, input_len) != 0) ||
-        lseek(dyn_stdin_mfd, 0, SEEK_SET) < 0) {
+    int rw_stdin_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-stdin", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (rw_stdin_mfd < 0 || (input_len > 0 && write_all_fd(rw_stdin_mfd, input, input_len) != 0) ||
+        lseek(rw_stdin_mfd, 0, SEEK_SET) < 0 ||
+        fcntl(rw_stdin_mfd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0) {
       close(dyn_mfd);
-      if (dyn_stdin_mfd >= 0) close(dyn_stdin_mfd);
+      if (rw_stdin_mfd >= 0) close(rw_stdin_mfd);
       return fail(2, "setup", "memfd_create stdin failed");
+    }
+    char ro_proc_path[64];
+    snprintf(ro_proc_path, sizeof ro_proc_path, "/proc/self/fd/%d", rw_stdin_mfd);
+    dyn_stdin_mfd = open(ro_proc_path, O_RDONLY | O_CLOEXEC);
+    close(rw_stdin_mfd);
+    if (dyn_stdin_mfd < 0) {
+      close(dyn_mfd);
+      return fail(2, "setup", "reopen read-only stdin memfd failed");
     }
   }
   pid_t pid = fork();

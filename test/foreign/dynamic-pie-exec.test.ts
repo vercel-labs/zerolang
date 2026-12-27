@@ -251,6 +251,74 @@ test("foreign clang: run-elf --elf-mode dynamic-pie executes dynamically linked 
     assert.equal(stepBadJson.ok, false);
     assert.equal(stepBadJson.outcome, "seccomp");
     assert.equal(stepBadJson.seccompSyscall, 59);
+
+    // 9. Security Review (HIGH): fcntl(F_SETOWN) and fcntl(F_SETFL, O_ASYNC) are blocked in both run-elf and trace-elf.
+    const fcntlSetownBin = compilePie(
+      dir,
+      "bad_fcntl_setown",
+      [
+        "#define _GNU_SOURCE",
+        "#include <fcntl.h>",
+        "#include <unistd.h>",
+        "int main(void) { fcntl(1, F_SETOWN, getppid()); return 0; }",
+        "",
+      ].join("\n"),
+    );
+    const fcntlSetownRes = runCli(["run-elf", "--elf", fcntlSetownBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.equal((JSON.parse(fcntlSetownRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    const fcntlAsyncBin = compilePie(
+      dir,
+      "bad_fcntl_async",
+      [
+        "#define _GNU_SOURCE",
+        "#include <fcntl.h>",
+        "int main(void) { fcntl(1, F_SETFL, O_ASYNC); return 0; }",
+        "",
+      ].join("\n"),
+    );
+    const fcntlAsyncRes = runCli(["run-elf", "--elf", fcntlAsyncBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.equal((JSON.parse(fcntlAsyncRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 10. Security Review (a): utimensat timestamp syscall is blocked in dynamic-PIE mode.
+    const utimensBin = compilePie(
+      dir,
+      "bad_utimensat",
+      [
+        "#define _GNU_SOURCE",
+        "#include <fcntl.h>",
+        "#include <stddef.h>",
+        "#include <sys/stat.h>",
+        "int main(void) { utimensat(AT_FDCWD, \"/tmp\", NULL, 0); return 0; }",
+        "",
+      ].join("\n"),
+    );
+    const utimensRes = runCli(["run-elf", "--elf", utimensBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.equal((JSON.parse(utimensRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 11. Security Review (b): stdin fd 0 is sealed read-only (write and PROT_WRITE MAP_SHARED mmap both fail).
+    const roStdinBin = compilePie(
+      dir,
+      "check_ro_stdin",
+      [
+        "#include <stdio.h>",
+        "#include <sys/mman.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  char b[64] = {0};",
+        "  ssize_t w = write(0, b, sizeof b);",
+        "  void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, 0, 0);",
+        "  puts((w < 0 && p == MAP_FAILED) ? \"RO_OK\" : \"WRITABLE\");",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const roStdinRes = runCli(["run-elf", "--elf", roStdinBin, "--unverified", "--elf-mode", "dynamic-pie", "--stdin-hex", "616263", "--allow-no-namespaces"]);
+    assert.equal(roStdinRes.status, 0, roStdinRes.stderr + roStdinRes.stdout);
+    const roStdinJson = JSON.parse(roStdinRes.stdout) as { ok: boolean; stdout: string };
+    assert.equal(roStdinJson.ok, true);
+    assert.equal(Buffer.from(roStdinJson.stdout, "hex").toString("utf8").trim(), "RO_OK");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
