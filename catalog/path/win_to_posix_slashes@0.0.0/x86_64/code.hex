@@ -1,0 +1,14 @@
+; path/win_to_posix_slashes (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable, span len), rsi = src (readable, span len), rdx = len -> rax = len
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 d1       ; loop: cmp rcx, rdx
+0005: 73 16          ; jae done
+0007: 0f b6 04 0e    ; movzx eax, byte ptr [rsi + rcx]
+000b: 83 f8 5c       ; cmp eax, 0x5c
+000e: 75 05          ; jne store
+0010: b8 2f 00 00 00 ; mov eax, 0x2f
+0015: 88 04 0f       ; store: mov byte ptr [rdi + rcx], al
+0018: 48 ff c1       ; inc rcx
+001b: eb e5          ; jmp loop
+001d: 48 89 d0       ; done: mov rax, rdx
+0020: c3             ; ret

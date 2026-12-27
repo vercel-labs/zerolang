@@ -1,0 +1,20 @@
+; path/glob_match_q (linux-x86_64, zerolang-leaf-v1)
+; rdi = pat, rsi = text, rdx = len -> rax = 1 if pat[0..len) matches text[0..len) with '?' matching non-'/'
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 d1       ; loop: cmp rcx, rdx
+0005: 73 22          ; jae ret_one
+0007: 44 0f b6 04 0f ; movzx r8d, byte ptr [rdi + rcx]
+000c: 44 0f b6 0c 0e ; movzx r9d, byte ptr [rsi + rcx]
+0011: 41 83 f8 3f    ; cmp r8d, 0x3f
+0015: 75 08          ; jne lit
+0017: 41 83 f9 2f    ; cmp r9d, 0x2f
+001b: 74 12          ; je ret_zero
+001d: eb 05          ; jmp next
+001f: 45 39 c8       ; lit: cmp r8d, r9d
+0022: 75 0b          ; jne ret_zero
+0024: 48 ff c1       ; next: inc rcx
+0027: eb d9          ; jmp loop
+0029: b8 01 00 00 00 ; ret_one: mov eax, 1
+002e: c3             ; ret
+002f: 31 c0          ; ret_zero: xor eax, eax
+0031: c3             ; ret
