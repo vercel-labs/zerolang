@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "uuid/set_v7_bits",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a67a1237ecb8c03acd2cf7e4eb2990af25a843f213ee56f258a067edd0e4d63d",
+    "intent.md": "sha256:6721340111ee2daa9250fbc26dd0ecc1297e72a291ffa66dea7815af7e8539a1",
+    "tests/public.json": "sha256:c32dd641d3444b50ea2ac4941acdace1d2acf2dd87c1062b6a438e3be3475ef1",
+    "x86_64/code.hex": "sha256:29b2a995e424bd17480980f7b29e87466c275e1e2cd9adc388979eeee91c98f7",
+    "x86_64/convention.md": "sha256:a692e72658df7c79dd359a8da85e30957404f37ed8a13496534d426e1056f9da",
+    "x86_64/proof-card.md": "sha256:7d7e09c5bef88612bb901c9aca6c2882fa616620f4938726331a163ad2677355"
+  },
+  "bundle_digest": "sha256:fe925a2712dc36b10c5e28e9f0a99773af65f99ae3d6482b891133095a874af0",
+  "tests_digest": "sha256:fe7a087329565e17969d1fa3187d8bd32409da5f9f9ffcc0b53324c1ef9c4eae"
+}
