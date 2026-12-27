@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/clamp_i64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e02b10cde3bf51fb2b179718cd5b9623ea32369f8e2d88ad23a025007a5460aa",
+    "intent.md": "sha256:de3e67b33e9490c17e3b157e91daeee5ddad5fbd3df3749fa986fbeb37056d50",
+    "tests/public.json": "sha256:2901b307f7ce1c7217e5c99d8b1d746e692a64b3d7fcf1c0d3be0b319fe0c66e",
+    "x86_64/code.hex": "sha256:94ea76fba876e3551d1344aa4e85a874e0fdf2d619b999f92d1371b93e327b32",
+    "x86_64/convention.md": "sha256:632ca8f0eba6439941063933371d943a7988fa51f7dbc53100b7466872ce1609",
+    "x86_64/proof-card.md": "sha256:2c660ad9ac2bb16e8e66595f04337741f2b99b2a227bde3ac5d806f15469d012"
+  },
+  "bundle_digest": "sha256:eefce106bcde09bf7b04bfe8e7e508eacdf3023c392884444c0153d401c86b39",
+  "tests_digest": "sha256:f2ffa03502ac30ae07389fb82d12de9dda32b06f2b4e8a39305fdede52380199"
+}
