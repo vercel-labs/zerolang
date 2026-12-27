@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "base": ""
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "needed": 0
+      }
+    },
+    {
+      "name": "root",
+      "buffers": {
+        "base": "2f"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "needed": 0
+      }
+    },
+    {
+      "name": "multi_slash",
+      "buffers": {
+        "base": "2f2f2f"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needed": 0
+      }
+    },
+    {
+      "name": "trailing_slash",
+      "buffers": {
+        "base": "2f7573722f6c6f63616c2f"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "needed": 0
+      }
+    },
+    {
+      "name": "rel_trailing_slash",
+      "buffers": {
+        "base": "6469722f"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needed": 0
+      }
+    },
+    {
+      "name": "single_char",
+      "buffers": {
+        "base": "61"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "needed": 1
+      }
+    },
+    {
+      "name": "abs_no_trailing",
+      "buffers": {
+        "base": "2f7573722f6c6f63616c"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "needed": 1
+      }
+    },
+    {
+      "name": "rel_no_trailing",
+      "buffers": {
+        "base": "612f62"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needed": 1
+      }
+    },
+    {
+      "name": "dot",
+      "buffers": {
+        "base": "2e"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "needed": 1
+      }
+    },
+    {
+      "name": "backslash_not_posix_slash",
+      "buffers": {
+        "base": "615c"
+      },
+      "params": {
+        "base": {
+          "buffer": "base",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "needed": 1
+      }
+    }
+  ]
+}

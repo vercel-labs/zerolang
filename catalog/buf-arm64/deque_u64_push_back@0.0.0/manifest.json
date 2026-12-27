@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-arm64/deque_u64_push_back",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1e1bc3057ddcd5e259fbfbb89329b11a38e59aae87cd4f86e6e7cc734369496c",
+    "aarch64/proof-card.md": "sha256:5b58559f72f6cb35c5627f3d105c0dee50ff90a8cbdbafaf4ae5c5dc05e717ab",
+    "contract.json": "sha256:37230f01b42ae3044d16b03192d53a529283e5b58ca268bb21e22f769f382e2f",
+    "intent.md": "sha256:efb0e51aee4091bd645a3ef923ef7ced31d3769719f744c06468b41a1acbc38c",
+    "src/aarch64/deque_u64_push_back.hex": "sha256:076a35fb08841cd88bded76130aa282ce8cd5bf00cc42873f9f60c8507d9cd7a",
+    "tests/public.json": "sha256:b9002efc6c7a7fc5633a2216a2e9d63094e42d153b4c7dfac536776acd0dedab"
+  },
+  "bundle_digest": "sha256:b07708cb559c3a1fd3e6aafaf06c45503637773f15f87a750dd5dbc24d7354e8",
+  "tests_digest": "sha256:435c345d0c1e7d28e2be2593bdd8deb586b4967c8b90cc4656da429ebb335057"
+}
