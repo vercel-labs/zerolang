@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "k0",
+      "params": {
+        "x": {
+          "u64": "0x12345678"
+        },
+        "k": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "rotated": 305419896
+      }
+    },
+    {
+      "name": "k4",
+      "params": {
+        "x": {
+          "u64": "0x12345678"
+        },
+        "k": {
+          "u64": "0x4"
+        }
+      },
+      "returns": {
+        "rotated": 591751041
+      }
+    },
+    {
+      "name": "k16",
+      "params": {
+        "x": {
+          "u64": "0x12345678"
+        },
+        "k": {
+          "u64": "0x10"
+        }
+      },
+      "returns": {
+        "rotated": 1450709556
+      }
+    },
+    {
+      "name": "k31",
+      "params": {
+        "x": {
+          "u64": "0x80000001"
+        },
+        "k": {
+          "u64": "0x1f"
+        }
+      },
+      "returns": {
+        "rotated": 3221225472
+      }
+    },
+    {
+      "name": "k32_wraps",
+      "params": {
+        "x": {
+          "u64": "0xdeadbeef"
+        },
+        "k": {
+          "u64": "0x20"
+        }
+      },
+      "returns": {
+        "rotated": 3735928559
+      }
+    },
+    {
+      "name": "k36_wraps",
+      "params": {
+        "x": {
+          "u64": "0x12345678"
+        },
+        "k": {
+          "u64": "0x24"
+        }
+      },
+      "returns": {
+        "rotated": 591751041
+      }
+    }
+  ]
+}

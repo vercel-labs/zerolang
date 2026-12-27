@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "jwt/bearer_strip_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:03e88ae8a9d15eef0f38d23cb1584e99abd06af8dcee71f34b84bbc1c7a2b2b8",
+    "intent.md": "sha256:361a2d3f93f3bd36474f14780d0ac3811faf69da59e0d6fb5eb470058cf9124c",
+    "tests/public.json": "sha256:4f59cda9c767731cb7571e736196ec366e805755edb4ebcd3c4f258bb13fef68",
+    "x86_64/code.hex": "sha256:ef45f83ec8538ca92e6d2bfe61b5db375300cee3a655ee030118ca8370ba855a",
+    "x86_64/convention.md": "sha256:3ae4460b77f49f9477eabe213ce1c23dff2edcf427980418cb588f61fa65e7e8",
+    "x86_64/proof-card.md": "sha256:11ccb18450c4947ca1971f4451224f74df86b830c7ae4ab7d72fefe56ea19e76"
+  },
+  "bundle_digest": "sha256:d362d44bb5bfd51843fe853da4fe57e92db0156b2da76c8ac0189a812ec567c8",
+  "tests_digest": "sha256:d6096e056f9797253e26664b91009751302f0d117313370e4b30a7dee123f24f"
+}

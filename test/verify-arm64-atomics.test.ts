@@ -181,4 +181,33 @@ test("AArch64 +atomic/+lse fails closed on missing features, unaligned addresses
     allowedHostSlots: ["host_exit"],
   });
   assert.equal(xplatRefuse.ok, false, "xplat portable v1 core must continue refusing raw AArch64 atomics");
+
+  // 8. Stack-spill invalidation soundness (main & IR verifiers):
+  //    Spill constant 4 to [sp], overwrite [sp] with unknown x1 via atomic store/RMW (`stlr`, `stlxr`, `ldaddal`),
+  //    reload x2 from [sp], and index [x0, x2] without a fresh bounds check -> MUST fail closed in BOTH verifiers!
+  //    sub sp, sp, #16 (0xd10043ff); movz x2, #4 (0xd2800082); str x2, [sp] (0xf90003e2);
+  //    <atomic write to [sp]>;
+  //    ldr x2, [sp] (0xf94003e2); ldrb w3, [x0, x2] (0x38626803); add sp, sp, #16 (0x910043ff); ret (0xd65f03c0)
+  //    Encodings:
+  //      stlr    x1, [sp]      = 0xc89fffe1
+  //      stlxr   w3, x1, [sp]  = 0xc803ffe1
+  //      ldaddal x1, x3, [sp]  = 0xf8e103e3
+  for (const [label, atomicWord, prof] of [
+    ["stlr x1, [sp]", 0xc89fffe1, atomicV2],
+    ["stlxr w3, x1, [sp]", 0xc803ffe1, atomicV2],
+    ["ldaddal x1, x3, [sp]", 0xf8e103e3, lseV2],
+  ] as const) {
+    const spillClobber = wordsToBytes([
+      0xd10043ff, // sub sp, sp, #16
+      0xd2800082, // movz x2, #4
+      0xf90003e2, // str x2, [sp]
+      atomicWord, // atomic store/RMW to [sp] using unknown x1
+      0xf94003e2, // ldr x2, [sp] (must be top, NOT stale 4!)
+      0x38626803, // ldrb w3, [x0, x2] (unbounded index -> must fail!)
+      0x910043ff, // add sp, sp, #16
+      0xd65f03c0, // ret
+    ]);
+    assert.equal(verifyLeaf(spillClobber, prof, null, rw8).ok, false, `${label}: main verifier must invalidate spilled [sp]`);
+    assert.equal(verifyLeafIr(spillClobber, prof, null, rw8).ok, false, `${label}: IR verifier must invalidate spilled [sp]`);
+  }
 });

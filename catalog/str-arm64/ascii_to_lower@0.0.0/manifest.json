@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "str-arm64/ascii_to_lower",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:4b53e91c2c61ba6c7acdf579c725b246260b566f7b894dc3cf5b71434a7419f7",
+    "aarch64/proof-card.md": "sha256:74c777ece150fb5bb4b7087d2af10287f45c9e5d61cfee82ec73c2526880df57",
+    "contract.json": "sha256:20138a61b461524023bf89e70fc701af6c59e1a99826b30259cdf94f58b2aefc",
+    "intent.md": "sha256:f5fa2030869277491a0ca779779c12a0d5df1619f2dbced0c65557bdbd52f59a",
+    "src/aarch64/ascii_to_lower.hex": "sha256:90beafa323153826f79871c3127cd29906777f0e58dea952cfa8bca960edaf58",
+    "tests/public.json": "sha256:337ea7e208c9c2fdd366fd2dc489b5fd140f003ccbd43e7efb6b185dd08d03c0"
+  },
+  "bundle_digest": "sha256:a3a1222fd74dcf1f72dcff1929611ec9c5321e3a419b491d7941d8191550c32f",
+  "tests_digest": "sha256:31bf774cf968b5ad329a7188e75468ead41fff0d05ef306d0941027dfa5d3cb1"
+}

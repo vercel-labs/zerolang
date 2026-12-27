@@ -31,6 +31,7 @@ import {
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
   parseSideChannelFromReceipt,
+  parseSolverProvenanceFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
 import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
@@ -368,6 +369,11 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-invalid-assumptions", parsedLedger.message);
   }
   const assumptionLedger = parsedLedger.ledger;
+  const parsedProv = parseSolverProvenanceFromReceipt(root);
+  if (!parsedProv.ok) {
+    return fail("verify-receipt-invalid-provenance", parsedProv.message);
+  }
+  const solverProvenance = parsedProv.provenance;
 
   const sealPayload: ProofSealPayload = {
     schema,
@@ -397,6 +403,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     threads: threadsSeal,
     assumed_callees: assumedCallees,
     assumption_ledger: assumptionLedger,
+    solver_provenance: solverProvenance,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {

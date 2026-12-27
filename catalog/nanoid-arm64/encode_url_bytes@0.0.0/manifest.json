@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "nanoid-arm64/encode_url_bytes",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:6b3bef63d095716d1e945998a113840a9e564a26e0c978fe74be57aef648a5ea",
+    "aarch64/proof-card.md": "sha256:b0f5012943772911521b07de6e2d7c8c4a3a4b0d5b1b6b84071203c41ca420eb",
+    "contract.json": "sha256:5c6ab1f75a7c72e5f51b07a37e09d47320fcdceb81bbb00949f7075a7558d76a",
+    "intent.md": "sha256:65395d9354fd308667742d1a205e85e2fe20a6f9672ef0518bbafbb626f33e9c",
+    "src/aarch64/encode_url_bytes.hex": "sha256:6d3d42c83c263c21acddbbe244d69daf1071c1bf5924da58f1ae351438898e0b",
+    "tests/public.json": "sha256:d35506f63af0b25cc83a9a35d809d60ed8b6f3842a12ecd140aa0115bb01f00f"
+  },
+  "bundle_digest": "sha256:dd856eb2427c7c2e61c251add33e210c259ff7266d1a6c901d8a62d872f61968",
+  "tests_digest": "sha256:218fe168f92238892b32ae7a821f90f24c7ae111184c61334bc76e1e52eb3a0b"
+}

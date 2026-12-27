@@ -268,7 +268,7 @@ test("Gate 0 reduction checker: negative fixtures fail closed on forged assertio
   if (!rBuiltinDefFun.ok) assert.equal(rBuiltinDefFun.code, "reduction-decl-mismatch");
 });
 
-test("Gate 0 cumulative time limit: parts and fallback share one deadline without resetting, and weakened sat falls back to original", () => {
+test("Gate 0 cumulative time limit: parts and fallback share one deadline without resetting, and weakened sat falls back to original", async () => {
   const orig = [
     "(declare-const x (_ BitVec 64))",
     "(assert (bvult x #x0000000000000010))",
@@ -295,8 +295,9 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
     sha256: sha256Smt(orig),
   };
 
-  // Case A: p0 consumes 600ms, p1 gets exactly 400ms remaining and consumes 400ms (returns unknown),
-  // fallback sees 0ms remaining and records timeout without invoking the solver a 3rd time.
+  // Case A: p0 consumes 800ms, which is past the reduction's 75% share (750ms) of a 1000ms deadline,
+  // so no further part is dispatched and the original formula is asked with the remaining 200ms — and
+  // proves it. A reduction that would exceed its share must not starve the VC it is checking.
   {
     let clock = 10_000;
     const seenBudgets: number[] = [];
@@ -310,26 +311,91 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
       runQuery: (_solver, smt2, rem) => {
         seenBudgets.push(rem);
         if (smt2 === p0) {
-          clock += 600;
-          return { status: "unsat", ms: 600, detail: "unsat" };
+          clock += 800;
+          return { status: "unsat", ms: 800, detail: "unsat" };
         }
-        clock += 400;
-        return { status: "unknown", ms: 400, detail: "unknown" };
+        clock += 200;
+        return { status: "unsat", ms: 200, detail: "unsat" };
       },
     });
-    assert.deepEqual(seenBudgets, [1000, 400]);
-    assert.equal(res.status, "timeout");
-    assert.equal(res.reductionChecked, false);
+    // Each part may ask for at most the reduction's remaining share (750ms here), so the original
+    // keeps its reserved share and is asked with it.
+    assert.deepEqual(seenBudgets, [750, 200]);
+    assert.equal(res.status, "unsat");
     assert.equal(res.reductionStatus, "fallback");
-    assert.equal(sink.length, 3);
+    assert.equal(sink.length, 2, "the reduction stops at its share and the original is asked");
     assert.equal(sink[0]?.role, "reduced_part");
     assert.equal(sink[0]?.query_sha256, sha256Smt(p0));
-    assert.equal(sink[1]?.role, "reduced_part");
-    assert.equal(sink[1]?.query_sha256, sha256Smt(p1));
-    assert.equal(sink[2]?.role, "fallback_original");
-    assert.equal(sink[2]?.query_sha256, sha256Smt(orig));
-    assert.equal(sink[2]?.status, "timeout");
-    assert.equal(sink[2]?.ms, 0);
+    assert.equal(sink[1]?.role, "fallback_original");
+    assert.equal(sink[1]?.query_sha256, sha256Smt(orig));
+    assert.equal(sink[1]?.status, "unsat");
+  }
+
+  // Case A2: inside the share, parts still share one deadline without resetting: with a 2000ms
+  // deadline (1500ms share), p1 gets exactly the 600ms p0 left and consumes it.
+  {
+    let clock = 10_000;
+    const seenBudgets: number[] = [];
+    const sink: SolvedQueryRecord[] = [];
+    const res = solveVcWithEvidence({
+      solver: "z3",
+      vc,
+      timeoutMs: 2000,
+      evidenceSink: sink,
+      nowMs: () => clock,
+      runQuery: (_solver, smt2, rem) => {
+        seenBudgets.push(rem);
+        if (smt2 === p0) {
+          clock += 900;
+          return { status: "unsat", ms: 900, detail: "unsat" };
+        }
+        clock += 600;
+        return { status: "unknown", ms: 600, detail: "unknown" };
+      },
+    });
+    // p0 asks its 1500ms share, p1 the 600ms that share has left, and the original the 500ms remaining.
+    assert.deepEqual(seenBudgets, [1500, 600, 500]);
+    assert.equal(res.status, "unknown");
+    assert.equal(res.reductionStatus, "fallback");
+  }
+
+  // Case A3: async solver (`solveVcWithEvidenceAsync`) caps each reduced part to the remaining
+  // reduction share (750ms of 1000ms) in both sequential (`partJobs: 1`) and parallel (`partJobs: 2`)
+  // modes, so a slow part timing out at its cap still leaves 250ms for the original formula.
+  for (const pj of [1, 2] as const) {
+    let clock = 10_000;
+    const seenBudgets: number[] = [];
+    const sink: SolvedQueryRecord[] = [];
+    const res = await solveVcWithEvidenceAsync({
+      solver: "z3",
+      vc,
+      timeoutMs: 1000,
+      partJobs: pj,
+      evidenceSink: sink,
+      nowMs: () => clock,
+      startQuery: (solver, smt2, rem) => {
+        seenBudgets.push(rem);
+        if (smt2 === p0 || smt2 === p1) {
+          clock = 10_750;
+          return {
+            solver,
+            promise: Promise.resolve({ status: "timeout", ms: rem, detail: "reduction share cap" }),
+            cancel: () => {},
+          };
+        }
+        clock += 150;
+        return {
+          solver,
+          promise: Promise.resolve({ status: "unsat", ms: 150, detail: "unsat" }),
+          cancel: () => {},
+        };
+      },
+    });
+    assert.ok(seenBudgets[0]! <= 750, `partJobs=${String(pj)}: async reduced part must receive <= 750ms, got ${String(seenBudgets[0])}`);
+    assert.equal(seenBudgets[seenBudgets.length - 1], 250, `partJobs=${String(pj)}: original fallback must keep 250ms remaining`);
+    assert.equal(res.status, "unsat");
+    assert.equal(res.reductionStatus, "fallback");
+    assert.equal(sink[sink.length - 1]?.role, "fallback_original");
   }
 
   // Case B: weakened part returns `sat` -> MUST fall back to original VC within remaining budget,
@@ -354,7 +420,7 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
         return { status: "unsat", ms: 100, detail: "unsat" };
       },
     });
-    assert.deepEqual(seenBudgets, [1000, 750]);
+    assert.deepEqual(seenBudgets, [750, 750]);
     assert.equal(res.status, "unsat");
     assert.equal(res.reductionStatus, "fallback");
     assert.equal(sink.length, 2);

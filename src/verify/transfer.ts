@@ -1374,6 +1374,14 @@ function transferInsnArm64(
   }
 
   if (insn.opClass === "atomic") {
+    // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
+    // `ldadd*`, `swp*`, `cas*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
+        recordArm64FrameStoreAt(state, m.disp, m.width, null);
+      }
+    }
     // Exclusive store (`stxr*`/`stlxr*`) writes status `0` (success) or `1` (retry) into Ws.
     if (op.startsWith("stxr") || op.startsWith("stlxr")) {
       if (insn.dstReg !== null) {
@@ -1807,6 +1815,25 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return transferInsnArm64(state, insn, profile, arch);
   }
   const op = insn.opName;
+
+  if (op === "pause") {
+    return null;
+  }
+
+  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`):
+  // another thread may have written the target memory word, so any register loaded by `xadd`
+  // or `cmpxchg` is widened to an unknown value bounded only by 32-bit zero-extension (`top`
+  // for 8/16/64-bit). Memory writes and stack-slot invalidation are handled by `applyInsn`.
+  if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg") {
+    for (const written of insn.writesRegs) {
+      if (insn.opWidth === 32) {
+        writeReg(state, written, "low32", intVal(0, 0xffffffff, null, null));
+      } else {
+        writeReg(state, written, "full64", topVal());
+      }
+    }
+    return null;
+  }
 
   if (op === "mov") {
     if (insn.dstReg !== null) {
@@ -3691,6 +3718,9 @@ function signedOperandBounds(
   if (operand.sub === "high8" || operand.sub === "low8" || operand.sub === "low16") {
     return null;
   }
+  if ((operand.offset ?? 0) !== 0) {
+    return null;
+  }
   if (width === 64 && operand.sub !== "full64") {
     return null;
   }
@@ -3742,6 +3772,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     flags.kind === "cmp" &&
     flags.width === 64 &&
     flags.lhs.kind === "reg" &&
+    (flags.lhs.offset ?? 0) === 0 &&
     flags.rhs.kind === "imm" &&
     flags.rhs.signedVal < 0 &&
     flags.rhs.signedVal >= -64 &&
@@ -3939,9 +3970,12 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   }
 
   // Signed comparison refinement when at least one operand is a tracked `SIntVal` at matching width.
+  // Drop signed refinement whenever MOV flag rewriting attached a non-zero offset to either operand.
   if (
     flags.kind === "cmp" &&
     (flags.width === 32 || flags.width === 64) &&
+    (flags.lhs.kind !== "reg" || (flags.lhs.offset ?? 0) === 0) &&
+    (flags.rhs.kind !== "reg" || (flags.rhs.offset ?? 0) === 0) &&
     (normCc === "l" || normCc === "le" || normCc === "g" || normCc === "ge" || normCc === "e" || normCc === "ne")
   ) {
     const w: SIntWidth = flags.width;
@@ -4037,6 +4071,8 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (
       flags.width === 64 &&
       flags.lhs.kind === "reg" &&
+      (flags.lhs.offset ?? 0) === 0 &&
+      (flags.rhs.kind !== "reg" || (flags.rhs.offset ?? 0) === 0) &&
       lhs === null &&
       getRegIdx(next, flags.lhs.reg).tag === "top" &&
       rhs !== null &&

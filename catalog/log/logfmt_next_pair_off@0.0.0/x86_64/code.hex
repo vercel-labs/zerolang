@@ -1,0 +1,41 @@
+; log/logfmt_next_pair_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = byte offset of next logfmt pair after current pair (respecting quoted values) and SP/HTAB
+0000: 31 c0       ; xor eax, eax
+0002: 31 d2       ; xor edx, edx
+0004: 45 31 c0    ; xor r8d, r8d
+0007: 48 39 f0    ; pair_loop: cmp rax, rsi
+000a: 73 53       ; jae done
+000c: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+0010: 45 85 c0    ; test r8d, r8d
+0013: 74 05       ; jz not_esc
+0015: 45 31 c0    ; xor r8d, r8d
+0018: eb 2a       ; jmp pair_next
+001a: 85 d2       ; not_esc: test edx, edx
+001c: 74 13       ; jz unquoted
+001e: 83 f9 5c    ; cmp ecx, 0x5c
+0021: 75 05       ; jne chk_qend
+0023: 41 ff c0    ; inc r8d
+0026: eb 1c       ; jmp pair_next
+0028: 83 f9 22    ; chk_qend: cmp ecx, 0x22
+002b: 75 17       ; jne pair_next
+002d: 31 d2       ; xor edx, edx
+002f: eb 13       ; jmp pair_next
+0031: 83 f9 22    ; unquoted: cmp ecx, 0x22
+0034: 75 04       ; jne chk_ws
+0036: ff c2       ; inc edx
+0038: eb 0a       ; jmp pair_next
+003a: 83 f9 20    ; chk_ws: cmp ecx, 0x20
+003d: 74 0a       ; je ws_loop
+003f: 83 f9 09    ; cmp ecx, 0x09
+0042: 74 05       ; je ws_loop
+0044: 48 ff c0    ; pair_next: inc rax
+0047: eb be       ; jmp pair_loop
+0049: 48 ff c0    ; ws_loop: inc rax
+004c: 48 39 f0    ; cmp rax, rsi
+004f: 73 0e       ; jae done
+0051: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+0055: 83 f9 20    ; cmp ecx, 0x20
+0058: 74 ef       ; je ws_loop
+005a: 83 f9 09    ; cmp ecx, 0x09
+005d: 74 ea       ; je ws_loop
+005f: c3          ; done: ret

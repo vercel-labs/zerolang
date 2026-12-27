@@ -63,6 +63,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "push", opName: "push", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "pop", opName: "pop", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "nop", opName: "nop", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "pause", opName: "pause", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "cet_endbr", opName: "endbr64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
 
   // Scalar integer ALU, compare, flags, branchless select
@@ -814,7 +815,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
 
   if (
     cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
-    cls === "push" || cls === "pop" || cls === "nop" || cls === "cet_endbr" ||
+    cls === "push" || cls === "pop" || cls === "nop" || cls === "pause" || cls === "cet_endbr" ||
     cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
     cls === "bswap" || cls === "crypto" || cls === "crc32" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||

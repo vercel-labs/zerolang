@@ -54,6 +54,7 @@ import {
 } from "./hints.ts";
 import type { ProofPathArm } from "./attestation.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
+import type { RelaxedDivergencePlan } from "./relaxed-divergence.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -92,6 +93,7 @@ export type VcEmitResult =
       ownershipPartitionSha256?: string | null;
       relyGuaranteeSha256?: string | null;
       pathCoveragePlan?: EntryWitnessPlan | null;
+      relaxedDivergencePlan?: RelaxedDivergencePlan | null;
     }
   | {
       ok: false;

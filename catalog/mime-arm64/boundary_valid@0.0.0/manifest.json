@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mime-arm64/boundary_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:293b92b4b5cc15d24b6756f8d9baa7a7a2c21a9e160f1c3b7d8293ee7fe87a80",
+    "aarch64/proof-card.md": "sha256:9a80bc30944804081e99c1cc0aa2792bc6955ee8d6fefbccb0b7a33d336093e6",
+    "contract.json": "sha256:11a18986dcd66b03ea372606aad14430743a98f26f55dabd3aee08d821757ef5",
+    "intent.md": "sha256:7baed9c567a74daa4f84989e1425c8967036088e215976ebf9a1fc6171099d30",
+    "src/aarch64/boundary_valid.hex": "sha256:3a5dce459b1e7589a8b817809cb5b51fc495fcdfb328440ca82c1c70de028af9",
+    "tests/public.json": "sha256:b4c2ff27ab37ac4aa5b03ed15c3958d4c41f0a2971265f00a915c53fff595228"
+  },
+  "bundle_digest": "sha256:6d106e89e4b98347df1b67678d553850f36b550f905c64e217db205c68de94e1",
+  "tests_digest": "sha256:ae8ab9a26adc056bde8263ac41da02badce365d6104a9d494a7000967126db82"
+}

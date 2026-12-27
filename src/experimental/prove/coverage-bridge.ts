@@ -59,6 +59,7 @@ import {
   type ProofSealPayload,
   type ProofSubject,
   type ProofThreadsSealFields,
+  type SolverProvenance,
 } from "./attestation.ts";
 import { validateProveReportV2 } from "./schema.ts";
 import type { CtModelId, DeclassifiedEntry, SecretErasureStatus, SideChannelReceipt } from "./side-channel/types.ts";
@@ -328,6 +329,30 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
     ...(rgSha !== undefined ? { rely_guarantee_sha256: rgSha } : {}),
     ...(parsedAssumptions !== undefined ? { assumptions: parsedAssumptions } : {}),
   };
+}
+
+/**
+ * Extracts and validates optional `solver_provenance` from a receipt object for seal verification.
+ * Returns `{ ok: true, provenance: null }` when absent and `{ ok: false }` when malformed.
+ */
+export function parseSolverProvenanceFromReceipt(
+  root: JsonObject,
+): { ok: true; provenance: SolverProvenance | null } | { ok: false; message: string } {
+  const node = objGet(root, "solver_provenance");
+  if (node === null) return { ok: true, provenance: null };
+  const s = asString(node);
+  if (
+    s !== "compiled_pin" &&
+    s !== "local_self_pinned" &&
+    s !== "unpinned_path" &&
+    s !== "not_applicable"
+  ) {
+    return {
+      ok: false,
+      message: "receipt solver_provenance must be compiled_pin, local_self_pinned, unpinned_path, or not_applicable",
+    };
+  }
+  return { ok: true, provenance: s };
 }
 
 /**
@@ -754,6 +779,12 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedProv = parseSolverProvenanceFromReceipt(root);
+    if (!parsedProv.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const threadsSeal = parseThreadsSealFromReceipt(root);
     const sealPayload: ProofSealPayload = {
       schema: asString(objGet(root, "schema")) ?? "",
@@ -783,6 +814,7 @@ export function buildProofCoverageOverlay(
       threads: threadsSeal,
       assumed_callees: receiptAssumedCallees,
       assumption_ledger: parsedLedger.ledger,
+      solver_provenance: parsedProv.provenance,
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

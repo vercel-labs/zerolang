@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv4_is_cgnat",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:82f484dd4257a985eab7ecc6a165a595826d97e43be4db74dbb7dc2dcf1de797",
+    "intent.md": "sha256:333cb832c1bf70e7c2279b349fd678f151517eed8d5d5b8831026aad3e56eccc",
+    "tests/public.json": "sha256:6363bde695f4a4d3f376a1f8399271385fe8142bb1f75aa28bf94322cde9c933",
+    "x86_64/code.hex": "sha256:9124b2561b8dfc6336804dc914aad1feac6f44831878eb3c0d3c4124cf79c22e",
+    "x86_64/convention.md": "sha256:364d503de1d6b5b1c0302cdd548541096477f60fe17581b002cb2bc5a1a61827",
+    "x86_64/proof-card.md": "sha256:823de6a51da92da4ea5c48cbec7a6779bd42cc6e7e3c652197b4db6e75255bb0"
+  },
+  "bundle_digest": "sha256:a025b810d03346f7ea27d61be3a4875eeea47280d3b3dee91a8cee471bbed193",
+  "tests_digest": "sha256:4a7296317be77ad57c29330e72e97d4c78443bbf234dd2369eb8e602e3ca88c2"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv4_cidr_mask",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:fcc6cfb69586e037c458680b48ab6bc98f69273dfefa69c5df1b0fe3785647ec",
+    "intent.md": "sha256:cf1d1cd85176d6824b11c521d0c7a4810d9c063067381106437a69f5ef92fe30",
+    "tests/public.json": "sha256:3bd03da4a24d9d3b48c76c4ee20fa7c8d5b134ec6c4ef9dcfbe62cb6d9da9d74",
+    "x86_64/code.hex": "sha256:cd85db91c050e8fa0b34d14e0d7c01d5570e64696a9058937f5c1a9c37a80bc5",
+    "x86_64/convention.md": "sha256:eea3a3f112fc5022d61dea72d68f4f2a928c5f0a27473cd9d46d829e19f3d184",
+    "x86_64/proof-card.md": "sha256:1566def38ae51b512d9c082d057dd39d12489a8ee0e5f232035ba825c6b475a0"
+  },
+  "bundle_digest": "sha256:524835092f16aa1c50631707321794fb417ee1063e73d80874bd5421ffc49682",
+  "tests_digest": "sha256:8fc7a1d16c47387e3f025a072cabc5d48ad38bc57de9bf1370ffb304dda500ee"
+}

@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/personality.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -194,6 +195,15 @@ static const syscall_entry SYSCALL_NAMES[] = {
 #endif
 #ifdef SYS_pipe
     {"pipe", SYS_pipe},
+#endif
+#ifdef SYS_rseq
+    {"rseq", SYS_rseq},
+#endif
+#ifdef SYS_sigaltstack
+    {"sigaltstack", SYS_sigaltstack},
+#endif
+#ifdef SYS_sysinfo
+    {"sysinfo", SYS_sysinfo},
 #endif
 #ifdef SYS_arch_prctl
     {"arch_prctl", SYS_arch_prctl},
@@ -557,10 +567,44 @@ static int read_regular_file_bounded(const char *path, size_t max_bytes, uint8_t
   return 0;
 }
 
-static int declare_syscalls(const char *spec, int allow_path_meta, int allow_create, char *bad, size_t bad_size) {
+static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "pread64", "pwrite64", "openat", "close", "lseek", "fstat",
+    "dup", "dup2", "dup3", "fcntl", "newfstatat",
+#ifdef SYS_statx
+    "statx",
+#endif
+    "getdents64", "readlinkat", "faccessat",
+#ifdef SYS_faccessat2
+    "faccessat2",
+#endif
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise", "brk",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list",
+#ifdef SYS_rseq
+    "rseq",
+#endif
+    "prlimit64", "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
+    "sigaltstack", "clock_gettime", "nanosleep", "sched_yield", "getpid", "gettid",
+    "getuid", "geteuid", "getgid", "getegid", "tgkill", "uname", "sysinfo", "ioctl",
+#ifdef SYS_prctl
+    "prctl",
+#endif
+    "exit", "exit_group",
+};
+
+static int declare_syscalls(const char *spec, int allow_path_meta, int allow_create, int allow_runtime_libc, char *bad, size_t bad_size) {
   g_declared_count = 0;
   g_is_runtime_profile = 0;
   g_allow_multithread = 0;
+  if (allow_runtime_libc && spec != NULL && strcmp(spec, "runtime-libc") == 0) {
+    g_is_runtime_profile = 1;
+    for (size_t i = 0; i < sizeof RUNTIME_LIBC_DEBUG_SYSCALLS / sizeof RUNTIME_LIBC_DEBUG_SYSCALLS[0]; i++) {
+      if (add_declared(RUNTIME_LIBC_DEBUG_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    }
+    return 0;
+  }
   if (spec == NULL || strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < sizeof ELF_STATIC_SYSCALLS / sizeof ELF_STATIC_SYSCALLS[0]; i++) {
       if (add_declared(ELF_STATIC_SYSCALLS[i], bad, bad_size) != 0) return -1;
@@ -933,6 +977,557 @@ static void drain_fd(int fd, uint8_t **buf, size_t *len, size_t cap, int *trunc)
   }
 }
 
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+#ifndef PTRACE_O_TRACESECCOMP
+#define PTRACE_O_TRACESECCOMP 0x00000080
+#endif
+#ifndef PTRACE_EVENT_SECCOMP
+#define PTRACE_EVENT_SECCOMP 7
+#endif
+#ifndef SECCOMP_RET_TRACE
+#define SECCOMP_RET_TRACE 0x7ff00000U
+#endif
+#include <limits.h>
+
+static int is_allowed_dbg_dynamic_interp(const char *interp) {
+#if GUEST_ELF_MACHINE == 62
+  return strcmp(interp, "/lib64/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/ld-musl-x86_64.so.1") == 0;
+#elif GUEST_ELF_MACHINE == 183
+  return strcmp(interp, "/lib/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/ld-musl-aarch64.so.1") == 0;
+#else
+  (void)interp;
+  return 0;
+#endif
+}
+
+static int install_dbg_dyn_pie_arch_seccomp(void) {
+  /* Kernel-enforced arch lock + SECCOMP_RET_TRACE so EVERY syscall entry triggers
+   * PTRACE_EVENT_SECCOMP even during PTRACE_SINGLESTEP (impossible to bypass by stepping). */
+  struct sock_filter filter[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+#ifdef __x86_64__
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+#endif
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
+  };
+  struct sock_fprog prog = {
+      .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+      .filter = filter,
+  };
+  return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+}
+
+static int64_t read_dbg_child_ns_pid(pid_t pid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+  FILE *f = fopen(path, "r");
+  if (f == NULL) return (int64_t)pid;
+  char line[256];
+  int64_t ns_pid = (int64_t)pid;
+  while (fgets(line, sizeof line, f) != NULL) {
+    if (strncmp(line, "NSpid:", 6) == 0) {
+      char *p = line + 6;
+      int64_t last = -1;
+      while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') break;
+        char *end = NULL;
+        long long v = strtoll(p, &end, 10);
+        if (end == p) break;
+        last = (int64_t)v;
+        p = end;
+      }
+      if (last > 0) ns_pid = last;
+      break;
+    }
+  }
+  fclose(f);
+  return ns_pid;
+}
+
+static int read_dbg_tracee_cstr(pid_t pid, uint64_t addr, char *out, size_t max_len) {
+  if (addr == 0 || max_len < 2) return -1;
+  size_t pos = 0;
+  while (pos + 1 < max_len) {
+    if (pos > UINT64_MAX - addr) return -1;
+    uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
+    size_t skip = (size_t)((addr + pos) - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1L && errno != 0) return -1;
+    const uint8_t *bytes = (const uint8_t *)&word;
+    for (size_t k = skip; k < sizeof(unsigned long) && pos + 1 < max_len; k++) {
+      uint8_t c = bytes[k];
+      out[pos++] = (char)c;
+      if (c == '\0') return 0;
+    }
+  }
+  out[max_len - 1] = '\0';
+  return -1;
+}
+
+static int is_allowed_dbg_canonical_ro_path(const char *path) {
+  if (path == NULL || path[0] != '/') return 0;
+  if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
+  return strncmp(path, "/lib/", 5) == 0 ||
+         strncmp(path, "/lib64/", 7) == 0 ||
+         strncmp(path, "/usr/lib/", 9) == 0 ||
+         strncmp(path, "/usr/lib64/", 11) == 0 ||
+         strcmp(path, "/etc/ld.so.cache") == 0 ||
+         strcmp(path, "/etc/ld.so.preload") == 0 ||
+         strcmp(path, "/dev/null") == 0 ||
+         strcmp(path, "/dev/urandom") == 0;
+}
+
+static int is_allowed_dbg_dyn_ro_path(const char *path) {
+  if (path == NULL || path[0] != '/') return 0;
+  if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
+  if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
+    return 1;
+  }
+  if (!is_allowed_dbg_canonical_ro_path(path)) return 0;
+  char resolved[PATH_MAX];
+  if (realpath(path, resolved) != NULL) {
+    return is_allowed_dbg_canonical_ro_path(resolved);
+  }
+  if (errno != ENOENT && errno != ENOTDIR) return 0;
+  char parent[PATH_MAX];
+  if (strlen(path) >= sizeof parent) return 0;
+  snprintf(parent, sizeof parent, "%s", path);
+  for (;;) {
+    char *slash = strrchr(parent, '/');
+    if (slash == NULL || slash == parent) return 0;
+    *slash = '\0';
+    if (realpath(parent, resolved) != NULL) {
+      if (strcmp(resolved, "/lib") == 0 || strncmp(resolved, "/lib/", 5) == 0 ||
+          strcmp(resolved, "/lib64") == 0 || strncmp(resolved, "/lib64/", 7) == 0 ||
+          strcmp(resolved, "/usr/lib") == 0 || strncmp(resolved, "/usr/lib/", 9) == 0 ||
+          strcmp(resolved, "/usr/lib64") == 0 || strncmp(resolved, "/usr/lib64/", 11) == 0 ||
+          (strcmp(resolved, "/etc") == 0 &&
+           (strcmp(path, "/etc/ld.so.cache") == 0 || strcmp(path, "/etc/ld.so.preload") == 0))) {
+        return 1;
+      }
+      return 0;
+    }
+    if (errno != ENOENT && errno != ENOTDIR) return 0;
+  }
+}
+
+static int parse_dynamic_pie_meta(const uint8_t *elf, size_t elf_len, loaded_elf *out, const char **err_code) {
+  memset(out, 0, sizeof *out);
+  if (elf_len < sizeof(Elf64_Ehdr)) {
+    *err_code = "elf-truncated";
+    return -1;
+  }
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
+      eh->e_ident[EI_DATA] != ELFDATA2LSB) {
+    *err_code = "elf-bad-header";
+    return -1;
+  }
+  if (eh->e_machine != GUEST_ELF_MACHINE) {
+    *err_code = "elf-wrong-arch";
+    return -1;
+  }
+  if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) {
+    *err_code = "elf-unsupported-type";
+    return -1;
+  }
+  if (eh->e_phentsize != sizeof(Elf64_Phdr) || eh->e_phnum == 0 || eh->e_phnum > 64) {
+    *err_code = "elf-bad-phdr";
+    return -1;
+  }
+  uint64_t ph_end = eh->e_phoff + (uint64_t)eh->e_phnum * (uint64_t)eh->e_phentsize;
+  if (ph_end > elf_len) {
+    *err_code = "elf-truncated";
+    return -1;
+  }
+  const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(elf + eh->e_phoff);
+  int have_load = 0, have_interp = 0;
+  out->entry = eh->e_entry;
+  for (uint16_t i = 0; i < eh->e_phnum; i++) {
+    const Elf64_Phdr *ph = &phdrs[i];
+    if (ph->p_type == PT_INTERP) {
+      if (ph->p_filesz < 2 || ph->p_filesz > 256 || ph->p_offset > elf_len ||
+          ph->p_filesz > elf_len - ph->p_offset || elf[ph->p_offset] != '/' ||
+          elf[ph->p_offset + ph->p_filesz - 1] != '\0' ||
+          !is_allowed_dbg_dynamic_interp((const char *)(elf + ph->p_offset))) {
+        *err_code = "elf-interpreter";
+        return -1;
+      }
+      have_interp = 1;
+    } else if (ph->p_type == PT_LOAD && ph->p_memsz > 0) {
+      if ((ph->p_flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
+        *err_code = "elf-wx-segment";
+        return -1;
+      }
+      if (ph->p_filesz > ph->p_memsz || ph->p_offset > elf_len || ph->p_filesz > elf_len - ph->p_offset) {
+        *err_code = "elf-segment";
+        return -1;
+      }
+      have_load = 1;
+      if (out->region_count < MAX_REGIONS) {
+        debug_region *rg = &out->regions[out->region_count++];
+        rg->base = ph->p_vaddr & ~(GUEST_PAGE_BYTES - 1ULL);
+        uint64_t page_off = ph->p_vaddr - rg->base;
+        rg->size = (page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL);
+        rg->file_offset = ph->p_offset >= page_off ? ph->p_offset - page_off : 0;
+        rg->prot = ((ph->p_flags & PF_R) ? PROT_READ : 0) | ((ph->p_flags & PF_W) ? PROT_WRITE : 0) |
+                   ((ph->p_flags & PF_X) ? PROT_EXEC : 0);
+        snprintf(rg->name, sizeof rg->name, "%s",
+                 (ph->p_flags & PF_X) ? "text" : ((ph->p_flags & PF_W) ? "data" : "rodata"));
+      }
+    }
+  }
+  if (!have_load) {
+    *err_code = "elf-segment";
+    return -1;
+  }
+  if (!have_interp) {
+    *err_code = "elf-no-interpreter";
+    return -1;
+  }
+  return 0;
+}
+
+static uint64_t read_child_dyn_pie_base(pid_t pid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/maps", (int)pid);
+  FILE *f = fopen(path, "r");
+  if (f == NULL) return 0;
+  char line[512];
+  uint64_t base = 0;
+  while (fgets(line, sizeof line, f) != NULL) {
+    if (strstr(line, "memfd:zero-dyn-pie") != NULL) {
+      char *end = NULL;
+      unsigned long long v = strtoull(line, &end, 16);
+      if (end != line) {
+        base = (uint64_t)v;
+        break;
+      }
+    }
+  }
+  fclose(f);
+  return base;
+}
+
+static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const guest_regs_t *regs, int nr) {
+  if (nr == SYS_execve
+#ifdef SYS_execveat
+      || nr == SYS_execveat
+#endif
+#ifdef SYS_fork
+      || nr == SYS_fork
+#endif
+#ifdef SYS_vfork
+      || nr == SYS_vfork
+#endif
+      || nr == SYS_clone
+#ifdef SYS_clone3
+      || nr == SYS_clone3
+#endif
+      || nr == SYS_ptrace
+#ifdef SYS_io_uring_setup
+      || nr == SYS_io_uring_setup
+#endif
+#ifdef SYS_userfaultfd
+      || nr == SYS_userfaultfd
+#endif
+#ifdef SYS_memfd_create
+      || nr == SYS_memfd_create
+#endif
+#ifdef SYS_process_vm_readv
+      || nr == SYS_process_vm_readv || nr == SYS_process_vm_writev
+#endif
+      || nr == SYS_kill
+#ifdef SYS_tkill
+      || nr == SYS_tkill
+#endif
+#ifdef SYS_openat2
+      || nr == SYS_openat2
+#endif
+#ifdef SYS_creat
+      || nr == SYS_creat
+#endif
+#ifdef SYS_unlink
+      || nr == SYS_unlink
+#endif
+      || nr == SYS_unlinkat
+#ifdef SYS_rename
+      || nr == SYS_rename
+#endif
+#ifdef SYS_renameat
+      || nr == SYS_renameat
+#endif
+#ifdef SYS_renameat2
+      || nr == SYS_renameat2
+#endif
+#ifdef SYS_mkdir
+      || nr == SYS_mkdir
+#endif
+      || nr == SYS_mkdirat
+#ifdef SYS_rmdir
+      || nr == SYS_rmdir
+#endif
+#ifdef SYS_chmod
+      || nr == SYS_chmod
+#endif
+      || nr == SYS_fchmod || nr == SYS_fchmodat
+#ifdef SYS_chown
+      || nr == SYS_chown
+#endif
+      || nr == SYS_fchown || nr == SYS_fchownat
+#ifdef SYS_symlink
+      || nr == SYS_symlink
+#endif
+      || nr == SYS_symlinkat
+#ifdef SYS_link
+      || nr == SYS_link
+#endif
+      || nr == SYS_linkat || nr == SYS_truncate || nr == SYS_ftruncate
+#ifdef SYS_socket
+      || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
+      nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
+#endif
+      || nr == SYS_mount || nr == SYS_umount2 || nr == SYS_pivot_root || nr == SYS_chroot
+#ifdef SYS_bpf
+      || nr == SYS_bpf
+#endif
+#ifdef SYS_ioctl
+      || nr == SYS_ioctl
+#endif
+#ifdef SYS_prctl
+      || nr == SYS_prctl
+#endif
+#ifdef SYS_getdents64
+      || nr == SYS_getdents64
+#endif
+#ifdef SYS_getdents
+      || nr == SYS_getdents
+#endif
+#ifdef SYS_chdir
+      || nr == SYS_chdir
+#endif
+#ifdef SYS_fchdir
+      || nr == SYS_fchdir
+#endif
+#ifdef SYS_utimensat
+      || nr == SYS_utimensat
+#endif
+#ifdef SYS_utimensat_time64
+      || nr == SYS_utimensat_time64
+#endif
+#ifdef SYS_futimesat
+      || nr == SYS_futimesat
+#endif
+#ifdef SYS_utime
+      || nr == SYS_utime
+#endif
+#ifdef SYS_utimes
+      || nr == SYS_utimes
+#endif
+      || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
+    return 0;
+  }
+  /* Closed per-command fcntl allowlist (denies F_SETOWN*, F_SETSIG, and setting O_ASYNC/FASYNC). */
+  if (nr == SYS_fcntl) {
+    uint64_t cmd = 0, arg = 0;
+#if defined(__x86_64__)
+    cmd = regs->rsi;
+    arg = regs->rdx;
+#elif defined(__aarch64__)
+    cmd = regs->regs[1];
+    arg = regs->regs[2];
+#endif
+    int cmd_ok = (cmd == (uint64_t)F_DUPFD || cmd == (uint64_t)F_DUPFD_CLOEXEC ||
+                  cmd == (uint64_t)F_GETFD || cmd == (uint64_t)F_SETFD ||
+                  cmd == (uint64_t)F_GETFL || cmd == (uint64_t)F_SETFL);
+    if (!cmd_ok) return 0;
+    if (cmd == (uint64_t)F_SETFL) {
+      uint64_t async_mask = (uint64_t)O_ASYNC;
+#ifdef FASYNC
+      async_mask |= (uint64_t)FASYNC;
+#endif
+      if ((arg & async_mask) != 0) return 0;
+    }
+  }
+  /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
+  if (nr == SYS_mmap || nr == SYS_mprotect) {
+    uint64_t prot = 0;
+#if defined(__x86_64__)
+    prot = regs->rdx;
+#elif defined(__aarch64__)
+    prot = regs->regs[2];
+#endif
+    if ((prot & (uint64_t)(PROT_WRITE | PROT_EXEC)) == (uint64_t)(PROT_WRITE | PROT_EXEC)) {
+      return 0;
+    }
+  }
+  if (nr == SYS_openat
+#ifdef SYS_open
+      || nr == SYS_open
+#endif
+  ) {
+    uint64_t path_ptr = 0, flags = 0;
+#if defined(__x86_64__)
+    if (nr == SYS_openat) {
+      path_ptr = regs->rsi;
+      flags = regs->rdx;
+    } else {
+      path_ptr = regs->rdi;
+      flags = regs->rsi;
+    }
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    flags = regs->regs[2];
+#endif
+    if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) return 0;
+    char path_buf[256];
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
+  }
+  if (nr == SYS_newfstatat
+#ifdef SYS_statx
+      || nr == SYS_statx
+#endif
+#ifdef SYS_faccessat
+      || nr == SYS_faccessat
+#endif
+#ifdef SYS_faccessat2
+      || nr == SYS_faccessat2
+#endif
+#ifdef SYS_readlinkat
+      || nr == SYS_readlinkat
+#endif
+  ) {
+    uint64_t path_ptr = 0, at_flags = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rsi;
+    at_flags = nr == SYS_newfstatat ? regs->r10 : (nr == SYS_statx ? regs->rdx : regs->r10);
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
+#endif
+    char path_buf[256];
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (path_buf[0] == '\0') {
+      if ((nr != SYS_newfstatat
+#ifdef SYS_statx
+           && nr != SYS_statx
+#endif
+           ) || (at_flags & (uint64_t)AT_EMPTY_PATH) == 0) {
+        return 0;
+      }
+    } else if (!is_allowed_dbg_dyn_ro_path(path_buf)) {
+      return 0;
+    }
+  }
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+  if (0
+#ifdef SYS_stat
+      || nr == SYS_stat
+#endif
+#ifdef SYS_lstat
+      || nr == SYS_lstat
+#endif
+#ifdef SYS_readlink
+      || nr == SYS_readlink
+#endif
+#ifdef SYS_access
+      || nr == SYS_access
+#endif
+  ) {
+    uint64_t path_ptr = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rdi;
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[0];
+#endif
+    char path_buf[256];
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
+  }
+#endif
+  if (nr == SYS_tgkill) {
+    int64_t tgid = 0, tid = 0;
+#if defined(__x86_64__)
+    tgid = (int64_t)regs->rdi;
+    tid = (int64_t)regs->rsi;
+#elif defined(__aarch64__)
+    tgid = (int64_t)regs->regs[0];
+    tid = (int64_t)regs->regs[1];
+#endif
+    if (tgid != child_ns_pid || tid != child_ns_pid) return 0;
+  }
+  if (nr == SYS_prlimit64) {
+    int64_t target_pid = 0;
+    uint64_t new_limit_ptr = 0;
+#if defined(__x86_64__)
+    target_pid = (int64_t)regs->rdi;
+    new_limit_ptr = regs->rdx;
+#elif defined(__aarch64__)
+    target_pid = (int64_t)regs->regs[0];
+    new_limit_ptr = regs->regs[2];
+#endif
+    if ((target_pid != 0 && target_pid != child_ns_pid) || new_limit_ptr != 0) return 0;
+  }
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == nr) return 1;
+  }
+  if (g_is_runtime_profile >= 1) {
+#ifdef SYS_access
+    if (nr == SYS_access) {
+      char path_buf[256];
+#if defined(__x86_64__)
+      if (read_dbg_tracee_cstr(pid, regs->rdi, path_buf, sizeof path_buf) != 0) return 0;
+      if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
+#endif
+      return 1;
+    }
+#endif
+#ifdef SYS_stat
+    if (nr == SYS_stat) return 1;
+#endif
+#ifdef SYS_lstat
+    if (nr == SYS_lstat) return 1;
+#endif
+#ifdef SYS_readlink
+    if (nr == SYS_readlink) return 1;
+#endif
+#ifdef SYS_newfstatat
+    if (nr == SYS_newfstatat) return 1;
+#endif
+  }
+  return 0;
+}
+
+static int write_all_dbg(int fd, const uint8_t *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, buf + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (n == 0) return -1;
+    off += (size_t)n;
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   (void)STEP_NAMES;
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -964,6 +1559,7 @@ int main(int argc, char **argv) {
   int step_from_relative = 0;
   int step_from_slot = -1;
   size_t stack_words_req = 16;
+  int dynamic_pie_mode = 0;
 
   hw_config hw;
   memset(&hw, 0, sizeof hw);
@@ -981,6 +1577,11 @@ int main(int argc, char **argv) {
     if (i + 1 >= argc) return fail(2, "usage", a);
     const char *v = argv[++i];
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--elf-mode") == 0) {
+      if (strcmp(v, "strict") == 0 || strcmp(v, "static-pie") == 0) dynamic_pie_mode = 0;
+      else if (strcmp(v, "dynamic-pie") == 0) dynamic_pie_mode = 1;
+      else return fail(2, "usage", v);
+    }
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscalls_spec = v;
     else if (strcmp(a, "--arg") == 0) {
@@ -1069,7 +1670,10 @@ int main(int argc, char **argv) {
   (void)step_from_relative;
 
   char bad_sc[128];
-  int sc_rc = declare_syscalls(syscalls_spec, 0, 0, bad_sc, sizeof bad_sc);
+  if (dynamic_pie_mode && syscalls_spec == NULL) {
+    syscalls_spec = "runtime-libc";
+  }
+  int sc_rc = declare_syscalls(syscalls_spec, 0, 0, dynamic_pie_mode, bad_sc, sizeof bad_sc);
   if (sc_rc == -2) {
     return fail(2, "fs-isolation-unavailable", bad_sc);
   }
@@ -1135,6 +1739,25 @@ int main(int argc, char **argv) {
   }
   memset(shared, 0, sizeof *shared);
 
+  loaded_elf dyn_meta;
+  memset(&dyn_meta, 0, sizeof dyn_meta);
+  int dyn_mfd = -1;
+  if (dynamic_pie_mode) {
+    const char *dyn_err = "elf-load";
+    if (parse_dynamic_pie_meta(elf_buf, elf_len, &dyn_meta, &dyn_err) != 0) {
+      free(elf_buf);
+      free(stdin_buf);
+      return fail(2, dyn_err, elf_path);
+    }
+    dyn_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-pie", MFD_CLOEXEC);
+    if (dyn_mfd < 0 || write_all_dbg(dyn_mfd, elf_buf, elf_len) != 0 || lseek(dyn_mfd, 0, SEEK_SET) < 0) {
+      if (dyn_mfd >= 0) close(dyn_mfd);
+      free(elf_buf);
+      free(stdin_buf);
+      return fail(2, "setup", "memfd_create elf failed");
+    }
+  }
+
   int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
   if (pipe2(in_pipe, O_CLOEXEC) != 0 || pipe2(out_pipe, O_CLOEXEC) != 0 || pipe2(err_pipe, O_CLOEXEC) != 0) {
     return fail(2, "setup", "pipe2 failed");
@@ -1154,6 +1777,45 @@ int main(int argc, char **argv) {
 
     free(stdin_buf);
     stdin_buf = NULL;
+
+    if (dynamic_pie_mode) {
+      if (dyn_mfd != 3) {
+        if (dup2(dyn_mfd, 3) < 0) _exit(121);
+        close(dyn_mfd);
+        dyn_mfd = 3;
+      }
+      (void)fcntl(dyn_mfd, F_SETFD, FD_CLOEXEC);
+      (void)personality(ADDR_NO_RANDOMIZE);
+      struct rlimit rl;
+      rl.rlim_cur = rl.rlim_max = 0;
+      (void)setrlimit(RLIMIT_CORE, &rl);
+      uint64_t cpu_secs = (cpu_ms + 999ULL) / 1000ULL;
+      if (cpu_secs < 1) cpu_secs = 1;
+      rl.rlim_cur = cpu_secs;
+      rl.rlim_max = cpu_secs + 1;
+      (void)setrlimit(RLIMIT_CPU, &rl);
+      uint64_t dyn_as = effective_rss_bytes;
+      rl.rlim_cur = rl.rlim_max = dyn_as;
+      (void)setrlimit(RLIMIT_AS, &rl);
+      rl.rlim_cur = rl.rlim_max = nofile_limit < 64u ? 64u : nofile_limit;
+      (void)setrlimit(RLIMIT_NOFILE, &rl);
+      if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(124);
+      raise(SIGSTOP);
+      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + seccomp-trace before execveat. */
+      if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(122);
+      if (install_dbg_dyn_pie_arch_seccomp() != 0) _exit(125);
+      char *dyn_argv[MAX_ARGV + 2];
+      dyn_argv[0] = (char *)"guest";
+      for (int ai = 0; ai < guest_argc && ai < MAX_ARGV; ai++) {
+        dyn_argv[ai + 1] = (char *)guest_argv[ai];
+      }
+      dyn_argv[1 + (guest_argc < MAX_ARGV ? guest_argc : MAX_ARGV)] = NULL;
+      char *dyn_envp[1] = {NULL};
+#ifdef SYS_execveat
+      syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
+#endif
+      _exit(125);
+    }
 
     /* Apply RLIMIT_CORE, RLIMIT_CPU, RLIMIT_NOFILE, and exact RLIMIT_AS = measured_baseline + budget
      * BEFORE mapping any ELF segments (no fixed floor), and tighten again after freeing elf_buf. */
@@ -1268,7 +1930,10 @@ int main(int argc, char **argv) {
   int peeks_captured = 0;
   uint64_t deadline = now_ms() + timeout_ms;
 
+  if (dyn_mfd >= 0) close(dyn_mfd);
   int use_syscall_trace = (syscall_break_count > 0);
+  int dyn_exec_opts_set = 0;
+  int64_t dyn_child_ns_pid = (int64_t)child;
   int running = 1;
 
   while (running) {
@@ -1336,6 +2001,116 @@ int main(int argc, char **argv) {
       final_pc = guest_reg_pc(&regs);
       final_sp = guest_reg_sp(&regs);
       have_regs = 1;
+    }
+
+    if (dynamic_pie_mode && !entered) {
+      unsigned int ev = (unsigned int)(status >> 16);
+      if (!dyn_exec_opts_set && sig == SIGSTOP) {
+        dyn_exec_opts_set = 1;
+        (void)ptrace(PTRACE_SETOPTIONS, child, NULL,
+                     (void *)(uintptr_t)(PTRACE_O_TRACESYSGOOD | PTRACE_O_EXITKILL | PTRACE_O_TRACEEXEC | PTRACE_O_TRACESECCOMP));
+        (void)ptrace(PTRACE_CONT, child, NULL, NULL);
+        continue;
+      }
+      if (sig == SIGTRAP && ev == PTRACE_EVENT_SECCOMP) {
+        int nr = (int)guest_reg_syscall_nr(&regs);
+        if (
+#ifdef SYS_execveat
+            nr != SYS_execveat
+#else
+            1
+#endif
+        ) {
+          seccomp_nr = nr;
+          term_sig = SIGSYS;
+          outcome = "seccomp";
+          (void)kill(-child, SIGKILL);
+          (void)kill(child, SIGKILL);
+          (void)waitpid(child, &status, 0);
+          running = 0;
+          break;
+        }
+        (void)ptrace(PTRACE_CONT, child, NULL, NULL);
+        continue;
+      }
+      if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC) {
+        entered = 1;
+        dyn_child_ns_pid = read_dbg_child_ns_pid(child);
+        if (shared != NULL) {
+          munmap(shared, sizeof *shared);
+          shared = NULL;
+        }
+        uint64_t load_bias = read_child_dyn_pie_base(child);
+        priv_meta = dyn_meta;
+        priv_meta.load_bias = load_bias;
+        if (load_bias != 0 && priv_meta.entry < load_bias) {
+          priv_meta.entry += load_bias;
+        }
+        for (int ri = 0; ri < priv_meta.region_count; ri++) {
+          if (load_bias != 0 && priv_meta.regions[ri].base < load_bias) {
+            priv_meta.regions[ri].base += load_bias;
+          }
+        }
+        int offset_bad = 0;
+        for (int s = 0; s < hw.count; s++) {
+          if (hw.slot[s].relative) {
+            uint64_t foff = hw.slot[s].image_off;
+            int found = 0;
+            for (int ri = 0; ri < priv_meta.region_count; ri++) {
+              const debug_region *rg = &priv_meta.regions[ri];
+              if ((rg->prot & PROT_EXEC) == 0) continue;
+              if (foff >= rg->file_offset && foff < rg->file_offset + rg->size) {
+                hw.slot[s].addr = rg->base + (foff - rg->file_offset);
+                hw.slot[s].relative = 0;
+                found = 1;
+                break;
+              }
+            }
+            if (!found) { offset_bad = 1; break; }
+          } else if (load_bias != 0 && hw.slot[s].addr < load_bias) {
+            hw.slot[s].addr += load_bias;
+          }
+        }
+        if (offset_bad) {
+          (void)kill(-child, SIGKILL);
+          (void)waitpid(child, &status, 0);
+          outcome = "setup";
+          running = 0;
+          break;
+        }
+        if (hw.count > 0) {
+          int armed = 0;
+          if (guest_arm_debug_regs(child, &hw, &armed) != 0) {
+            (void)kill(-child, SIGKILL);
+            (void)waitpid(child, &status, 0);
+            outcome = "setup";
+            running = 0;
+            break;
+          }
+        }
+        in_syscall = 0;
+        (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT), child, NULL, NULL);
+        continue;
+      }
+      (void)ptrace(PTRACE_CONT, child, NULL, NULL);
+      continue;
+    }
+
+    if (dynamic_pie_mode && entered && sig == SIGTRAP && ((unsigned int)(status >> 16)) == PTRACE_EVENT_SECCOMP) {
+      int nr = (int)guest_reg_syscall_nr(&regs);
+      if (!debug_dyn_pie_syscall_allowed(child, dyn_child_ns_pid, &regs, nr)) {
+        seccomp_nr = nr;
+        term_sig = SIGSYS;
+        outcome = "seccomp";
+        (void)kill(-child, SIGKILL);
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        running = 0;
+        break;
+      }
+      (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+                   child, NULL, NULL);
+      continue;
     }
 
     if (!entered && sig == SIGTRAP) {
@@ -1414,6 +2189,16 @@ int main(int argc, char **argv) {
       if (!in_syscall) {
         in_syscall = 1;
         pending_sc_nr = (int)guest_reg_syscall_nr(&regs);
+        if (dynamic_pie_mode && !debug_dyn_pie_syscall_allowed(child, dyn_child_ns_pid, &regs, pending_sc_nr)) {
+          seccomp_nr = pending_sc_nr;
+          term_sig = SIGSYS;
+          outcome = "seccomp";
+          (void)kill(-child, SIGKILL);
+          (void)kill(child, SIGKILL);
+          (void)waitpid(child, &status, 0);
+          running = 0;
+          break;
+        }
 #ifdef __x86_64__
         pending_sc_args[0] = (uint64_t)regs.rdi;
         pending_sc_args[1] = (uint64_t)regs.rsi;

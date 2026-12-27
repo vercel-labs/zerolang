@@ -1,0 +1,27 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 48 39 d1             ; loop: cmp rcx, rdx
+0005: 73 38                ; jae done
+0007: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+000b: 83 e0 3f             ; and eax, 63
+000e: 83 f8 19             ; cmp eax, 25
+0011: 77 05                ; ja not_upper
+0013: 83 c0 41             ; add eax, 0x41
+0016: eb 1f                ; jmp store
+0018: 83 f8 33             ; not_upper: cmp eax, 51
+001b: 77 05                ; ja not_lower
+001d: 83 c0 47             ; add eax, 0x47
+0020: eb 15                ; jmp store
+0022: 83 f8 3d             ; not_lower: cmp eax, 61
+0025: 77 05                ; ja not_dig
+0027: 83 e8 04             ; sub eax, 4
+002a: eb 0b                ; jmp store
+002c: 83 f8 3e             ; not_dig: cmp eax, 62
+002f: 75 04                ; jne use_under
+0031: b0 2d                ; mov al, 0x2d
+0033: eb 02                ; jmp store
+0035: b0 5f                ; use_under: mov al, 0x5f
+0037: 88 04 0e             ; store: mov byte ptr [rsi+rcx], al
+003a: 48 ff c1             ; inc rcx
+003d: eb c3                ; jmp loop
+003f: 31 c0                ; done: xor eax, eax
+0041: c3                   ; ret

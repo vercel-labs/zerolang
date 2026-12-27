@@ -61,12 +61,19 @@ export type TrustedSolverConfig = {
   bitwuzla: TrustedSolverPin | null;
 };
 
+export type SolverProvenance =
+  | "compiled_pin"
+  | "local_self_pinned"
+  | "unpinned_path"
+  | "not_applicable";
+
 export type ResolvedSolverExec = {
   /** Executable passed to spawn/spawnSync: verified pinned absolute path when trusted, else bare name. */
   command: string;
   path: string | null;
   sha256: string | null;
   trusted: boolean;
+  provenance: SolverProvenance;
   error: string | null;
 };
 
@@ -76,6 +83,7 @@ export type SolverBinaryAttestation = {
   secondaryPath: string | null;
   secondarySha256: string | null;
   trusted: boolean;
+  provenance: SolverProvenance;
   error: string | null;
 };
 
@@ -216,6 +224,7 @@ export type ProofSealPayload = {
   threads?: ProofThreadsSealFields | null;
   assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
   assumption_ledger?: readonly ProofAssumptionEntry[] | null;
+  solver_provenance?: SolverProvenance | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -660,7 +669,7 @@ export function resolveAttestedSolverExecutable(
 ): ResolvedSolverExec {
   const cfgRes = loadTrustedSolverConfig(explicitConfigPath);
   if (cfgRes.ok === false) {
-    return { command: solver, path: null, sha256: null, trusted: false, error: cfgRes.message };
+    return { command: solver, path: null, sha256: null, trusted: false, provenance: "unpinned_path", error: cfgRes.message };
   }
   const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
   if (pin !== null) {
@@ -674,12 +683,13 @@ export function resolveAttestedSolverExecutable(
         path: pin.path,
         sha256: null,
         trusted: false,
+        provenance: "unpinned_path",
         error: "refusing pinned solver binary inside workspace-controlled directory: " + pin.path,
       };
     }
     const hashed = hashBinaryFileSha256(pin.path);
     if (hashed.ok === false) {
-      return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
+      return { command: solver, path: pin.path, sha256: null, trusted: false, provenance: "unpinned_path", error: hashed.message };
     }
     if (!hashed.safeMode) {
       return {
@@ -687,6 +697,7 @@ export function resolveAttestedSolverExecutable(
         path: pin.path,
         sha256: hashed.sha256,
         trusted: false,
+        provenance: "unpinned_path",
         error: "refusing group/world-writable pinned solver binary: " + pin.path,
       };
     }
@@ -696,17 +707,18 @@ export function resolveAttestedSolverExecutable(
         path: pin.path,
         sha256: hashed.sha256,
         trusted: false,
+        provenance: "unpinned_path",
         error: "solver binary digest mismatch against evaluator config",
       };
     }
-    return { command: pin.path, path: pin.path, sha256: hashed.sha256, trusted: true, error: null };
+    return { command: pin.path, path: pin.path, sha256: hashed.sha256, trusted: true, provenance: "local_self_pinned", error: null };
   }
 
   const found = findAndHashOnPath(solver);
   if (found === null) {
-    return { command: solver, path: null, sha256: null, trusted: false, error: null };
+    return { command: solver, path: null, sha256: null, trusted: false, provenance: "unpinned_path", error: null };
   }
-  return { command: solver, path: found.path, sha256: found.sha256, trusted: false, error: null };
+  return { command: solver, path: found.path, sha256: found.sha256, trusted: false, provenance: "unpinned_path", error: null };
 }
 
 /**
@@ -720,7 +732,7 @@ export function attestSolverBinary(
   secondarySolver: "z3" | "bitwuzla" | null = null,
 ): SolverBinaryAttestation {
   if (solver === "none") {
-    return { path: null, sha256: null, secondaryPath: null, secondarySha256: null, trusted: false, error: null };
+    return { path: null, sha256: null, secondaryPath: null, secondarySha256: null, trusted: false, provenance: "not_applicable", error: null };
   }
   const primary: "z3" | "bitwuzla" = solver === "bitwuzla" ? "bitwuzla" : "z3";
   const effectiveSecondary: "z3" | "bitwuzla" | null =
@@ -734,6 +746,7 @@ export function attestSolverBinary(
       secondaryPath: null,
       secondarySha256: null,
       trusted: pAtt.trusted,
+      provenance: pAtt.provenance,
       error: pAtt.error,
     };
   }
@@ -741,12 +754,18 @@ export function attestSolverBinary(
   const sAtt = resolveAttestedSolverExecutable(effectiveSecondary, explicitConfigPath);
   const bothTrusted = pAtt.trusted && sAtt.trusted;
   const combinedErr = pAtt.error !== null ? pAtt.error : sAtt.error;
+  const combinedProv: SolverProvenance = bothTrusted
+    ? pAtt.provenance === "compiled_pin" && sAtt.provenance === "compiled_pin"
+      ? "compiled_pin"
+      : "local_self_pinned"
+    : "unpinned_path";
   return {
     path: pAtt.path,
     sha256: pAtt.sha256,
     secondaryPath: sAtt.path,
     secondarySha256: sAtt.sha256,
     trusted: bothTrusted,
+    provenance: combinedProv,
     error: combinedErr,
   };
 }
@@ -874,6 +893,10 @@ function canonicalSealInput(p: ProofSealPayload): string {
     }
     ledgerPart = ',"assumption_ledger":[' + lParts.join(",") + "]";
   }
+  const provPart =
+    p.solver_provenance !== undefined && p.solver_provenance !== null
+      ? ',"solver_provenance":' + q(p.solver_provenance)
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -911,6 +934,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     threadsPart +
     assumedPart +
     ledgerPart +
+    provPart +
     "}"
   );
 }
