@@ -9,13 +9,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runGuest, DEFAULT_LIMITS } from "../src/host/guest-exec.ts";
 import { LEAF_PROFILE } from "../src/verify/index.ts";
 import { parseForeignElf, resolveElfSymbol, buildSymbolSubjectAndProvenance } from "../src/foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "../src/foreign/abi.ts";
 
-const CLI_PATH = new URL("../src/cli.ts", import.meta.url).pathname;
+const CLI_PATH = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 function hexBytes(hex: string): number[] {
   const cleaned = hex.replace(/\s+/g, "");

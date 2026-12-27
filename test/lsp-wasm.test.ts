@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { createExperimentalLspProofHook, resolveWasmFuncSelection } from "../src/experimental/prove/lsp-bridge.ts";
@@ -22,7 +22,7 @@ import { handleMessage, type LspProofHook, type ServerState } from "../src/lsp/s
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import type { WasmTargetId } from "../src/wasm/types.ts";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // Minimal valid wasm32-core module: () -> i32 returning i32.const 42
 const VALID_WASM32_HEX = [

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { decodeWasmModule } from "../src/wasm/decode.ts";
 import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../src/wasm/ownership.ts";
@@ -11,7 +12,7 @@ import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE } from "../src/wasm/targets
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 import { runCli } from "./harness.ts";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function lebU32(n: number): number[] {
   const out: number[] = [];

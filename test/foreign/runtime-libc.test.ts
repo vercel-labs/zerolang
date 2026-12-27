@@ -10,9 +10,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const CLI_PATH = new URL("../../src/cli.ts", import.meta.url).pathname;
+const CLI_PATH = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 
 function hasRustMuslStaticPie(): boolean {
   if (process.platform !== "linux" || process.arch !== "x64") return false;
