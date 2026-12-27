@@ -30,10 +30,24 @@ test("native/app-template-win32.c enforces pinned embedded PE payload, W^X Virtu
   assert.ok(src.includes("ldmxcsr 160(%rsp)"), "must restore caller MXCSR on normal guest return");
   assert.ok(src.includes("ctx64[5] = (uint64_t)(uintptr_t)scratch_va"), "must place scratch_ptr at shared HostContext +40");
   assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES"), "must place scratch_len at shared HostContext +48");
-  assert.ok(src.includes("case 44:"), "must dispatch host_timer_wait_until at slot 44");
-  assert.ok(src.includes("CREATE_WAITABLE_TIMER_HIGH_RESOLUTION"), "must use high-resolution Win32 waitable timers");
+  assert.ok(src.includes("case 44:"), "must dispatch host_timer_wait_until at slot 44");  assert.ok(src.includes("CREATE_WAITABLE_TIMER_HIGH_RESOLUTION"), "must use high-resolution Win32 waitable timers");
   assert.ok(src.includes("any_audio_ready"), "must check audio_ready before timer wait");
   assert.ok(src.includes("FlushFileBuffers"), "must flush save temp file before atomic replace");
   assert.ok(src.includes("MoveFileExW"), "must commit save files atomically with MoveFileExW");
   assert.ok(src.includes("g_allocs"), "must track live allocations in g_allocs[] before VirtualFree");
+
+  // HostAppInfo occupies the shared `app-v1` extension at +64, so a portable guest reads the
+  // field it asks for instead of zeros, and +128 stays free for the argv/env tables.
+  assert.ok(src.includes("memcpy(ctx_page + 64, &app_ver, 4)"), "must place app_version at shared HostAppInfo +64");
+  assert.ok(src.includes("memcpy(ctx_page + 88, &actual_ro, 8)"), "must place actual_rodata at shared HostAppInfo +88");
+  assert.ok(src.includes("memcpy(ctx_page + 96, &actual_code, 8)"), "must place actual_code at shared HostAppInfo +96");
+  assert.equal(src.includes("(uint32_t *)(ctx_page + 128)"), false, "must not write HostAppInfo where argv/env tables begin");
+
+  // Timer request bits and wake reasons are separate shared masks, and an expired deadline is a
+  // reason bit rather than 0.
+  assert.ok(src.includes("#define ZL_TIMER_WAKE_AUDIO (1U << 0)"), "must use the shared audio request bit");
+  assert.ok(src.includes("#define ZL_TIMER_WAKE_INPUT (1U << 1)"), "must use the shared input request bit");
+  assert.ok(src.includes("#define ZL_WAKE_DEADLINE    (1U << 0)"), "must return the shared deadline reason bit");
+  assert.ok(src.includes("reason |= ZL_WAKE_DEADLINE"), "must compose the wake reason mask");
+  assert.equal(src.includes("#define ZL_WAKE_DEADLINE    0U"), false, "an expired deadline must not report 0");
 });

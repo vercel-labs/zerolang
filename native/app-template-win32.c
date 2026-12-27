@@ -10,7 +10,7 @@
  *   192 KiB guest stack <-> 1 MiB host stack trampoline with safe normal return.
  * - Enforces single fixed `xplat-gui-v1` virtual layout with `PAGE_NOACCESS` guard pages,
  *   W^X `VirtualProtect` (`PAGE_EXECUTE_READ` / `PAGE_READONLY`), RO `HostContext` (256 B,
- *   `HostAppInfo` at `+128`), Per-Monitor DPI v2, high-res waitable timers with immediate
+ *   `HostAppInfo` at `+64`), Per-Monitor DPI v2, high-res waitable timers with immediate
  *   `audio_ready`/`input_ready` checks, live `g_allocs[]` table (`<= 64 MiB`), and atomic
  *   save files checking `FlushFileBuffers` + `CloseHandle` before `MoveFileExW`.
  */
@@ -40,11 +40,17 @@
 #define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
 #define ZL_PAYLOAD_FLAG_FTZ 1U
 
-#define ZL_TIMER_WAKE_INPUT 1U
-#define ZL_TIMER_WAKE_AUDIO 2U
-#define ZL_WAKE_DEADLINE    0U
-#define ZL_WAKE_INPUT       1U
-#define ZL_WAKE_AUDIO       2U
+#define ZL_MAX_FB_BYTES     (64ULL * 1024ULL * 1024ULL)
+
+/* Shared `app-v1` timer bits (`native/app-template-macos.m`): request bits and reason bits
+ * are separate masks, so a request for input is not the same value as an input wake reason. */
+#define ZL_TIMER_WAKE_AUDIO (1U << 0)
+#define ZL_TIMER_WAKE_INPUT (1U << 1)
+#define ZL_WAKE_DEADLINE    (1U << 0)
+#define ZL_WAKE_AUDIO       (1U << 1)
+#define ZL_WAKE_INPUT       (1U << 2)
+#define ZL_WAKE_CLOSE       (1U << 3)
+#define ZL_WAKE_RESIZE      (1U << 4)
 
 #define ZL_HTAG_FD          1U
 #define ZL_HTAG_WINDOW      5U
@@ -325,10 +331,13 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     case 6: /* host_clock_ns() */
         return (int64_t)mono_ns();
     case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
+        if (a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) return -22; /* -EINVAL */
+        ZLHandle *win = resolve_handle((uint32_t)a0, ZL_HTAG_WINDOW);
+        if (!win || !win->hwnd) return -9; /* -EBADF */
+        int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
+        int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
         uint64_t now = mono_ns();
-        if ((a2 & ZL_TIMER_WAKE_INPUT) && g_input_queued) return ZL_WAKE_INPUT;
-        if ((a2 & ZL_TIMER_WAKE_AUDIO) && any_audio_ready(now)) return ZL_WAKE_AUDIO;
-        if (a1 > now) {
+        if (!(wake_in && g_input_queued) && !(wake_au && any_audio_ready(now)) && a1 > now) {
             HANDLE tmr = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
             if (!tmr) tmr = CreateWaitableTimerW(NULL, TRUE, NULL);
             if (tmr) {
@@ -343,8 +352,11 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
         }
         now = mono_ns();
-        if ((a2 & ZL_TIMER_WAKE_AUDIO) && any_audio_ready(now)) return ZL_WAKE_AUDIO;
-        return ZL_WAKE_DEADLINE;
+        uint64_t reason = 0;
+        if (wake_in && g_input_queued) reason |= ZL_WAKE_INPUT;
+        if (wake_au && any_audio_ready(now)) reason |= ZL_WAKE_AUDIO;
+        if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
+        return (int64_t)reason;
     }
     default:
         return -38; /* -ENOSYS */
@@ -545,7 +557,7 @@ int main(void) {
         return 3;
     }
 
-    /* 3. Map RO HostContext (256 B with HostAppInfo at +128) + isolated guarded stacks. */
+    /* 3. Map RO HostContext (4 KiB page with HostAppInfo at +64) + isolated guarded stacks. */
     uint8_t *ctx_page = (uint8_t *)VirtualAlloc(NULL, ZL_PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     uint8_t *gstack = (uint8_t *)VirtualAlloc(NULL, ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE + ZL_PAGE_SIZE, MEM_RESERVE, PAGE_NOACCESS);
     uint8_t *hstack = (uint8_t *)VirtualAlloc(NULL, ZL_PAGE_SIZE + ZL_HOST_STACK_SIZE + ZL_PAGE_SIZE, MEM_RESERVE, PAGE_NOACCESS);
@@ -557,7 +569,7 @@ int main(void) {
 
     /* Exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`):
      * +0 abi_version (u32), +4 flags (u32), +8 argc, +16 argv, +24 envc, +32 envp,
-     * +40 scratch_ptr, +48 scratch_len, +56 reserved (0), +128 HostAppInfo. */
+     * +40 scratch_ptr, +48 scratch_len, +56 reserved (0). */
     uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
     ctx32[0] = 1U;                            /* +0: abi_version */
@@ -569,11 +581,20 @@ int main(void) {
     ctx64[5] = (uint64_t)(uintptr_t)scratch_va; /* +40: scratch_ptr */
     ctx64[6] = ZL_SCRATCH_BYTES;              /* +48: scratch_len */
     ctx64[7] = 0ULL;                          /* +56: reserved */
-    uint32_t *app32 = (uint32_t *)(ctx_page + 128);
-    app32[0] = 1U;
-    app32[1] = 1000U;
-    app32[2] = 60000U;
-    app32[3] = 48000U;
+    /* HostAppInfo at +64 (shared `app-v1` layout, `native/app-template-macos.m`):
+     * +64 app_version, +68 max_windows, +72 max_audios, +80 max_framebuffer_bytes,
+     * +88 actual_rodata, +96 actual_code. Bytes +76..+79 stay zero, and +128 is where
+     * host-placed argv/env tables begin, never the extension. */
+    uint32_t app_ver = 1U, max_win = 1U, max_aud = 1U;
+    uint64_t max_fb = ZL_MAX_FB_BYTES;
+    uint64_t actual_ro = (uint64_t)hdr.rodata_len;
+    uint64_t actual_code = (uint64_t)hdr.core_len;
+    memcpy(ctx_page + 64, &app_ver, 4);
+    memcpy(ctx_page + 68, &max_win, 4);
+    memcpy(ctx_page + 72, &max_aud, 4);
+    memcpy(ctx_page + 80, &max_fb, 8);
+    memcpy(ctx_page + 88, &actual_ro, 8);
+    memcpy(ctx_page + 96, &actual_code, 8);
     if (!VirtualProtect(ctx_page, ZL_PAGE_SIZE, PAGE_READONLY, &old_prot)) return 3;
 
     g_host_stack_top = (uint64_t)(uintptr_t)(hstack + ZL_PAGE_SIZE + ZL_HOST_STACK_SIZE);
