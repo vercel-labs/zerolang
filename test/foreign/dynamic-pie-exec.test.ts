@@ -545,7 +545,20 @@ test("foreign clang: fuzz --elf --assert-stdout-not-contains / --assert-stdout-c
     assert.equal(required.status, 1, required.stderr + required.stdout);
     assert.equal((JSON.parse(required.stdout) as { faults: { input: string }[] }).faults[0]!.input, "58");
 
-    // 4. Negative bounds fail closed with exit 2.
+    // 4. Truncated stdout under --assert-stdout-not-contains fails closed (oracle-stdout-truncated).
+    const truncRes = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "2", "--max-input", "8",
+      "--stdout-cap", "4",
+      "--assert-stdout-not-contains", "NEVER_PRINTED",
+    ]);
+    assert.equal(truncRes.status, 1, truncRes.stderr + truncRes.stdout);
+    const truncJson = JSON.parse(truncRes.stdout) as { ok: boolean; crashes: number; faults: { faultClass: string }[] };
+    assert.equal(truncJson.ok, false);
+    assert.equal(truncJson.crashes, 1);
+    assert.equal(truncJson.faults[0]!.faultClass, "oracle-stdout-truncated");
+
+    // 5. Negative bounds fail closed with exit 2.
     assert.equal(runCli(["fuzz", "--elf", bin, "--assert-exit", "999"]).status, 2);
     assert.equal(runCli(["fuzz", "--elf", bin, "--assert-stdout-contains", ""]).status, 2);
   } finally {

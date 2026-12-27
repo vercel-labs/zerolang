@@ -476,12 +476,15 @@ function checkFuzzOracle(run: GuestRun, oracle: FuzzOracle | null | undefined): 
         return "oracle-stdout-forbidden:" + String(i);
       }
     }
+    if (run.stdoutTruncated) {
+      return "oracle-stdout-truncated";
+    }
   }
   if (hasContains && oracle.assertStdoutContains !== undefined) {
     for (let i = 0; i < oracle.assertStdoutContains.length; i++) {
       const required = oracle.assertStdoutContains[i] as string;
       if (stdoutText.indexOf(required) < 0) {
-        return "oracle-stdout-missing:" + String(i);
+        return run.stdoutTruncated ? "oracle-stdout-truncated" : "oracle-stdout-missing:" + String(i);
       }
     }
   }

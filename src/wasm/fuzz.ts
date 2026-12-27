@@ -392,7 +392,9 @@ function checkWasiOracle(
   const hasContains = oracle.assertStdoutContains !== undefined && oracle.assertStdoutContains.length > 0;
   const hasNotContains = oracle.assertStdoutNotContains !== undefined && oracle.assertStdoutNotContains.length > 0;
   if (!hasContains && !hasNotContains) return null;
-  const stdoutHex = wasiHost !== null ? wasiHost.summary().stdoutHex : "";
+  const summary = wasiHost !== null ? wasiHost.summary() : null;
+  const stdoutHex = summary !== null ? summary.stdoutHex : "";
+  const stdoutTruncated = summary !== null ? summary.stdoutTruncated : false;
   const stdoutText = Buffer.from(stdoutHex, "hex").toString("utf8");
   if (hasNotContains && oracle.assertStdoutNotContains !== undefined) {
     for (let i = 0; i < oracle.assertStdoutNotContains.length; i++) {
@@ -401,12 +403,15 @@ function checkWasiOracle(
         return "oracle-stdout-forbidden:" + String(i);
       }
     }
+    if (stdoutTruncated) {
+      return "oracle-stdout-truncated";
+    }
   }
   if (hasContains && oracle.assertStdoutContains !== undefined) {
     for (let i = 0; i < oracle.assertStdoutContains.length; i++) {
       const required = oracle.assertStdoutContains[i] as string;
       if (stdoutText.indexOf(required) < 0) {
-        return "oracle-stdout-missing:" + String(i);
+        return stdoutTruncated ? "oracle-stdout-truncated" : "oracle-stdout-missing:" + String(i);
       }
     }
   }
@@ -692,7 +697,10 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
 
     // Trapped!
     bumpOutcome("trapped");
-    const key = res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
+    const isOracleViolation = res.detail.startsWith("oracle-");
+    const key = isOracleViolation
+      ? "oracle:" + res.detail
+      : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
     const existing = faults.get(key);
     if (existing !== undefined) {
       existing.occurrences += 1;
@@ -710,8 +718,11 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
         input,
         (candidate) => {
           const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits, null, wasiCfg, options.oracle ?? null);
+          if (probeRes.kind !== "trapped") return false;
+          if (isOracleViolation) {
+            return probeRes.detail === res.detail;
+          }
           return (
-            probeRes.kind === "trapped" &&
             probeRes.trap === res.trap &&
             probeRes.funcIndex === res.funcIndex &&
             probeRes.byteOffset === res.byteOffset
