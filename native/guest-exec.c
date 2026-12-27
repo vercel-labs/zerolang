@@ -6890,9 +6890,9 @@ int main(int argc, char **argv) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
   }
-  if (st.cov_code_modified || (coverage && st.outcome == OUT_EXITED && !st.cov_text_verified)) {
+  if (st.cov_code_modified) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
-    return fail(1, "cov-code-modified", "executable text bytes changed, were discarded, or could not be verified at exit during coverage collection");
+    return fail(1, "cov-code-modified", "executable text bytes changed or were discarded during coverage collection");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};
@@ -6939,6 +6939,10 @@ int main(int argc, char **argv) {
   } else if (st.outcome == OUT_CPU_LIMIT) {
     st.sig = SIGXCPU;
     st.exit_code = 128 + SIGXCPU;
+  }
+  if (coverage && (st.outcome == OUT_EXITED || st.outcome == OUT_RETURNED) && !st.cov_text_verified) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(1, "cov-code-modified", "executable text bytes could not be verified at exit during coverage collection");
   }
   /* A run that was asked for several calls and answered fewer has not finished, whatever the
    * ending looked like: the reply must not present it as a run that did what it was asked. */
