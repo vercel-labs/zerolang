@@ -99,6 +99,7 @@ const DEFAULT_REFRESH_MHZ = 60_000;
 const DEFAULT_VBLANK_PERIOD_NS = 16_666_667;
 const INPUT_QUEUE_CAPACITY = 256;
 const MAX_HEADLESS_ALLOC_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_HEADLESS_OUTPUT_BYTES = 8 * 1024 * 1024;
 const REPLAY_ALLOC_MIN_VA = 0x10000000;
 const REPLAY_ALLOC_MAX_VA = 0x70000000;
 
@@ -129,6 +130,8 @@ export type HeadlessAppRunOptions = {
   readonly dialogFixture?: HeadlessDialogFixture;
   readonly maxSteps?: number;
   readonly maxTranscriptEntries?: number;
+  /** Single shared total byte budget across all captured stdout, stderr, and dialog writes (default 8 MiB). */
+  readonly maxOutputBytes?: number;
   readonly allowUnverified?: boolean;
 };
 
@@ -213,10 +216,18 @@ function bytesToHex(bytes: Uint8Array): string {
   return s;
 }
 
-function hexToBytes(hex: string): Uint8Array {
+function hexToBytesStrict(hex: string): Uint8Array | null {
+  if ((hex.length & 1) !== 0) return null;
   const out = new Uint8Array(hex.length >>> 1);
   for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16) & 0xff;
+    const hi = hex.charCodeAt(i * 2);
+    const lo = hex.charCodeAt(i * 2 + 1);
+    const hn =
+      hi >= 48 && hi <= 57 ? hi - 48 : hi >= 97 && hi <= 102 ? hi - 87 : hi >= 65 && hi <= 70 ? hi - 55 : -1;
+    const ln =
+      lo >= 48 && lo <= 57 ? lo - 48 : lo >= 97 && lo <= 102 ? lo - 87 : lo >= 65 && lo <= 70 ? lo - 55 : -1;
+    if (hn < 0 || ln < 0) return null;
+    out[i] = (hn << 4) | ln;
   }
   return out;
 }
@@ -436,6 +447,17 @@ function runHeadlessAppInternal(
     if (replayTranscript.verified_subject_digest !== verifiedSubjectDigest) {
       return emptyRes("verified_subject_digest mismatch (slot mask, sub-ops, fp_mode, or core/rodata changed)");
     }
+    if (
+      replayTranscript.core_sha256 !== coreSha ||
+      replayTranscript.rodata_sha256 !== rodataSha ||
+      replayTranscript.fp_mode !== fpMode
+    ) {
+      return emptyRes("transcript core/rodata/fp_mode mismatch");
+    }
+    const maxReplayEntries = opts.maxTranscriptEntries ?? DEFAULT_MAX_TRANSCRIPT_ENTRIES;
+    if (replayTranscript.entries.length > maxReplayEntries) {
+      return emptyRes(`replay transcript exceeds maxTranscriptEntries (${String(maxReplayEntries)})`);
+    }
     const { transcript_sha256: claimedHash, ...baseT } = replayTranscript;
     if (computeTranscriptV2Digest(baseT) !== claimedHash) {
       return emptyRes("transcript_sha256 digest mismatch");
@@ -621,6 +643,11 @@ function runHeadlessAppInternal(
   const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
   const stdoutChunks: number[] = [];
   const stderrChunks: number[] = [];
+  const maxOutputBytes =
+    opts.maxOutputBytes !== undefined && Number.isSafeInteger(opts.maxOutputBytes) && opts.maxOutputBytes >= 0
+      ? opts.maxOutputBytes
+      : DEFAULT_MAX_HEADLESS_OUTPUT_BYTES;
+  let totalCapturedOutputBytes = 0;
   const presentedDigests: PayloadDigestRef[] = [];
   const audioDigests: PayloadDigestRef[] = [];
   const savedDocuments: Uint8Array[] = [];
@@ -807,20 +834,49 @@ function runHeadlessAppInternal(
         outHex = rec.out_hex;
         virtualNowNs = rec.virtual_ns;
         if (outHex.length > 0) {
-          const outBytes = hexToBytes(outHex);
           const outArgIdx = spec.args.findIndex((a) => a.kind === "ptr_w");
-          if (outArgIdx >= 0) {
-            if (!mem.canWriteRange(rawArgs[outArgIdx]!, outBytes.length)) {
+          if (outArgIdx < 0) {
+            outcome = "replay-mismatch";
+            detail = `replay out_hex present on slot '${spec.name}' with no ptr_w output argument`;
+            return finalize();
+          }
+          const outBytes = hexToBytesStrict(outHex);
+          if (outBytes === null) {
+            outcome = "replay-mismatch";
+            detail = `replay out_hex is not valid even-length hex at seq ${String(rec.seq)} (${spec.name})`;
+            return finalize();
+          }
+          const outArgSpec = spec.args[outArgIdx]!;
+          let maxOutBytes = outArgSpec.fixedBytes;
+          if (outArgSpec.lenArgIndex >= 0) {
+            const rawLenArg = rawArgs[outArgSpec.lenArgIndex]!;
+            if (!Number.isSafeInteger(rawLenArg) || rawLenArg < 0) {
               outcome = "replay-mismatch";
-              detail = `replay out_hex write fault at seq ${String(rec.seq)} (${spec.name})`;
+              detail = `replay ptr_w length arg invalid at seq ${String(rec.seq)} (${spec.name})`;
               return finalize();
             }
-            mem.writeGuestBytes(rawArgs[outArgIdx]!, outBytes, outBytes.length);
+            const elemCap =
+              slotIdx === 39
+                ? Math.min(rawLenArg, XPLAT_GUI_V1_LAYOUT.maxInputPollBatch)
+                : Math.min(rawLenArg, 1048576);
+            maxOutBytes = outArgSpec.fixedBytes > 0 ? elemCap * outArgSpec.fixedBytes : elemCap;
           }
+          const outAddr = rawArgs[outArgIdx]!;
+          if (
+            !Number.isSafeInteger(outAddr) ||
+            !Number.isSafeInteger(maxOutBytes) ||
+            outBytes.length > maxOutBytes ||
+            !mem.canWriteRange(outAddr, outBytes.length)
+          ) {
+            outcome = "replay-mismatch";
+            detail = `replay out_hex (${String(outBytes.length)} B) exceeds declared ptr_w ceiling (${String(maxOutBytes)} B) or unmapped range at seq ${String(rec.seq)} (${spec.name})`;
+            return finalize();
+          }
+          mem.writeGuestBytes(outAddr, outBytes, outBytes.length);
         }
         if (slotIdx === 4 && result >= 0) {
           const reqLen = rawArgs[0]!;
-          if (reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
+          if (!Number.isSafeInteger(reqLen) || reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
             outcome = "replay-mismatch";
             detail = `replay host_mem_alloc invalid size ${String(reqLen)}`;
             return finalize();
@@ -842,8 +898,11 @@ function runHeadlessAppInternal(
         } else if (slotIdx === 5 && result === 0) {
           const ptr = rawArgs[0]!;
           const reqLen = rawArgs[1]!;
-          const mapped = liveAllocs.get(ptr);
-          const aligned = reqLen > 0 ? alignUp(reqLen, EMU_PAGE_SIZE) : 0;
+          const mapped = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
+          const aligned =
+            Number.isSafeInteger(reqLen) && reqLen > 0 && reqLen <= MAX_HEADLESS_ALLOC_BYTES
+              ? alignUp(reqLen, EMU_PAGE_SIZE)
+              : 0;
           if (mapped === undefined || aligned <= 0 || aligned > mapped) {
             outcome = "replay-mismatch";
             detail = `replay host_mem_free invalid live allocation 0x${ptr.toString(16)}`;
@@ -899,10 +958,13 @@ function runHeadlessAppInternal(
         // host_read(h, buf, len)
         const s = resolveHandle(rawArgs[0]!);
         const bufAddr = rawArgs[1]!;
-        const len = Math.min(rawArgs[2]!, 1048576);
+        const rawLen = rawArgs[2]!;
+        const len = Number.isSafeInteger(rawLen) && rawLen >= 0 ? Math.min(rawLen, 1048576) : -1;
         if (s === null || s.kind !== "file" || !s.fileReadable) {
           result = HOST_ERRNO.EBADF;
-        } else if (!mem.canWriteRange(bufAddr, len)) {
+        } else if (len < 0) {
+          result = HOST_ERRNO.EINVAL;
+        } else if (!Number.isSafeInteger(bufAddr) || !mem.canWriteRange(bufAddr, len)) {
           result = HOST_ERRNO.EFAULT;
         } else {
           const avail = Math.min(len, Math.max(0, s.fileData.length - s.fileOffset));
@@ -917,19 +979,26 @@ function runHeadlessAppInternal(
         const h = rawArgs[0]!;
         const s = resolveHandle(h);
         const bufAddr = rawArgs[1]!;
-        const len = Math.min(rawArgs[2]!, 1048576);
+        const rawLen = rawArgs[2]!;
+        const len = Number.isSafeInteger(rawLen) && rawLen >= 0 ? Math.min(rawLen, 1048576) : -1;
         if (s === null || !s.fileWritable || (s.kind !== "stdio" && s.kind !== "file")) {
           result = HOST_ERRNO.EBADF;
+        } else if (len < 0) {
+          result = HOST_ERRNO.EINVAL;
         } else {
-          const data = mem.readGuestBytes(bufAddr, len, 1048576);
+          const data = Number.isSafeInteger(bufAddr) ? mem.readGuestBytes(bufAddr, len, 1048576) : null;
           if (data === null) {
             result = HOST_ERRNO.EFAULT;
+          } else if (totalCapturedOutputBytes + data.length > maxOutputBytes) {
+            result = HOST_ERRNO.ENOSPC;
           } else if (s.kind === "stdio") {
             const dst = h === 1 ? stdoutChunks : stderrChunks;
             for (let i = 0; i < data.length; i++) dst.push(data[i]!);
+            totalCapturedOutputBytes += data.length;
             result = data.length;
           } else {
             for (let i = 0; i < data.length; i++) s.fileData.push(data[i]!);
+            totalCapturedOutputBytes += data.length;
             result = data.length;
           }
         }
@@ -949,8 +1018,8 @@ function runHeadlessAppInternal(
       } else if (slotIdx === 4) {
         // host_mem_alloc(len)
         const reqLen = rawArgs[0]!;
-        if (reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
-          result = reqLen <= 0 ? HOST_ERRNO.EINVAL : HOST_ERRNO.ENOMEM;
+        if (!Number.isSafeInteger(reqLen) || reqLen <= 0 || reqLen > MAX_HEADLESS_ALLOC_BYTES) {
+          result = !Number.isSafeInteger(reqLen) || reqLen <= 0 ? HOST_ERRNO.EINVAL : HOST_ERRNO.ENOMEM;
         } else {
           const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
           const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
@@ -965,8 +1034,11 @@ function runHeadlessAppInternal(
         // host_mem_free(ptr, len)
         const ptr = rawArgs[0]!;
         const reqLen = rawArgs[1]!;
-        const mapped = liveAllocs.get(ptr);
-        const aligned = reqLen > 0 ? alignUp(reqLen, EMU_PAGE_SIZE) : 0;
+        const mapped = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
+        const aligned =
+          Number.isSafeInteger(reqLen) && reqLen > 0 && reqLen <= MAX_HEADLESS_ALLOC_BYTES
+            ? alignUp(reqLen, EMU_PAGE_SIZE)
+            : 0;
         if (mapped === undefined || aligned <= 0 || aligned > mapped) {
           result = HOST_ERRNO.EINVAL;
         } else {
@@ -1076,7 +1148,11 @@ function runHeadlessAppInternal(
           if (
             w === 0 ||
             h === 0 ||
+            w > 16384 ||
+            h > 16384 ||
             stride < w * 4 ||
+            stride > XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes ||
+            !Number.isSafeInteger(needBytes) ||
             needBytes > XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes ||
             needBytes > pixLen ||
             (flags & ~HOST_PRESENT_FLAGS.ALL_MASK) !== 0

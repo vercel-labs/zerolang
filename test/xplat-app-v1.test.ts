@@ -479,6 +479,41 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
   const repBadTerm = replayHeadlessAppV2(runOpts, badTermTranscript);
   assert.equal(repBadTerm.ok, true);
   if (repBadTerm.ok) assert.equal(repBadTerm.outcome, "replay-mismatch");
+
+  // 7. Replay security: oversized out_hex past declared ptr_w ceiling (host_win_info = 96 B),
+  // malformed hex, and out_hex on a slot without ptr_w all fail closed!
+  const oversizedEntries = live.transcript.entries.map((e) =>
+    e.slot_name === "host_win_info" ? { ...e, out_hex: "aa".repeat(128) } : e,
+  );
+  const oversizedBase = { ...live.transcript, entries: oversizedEntries };
+  const repOversized = replayHeadlessAppV2(runOpts, {
+    ...oversizedBase,
+    transcript_sha256: computeTranscriptV2Digest(oversizedBase),
+  });
+  assert.equal(repOversized.ok, true);
+  if (repOversized.ok) assert.equal(repOversized.outcome, "replay-mismatch");
+
+  const badHexEntries = live.transcript.entries.map((e) =>
+    e.slot_name === "host_win_info" ? { ...e, out_hex: "zz" } : e,
+  );
+  const badHexBase = { ...live.transcript, entries: badHexEntries };
+  const repBadHex = replayHeadlessAppV2(runOpts, {
+    ...badHexBase,
+    transcript_sha256: computeTranscriptV2Digest(badHexBase),
+  });
+  assert.equal(repBadHex.ok, true);
+  if (repBadHex.ok) assert.equal(repBadHex.outcome, "replay-mismatch");
+
+  const strayOutEntries = live.transcript.entries.map((e) =>
+    e.slot_name === "host_win_destroy" ? { ...e, out_hex: "00" } : e,
+  );
+  const strayOutBase = { ...live.transcript, entries: strayOutEntries };
+  const repStrayOut = replayHeadlessAppV2(runOpts, {
+    ...strayOutBase,
+    transcript_sha256: computeTranscriptV2Digest(strayOutBase),
+  });
+  assert.equal(repStrayOut.ok, true);
+  if (repStrayOut.ok) assert.equal(repStrayOut.outcome, "replay-mismatch");
 });
 
 test("Headless Replay v2 supports host_mem_alloc/free + replay mapping, WAKE_ON_AUDIO watermark pacing, and immediate WAKE_ON_INPUT on queued input", () => {
@@ -590,4 +625,36 @@ test("Headless Replay v2 supports host_mem_alloc/free + replay mapping, WAKE_ON_
   // Second timer call (WAKE_ON_INPUT with already-queued input): did NOT advance virtual_ns at all!
   assert.equal(timerCalls[1]!.virtual_ns, timerCalls[0]!.virtual_ns, "already-queued input must wake immediately without advancing virtual_ns");
   assert.equal((timerCalls[1]!.result & 4) !== 0, true, "expected INPUT wake reason");
+});
+
+test("Headless Replay v2 enforces a single shared total output byte budget across stdout, stderr, and dialog writes", () => {
+  // Verified core writes 64 B to stdout (3x) and 64 B to stderr (2x) = 320 B attempted, under maxOutputBytes = 128!
+  const spamCore: number[] = [];
+  spamCore.push(...armLdr64(19, 0, 40)); // x19 = scratch
+  // 5 iterations: first 3 to fd=1 (stdout), last 2 to fd=2 (stderr)
+  for (let i = 0; i < 5; i++) {
+    spamCore.push(...armMovZ(0, i < 3 ? 1 : 2));
+    spamCore.push(...armMovReg(1, 19));
+    spamCore.push(...armMovZ(2, 64));
+    spamCore.push(...armBl(spamCore.length, slotOffset(2))); // host_write
+  }
+  spamCore.push(...armMovZ(0, 0));
+  spamCore.push(...armBl(spamCore.length, slotOffset(0))); // host_exit(0)
+
+  const res = runHeadlessAppV2({
+    coreBytes: spamCore,
+    allowedHostSlots: ["host_exit", "host_write"],
+    maxOutputBytes: 128,
+  });
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  if (!res.ok) return;
+  assert.equal(res.outcome, "exited");
+  assert.equal(res.stdout.length + res.stderr.length, 128, "total captured output must stay within shared budget");
+  const writes = res.transcript.entries.filter((e) => e.slot_name === "host_write");
+  assert.equal(writes.length, 5);
+  assert.equal(writes[0]!.result, 64);
+  assert.equal(writes[1]!.result, 64);
+  assert.equal(writes[2]!.result, HOST_ERRNO.ENOSPC);
+  assert.equal(writes[3]!.result, HOST_ERRNO.ENOSPC);
+  assert.equal(writes[4]!.result, HOST_ERRNO.ENOSPC);
 });
