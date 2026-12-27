@@ -56,4 +56,13 @@ test("evaluateProfilePromotion negative controls block missing negative fixtures
   });
   assert.equal(missingWasm64.ok, false);
   assert.ok(missingWasm64.violations.some((v) => v.includes("wasm64")));
+
+  const zeroCertifiedArch = evaluateProfilePromotion({
+    ...GOOD_CANDIDATE,
+    arch_coverage: GOOD_CANDIDATE.arch_coverage.map((c) =>
+      c.arch === "wasm64" ? { ...c, mechanized_certified_bytes: 0 } : c,
+    ),
+  });
+  assert.equal(zeroCertifiedArch.ok, false);
+  assert.ok(zeroCertifiedArch.violations.some((v) => v.includes("wasm64") && v.includes("mechanized_certified_bytes")));
 });

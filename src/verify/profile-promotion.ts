@@ -119,7 +119,7 @@ export function evaluateProfilePromotion(
     }
   }
 
-  const seenArches = new Set<string>();
+  const seenArches = new Map<string, ArchByteCoverage>();
   let totalExecBytes = 0;
   let totalMechBytes = 0;
   for (let i = 0; i < cand.arch_coverage.length; i++) {
@@ -128,7 +128,7 @@ export function evaluateProfilePromotion(
       violations.push(`duplicate arch_coverage entry for '${cov.arch}'`);
       continue;
     }
-    seenArches.add(cov.arch);
+    seenArches.set(cov.arch, cov);
     if (!isNonNegInt(cov.total_exec_bytes) || cov.total_exec_bytes <= 0) {
       violations.push(`${cov.arch}: total_exec_bytes must be a positive integer`);
       continue;
@@ -143,8 +143,11 @@ export function evaluateProfilePromotion(
 
   for (let i = 0; i < policy.required_arches.length; i++) {
     const req = policy.required_arches[i]!;
-    if (!seenArches.has(req)) {
+    const cov = seenArches.get(req);
+    if (cov === undefined) {
       violations.push(`missing required arch_coverage for '${req}'`);
+    } else if (!isNonNegInt(cov.mechanized_certified_bytes) || cov.mechanized_certified_bytes <= 0) {
+      violations.push(`${req}: required architecture must have non-empty mechanized_certified_bytes (> 0)`);
     }
   }
 
