@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nil_uuid",
+      "buffers": { "src": "00000000000000000000000000000000", "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 36 } },
+      "returns": { "written": 36 },
+      "post": { "dst": "30303030303030302d303030302d303030302d303030302d303030303030303030303030" }
+    },
+    {
+      "name": "max_uuid",
+      "buffers": { "src": "ffffffffffffffffffffffffffffffff", "dst": "000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 36 } },
+      "returns": { "written": 36 },
+      "post": { "dst": "66666666666666662d666666662d666666662d666666662d666666666666666666666666" }
+    },
+    {
+      "name": "rfc9562_v4",
+      "buffers": { "src": "919108f752d143209bacf847db4148a8", "dst": "000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 36 } },
+      "returns": { "written": 36 },
+      "post": { "dst": "39313931303866372d353264312d343332302d396261632d663834376462343134386138" }
+    },
+    {
+      "name": "rfc9562_v7",
+      "buffers": { "src": "017f22e279b07cc398c4dc0c0c07398f", "dst": "000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "src": { "buffer": "src", "offset": 0, "len": 16 }, "dst": { "buffer": "dst", "offset": 0, "len": 36 } },
+      "returns": { "written": 36 },
+      "post": { "dst": "30313766323265322d373962302d376363332d393863342d646330633063303733393866" }
+    },
+    {
+      "name": "all_hex_nibbles_canary",
+      "buffers": { "src": "aa0123456789abcdeffedcba9876543210bb", "dst": "cc000000000000000000000000000000000000000000000000000000000000000000000000dd" },
+      "params": { "src": { "buffer": "src", "offset": 1, "len": 16 }, "dst": { "buffer": "dst", "offset": 1, "len": 36 } },
+      "returns": { "written": 36 },
+      "post": { "dst": "cc30313233343536372d383961622d636465662d666564632d626139383736353433323130dd" }
+    }
+  ]
+}
