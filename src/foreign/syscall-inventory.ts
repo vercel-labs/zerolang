@@ -32,6 +32,8 @@ import type { ForeignElfType, ForeignTargetId } from "./subject.ts";
 export const FOREIGN_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-syscall-inventory-v1";
 export const MAX_INVENTORY_SITES = 4096;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
+const MAX_SYMBOL_DECODE_INSNS = 32768;
+const MAX_SYMBOL_DECODE_CACHE = 4096;
 const PF_X = 1;
 
 export type ForeignSyscallEncoding = "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
@@ -368,6 +370,9 @@ export function buildForeignSyscallInventory(
     const key = String(sym.vaddr) + ":" + String(sym.size);
     const cached = symbolDecodeCache.get(key);
     if (cached !== undefined) return cached;
+    if (symbolDecodeCache.size >= MAX_SYMBOL_DECODE_CACHE) {
+      return null;
+    }
     if (sym.fileOffset === null || sym.size <= 0 || sym.size > MAX_SYMBOL_DECODE_BYTES) {
       symbolDecodeCache.set(key, null);
       return null;
@@ -381,7 +386,7 @@ export function buildForeignSyscallInventory(
     for (let i = 0; i < sym.size; i++) {
       slice[i] = elfBytes[sym.fileOffset + i] as number;
     }
-    const decoded = decodeForArch(arch, slice);
+    const decoded = decodeForArch(arch, slice, MAX_SYMBOL_DECODE_INSNS);
     if (decoded.ok === false) {
       symbolDecodeCache.set(key, null);
       return null;
