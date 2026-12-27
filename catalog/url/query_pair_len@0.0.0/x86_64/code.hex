@@ -1,0 +1,13 @@
+; url/query_pair_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of next query pair before '&'/'#'/EOF
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; loop: cmp rax, rsi
+0005: 73 13       ; jae done
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 26    ; cmp ecx, 0x26
+000e: 74 0a       ; je done
+0010: 83 f9 23    ; cmp ecx, 0x23
+0013: 74 05       ; je done
+0015: 48 ff c0    ; inc rax
+0018: eb e8       ; jmp loop
+001a: c3          ; done: ret
