@@ -521,4 +521,39 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
   });
   assert.equal(rNoBinSha.ok, false);
   assert.ok(rNoBinSha.failures.some((f) => f.code === "forbidden-premise" && f.detail.includes("unpinned_path")));
+
+  // 7. Portfolio mode: winning solver's `sat` on non_vacuity alongside losing solver's `cancelled`/`unknown`
+  //    MUST preserve functional credit (`#discussion_r5067759591`), while a standalone non-sat non_vacuity
+  //    group or any `unsat` non_vacuity MUST still fail closed!
+  const portfolioNonVac = sealCustom(
+    [
+      nvQ,
+      { ...nvQ, solver: "bitwuzla", status: "timeout" },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rPortfolio = evaluateProofReceiptPolicy("deployed-execution", portfolioNonVac, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rPortfolio.ok, true, JSON.stringify(rPortfolio.failures));
+  assert.equal(rPortfolio.effectiveAxes.functional.includes("formula_checked"), true);
+
+  // Distinct second top-level non_vacuity query with NO sat solver MUST still lose functional credit.
+  const partialNonVac = sealCustom(
+    [
+      nvQ,
+      { ...nvQ, vc_name: "vc_non_vacuity_2", query_sha256: "sha256:" + "9".repeat(64), solver: "z3", status: "unknown" },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rPartialNv = evaluateProofReceiptPolicy("local-replay", partialNonVac, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+  });
+  assert.equal(rPartialNv.ok, false);
 });

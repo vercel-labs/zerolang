@@ -192,9 +192,8 @@ function analyzeSealedQueries(
 ): SealedQueryAnalysis {
   const groups = new Map<string, QueryGroupState>();
   const allProofVcKeys = new Set<string>();
-  let topLevelNonVacSat = false;
-  let topLevelNonVacBad = false;
   let contradicted = false;
+  const topLevelNonVacGroups = new Map<string, QueryGroupState>();
 
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i]!;
@@ -222,8 +221,7 @@ function analyzeSealedQueries(
         contradicted = true;
       }
       if (q.callee_target === null) {
-        if (q.status === "sat") topLevelNonVacSat = true;
-        else topLevelNonVacBad = true;
+        topLevelNonVacGroups.set(groupKey, g);
       }
     } else if (q.role === "refute_confirmation") {
       if (q.status === "sat") {
@@ -231,6 +229,18 @@ function analyzeSealedQueries(
       }
     } else if (isProofQueryRole(q.role)) {
       allProofVcKeys.add(vcKey);
+    }
+  }
+
+  // Portfolio mode: a losing solver may record `cancelled`/`unknown`/`timeout` alongside the
+  // winning solver's `sat` on the exact same top-level `non_vacuity` query group. Require at
+  // least one top-level `non_vacuity` group AND every distinct top-level `non_vacuity` group
+  // to have at least one `sat` solver (and zero `unsat` solvers, enforced above).
+  let topLevelNonVacAllSat = topLevelNonVacGroups.size > 0;
+  for (const nvGroup of topLevelNonVacGroups.values()) {
+    if (nvGroup.satSolvers.size === 0 || nvGroup.unsatSolvers.size > 0) {
+      topLevelNonVacAllSat = false;
+      break;
     }
   }
 
@@ -257,7 +267,7 @@ function analyzeSealedQueries(
     return { contradicted: true, formulaChecked: false, dualSolverAgreed: false };
   }
 
-  if (!checkCompleteVcs(root).ok || hasRejectedReduction(root) || !topLevelNonVacSat || topLevelNonVacBad) {
+  if (!checkCompleteVcs(root).ok || hasRejectedReduction(root) || !topLevelNonVacAllSat) {
     return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
   }
 
