@@ -1691,10 +1691,14 @@ function makeEntryGatedArm64ElfSink(
 const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
   "mremap",
   "mmap",
+  "mmap2",
   "mprotect",
   "munmap",
   "remap_file_pages",
   "pkey_mprotect",
+  "shmat",
+  "shmdt",
+  "memfd_create",
 ];
 
 const REMAP_DISALLOWED_PROFILES: readonly string[] = [
@@ -1704,33 +1708,64 @@ const REMAP_DISALLOWED_PROFILES: readonly string[] = [
   "runtime-rust",
 ];
 
-function validateForeignRunElfSyscalls(spec: string): { code: string; message: string } | null {
-  if (spec === "leaf" || spec === "leaf-v1") return null;
-  if (REMAP_DISALLOWED_PROFILES.indexOf(spec) >= 0) {
+function validateForeignRunElfSyscalls(
+  spec: string,
+): { ok: true; normalized: string } | { ok: false; code: string; message: string } {
+  const trimmed = spec.trim();
+  if (trimmed.length === 0) {
     return {
+      ok: false,
       code: "cov-code-remap-disallowed",
-      message:
-        `--allow-syscalls ${spec} admits mmap/mprotect/mremap which can remap verified symbol pages during --run-elf coverage; pass a remap-free allowlist (e.g. leaf or read,write,exit_group)`,
+      message: "--allow-syscalls must not be empty or whitespace-only during --run-elf coverage",
     };
   }
-  const parts = spec.split(/[,\s]+/);
+  if (trimmed === "leaf" || trimmed === "leaf-v1") {
+    return { ok: true, normalized: trimmed };
+  }
+  if (REMAP_DISALLOWED_PROFILES.indexOf(trimmed) >= 0) {
+    return {
+      ok: false,
+      code: "cov-code-remap-disallowed",
+      message:
+        `--allow-syscalls ${trimmed} admits mmap/mprotect/mremap which can remap verified symbol pages during --run-elf coverage; pass a remap-free allowlist (e.g. leaf or read,write,exit_group)`,
+    };
+  }
+  const parts = trimmed.split(/[,\s]+/);
+  const cleaned: string[] = [];
   for (let i = 0; i < parts.length; i++) {
     const tok = (parts[i] as string).trim();
     if (tok.length === 0) continue;
+    if (REMAP_DISALLOWED_PROFILES.indexOf(tok) >= 0) {
+      return {
+        ok: false,
+        code: "cov-code-remap-disallowed",
+        message: `profile "${tok}" is refused during --run-elf coverage because it admits memory-remapping syscalls`,
+      };
+    }
     if (isPermanentlyForbiddenSyscall(tok)) {
       return {
+        ok: false,
         code: "syscall-permanently-forbidden",
         message: `syscall "${tok}" is permanently forbidden`,
       };
     }
-    if (REMAP_DISALLOWED_SYSCALLS.indexOf(tok) >= 0) {
+    if (REMAP_DISALLOWED_SYSCALLS.indexOf(tok) >= 0 || /^[0-9]+$/.test(tok)) {
       return {
+        ok: false,
         code: "cov-code-remap-disallowed",
         message: `syscall "${tok}" is refused during --run-elf coverage because it can remap or reprotect verified symbol pages`,
       };
     }
+    cleaned.push(tok);
   }
-  return null;
+  if (cleaned.length === 0) {
+    return {
+      ok: false,
+      code: "cov-code-remap-disallowed",
+      message: "--allow-syscalls contains no valid syscall names for --run-elf coverage",
+    };
+  }
+  return { ok: true, normalized: cleaned.join(",") };
 }
 
 function parseForeignCasesJson(
@@ -2034,10 +2069,11 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     if (u64ArgCases.length > 0) {
       return usageErr("--u64-arg cannot be combined with --run-elf");
     }
-    const badSc = validateForeignRunElfSyscalls(allowSyscalls);
-    if (badSc !== null) {
-      return refuse(badSc.code, badSc.message);
+    const syscallCheck = validateForeignRunElfSyscalls(allowSyscalls);
+    if (syscallCheck.ok === false) {
+      return refuse(syscallCheck.code, syscallCheck.message);
     }
+    allowSyscalls = syscallCheck.normalized;
   }
 
   const readRes = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);

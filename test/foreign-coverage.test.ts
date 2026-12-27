@@ -574,6 +574,20 @@ test("CLI: zero coverage --elf --symbol works on x86-64 ELF and refuses unverifi
     assert.equal(badJson.ok, false);
     assert.equal(badJson.code, "opcode-not-allowed");
 
+    // Whitespace-padded, whitespace-only, comma-only, or numeric --allow-syscalls specs fail closed.
+    for (const badSpec of [" elf-static ", "   ", ",,,", "read,elf-static", "9", "216"]) {
+      const padded = runCli([
+        "coverage",
+        "--elf", elfPath,
+        "--symbol", "sum_bytes",
+        "--run-elf",
+        "--allow-syscalls", badSpec,
+        "--allow-no-namespaces",
+      ]);
+      assert.equal(padded.status, 1, `expected failure for --allow-syscalls=${JSON.stringify(badSpec)}`);
+      assert.equal((JSON.parse(padded.stdout) as { code: string }).code, "cov-code-remap-disallowed");
+    }
+
     // Omitting both --abi and --signature on a buffer-reading x86-64 symbol seeds buf-len-to-u64 cleanly.
     const defaultBufMap = buildForeignSymbolCoverageMap(
       buildSyntheticElf({ machine: 62, symbols: [{ name: "sum_bytes", bytes: SUM_LEAF_X64 }] }),
