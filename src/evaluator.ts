@@ -691,8 +691,11 @@ function symbolsCommand(args: readonly string[]): number {
     return usageError("symbols: pass either --elf or --wasm, not both");
   }
   if (wasmArg !== null) {
-    if (wasmArg.length === 0) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
       return usageError("symbols needs --wasm <path>");
+    }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
     }
     if (extractArg !== null || symbolVaArg !== null || outArg !== null || raw) {
       return usageError("symbols --wasm does not accept --extract, --symbol-va, --out, or --raw");
@@ -700,6 +703,13 @@ function symbolsCommand(args: readonly string[]): number {
     const parsedFeatures = parseWasmFeaturesFromArgv(args);
     if (parsedFeatures.ok === false) {
       return usageError(parsedFeatures.message);
+    }
+    try {
+      if (lstatSync(wasmArg).isSymbolicLink()) {
+        return usageError(`${wasmArg} must not be a symbolic link`);
+      }
+    } catch {
+      // let readWasmFileBounded report unreadable
     }
     const read = readWasmFileBounded(wasmArg, MAX_WASM_SYMBOLS_BYTES);
     if (read.ok === false) {
@@ -753,6 +763,9 @@ function symbolsCommand(args: readonly string[]): number {
       exported: boolean;
     }[] = [];
 
+    const MAX_WASM_SYMBOLS_LISTED = 65536;
+    let listedTruncated = false;
+
     let importedFuncCount = 0;
     for (let i = 0; i < mod.imports.length; i++) {
       const imp = mod.imports[i]!;
@@ -767,6 +780,10 @@ function symbolsCommand(args: readonly string[]): number {
         primaryName.indexOf(matchArg) < 0 &&
         `${imp.module}.${imp.name}`.indexOf(matchArg) < 0
       ) {
+        continue;
+      }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
         continue;
       }
       const ft = mod.types[imp.desc.typeIndex];
@@ -797,6 +814,10 @@ function symbolsCommand(args: readonly string[]): number {
         }
         if (!matched) continue;
       }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
+        continue;
+      }
       const typeIdx = mod.functions[ci];
       const ft = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
       listed.push({
@@ -823,6 +844,7 @@ function symbolsCommand(args: readonly string[]): number {
       imported_func_count: importedFuncCount,
       defined_func_count: mod.codes.length,
       export_count: mod.exports.length,
+      truncated: listedTruncated,
       symbols: listed,
     };
     process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
@@ -1113,8 +1135,8 @@ function verifyCommand(args: readonly string[]): number {
       }
       const known =
         arch.id === "linux-aarch64"
-          ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1, zerolang-kernel-avx512-v1";
+          ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-stream-arm64-v1, zerolang-neon-arm64-v1"
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1, zerolang-kernel-avx512-v1";
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;

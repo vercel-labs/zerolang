@@ -785,11 +785,18 @@ export function buildWasmCoverageMap(
   }
 
   const hasFuncSelector = funcSelector !== null && funcSelector.length > 0;
-  const verified = verifyWasmModuleLeaf(byteList, {
+  const verifyOpts: {
+    profile: typeof wasmAbi.profile;
+    features: typeof normFeatures;
+    funcSelector?: string;
+  } = {
     profile: wasmAbi.profile,
     features: normFeatures,
-    ...(hasFuncSelector ? { funcSelector } : {}),
-  });
+  };
+  if (hasFuncSelector) {
+    verifyOpts.funcSelector = funcSelector as string;
+  }
+  const verified = verifyWasmModuleLeaf(byteList, verifyOpts);
   if (verified.ok === false) {
     return {
       ok: false,
