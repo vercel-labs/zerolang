@@ -31,6 +31,7 @@ import {
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
+import { XPLAT_GUI_V1_LAYOUT, hasAppV1Profile, resolveHostSlotsWithProfiles } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
 import { verifyCore, type VerifyCoreOptions } from "./verify-core.ts";
 
@@ -407,9 +408,13 @@ function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   }
 }
 
-function resolvePcRelRodata(targetVa: number): AbsVal {
-  if (targetVa >= RODATA_BASE_VA && targetVa < RODATA_END_VA) {
-    const off = targetVa - RODATA_BASE_VA;
+function resolvePcRelRodata(
+  targetVa: number,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
+): AbsVal {
+  if (targetVa >= rodataBaseVa && targetVa < rodataEndVa) {
+    const off = targetVa - rodataBaseVa;
     return { kind: "ptr", region: "rodata", lo: off, hi: off, allocId: -1 };
   }
   return VAL_TOP;
@@ -525,9 +530,11 @@ function evalMemAddr(
   curDepth: number,
   insnOffset: number = 0,
   insnLength: number = 0,
+  rodataBaseVa: number = RODATA_BASE_VA,
+  rodataEndVa: number = RODATA_END_VA,
 ): AbsVal {
   if (ripRelative) {
-    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp);
+    return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp, rodataBaseVa, rodataEndVa);
   }
   let acc: AbsVal = { kind: "const", value: disp };
   if (base !== null) {
@@ -634,6 +641,7 @@ function checkReadableRange(
   curDepth: number,
   savedSlots: Map<number, string>,
   liveAllocs: Map<number, number>,
+  rodataLimitBytes: number = XPLAT_112K_LAYOUT.rodataBytes,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
   if (addr.kind !== "ptr") {
     return { ok: false, reason: `read buffer is '${addr.kind}', not a proved readable region pointer` };
@@ -691,11 +699,11 @@ function checkReadableRange(
   }
 
   if (addr.region === "rodata") {
-    const limit = XPLAT_112K_LAYOUT.rodataBytes;
+    const limit = rodataLimitBytes;
     if (addr.lo < 0 || addr.hi + byteWidth > limit) {
       return {
         ok: false,
-        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds 16 KiB rodata region [0, ${String(limit)})`,
+        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds rodata region [0, ${String(limit)})`,
       };
     }
     return { ok: true };
@@ -903,7 +911,14 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
   }
 
   const isa = opts.isa;
-  const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
+  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
+  const rodataBaseVa = isAppV1 ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore : RODATA_BASE_VA;
+  const rodataLimitBytes = isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes;
+  const rodataEndVa = rodataBaseVa + rodataLimitBytes;
+  const slotRes =
+    opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
+      ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
+      : resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) return fail(slotRes.code, 0, slotRes.message);
   const allowedSlotByIndex = new Map<number, HostSlotSpec>();
   for (let i = 0; i < slotRes.slots.length; i++) {
@@ -1070,6 +1085,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
                   curDepth,
                   state.savedSlots,
                   state.liveAllocs,
+                  rodataLimitBytes,
                 );
                 if (!chk.ok) {
                   return fail(
@@ -1452,7 +1468,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             const ma = insn.memAccess[0]!;
             next.regs.set(
               dst,
-              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length),
+              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa),
             );
           }
         } else if (isa === "aarch64" && (op === "adrp" || op === "adr") && insn.immediate !== null) {
@@ -1460,7 +1476,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             op === "adrp"
               ? Math.floor((CORE_BASE_VA + insn.offset) / 4096) * 4096 + insn.immediate
               : CORE_BASE_VA + insn.offset + insn.immediate;
-          next.regs.set(dst, resolvePcRelRodata(targetVa));
+          next.regs.set(dst, resolvePcRelRodata(targetVa, rodataBaseVa, rodataEndVa));
         } else if (
           (op === "mov" || op === "movzx" || op === "movz" || op === "ldr" || op === "ldrb") &&
           insn.memAccess.length === 1 &&

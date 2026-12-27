@@ -16,7 +16,44 @@ import {
 import { I64_OUT, i64Add, i64Sub, i64ToDecimal, popcnt32 } from "../../wasm/interp/i64.ts";
 import { FLAG_C, FLAG_N, FLAG_V, FLAG_Z, evalCond, rev16_32, rev32_32 } from "./arith.ts";
 import { BUS_ADRALN, EmuMemory, SIGBUS } from "./memory.ts";
-import { Arm64Cpu, SIGILL, STEP_FAULT, STEP_ILL, STEP_OK } from "./state.ts";
+import { Arm64Cpu, FPCR_FZ, SIGILL, STEP_FAULT, STEP_ILL, STEP_OK } from "./state.ts";
+
+function fzF32Bits(cpu: Arm64Cpu, bits: number): number {
+  const u: number = bits >>> 0;
+  if ((cpu.fpcr & FPCR_FZ) !== 0 && (u & 0x7f800000) === 0 && (u & 0x007fffff) !== 0) {
+    return (u & 0x80000000) >>> 0;
+  }
+  return u;
+}
+
+function f32In(cpu: Arm64Cpu, bits: number): number {
+  return f32BitsToNum(fzF32Bits(cpu, bits));
+}
+
+function f32Out(cpu: Arm64Cpu, val: number): number {
+  return fzF32Bits(cpu, numToF32Bits(val));
+}
+
+function f64In(cpu: Arm64Cpu, lo: number, hi: number): number {
+  const uLo: number = lo >>> 0;
+  const uHi: number = hi >>> 0;
+  if ((cpu.fpcr & FPCR_FZ) !== 0 && (uHi & 0x7ff00000) === 0 && ((uHi & 0x000fffff) !== 0 || uLo !== 0)) {
+    return f64BitsToNum(0, (uHi & 0x80000000) >>> 0);
+  }
+  return f64BitsToNum(uLo, uHi);
+}
+
+function f64Out(cpu: Arm64Cpu, val: number): void {
+  numToF64Bits(val);
+  if ((cpu.fpcr & FPCR_FZ) !== 0) {
+    const uLo: number = (F64_OUT[0] as number) >>> 0;
+    const uHi: number = (F64_OUT[1] as number) >>> 0;
+    if ((uHi & 0x7ff00000) === 0 && ((uHi & 0x000fffff) !== 0 || uLo !== 0)) {
+      F64_OUT[0] = 0;
+      F64_OUT[1] = (uHi & 0x80000000) >>> 0;
+    }
+  }
+}
 
 const VEC_BYTES_A: Uint8Array = new Uint8Array(16);
 const VEC_BYTES_B: Uint8Array = new Uint8Array(16);
@@ -379,16 +416,16 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         if (opc === 0) { setScalarS(cpu, rd, aBits); return STEP_OK; } // FMOV
         if (opc === 1) { setScalarS(cpu, rd, (aBits & 0x7fffffff) >>> 0); return STEP_OK; } // FABS
         if (opc === 2) { setScalarS(cpu, rd, (aBits ^ 0x80000000) >>> 0); return STEP_OK; } // FNEG
-        if (opc === 3) { setScalarS(cpu, rd, numToF32Bits(Math.sqrt(f32BitsToNum(aBits)))); return STEP_OK; } // FSQRT
+        if (opc === 3) { setScalarS(cpu, rd, f32Out(cpu, Math.sqrt(f32In(cpu, aBits)))); return STEP_OK; } // FSQRT
         if (opc === 5) { // FCVT Dd, Sn
-          numToF64Bits(f32BitsToNum(aBits));
+          f64Out(cpu, f32In(cpu, aBits));
           setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
           return STEP_OK;
         }
-        const aNum: number = f32BitsToNum(aBits);
-        if (opc === 9) { setScalarS(cpu, rd, numToF32Bits(Math.ceil(aNum))); return STEP_OK; } // FRINTP
-        if (opc === 10) { setScalarS(cpu, rd, numToF32Bits(Math.floor(aNum))); return STEP_OK; } // FRINTM
-        if (opc === 11) { setScalarS(cpu, rd, numToF32Bits(Math.trunc(aNum))); return STEP_OK; } // FRINTZ
+        const aNum: number = f32In(cpu, aBits);
+        if (opc === 9) { setScalarS(cpu, rd, f32Out(cpu, Math.ceil(aNum))); return STEP_OK; } // FRINTP
+        if (opc === 10) { setScalarS(cpu, rd, f32Out(cpu, Math.floor(aNum))); return STEP_OK; } // FRINTM
+        if (opc === 11) { setScalarS(cpu, rd, f32Out(cpu, Math.trunc(aNum))); return STEP_OK; } // FRINTZ
         return ill(cpu);
       }
       if (ftype === 1) {
@@ -397,12 +434,12 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         if (opc === 0) { setScalarD(cpu, rd, aLo, aHi); return STEP_OK; } // FMOV
         if (opc === 1) { setScalarD(cpu, rd, aLo, (aHi & 0x7fffffff) >>> 0); return STEP_OK; } // FABS
         if (opc === 2) { setScalarD(cpu, rd, aLo, (aHi ^ 0x80000000) >>> 0); return STEP_OK; } // FNEG
-        if (opc === 3) { numToF64Bits(Math.sqrt(f64BitsToNum(aLo, aHi))); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
-        if (opc === 4) { setScalarS(cpu, rd, numToF32Bits(f64BitsToNum(aLo, aHi))); return STEP_OK; } // FCVT Sd, Dn
-        const aNum: number = f64BitsToNum(aLo, aHi);
-        if (opc === 9) { numToF64Bits(Math.ceil(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
-        if (opc === 10) { numToF64Bits(Math.floor(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
-        if (opc === 11) { numToF64Bits(Math.trunc(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 3) { f64Out(cpu, Math.sqrt(f64In(cpu, aLo, aHi))); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 4) { setScalarS(cpu, rd, f32Out(cpu, f64In(cpu, aLo, aHi))); return STEP_OK; } // FCVT Sd, Dn
+        const aNum: number = f64In(cpu, aLo, aHi);
+        if (opc === 9) { f64Out(cpu, Math.ceil(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 10) { f64Out(cpu, Math.floor(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 11) { f64Out(cpu, Math.trunc(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
         return ill(cpu);
       }
       return ill(cpu);
@@ -419,16 +456,16 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         const aBits: number = cpu.v[rn * 4] as number;
         const bBits: number = cmpZero ? 0 : (cpu.v[rm * 4] as number);
         nan = isF32Nan(aBits) || isF32Nan(bBits);
-        a = f32BitsToNum(aBits);
-        b = f32BitsToNum(bBits);
+        a = f32In(cpu, aBits);
+        b = f32In(cpu, bBits);
       } else if (ftype === 1) {
         const aLo: number = cpu.v[rn * 4] as number;
         const aHi: number = cpu.v[rn * 4 + 1] as number;
         const bLo: number = cmpZero ? 0 : (cpu.v[rm * 4] as number);
         const bHi: number = cmpZero ? 0 : (cpu.v[rm * 4 + 1] as number);
         nan = isF64Nan(aLo, aHi) || isF64Nan(bLo, bHi);
-        a = f64BitsToNum(aLo, aHi);
-        b = f64BitsToNum(bLo, bHi);
+        a = f64In(cpu, aLo, aHi);
+        b = f64In(cpu, bLo, bHi);
       } else {
         return ill(cpu);
       }
@@ -478,8 +515,8 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     if (((word & 0xff200c00) >>> 0) === 0x1e200800) {
       const opcode: number = (word >>> 12) & 0xf;
       if (ftype === 0) {
-        const a: number = f32BitsToNum(cpu.v[rn * 4] as number);
-        const b: number = f32BitsToNum(cpu.v[rm * 4] as number);
+        const a: number = f32In(cpu, cpu.v[rn * 4] as number);
+        const b: number = f32In(cpu, cpu.v[rm * 4] as number);
         let r: number;
         if (opcode === 0) r = a * b;
         else if (opcode === 1) r = a / b;
@@ -491,12 +528,12 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         else if (opcode === 7) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.min(a, b));
         else if (opcode === 8) r = -(a * b);
         else return ill(cpu);
-        setScalarS(cpu, rd, numToF32Bits(r));
+        setScalarS(cpu, rd, f32Out(cpu, r));
         return STEP_OK;
       }
       if (ftype === 1) {
-        const a: number = f64BitsToNum(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
-        const b: number = f64BitsToNum(cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
+        const a: number = f64In(cpu, cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
+        const b: number = f64In(cpu, cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
         let r: number;
         if (opcode === 0) r = a * b;
         else if (opcode === 1) r = a / b;
@@ -508,7 +545,7 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         else if (opcode === 7) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.min(a, b));
         else if (opcode === 8) r = -(a * b);
         else return ill(cpu);
-        numToF64Bits(r);
+        f64Out(cpu, r);
         setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
         return STEP_OK;
       }
@@ -521,27 +558,27 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       const o0: number = (word >>> 15) & 1;
       const ra: number = (word >>> 10) & 31;
       if (ftype === 0) {
-        const a: number = f32BitsToNum(cpu.v[rn * 4] as number);
-        const b: number = f32BitsToNum(cpu.v[rm * 4] as number);
-        const c: number = f32BitsToNum(cpu.v[ra * 4] as number);
+        const a: number = f32In(cpu, cpu.v[rn * 4] as number);
+        const b: number = f32In(cpu, cpu.v[rm * 4] as number);
+        const c: number = f32In(cpu, cpu.v[ra * 4] as number);
         let r: number;
         if (o1 === 0 && o0 === 0) r = c + a * b;
         else if (o1 === 0 && o0 === 1) r = c - a * b;
         else if (o1 === 1 && o0 === 0) r = -(c + a * b);
         else r = -(c - a * b);
-        setScalarS(cpu, rd, numToF32Bits(r));
+        setScalarS(cpu, rd, f32Out(cpu, r));
         return STEP_OK;
       }
       if (ftype === 1) {
-        const a: number = f64BitsToNum(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
-        const b: number = f64BitsToNum(cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
-        const c: number = f64BitsToNum(cpu.v[ra * 4] as number, cpu.v[ra * 4 + 1] as number);
+        const a: number = f64In(cpu, cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
+        const b: number = f64In(cpu, cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
+        const c: number = f64In(cpu, cpu.v[ra * 4] as number, cpu.v[ra * 4 + 1] as number);
         let r: number;
         if (o1 === 0 && o0 === 0) r = c + a * b;
         else if (o1 === 0 && o0 === 1) r = c - a * b;
         else if (o1 === 1 && o0 === 0) r = -(c + a * b);
         else r = -(c - a * b);
-        numToF64Bits(r);
+        f64Out(cpu, r);
         setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
         return STEP_OK;
       }
@@ -1005,7 +1042,7 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           let r: number;
           if (opcode === 0x0f && u === 0) r = (bits & 0x7fffffff) >>> 0;
           else if (opcode === 0x0f && u === 1) r = (bits ^ 0x80000000) >>> 0;
-          else r = numToF32Bits(Math.sqrt(f32BitsToNum(bits)));
+          else r = f32Out(cpu, Math.sqrt(f32In(cpu, bits)));
           cpu.v[rd * 4 + i] = r;
         }
         if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
@@ -1492,8 +1529,8 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       const hiBit: number = (size >>> 1) & 1;
       if (!isF64) {
         for (let i = 0; i < wCount; i++) {
-          const a: number = f32BitsToNum(cpu.v[rn * 4 + i] as number);
-          const b: number = f32BitsToNum(cpu.v[rm * 4 + i] as number);
+          const a: number = f32In(cpu, cpu.v[rn * 4 + i] as number);
+          const b: number = f32In(cpu, cpu.v[rm * 4 + i] as number);
           if (opcode === 0x1c) {
             let cond: boolean = false;
             if (u === 0 && hiBit === 0) cond = a === b;
@@ -1509,18 +1546,18 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
           else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
-          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f32BitsToNum(cpu.v[rd * 4 + i] as number) + a * b;
-          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f32BitsToNum(cpu.v[rd * 4 + i] as number) - a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f32In(cpu, cpu.v[rd * 4 + i] as number) + a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f32In(cpu, cpu.v[rd * 4 + i] as number) - a * b;
           else return ill(cpu);
-          cpu.v[rd * 4 + i] = numToF32Bits(r);
+          cpu.v[rd * 4 + i] = f32Out(cpu, r);
         }
         if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
         return STEP_OK;
       }
       if (isF64 && q === 1) {
         for (let i = 0; i < 2; i++) {
-          const a: number = f64BitsToNum(cpu.v[rn * 4 + i * 2] as number, cpu.v[rn * 4 + i * 2 + 1] as number);
-          const b: number = f64BitsToNum(cpu.v[rm * 4 + i * 2] as number, cpu.v[rm * 4 + i * 2 + 1] as number);
+          const a: number = f64In(cpu, cpu.v[rn * 4 + i * 2] as number, cpu.v[rn * 4 + i * 2 + 1] as number);
+          const b: number = f64In(cpu, cpu.v[rm * 4 + i * 2] as number, cpu.v[rm * 4 + i * 2 + 1] as number);
           if (opcode === 0x1c) {
             let cond: boolean = false;
             if (u === 0 && hiBit === 0) cond = a === b;
@@ -1537,10 +1574,10 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
           else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
-          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f64BitsToNum(cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) + a * b;
-          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f64BitsToNum(cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) - a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) + a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) - a * b;
           else return ill(cpu);
-          numToF64Bits(r);
+          f64Out(cpu, r);
           cpu.v[rd * 4 + i * 2] = F64_OUT[0] as number;
           cpu.v[rd * 4 + i * 2 + 1] = F64_OUT[1] as number;
         }

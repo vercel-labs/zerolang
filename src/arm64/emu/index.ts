@@ -12,3 +12,4 @@ export {
   type EmuWatchpoint,
 } from "./runner.ts";
 export { parseDeclaredArm64Syscalls, type DeclaredSyscallsResult } from "./syscall.ts";
+export { FPCR_FZ } from "./state.ts";
