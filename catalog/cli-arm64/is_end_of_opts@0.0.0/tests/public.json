@@ -2,7 +2,7 @@
   "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "double_dash",
+      "name": "end_of_opts_sentinel",
       "buffers": {
         "arg": "2d2d"
       },
@@ -15,7 +15,7 @@
         "len": 2
       },
       "returns": {
-        "is_double_dash": 1
+        "is_end_of_opts": 1
       }
     },
     {
@@ -32,11 +32,11 @@
         "len": 0
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "single_dash",
+      "name": "single_hyphen",
       "buffers": {
         "arg": "2d"
       },
@@ -49,11 +49,11 @@
         "len": 1
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "triple_dash",
+      "name": "triple_hyphen",
       "buffers": {
         "arg": "2d2d2d"
       },
@@ -66,11 +66,11 @@
         "len": 3
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "long_opt",
+      "name": "long_flag",
       "buffers": {
         "arg": "2d2d766572626f7365"
       },
@@ -83,11 +83,11 @@
         "len": 9
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "short_opt",
+      "name": "short_flag",
       "buffers": {
         "arg": "2d76"
       },
@@ -100,11 +100,11 @@
         "len": 2
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "dash_space",
+      "name": "hyphen_space",
       "buffers": {
         "arg": "2d20"
       },
@@ -117,11 +117,11 @@
         "len": 2
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "space_dash",
+      "name": "space_hyphen",
       "buffers": {
         "arg": "202d"
       },
@@ -134,11 +134,11 @@
         "len": 2
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
-      "name": "double_dash_nul",
+      "name": "sentinel_with_nul",
       "buffers": {
         "arg": "2d2d00"
       },
@@ -151,7 +151,7 @@
         "len": 3
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     },
     {
@@ -168,7 +168,7 @@
         "len": 2
       },
       "returns": {
-        "is_double_dash": 0
+        "is_end_of_opts": 0
       }
     }
   ]

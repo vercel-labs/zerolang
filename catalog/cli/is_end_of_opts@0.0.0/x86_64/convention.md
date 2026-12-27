@@ -1,4 +1,4 @@
-# cli/is_double_dash x86-64 convention
+# cli/is_end_of_opts x86-64 convention
 
 - `rdi`: non-null readable pointer (`span_bytes = rsi`, `align >= 1`).
 - `rsi`: unsigned byte length (`0..profile.max_input_bytes`).

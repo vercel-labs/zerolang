@@ -1,4 +1,4 @@
-; cli-arm64/is_double_dash (linux-aarch64, zerolang-leaf-arm64-v1)
+; cli-arm64/is_end_of_opts (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = arg, x1 = len -> x0 = 1 if arg == "--" (len == 2), else 0
 0000: 3f 08 00 f1  ; cmp x1, #2
 0004: 21 01 00 54  ; b.ne ret_zero

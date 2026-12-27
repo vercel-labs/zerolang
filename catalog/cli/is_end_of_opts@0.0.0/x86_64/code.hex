@@ -1,4 +1,4 @@
-; cli/is_double_dash (linux-x86_64, zerolang-leaf-v1)
+; cli/is_end_of_opts (linux-x86_64, zerolang-leaf-v1)
 ; rdi = arg, rsi = len -> rax = 1 if arg == "--" (len == 2), else 0
 0000: 31 c0          ; xor eax, eax
 0002: 48 83 fe 02    ; cmp rsi, 2

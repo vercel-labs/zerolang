@@ -11,12 +11,12 @@ import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
 const CLI_ARGS_BUNDLES = [
-  "cli/is_double_dash@0.0.0",
+  "cli/is_end_of_opts@0.0.0",
   "cli/env_key_valid@0.0.0",
   "cli/flag_name_valid@0.0.0",
   "cli/parse_bool_ascii@0.0.0",
   "cli/parse_u64_dec@0.0.0",
-  "cli-arm64/is_double_dash@0.0.0",
+  "cli-arm64/is_end_of_opts@0.0.0",
   "cli-arm64/env_key_valid@0.0.0",
   "cli-arm64/flag_name_valid@0.0.0",
   "cli-arm64/parse_bool_ascii@0.0.0",

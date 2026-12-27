@@ -1,4 +1,4 @@
-# cli/is_double_dash@0.0.0 proof card
+# cli/is_end_of_opts@0.0.0 proof card
 
 - Code size: 27 bytes (straight-line, 0 stack bytes, 0 callee-saved registers used).
 - Bundle validation: passes `zero catalog validate`.

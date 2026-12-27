@@ -1,4 +1,4 @@
-# cli-arm64/is_double_dash AArch64 convention
+# cli-arm64/is_end_of_opts AArch64 convention
 
 - `x0`: non-null readable pointer (`span_bytes = x1`, `align >= 1`).
 - `x1`: unsigned byte length (`0..profile.max_input_bytes`).
