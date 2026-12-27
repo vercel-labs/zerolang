@@ -39,6 +39,18 @@ test("computeStatementId is deterministic across fragment_exits ordering and sen
   assert.notEqual(computeStatementId({ ...base, hints_sha256: shaB }), id1);
   assert.notEqual(computeStatementId({ ...base, wasm_func_index: 0 }), id1);
   assert.notEqual(computeStatementId({ ...base, fragment_exits: [16, 48] }), id1);
+  // Conditional assumptions, CT models, concurrency models, and image slice bounds MUST NOT alias statement_id.
+  assert.notEqual(computeStatementId({ ...base, side_channel_model: "x86_64-doitm-v1" }), id1);
+  assert.notEqual(computeStatementId({ ...base, concurrency_model: "disjoint-regions" }), id1);
+  assert.notEqual(computeStatementId({ ...base, slice_offset: 64 }), id1);
+  assert.notEqual(
+    computeStatementId({ ...base, assumed_callees: [{ func_index: 1, spec_sha256: shaA, hints_sha256: null }] }),
+    id1,
+  );
+  // Invalid non-integer or negative fragment_exits MUST fail closed.
+  assert.throws(() => computeStatementId({ ...base, fragment_exits: [-1] }));
+  assert.throws(() => computeStatementId({ ...base, fragment_exits: [Number.NaN] }));
+  assert.throws(() => computeStatementId({ ...base, fragment_exits: [1.5] }));
 });
 
 test("CLI: verify-receipt emits statement_id and enforces --expected-statement-id fail-closed", () => {

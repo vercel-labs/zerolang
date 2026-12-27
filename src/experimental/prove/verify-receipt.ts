@@ -498,6 +498,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     hints_sha256: hintsSha,
     wasm_func_index: subject.wasm_func_index,
     fragment_exits: subject.fragment_exits,
+    image_sha256: subject.image_sha256,
+    slice_offset: subject.slice_offset,
+    slice_length: subject.slice_length,
+    side_channel_model: sideChannel.checked ? (sideChannel.model ?? null) : null,
+    concurrency_model: threadsSeal !== null ? threadsSeal.concurrency_model : null,
+    ownership_partition_sha256: threadsSeal?.ownership_partition_sha256 ?? null,
+    rely_guarantee_sha256: threadsSeal?.rely_guarantee_sha256 ?? null,
+    assumed_callees: assumedCallees,
   });
 
   if (opts.expectedStatementId !== undefined && opts.expectedStatementId !== null) {

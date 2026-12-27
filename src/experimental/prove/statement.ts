@@ -2,15 +2,22 @@
  * Canonical versioned proof-statement digest (`statement_id`).
  *
  * Binds the exact architectural claim being verified (target, profile, proof mode,
- * immutable artifact digests, and Wasm function / fragment-exit selectors) into a
- * single domain-separated SHA-256 digest (`sha256:<64 hex>`), so `verify-receipt`
- * can enforce externally supplied expected statements fail-closed.
+ * immutable artifact digests, subject slice/function selectors, side-channel model,
+ * assumed callees, and threads concurrency premises) into a single domain-separated
+ * SHA-256 digest (`sha256:<64 hex>`), preventing statement aliasing between
+ * unconditional vs conditional proofs or weaker vs stricter models.
  *
  * Plain erasable TypeScript for `scriptc --strict`.
  */
 import { createHash } from "node:crypto";
 
 export const PROOF_STATEMENT_SCHEMA = "zerolang-statement-v1";
+
+export type ProofStatementAssumedCallee = {
+  readonly func_index: number;
+  readonly spec_sha256: string;
+  readonly hints_sha256: string | null;
+};
 
 export type ProofStatementInput = {
   readonly target: string;
@@ -23,6 +30,14 @@ export type ProofStatementInput = {
   readonly hints_sha256: string | null;
   readonly wasm_func_index: number | null;
   readonly fragment_exits: readonly number[];
+  readonly image_sha256?: string | null;
+  readonly slice_offset?: number | null;
+  readonly slice_length?: number | null;
+  readonly side_channel_model?: string | null;
+  readonly concurrency_model?: string | null;
+  readonly ownership_partition_sha256?: string | null;
+  readonly rely_guarantee_sha256?: string | null;
+  readonly assumed_callees?: readonly ProofStatementAssumedCallee[] | null;
 };
 
 export function isSha256StatementId(value: string): boolean {
@@ -31,11 +46,27 @@ export function isSha256StatementId(value: string): boolean {
 
 /**
  * Serializes a `ProofStatementInput` into canonical deterministic JSON with
- * deduplicated, numerically sorted `fragment_exits`.
+ * validated, deduplicated, numerically sorted `fragment_exits` and sorted
+ * `assumed_callees`. Throws on invalid non-integer/negative offsets.
  */
 export function canonicalStatementPayload(input: ProofStatementInput): string {
   const q = (s: string): string => JSON.stringify(s);
-  const qn = (s: string | null): string => (s === null ? "null" : JSON.stringify(s));
+  const qn = (s: string | null | undefined): string =>
+    s === null || s === undefined ? "null" : JSON.stringify(s);
+  const nn = (n: number | null | undefined, label: string): string => {
+    if (n === null || n === undefined) return "null";
+    if (!Number.isSafeInteger(n) || n < 0) {
+      throw new Error(`canonicalStatementPayload: ${label} must be a non-negative safe integer`);
+    }
+    return String(n);
+  };
+
+  for (let i = 0; i < input.fragment_exits.length; i++) {
+    const v = input.fragment_exits[i] as number;
+    if (!Number.isSafeInteger(v) || v < 0) {
+      throw new Error("canonicalStatementPayload: fragment_exits entries must be non-negative safe integers");
+    }
+  }
   const exits = [...input.fragment_exits].sort((a, b) => a - b);
   const uniqueExits: number[] = [];
   for (let i = 0; i < exits.length; i++) {
@@ -44,6 +75,32 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
       uniqueExits.push(v);
     }
   }
+
+  let assumedJson = "[]";
+  if (input.assumed_callees !== undefined && input.assumed_callees !== null && input.assumed_callees.length > 0) {
+    const sorted = [...input.assumed_callees].sort((a, b) => {
+      if (a.func_index !== b.func_index) return a.func_index - b.func_index;
+      if (a.spec_sha256 !== b.spec_sha256) return a.spec_sha256 < b.spec_sha256 ? -1 : 1;
+      const ah = a.hints_sha256 ?? "";
+      const bh = b.hints_sha256 ?? "";
+      return ah < bh ? -1 : ah > bh ? 1 : 0;
+    });
+    const parts: string[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i]!;
+      parts.push(
+        '{"func_index":' +
+          nn(c.func_index, "assumed_callees.func_index") +
+          ',"spec_sha256":' +
+          q(c.spec_sha256) +
+          ',"hints_sha256":' +
+          qn(c.hints_sha256) +
+          "}",
+      );
+    }
+    assumedJson = "[" + parts.join(",") + "]";
+  }
+
   return (
     "{" +
     '"schema":' + q(PROOF_STATEMENT_SCHEMA) + "," +
@@ -55,8 +112,16 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
     '"contract_sha256":' + qn(input.contract_sha256) + "," +
     '"spec_sha256":' + q(input.spec_sha256) + "," +
     '"hints_sha256":' + qn(input.hints_sha256) + "," +
-    '"wasm_func_index":' + (input.wasm_func_index === null ? "null" : String(input.wasm_func_index)) + "," +
-    '"fragment_exits":[' + uniqueExits.map((x) => String(x)).join(",") + "]" +
+    '"wasm_func_index":' + nn(input.wasm_func_index, "wasm_func_index") + "," +
+    '"fragment_exits":[' + uniqueExits.map((x) => String(x)).join(",") + "]," +
+    '"image_sha256":' + qn(input.image_sha256) + "," +
+    '"slice_offset":' + nn(input.slice_offset, "slice_offset") + "," +
+    '"slice_length":' + nn(input.slice_length, "slice_length") + "," +
+    '"side_channel_model":' + qn(input.side_channel_model) + "," +
+    '"concurrency_model":' + qn(input.concurrency_model) + "," +
+    '"ownership_partition_sha256":' + qn(input.ownership_partition_sha256) + "," +
+    '"rely_guarantee_sha256":' + qn(input.rely_guarantee_sha256) + "," +
+    '"assumed_callees":' + assumedJson +
     "}"
   );
 }
