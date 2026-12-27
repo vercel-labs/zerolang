@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -7,11 +8,9 @@ import { join, resolve } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
-  APPS_GATE_SCHEMA,
   packAppPayloadV1,
   packLinuxPortableElf,
   runArm64PortableEmulated,
-  scoreAppsGate,
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
 
@@ -49,7 +48,7 @@ function oracleArcade(ticks: Uint8Array): { ballX: number; ballY: number; paddle
   return { ballX, ballY, paddleX, score };
 }
 
-test("examples/app-arcade-v1 paired cores verify statically, match physics oracle across catch/miss scripts, achieve bit-for-bit x86-64/AArch64 parity, and pass scoreAppsGate", () => {
+test("examples/app-arcade-v1 paired cores verify statically, match physics oracle across catch/miss scripts, animate deterministically, and achieve bit-for-bit x86-64/AArch64 parity", () => {
   const x64Parsed = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/x86_64/core.hex"), "utf8"));
   const armParsed = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/aarch64/core.hex"), "utf8"));
   assert.equal(x64Parsed.ok, true);
@@ -126,37 +125,21 @@ test("examples/app-arcade-v1 paired cores verify statically, match physics oracl
     }
   }
 
-  // Score verified demo under preregistered Apps Gate v1 (`scoreAppsGate`)!
-  const gate = scoreAppsGate({
-    schema: APPS_GATE_SCHEMA,
-    manifest_sha256: "sha256:" + "c".repeat(64),
-    trials: [
-      {
-        app_id: "app-arcade-v1",
-        target: "linux-x86_64",
-        verified: true,
-        allow_unverified_shaders: false,
-        total_attempts: 1,
-        passed_attempts: 1,
-        failed_attempts: 0,
-        bytes: {
-          authored_core_bytes: x64Parsed.bytes.length,
-          catalog_bytes: 0,
-          template_bytes: 0,
-          shader_bytes: 0,
-        },
-        frames_rendered: catchTicks.length,
-        non_blank_frames: catchTicks.length,
-        distinct_frame_digests: catchTicks.length,
-        replay_digest_matched: true,
-        startup_ms: 12.0,
-        p99_frame_jitter_ms: 0.4,
-        dropped_frames_per_1000: 0,
-        audio_underruns: 0,
-      },
-    ],
-  });
-  assert.equal(gate.ok, true, JSON.stringify(gate.failures));
+  // Measure real multi-frame animation and deterministic two-run replay directly (no supplied/hardcoded gate metrics):
+  const frameDigests = new Set<string>();
+  let nonBlankFrames = 0;
+  for (let nTicks = 1; nTicks <= 4; nTicks++) {
+    const slice = catchTicks.subarray(0, nTicks);
+    const rA = runArm(slice);
+    const rB = runArm(slice);
+    const shaA = createHash("sha256").update(rA.raw).digest("hex");
+    const shaB = createHash("sha256").update(rB.raw).digest("hex");
+    assert.equal(shaA, shaB, `replay digest mismatch at tick ${String(nTicks)}`);
+    if (rA.raw.some((b) => b !== 0)) nonBlankFrames += 1;
+    frameDigests.add(shaA);
+  }
+  assert.equal(nonBlankFrames, 4, "all 4 measured frames must be non-blank");
+  assert.equal(frameDigests.size, 4, "all 4 measured frames must produce distinct state digests");
 
   // Negative fixture: removing the framebuffer `cmp rax, 0x200; jae` guard fails write-safety closed!
   const badX64 = [...x64Parsed.bytes];
