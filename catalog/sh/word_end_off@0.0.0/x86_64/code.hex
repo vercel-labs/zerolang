@@ -1,0 +1,56 @@
+; sh/word_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset ending one POSIX shell word (respecting '...', "...", \ escapes; stopping at unquoted SP/HTAB/CR/LF/|/&/;/</>/()/EOF), or -1 if unclosed
+0000: 45 31 c0                      ; xor r8d, r8d
+0003: 31 d2                         ; xor edx, edx
+0005: 49 39 f0                      ; loop: cmp r8, rsi
+0008: 73 67                         ; jae eof
+000a: 42 0f b6 04 07                ; movzx eax, byte ptr [rdi + r8]
+000f: 85 d2                         ; test edx, edx
+0011: 74 24                         ; jz st0
+0013: 83 fa 02                      ; cmp edx, 2
+0016: 72 1b                         ; jb dec_next
+0018: 74 11                         ; je st2
+001a: 83 fa 04                      ; st34: cmp edx, 4
+001d: 74 14                         ; je dec_next
+001f: 3c 22                         ; cmp al, 0x22
+0021: 74 0c                         ; je clr0
+0023: 3c 5c                         ; cmp al, 0x5c
+0025: 75 45                         ; jne next
+0027: ff c2                         ; inc edx
+0029: eb 41                         ; jmp next
+002b: 3c 27                         ; st2: cmp al, 0x27
+002d: 75 3d                         ; jne next
+002f: 31 d2                         ; clr0: xor edx, edx
+0031: eb 39                         ; jmp next
+0033: ff ca                         ; dec_next: dec edx
+0035: eb 35                         ; jmp next
+0037: 3c 5c                         ; st0: cmp al, 0x5c
+0039: 75 04                         ; jne s_sq
+003b: ff c2                         ; inc edx
+003d: eb 2d                         ; jmp next
+003f: 3c 27                         ; s_sq: cmp al, 0x27
+0041: 75 04                         ; jne s_dq
+0043: b2 02                         ; mov dl, 2
+0045: eb 25                         ; jmp next
+0047: 3c 22                         ; s_dq: cmp al, 0x22
+0049: 75 04                         ; jne s_sep
+004b: b2 03                         ; mov dl, 3
+004d: eb 1d                         ; jmp next
+004f: 3c 7c                         ; s_sep: cmp al, 0x7c
+0051: 74 22                         ; je done
+0053: 8d 48 f7                      ; lea ecx, [rax - 9]
+0056: 83 f9 35                      ; cmp ecx, 53
+0059: 77 11                         ; ja next
+005b: 48 b8 13 00 80 a0 01 00 2c 00 ; mov rax, 0x002c0001a0800013
+0065: 48 d3 e8                      ; shr rax, cl
+0068: a8 01                         ; test al, 1
+006a: 75 09                         ; jnz done
+006c: 49 ff c0                      ; next: inc r8
+006f: eb 94                         ; jmp loop
+0071: 85 d2                         ; eof: test edx, edx
+0073: 75 04                         ; jnz fail
+0075: 44 89 c0                      ; done: mov eax, r8d
+0078: c3                            ; ret
+0079: 31 c0                         ; fail: xor eax, eax
+007b: 48 ff c8                      ; dec rax
+007e: c3                            ; ret

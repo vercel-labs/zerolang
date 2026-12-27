@@ -1,0 +1,28 @@
+; sh-arm64/shebang_interp_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of non-empty interpreter path after "#!" + (SP|HTAB)* before NUL/CR/LF/EOF, or -1
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: e3 02 00 54  ; b.lo fail
+0008: 03 00 40 79  ; ldrh w3, [x0, #0]
+000c: 64 24 84 52  ; movz w4, #0x2123
+0010: 7f 00 04 6b  ; cmp w3, w4
+0014: 61 02 00 54  ; b.ne fail
+0018: 42 00 80 d2  ; movz x2, #2
+001c: 5f 00 01 eb  ; loop: cmp x2, x1
+0020: 02 02 00 54  ; b.hs fail
+0024: 03 68 62 38  ; ldrb w3, [x0, x2]
+0028: 7f 80 00 71  ; cmp w3, #0x20
+002c: 60 01 00 54  ; b.eq next
+0030: 7f 24 00 71  ; cmp w3, #0x09
+0034: 20 01 00 54  ; b.eq next
+0038: 7f 00 00 71  ; cmp w3, #0
+003c: 20 01 00 54  ; b.eq fail
+0040: 7f 28 00 71  ; cmp w3, #0x0a
+0044: e0 00 00 54  ; b.eq fail
+0048: 7f 34 00 71  ; cmp w3, #0x0d
+004c: a0 00 00 54  ; b.eq fail
+0050: e0 03 02 aa  ; mov x0, x2
+0054: c0 03 5f d6  ; ret
+0058: 42 04 00 91  ; next: add x2, x2, #1
+005c: f0 ff ff 17  ; b loop
+0060: 00 00 80 92  ; fail: movn x0, #0
+0064: c0 03 5f d6  ; ret

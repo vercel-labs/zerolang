@@ -1,0 +1,30 @@
+; sh/double_quote_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '"' in POSIX §2.2.3 double-quoted string (handling \ escapes), or -1
+0000: 48 83 fe 02 ; cmp rsi, 2
+0004: 72 32       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 3c 22       ; cmp al, 0x22
+000b: 75 2b       ; jne fail
+000d: 31 c9       ; xor ecx, ecx
+000f: ff c1       ; inc ecx
+0011: 31 d2       ; xor edx, edx
+0013: 48 39 f1    ; loop: cmp rcx, rsi
+0016: 73 20       ; jae fail
+0018: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+001c: 85 d2       ; test edx, edx
+001e: 74 04       ; jz not_esc
+0020: 31 d2       ; xor edx, edx
+0022: eb 0c       ; jmp next
+0024: 3c 5c       ; not_esc: cmp al, 0x5c
+0026: 75 04       ; jne chk_dq
+0028: ff c2       ; inc edx
+002a: eb 04       ; jmp next
+002c: 3c 22       ; chk_dq: cmp al, 0x22
+002e: 74 05       ; je done
+0030: 48 ff c1    ; next: inc rcx
+0033: eb de       ; jmp loop
+0035: 89 c8       ; done: mov eax, ecx
+0037: c3          ; ret
+0038: 31 c0       ; fail: xor eax, eax
+003a: 48 ff c8    ; dec rax
+003d: c3          ; ret

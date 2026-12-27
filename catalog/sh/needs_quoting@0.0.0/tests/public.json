@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_needs_quote",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "path_safe",
+      "buffers": {
+        "arg": "2f7573722f6c6f63616c2f62696e2f7a65726f2d312e30"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "needs_quote": 0
+      }
+    },
+    {
+      "name": "all_safe_punct",
+      "buffers": {
+        "arg": "615a30395f40252b3d3a2c2e2f2d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "needs_quote": 0
+      }
+    },
+    {
+      "name": "space_needs_quote",
+      "buffers": {
+        "arg": "68656c6c6f20776f726c64"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "dollar_needs_quote",
+      "buffers": {
+        "arg": "24484f4d45"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "semi_needs_quote",
+      "buffers": {
+        "arg": "613b726d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "glob_star_needs_quote",
+      "buffers": {
+        "arg": "2a2e7473"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "tilde_needs_quote",
+      "buffers": {
+        "arg": "7e2f66696c65"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "single_quote_needs_quote",
+      "buffers": {
+        "arg": "69742773"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+; sh-arm64/word_end_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset ending one POSIX shell word (respecting '...', "...", \ escapes; stopping at unquoted SP/HTAB/CR/LF/|/&/;/</>/()/EOF), or -1 if unclosed
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: c2 05 00 54  ; b.hs eof
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 44 02 00 b4  ; cbz x4, st0
+0018: 9f 08 00 f1  ; cmp x4, #2
+001c: c3 01 00 54  ; b.lo dec_next
+0020: 20 01 00 54  ; b.eq st2
+0024: 9f 10 00 f1  ; st34: cmp x4, #4
+0028: 60 01 00 54  ; b.eq dec_next
+002c: 7f 88 00 71  ; cmp w3, #0x22
+0030: e0 00 00 54  ; b.eq clr0
+0034: 7f 70 01 71  ; cmp w3, #0x5c
+0038: 21 04 00 54  ; b.ne next
+003c: 84 00 80 d2  ; movz x4, #4
+0040: 1f 00 00 14  ; b next
+0044: 7f 9c 00 71  ; st2: cmp w3, #0x27
+0048: a1 03 00 54  ; b.ne next
+004c: 04 00 80 d2  ; clr0: movz x4, #0
+0050: 1b 00 00 14  ; b next
+0054: 84 04 00 d1  ; dec_next: sub x4, x4, #1
+0058: 19 00 00 14  ; b next
+005c: 7f 70 01 71  ; st0: cmp w3, #0x5c
+0060: 61 00 00 54  ; b.ne s_sq
+0064: 24 00 80 d2  ; movz x4, #1
+0068: 15 00 00 14  ; b next
+006c: 7f 9c 00 71  ; s_sq: cmp w3, #0x27
+0070: 61 00 00 54  ; b.ne s_dq
+0074: 44 00 80 d2  ; movz x4, #2
+0078: 11 00 00 14  ; b next
+007c: 7f 88 00 71  ; s_dq: cmp w3, #0x22
+0080: 61 00 00 54  ; b.ne s_sep
+0084: 64 00 80 d2  ; movz x4, #3
+0088: 0d 00 00 14  ; b next
+008c: 7f f0 01 71  ; s_sep: cmp w3, #0x7c
+0090: c0 01 00 54  ; b.eq done
+0094: 65 24 00 51  ; sub w5, w3, #9
+0098: bf d4 00 71  ; cmp w5, #53
+009c: 08 01 00 54  ; b.hi next
+00a0: 66 02 80 d2  ; movz x6, #0x0013
+00a4: 06 10 b4 f2  ; movk x6, #0xa080, lsl #16
+00a8: 26 00 c0 f2  ; movk x6, #0x0001, lsl #32
+00ac: 86 05 e0 f2  ; movk x6, #0x002c, lsl #48
+00b0: c6 24 c5 9a  ; lsr x6, x6, x5
+00b4: c6 00 40 92  ; and x6, x6, #1
+00b8: 86 00 00 b5  ; cbnz x6, done
+00bc: 42 04 00 91  ; next: add x2, x2, #1
+00c0: d2 ff ff 17  ; b loop
+00c4: 64 00 00 b5  ; eof: cbnz x4, fail
+00c8: e0 03 02 aa  ; done: mov x0, x2
+00cc: c0 03 5f d6  ; ret
+00d0: 00 00 80 92  ; fail: movn x0, #0
+00d4: c0 03 5f d6  ; ret

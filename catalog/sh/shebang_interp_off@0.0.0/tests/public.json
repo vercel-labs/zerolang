@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "interp_off": -1
+      }
+    },
+    {
+      "name": "direct_sh",
+      "buffers": {
+        "buf": "23212f62696e2f73680a6563686f206869"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "interp_off": 2
+      }
+    },
+    {
+      "name": "space_before_env",
+      "buffers": {
+        "buf": "2321202f7573722f62696e2f656e7620626173680a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "interp_off": 3
+      }
+    },
+    {
+      "name": "tab_and_space",
+      "buffers": {
+        "buf": "232109202f62696e2f7a7368"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "interp_off": 4
+      }
+    },
+    {
+      "name": "empty_shebang_lf",
+      "buffers": {
+        "buf": "23210a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "interp_off": -1
+      }
+    },
+    {
+      "name": "spaces_only_eof",
+      "buffers": {
+        "buf": "2321202020"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "interp_off": -1
+      }
+    },
+    {
+      "name": "nul_after_shebang",
+      "buffers": {
+        "buf": "23210061"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "interp_off": -1
+      }
+    },
+    {
+      "name": "plain_comment",
+      "buffers": {
+        "buf": "23202f62696e2f73680a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "interp_off": -1
+      }
+    }
+  ]
+}
