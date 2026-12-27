@@ -23,9 +23,25 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { archById } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { resolveForeignAbiContext } from "../foreign/abi.ts";
+import {
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
+import type { ElfSymbolProvenance } from "../foreign/subject.ts";
 import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
-import { runElf, type ElfMode, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import {
+  runElf,
+  runGuest,
+  type ElfMode,
+  type ForeignU64Arg,
+  type GuestLimits,
+  type RunReply,
+} from "../host/guest-exec.ts";
 import type { GuestCoverage } from "../host/protocol.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
@@ -143,6 +159,10 @@ export type FuzzReport = {
   faults: FuzzFault[];
   /* There is no whole-program verifier, and the report says what ran. */
   verified: false;
+  symbol_verified?: boolean;
+  whole_image_verified?: boolean;
+  verification_subject_digest?: string;
+  elf_symbol?: ElfSymbolProvenance;
 };
 
 /** A report, or the reason the fuzzer could not produce one. */
@@ -567,6 +587,252 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     limits: options.limits,
     faults,
     verified: false,
+  };
+  if (verdict.message !== null) {
+    report.message = verdict.message;
+  }
+  return { kind: "report", report };
+}
+
+export type ForeignSymbolFuzzOptions = {
+  elf: Uint8Array;
+  elfPath: string;
+  symbol: string;
+  symbolVa?: number | null;
+  target?: string | null;
+  profile?: string | null;
+  abi?: string | null;
+  signature?: string | null;
+  callerStackBytes?: number;
+  limits: GuestLimits;
+  maxInput: number;
+  requireNamespaces: boolean;
+  seed: number;
+  iterations: number;
+  seeds: readonly (readonly number[])[];
+  show: number;
+  shrink: boolean;
+};
+
+function formatU64Hex(lo: number, hi: number): string {
+  const hiHex = (hi >>> 0).toString(16).padStart(8, "0");
+  const loHex = (lo >>> 0).toString(16).padStart(8, "0");
+  const full = (hiHex + loHex).replace(/^0+/, "");
+  return "0x" + (full.length === 0 ? "0" : full);
+}
+
+function u64ArgFromInput(input: readonly number[], iteration: number): ForeignU64Arg {
+  if (iteration === 1 && input.length === 0) {
+    return { lo: 0, hi: 0, hex: "0x0" };
+  }
+  if (iteration === 2 && input.length === 0) {
+    return { lo: 1, hi: 0, hex: "0x1" };
+  }
+  if (iteration === 3 && input.length === 0) {
+    return { lo: 0xffffffff, hi: 0xffffffff, hex: "0xffffffffffffffff" };
+  }
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < 4; i++) {
+    const b = i < input.length ? ((input[i] as number) & 0xff) : 0;
+    lo = (lo | (b << (i * 8))) >>> 0;
+  }
+  for (let i = 0; i < 4; i++) {
+    const idx = i + 4;
+    const b = idx < input.length ? ((input[idx] as number) & 0xff) : 0;
+    hi = (hi | (b << (i * 8))) >>> 0;
+  }
+  return { lo, hi, hex: formatU64Hex(lo, hi) };
+}
+
+/**
+ * Fuzzes a single verified symbol inside a foreign ELF64 binary under its declared foreign ABI.
+ * Whole foreign binaries are never verified (`verified: false`, `whole_image_verified: false`);
+ * only the resolved symbol is verified and bound by `verification_subject_digest`.
+ */
+export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzResult {
+  const parsed = parseForeignElf(options.elf);
+  if (parsed.ok === false) {
+    return { kind: "refusal", error: parsed.code, detail: parsed.message, status: EXIT_IMAGE };
+  }
+  const elf = parsed.elf;
+  if (options.target !== undefined && options.target !== null && options.target !== elf.target) {
+    return {
+      kind: "refusal",
+      error: "usage",
+      detail: `--target "${options.target}" conflicts with ELF e_machine target "${elf.target}"`,
+      status: EXIT_HOST,
+    };
+  }
+  const resolvedRes = resolveElfSymbol(options.elf, elf, options.symbol, options.symbolVa ?? null);
+  if (resolvedRes.ok === false) {
+    return { kind: "refusal", error: resolvedRes.code, detail: resolvedRes.message, status: EXIT_IMAGE };
+  }
+  const sym = resolvedRes.resolved;
+  const arch = archById(sym.target);
+  if (arch === null) {
+    return { kind: "refusal", error: "unsupported-target", detail: "unsupported target " + sym.target, status: EXIT_HOST };
+  }
+
+  let profile = defaultProfileForArch(arch);
+  if (options.profile !== undefined && options.profile !== null) {
+    const resolvedProfile = profileByIdForArch(arch, options.profile);
+    if (resolvedProfile === null) {
+      return {
+        kind: "refusal",
+        error: "usage",
+        detail: `profile "${options.profile}" is not valid for target "${arch.id}"`,
+        status: EXIT_HOST,
+      };
+    }
+    profile = resolvedProfile;
+  }
+
+  const abiRes = resolveForeignAbiContext({
+    abi: options.abi ?? null,
+    target: sym.target,
+    signature: options.signature ?? null,
+    callerStackBytes: options.callerStackBytes ?? 0,
+    profile,
+    hasExplicitContract: false,
+  });
+  if (abiRes.ok === false) {
+    return {
+      kind: "refusal",
+      error: abiRes.code,
+      detail: abiRes.message,
+      status: abiRes.isUsage ? EXIT_HOST : EXIT_IMAGE,
+    };
+  }
+
+  const builtSubject = buildSymbolSubjectAndProvenance(sym, {
+    profileId: profile.id,
+    abiId: abiRes.spec.id,
+    signatureId: abiRes.signatureId,
+    callerStackBytes: abiRes.callerStackBytes,
+  });
+  const effectiveSig = abiRes.signatureId ?? "buf-len-to-u64";
+  const codeBytes = Uint8Array.from(sym.codeBytes);
+
+  const runOne = (input: readonly number[], iteration: number): RunReply => {
+    const isU64 = effectiveSig === "u64-to-u64";
+    const stdin = isU64 ? new Uint8Array(0) : Uint8Array.from(input);
+    const u64Arg = isU64 ? u64ArgFromInput(input, iteration) : undefined;
+    return runGuest({
+      code: codeBytes,
+      stdin,
+      limits: options.limits,
+      trace: false,
+      maxSteps: 0,
+      unverified: false,
+      requireNamespaces: options.requireNamespaces,
+      targetArch: sym.target,
+      profileId: profile.id,
+      maxInput: options.maxInput,
+      foreign: {
+        resolvedSymbol: sym,
+        subject: builtSubject.subject,
+        provenance: builtSubject.provenance,
+        abiId: abiRes.spec.id,
+        signatureId: effectiveSig,
+        callerStackBytes: abiRes.callerStackBytes,
+        abiCtx: abiRes.verifyCtx,
+        u64Arg,
+      },
+    });
+  };
+
+  const rng: Rng = createRng(options.seed);
+  const counts: Map<string, number> = new Map<string, number>();
+  const faults: FuzzFault[] = [];
+  const seen: Map<string, number> = new Map<string, number>();
+  let cases = 0;
+  let shrinkCases = 0;
+
+  for (let iteration = 1; iteration <= options.iterations; iteration++) {
+    const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
+    const reply = runOne(input, iteration);
+    if (reply.error !== "") {
+      const isRefusal =
+        reply.error === "unverified" ||
+        reply.error === "subject-digest-mismatch" ||
+        reply.error === "capacity-overflow" ||
+        isImageRefusal(reply.error);
+      return {
+        kind: "refusal",
+        error: reply.error,
+        detail: reply.detail,
+        status: isRefusal ? EXIT_IMAGE : EXIT_HOST,
+      };
+    }
+    cases += 1;
+    const found: Case = describe(reply, null);
+    const outcome = found.run.outcome;
+    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+    if (outcome !== "fault") continue;
+
+    const key = faultKey(found.run, found.faultClass, found.offset);
+    const already = seen.get(key);
+    if (already !== undefined) {
+      (faults[already] as FuzzFault).occurrences += 1;
+      continue;
+    }
+
+    let chosen = input;
+    if (options.shrink && input.length > 0 && effectiveSig !== "u64-to-u64") {
+      const shrunk = shrinkInput(input, (candidate: readonly number[]): boolean => {
+        const attempt = runOne(candidate, iteration);
+        shrinkCases += 1;
+        if (attempt.error !== "") return false;
+        const again = describe(attempt, null);
+        return again.run.outcome === "fault" && faultKey(again.run, again.faultClass, again.offset) === key;
+      }, SHRINK_BUDGET);
+      chosen = shrunk.input;
+    }
+
+    seen.set(key, faults.length);
+    faults.push({
+      signal: found.run.signal ?? 0,
+      signalName: found.run.signalName,
+      faultClass: found.faultClass,
+      faultRegion: regionName(found.faultRegion),
+      offset: found.offset,
+      rip: found.run.fault === null ? "" : found.run.fault.rip,
+      addr: found.run.fault === null ? "" : found.run.fault.addr,
+      source: null,
+      input: inputHex(chosen, options.show),
+      inputLength: chosen.length,
+      inputTruncated: chosen.length > options.show,
+      iteration,
+      occurrences: 1,
+    });
+  }
+
+  const outcomes: FuzzOutcomeCount[] = [];
+  counts.forEach((value, name) => outcomes.push({ outcome: name, cases: value }));
+  outcomes.sort((a, b) => (a.outcome < b.outcome ? -1 : a.outcome > b.outcome ? 1 : 0));
+
+  const verdict = evaluateFuzzVerdict(outcomes, faults.length);
+  const report: FuzzReport = {
+    ok: verdict.ok,
+    code: verdict.code,
+    mode: "foreign-symbol",
+    file: options.elfPath,
+    source: null,
+    argv: [],
+    seed: options.seed,
+    iterations: options.iterations,
+    cases: cases + shrinkCases,
+    crashes: faults.length,
+    shrinkCases,
+    outcomes,
+    limits: options.limits,
+    faults,
+    verified: false,
+    symbol_verified: true,
+    whole_image_verified: false,
+    verification_subject_digest: builtSubject.subject.verification_subject_digest,
+    elf_symbol: builtSubject.provenance,
   };
   if (verdict.message !== null) {
     report.message = verdict.message;

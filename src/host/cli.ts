@@ -70,7 +70,7 @@ import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
-import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { runForeignSymbolFuzz, runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
@@ -2261,12 +2261,227 @@ function projectFuzzCommand(args: readonly string[]): number {
   return result.report.ok ? EXIT_OK : EXIT_FAIL;
 }
 
+function hasSymbolFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--symbol" || a.startsWith("--symbol=")) return true;
+  }
+  return false;
+}
+
+function parseHexOrDecAddr(raw: string): number | null {
+  const s = raw.trim();
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 13 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    const n = parseInt(hex, 16);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return readCount(s);
+}
+
+function foreignSymbolFuzzCommand(args: readonly string[]): number {
+  let elfPath: string | null = null;
+  let symbol: string | null = null;
+  let symbolVa: number | null = null;
+  let target: string | null = null;
+  let profile: string | null = null;
+  let abi: string | null = null;
+  let signature: string | null = null;
+  let callerStackBytes = 0;
+  let iterations: number = FUZZ_ITERATIONS;
+  let seed = 1;
+  let maxInput: number = ELF_DEFAULT_MAX_INPUT;
+  let show: number = FUZZ_SHOW;
+  let shrink = true;
+  let requireNamespaces = true;
+  const seeds: number[][] = [];
+  const limits: GuestLimits = {
+    timeoutMs: FUZZ_TIMEOUT_MS,
+    cpuMs: FUZZ_CPU_MS,
+    rssBytes: DEFAULT_LIMITS.rssBytes,
+    stdoutCap: DEFAULT_LIMITS.stdoutCap,
+    stderrCap: DEFAULT_LIMITS.stderrCap,
+  };
+
+  for (let i = 1; i < args.length; i++) {
+    const flag: string = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--no-shrink") {
+      shrink = false;
+      continue;
+    }
+    if (flag === "--allow-no-namespaces") {
+      requireNamespaces = false;
+      continue;
+    }
+    if (i + 1 >= args.length) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag + " needs a value", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    const value: string = args[++i] as string;
+    if (flag === "--elf") {
+      elfPath = value;
+    } else if (flag === "--symbol") {
+      symbol = value;
+    } else if (flag === "--symbol-va") {
+      const parsedVa = parseHexOrDecAddr(value);
+      if (parsedVa === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "invalid --symbol-va " + value, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      symbolVa = parsedVa;
+    } else if (flag === "--target") {
+      target = value;
+    } else if (flag === "--profile") {
+      profile = value;
+    } else if (flag === "--abi") {
+      abi = value;
+    } else if (flag === "--signature") {
+      signature = value;
+    } else if (flag === "--caller-stack-bytes") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "invalid-caller-stack-bytes", detail: "invalid --caller-stack-bytes " + value, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      callerStackBytes = n;
+    } else if (flag === "--iterations") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--iterations must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      iterations = n;
+    } else if (flag === "--seed") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--seed must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seed = n;
+    } else if (flag === "--max-input") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--max-input must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxInput = n;
+    } else if (flag === "--show") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--show must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      show = n;
+    } else if (flag === "--stdin-seed") {
+      const readSeed = readRegularFileBounded(value, ELF_DEFAULT_MAX_INPUT);
+      if (readSeed.ok === false) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "seed-unreadable", detail: value, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seeds.push(Array.from(readSeed.bytes));
+    } else if (flag === "--timeout-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--timeout-ms must be positive", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.timeoutMs = n;
+    } else if (flag === "--cpu-ms") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--cpu-ms must be positive", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.cpuMs = n;
+    } else if (flag === "--rss-bytes") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--rss-bytes must be positive", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.rssBytes = n;
+    } else if (flag === "--stdout-cap") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--stdout-cap must be non-negative", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      limits.stdoutCap = n;
+    } else {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "unknown flag " + flag, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+  }
+
+  if (elfPath === null || elfPath.length === 0) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "fuzz --symbol requires --elf FILE", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+  if (symbol === null || symbol.length === 0) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol requires a symbol name", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+
+  const readElf = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (readElf.ok === false) {
+    if (readElf.kind === "too-large") {
+      process.stderr.write(JSON.stringify({ ok: false, error: "elf-too-large", detail: elfPath, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_FAIL;
+    }
+    process.stderr.write(JSON.stringify({ ok: false, error: "elf-unreadable", detail: readElf.detail, usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+
+  const result = runForeignSymbolFuzz({
+    elf: readElf.bytes,
+    elfPath,
+    symbol,
+    symbolVa,
+    target,
+    profile,
+    abi,
+    signature,
+    callerStackBytes,
+    limits,
+    maxInput,
+    requireNamespaces,
+    seed,
+    iterations,
+    seeds,
+    show,
+    shrink,
+  });
+  if (result.kind === "refusal") {
+    if (result.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: result.error, detail: result.detail, usage: FUZZ_USAGE }) + "\n");
+    } else {
+      process.stdout.write(JSON.stringify({ ok: false, error: result.error, detail: result.detail }) + "\n");
+    }
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
 function fuzzCommand(args: readonly string[]): number {
   if (hasProjectFuzzFlag(args)) {
+    if (hasSymbolFuzzFlag(args)) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol cannot be combined with --project", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
     return projectFuzzCommand(args);
   }
   if (hasWasmFuzzFlag(args)) {
+    if (hasSymbolFuzzFlag(args)) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--symbol cannot be combined with --wasm", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
     return wasmFuzzCommand(args);
+  }
+  if (hasSymbolFuzzFlag(args)) {
+    return foreignSymbolFuzzCommand(args);
   }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {
