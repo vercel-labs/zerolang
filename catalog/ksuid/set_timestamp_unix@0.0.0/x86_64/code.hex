@@ -1,0 +1,19 @@
+0000: 48 89 f0             ; mov rax, rsi
+0003: b9 00 4e 72 53       ; mov ecx, 0x53724e00
+0008: 48 29 c8             ; sub rax, rcx
+000b: 72 23                ; jb fail
+000d: 48 89 c2             ; mov rdx, rax
+0010: 48 c1 ea 20          ; shr rdx, 32
+0014: 48 85 d2             ; test rdx, rdx
+0017: 75 17                ; jnz fail
+0019: 88 47 03             ; mov byte ptr [rdi+3], al
+001c: c1 e8 08             ; shr eax, 8
+001f: 88 47 02             ; mov byte ptr [rdi+2], al
+0022: c1 e8 08             ; shr eax, 8
+0025: 88 47 01             ; mov byte ptr [rdi+1], al
+0028: c1 e8 08             ; shr eax, 8
+002b: 88 07                ; mov byte ptr [rdi], al
+002d: 31 c0                ; xor eax, eax
+002f: c3                   ; ret
+0030: b8 01 00 00 00       ; fail: mov eax, 1
+0035: c3                   ; ret

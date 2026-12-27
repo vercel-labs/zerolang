@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0",
+      "params": {
+        "n": 0
+      },
+      "returns": {
+        "ascii": 48
+      }
+    },
+    {
+      "name": "vec_1",
+      "params": {
+        "n": 9
+      },
+      "returns": {
+        "ascii": 57
+      }
+    },
+    {
+      "name": "vec_2",
+      "params": {
+        "n": 10
+      },
+      "returns": {
+        "ascii": 97
+      }
+    },
+    {
+      "name": "vec_3",
+      "params": {
+        "n": 15
+      },
+      "returns": {
+        "ascii": 102
+      }
+    },
+    {
+      "name": "vec_4",
+      "params": {
+        "n": 26
+      },
+      "returns": {
+        "ascii": 97
+      }
+    },
+    {
+      "name": "vec_5",
+      "params": {
+        "n": 255
+      },
+      "returns": {
+        "ascii": 102
+      }
+    }
+  ]
+}

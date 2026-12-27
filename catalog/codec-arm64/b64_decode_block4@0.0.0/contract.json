@@ -1,0 +1,123 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "codec-arm64/b64_decode_block4",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-leaf-arm64-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:96d667dfcbcd6fc9c0f856953431b19145deeb5e5c1f5b4308cbe06ae810172e",
+  "code_bytes": 152,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "dst",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 3
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "x1",
+        "name": "src",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 4
+        },
+        "align": 1,
+        "nullable": false
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "decoded_or_err",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -22,
+        "max": 3
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x2",
+      "x3",
+      "x4",
+      "x5",
+      "flags"
+    ],
+    "preserves": [
+      "x1",
+      "x6",
+      "x7",
+      "x8",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 16
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "x0",
+        "x1"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 4
+    }
+  }
+}

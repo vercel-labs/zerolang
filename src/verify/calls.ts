@@ -32,6 +32,7 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   clobberBelowRsp,
+  clearRegRelationsFor,
   copyState,
   flagsMention,
   intVal,
@@ -1200,6 +1201,21 @@ function applyContractCall(
 
   // 5. Postcondition state update
   const next = copyState(state);
+  // Every relational fact that names a register this call rewrites is gone: the copy above carried
+  // the caller's relations across a boundary the callee either clobbered or answered in. Clearing
+  // here covers the plain call, the tail call, and the IR transfer, which all come through this
+  // function, and it covers the return registers as well as `abi.clobbers`.
+  let rewritten = 0;
+  const noteRewritten = (name: string): void => {
+    const idx = archGprIndex(arch, name);
+    if (idx >= 0 && idx < 32) rewritten |= 1 << idx;
+  };
+  for (const name of insn.writesRegs) noteRewritten(name);
+  for (const reg of contract.abi.clobbers) noteRewritten(reg);
+  for (const ret of contract.abi.returns) noteRewritten(ret.reg);
+  for (let r = 0; r < 32; r++) {
+    if ((rewritten & (1 << r)) !== 0) clearRegRelationsFor(next, r);
+  }
   next.flags = flagsAfterCall(contract, state.flags);
   // The call itself writes the return address at [rsp-8] and the callee may use the red
   // zone under it, so every value a store left below this rsp is gone.

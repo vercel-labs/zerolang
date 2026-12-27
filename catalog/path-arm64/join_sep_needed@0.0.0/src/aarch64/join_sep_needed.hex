@@ -1,0 +1,11 @@
+; path-arm64/join_sep_needed (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = base, x1 = len -> x0 = 1 if len > 0 and base[len - 1] != '/', else 0
+0000: e1 00 00 b4  ; cbz x1, ret_zero
+0004: 22 04 00 d1  ; sub x2, x1, #1
+0008: 03 68 62 38  ; ldrb w3, [x0, x2]
+000c: 7f bc 00 71  ; cmp w3, #0x2f
+0010: 60 00 00 54  ; b.eq ret_zero
+0014: 20 00 80 d2  ; movz x0, #1
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0020: c0 03 5f d6  ; ret

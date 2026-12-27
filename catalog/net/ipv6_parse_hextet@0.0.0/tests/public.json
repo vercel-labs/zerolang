@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "buffers": { "buf": "30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "packed": 65536 } },
+    { "name": "one_before_colon", "buffers": { "buf": "313a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "packed": 65537 } },
+    { "name": "db8_before_colon", "buffers": { "buf": "6462383a31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "packed": 200120 } },
+    { "name": "2001_before_colon", "buffers": { "buf": "323030313a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "packed": 270337 } },
+    { "name": "upper_FFFF", "buffers": { "buf": "46464646" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "packed": 327679 } },
+    { "name": "mixed_aBcD", "buffers": { "buf": "61426344" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "packed": 306125 } },
+    { "name": "double_zero", "buffers": { "buf": "3030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "packed": 131072 } },
+    { "name": "five_digits_rejected", "buffers": { "buf": "3132333435" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "packed": -1 } },
+    { "name": "leading_colon_rejected", "buffers": { "buf": "3a31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "packed": -1 } },
+    { "name": "empty_rejected", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "packed": -1 } },
+    { "name": "non_hex_g_rejected", "buffers": { "buf": "31326734" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "packed": -1 } },
+    { "name": "space_terminator_rejected", "buffers": { "buf": "31322034" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "packed": -1 } }
+  ]
+}

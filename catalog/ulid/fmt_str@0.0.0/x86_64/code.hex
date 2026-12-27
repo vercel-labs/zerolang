@@ -1,0 +1,45 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 45 31 c9             ; xor r9d, r9d
+0008: 83 f9 10             ; ld_loop: cmp ecx, 16
+000b: 73 1d                ; jae ld_done
+000d: 49 c1 e0 08          ; shl r8, 8
+0011: 4c 89 c8             ; mov rax, r9
+0014: 48 c1 e8 38          ; shr rax, 56
+0018: 49 09 c0             ; or r8, rax
+001b: 49 c1 e1 08          ; shl r9, 8
+001f: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+0023: 49 09 c1             ; or r9, rax
+0026: ff c1                ; inc ecx
+0028: eb de                ; jmp ld_loop
+002a: b9 1a 00 00 00       ; ld_done: mov ecx, 26
+002f: ff c9                ; enc_loop: dec ecx
+0031: 44 89 c8             ; mov eax, r9d
+0034: 83 e0 1f             ; and eax, 31
+0037: 49 c1 e9 05          ; shr r9, 5
+003b: 4c 89 c2             ; mov rdx, r8
+003e: 48 c1 e2 3b          ; shl rdx, 59
+0042: 49 09 d1             ; or r9, rdx
+0045: 49 c1 e8 05          ; shr r8, 5
+0049: 3c 0a                ; cmp al, 10
+004b: 73 04                ; jae is_alpha
+004d: 04 30                ; add al, 0x30
+004f: eb 1a                ; jmp store
+0051: 04 37                ; is_alpha: add al, 0x37
+0053: 3c 49                ; cmp al, 0x49
+0055: 72 14                ; jb store
+0057: fe c0                ; inc al
+0059: 3c 4c                ; cmp al, 0x4c
+005b: 72 0e                ; jb store
+005d: fe c0                ; inc al
+005f: 3c 4f                ; cmp al, 0x4f
+0061: 72 08                ; jb store
+0063: fe c0                ; inc al
+0065: 3c 55                ; cmp al, 0x55
+0067: 72 02                ; jb store
+0069: fe c0                ; inc al
+006b: 88 04 0e             ; store: mov byte ptr [rsi+rcx], al
+006e: 85 c9                ; test ecx, ecx
+0070: 75 bd                ; jnz enc_loop
+0072: 31 c0                ; xor eax, eax
+0074: c3                   ; ret

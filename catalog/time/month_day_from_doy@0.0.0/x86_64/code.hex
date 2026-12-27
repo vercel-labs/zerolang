@@ -1,0 +1,38 @@
+0000: 85 f6                ; test esi, esi
+0002: 74 63                ; je ret_zero
+0004: b8 6d 01 00 00       ; mov eax, 365
+0009: 01 f8                ; add eax, edi
+000b: 39 c6                ; cmp esi, eax
+000d: 77 58                ; ja ret_zero
+000f: 83 fe 1f             ; cmp esi, 31
+0012: 77 08                ; ja chk_feb
+0014: 89 f0                ; mov eax, esi
+0016: 05 00 01 00 00       ; add eax, 0x100
+001b: c3                   ; ret
+001c: b8 3b 00 00 00       ; chk_feb: mov eax, 59
+0021: 01 f8                ; add eax, edi
+0023: 39 c6                ; cmp esi, eax
+0025: 77 0b                ; ja ge_mar
+0027: 89 f0                ; mov eax, esi
+0029: 83 e8 1f             ; sub eax, 31
+002c: 05 00 02 00 00       ; add eax, 0x200
+0031: c3                   ; ret
+0032: 89 f1                ; ge_mar: mov ecx, esi
+0034: 83 e9 3c             ; sub ecx, 60
+0037: 29 f9                ; sub ecx, edi
+0039: 6b c1 05             ; imul eax, ecx, 5
+003c: 83 c0 02             ; add eax, 2
+003f: 69 c0 63 0d 00 00    ; imul eax, eax, 3427
+0045: c1 e8 13             ; shr eax, 19
+0048: 69 d0 d3 03 00 00    ; imul edx, eax, 979
+004e: 83 c2 10             ; add edx, 16
+0051: c1 ea 05             ; shr edx, 5
+0054: 29 d1                ; sub ecx, edx
+0056: ff c1                ; inc ecx
+0058: 83 c0 03             ; add eax, 3
+005b: c1 e0 08             ; shl eax, 8
+005e: 09 c8                ; or eax, ecx
+0060: 3d 1f 0c 00 00       ; cmp eax, 0x0c1f
+0065: 76 02                ; jbe done
+0067: 31 c0                ; ret_zero: xor eax, eax
+0069: c3                   ; done: ret

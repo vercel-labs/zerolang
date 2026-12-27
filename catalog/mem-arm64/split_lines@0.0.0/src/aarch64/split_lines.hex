@@ -1,0 +1,31 @@
+; mem-arm64/split_lines (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1), x1 = len, x2 = out_spans (write span = x1 * 8, align 8) -> x0 = line count
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 05 00 80 d2 ; movz x5, #0
+000c: bf 00 01 eb ; cmp x5, x1
+0010: c2 01 00 54 ; b.hs 0x48
+0014: 06 68 65 38 ; ldrb w6, [x0, x5]
+0018: df 28 00 71 ; cmp w6, #0xa
+001c: 21 01 00 54 ; b.ne 0x40
+0020: 7f 00 01 eb ; cmp x3, x1
+0024: 42 02 00 54 ; b.hs 0x6c
+0028: a7 00 04 cb ; sub x7, x5, x4
+002c: e7 7c 60 d3 ; lsl x7, x7, #32
+0030: e7 00 04 aa ; orr x7, x7, x4
+0034: 47 78 23 f8 ; str x7, [x2, x3, lsl #3]
+0038: 63 04 00 91 ; add x3, x3, #1
+003c: a4 04 00 91 ; add x4, x5, #1
+0040: a5 04 00 91 ; add x5, x5, #1
+0044: f2 ff ff 17 ; b 0x0c
+0048: 9f 00 01 eb ; cmp x4, x1
+004c: 02 01 00 54 ; b.hs 0x6c
+0050: 7f 00 01 eb ; cmp x3, x1
+0054: c2 00 00 54 ; b.hs 0x6c
+0058: 27 00 04 cb ; sub x7, x1, x4
+005c: e7 7c 60 d3 ; lsl x7, x7, #32
+0060: e7 00 04 aa ; orr x7, x7, x4
+0064: 47 78 23 f8 ; str x7, [x2, x3, lsl #3]
+0068: 63 04 00 91 ; add x3, x3, #1
+006c: e0 03 03 aa ; mov x0, x3
+0070: c0 03 5f d6 ; ret

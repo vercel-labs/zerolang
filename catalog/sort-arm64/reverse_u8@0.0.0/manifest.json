@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sort-arm64/reverse_u8",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c2a17be71bcff6622251dfcc244038496d9f3df899f914182e2dac4b43e3cace",
+    "aarch64/proof-card.md": "sha256:f955773bdf258c02e3fe54f1f1136a1cba3835bc7cac348ff1ad0a291269e69f",
+    "contract.json": "sha256:9b55eeefe99647d9f580ee74cf8891907d973e8392f8c3b846581e72f6f188d1",
+    "intent.md": "sha256:5721d0bc74f26a12211acbdd4629b8326cbf0843c576157e2d256fc830d9169c",
+    "src/aarch64/reverse_u8.hex": "sha256:75776ca76a4d9c32497a06df70eaefd5f8dca17469e17f69b605a2815d45c41e",
+    "tests/public.json": "sha256:8f53ea544626f3828909ab8754315f878f01b3bf8beaa64ed187e7dd16795850"
+  },
+  "bundle_digest": "sha256:727a48a05cde8456f2326def647e4f6d7ce3cc7961c6f1be7c9c06e932fe153a",
+  "tests_digest": "sha256:9398c4feddc6cf372d4455d883651ebcdca34cf8226ecf0f64330bbc19f7dbcc"
+}

@@ -1,0 +1,49 @@
+; json/escape_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= 6B), rsi = byte (0..255) -> rax = bytes written (1, 2, or 6)
+0000: 89 f1             ; mov ecx, esi
+0002: 83 f9 22          ; cmp ecx, 0x22
+0005: 74 67             ; je esc_self
+0007: 83 f9 5c          ; cmp ecx, 0x5c
+000a: 74 62             ; je esc_self
+000c: 83 f9 20          ; cmp ecx, 0x20
+000f: 72 08             ; jb ctrl
+0011: 88 0f             ; mov byte ptr [rdi], cl
+0013: b8 01 00 00 00    ; mov eax, 1
+0018: c3                ; ret
+0019: 83 f9 08          ; ctrl: cmp ecx, 0x08
+001c: 75 04             ; jne chk_tab
+001e: b1 62             ; mov cl, 0x62
+0020: eb 4c             ; jmp esc_self
+0022: 83 f9 09          ; chk_tab: cmp ecx, 0x09
+0025: 75 04             ; jne chk_lf
+0027: b1 74             ; mov cl, 0x74
+0029: eb 43             ; jmp esc_self
+002b: 83 f9 0a          ; chk_lf: cmp ecx, 0x0a
+002e: 75 04             ; jne chk_ff
+0030: b1 6e             ; mov cl, 0x6e
+0032: eb 3a             ; jmp esc_self
+0034: 83 f9 0c          ; chk_ff: cmp ecx, 0x0c
+0037: 75 04             ; jne chk_cr
+0039: b1 66             ; mov cl, 0x66
+003b: eb 31             ; jmp esc_self
+003d: 83 f9 0d          ; chk_cr: cmp ecx, 0x0d
+0040: 75 04             ; jne u_esc
+0042: b1 72             ; mov cl, 0x72
+0044: eb 28             ; jmp esc_self
+0046: c7 07 5c 75 30 30 ; u_esc: mov dword ptr [rdi], 0x3030755c
+004c: c1 e9 04          ; shr ecx, 4
+004f: 83 c1 30          ; add ecx, 0x30
+0052: 88 4f 04          ; mov byte ptr [rdi + 4], cl
+0055: 89 f1             ; mov ecx, esi
+0057: 83 e1 0f          ; and ecx, 0x0f
+005a: 83 f9 0a          ; cmp ecx, 0x0a
+005d: 72 03             ; jb lo_digit
+005f: 83 c1 27          ; add ecx, 0x27
+0062: 83 c1 30          ; lo_digit: add ecx, 0x30
+0065: 88 4f 05          ; mov byte ptr [rdi + 5], cl
+0068: b8 06 00 00 00    ; mov eax, 6
+006d: c3                ; ret
+006e: c6 07 5c          ; esc_self: mov byte ptr [rdi], 0x5c
+0071: 88 4f 01          ; mov byte ptr [rdi + 1], cl
+0074: b8 02 00 00 00    ; mov eax, 2
+0079: c3                ; ret

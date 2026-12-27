@@ -1,0 +1,47 @@
+; cli-arm64/strip_ansi_csi (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable, span len), x1 = src (readable, span len), x2 = len -> x0 = stripped length
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 68 03 80 52  ; movz w8, #0x1b
+0010: 9f 00 02 eb  ; loop: cmp x4, x2
+0014: 02 04 00 54  ; b.hs done
+0018: 26 68 64 38  ; ldrb w6, [x1, x4]
+001c: 45 01 00 b5  ; cbnz x5, not_norm
+0020: df 6c 00 71  ; cmp w6, #0x1b
+0024: 61 00 00 54  ; b.ne emit_c
+0028: 25 00 80 d2  ; movz x5, #1
+002c: 18 00 00 14  ; b next
+0030: 7f 00 02 eb  ; emit_c: cmp x3, x2
+0034: 02 03 00 54  ; b.hs done
+0038: 06 68 23 38  ; strb w6, [x0, x3]
+003c: 63 04 00 91  ; add x3, x3, #1
+0040: 13 00 00 14  ; b next
+0044: bf 04 00 f1  ; not_norm: cmp x5, #1
+0048: a1 01 00 54  ; b.ne in_csi
+004c: df 6c 01 71  ; cmp w6, #0x5b
+0050: 61 00 00 54  ; b.ne esc_lit
+0054: 45 00 80 d2  ; movz x5, #2
+0058: 0d 00 00 14  ; b next
+005c: 7f 00 02 eb  ; esc_lit: cmp x3, x2
+0060: a2 01 00 54  ; b.hs done
+0064: 08 68 23 38  ; strb w8, [x0, x3]
+0068: 63 04 00 91  ; add x3, x3, #1
+006c: df 6c 00 71  ; cmp w6, #0x1b
+0070: e0 00 00 54  ; b.eq next
+0074: 05 00 80 d2  ; movz x5, #0
+0078: ee ff ff 17  ; b emit_c
+007c: c7 00 01 51  ; in_csi: sub w7, w6, #0x40
+0080: ff f8 00 71  ; cmp w7, #0x3e
+0084: 48 00 00 54  ; b.hi next
+0088: 05 00 80 d2  ; movz x5, #0
+008c: 84 04 00 91  ; next: add x4, x4, #1
+0090: e0 ff ff 17  ; b loop
+0094: bf 04 00 f1  ; done: cmp x5, #1
+0098: a1 00 00 54  ; b.ne ret_ok
+009c: 7f 00 02 eb  ; cmp x3, x2
+00a0: 62 00 00 54  ; b.hs ret_ok
+00a4: 08 68 23 38  ; strb w8, [x0, x3]
+00a8: 63 04 00 91  ; add x3, x3, #1
+00ac: e0 03 03 aa  ; ret_ok: mov x0, x3
+00b0: c0 03 5f d6  ; ret

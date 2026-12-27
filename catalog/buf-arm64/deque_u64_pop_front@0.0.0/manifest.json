@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-arm64/deque_u64_pop_front",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:48e6f8d17e5eefd6da1797e30d4246eaa8d506bdd1a99e0a61220416f76aa0f5",
+    "aarch64/proof-card.md": "sha256:3851464ddadb9c50dcb90187e1bf764ddfd2cfc2a311b06f476c5dff5ee97014",
+    "contract.json": "sha256:ecba496af06c7585ad5a49bbf90b4f84900faf5540e0879bc38e406ea53958c0",
+    "intent.md": "sha256:260496c5d00046c02b5059796f8ca381bacaf1598be8aab220852fc00d4714c8",
+    "src/aarch64/deque_u64_pop_front.hex": "sha256:ae2f9e6c206e97fb75f41183aa5ac027b79567fb96ff23cc58f75c48330889b4",
+    "tests/public.json": "sha256:331893da7fdd009ead0d4305369d77d470abd9c728f8ecc321732b48f3a38aa1"
+  },
+  "bundle_digest": "sha256:08ad30c10718a3a74e3d58ab148f0fb3e4f0a0215c492c46db821ba7efc473ce",
+  "tests_digest": "sha256:4ff688685d778e5d69ca0fb106ca277414287c7902fd2417edff2c99097f9f26"
+}

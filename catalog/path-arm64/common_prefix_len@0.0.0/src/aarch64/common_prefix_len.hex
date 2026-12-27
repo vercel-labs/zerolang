@@ -1,0 +1,24 @@
+; path-arm64/common_prefix_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = a, x1 = b, x2 = len -> x0 = directory-boundary-aligned common prefix length
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 7f 00 02 eb  ; loop: cmp x3, x2
+0010: 62 01 00 54  ; b.hs all_match
+0014: 06 68 63 38  ; ldrb w6, [x0, x3]
+0018: 27 68 63 38  ; ldrb w7, [x1, x3]
+001c: df 00 07 6b  ; cmp w6, w7
+0020: 21 01 00 54  ; b.ne mismatch
+0024: df bc 00 71  ; cmp w6, #0x2f
+0028: 61 00 00 54  ; b.ne next
+002c: e4 03 03 aa  ; mov x4, x3
+0030: 25 00 80 d2  ; movz x5, #1
+0034: 63 04 00 91  ; next: add x3, x3, #1
+0038: f5 ff ff 17  ; b loop
+003c: e0 03 02 aa  ; all_match: mov x0, x2
+0040: c0 03 5f d6  ; ret
+0044: 65 00 00 b4  ; mismatch: cbz x5, ret_last
+0048: 44 00 00 b5  ; cbnz x4, ret_last
+004c: 24 00 80 d2  ; movz x4, #1
+0050: e0 03 04 aa  ; ret_last: mov x0, x4
+0054: c0 03 5f d6  ; ret

@@ -1,0 +1,49 @@
+; cli-arm64/env_val_truthy (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val, x1 = len -> x0 = 0 for "", "0", "no", "off", "false" (case-insensitive), else 1
+0000: a1 05 00 b4  ; cbz x1, ret_zero
+0004: 3f 04 00 f1  ; cmp x1, #1
+0008: a1 00 00 54  ; b.ne try2
+000c: 02 00 40 39  ; ldrb w2, [x0, #0]
+0010: 5f c0 00 71  ; cmp w2, #0x30
+0014: 00 05 00 54  ; b.eq ret_zero
+0018: 25 00 00 14  ; b ret_one
+001c: 3f 08 00 f1  ; try2: cmp x1, #2
+0020: 01 01 00 54  ; b.ne try3
+0024: 02 00 40 79  ; ldrh w2, [x0, #0]
+0028: 03 04 84 52  ; movz w3, #0x2020
+002c: 42 00 03 2a  ; orr w2, w2, w3
+0030: c3 ed 8d 52  ; movz w3, #0x6f6e
+0034: 5f 00 03 6b  ; cmp w2, w3
+0038: e0 03 00 54  ; b.eq ret_zero
+003c: 1c 00 00 14  ; b ret_one
+0040: 3f 0c 00 f1  ; try3: cmp x1, #3
+0044: 81 01 00 54  ; b.ne try5
+0048: 02 00 40 79  ; ldrh w2, [x0, #0]
+004c: 03 04 84 52  ; movz w3, #0x2020
+0050: 42 00 03 2a  ; orr w2, w2, w3
+0054: e3 cd 8c 52  ; movz w3, #0x666f
+0058: 5f 00 03 6b  ; cmp w2, w3
+005c: 81 02 00 54  ; b.ne ret_one
+0060: 02 08 40 39  ; ldrb w2, [x0, #2]
+0064: 42 00 1b 32  ; orr w2, w2, #0x20
+0068: 5f 98 01 71  ; cmp w2, #0x66
+006c: 40 02 00 54  ; b.eq ret_zero
+0070: 0f 00 00 14  ; b ret_one
+0074: 3f 14 00 f1  ; try5: cmp x1, #5
+0078: a1 01 00 54  ; b.ne ret_one
+007c: 02 00 40 b9  ; ldr w2, [x0, #0]
+0080: 03 04 84 52  ; movz w3, #0x2020
+0084: 03 04 a4 72  ; movk w3, #0x2020, lsl #16
+0088: 42 00 03 2a  ; orr w2, w2, w3
+008c: c3 2c 8c 52  ; movz w3, #0x6166
+0090: 83 6d ae 72  ; movk w3, #0x736c, lsl #16
+0094: 5f 00 03 6b  ; cmp w2, w3
+0098: a1 00 00 54  ; b.ne ret_one
+009c: 02 10 40 39  ; ldrb w2, [x0, #4]
+00a0: 42 00 1b 32  ; orr w2, w2, #0x20
+00a4: 5f 94 01 71  ; cmp w2, #0x65
+00a8: 60 00 00 54  ; b.eq ret_zero
+00ac: 20 00 80 d2  ; ret_one: movz x0, #1
+00b0: c0 03 5f d6  ; ret
+00b4: 00 00 80 d2  ; ret_zero: movz x0, #0
+00b8: c0 03 5f d6  ; ret

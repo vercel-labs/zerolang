@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "val": "00000000000000000000000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 0
+      },
+      "post": {
+        "val": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "one_shifts_out",
+      "buffers": {
+        "val": "01000000000000000000000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 1
+      },
+      "post": {
+        "val": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "bit64_crosses_to_bit63",
+      "buffers": {
+        "val": "00000000000000000100000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 0
+      },
+      "post": {
+        "val": "00000000000000800000000000000000"
+      }
+    },
+    {
+      "name": "bit127_logical_shift",
+      "buffers": {
+        "val": "00000000000000000000000000000080"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 0
+      },
+      "post": {
+        "val": "00000000000000000000000000000040"
+      }
+    },
+    {
+      "name": "all_ones",
+      "buffers": {
+        "val": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 1
+      },
+      "post": {
+        "val": "ffffffffffffffffffffffffffffff7f"
+      }
+    },
+    {
+      "name": "mixed_pattern",
+      "buffers": {
+        "val": "03000000000000000100000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "bit_out": 1
+      },
+      "post": {
+        "val": "01000000000000800000000000000000"
+      }
+    }
+  ]
+}

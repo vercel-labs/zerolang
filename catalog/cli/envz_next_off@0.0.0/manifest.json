@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/envz_next_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a487fae76fb71caeba8e5d27387306707567b60e7306e4abd674e5b5455655df",
+    "intent.md": "sha256:8de5afbc84e2107067473382694eb9fd78f948a0495e0198e90092ffe0a24569",
+    "tests/public.json": "sha256:f741ac9dfb52c5fdb06a1b7a4060d456afd0d1d2e32f9fbcbb4fa3bf687068e7",
+    "x86_64/code.hex": "sha256:2316ee3a16a0642d6d690a4bb2bd4fbdd4830eba15d7df595872497185fc354f",
+    "x86_64/convention.md": "sha256:8d2e746310a66de5828f607d284cb228aa7a78ebdb9cac573e48a77ea73ff88e",
+    "x86_64/proof-card.md": "sha256:8c352b8fd20a758835d9b41c899838e489dfa26795f26156536b18ad59ddbe31"
+  },
+  "bundle_digest": "sha256:e38dca1cd0a9ed6293dae8b739a354c830a992fd1304c2606f07db57adc40189",
+  "tests_digest": "sha256:16cd48c64b1457ba358ddb43cce03369d4cdb8edac8dbe34a274d5b74ecac7a4"
+}

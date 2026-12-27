@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "equal_zero", "buffers": { "a": "0000000000000000000000000000000000000000", "b": "0000000000000000000000000000000000000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 20 }, "b": { "buffer": "b", "offset": 0, "len": 20 } }, "returns": { "equal": 1 } },
+    { "name": "equal_spec", "buffers": { "a": "0669f7efb5a1cd34b5f99d1154fb6853345c9735", "b": "0669f7efb5a1cd34b5f99d1154fb6853345c9735" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 20 }, "b": { "buffer": "b", "offset": 0, "len": 20 } }, "returns": { "equal": 1 } },
+    { "name": "diff_ts", "buffers": { "a": "0669f7efb5a1cd34b5f99d1154fb6853345c9735", "b": "0669f7eeb5a1cd34b5f99d1154fb6853345c9735" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 20 }, "b": { "buffer": "b", "offset": 0, "len": 20 } }, "returns": { "equal": 0 } },
+    { "name": "diff_tail", "buffers": { "a": "0669f7efb5a1cd34b5f99d1154fb6853345c9735", "b": "0669f7efb5a1cd34b5f99d1154fb6853345c9736" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 20 }, "b": { "buffer": "b", "offset": 0, "len": 20 } }, "returns": { "equal": 0 } }
+  ]
+}
