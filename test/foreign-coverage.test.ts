@@ -444,6 +444,28 @@ test("CLI: zero coverage --elf --symbol works on AArch64 ELF (arm64-emu) and enf
     ]);
     assert.equal(badRunElfSc.status, 1);
 
+    // Remap/reprotect syscalls and profiles that admit mremap/mmap/mprotect fail closed on --run-elf coverage.
+    for (const badSpec of [
+      "runtime-libc",
+      "runtime-go",
+      "elf-static",
+      "read,write,mremap,exit_group",
+      "read,write,mmap,exit_group",
+      "read,write,mprotect,exit_group",
+    ]) {
+      const badRemap = runCli([
+        "coverage",
+        "--elf", elfPath,
+        "--symbol", "branch_fn",
+        "--run-elf",
+        "--allow-syscalls", badSpec,
+      ]);
+      assert.equal(badRemap.status, 1, `expected refusal for --allow-syscalls ${badSpec}`);
+      const badRemapJson = JSON.parse(badRemap.stdout) as { ok: boolean; code: string };
+      assert.equal(badRemapJson.ok, false);
+      assert.equal(badRemapJson.code, "cov-code-remap-disallowed");
+    }
+
     // Two inputs hitting both branch arms of `branch_fn` (empty vs non-empty stdin).
     const run = runCli([
       "coverage",
@@ -551,6 +573,13 @@ test("CLI: zero coverage --elf --symbol works on x86-64 ELF and refuses unverifi
     const badJson = JSON.parse(bad.stdout) as { ok: boolean; code: string };
     assert.equal(badJson.ok, false);
     assert.equal(badJson.code, "opcode-not-allowed");
+
+    // Omitting both --abi and --signature on a buffer-reading x86-64 symbol seeds buf-len-to-u64 cleanly.
+    const defaultBufMap = buildForeignSymbolCoverageMap(
+      buildSyntheticElf({ machine: 62, symbols: [{ name: "sum_bytes", bytes: SUM_LEAF_X64 }] }),
+      { symbol: "sum_bytes" },
+    );
+    assert.equal(defaultBufMap.ok, true);
 
     if (process.platform === "linux" && process.arch === "x64" && existsSync(guestPath)) {
       const ok = runCli([

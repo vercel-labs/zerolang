@@ -1658,6 +1658,7 @@ function makeEntryGatedArm64ElfSink(
   acc: CoverageAccumulator,
   startOffset: number,
   endOffset: number,
+  onTamper: () => void,
 ): Arm64CoverageSink {
   let entered = false;
   return {
@@ -1681,18 +1682,52 @@ function makeEntryGatedArm64ElfSink(
         acc.recordBranchDecision(fileOff, taken);
       }
     },
+    onCodeTampered: () => {
+      onTamper();
+    },
   };
 }
 
-function validateForeignRunElfSyscalls(spec: string): string | null {
-  const named: readonly string[] = ["elf-static", "leaf", "runtime-libc", "runtime-go", "runtime-rust"];
-  if (named.indexOf(spec) >= 0) return null;
+const REMAP_DISALLOWED_SYSCALLS: readonly string[] = [
+  "mremap",
+  "mmap",
+  "mprotect",
+  "munmap",
+  "remap_file_pages",
+  "pkey_mprotect",
+];
+
+const REMAP_DISALLOWED_PROFILES: readonly string[] = [
+  "elf-static",
+  "runtime-libc",
+  "runtime-go",
+  "runtime-rust",
+];
+
+function validateForeignRunElfSyscalls(spec: string): { code: string; message: string } | null {
+  if (spec === "leaf" || spec === "leaf-v1") return null;
+  if (REMAP_DISALLOWED_PROFILES.indexOf(spec) >= 0) {
+    return {
+      code: "cov-code-remap-disallowed",
+      message:
+        `--allow-syscalls ${spec} admits mmap/mprotect/mremap which can remap verified symbol pages during --run-elf coverage; pass a remap-free allowlist (e.g. leaf or read,write,exit_group)`,
+    };
+  }
   const parts = spec.split(/[,\s]+/);
   for (let i = 0; i < parts.length; i++) {
     const tok = (parts[i] as string).trim();
     if (tok.length === 0) continue;
     if (isPermanentlyForbiddenSyscall(tok)) {
-      return `syscall "${tok}" is permanently forbidden`;
+      return {
+        code: "syscall-permanently-forbidden",
+        message: `syscall "${tok}" is permanently forbidden`,
+      };
+    }
+    if (REMAP_DISALLOWED_SYSCALLS.indexOf(tok) >= 0) {
+      return {
+        code: "cov-code-remap-disallowed",
+        message: `syscall "${tok}" is refused during --run-elf coverage because it can remap or reprotect verified symbol pages`,
+      };
     }
   }
   return null;
@@ -1763,7 +1798,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   let callerStackBytes = 0;
   let runElfMode = false;
   let elfMode: ElfMode = "strict";
-  let allowSyscalls = "elf-static";
+  let allowSyscalls = "leaf";
   let rssBytes: number | null = null;
   let maxVirtualBytes: number | undefined = undefined;
   let allowAdvisoryRss = false;
@@ -2001,7 +2036,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     }
     const badSc = validateForeignRunElfSyscalls(allowSyscalls);
     if (badSc !== null) {
-      return refuse("syscall-permanently-forbidden", badSc);
+      return refuse(badSc.code, badSc.message);
     }
   }
 
@@ -2113,8 +2148,11 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
       backendName = useArm64Emu ? "arm64-emu-foreign-elf" : "guest-exec-foreign-elf";
       for (let k = 0; k < cases.length; k++) {
         const tc = cases[k]!;
+        let codeTampered = false;
         const emuElfSink: Arm64CoverageSink | undefined = useArm64Emu
-          ? makeEntryGatedArm64ElfSink(acc, sym.fileOffset, sym.fileOffset + sym.size)
+          ? makeEntryGatedArm64ElfSink(acc, sym.fileOffset, sym.fileOffset + sym.size, () => {
+              codeTampered = true;
+            })
           : undefined;
         const res = runElf({
           elf: readRes.bytes,
@@ -2133,6 +2171,15 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
           coverage: emuElfSink,
           collectCoverage: !useArm64Emu,
         });
+        if (codeTampered || res.error === "cov-code-modified") {
+          acc.discardCase();
+          return refuse(
+            "cov-code-modified",
+            res.detail.length > 0
+              ? res.detail
+              : "refusing coverage after runtime modification or remapping of executable pages",
+          );
+        }
         if (res.error !== "") {
           return backendErr(res.error, res.detail);
         }
