@@ -2659,6 +2659,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   };
   let elfPath: string | null = null;
   let seedPath: string | null = null;
+  let explicitAllowSyscalls = false;
 
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -2712,6 +2713,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+      explicitAllowSyscalls = true;
     } else if (flag === "--elf-mode") {
       if (value !== "strict" && value !== "static-pie" && value !== "dynamic-pie") {
         return fuzzUsage("unknown --elf-mode " + value + " (expected strict, static-pie, or dynamic-pie)");
@@ -2797,6 +2799,9 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     return fuzzUnreadable("elf-unreadable", elfPath);
   }
   options.elf = elfRead.bytes;
+  if (options.elfMode === "dynamic-pie" && !explicitAllowSyscalls) {
+    options.allowSyscalls = "runtime-libc";
+  }
   options.limits = clampLimits(options.limits);
   /* The generator must not build an input the helper would refuse. */
   if (options.maxInput > ELF_CEILING_MAX_INPUT) {

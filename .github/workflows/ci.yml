@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # pull_request, merge_group, and push to next run the full 22-job suite.
+  # push to main runs a fast subset (static/assurance checks, AX/hex smoke, and
+  # cached catalog verification) since merge_group already gated the commit and
+  # main-release-smoke.yml builds and smoke-tests all release binaries on main.
   build-zero:
     name: Build (scriptc --strict binary)
     runs-on: ubuntu-latest
@@ -27,6 +31,7 @@ jobs:
         run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
 
       - name: Install clang and lld
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld
@@ -44,6 +49,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Restore scriptc helper permissions
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: node scripts/fix-scriptc-modes.mjs
 
       - name: Typecheck
@@ -68,9 +74,11 @@ jobs:
         run: pnpm run check:tcb-manifest
 
       - name: Build zero with scriptc --strict
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build
 
       - name: Upload built dist binaries
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: zero-dist-linux-x64
@@ -80,6 +88,7 @@ jobs:
 
   build-guest:
     name: Build (guest helpers)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -107,11 +116,17 @@ jobs:
           if-no-files-found: error
 
   verify-node:
-    name: Verify (Node tests)
+    name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
     needs: build-guest
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Runs against dist/guest-exec without waiting for the scriptc --strict build.
-    timeout-minutes: 60
+    # Four shards of test:node in parallel against dist/guest-exec without waiting for build-zero;
+    # parity runs once after all shards and build-zero succeed.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -171,12 +186,13 @@ jobs:
             exit 1
           }
 
-      - name: Test under Node
-        run: pnpm run test:node
+      - name: Test under Node (shard ${{ matrix.shard }} of 4)
+        run: node --test --test-shard=${{ matrix.shard }}/4 test/*.test.ts test/experimental/*.test.ts
 
   verify:
     name: Verify (Node and scriptc --strict parity)
-    needs: build-zero
+    needs: [build-zero, verify-node]
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -222,6 +238,7 @@ jobs:
   verify-strict:
     name: Verify (scriptc --strict binary tests)
     needs: build-zero
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -281,6 +298,7 @@ jobs:
 
   crosscheck:
     name: Verify (third decoder cross-check)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -320,6 +338,7 @@ jobs:
 
   arm64-crosscheck:
     name: Verify (AArch64 llvm-mc third decoder cross-check)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -352,6 +371,7 @@ jobs:
 
   wasm-crosscheck:
     name: Verify (wasm-tools 1.264.0 decode check)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -387,6 +407,7 @@ jobs:
 
   wasm-lockstep:
     name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -428,6 +449,7 @@ jobs:
 
   prove:
     name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }}, shard ${{ matrix.shard }} of 3)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     # Three shards of the same suite, each on its own runner: the whole run outgrew a single
     # twenty-five minute job, and the budget stays where it is.
@@ -505,6 +527,7 @@ jobs:
 
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -527,6 +550,7 @@ jobs:
 
   xplat-darwin-arm64:
     name: Verify (macOS Apple silicon non-admin launcher)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -554,6 +578,7 @@ jobs:
 
   xplat-win32-x64:
     name: Verify (Windows x86-64 non-admin launcher)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -590,6 +615,7 @@ jobs:
 
   xplat-win32-arm64:
     name: Verify (Windows ARM64 non-admin launcher)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
