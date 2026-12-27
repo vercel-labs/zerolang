@@ -549,6 +549,7 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
   if (!coreRes.ok) {

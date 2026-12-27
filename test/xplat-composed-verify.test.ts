@@ -1,0 +1,730 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { runXplatVerifyCommand } from "../src/xplat/cli-xplat.ts";
+import {
+  packDarwinArm64PortableMachO,
+  packLinuxPortableElf,
+  packWin32Arm64PortablePe,
+  packWin32X64PortablePe,
+  runArm64PortableEmulated,
+  slotOffset,
+  verifyComposedCore,
+  verifyCore,
+  verifyWriteSafety,
+} from "../src/xplat/index.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+
+function loadCatalogFixture(relDir: string): { readonly contract: RoutineContract; readonly bytes: number[] } {
+  const dir = join(ROOT, "catalog", relDir);
+  const rawJson = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+  if (!rawJson.ok) assert.fail(rawJson.message);
+  const validated = validateContract(rawJson.value);
+  if (!validated.ok) assert.fail(JSON.stringify(validated.errors));
+  const contract = validated.value;
+  const manifestRaw = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {
+    files: Record<string, string> | Array<{ path: string }>;
+  };
+  const hexPath = Array.isArray(manifestRaw.files)
+    ? manifestRaw.files.find((f) => f.path.endsWith(".hex"))?.path
+    : Object.keys(manifestRaw.files).find((k) => k.endsWith(".hex"));
+  assert.ok(hexPath !== undefined, `no .hex entry in ${relDir}/manifest.json`);
+  const parsed = parseHexInput(readFileSync(join(dir, hexPath), "utf8"));
+  if (!parsed.ok) assert.fail(parsed.error.message);
+  return { contract, bytes: parsed.bytes };
+}
+
+function x64Call(fromOff: number, targetOff: number): number[] {
+  const rel = targetOff - (fromOff + 5);
+  return [0xe8, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >> 24) & 0xff];
+}
+
+function x64JmpRel32(fromOff: number, targetOff: number): number[] {
+  const rel = targetOff - (fromOff + 5);
+  return [0xe9, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >> 24) & 0xff];
+}
+
+function armBl(fromOff: number, targetOff: number): number[] {
+  const w = (0x94000000 | (((targetOff - fromOff) >> 2) & 0x03ffffff)) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+function armLdr64(rt: number, rn: number, byteOff: number): number[] {
+  const w = (0xf9400000 | ((byteOff >> 3) << 10) | (rn << 5) | rt) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+function armStr64(rt: number, rn: number, byteOff: number): number[] {
+  const w = (0xf9000000 | ((byteOff >> 3) << 10) | (rn << 5) | rt) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+function armMovZ(rd: number, imm16: number): number[] {
+  const w = (0xd2800000 | (imm16 << 5) | rd) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+function armAddImm(rd: number, rn: number, imm12: number): number[] {
+  const w = (0x91000000 | (imm12 << 10) | (rn << 5) | rd) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+test("deferred callee-spill preservation accepts Fable's 3 AArch64 frame+store probes and x64 frame+store across packers and emulator, while refusing spill overlap and joined-CFG mismatches", () => {
+  // Probe 1 (AArch64): non-leaf helper saves (x29, x30) and writes into caller-supplied `scratch` pointer!
+  // main (0x00):
+  //   00: ldr x0, [x0, #40]         ; scratch_ptr
+  //   04: bl helper (0x10)
+  //   08: mov x0, #0
+  //   0c: bl host_exit
+  // helper (0x10):
+  //   10: stp x29, x30, [sp, #-16]!
+  //   14: mov x1, #42
+  //   18: str x1, [x0]              ; store through pointer arg while x29/x30 spilled!
+  //   1c: ldp x29, x30, [sp], #16
+  //   20: ret
+  const probe1Arm: number[] = [
+    ...armLdr64(0, 0, 40),
+    ...armBl(4, 0x10),
+    ...armMovZ(0, 0),
+    ...armBl(12, slotOffset(0)),
+    // helper @ 0x10:
+    0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+    ...armMovZ(1, 42),
+    ...armStr64(1, 0, 0),
+    0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+
+  // Standalone strict verifyCore STILL refuses (unchanged default behavior)!
+  const standaloneRefused = verifyCore({ isa: "aarch64", bytes: probe1Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(standaloneRefused.ok, false);
+  if (!standaloneRefused.ok) assert.equal(standaloneRefused.code, "core-callee-saved-clobbered");
+
+  // Phase 3 verifyWriteSafety, Darwin packer, Win32 ARM64 packer, and emulator ALL accept and run cleanly!
+  const ws1 = verifyWriteSafety({ isa: "aarch64", bytes: probe1Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(ws1.ok, true, ws1.ok ? "" : ws1.message);
+  const macPack = packDarwinArm64PortableMachO({ coreBytes: probe1Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(macPack.ok, true, macPack.ok ? "" : macPack.message);
+  const winArmPack = packWin32Arm64PortablePe({ coreBytes: probe1Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(winArmPack.ok, true, winArmPack.ok ? "" : winArmPack.message);
+  const emu1 = runArm64PortableEmulated({ coreBytes: probe1Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(emu1.ok, true, emu1.ok ? "" : emu1.message);
+  if (emu1.ok) assert.equal(emu1.exitCode, 0);
+
+  // Probe 2 (AArch64): framed helper saving (x29, x30) + (x19, x20) and storing into checked live `host_mem_alloc` buffer!
+  const probe2Arm: number[] = [
+    ...armMovZ(0, 4096),
+    ...armBl(4, slotOffset(4)), // host_mem_alloc(4096)
+    0x1f, 0x00, 0x00, 0xf1, // 08: cmp x0, #0
+    0x6b, 0x00, 0x00, 0x54, // 0c: b.lt fail (0x18)
+    ...armBl(0x10, 0x20), // 10: bl helper
+    ...armMovZ(0, 0), // 14: mov x0, #0
+    ...armBl(0x18, slotOffset(0)), // 18: bl host_exit
+    0x1f, 0x20, 0x03, 0xd5, // 1c: nop
+    // helper @ 0x20:
+    0xfd, 0x7b, 0xbe, 0xa9, // stp x29, x30, [sp, #-32]!
+    0xf3, 0x53, 0x01, 0xa9, // stp x19, x20, [sp, #16]
+    0xf3, 0x03, 0x00, 0xaa, // mov x19, x0
+    ...armMovZ(20, 99),
+    ...armStr64(20, 19, 128), // str x20, [x19, #128]
+    0xf3, 0x53, 0x41, 0xa9, // ldp x19, x20, [sp, #16]
+    0xfd, 0x7b, 0xc2, 0xa8, // ldp x29, x30, [sp], #32
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const ws2 = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: probe2Arm,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(ws2.ok, true, ws2.ok ? "" : ws2.message);
+  const emu2 = runArm64PortableEmulated({
+    coreBytes: probe2Arm,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(emu2.ok, true, emu2.ok ? "" : emu2.message);
+  if (emu2.ok) assert.equal(emu2.exitCode, 0);
+
+  // Probe 3 (AArch64): framed helper storing into a borrowed non-protected `caller_stack` slice passed from main!
+  const probe3Arm: number[] = [
+    0xff, 0x83, 0x00, 0xd1, // 00: sub sp, sp, #32 (locals [sp+0..sp+15], saved [sp+16..sp+31])
+    0xfd, 0x7b, 0x01, 0xa9, // 04: stp x29, x30, [sp, #16]
+    ...armAddImm(0, 31, 0), // 08: add x0, sp, #0 (non-protected local slice [-32, -16))
+    ...armBl(0x0c, 0x20), // 0c: bl helper
+    0xfd, 0x7b, 0x41, 0xa9, // 10: ldp x29, x30, [sp, #16]
+    0xff, 0x83, 0x00, 0x91, // 14: add sp, sp, #32
+    ...armMovZ(0, 0), // 18: mov x0, #0
+    ...armBl(0x1c, slotOffset(0)), // 1c: bl host_exit
+    // helper @ 0x20:
+    0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+    ...armMovZ(1, 7),
+    ...armStr64(1, 0, 8), // str x1, [x0, #8] -> [-24, -16) strictly inside safe caller_stack [-32, -16)!
+    0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const ws3 = verifyWriteSafety({ isa: "aarch64", bytes: probe3Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(ws3.ok, true, ws3.ok ? "" : ws3.message);
+  const emu3 = runArm64PortableEmulated({ coreBytes: probe3Arm, allowedHostSlots: ["host_exit"] });
+  assert.equal(emu3.ok, true, emu3.ok ? "" : emu3.message);
+  if (emu3.ok) assert.equal(emu3.exitCode, 0);
+
+  // Negative Probe 3b: helper writes past caller's safe slice into caller's saved x29/x30 at [x0, #16]!
+  const probe3Overflow = probe3Arm.slice();
+  const badStr = armStr64(1, 0, 16);
+  for (let i = 0; i < 4; i++) probe3Overflow[0x28 + i] = badStr[i]!;
+  const ws3Bad = verifyWriteSafety({ isa: "aarch64", bytes: probe3Overflow, allowedHostSlots: ["host_exit"] });
+  assert.equal(ws3Bad.ok, false);
+  if (!ws3Bad.ok) assert.equal(ws3Bad.code, "core-unproved-store");
+
+  // x86-64 frame+store (`push rbx; mov [rdi], eax; pop rbx; ret`): passes write safety, Linux ELF, and Win32 x64 PE!
+  const x64FrameStore: number[] = [
+    0x48, 0x8b, 0x7f, 0x28, // 00: mov rdi, [rdi + 40] (scratch)
+    ...x64Call(4, 0x10), // 04: call helper (0x10)
+    0x31, 0xff, // 09: xor edi, edi
+    ...x64Call(11, slotOffset(0)), // 0b: call host_exit
+    // helper @ 0x10:
+    0x53, // 10: push rbx
+    0xbb, 0x05, 0x00, 0x00, 0x00, // 11: mov ebx, 5
+    0x89, 0x1f, // 16: mov [rdi], ebx
+    0x5b, // 18: pop rbx
+    0xc3, // 19: ret
+  ];
+  const wsX64 = verifyWriteSafety({ isa: "x86_64", bytes: x64FrameStore, allowedHostSlots: ["host_exit"] });
+  assert.equal(wsX64.ok, true, wsX64.ok ? "" : wsX64.message);
+  const linPack = packLinuxPortableElf({ coreBytes: x64FrameStore, allowedHostSlots: ["host_exit"] });
+  assert.equal(linPack.ok, true, linPack.ok ? "" : linPack.message);
+  const win64Pack = packWin32X64PortablePe({ coreBytes: x64FrameStore, allowedHostSlots: ["host_exit"] });
+  assert.equal(win64Pack.ok, true, win64Pack.ok ? "" : win64Pack.message);
+
+  // Negative 1a: direct SP spill-overlap (`push rbx; mov [rsp], rax; pop rbx; ret`) MUST be refused!
+  const spillOverlapX64: number[] = [
+    ...x64Call(0, 0x0c),
+    0x31, 0xff,
+    ...x64Call(7, slotOffset(0)),
+    // helper @ 0x0c:
+    0x53, // push rbx
+    0x31, 0xc0, // xor eax, eax
+    0x48, 0x89, 0x04, 0x24, // mov [rsp], rax (overwrites saved rbx!)
+    0x5b, // pop rbx
+    0xc3, // ret
+  ];
+  const rOverlap = verifyWriteSafety({ isa: "x86_64", bytes: spillOverlapX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rOverlap.ok, false);
+  if (!rOverlap.ok) assert.equal(rOverlap.code, "core-callee-saved-clobbered");
+
+  // Negative 1b: pointer-aliased spill-overlap (`push rbx; lea rcx, [rsp]; mov [rcx], rax; pop rbx; ret`) MUST fail write safety!
+  const aliasedSpillOverlap: number[] = [
+    ...x64Call(0, 0x0c),
+    0x31, 0xff,
+    ...x64Call(7, slotOffset(0)),
+    // helper @ 0x0c:
+    0x53, // push rbx
+    0x31, 0xc0, // xor eax, eax
+    0x48, 0x8d, 0x0c, 0x24, // lea rcx, [rsp]
+    0x48, 0x89, 0x01, // mov [rcx], rax (overwrites saved rbx through alias!)
+    0x5b, // pop rbx
+    0xc3, // ret
+  ];
+  const rAliasedOverlap = verifyWriteSafety({ isa: "x86_64", bytes: aliasedSpillOverlap, allowedHostSlots: ["host_exit"] });
+  assert.equal(rAliasedOverlap.ok, false);
+  if (!rAliasedOverlap.ok) assert.equal(rAliasedOverlap.code, "core-unproved-store");
+
+  // Negative 2: joined-CFG mismatched spill (`if rdi==0: push rbx else push r12; mov ebx, 1; pop rbx; ret`) MUST fail closed!
+  const joinedMismatchX64: number[] = [
+    ...x64Call(0, 0x0c),
+    0x31, 0xff,
+    ...x64Call(7, slotOffset(0)),
+    // helper @ 0x0c:
+    0x48, 0x85, 0xff, // 0c: test rdi, rdi
+    0x74, 0x04, // 0f: jz 0x15
+    0x41, 0x54, // 11: push r12 (2 B)
+    0xeb, 0x01, // 13: jmp 0x16
+    0x53, // 15: push rbx (1 B)
+    // join @ 0x16: restorableSlots intersected = empty!
+    0xbb, 0x01, 0x00, 0x00, 0x00, // 16: mov ebx, 1 (clobbers rbx!)
+    0x5b, // 1b: pop rbx (slot did NOT hold rbx on both paths!)
+    0xc3, // 1c: ret
+  ];
+  const rJoined = verifyWriteSafety({ isa: "x86_64", bytes: joinedMismatchX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rJoined.ok, false);
+  if (!rJoined.ok) assert.equal(rJoined.code, "core-callee-saved-clobbered");
+});
+
+test("verifyComposedCore reuses verifyContractBytes on real catalog bundles (core/memcpy, core-arm64/memcpy, geom/grid_traverse, img/write_png_stream) and enforces call-site preconditions fail-closed", () => {
+  // 1. x86-64 composed `core/memcpy@0.0.0` copying into scratch AND into a borrowed live stack slice!
+  const x64Memcpy = loadCatalogFixture("core/memcpy@0.0.0");
+  // main:
+  //   sub rsp, 64                  ; 00: 48 83 ec 40 (borrowed stack slice [-64, 0))
+  //   mov r12, [rdi + 40]          ; 04: 4c 8b 67 28 (scratch)
+  //   lea rdi, [rsp + 0]           ; 08: 48 8d 3c 24 (dst = borrowed stack [-64, -32))
+  //   mov rsi, r12                 ; 0c: 4c 89 e6    (src = scratch [0, 32))
+  //   mov edx, 32                  ; 0f: ba 20 00 00 00 (n = 32)
+  //   call memcpy (0x20)           ; 14: e8 ...
+  //   add rsp, 64                  ; 19: 48 83 c4 40
+  //   xor edi, edi                 ; 1d: 31 ff
+  //   call host_exit               ; 1f: e8 ... (ends at 0x24)
+  const memcpyOffset = 0x24;
+  const x64Main: number[] = [
+    0x48, 0x83, 0xec, 0x40,
+    0x4c, 0x8b, 0x67, 0x28,
+    0x48, 0x8d, 0x3c, 0x24,
+    0x4c, 0x89, 0xe6,
+    0xba, 0x20, 0x00, 0x00, 0x00,
+    ...x64Call(0x14, memcpyOffset),
+    0x48, 0x83, 0xc4, 0x40,
+    0x31, 0xff,
+    ...x64Call(0x1f, slotOffset(0)),
+  ];
+  assert.equal(x64Main.length, memcpyOffset);
+  const x64Composed = [...x64Main, ...x64Memcpy.bytes];
+  const rX64Ok = verifyComposedCore({
+    isa: "x86_64",
+    bytes: x64Composed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      {
+        rangeStart: memcpyOffset,
+        rangeEnd: x64Composed.length,
+        entryOffset: memcpyOffset,
+        contract: x64Memcpy.contract,
+      },
+    ],
+  });
+  assert.equal(rX64Ok.ok, true, rX64Ok.ok ? "" : rX64Ok.message);
+  if (rX64Ok.ok) {
+    assert.equal(rX64Ok.placementsChecked, 1);
+    assert.equal(rX64Ok.contractCallsChecked, 1);
+  }
+
+  // Negative 1a: 1-byte tamper in placed catalog bytes -> `catalog-digest-mismatch`!
+  const tamperedBytes = x64Composed.slice();
+  tamperedBytes[memcpyOffset]! ^= 0x01;
+  const rTamper = verifyComposedCore({
+    isa: "x86_64",
+    bytes: tamperedBytes,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: memcpyOffset, rangeEnd: tamperedBytes.length, entryOffset: memcpyOffset, contract: x64Memcpy.contract },
+    ],
+  });
+  assert.equal(rTamper.ok, false);
+  if (!rTamper.ok) assert.equal(rTamper.code, "catalog-digest-mismatch");
+
+  // Negative 1b: out-of-bounds `n = 128` overflowing 64-byte borrowed stack slice -> `core-unproved-contract-call`!
+  const oobBytes = x64Composed.slice();
+  oobBytes[0x10] = 0x80; // mov edx, 128
+  const rOob = verifyComposedCore({
+    isa: "x86_64",
+    bytes: oobBytes,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: memcpyOffset, rangeEnd: oobBytes.length, entryOffset: memcpyOffset, contract: x64Memcpy.contract },
+    ],
+  });
+  assert.equal(rOob.ok, false);
+  if (!rOob.ok) assert.equal(rOob.code, "core-unproved-contract-call");
+
+  // Negative 1c: overlapping `disjoint_pairs` (`memcpy(scratch, scratch, 32)`) -> `core-unproved-contract-call`!
+  const overlapMain: number[] = [
+    0x48, 0x8b, 0x7f, 0x28, // 00: mov rdi, [rdi + 40] (scratch)
+    0x48, 0x89, 0xfe, // 04: mov rsi, rdi (same scratch+0!)
+    0xba, 0x20, 0x00, 0x00, 0x00, // 07: mov edx, 32
+    ...x64Call(0x0c, 0x18), // 0c: call memcpy
+    0x31, 0xff, // 11: xor edi, edi
+    ...x64Call(0x13, slotOffset(0)), // 13: call host_exit (ends at 0x18)
+  ];
+  const overlapComposed = [...overlapMain, ...x64Memcpy.bytes];
+  const rAlias = verifyComposedCore({
+    isa: "x86_64",
+    bytes: overlapComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: 0x18, rangeEnd: overlapComposed.length, entryOffset: 0x18, contract: x64Memcpy.contract },
+    ],
+  });
+  assert.equal(rAlias.ok, false);
+  if (!rAlias.ok) assert.equal(rAlias.code, "core-unproved-contract-call");
+
+  // Negative 1d: non-call `jmp` into placed entry OR mid-entry `call` into interior -> `core-branch-into-placed-interior`!
+  const jmpPlacedMain: number[] = [
+    ...x64JmpRel32(0, 5), // jmp directly into placed routine entry (forbidden!)
+  ];
+  const jmpComposed = [...jmpPlacedMain, ...x64Memcpy.bytes];
+  const rJmp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: jmpComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: 5, rangeEnd: jmpComposed.length, entryOffset: 5, contract: x64Memcpy.contract },
+    ],
+  });
+  assert.equal(rJmp.ok, false);
+  if (!rJmp.ok) assert.equal(rJmp.code, "core-branch-into-placed-interior");
+
+  const midEntryMain: number[] = [
+    ...x64Call(0, 14), // call into interior of placed routine (offset 12 + 2)!
+    0x31, 0xff,
+    ...x64Call(7, slotOffset(0)),
+  ];
+  const midComposed = [...midEntryMain, ...x64Memcpy.bytes];
+  const rMid = verifyComposedCore({
+    isa: "x86_64",
+    bytes: midComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: 12, rangeEnd: midComposed.length, entryOffset: 12, contract: x64Memcpy.contract },
+    ],
+  });
+  assert.equal(rMid.ok, false);
+  if (!rMid.ok) assert.equal(rMid.code, "core-branch-into-placed-interior");
+
+  // Negative 1e: raw-syscall catalog bundle (`sys/exit@0.0.0`) MUST be refused (`composed-syscall-contract-forbidden`)!
+  const sysExit = loadCatalogFixture("sys/exit@0.0.0");
+  const sysMain: number[] = [0x31, 0xff, ...x64Call(2, 7)];
+  const sysComposed = [...sysMain, ...sysExit.bytes];
+  const rSys = verifyComposedCore({
+    isa: "x86_64",
+    bytes: sysComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: 7, rangeEnd: sysComposed.length, entryOffset: 7, contract: sysExit.contract },
+    ],
+  });
+  assert.equal(rSys.ok, false);
+  if (!rSys.ok) assert.equal(rSys.code, "composed-syscall-contract-forbidden");
+
+  // 2. AArch64 composed `core-arm64/memcpy@0.0.0`: verifies AND executes end-to-end in `runArm64PortableEmulated`!
+  const armMemcpy = loadCatalogFixture("core-arm64/memcpy@0.0.0");
+  // main (0x00..0x27, 40 B):
+  //   00: ldr x19, [x0, #40]         ; scratch
+  //   04: mov x1, #0x41              ; 'A'
+  //   08: str x1, [x19, #0]          ; scratch[0..7] = 'A'
+  //   0c: add x0, x19, #64           ; dst = scratch + 64
+  //   10: mov x1, x19                ; src = scratch + 0 (disjoint!)
+  //   14: mov x2, #8                 ; n = 8
+  //   18: bl memcpy (0x28)
+  //   1c: mov x0, #1                 ; STDOUT
+  //   20: add x1, x19, #64           ; buf = scratch + 64
+  //   24: mov x2, #1                 ; len = 1
+  //   28: bl host_write
+  //   2c: mov x0, #0
+  //   30: bl host_exit
+  const armMemcpyOff = 0x34;
+  const armMain: number[] = [
+    ...armLdr64(19, 0, 40),
+    ...armMovZ(1, 0x41),
+    ...armStr64(1, 19, 0),
+    ...armAddImm(0, 19, 64),
+    0xe1, 0x03, 0x13, 0xaa, // mov x1, x19
+    ...armMovZ(2, 8),
+    ...armBl(0x18, armMemcpyOff),
+    ...armMovZ(0, 1),
+    ...armAddImm(1, 19, 64),
+    ...armMovZ(2, 1),
+    ...armBl(0x28, slotOffset(2)),
+    ...armMovZ(0, 0),
+    ...armBl(0x30, slotOffset(0)),
+  ];
+  assert.equal(armMain.length, armMemcpyOff);
+  const armComposed = [...armMain, ...armMemcpy.bytes];
+  const rArmOk = verifyComposedCore({
+    isa: "aarch64",
+    bytes: armComposed,
+    allowedHostSlots: ["host_exit", "host_write"],
+    placements: [
+      { rangeStart: armMemcpyOff, rangeEnd: armComposed.length, entryOffset: armMemcpyOff, contract: armMemcpy.contract },
+    ],
+  });
+  assert.equal(rArmOk.ok, true, rArmOk.ok ? "" : rArmOk.message);
+  const emuArm = runArm64PortableEmulated({
+    coreBytes: armComposed,
+    allowedHostSlots: ["host_exit", "host_write"],
+    allowUnverified: true, // already verified via verifyComposedCore above!
+  });
+  assert.equal(emuArm.ok, true, emuArm.ok ? "" : emuArm.message);
+  if (emuArm.ok) {
+    assert.equal(emuArm.exitCode, 0);
+    assert.equal(Buffer.from(emuArm.stdout).toString("utf8"), "A");
+  }
+
+  // 3. Real `rbx`-using catalog bundle (`geom/grid_traverse@0.0.0`) AND `img/write_png_stream@0.0.0` (`zerolang-contract-v2` readwrite + add/mul span tree)!
+  const gridTraverse = loadCatalogFixture("geom/grid_traverse@0.0.0");
+  // grid_traverse(rdi=grid_hdr[64]@0, rsi=voxels[r9=512]@256, rdx=ray[48]@64, rcx=hit_out[32]@128, r8=16, r9=512, xmm0=0.0f)
+  const gridMain: number[] = [
+    0x48, 0x8b, 0x47, 0x28, // 00: mov rax, [rdi + 40] (scratch)
+    0x48, 0x89, 0xc7, // 04: mov rdi, rax (grid_hdr @ 0, align 16)
+    0x48, 0x8d, 0xb0, 0x00, 0x01, 0x00, 0x00, // 07: lea rsi, [rax + 256] (voxels)
+    0x48, 0x8d, 0x50, 0x40, // 0e: lea rdx, [rax + 64] (ray, align 16)
+    0x48, 0x8d, 0x88, 0x80, 0x00, 0x00, 0x00, // 12: lea rcx, [rax + 128] (hit_out, align 16)
+    0x41, 0xb8, 0x10, 0x00, 0x00, 0x00, // 19: mov r8d, 16 (max_steps)
+    0x41, 0xb9, 0x00, 0x02, 0x00, 0x00, // 1f: mov r9d, 512 (voxel_bytes)
+    0x0f, 0x57, 0xc0, // 25: xorps xmm0, xmm0 (tmax)
+    ...x64Call(0x28, 0x34), // 28: call grid_traverse @ 0x34
+    0x31, 0xff, // 2d: xor edi, edi
+    ...x64Call(0x2f, slotOffset(0)), // 2f: call host_exit (ends at 0x34)
+  ];
+  const gridOff = gridMain.length;
+  assert.equal(gridOff, 0x34);
+  const gridComposed = [...gridMain, ...gridTraverse.bytes];
+  const rGrid = verifyComposedCore({
+    isa: "x86_64",
+    bytes: gridComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: gridOff, rangeEnd: gridComposed.length, entryOffset: gridOff, contract: gridTraverse.contract },
+    ],
+  });
+  assert.equal(rGrid.ok, true, rGrid.ok ? "" : rGrid.message);
+
+  const writePng = loadCatalogFixture("img/write_png_stream@0.0.0");
+  // write_png_stream(rdi=state[32]@0, rsi=rgb_row[3*r8=96]@64, rdx=out_buf[43+3*r8=139]@256, rcx=mode=1, r8=width=32, r9=height=32)
+  const pngMain: number[] = [
+    0x48, 0x8b, 0x47, 0x28, // 00: mov rax, [rdi + 40] (scratch)
+    0x48, 0x89, 0xc7, // 04: mov rdi, rax (state @ 0, align 4)
+    0x48, 0x8d, 0x70, 0x40, // 07: lea rsi, [rax + 64] (rgb_row @ 64)
+    0x48, 0x8d, 0x90, 0x00, 0x01, 0x00, 0x00, // 0b: lea rdx, [rax + 256] (out_buf @ 256)
+    0xb9, 0x01, 0x00, 0x00, 0x00, // 12: mov ecx, 1 (mode)
+    0x41, 0xb8, 0x20, 0x00, 0x00, 0x00, // 17: mov r8d, 32 (width)
+    0x41, 0xb9, 0x20, 0x00, 0x00, 0x00, // 1d: mov r9d, 32 (height)
+    ...x64Call(0x23, 0x2f), // 23: call write_png_stream @ 0x2f
+    0x31, 0xff, // 28: xor edi, edi
+    ...x64Call(0x2a, slotOffset(0)), // 2a: call host_exit (ends at 0x2f)
+  ];
+  const pngOff = pngMain.length;
+  assert.equal(pngOff, 0x2f);
+  const pngComposed = [...pngMain, ...writePng.bytes];
+  const rPng = verifyComposedCore({
+    isa: "x86_64",
+    bytes: pngComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: pngOff, rangeEnd: pngComposed.length, entryOffset: pngOff, contract: writePng.contract },
+    ],
+  });
+  assert.equal(rPng.ok, true, rPng.ok ? "" : rPng.message);
+});
+
+test("3 sound transfer functions (const-mul, const-shl, and self-certifying guarded do-while narrowing) accept safe loops and refuse overflows", () => {
+  // 1a. x86-64 positive const-mul: idx = rcx & 15; imul rdx, rcx, 4; mov [rbx + rdx], eax
+  const mulOkX64: number[] = [
+    0x48, 0x8b, 0x5f, 0x28, // mov rbx, [rdi + 40] (scratch)
+    0x48, 0x8b, 0x4f, 0x08, // mov rcx, [rdi + 8] (argc = Top)
+    0x48, 0x83, 0xe1, 0x0f, // and rcx, 15 -> [0, 15]
+    0x48, 0x6b, 0xd1, 0x04, // imul rdx, rcx, 4 -> [0, 60]
+    0x31, 0xc0, // xor eax, eax
+    0x89, 0x04, 0x13, // mov [rbx + rdx], eax -> [0, 64) <= 65536
+    0x31, 0xff,
+    ...x64Call(23, slotOffset(0)),
+  ];
+  const rMulOk = verifyWriteSafety({ isa: "x86_64", bytes: mulOkX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rMulOk.ok, true, rMulOk.ok ? "" : rMulOk.message);
+
+  // 1b. x86-64 negative const-mul overflow: idx = rcx & 0x7fff (32767); imul rdx, rcx, 4 -> 131068 > 65536!
+  const mulBadX64: number[] = [
+    0x48, 0x8b, 0x5f, 0x28,
+    0x48, 0x8b, 0x4f, 0x08,
+    0x48, 0x81, 0xe1, 0xff, 0x7f, 0x00, 0x00, // and rcx, 0x7fff
+    0x48, 0x6b, 0xd1, 0x04, // imul rdx, rcx, 4 -> [0, 131068]
+    0x31, 0xc0,
+    0x89, 0x04, 0x13,
+    0x31, 0xff,
+    ...x64Call(26, slotOffset(0)),
+  ];
+  const rMulBad = verifyWriteSafety({ isa: "x86_64", bytes: mulBadX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rMulBad.ok, false);
+  if (!rMulBad.ok) assert.equal(rMulBad.code, "core-unproved-store");
+
+  // 2a. x86-64 positive const-shl: idx = rcx & 15; shl rcx, 2 -> [0, 60]; mov [rbx + rcx], eax
+  const shlOkX64: number[] = [
+    0x48, 0x8b, 0x5f, 0x28,
+    0x48, 0x8b, 0x4f, 0x08,
+    0x48, 0x83, 0xe1, 0x0f, // and rcx, 15
+    0x48, 0xc1, 0xe1, 0x02, // shl rcx, 2 -> [0, 60]
+    0x31, 0xc0,
+    0x89, 0x04, 0x0b, // mov [rbx + rcx], eax
+    0x31, 0xff,
+    ...x64Call(23, slotOffset(0)),
+  ];
+  const rShlOk = verifyWriteSafety({ isa: "x86_64", bytes: shlOkX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rShlOk.ok, true, rShlOk.ok ? "" : rShlOk.message);
+
+  // 2b. x86-64 negative const-shl overflow: shl rcx, 13 on [0, 15] -> 122880 > 65536!
+  const shlBadX64 = shlOkX64.slice();
+  shlBadX64[15] = 13;
+  const rShlBad = verifyWriteSafety({ isa: "x86_64", bytes: shlBadX64, allowedHostSlots: ["host_exit"] });
+  assert.equal(rShlBad.ok, false);
+  if (!rShlBad.ok) assert.equal(rShlBad.code, "core-unproved-store");
+
+  // 3a. Guarded bottom-tested (`do-while`) loop:
+  //   00: mov rbx, [rdi + 40] (scratch)
+  //   04: xor ecx, ecx
+  // loop (06):
+  //   06: mov byte [rbx + rcx], 0
+  //   0a: inc rcx
+  //   0d: cmp rcx, 64
+  //   11: jb loop (-13 -> 0x06)
+  //   13: xor edi, edi
+  //   15: call host_exit
+  const doWhileOk: number[] = [
+    0x48, 0x8b, 0x5f, 0x28,
+    0x31, 0xc9,
+    0xc6, 0x04, 0x0b, 0x00,
+    0x48, 0xff, 0xc1,
+    0x48, 0x83, 0xf9, 0x40,
+    0x72, 0xf3,
+    0x31, 0xff,
+    ...x64Call(0x15, slotOffset(0)),
+  ];
+  const rDwOk = verifyWriteSafety({ isa: "x86_64", bytes: doWhileOk, allowedHostSlots: ["host_exit"] });
+  assert.equal(rDwOk.ok, true, rDwOk.ok ? "" : rDwOk.message);
+
+  // 3b. Negative off-by-one `do-while` loop (`cmp rcx, 65537; jb loop` writes byte 65536 out of 65536!):
+  const doWhileBad: number[] = [
+    0x48, 0x8b, 0x5f, 0x28,
+    0x31, 0xc9,
+    0xc6, 0x04, 0x0b, 0x00,
+    0x48, 0xff, 0xc1,
+    0x48, 0x81, 0xf9, 0x01, 0x00, 0x01, 0x00, // cmp rcx, 65537
+    0x72, 0xf0,
+    0x31, 0xff,
+    ...x64Call(0x18, slotOffset(0)),
+  ];
+  const rDwBad = verifyWriteSafety({ isa: "x86_64", bytes: doWhileBad, allowedHostSlots: ["host_exit"] });
+  assert.equal(rDwBad.ok, false);
+  if (!rDwBad.ok) assert.equal(rDwBad.code, "core-unproved-store");
+});
+
+test("strictReadSafety fails closed on arbitrary reads, uninitialized stack reads, context/rodata overflows, and wires through CLI --strict-reads", () => {
+  // 1. Valid core reading HostContext + scratch + initialized stack -> passes with strictReadSafety: true!
+  const validReads: number[] = [
+    0x48, 0x83, 0xec, 0x10, // sub rsp, 16
+    0x48, 0x8b, 0x5f, 0x28, // mov rbx, [rdi + 40] (context read in [0, 64))
+    0x48, 0x8b, 0x03, // mov rax, [rbx] (scratch read in [0, 65536))
+    0x48, 0x89, 0x04, 0x24, // mov [rsp], rax (initializes stack [-16, -8))
+    0x48, 0x8b, 0x0c, 0x24, // mov rcx, [rsp] (reads initialized stack [-16, -8))
+    0x48, 0x83, 0xc4, 0x10, // add rsp, 16
+    0x31, 0xff,
+    ...x64Call(25, slotOffset(0)),
+  ];
+  const rStrictOk = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: validReads,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rStrictOk.ok, true, rStrictOk.ok ? "" : rStrictOk.message);
+  if (rStrictOk.ok) assert.ok(rStrictOk.readsChecked >= 3);
+
+  // 2. Negative: uninitialized stack slot read (`sub rsp, 16; mov rax, [rsp]`) -> `core-uninitialized-read`!
+  const uninitStackRead: number[] = [
+    0x48, 0x83, 0xec, 0x10,
+    0x48, 0x8b, 0x04, 0x24, // mov rax, [rsp] BEFORE writing [rsp]!
+    0x48, 0x83, 0xc4, 0x10,
+    0x31, 0xff,
+    ...x64Call(14, slotOffset(0)),
+  ];
+  const rUninit = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: uninitStackRead,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rUninit.ok, false);
+  if (!rUninit.ok) assert.equal(rUninit.code, "core-uninitialized-read");
+
+  // 3. Negative: arbitrary pointer read (`mov eax, 0x1000; mov rax, [rax]`) -> `core-unproved-read`!
+  const arbitraryRead: number[] = [
+    0xb8, 0x00, 0x10, 0x00, 0x00,
+    0x48, 0x8b, 0x00,
+    0x31, 0xff,
+    ...x64Call(10, slotOffset(0)),
+  ];
+  const rArb = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: arbitraryRead,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rArb.ok, false);
+  if (!rArb.ok) assert.equal(rArb.code, "core-unproved-read");
+
+  // 4. Profile-specific HostContext bounds: reading [rdi + 64] refused at contextBytes=64 (base v1), accepted at contextBytes=128 (app-v1)!
+  const ctx64Read: number[] = [
+    0x48, 0x8b, 0x47, 0x40, // mov rax, [rdi + 64]
+    0x31, 0xff,
+    ...x64Call(6, slotOffset(0)),
+  ];
+  const rCtx64 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: ctx64Read,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    contextBytes: 64,
+  });
+  assert.equal(rCtx64.ok, false);
+  if (!rCtx64.ok) assert.equal(rCtx64.code, "core-unproved-read");
+
+  const rCtx128 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: ctx64Read,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    contextBytes: 128,
+  });
+  assert.equal(rCtx128.ok, true, rCtx128.ok ? "" : rCtx128.message);
+
+  // 5. Exact `actualRodataBytes` enforcement: reading rodata offset 16 refused when actualRodataBytes=16, accepted when 32!
+  // 00: lea rax, [rip + 0x13ff9] -> 0x4007 + 0x13ff9 = 0x18000 (.rodata+0)
+  // 07: mov rax, [rax + 16]
+  const rodataRead16: number[] = [
+    0x48, 0x8d, 0x05, 0xf9, 0x3f, 0x01, 0x00,
+    0x48, 0x8b, 0x40, 0x10,
+    0x31, 0xff,
+    ...x64Call(13, slotOffset(0)),
+  ];
+  const rRo16 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: rodataRead16,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    actualRodataBytes: 16,
+  });
+  assert.equal(rRo16.ok, false);
+  if (!rRo16.ok) assert.equal(rRo16.code, "core-unproved-read");
+
+  const rRo32 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: rodataRead16,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    actualRodataBytes: 32,
+  });
+  assert.equal(rRo32.ok, true, rRo32.ok ? "" : rRo32.message);
+
+  // 6. CLI `zero xplat-verify --strict-reads` reports `load_safety: "strict-all-reads"` and refuses uninit stack reads!
+  const tmpDir = mkdtempSync(join(tmpdir(), "xplat-strict-reads-"));
+  try {
+    const okHex = join(tmpDir, "ok.hex");
+    const badHex = join(tmpDir, "bad.hex");
+    writeFileSync(okHex, validReads.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+    writeFileSync(badHex, uninitStackRead.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+
+    const cliOk = runXplatVerifyCommand(["--isa", "x86_64", "--file", okHex, "--slots", "host_exit", "--strict-reads"]);
+    assert.equal(cliOk.status, 0, cliOk.json ?? cliOk.error);
+    const jOk = JSON.parse(cliOk.json ?? "{}");
+    assert.equal(jOk.load_safety, "strict-all-reads");
+    assert.equal(jOk.memory_spatial, "reads-and-stores");
+
+    const cliBad = runXplatVerifyCommand(["--isa", "x86_64", "--file", badHex, "--slots", "host_exit", "--strict-reads"]);
+    assert.equal(cliBad.status, 1);
+    assert.equal(JSON.parse(cliBad.json ?? "{}").code, "core-uninitialized-read");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

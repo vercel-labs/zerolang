@@ -198,6 +198,7 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     entryMode: opts.entryMode ?? "core-program",
     maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
     cpuLevel: requestedCpuLevel,
+    deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 
   const coreRes = verifyCore(verifyOpts);
