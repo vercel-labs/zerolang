@@ -442,3 +442,25 @@ test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI: trace-elf accepts --allow-no-namespaces and traces ELF cleanly", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-trace-nons-"));
+  try {
+    // AArch64 exit_group(0): mov x0, #0; mov x8, #94; svc #0
+    const exitArm64 = [
+      0x00, 0x00, 0x80, 0xd2,
+      0xc8, 0x0b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+    ];
+    const elfPath = join(dir, "exit0.elf");
+    writeFileSync(elfPath, buildArm64ElfWithSymbols(exitArm64, [{ name: "_start", vaddr: 0x401000, size: 12 }]));
+    const res = runZero(["trace-elf", "--elf", elfPath, "--unverified", "--allow-no-namespaces", "--max-steps", "8"]);
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; code: string; exitCode: number };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.code, "traced");
+    assert.equal(parsed.exitCode, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

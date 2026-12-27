@@ -1571,9 +1571,14 @@ int main(int argc, char **argv) {
 
   peek_req peeks[MAX_PEEKS];
   int peek_count = 0;
+  int allow_no_namespaces = 0;
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
+    if (strcmp(a, "--allow-no-namespaces") == 0) {
+      allow_no_namespaces = 1;
+      continue;
+    }
     if (i + 1 >= argc) return fail(2, "usage", a);
     const char *v = argv[++i];
     if (strcmp(a, "--elf") == 0) elf_path = v;
@@ -1703,7 +1708,7 @@ int main(int argc, char **argv) {
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
-  int namespaces = (syscall(SYS_unshare, ns_flags) == 0);
+  int namespaces = (!allow_no_namespaces || needs_net) ? (syscall(SYS_unshare, ns_flags) == 0) : 0;
   int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
   if (needs_net) {
     if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {

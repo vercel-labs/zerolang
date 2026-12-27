@@ -77,6 +77,7 @@ export type TraceElfOptions = {
   readonly unverified?: boolean;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64" | null;
   readonly allowSyscalls?: string | null;
+  readonly allowNoNamespaces?: boolean;
   readonly argv?: readonly string[];
   readonly stdin?: Uint8Array;
   readonly breaks?: readonly string[];
@@ -780,6 +781,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     stackWords: opts.stackWords,
     verifiedRanges,
     unverified: opts.unverified === true,
+    allowNoNamespaces: opts.allowNoNamespaces === true,
   });
 
   if (reply.error.length > 0) {

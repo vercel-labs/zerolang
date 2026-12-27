@@ -5450,6 +5450,7 @@ function traceElfCommand(args: Args): number {
     unverified: hasFlag(args, "unverified"),
     targetArch,
     allowSyscalls: flagValue(args, "allow-syscalls"),
+    allowNoNamespaces: hasFlag(args, "allow-no-namespaces"),
     argv: flagValues(args, "arg"),
     stdin: stdinBytes,
     breaks: flagValues(args, "break"),
