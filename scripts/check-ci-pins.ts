@@ -40,13 +40,13 @@ type LogicalLine = {
 
 const MAX_WORKFLOW_FILE_BYTES = 2 * 1024 * 1024;
 const YAML_META_LINE_RE = /^\s*(?:-\s*)?(?:name|if|id|description|working-directory|shell):/i;
-const DOWNLOAD_CMD_RE = /(?:^|[\s;|&(])(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?(?:curl|wget)\b/i;
-const VERSION_ONLY_RE = /\b(?:curl|wget)\s+(?:--version|--help|-V)\s*$/i;
+const DOWNLOAD_CMD_RE = /(?:^|[\s;|&(])(?:(?:sudo|command|env|exec)\s+)*(?:\/[\w./-]+\/|\\|["'])?(?:curl|wget)(?:["'])?\b/i;
+const VERSION_ONLY_RE = /^(?:(?:sudo|command)\s+)?(?:\/[\w./-]+\/)?(?:curl|wget)\s+(?:--version|--help|-V)$/i;
 const PIPED_EXEC_RE =
-  /\b(?:curl|wget)\b[^\n]*\|\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+\S+=\S+)*)\s+)*(?:\/[\w./-]+\/)?(?:ba|da|z|k|a|c|tc)?sh\b|\b(?:curl|wget)\b[^\n]*\|\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+\S+=\S+)*)\s+)*(?:\/[\w./-]+\/)?(?:fish|pwsh|powershell|python[23]?|node|perl|ruby|php|xargs|eval)\b/i;
+  /(?:\/[\w./-]+\/|\\|["'])?(?:curl|wget)(?:["'])?\b[^\n]*\|\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+\S+=\S+)*)\s+)*(?:\/[\w./-]+\/)?(?:ba|da|z|k|a|c|tc)?sh\b|(?:\/[\w./-]+\/|\\|["'])?(?:curl|wget)(?:["'])?\b[^\n]*\|\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+\S+=\S+)*)\s+)*(?:\/[\w./-]+\/)?(?:fish|pwsh|powershell|python[23]?|node|perl|ruby|php|xargs|eval)\b/i;
 const SUBST_EXEC_RE =
-  /(?:\b(?:(?:ba|da|z|k|a)?sh|eval|source|python[23]?|node|perl|ruby)\b|^\s*\.)[^\n]*(?:\$\(|`|<\()\s*(?:\/[\w./-]+\/)?(?:curl|wget)\b/i;
-const USES_LINE_RE = /(?:^\s*(?:-\s*)?|[{,]\s*)uses:\s*("([^"]+)"|'([^']+)'|([^\s#,}]+))/;
+  /(?:\b(?:(?:ba|da|z|k|a)?sh|eval|source|python[23]?|node|perl|ruby)\b|^\s*\.)[^\n]*(?:\$\(|`|<\()\s*(?:\/[\w./-]+\/|\\|["'])?(?:curl|wget)(?:["'])?\b/i;
+const USES_LINE_RE = /(?:^|[\s{,-])uses:\s*("([^"]+)"|'([^']+)'|([^\s#,}]+))/g;
 const SHA40_RE = /^[0-9a-f]{40}$/;
 const VERSION_TAG_RE = /^v\d+(?:\.\d+){0,2}$/;
 const LOCAL_USES_RE = /^\.\/[A-Za-z0-9._/@-]+$/;
@@ -160,7 +160,6 @@ const CURL_SAFE_ZERO_ARG_LONG = new Set([
   "--no-progress-meter",
   "--tlsv1.2",
   "--tlsv1.3",
-  "--proto-default",
 ]);
 
 const CURL_SAFE_ONE_ARG_LONG = new Set([
@@ -440,8 +439,7 @@ export function auditWorkflowText(relPath: string, content: string): {
     const trimmed = entry.trimmed;
     if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
 
-    const usesMatch = USES_LINE_RE.exec(line);
-    if (usesMatch !== null) {
+    for (const usesMatch of line.matchAll(USES_LINE_RE)) {
       const ref = (usesMatch[2] ?? usesMatch[3] ?? usesMatch[4] ?? "").trim();
       if (!isPinnedActionRef(ref)) {
         violations.push({
@@ -451,10 +449,7 @@ export function auditWorkflowText(relPath: string, content: string): {
           detail: `unpinned or floating GitHub Action ref is forbidden: ${ref}`,
         });
       }
-      continue;
     }
-
-    if (YAML_META_LINE_RE.test(line)) continue;
 
     if (PIPED_EXEC_RE.test(line) || SUBST_EXEC_RE.test(line)) {
       violations.push({
@@ -465,6 +460,8 @@ export function auditWorkflowText(relPath: string, content: string): {
       });
       continue;
     }
+
+    if (YAML_META_LINE_RE.test(line) && !DOWNLOAD_CMD_RE.test(line)) continue;
 
     const cmdText = trimmed.replace(/^(?:-\s*)?run:\s*/i, "");
     if (DOWNLOAD_CMD_RE.test(cmdText) && !VERSION_ONLY_RE.test(cmdText)) {
@@ -514,7 +511,7 @@ function readBoundedRegularWorkflow(filePath: string): { readonly ok: true; read
     if (!st.isFile() || st.size > MAX_WORKFLOW_FILE_BYTES) {
       return { ok: false };
     }
-    const buf = Buffer.allocUnsafe(st.size + 1);
+    const buf = Buffer.alloc(st.size + 1);
     let offset = 0;
     while (offset < buf.length) {
       const n = readSync(fd, buf, offset, buf.length - offset, null);
