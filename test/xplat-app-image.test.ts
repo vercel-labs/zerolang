@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { APP_IMAGE_MAX_TEMPLATE_BYTES } from "../src/xplat/app-image.ts";
 import {
   packAppPayloadV1,
   patchPinnedAppImage,
@@ -15,6 +16,7 @@ import {
   patchPinnedPeAppImage,
   runArm64PortableEmulated,
   verifyPinnedAppImage,
+  type AppImageFormat,
 } from "../src/xplat/index.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -51,6 +53,86 @@ function buildSyntheticPe32Plus(payCapacity: number, overlap = false): Uint8Arra
   buf.fill(0xff, pinOff, pinOff + 32);
   buf.fill(0x5a, payOff, payOff + payCapacity);
   return buf;
+}
+
+const ELF64_HDR_BYTES = 64;
+const ELF64_SHDR_BYTES = 64;
+const ELF64_PHDR_BYTES = 56;
+
+function align8(n: number): number {
+  return (n + 7) & ~7;
+}
+
+/**
+ * Builds a minimal little-endian ELF64 with one PT_LOAD program header and the five sections
+ * `patchPinnedElfAppImage` needs: null, `.zlapp_pin` (32 B), `.zlapp_payload_meta` (8 B),
+ * `.zlapp_payload`, `.shstrtab`.
+ */
+function buildSyntheticElf64(
+  payCapacity: number,
+  opts: {
+    readonly pinOff?: number;
+    readonly metaOff?: number;
+    readonly payOff?: number;
+    readonly phNum?: number;
+    readonly extraSections?: number;
+    readonly nameOff?: number;
+    readonly shstrtab?: Uint8Array;
+  } = {},
+): { readonly bytes: Uint8Array; readonly shOff: number; readonly pinOff: number; readonly payOff: number } {
+  const pinOff = opts.pinOff ?? 0x100;
+  const metaOff = opts.metaOff ?? 0x120;
+  const payOff = opts.payOff ?? 0x140;
+  const strBytes =
+    opts.shstrtab ?? new TextEncoder().encode("\0.zlapp_pin\0.zlapp_payload_meta\0.zlapp_payload\0.shstrtab\0");
+  const strOff = align8(payOff + payCapacity);
+  const shCount = 5 + (opts.extraSections ?? 0);
+  const shOff = align8(strOff + strBytes.length);
+  const buf = new Uint8Array(shOff + shCount * ELF64_SHDR_BYTES);
+  const dv = new DataView(buf.buffer);
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; // ELFCLASS64
+  buf[5] = 1; // ELFDATA2LSB
+  buf[6] = 1; // EV_CURRENT
+  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(18, 62, true); // EM_X86_64
+  dv.setUint32(20, 1, true); // e_version
+  dv.setBigUint64(32, BigInt(ELF64_HDR_BYTES), true); // e_phoff
+  dv.setBigUint64(40, BigInt(shOff), true); // e_shoff
+  dv.setUint16(52, ELF64_HDR_BYTES, true); // e_ehsize
+  dv.setUint16(54, ELF64_PHDR_BYTES, true); // e_phentsize
+  dv.setUint16(56, opts.phNum ?? 1, true); // e_phnum
+  dv.setUint16(58, ELF64_SHDR_BYTES, true); // e_shentsize
+  dv.setUint16(60, shCount, true); // e_shnum
+  dv.setUint16(62, 4, true); // e_shstrndx -> .shstrtab
+
+  // One PT_LOAD covering the whole file.
+  const ph = ELF64_HDR_BYTES;
+  dv.setUint32(ph, 1, true); // PT_LOAD
+  dv.setUint32(ph + 4, 5, true); // PF_R|PF_X
+  dv.setBigUint64(ph + 8, 0n, true); // p_offset
+  dv.setBigUint64(ph + 32, BigInt(buf.length), true); // p_filesz
+  dv.setBigUint64(ph + 40, BigInt(buf.length), true); // p_memsz
+  dv.setBigUint64(ph + 48, 0x1000n, true); // p_align
+
+  const writeSh = (idx: number, name: number, type: number, off: number, size: number): void => {
+    const o = shOff + idx * ELF64_SHDR_BYTES;
+    dv.setUint32(o, name, true);
+    dv.setUint32(o + 4, type, true);
+    dv.setBigUint64(o + 24, BigInt(off), true);
+    dv.setBigUint64(o + 32, BigInt(size), true);
+  };
+  writeSh(0, 0, 0, 0, 0);
+  writeSh(1, opts.nameOff ?? 1, 1, pinOff, 32); // .zlapp_pin
+  writeSh(2, opts.nameOff ?? 12, 1, metaOff, 8); // .zlapp_payload_meta
+  writeSh(3, opts.nameOff ?? 32, 1, payOff, payCapacity); // .zlapp_payload
+  writeSh(4, opts.nameOff ?? 47, 3, strOff, strBytes.length); // .shstrtab
+  for (let i = 5; i < shCount; i++) writeSh(i, opts.nameOff ?? 0, 1, 0, 0);
+
+  buf.set(strBytes, strOff);
+  buf.fill(0xff, pinOff, pinOff + 32);
+  buf.fill(0x5a, payOff, payOff + payCapacity);
+  return { bytes: buf, shOff, pinOff, payOff };
 }
 
 function buildSyntheticMachO64(payCapacity: number, opts?: { zerofill?: boolean; overlap?: boolean }): Uint8Array {
@@ -216,6 +298,92 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
   if (!badTplVerify.ok) {
     assert.equal(badTplVerify.code, "app-template-digest-mismatch", "must check template digest before parsing headers");
   }
+});
+
+test("patchPinnedElfAppImage patches a synthetic ELF64 and fails closed on hostile headers, oversized templates, and unknown formats", () => {
+  const x64Hex = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/x86_64/core.hex"), "utf8"));
+  assert.equal(x64Hex.ok, true);
+  if (!x64Hex.ok) return;
+  const pay = packAppPayloadV1({ isa: "x86_64", coreBytes: x64Hex.bytes, allowedSlotIndices: [0, 1, 2] });
+  assert.equal(pay.ok, true, pay.ok ? "" : pay.message);
+  if (!pay.ok) return;
+
+  // Positive: deterministic patch, pin/meta writes, and byte-for-byte re-derivation without a compiler.
+  const synth = buildSyntheticElf64(4096);
+  const elf = patchPinnedElfAppImage(synth.bytes, pay.payload);
+  assert.equal(elf.ok, true, elf.ok ? "" : elf.message);
+  if (!elf.ok) return;
+  const elfDv = new DataView(elf.image.buffer, elf.image.byteOffset, elf.image.byteLength);
+  assert.deepEqual(
+    elf.image.slice(synth.pinOff, synth.pinOff + 32),
+    new Uint8Array(createHash("sha256").update(pay.payload).digest()),
+    "ELF .zlapp_pin must hold the payload SHA-256",
+  );
+  assert.equal(elfDv.getBigUint64(0x120, true), BigInt(pay.payload.length), "ELF .zlapp_payload_meta must hold the payload length");
+  const elfVerify = verifyPinnedAppImage({
+    format: "elf64",
+    expectedTemplateSha256: sha256Prefixed(synth.bytes),
+    templateBytes: synth.bytes,
+    payloadBytes: pay.payload,
+    imageBytes: elf.image,
+  });
+  assert.equal(elfVerify.ok, true, elfVerify.ok ? "" : elfVerify.message);
+
+  // Negative: `.zlapp_payload` parked on top of the program header table.
+  const hdrOverlap = buildSyntheticElf64(4096);
+  new DataView(hdrOverlap.bytes.buffer).setBigUint64(hdrOverlap.shOff + 3 * ELF64_SHDR_BYTES + 24, 0x40n, true);
+  const hdrOverlapRes = patchPinnedElfAppImage(hdrOverlap.bytes, pay.payload);
+  assert.equal(hdrOverlapRes.ok, false, "ELF section overlapping the program headers must fail closed");
+  assert.equal(hdrOverlapRes.ok ? "" : hdrOverlapRes.code, "app-image-section-overlap");
+
+  // Negative: program header table past EOF.
+  const badPhdr = buildSyntheticElf64(4096, { phNum: 0xffff });
+  const badPhdrRes = patchPinnedElfAppImage(badPhdr.bytes, pay.payload);
+  assert.equal(badPhdrRes.ok, false, "program header table past EOF must fail closed");
+  assert.equal(badPhdrRes.ok ? "" : badPhdrRes.code, "app-image-elf-bad-phdr");
+
+  // Negative: `.shstrtab` inside the section header table.
+  const strOverlap = buildSyntheticElf64(4096);
+  new DataView(strOverlap.bytes.buffer).setBigUint64(strOverlap.shOff + 4 * ELF64_SHDR_BYTES + 24, BigInt(strOverlap.shOff), true);
+  const strOverlapRes = patchPinnedElfAppImage(strOverlap.bytes, pay.payload);
+  assert.equal(strOverlapRes.ok, false, ".shstrtab overlapping the section table must fail closed");
+  assert.equal(strOverlapRes.ok ? "" : strOverlapRes.code, "app-image-elf-bad-shstrtab");
+
+  // Hostile: 65530 section headers over a 1 MiB unterminated .shstrtab must stay linear, because a
+  // per-section scan of the string table would be 65530 x 1 MiB of work on untrusted input.
+  const many = buildSyntheticElf64(16, {
+    extraSections: 65530,
+    nameOff: 1,
+    shstrtab: new Uint8Array(1024 * 1024).fill(0x41),
+  });
+  const started = performance.now();
+  const manyRes = patchPinnedElfAppImage(many.bytes, pay.payload);
+  const elapsedMs = performance.now() - started;
+  assert.equal(manyRes.ok, false, "unterminated .shstrtab cannot name a pinned section");
+  assert.equal(manyRes.ok ? "" : manyRes.code, "app-image-elf-missing-sections");
+  assert.ok(elapsedMs < 10_000, `section-name lookup must stay linear (took ${elapsedMs.toFixed(0)} ms)`);
+
+  // Negative: oversized templates are refused before any parsing or full-image copy, in every format.
+  const oversized = new Uint8Array(APP_IMAGE_MAX_TEMPLATE_BYTES + 1);
+  for (const format of ["elf64", "pe32plus", "macho64"] as const) {
+    const res = patchPinnedAppImage(format, oversized, pay.payload);
+    assert.equal(res.ok, false, `${format}: oversized template must fail closed`);
+    assert.equal(res.ok ? "" : res.code, "app-image-template-too-large");
+  }
+
+  // Negative: an unknown format must not fall through to the Mach-O parser.
+  const unknownPatch = patchPinnedAppImage("coff" as AppImageFormat, synth.bytes, pay.payload);
+  assert.equal(unknownPatch.ok, false, "unknown format must fail closed");
+  assert.equal(unknownPatch.ok ? "" : unknownPatch.code, "app-image-bad-format");
+  const unknownVerify = verifyPinnedAppImage({
+    format: "coff" as AppImageFormat,
+    expectedTemplateSha256: sha256Prefixed(synth.bytes),
+    templateBytes: synth.bytes,
+    payloadBytes: pay.payload,
+    imageBytes: elf.image,
+  });
+  assert.equal(unknownVerify.ok, false, "unknown format must fail closed in the verifier");
+  assert.equal(unknownVerify.ok ? "" : unknownVerify.code, "app-image-bad-format");
 });
 
 test("patchPinnedElfAppImage packs, re-derives, and live-executes app-arcade-v1, app-ocean-3d-v1, and app-carve-3d-v1 on Linux x86-64 with bit-for-bit AArch64 parity", () => {

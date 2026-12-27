@@ -17,6 +17,16 @@ import { verifyAppPayloadV1, verifyPinnedTemplateImage } from "./app-payload.ts"
 
 export type AppImageFormat = "elf64" | "pe32plus" | "macho64";
 
+/**
+ * Hard ceiling on template bytes accepted by the patchers and the re-derivation verifier.
+ * Audited `host-abi-app-v1` templates are a few hundred KiB; the ceiling bounds the one
+ * full-image copy (`new Uint8Array(templateBytes)`) a caller can make us allocate.
+ */
+export const APP_IMAGE_MAX_TEMPLATE_BYTES = 64 * 1024 * 1024; // 64 MiB
+
+/** Section names the ELF patcher looks up; the longest is 19 bytes. */
+const ELF_APP_SECTION_NAMES: readonly string[] = [".zlapp_pin", ".zlapp_payload_meta", ".zlapp_payload"];
+
 export type PatchPinnedAppImageResult =
   | {
       readonly ok: true;
@@ -55,13 +65,41 @@ function readCString(bytes: Uint8Array, start: number, maxEnd: number): string {
   return out;
 }
 
-function readNullTerminatedCString(bytes: Uint8Array, start: number, maxEnd: number): string | null {
-  let end = start;
-  while (end < maxEnd && bytes[end] !== 0) end += 1;
-  if (end >= maxEnd) return null;
-  let out = "";
-  for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]!);
-  return out;
+/**
+ * Matches one of `ELF_APP_SECTION_NAMES` exactly at `start` inside `[start, strEnd)`, including
+ * its trailing NUL, in constant time. Section names we do not patch are skipped without ever
+ * scanning the string table, so a crafted `sh_num` x `.shstrtab` pair cannot force quadratic
+ * work on an untrusted template.
+ */
+function matchElfSectionName(bytes: Uint8Array, start: number, strEnd: number): string | null {
+  for (let n = 0; n < ELF_APP_SECTION_NAMES.length; n++) {
+    const candidate = ELF_APP_SECTION_NAMES[n]!;
+    const nulOff = start + candidate.length;
+    if (nulOff >= strEnd || bytes[nulOff] !== 0) continue;
+    let matched = true;
+    for (let i = 0; i < candidate.length; i++) {
+      if (bytes[start + i] !== candidate.charCodeAt(i)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return candidate;
+  }
+  return null;
+}
+
+/** Refuses a template larger than `APP_IMAGE_MAX_TEMPLATE_BYTES` before any parsing or copy. */
+function templateTooLarge(fileLen: number): { readonly ok: false; readonly code: string; readonly message: string } | null {
+  if (fileLen <= APP_IMAGE_MAX_TEMPLATE_BYTES) return null;
+  return {
+    ok: false,
+    code: "app-image-template-too-large",
+    message: `template is ${String(fileLen)} bytes (max ${String(APP_IMAGE_MAX_TEMPLATE_BYTES)})`,
+  };
+}
+
+function isAppImageFormat(format: string): format is AppImageFormat {
+  return format === "elf64" || format === "pe32plus" || format === "macho64";
 }
 
 function rangesOverlap(a: SectionSpan, b: SectionSpan): boolean {
@@ -87,6 +125,8 @@ export function patchPinnedElfAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
 ): PatchPinnedAppImageResult {
+  const oversizedTemplate = templateTooLarge(templateBytes.length);
+  if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
@@ -126,6 +166,21 @@ export function patchPinnedElfAppImage(
   const shOff = Number(shOffBig);
   const shTableSpan: SectionSpan = { fileOff: shOff, fileSize: Number(shTableSizeBig) };
 
+  const phOffBig = dv.getBigUint64(32, true);
+  const phEntSize = dv.getUint16(54, true);
+  const phNum = dv.getUint16(56, true);
+  let phdrSpan: SectionSpan | null = null;
+  if (phNum > 0) {
+    if (phEntSize < 56 || phOffBig < 64n || phOffBig + BigInt(phNum) * BigInt(phEntSize) > fileLenBig) {
+      return {
+        ok: false,
+        code: "app-image-elf-bad-phdr",
+        message: "ELF64 program header table extends past EOF or overlaps the ELF header",
+      };
+    }
+    phdrSpan = { fileOff: Number(phOffBig), fileSize: Number(phNum) * phEntSize };
+  }
+
   const strShOff = shOff + shStrNdx * shEntSize;
   const strShType = dv.getUint32(strShOff + 4, true);
   if (strShType !== 3) {
@@ -140,6 +195,13 @@ export function patchPinnedElfAppImage(
   const strEnd = strOff + Number(strSizeBig);
   const strSpan: SectionSpan = { fileOff: strOff, fileSize: Number(strSizeBig) };
   const elfHdrSpan: SectionSpan = { fileOff: 0, fileSize: 64 };
+  if (rangesOverlap(strSpan, shTableSpan) || (phdrSpan !== null && rangesOverlap(strSpan, phdrSpan))) {
+    return {
+      ok: false,
+      code: "app-image-elf-bad-shstrtab",
+      message: "ELF64 .shstrtab overlaps the section header table or program headers",
+    };
+  }
 
   let pinSec: SectionSpan | null = null;
   let metaSec: SectionSpan | null = null;
@@ -150,11 +212,8 @@ export function patchPinnedElfAppImage(
     const nameOff = dv.getUint32(off, true);
     const shType = dv.getUint32(off + 4, true);
     if (BigInt(strOff) + BigInt(nameOff) >= BigInt(strEnd)) continue;
-    const name = readNullTerminatedCString(templateBytes, strOff + nameOff, strEnd);
-    if (name === null) {
-      return { ok: false, code: "app-image-elf-bad-shstrtab", message: "ELF64 section name is not NUL-terminated inside .shstrtab" };
-    }
-    if (name !== ".zlapp_pin" && name !== ".zlapp_payload_meta" && name !== ".zlapp_payload") continue;
+    const name = matchElfSectionName(templateBytes, strOff + nameOff, strEnd);
+    if (name === null) continue;
     // SHT_PROGBITS === 1; refuse SHT_NOBITS (8) and all non-PROGBITS types!
     if (shType !== 1) {
       return { ok: false, code: "app-image-elf-nobits", message: `ELF section ${name} is not SHT_PROGBITS (type=${String(shType)})` };
@@ -168,8 +227,17 @@ export function patchPinnedElfAppImage(
     if (!validateSpanInFile(span, fileLen)) {
       return { ok: false, code: "app-image-elf-section-oob", message: `ELF section ${name} extends past EOF` };
     }
-    if (rangesOverlap(span, elfHdrSpan) || rangesOverlap(span, shTableSpan) || rangesOverlap(span, strSpan)) {
-      return { ok: false, code: "app-image-section-overlap", message: `ELF section ${name} overlaps ELF header, section table, or .shstrtab` };
+    if (
+      rangesOverlap(span, elfHdrSpan) ||
+      rangesOverlap(span, shTableSpan) ||
+      rangesOverlap(span, strSpan) ||
+      (phdrSpan !== null && rangesOverlap(span, phdrSpan))
+    ) {
+      return {
+        ok: false,
+        code: "app-image-section-overlap",
+        message: `ELF section ${name} overlaps ELF header, program headers, section table, or .shstrtab`,
+      };
     }
     if (name === ".zlapp_pin") {
       if (pinSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate ELF section .zlapp_pin" };
@@ -227,6 +295,8 @@ export function patchPinnedPeAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
 ): PatchPinnedAppImageResult {
+  const oversizedTemplate = templateTooLarge(templateBytes.length);
+  if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
@@ -347,6 +417,8 @@ export function patchPinnedMachOAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
 ): PatchPinnedAppImageResult {
+  const oversizedTemplate = templateTooLarge(templateBytes.length);
+  if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
@@ -477,7 +549,12 @@ export function patchPinnedAppImage(
 ): PatchPinnedAppImageResult {
   if (format === "elf64") return patchPinnedElfAppImage(templateBytes, payloadBytes);
   if (format === "pe32plus") return patchPinnedPeAppImage(templateBytes, payloadBytes);
-  return patchPinnedMachOAppImage(templateBytes, payloadBytes);
+  if (format === "macho64") return patchPinnedMachOAppImage(templateBytes, payloadBytes);
+  return {
+    ok: false,
+    code: "app-image-bad-format",
+    message: `unsupported app image format '${String(format)}'`,
+  };
 }
 
 /**
@@ -492,6 +569,9 @@ export function verifyPinnedAppImage(opts: {
   readonly payloadBytes: Uint8Array;
   readonly imageBytes: Uint8Array;
 }): { readonly ok: true; readonly imageSha256: string } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (!isAppImageFormat(opts.format)) {
+    return { ok: false, code: "app-image-bad-format", message: `unsupported app image format '${String(opts.format)}'` };
+  }
   const actualTplSha = "sha256:" + sha256Hex(opts.templateBytes);
   if (actualTplSha !== opts.expectedTemplateSha256) {
     return {
