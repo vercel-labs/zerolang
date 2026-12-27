@@ -23,6 +23,19 @@ import {
   profileTracksVectorPartition,
 } from "../verify/isa-policy.ts";
 import {
+  LIBRARY_STATUS_MAX,
+  LIBRARY_STATUS_MIN,
+  LINUX_ERRNO_MAX,
+  LINUX_ERRNO_MIN,
+  STATUS_ABI_MODES,
+  STEP_API_SHAPES,
+  STEP_STATE_MAX_BYTES,
+  STEP_STATE_MAX_VERSION,
+  STEP_STATE_MIN_BYTES,
+  type StatusAbiMode,
+  type StepApiShape,
+} from "./abi-status.ts";
+import {
   asArr,
   asBool,
   asObj,
@@ -221,6 +234,14 @@ export type RodataSpec = {
   align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
 };
 
+export type StepContract = {
+  api_shape: StepApiShape;
+  state_reg: string;
+  state_bytes: number;
+  state_align: 8 | 16;
+  state_version: number;
+};
+
 export type RoutineContract = {
   schema: ContractSchema;
   id: string;
@@ -232,6 +253,8 @@ export type RoutineContract = {
   code_bytes: number;
   rodata: RodataSpec | null;
   allowed_entry_offsets: number[];
+  status_abi?: StatusAbiMode;
+  step_contract?: StepContract;
   abi: {
     params: ContractParam[];
     returns: ContractReturn[];
@@ -484,27 +507,6 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     return { ok: false, errors: [{ path: "", message: "contract must be a JSON object" }] };
   }
 
-  checkAllowedKeys(
-    root,
-    [
-      "schema",
-      "id",
-      "version",
-      "target",
-      "isa_profile",
-      "verification_mode",
-      "code_sha256",
-      "code_bytes",
-      "rodata",
-      "allowed_entry_offsets",
-      "abi",
-      "memory",
-      "termination",
-    ],
-    "",
-    errors,
-  );
-
   const rawSchema = asString(objGet(root, "schema"));
   const schema: ContractSchema =
     rawSchema === CONTRACT_SCHEMA_V2 ? CONTRACT_SCHEMA_V2 : CONTRACT_SCHEMA;
@@ -512,6 +514,45 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   if (rawSchema !== CONTRACT_SCHEMA && rawSchema !== CONTRACT_SCHEMA_V2) {
     errors.push({ path: "schema", message: `schema must be "${CONTRACT_SCHEMA}" or "${CONTRACT_SCHEMA_V2}"` });
   }
+
+  checkAllowedKeys(
+    root,
+    isV2
+      ? [
+          "schema",
+          "id",
+          "version",
+          "target",
+          "isa_profile",
+          "verification_mode",
+          "code_sha256",
+          "code_bytes",
+          "rodata",
+          "allowed_entry_offsets",
+          "status_abi",
+          "step_contract",
+          "abi",
+          "memory",
+          "termination",
+        ]
+      : [
+          "schema",
+          "id",
+          "version",
+          "target",
+          "isa_profile",
+          "verification_mode",
+          "code_sha256",
+          "code_bytes",
+          "rodata",
+          "allowed_entry_offsets",
+          "abi",
+          "memory",
+          "termination",
+        ],
+    "",
+    errors,
+  );
   const id = asString(objGet(root, "id"));
   if (id === null || !ROUTINE_ID_RE.test(id)) {
     errors.push({ path: "id", message: "id must match <domain>/<name> (lowercase ASCII)" });
@@ -1298,43 +1339,220 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     }
   }
 
+  // Optional zerolang-contract-v2 status ABI and sans-I/O step contract
+  let statusAbi: StatusAbiMode | undefined = undefined;
+  let stepContract: StepContract | undefined = undefined;
+  if (isV2) {
+    const rawStatusAbi = objGet(root, "status_abi");
+    if (rawStatusAbi !== null && rawStatusAbi.kind !== "null") {
+      const sMode = asString(rawStatusAbi);
+      if (sMode === null || (STATUS_ABI_MODES as readonly string[]).indexOf(sMode) < 0) {
+        errors.push({
+          path: "status_abi",
+          message: 'status_abi must be one of "raw", "errno", or "library_status_v1"',
+        });
+      } else {
+        statusAbi = sMode as StatusAbiMode;
+        if (statusAbi === "library_status_v1") {
+          const primary = returns.length > 0 ? returns[0]! : null;
+          if (primary === null || primary.kind !== "int" || primary.width !== 64 || !primary.signed) {
+            errors.push({
+              path: "status_abi",
+              message: "status_abi \"library_status_v1\" requires abi.returns[0] to be a signed 64-bit int",
+            });
+          } else {
+            if (primary.min > LIBRARY_STATUS_MAX || primary.min < LIBRARY_STATUS_MIN) {
+              errors.push({
+                path: "abi.returns[0].min",
+                message: `library_status_v1 return min must lie in [${LIBRARY_STATUS_MIN}, ${LIBRARY_STATUS_MAX}]`,
+              });
+            }
+            if (typeof primary.max === "number" && primary.max < 0) {
+              errors.push({
+                path: "abi.returns[0].max",
+                message: "library_status_v1 return max must allow STATUS_OK (0)",
+              });
+            }
+          }
+        } else if (statusAbi === "errno") {
+          const primary = returns.length > 0 ? returns[0]! : null;
+          if (primary === null || primary.kind !== "int" || primary.width !== 64 || !primary.signed) {
+            errors.push({
+              path: "status_abi",
+              message: 'status_abi "errno" requires abi.returns[0] to be a signed 64-bit int',
+            });
+          } else if (primary.min < LINUX_ERRNO_MIN || primary.min > LINUX_ERRNO_MAX) {
+            errors.push({
+              path: "abi.returns[0].min",
+              message: `errno return min must lie in [${LINUX_ERRNO_MIN}, ${LINUX_ERRNO_MAX}] (disjoint from library_status_v1)`,
+            });
+          }
+        }
+      }
+    }
+
+    const rawStep = objGet(root, "step_contract");
+    if (rawStep !== null && rawStep.kind !== "null") {
+      const stepObj = asObj(rawStep);
+      if (stepObj === null) {
+        errors.push({ path: "step_contract", message: "step_contract must be an object" });
+      } else {
+        checkAllowedKeys(
+          stepObj,
+          ["api_shape", "state_reg", "state_bytes", "state_align", "state_version"],
+          "step_contract",
+          errors,
+        );
+        const shapeRaw = asString(objGet(stepObj, "api_shape"));
+        const stateReg = asString(objGet(stepObj, "state_reg"));
+        const stateBytes = asSafeInt(objGet(stepObj, "state_bytes"));
+        const stateAlign = asSafeInt(objGet(stepObj, "state_align"));
+        const stateVersion = asSafeInt(objGet(stepObj, "state_version"));
+
+        if (shapeRaw === null || (STEP_API_SHAPES as readonly string[]).indexOf(shapeRaw) < 0) {
+          errors.push({
+            path: "step_contract.api_shape",
+            message: 'api_shape must be one of "sans_io_step", "stateful_init", or "stateful_finish"',
+          });
+        }
+        if (stateAlign !== 8 && stateAlign !== 16) {
+          errors.push({ path: "step_contract.state_align", message: "state_align must be 8 or 16" });
+        }
+        if (
+          stateBytes === null ||
+          stateBytes < STEP_STATE_MIN_BYTES ||
+          stateBytes > STEP_STATE_MAX_BYTES ||
+          (stateAlign === 8 || stateAlign === 16 ? stateBytes % stateAlign !== 0 : stateBytes % 8 !== 0)
+        ) {
+          errors.push({
+            path: "step_contract.state_bytes",
+            message: `state_bytes must be a multiple of state_align in [${STEP_STATE_MIN_BYTES}, ${STEP_STATE_MAX_BYTES}]`,
+          });
+        }
+        if (stateVersion === null || stateVersion < 1 || stateVersion > STEP_STATE_MAX_VERSION) {
+          errors.push({
+            path: "step_contract.state_version",
+            message: `state_version must be an integer in [1, ${STEP_STATE_MAX_VERSION}]`,
+          });
+        }
+        if (sideEffect === "pure") {
+          errors.push({
+            path: "step_contract",
+            message: 'step_contract requires a writable side_effect_class ("mem_write" or "stateful_arena"), not "pure"',
+          });
+        }
+        if (termKind === "os_blocking") {
+          errors.push({
+            path: "step_contract",
+            message: 'step_contract cannot be combined with "os_blocking" termination',
+          });
+        }
+        if (stateReg === null || stateReg.length === 0) {
+          errors.push({ path: "step_contract.state_reg", message: "state_reg must be a non-empty register name" });
+        } else {
+          let stateParam: PtrParam | StructPtrParam | null = null;
+          for (let pi = 0; pi < params.length; pi++) {
+            const p = params[pi]!;
+            if (p.reg === stateReg && (p.kind === "ptr" || p.kind === "struct_ptr")) {
+              stateParam = p;
+              break;
+            }
+          }
+          if (stateParam === null) {
+            errors.push({
+              path: "step_contract.state_reg",
+              message: "state_reg must reference a declared pointer parameter in abi.params",
+            });
+          } else {
+            if (stateParam.access !== "readwrite") {
+              errors.push({
+                path: "step_contract.state_reg",
+                message: 'state_reg parameter must have access "readwrite"',
+              });
+            }
+            if (stateParam.nullable) {
+              errors.push({
+                path: "step_contract.state_reg",
+                message: "state_reg parameter must be non-nullable",
+              });
+            }
+            if (stateAlign !== null && stateParam.align < stateAlign) {
+              errors.push({
+                path: "step_contract.state_align",
+                message: "state_reg parameter align must be >= step_contract.state_align",
+              });
+            }
+            if (stateBytes !== null) {
+              if (stateParam.span_bytes.op !== "const" || stateParam.span_bytes.value < stateBytes) {
+                errors.push({
+                  path: "step_contract.state_bytes",
+                  message: "state_reg pointer parameter must declare a constant span_bytes >= step_contract.state_bytes",
+                });
+              }
+            }
+          }
+        }
+        if (
+          shapeRaw !== null &&
+          (STEP_API_SHAPES as readonly string[]).indexOf(shapeRaw) >= 0 &&
+          stateReg !== null &&
+          stateBytes !== null &&
+          (stateAlign === 8 || stateAlign === 16) &&
+          stateVersion !== null
+        ) {
+          stepContract = {
+            api_shape: shapeRaw as StepApiShape,
+            state_reg: stateReg,
+            state_bytes: stateBytes,
+            state_align: stateAlign,
+            state_version: stateVersion,
+          };
+        }
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
 
-  return {
-    ok: true,
-    value: {
-      schema,
-      id: id as string,
-      version: version as string,
-      target: arch.id,
-      isa_profile: isaProfile as string,
-      verification_mode: mode as VerificationMode,
-      code_sha256: codeSha as string,
-      code_bytes: codeBytes as number,
-      rodata,
-      allowed_entry_offsets: entryOffsets,
-      abi: {
-        params,
-        returns,
-        clobbers,
-        preserves,
-        stack_bytes: stackBytes,
-        stack_align: stackAlign,
-        ...(recursion !== undefined ? { recursion } : {}),
-      },
-      memory: {
-        side_effect_class: sideEffect,
-        disjoint_pairs: disjointPairs,
-        writes_only_declared_params: writesOnlyDeclared,
-      },
-      termination: {
-        kind: termKind,
-        max_iterations: maxIterations,
-      },
+  const out: RoutineContract = {
+    schema,
+    id: id as string,
+    version: version as string,
+    target: arch.id,
+    isa_profile: isaProfile as string,
+    verification_mode: mode as VerificationMode,
+    code_sha256: codeSha as string,
+    code_bytes: codeBytes as number,
+    rodata,
+    allowed_entry_offsets: entryOffsets,
+    abi: {
+      params,
+      returns,
+      clobbers,
+      preserves,
+      stack_bytes: stackBytes,
+      stack_align: stackAlign,
+      ...(recursion !== undefined ? { recursion } : {}),
+    },
+    memory: {
+      side_effect_class: sideEffect,
+      disjoint_pairs: disjointPairs,
+      writes_only_declared_params: writesOnlyDeclared,
+    },
+    termination: {
+      kind: termKind,
+      max_iterations: maxIterations,
     },
   };
+  if (statusAbi !== undefined) {
+    out.status_abi = statusAbi;
+  }
+  if (stepContract !== undefined) {
+    out.step_contract = stepContract;
+  }
+  return { ok: true, value: out };
 }
 
 const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32", "wasm64"];

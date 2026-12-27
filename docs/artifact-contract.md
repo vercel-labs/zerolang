@@ -141,11 +141,9 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
 RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
-`cet_ibt`, `cet_shstk`, `cet_marker_present`, `cet_runtime_enforced`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
-when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit (`cet_marker_present`
-is true iff both static note bits are set; `cet_runtime_enforced` is `"unverified"` because static
-ELF verification does not attest runtime kernel/CPU activation): the entries are
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
 ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
 With `--cet required`, every executable byte offset is scanned for the
 four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
@@ -247,7 +245,7 @@ It binds, at minimum:
 | `app_digest` | digest of the exact accepted image |
 | `intent_digest`, `tests_digest` | digests of the spec the image was accepted against |
 | `parent_digest` | digest of the prior accepted image, or `null` for the first |
-| `verifier` | verifier name and version, policy profile it applied, and optional `build_fingerprint` (omitted when absent) |
+| `verifier` | verifier name and version, plus the policy profile it applied |
 | `target` | ISA and OS profile, e.g. `linux-x86_64` |
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |
@@ -1473,5 +1471,27 @@ refused as `cov-empty-target`.
     and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
     duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
     `verify-core` failures fail closed.
+- Streaming ISA profiles and `zerolang-contract-v2` status/step ABI extensions:
+  - `zerolang-stream-v1` (`linux-x86_64`) branches above `zerolang-func-v3` and
+    `zerolang-stream-arm64-v1` (`linux-aarch64`) branches above `zerolang-func-arm64-v2`,
+    expanding verified input spans to `maxInputBytes = 65536` (`64 KiB`), local stack frames to
+    `maxStackBytes = 1024`, and induction widening to `widenCap = 131072` while keeping all
+    frozen v1/v2/v3 profiles unchanged and admitting no vector opcodes.
+  - `zerolang-contract-v2` accepts optional top-level `status_abi` (`"raw" | "errno" |
+    "library_status_v1"`) and `step_contract` (`{ api_shape, state_reg, state_bytes,
+    state_align, state_version }`). Both fields are refused on `zerolang-contract-v1`.
+  - Under `status_abi: "library_status_v1"`, `abi.returns[0]` must be a signed 64-bit integer
+    whose `min` lies in `-0x100FF..-0x10000` (`-65791..-65536`) and whose `max >= 0`, strictly
+    disjoint from Linux `-errno` (`-4095..-1`). Frozen codes: `STATUS_OK = 0`,
+    `ERR_OVERFLOW = -0x10001`, `ERR_SYNTAX = -0x10002`, `ERR_TRUNCATED = -0x10003`,
+    `ERR_INVALID_ARG = -0x10004`, `ERR_NOT_FOUND = -0x10005`, `ERR_WOULD_BLOCK = -0x10006`,
+    `ERR_AUTH_FAILED = -0x10007`, `ERR_IO = -0x10008`, `STATUS_NEED_INPUT = -0x10009`,
+    `STATUS_HAVE_OUTPUT = -0x1000A`, `STATUS_EOF = -0x1000B`, `STATUS_CANCELLED = -0x1000C`.
+    Full-width 64-bit parsed values travel in a secondary register or caller-owned output pointer.
+  - Under `step_contract`, `api_shape` must be `"sans_io_step"`, `"stateful_init"`, or
+    `"stateful_finish"`, `state_reg` must reference a declared non-nullable `"readwrite"` pointer
+    parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
+    (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
+    `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
 
 
