@@ -1239,8 +1239,49 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   // Carry arithmetic admitted in zerolang-func-arm64-v2 (branches above leaf-arm64-v1 without altering v1 profiles)
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg"], funcArm64V2);
 
-  // Decoded but currently refused in all AArch64 profiles (same as main today)
-  addForms(m, "base", ["svc", "yield", "dmb", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
+  // Opt-in AArch64 `+atomic` (`func-arm64-v2+atomic` and up; refused on pure v1 leaves):
+  // admits naturally aligned acquire/release loads/stores, LL/SC exclusives, `dmb`, and `yield`.
+  const arm64AtomicV2: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-arm64-v2",
+    requiredCpuLevel: "armv8-a",
+    requiredProfileFeatures: ["atomic"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["dmb", "yield"], ["none"], arm64AtomicV2);
+  addForms(
+    m,
+    "base",
+    [
+      "ldar", "ldarb", "ldarh", "stlr", "stlrb", "stlrh",
+      "ldxr", "ldxrb", "ldxrh", "ldaxr", "ldaxrb", "ldaxrh",
+      "stxr", "stxrb", "stxrh", "stlxr", "stlxrb", "stlxrh",
+    ],
+    ["mem"],
+    arm64AtomicV2,
+  );
+
+  // Opt-in ARMv8.1 LSE atomics (`+atomic+lse`, gated on `hwcap_atomics` hardware feature bit):
+  const arm64LseV2: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-arm64-v2",
+    requiredCpuLevel: "armv8-a",
+    requiredProfileFeatures: ["atomic", "lse"],
+    requiredCpuFeatures: ["hwcap_atomics"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  const lseOps: string[] = [];
+  for (const stem of ["ldadd", "ldclr", "ldeor", "ldset", "stadd", "stclr", "steor", "stset", "swp", "cas"]) {
+    for (const ord of ["", "a", "l", "al"]) {
+      for (const sz of ["", "b", "h"]) {
+        lseOps.push(stem + ord + sz);
+      }
+    }
+  }
+  addForms(m, "base", lseOps, ["mem"], arm64LseV2);
+
+  // Decoded but permanently refused in all AArch64 profiles
+  addForms(m, "base", ["svc", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs"], ["reg", "mem"], refusedArm64);
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["mem"], refusedArm64);
 

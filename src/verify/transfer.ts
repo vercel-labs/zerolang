@@ -1362,12 +1362,47 @@ function transferInsnArm64(
   if (
     isReturnInsn(insn) ||
     op === "nop" ||
+    op === "dmb" ||
+    op === "yield" ||
     insn.opClass === "bti" ||
     insn.opClass === "jmp" ||
     insn.opClass === "jcc" ||
     insn.opClass === "cmp" ||
     insn.opClass === "test"
   ) {
+    return null;
+  }
+
+  if (insn.opClass === "atomic") {
+    // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
+    // `ldadd*`, `swp*`, `cas*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      const m = insn.memAccess[i] as MemAccess;
+      if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
+        recordArm64FrameStoreAt(state, m.disp, m.width, null);
+      }
+    }
+    // Exclusive store (`stxr*`/`stlxr*`) writes status `0` (success) or `1` (retry) into Ws.
+    if (op.startsWith("stxr") || op.startsWith("stlxr")) {
+      if (insn.dstReg !== null) {
+        writeReg(state, insn.dstReg, "low32", intVal(0, 1, null, null), arch);
+      }
+      return null;
+    }
+    // Acquire loads, exclusive loads, and LSE RMW ops observe concurrent memory: widen written
+    // GPRs to unknown values bounded only by operand width (`top` for 64-bit).
+    const bound =
+      insn.opWidth === 8
+        ? intVal(0, 0xff, null, null)
+        : insn.opWidth === 16
+          ? intVal(0, 0xffff, null, null)
+          : insn.opWidth === 32
+            ? intVal(0, 0xffffffff, null, null)
+            : topVal();
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const written = insn.writesRegs[i] as string;
+      writeReg(state, written, insn.opWidth === 64 ? "full64" : "low32", bound, arch);
+    }
     return null;
   }
 
