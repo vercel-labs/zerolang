@@ -50,6 +50,15 @@ export {
   type PackAppPayloadResult,
   type VerifyAppPayloadResult,
 } from "./app-payload.ts";
+export {
+  patchPinnedAppImage,
+  patchPinnedElfAppImage,
+  patchPinnedMachOAppImage,
+  patchPinnedPeAppImage,
+  verifyPinnedAppImage,
+  type AppImageFormat,
+  type PatchPinnedAppImageResult,
+} from "./app-image.ts";
 
 export {
   APPS_GATE_SCHEMA,
