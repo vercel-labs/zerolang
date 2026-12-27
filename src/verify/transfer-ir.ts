@@ -73,6 +73,7 @@ import {
   negateCondition,
   refineOnBranch,
   regMask,
+  syncRegRelations,
   syncWalks,
   writeReg,
   type StepInsnFn,
@@ -1096,6 +1097,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     const wMask = regMask(writtenRegs, arch);
     syncWalks(state, next, insn, wMask, arch);
     establishWalks(next, profile, arch, walkHints);
+    syncRegRelations(state, next, insn, wMask, arch);
 
     return { ok: true, state: normalizeState(next) };
   };
@@ -1676,6 +1678,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     const wMask = regMask(writtenRegs, arch);
     syncWalks(state, next, insn, wMask, arch);
     establishWalks(next, profile, arch, walkHints);
+    syncRegRelations(state, next, insn, wMask, arch);
 
     return { ok: true, state: normalizeState(next) };
   };

@@ -1,0 +1,11 @@
+0000: 48 89 f8             ; mov rax, rdi
+0003: 48 c1 e0 17          ; shl rax, 23
+0007: 48 d1 e8             ; shr rax, 1
+000a: 89 f1                ; mov ecx, esi
+000c: 81 e1 ff 03 00 00    ; and ecx, 0x3ff
+0012: c1 e1 0c             ; shl ecx, 12
+0015: 48 09 c8             ; or rax, rcx
+0018: 89 d1                ; mov ecx, edx
+001a: 81 e1 ff 0f 00 00    ; and ecx, 0xfff
+0020: 48 09 c8             ; or rax, rcx
+0023: c3                   ; ret

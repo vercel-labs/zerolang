@@ -894,6 +894,21 @@ export function checkReturnValue(
     );
   }
   if (ret.kind === "int") {
+    // A pointer the analysis bound to a verified region is an address, and an address is an
+    // unsigned 64-bit value: it satisfies a full-width unsigned integer return exactly as the
+    // unknown 64-bit value above did, with a stronger fact behind it. A narrower return still
+    // refuses it, because the address range is not inside the declared bound.
+    const addressRegion = isPtr(value) ? findRegionState(state, value.base) : null;
+    if (
+      addressRegion !== null &&
+      ret.width === 64 &&
+      !ret.signed &&
+      ret.min === 0 &&
+      ret.max === "profile.max_u64" &&
+      ret.max_param === undefined
+    ) {
+      return null;
+    }
     if (!isInt(value)) {
       return refuse(
         "return-value",

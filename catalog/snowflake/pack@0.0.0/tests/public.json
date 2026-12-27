@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "all_zero", "buffers": {}, "params": { "ts_ms": { "u64": "0x0" }, "node_id": 0, "seq": 0 }, "returns": { "id": { "u64": "0x0" } } },
+    { "name": "discord_example", "buffers": {}, "params": { "ts_ms": { "u64": "0x9c4196b04" }, "node_id": 32, "seq": 7 }, "returns": { "id": { "u64": "0x271065ac1020007" } } },
+    { "name": "max_fields", "buffers": {}, "params": { "ts_ms": { "u64": "0x1ffffffffff" }, "node_id": 1023, "seq": 4095 }, "returns": { "id": { "u64": "0x7fffffffffffffff" } } },
+    { "name": "masks_high_ts_bits", "buffers": {}, "params": { "ts_ms": { "u64": "0xffffffffffffffff" }, "node_id": 1023, "seq": 4095 }, "returns": { "id": { "u64": "0x7fffffffffffffff" } } },
+    { "name": "node_and_seq_only", "buffers": {}, "params": { "ts_ms": { "u64": "0x0" }, "node_id": 512, "seq": 1 }, "returns": { "id": { "u64": "0x200001" } } }
+  ]
+}

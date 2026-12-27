@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "epoch_min_preserves_payload", "buffers": { "buf": "deadbeef112233445566778899aabbccddeeff00" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "unix_sec": { "u64": "0x53724e00" } }, "returns": { "status": 0 }, "post": { "buf": "00000000112233445566778899aabbccddeeff00" } },
+    { "name": "official_spec_ts", "buffers": { "buf": "00000000b5a1cd34b5f99d1154fb6853345c9735" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "unix_sec": { "u64": "0x59dc45ef" } }, "returns": { "status": 0 }, "post": { "buf": "0669f7efb5a1cd34b5f99d1154fb6853345c9735" } },
+    { "name": "max_valid_unix", "buffers": { "buf": "00000000aabbccddeeff00112233445566778899" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "unix_sec": { "u64": "0x153724dff" } }, "returns": { "status": 0 }, "post": { "buf": "ffffffffaabbccddeeff00112233445566778899" } },
+    { "name": "below_epoch_unchanged", "buffers": { "buf": "deadbeef112233445566778899aabbccddeeff00" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "unix_sec": { "u64": "0x53724dff" } }, "returns": { "status": 1 }, "post": { "buf": "deadbeef112233445566778899aabbccddeeff00" } },
+    { "name": "above_max_unchanged", "buffers": { "buf": "deadbeef112233445566778899aabbccddeeff00" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "unix_sec": { "u64": "0x153724e00" } }, "returns": { "status": 1 }, "post": { "buf": "deadbeef112233445566778899aabbccddeeff00" } },
+    { "name": "unaligned_canary", "buffers": { "buf": "aa00000000112233445566778899aabbccddeeff00bb" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 20 }, "unix_sec": { "u64": "0x59dc45ef" } }, "returns": { "status": 0 }, "post": { "buf": "aa0669f7ef112233445566778899aabbccddeeff00bb" } }
+  ]
+}

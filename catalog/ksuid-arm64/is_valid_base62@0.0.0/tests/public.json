@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "valid": 0 } },
+    { "name": "min_ksuid", "buffers": { "buf": "303030303030303030303030303030303030303030303030303030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 27 }, "len": 27 }, "returns": { "valid": 1 } },
+    { "name": "official_example", "buffers": { "buf": "30756a74735963677653546c385041754164715759534d6e4c4f76" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 27 }, "len": 27 }, "returns": { "valid": 1 } },
+    { "name": "max_ksuid", "buffers": { "buf": "6157674550546c31746d65626673517a4650346278776779383056" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 27 }, "len": 27 }, "returns": { "valid": 1 } },
+    { "name": "short_26", "buffers": { "buf": "30756a74735963677653546c385041754164715759534d6e4c4f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 26 }, "len": 26 }, "returns": { "valid": 0 } },
+    { "name": "long_28", "buffers": { "buf": "30756a74735963677653546c385041754164715759534d6e4c4f7630" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 28 }, "len": 28 }, "returns": { "valid": 0 } },
+    { "name": "bad_hyphen", "buffers": { "buf": "30756a74735963677653546c385041754164715759534d6e4c2d76" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 27 }, "len": 27 }, "returns": { "valid": 0 } },
+    { "name": "bad_underscore", "buffers": { "buf": "30756a74735963677653546c385041754164715759534d6e4c5f76" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 27 }, "len": 27 }, "returns": { "valid": 0 } }
+  ]
+}
