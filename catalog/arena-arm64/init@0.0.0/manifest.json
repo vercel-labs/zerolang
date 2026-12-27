@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "arena-arm64/init",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1a560e932fc8db4a7c30dcaa14d81826fd58608893bb64df67c1145e9e1e02c9",
+    "aarch64/proof-card.md": "sha256:b245f0599cb99391f38ec30653a8bbf0c6828f16e20b8e43482a2dcd14d9c8ce",
+    "contract.json": "sha256:667243aaebeb2afb3a8c1636358456d02273f47808c72b93772518cfb854f38c",
+    "intent.md": "sha256:74a65bb00e425a6def83ac96e1b177281ae262d7b8dbf8bac99f7bced9eb081e",
+    "src/aarch64/init.hex": "sha256:cb4b7c43d7c01ae80f8d8fe1ebf94f8645f270144d59844e9e3c12d3bf9583be",
+    "tests/public.json": "sha256:7685d119b88c9c428ba9baa1297e1dc2f73058ad478a70fd8ddb19a0a557f49b"
+  },
+  "bundle_digest": "sha256:5a01f2b32cd1228d4279535312168e52b1fc1ff338faf21ab60cbb669aac1099",
+  "tests_digest": "sha256:9f88f08f08b8a6ecd4e12bad93a13ad33b5e34ca2e99946d29199b6c4bbd5f9c"
+}

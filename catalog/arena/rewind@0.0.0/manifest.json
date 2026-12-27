@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arena/rewind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0626d0e0b9321cf1ee1834d035423a5a9f8580dbd3bee21d9573658ec64355e5",
+    "intent.md": "sha256:58becbe2aa5c3535ba0d1ff637263e3e245094185ade228d74daec92052c9109",
+    "tests/public.json": "sha256:f28d1e627247c64a4685bfa889bfdf33a69fb4f0334630afe1badbf6f2801ee1",
+    "x86_64/code.hex": "sha256:44820645c8ae3795ecd9388391fa80527980c7946656aa316862693e4dc72224",
+    "x86_64/convention.md": "sha256:6633c06df6b80f46823560dc6fedaa4fad1115051927d799017258b72d07bed6",
+    "x86_64/proof-card.md": "sha256:61c61dc5f1af6399a1ba927847e2e224ae2c28d9e680b2706a66be757d1ce349"
+  },
+  "bundle_digest": "sha256:6c0f3be8e344c9300765d802cc618e786dd7ae9ee8b947ecb9f028dd454e95c8",
+  "tests_digest": "sha256:7eea97f659f26d052403c253dc8b6e07852acee600c589fdbb0936c4bcd86142"
+}
