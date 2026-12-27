@@ -34,6 +34,7 @@ import {
 import {
   verifyProofReceiptSeal,
   type ProofSealPayload,
+  type SolverProvenance,
 } from "./attestation.ts";
 import {
   checkCompleteVcs,
@@ -378,6 +379,14 @@ export function receiptToAssuranceInput(
   const solverMode = asString(objGet(root, "solver_mode")) ?? "";
   const solverBinarySha = asString(objGet(root, "solver_binary_sha256"));
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
+  const rawProv = asString(objGet(root, "solver_provenance"));
+  const solverProvenance: SolverProvenance | null =
+    rawProv === "compiled_pin" ||
+    rawProv === "local_self_pinned" ||
+    rawProv === "unpinned_path" ||
+    rawProv === "not_applicable"
+      ? rawProv
+      : null;
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const seal = asString(objGet(root, "seal"));
 
@@ -452,6 +461,7 @@ export function receiptToAssuranceInput(
       threads: threadsSeal,
       assumed_callees: assumedCalleesRes.callees,
       assumption_ledger: ledgerRes.ledger,
+      solver_provenance: solverProvenance,
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
   }

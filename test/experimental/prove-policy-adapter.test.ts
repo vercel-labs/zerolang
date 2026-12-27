@@ -7,6 +7,7 @@ import {
   type ProofPathCoverage,
   type ProofSealPayload,
   type ProofSubject,
+  type SolverProvenance,
 } from "../../src/experimental/prove/attestation.ts";
 import { evaluateProofReceiptPolicy } from "../../src/experimental/prove/policy-adapter.ts";
 import { computeQuerySetDigest, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
@@ -71,6 +72,7 @@ function sealFunctionalFixture(
     solver_mode: "single",
     solver_binary_sha256: sha,
     solver_trusted: true,
+    solver_provenance: overrides.solver_trusted === false ? "unpinned_path" : "local_self_pinned",
     secondary_solver: dualSolverQueries ? "bitwuzla" : null,
     secondary_solver_version: dualSolverQueries ? "0.11.1" : null,
     solved_query_set_sha256: querySetSha,
@@ -128,6 +130,7 @@ function sealFunctionalFixture(
     threads: null,
     assumed_callees: null,
     assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
+    solver_provenance: (rec.solver_provenance as SolverProvenance | null | undefined) ?? null,
   };
   rec.seal = computeProofReceiptSeal(payload, key);
   return JSON.stringify(rec);
@@ -331,6 +334,7 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
       solver_mode: "single",
       solver_binary_sha256: sha1,
       solver_trusted: true,
+      solver_provenance: extra.solver_trusted === false ? "unpinned_path" : "local_self_pinned",
       secondary_solver: "bitwuzla",
       secondary_solver_version: "0.11.1",
       solved_query_set_sha256: computeQuerySetDigest(queries),
@@ -368,6 +372,7 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
       threads: null,
       assumed_callees: null,
       assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
+      solver_provenance: (rec.solver_provenance as SolverProvenance | null | undefined) ?? null,
     };
     rec.seal = computeProofReceiptSeal(payload, TEST_KEY);
     return JSON.stringify(rec);
