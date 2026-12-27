@@ -1170,7 +1170,7 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
   // Security Review Finding 5 (at fdff779b): spec `load` offsets MUST check declared pointer span
   // and 65-bit linear-memory address definedness BEFORE narrowing u64 -> 32!
   {
-    const modNoopPtr = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    const modNoopPtr = makeMod([{ params: [0x7f, 0x7e], results: [] }], [], []);
     // (a) `load_u8(p, 0x100000000) == load_u8(p, 0)` previously truncated 0x100000000 to 0 and FALSELY PROVED!
     const spLoadHi = parseAndValidateSpec(
       JSON.stringify({
@@ -1336,7 +1336,7 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
   // Security Review Finding 1 (MED at 41ae2c52): arithmetic `spanExpr` (`4 * n`) imported from a contract
   // MUST be enforced on spec `load` and `frame_outside` (matching `evalSpanExpr` in `eval.ts`)!
   {
-    const modNoopSpan = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    const modNoopSpan = makeMod([{ params: [0x7f, 0x7e], results: [] }], [], []);
     const mkSpanSpec = (ensures: unknown[]) => ({
       schema: "zerolang-spec-v1" as const,
       params: [
@@ -1464,7 +1464,7 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
   // comparisons MUST memoize shared span subterms and enforce `termBudget` BEFORE allocating hundreds
   // of MiB, failing closed promptly with `prove-term-budget` and bounded heap growth!
   {
-    const modNoopSpan = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    const modNoopSpan = makeMod([{ params: [0x7f, 0x7e], results: [] }], [], []);
     // Build a depth-24 DAG-like `spanExpr`: `add(s_{k-1}, s_{k-1})` (only 25 JSON nodes; previously 2^24 > 16M chars per load!).
     let deepSpan: Record<string, unknown> = { op: "param", name: "n" };
     for (let d = 0; d < 24; d++) {

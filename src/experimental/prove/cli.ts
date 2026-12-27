@@ -157,9 +157,11 @@ import {
 } from "./solver.ts";
 import {
   attestSolverBinary,
+  buildProofAssumptionLedger,
   buildProofSubject,
   routineOnlyPathCoverage,
   trySealProofReceipt,
+  type ProofAssumptionEntry,
   type ProofPathCoverage,
   type ProofSubject,
 } from "./attestation.ts";
@@ -2124,6 +2126,7 @@ type PreparedProve =
       lowering: string;
       irSchema: string | null;
       threadsReceipt: ThreadsReceiptFields | null;
+      assumptionLedger: readonly ProofAssumptionEntry[];
       havocReplayBytes: readonly number[] | null;
       havocReplayFuncIndex: number | null;
       proofMode: "full" | "functional" | "side-channel";
@@ -3413,6 +3416,11 @@ function prepareProve(
     });
     const scPathCoverage = routineOnlyPathCoverage();
     const scLowering = "static-taint-v1";
+    const scAssumptionLedger = buildProofAssumptionLedger({
+      target,
+      sideChannelChecked: true,
+      fpModel: null,
+    });
     const scSeal = trySealProofReceipt({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: scLowering,
@@ -3438,6 +3446,7 @@ function prepareProve(
       side_channel: scReceipt,
       subject: scSubject,
       path_coverage: scPathCoverage,
+      assumption_ledger: scAssumptionLedger,
     });
     const payload =
       profileScope(profile.id) === "verify-only"
@@ -3482,6 +3491,7 @@ function prepareProve(
             side_channel: scReceipt,
             subject: scSubject,
             path_coverage: scPathCoverage,
+            assumption_ledger: scAssumptionLedger,
             seal: scSeal,
           })
         : JSON.stringify({
@@ -3523,6 +3533,7 @@ function prepareProve(
             side_channel: scReceipt,
             subject: scSubject,
             path_coverage: scPathCoverage,
+            assumption_ledger: scAssumptionLedger,
             seal: scSeal,
           });
     return donePrep(jsonOut(EXIT_OK, payload));
@@ -3936,6 +3947,11 @@ function prepareProve(
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
           subject: proofSubject,
           path_coverage: pathCoverage,
+          assumption_ledger: buildProofAssumptionLedger({
+            target,
+            sideChannelChecked: proofMode !== "functional" && hasSecrets,
+            fpModel,
+          }),
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
           ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
@@ -4199,6 +4215,11 @@ function prepareProve(
             side_channel: buildSideChannelReceipt("proved"),
             subject: proofSubject,
             path_coverage: pathCoverage,
+            assumption_ledger: buildProofAssumptionLedger({
+              target,
+              sideChannelChecked: proofMode !== "functional" && hasSecrets,
+              fpModel,
+            }),
             // Cache hits never mint a fresh evaluator seal; gate-grade proof credit requires
             // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
             seal: null,
@@ -4217,6 +4238,11 @@ function prepareProve(
     lowering,
     irSchema,
     threadsReceipt,
+    assumptionLedger: buildProofAssumptionLedger({
+      target,
+      sideChannelChecked: proofMode !== "functional" && hasSecrets,
+      fpModel,
+    }),
     havocReplayBytes: threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc" ? routineBytes : null,
     havocReplayFuncIndex:
       threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc"
@@ -4399,6 +4425,7 @@ function formatProveBatch(
         path_coverage: resolvedPathCoverage,
         threads: prep.threadsReceipt !== null ? { ...prep.threadsReceipt } : null,
         assumed_callees: prep.assumedCallees,
+        assumption_ledger: prep.assumptionLedger,
       })
     : null;
   return jsonOut(
@@ -4444,6 +4471,7 @@ function formatProveBatch(
       side_channel: sideChannelReceipt,
       subject: prep.subject,
       path_coverage: resolvedPathCoverage,
+      assumption_ledger: prep.assumptionLedger,
       seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),

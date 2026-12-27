@@ -135,6 +135,20 @@
         "truncated": { "type": "boolean" }
       }
     },
+    "assumption_ledger_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "attested", "summary"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "category": {
+          "type": "string",
+          "enum": ["platform", "model_exclusion", "hardware_timing", "fp_env"]
+        },
+        "attested": { "type": "boolean" },
+        "summary": { "type": "string", "minLength": 1 }
+      }
+    },
     "vc_report": {
       "type": "object",
       "additionalProperties": false,
@@ -453,6 +467,11 @@
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
         "subject": { "$ref": "#/$defs/proof_subject" },
         "path_coverage": { "$ref": "#/$defs/proof_path_coverage" },
+        "assumption_ledger": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/assumption_ledger_entry" }
+        },
         "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
         "message": { "type": "string" },
         "hint": { "type": "string" },
@@ -622,6 +641,11 @@
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
         "subject": { "$ref": "#/$defs/proof_subject" },
         "path_coverage": { "$ref": "#/$defs/proof_path_coverage" },
+        "assumption_ledger": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/assumption_ledger_entry" }
+        },
         "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
         "experimental": { "const": "prove" }
       }

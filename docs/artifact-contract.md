@@ -1491,6 +1491,28 @@ refused as `cov-empty-target`.
     any declared dependency is not already placed in the project. `placementTargets` checks
     every placed bundle's declared `deps.json` on every verification pass and populates
     `CallTarget.callees` so inter-range DAG acyclicity enforces bundle dependencies too.
+- Streaming ISA profiles and `zerolang-contract-v2` status/step ABI extensions:
+  - `zerolang-stream-v1` (`linux-x86_64`) branches above `zerolang-func-v3` and
+    `zerolang-stream-arm64-v1` (`linux-aarch64`) branches above `zerolang-func-arm64-v2`,
+    expanding verified input spans to `maxInputBytes = 65536` (`64 KiB`), local stack frames to
+    `maxStackBytes = 1024`, and induction widening to `widenCap = 131072` while keeping all
+    frozen v1/v2/v3 profiles unchanged and admitting no vector opcodes.
+  - `zerolang-contract-v2` accepts optional top-level `status_abi` (`"raw" | "errno" |
+    "library_status_v1"`) and `step_contract` (`{ api_shape, state_reg, state_bytes,
+    state_align, state_version }`). Both fields are refused on `zerolang-contract-v1`.
+  - Under `status_abi: "library_status_v1"`, `abi.returns[0]` must be a signed 64-bit integer
+    whose `min` lies in `-0x100FF..-0x10000` (`-65791..-65536`) and whose `max >= 0`, strictly
+    disjoint from Linux `-errno` (`-4095..-1`). Frozen codes: `STATUS_OK = 0`,
+    `ERR_OVERFLOW = -0x10001`, `ERR_SYNTAX = -0x10002`, `ERR_TRUNCATED = -0x10003`,
+    `ERR_INVALID_ARG = -0x10004`, `ERR_NOT_FOUND = -0x10005`, `ERR_WOULD_BLOCK = -0x10006`,
+    `ERR_AUTH_FAILED = -0x10007`, `ERR_IO = -0x10008`, `STATUS_NEED_INPUT = -0x10009`,
+    `STATUS_HAVE_OUTPUT = -0x1000A`, `STATUS_EOF = -0x1000B`, `STATUS_CANCELLED = -0x1000C`.
+    Full-width 64-bit parsed values travel in a secondary register or caller-owned output pointer.
+  - Under `step_contract`, `api_shape` must be `"sans_io_step"`, `"stateful_init"`, or
+    `"stateful_finish"`, `state_reg` must reference a declared non-nullable `"readwrite"` pointer
+    parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
+    (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
+    `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
 - Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
   dependent-closure inspection (`zero catalog dependents`):
   - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
