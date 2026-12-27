@@ -1491,5 +1491,14 @@ refused as `cov-empty-target`.
     any declared dependency is not already placed in the project. `placementTargets` checks
     every placed bundle's declared `deps.json` on every verification pass and populates
     `CallTarget.callees` so inter-range DAG acyclicity enforces bundle dependencies too.
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (starting with
+  `native/app-template-macos.m` for `darwin-aarch64`):
+  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
+    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
+    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Compiled host templates are runtime lab equipment (never guest code), built from audited
+    source with zero third-party dependencies and zero binaries committed to git, pinned by
+    SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
+    and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
 
 

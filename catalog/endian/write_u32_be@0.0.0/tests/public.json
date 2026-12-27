@@ -1,0 +1,165 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "dst": "a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 0
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "00000000"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "dst": "a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 1
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "00000001"
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "dst": "a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 2147483648
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "80000000"
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "dst": "00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 4294967295
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "ffffffff"
+      }
+    },
+    {
+      "name": "ordered_bytes",
+      "buffers": {
+        "dst": "55555555"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 16909060
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "01020304"
+      }
+    },
+    {
+      "name": "deadbeef",
+      "buffers": {
+        "dst": "00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "value": 3735928559
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "deadbeef"
+      }
+    },
+    {
+      "name": "unaligned_canary_1",
+      "buffers": {
+        "dst": "ff00000000aa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 4
+        },
+        "value": 305419896
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "ff12345678aa"
+      }
+    },
+    {
+      "name": "unaligned_canary_3",
+      "buffers": {
+        "dst": "1122330000000044"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 3,
+          "len": 4
+        },
+        "value": 2695938256
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "112233a0b0c0d044"
+      }
+    }
+  ]
+}

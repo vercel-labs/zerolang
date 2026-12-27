@@ -2028,6 +2028,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "rely_guarantee_sha256",
   "assumptions",
   "assumed_callees",
+  "assumption_ledger",
 ];
 
 const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
@@ -2703,6 +2704,51 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       const k = THREADS_ONLY_RECEIPT_KEYS[i] as string;
       if (objGet(root, k) !== null) {
         return { ok: false, code: "receipt-invalid", message: `field '${k}' is only allowed on wasm*-threads-v1 lowerings` };
+      }
+    }
+  }
+
+  const ledgerVal = objGet(root, "assumption_ledger");
+  if (ledgerVal !== null) {
+    const ledgerArr = asArr(ledgerVal);
+    if (ledgerArr === null || ledgerArr.length === 0) {
+      return { ok: false, code: "receipt-invalid", message: "assumption_ledger must be a non-empty array" };
+    }
+    for (let i = 0; i < ledgerArr.length; i++) {
+      const entry = asObj(ledgerArr[i] ?? null);
+      if (entry === null) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}] must be an object` };
+      }
+      const badEntry = checkAllowedKeys(
+        entry,
+        ["id", "category", "attested", "summary"],
+        `assumption_ledger[${String(i)}]`,
+      );
+      if (badEntry !== null) return { ok: false, code: "receipt-invalid", message: badEntry };
+      const eid = asString(objGet(entry, "id"));
+      const ecat = asString(objGet(entry, "category"));
+      const eattested = asBool(objGet(entry, "attested"));
+      const esum = asString(objGet(entry, "summary"));
+      if (eid === null || eid.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].id must be a non-empty string` };
+      }
+      if (
+        ecat !== "platform" &&
+        ecat !== "model_exclusion" &&
+        ecat !== "hardware_timing" &&
+        ecat !== "fp_env"
+      ) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `assumption_ledger[${String(i)}].category must be platform, model_exclusion, hardware_timing, or fp_env`,
+        };
+      }
+      if (eattested === null) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].attested must be a boolean` };
+      }
+      if (esum === null || esum.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].summary must be a non-empty string` };
       }
     }
   }

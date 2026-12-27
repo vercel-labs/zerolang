@@ -1,0 +1,6 @@
+; endian-arm64/write_u64_be (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = dst (writable span >= 8, align 1), x1 = value (u64) -> x0 = 8
+0000: 22 0c c0 da ; rev x2, x1
+0004: 02 00 00 f9 ; str x2, [x0]
+0008: 00 01 80 d2 ; movz x0, #8
+000c: c0 03 5f d6 ; ret
