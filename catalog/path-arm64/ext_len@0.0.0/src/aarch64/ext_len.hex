@@ -1,0 +1,22 @@
+; path-arm64/ext_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = byte length of final component extension (incl. '.'), or 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: e4 03 01 aa  ; mov x4, x1
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: c2 01 00 54  ; b.hs done
+0014: 05 68 62 38  ; ldrb w5, [x0, x2]
+0018: bf bc 00 71  ; cmp w5, #0x2f
+001c: 81 00 00 54  ; b.ne not_slash
+0020: e4 03 01 aa  ; mov x4, x1
+0024: 43 04 00 91  ; add x3, x2, #1
+0028: 06 00 00 14  ; b next
+002c: bf b8 00 71  ; not_slash: cmp w5, #0x2e
+0030: 81 00 00 54  ; b.ne next
+0034: 5f 00 03 eb  ; cmp x2, x3
+0038: 49 00 00 54  ; b.ls next
+003c: e4 03 02 aa  ; mov x4, x2
+0040: 42 04 00 91  ; next: add x2, x2, #1
+0044: f2 ff ff 17  ; b loop
+0048: 20 00 04 cb  ; done: sub x0, x1, x4
+004c: c0 03 5f d6  ; ret
