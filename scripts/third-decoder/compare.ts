@@ -132,6 +132,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
         }
       }
     }
+    if (insn.opName === "mulx" && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+      out.push(registerOperand(insn.ctrlReg, insn.opWidth));
+    }
     if (insn.srcReg !== null) {
       const src1Width =
         insn.srcReg.startsWith("zmm")

@@ -1157,7 +1157,6 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vpermilpd", opClass: "avx_fp", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x04, pp: 1, w: 0, mnemonic: "vpermilps", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x05, pp: 1, w: 0, mnemonic: "vpermilpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
-  { map: 3, opcode: 0x00, pp: 1, w: 1, mnemonic: "vpermq", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 256 },
   { map: 3, opcode: 0x01, pp: 1, w: 1, mnemonic: "vpermpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 256 },
   { map: 3, opcode: 0x06, pp: 1, w: 0, mnemonic: "vperm2f128", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 256 },
   { map: 3, opcode: 0x18, pp: 1, w: 0, mnemonic: "vinsertf128", opClass: "avx_fp", layout: "insert128", encoding: "vex", ll: 256 },
@@ -4952,6 +4951,25 @@ export function decodeOneX64(bytes: readonly number[], offset: number = 0): Deco
   if (rexProblem !== "") {
     return failure("opcode-not-allowed", offset, bytes, rexProblem);
   }
+  for (let pi = offset; pi < offset + insn.length; pi++) {
+    const pb = bytes[pi] as number;
+    if (pb === 0x64 || pb === 0x65) {
+      if (insn.memAccess.length === 0) {
+        return failure(
+          "opcode-not-allowed",
+          offset,
+          bytes,
+          "segment prefix requires a memory operand",
+        );
+      }
+      insn.segPrefix = pb === 0x64 ? "fs" : "gs";
+      break;
+    }
+    if (pb === 0x66 || pb === 0x67 || pb === 0x2e || pb === 0xf3 || pb === 0xf2 || pb === 0xf0 || (pb >= 0x40 && pb <= 0x4f)) {
+      continue;
+    }
+    break;
+  }
   return { ok: true, insn };
 }
 
@@ -4973,25 +4991,6 @@ export function decodeLeaf(bytes: readonly number[], maxInsns?: number): DecodeR
       return one;
     }
     const insn = one.insn;
-    for (let pi = offset; pi < offset + insn.length; pi++) {
-      const pb = bytes[pi] as number;
-      if (pb === 0x64 || pb === 0x65) {
-        if (insn.memAccess.length === 0) {
-          return failure(
-            "opcode-not-allowed",
-            offset,
-            bytes,
-            "segment prefix requires a memory operand",
-          );
-        }
-        insn.segPrefix = pb === 0x64 ? "fs" : "gs";
-        break;
-      }
-      if (pb === 0x66 || pb === 0x67 || pb === 0x2e || pb === 0xf3 || pb === 0xf2 || pb === 0xf0 || (pb >= 0x40 && pb <= 0x4f)) {
-        continue;
-      }
-      break;
-    }
     insns.push(insn);
     offset += one.insn.length;
   }
