@@ -110,6 +110,7 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
       "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
       "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
       "vperm2i128", "vpermq", "vpermd", "vinserti128",
     ],
   },
@@ -123,7 +124,6 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vpmaddubsw", "vpsadbw", "vpabsb", "vpabsw", "vpabsd", "vpavgb", "vpavgw",
     ],
   },
-  { opClass: "avx_pack", prefixes: ["vpacksswb", "vpackssdw", "vpackuswb", "vpackusdw"] },
   {
     opClass: "avx_shift",
     prefixes: [
