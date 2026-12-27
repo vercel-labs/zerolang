@@ -373,7 +373,7 @@ export function validateGpuCommandStream(
   let inPass = false;
   let boundPipeKind = 0;
   let boundPipeId = 0;
-  const boundVbs = new Map<number, number>();
+  const boundVbs = new Map<number, { readonly resId: number; readonly offset: number; readonly stride: number }>();
   let cmdIdx = 0;
   let drawCount = 0;
   let passCount = 0;
@@ -416,11 +416,12 @@ export function validateGpuCommandStream(
       const resId = dv.getUint32(pos + 8, true);
       const dstOff = dv.getUint32(pos + 12, true);
       const byteLen = dv.getUint32(pos + 16, true);
-      const padded = (byteLen + 3) & ~3;
+      if (byteLen > GPU_LIMITS.MAX_STREAM_BYTES) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "UPLOAD_BUFFER length exceeds stream limit" };
+      const padded = Math.ceil(byteLen / 4) * 4;
       if (payloadBytes !== 16 + padded) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "UPLOAD_BUFFER payload mismatch" };
       const res = shadow.get(resId);
       if (res === undefined || res.kind !== "buffer") return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `unknown buffer ${String(resId)}` };
-      if (dstOff + byteLen > res.byteSize) return { ok: false, code: "gpu-buffer-oob", offset: pos, message: "UPLOAD_BUFFER exceeds buffer bounds" };
+      if (dstOff > res.byteSize || byteLen > res.byteSize - dstOff) return { ok: false, code: "gpu-buffer-oob", offset: pos, message: "UPLOAD_BUFFER exceeds buffer bounds" };
     } else if (op === GPU_CMD.DESTROY_RESOURCE) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "DESTROY_RESOURCE forbidden inside render pass" };
       if (payloadBytes !== 8) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "DESTROY_RESOURCE expects 8 B payload" };
@@ -462,13 +463,18 @@ export function validateGpuCommandStream(
       const pipeId = dv.getUint32(pos + 8, true);
       const stageFlags = dv.getUint32(pos + 12, true);
       const srcLen = dv.getUint32(pos + 16, true);
-      const padded = (srcLen + 3) & ~3;
-      if (srcLen === 0 || srcLen > GPU_LIMITS.MAX_SHADER_SOURCE_BYTES || payloadBytes !== 16 + padded || (stageFlags & ~0x3) !== 0 || stageFlags === 0) {
+      if (srcLen === 0 || srcLen > GPU_LIMITS.MAX_SHADER_SOURCE_BYTES || (stageFlags & ~0x3) !== 0 || stageFlags === 0) {
         return { ok: false, code: "gpu-shader-desc-invalid", offset: pos, message: "invalid custom shader pipeline descriptor" };
+      }
+      const padded = Math.ceil(srcLen / 4) * 4;
+      if (payloadBytes !== 16 + padded) {
+        return { ok: false, code: "gpu-shader-desc-invalid", offset: pos, message: "invalid custom shader pipeline payload length" };
       }
       if (pipeId === 0 || shadow.has(pipeId)) return { ok: false, code: "gpu-resource-id-invalid", offset: pos, message: `invalid or duplicate pipeline id ${String(pipeId)}` };
       if (shadow.size >= GPU_LIMITS.MAX_RESOURCES) return { ok: false, code: "gpu-resource-quota-exceeded", offset: pos, message: "resource quota exceeded" };
+      if (curMem + srcLen > maxMem) return { ok: false, code: "gpu-mem-quota-exceeded", offset: pos, message: "GPU memory budget exceeded by shader pipeline" };
       shadow.set(pipeId, { kind: "pipeline", byteSize: srcLen, usage: stageFlags, width: 0, height: 0, fmt: 0 });
+      curMem += srcLen;
       shaderBytesAdded += srcLen;
     } else if (op === GPU_CMD.BEGIN_PASS) {
       if (inPass) return { ok: false, code: "gpu-pass-nested", offset: pos, message: "nested render pass is forbidden" };
@@ -477,6 +483,9 @@ export function validateGpuCommandStream(
       if (targetId !== 0) {
         const t = shadow.get(targetId);
         if (t === undefined || t.kind !== "texture2d") return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `unknown render target texture ${String(targetId)}` };
+        if (t.fmt !== GPU_TEX_FMT.BGRA8_UNORM_SRGB && t.fmt !== GPU_TEX_FMT.RGBA8_UNORM) {
+          return { ok: false, code: "gpu-texture-fmt-invalid", offset: pos, message: "render pass color target must be BGRA8_UNORM_SRGB or RGBA8_UNORM" };
+        }
       }
       inPass = true;
       boundPipeKind = 0;
@@ -518,7 +527,7 @@ export function validateGpuCommandStream(
       if (slot >= 4 || stride === 0 || stride > 256 || buf === undefined || buf.kind !== "buffer" || (buf.usage & GPU_BUF_USAGE.VERTEX) === 0 || off >= buf.byteSize) {
         return { ok: false, code: "gpu-vertex-binding-invalid", offset: pos, message: "invalid vertex buffer binding" };
       }
-      boundVbs.set(slot, resId);
+      boundVbs.set(slot, { resId, offset: off, stride });
     } else if (op === GPU_CMD.DRAW) {
       if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "DRAW requires an active render pass" };
       if (boundPipeKind === 0 || boundPipeId === 0) return { ok: false, code: "gpu-no-pipeline-bound", offset: pos, message: "DRAW requires a bound pipeline" };
@@ -528,6 +537,19 @@ export function validateGpuCommandStream(
       const firstV = dv.getUint32(pos + 16, true);
       if (vCount === 0 || vCount > GPU_LIMITS.MAX_VERTICES_PER_DRAW || iCount === 0 || iCount > GPU_LIMITS.MAX_INSTANCES_PER_DRAW || firstV > GPU_LIMITS.MAX_VERTICES_PER_DRAW) {
         return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "DRAW vertex/instance count exceeds quota" };
+      }
+      // Every bound vertex buffer MUST contain `[offset, offset + (firstVertex + vertexCount) * stride)`!
+      for (const [, vb] of boundVbs) {
+        const buf = shadow.get(vb.resId);
+        const endByte = vb.offset + (firstV + vCount) * vb.stride;
+        if (buf === undefined || endByte > buf.byteSize) {
+          return {
+            ok: false,
+            code: "gpu-vertex-oob",
+            offset: pos,
+            message: `DRAW vertex range [${String(firstV)}, ${String(firstV + vCount)}) * stride ${String(vb.stride)} + ${String(vb.offset)} exceeds bound buffer ${String(vb.resId)} (${String(buf?.byteSize ?? 0)} B)`,
+          };
+        }
       }
       drawCount += 1;
       if (drawCount > GPU_LIMITS.MAX_DRAWS_PER_SUBMIT) {
@@ -652,6 +674,7 @@ export class GpuNullBackend {
     let activeTarget: Uint8Array = this.swapchainPixels;
     let activeW = this.swapchainW;
     let activeH = this.swapchainH;
+    let activeFmt: number = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
     let boundPipeKind = 0;
     let boundPipeId = 0;
 
@@ -689,6 +712,7 @@ export class GpuNullBackend {
         const len = dv.getUint32(pos + 16, true);
         const src = stream.slice(pos + 20, pos + 20 + len);
         this.resources.set(id, { id, kind: "pipeline", byteSize: len, usage: stage, width: 0, height: 0, fmt: 0, data: src });
+        this.liveMemBytes += len;
         this.totalShaderBytes += len;
       } else if (op === GPU_CMD.BEGIN_PASS) {
         const tid = dv.getUint32(pos + 8, true);
@@ -697,20 +721,24 @@ export class GpuNullBackend {
           activeTarget = this.swapchainPixels;
           activeW = this.swapchainW;
           activeH = this.swapchainH;
+          activeFmt = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
         } else {
           const t = this.resources.get(tid)!;
           activeTarget = t.data;
           activeW = t.width;
           activeH = t.height;
+          activeFmt = t.fmt;
         }
+        // `clear` is canonical `0xAARRGGBB`; store bytes in the target's exact channel order!
         const b = clear & 0xff;
         const g = (clear >>> 8) & 0xff;
         const r = (clear >>> 16) & 0xff;
         const a = (clear >>> 24) & 0xff;
+        const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
         for (let p = 0; p < activeTarget.length; p += 4) {
-          activeTarget[p] = b;
+          activeTarget[p] = isRgba ? r : b;
           activeTarget[p + 1] = g;
-          activeTarget[p + 2] = r;
+          activeTarget[p + 2] = isRgba ? b : r;
           activeTarget[p + 3] = a;
         }
       } else if (op === GPU_CMD.BIND_PIPELINE) {
@@ -719,13 +747,17 @@ export class GpuNullBackend {
       } else if (op === GPU_CMD.DRAW) {
         const vCount = dv.getUint32(pos + 8, true);
         const frameSeed = (this.framesPresented + 1) * 31 + boundPipeKind * 17 + boundPipeId * 7 + vCount;
-        // Deterministic non-blank animated pattern for built-in/custom reference draws!
+        const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
+        // Deterministic non-blank animated pattern honoring target channel order (`RGBA8` vs `BGRA8`)!
         for (let y = 0; y < activeH; y++) {
           for (let x = 0; x < activeW; x++) {
             const p = (y * activeW + x) * 4;
-            activeTarget[p] = (x * 4 + frameSeed) & 0xff;
-            activeTarget[p + 1] = (y * 4 + frameSeed * 3) & 0xff;
-            activeTarget[p + 2] = ((x ^ y) * 5 + frameSeed) & 0xff;
+            const b = (x * 4 + frameSeed) & 0xff;
+            const g = (y * 4 + frameSeed * 3) & 0xff;
+            const r = ((x ^ y) * 5 + frameSeed) & 0xff;
+            activeTarget[p] = isRgba ? r : b;
+            activeTarget[p + 1] = g;
+            activeTarget[p + 2] = isRgba ? b : r;
             activeTarget[p + 3] = 0xff;
           }
         }

@@ -37,10 +37,10 @@ test("host-abi-gpu-v1 profile locks exactly 4 slots (47..50), <=4 register args 
 test("valid-corpus acceptance: null backend renders non-blank animated built-in 3D/2D frames, supports readback, custom shader opt-in, and device-loss recovery", () => {
   const gpu = new GpuNullBackend(32, 32);
 
-  // Frame 0: create vertex+readback buffer, upload bytes, create offscreen texture, draw OCEAN_WAVE_3D to swapchain, present!
+  // Frame 0: create vertex+readback buffer (640 B >= 36 * 16 B stride), upload bytes, create offscreen textures, draw OCEAN_WAVE_3D to swapchain, present!
   const verts = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   const s0 = new GpuCommandStreamBuilder()
-    .createBuffer(1, 64, GPU_BUF_USAGE.VERTEX | GPU_BUF_USAGE.READBACK)
+    .createBuffer(1, 640, GPU_BUF_USAGE.VERTEX | GPU_BUF_USAGE.READBACK)
     .uploadBuffer(1, 0, verts)
     .createTexture2D(2, 16, 16, GPU_TEX_FMT.BGRA8_UNORM_SRGB)
     .beginPass(0, 0xff102030)
@@ -55,7 +55,7 @@ test("valid-corpus acceptance: null backend renders non-blank animated built-in 
   if (!r0.ok) return;
   assert.equal(r0.framesPresented, 1);
   assert.equal(r0.totalShaderBytes, 0);
-  assert.equal(r0.liveMemBytes, 64 + 16 * 16 * 4);
+  assert.equal(r0.liveMemBytes, 640 + 16 * 16 * 4);
 
   // Non-blank check + synchronous readback byte-for-byte identity!
   const px0 = gpu.getSwapchainPixels();
@@ -82,7 +82,24 @@ test("valid-corpus acceptance: null backend renders non-blank animated built-in 
   if (!r1.ok) return;
   assert.equal(r1.framesPresented, 2);
   assert.notEqual(r1.swapchainSha256, r0.swapchainSha256, "animated frames must advance");
-  assert.equal(r1.liveMemBytes, 64, "destroyed texture memory released");
+  assert.equal(r1.liveMemBytes, 640, "destroyed texture memory released");
+
+  // `r5064512876`: RGBA8_UNORM vs BGRA8_UNORM_SRGB preserve exact R/G/B/A channel order on clear and draw!
+  const sFmt = new GpuCommandStreamBuilder()
+    .createTexture2D(3, 2, 2, GPU_TEX_FMT.RGBA8_UNORM)
+    .createTexture2D(4, 2, 2, GPU_TEX_FMT.BGRA8_UNORM_SRGB)
+    .beginPass(3, 0xff112233) // A=0xff, R=0x11, G=0x22, B=0x33
+    .endPass()
+    .beginPass(4, 0xff112233)
+    .endPass()
+    .build();
+  const rFmt = gpu.submit(sFmt);
+  assert.equal(rFmt.ok, true, rFmt.ok ? "" : rFmt.message);
+  const rgbaPx = gpu.readbackResource(3);
+  const bgraPx = gpu.readbackResource(4);
+  assert.ok(rgbaPx !== null && bgraPx !== null);
+  assert.deepEqual(Array.from(rgbaPx.subarray(0, 4)), [0x11, 0x22, 0x33, 0xff], "RGBA8_UNORM must store R,G,B,A");
+  assert.deepEqual(Array.from(bgraPx.subarray(0, 4)), [0x33, 0x22, 0x11, 0xff], "BGRA8_UNORM_SRGB must store B,G,R,A");
 
   // Device-loss recovery: returns gpu-device-lost until resetAfterDeviceLoss(), then cleanly renders again!
   gpu.triggerDeviceLoss();
@@ -201,6 +218,35 @@ test("invalid-corpus rejection: 15 adversarial streams fail closed atomically wi
         .uploadBuffer(77, 28, new Uint8Array(8))
         .build(),
       code: "gpu-buffer-oob",
+    },
+    {
+      name: "DRAW exceeds bound vertex buffer range (`r5064512874`)",
+      stream: new GpuCommandStreamBuilder()
+        .beginPass(0, 0)
+        .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.SOLID_QUAD_2D)
+        .bindVertexBuffer(0, 1, 0, 16)
+        .draw(5, 1, 0) // 5 * 16 = 80 > 64 B buffer
+        .endPass()
+        .build(),
+      code: "gpu-vertex-oob",
+    },
+    {
+      name: "UPLOAD_BUFFER 32-bit padding wrap (0xffffffff)",
+      stream: (() => {
+        const b = new GpuCommandStreamBuilder().uploadBuffer(1, 0, new Uint8Array(0)).build();
+        new DataView(b.buffer).setUint32(16 + 16, 0xffffffff, true);
+        return b;
+      })(),
+      code: "gpu-cmd-length-invalid",
+    },
+    {
+      name: "BEGIN_PASS targeting DEPTH32_FLOAT refused as color attachment",
+      stream: new GpuCommandStreamBuilder()
+        .createTexture2D(88, 4, 4, GPU_TEX_FMT.DEPTH32_FLOAT)
+        .beginPass(88, 0)
+        .endPass()
+        .build(),
+      code: "gpu-texture-fmt-invalid",
     },
   ];
 
