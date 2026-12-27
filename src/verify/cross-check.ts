@@ -187,24 +187,49 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
-const CLASS_OF_MNEMONIC_MEMO: Map<string, Map<string, string>> = new Map();
+const CLASS_OF_ORACLE_MEMO: Map<string, string> = new Map();
 const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
-let classOfMnemonicMemoSize = 0;
 
-function computeClassOfMnemonic(lower: string, opClass: string): string {
+/**
+ * Classifies an x86-64 oracle instruction purely from the oracle's own output
+ * `(mnemonic, operands, bytesHex)` without conditioning on our primary decoder's `opClass`.
+ * Fails closed (`""`) on empty/blank mnemonics.
+ */
+export function classifyOracleX64Mnemonic(
+  mnemonic: string,
+  operands: string = "",
+  bytesHex: string = "",
+): string {
+  const lower = mnemonic.trim().toLowerCase();
+  if (lower.length === 0) {
+    return "";
+  }
+  const opsLower = operands.toLowerCase();
+  const isEvex =
+    bytesHex.trim().toLowerCase().startsWith("62") ||
+    opsLower.includes("zmm") ||
+    opsLower.includes("{k") ||
+    opsLower.includes("{z}");
+  const hasXmm = opsLower.includes("xmm");
+  const cacheKey = `${lower}|${isEvex ? "E" : "V"}|${hasXmm ? "X" : "S"}`;
+  const cached = CLASS_OF_ORACLE_MEMO.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   let bestClass = lower;
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
-    if (entry.opClass === "jcc" && opClass === "jmp") {
+    if (entry.opClass.startsWith("avx_") && isEvex) {
       continue;
     }
-    if (entry.opClass.startsWith("avx_") && opClass.startsWith("evex_")) {
+    if (entry.opClass.startsWith("evex_") && !isEvex) {
       continue;
     }
-    if (entry.opClass.startsWith("evex_") && opClass.startsWith("avx_")) {
+    if (entry.opClass === "string" && hasXmm) {
       continue;
     }
-    if (entry.opClass.startsWith("sse_") && opClass === "string") {
+    if (entry.opClass.startsWith("sse_") && !hasXmm && (lower === "movsd" || lower === "cmpsd" || lower === "movsb" || lower === "movsw" || lower === "movsq")) {
       continue;
     }
     for (const prefix of entry.prefixes) {
@@ -214,30 +239,20 @@ function computeClassOfMnemonic(lower: string, opClass: string): string {
       }
     }
   }
+  if (CLASS_OF_ORACLE_MEMO.size < MAX_MNEMONIC_MEMO_ENTRIES) {
+    CLASS_OF_ORACLE_MEMO.set(cacheKey, bestClass);
+  }
   return bestClass;
 }
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
-  if (mnemonic.length === 0) {
-    return opClass;
+  const lower = mnemonic.trim().toLowerCase();
+  if (lower.length === 0) {
+    return "";
   }
-  let byOpClass = CLASS_OF_MNEMONIC_MEMO.get(mnemonic);
-  if (byOpClass !== undefined) {
-    const cached = byOpClass.get(opClass);
-    if (cached !== undefined) {
-      return cached;
-    }
-  }
-  const result = computeClassOfMnemonic(mnemonic.toLowerCase(), opClass);
-  if (classOfMnemonicMemoSize < MAX_MNEMONIC_MEMO_ENTRIES) {
-    if (byOpClass === undefined) {
-      byOpClass = new Map<string, string>();
-      CLASS_OF_MNEMONIC_MEMO.set(mnemonic, byOpClass);
-    }
-    byOpClass.set(opClass, result);
-    classOfMnemonicMemoSize += 1;
-  }
-  return result;
+  const isEvex = opClass.startsWith("evex_");
+  const hasXmm = opClass.startsWith("sse_");
+  return classifyOracleX64Mnemonic(lower, hasXmm ? "xmm0" : "", isEvex ? "62" : "");
 }
 
 type RegSpelling = { name: string; canonical: string; byte: boolean };
@@ -444,7 +459,7 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
       continue;
     }
     const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
-    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    const theirClass = classifyOracleX64Mnemonic(theirs.mnemonic, theirs.operands, theirs.bytesHex);
     if (theirClass !== expectedClass) {
       out.push({
         offset: mine.offset,
