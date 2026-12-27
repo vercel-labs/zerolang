@@ -1,5 +1,11 @@
-# endian/read_u32_be (linux-x86_64, zerolang-func-v3)
-# rdi = buf (readable span >= 4 bytes, align 1) -> rax = unsigned 32-bit BE value
-8b 07  # mov eax, dword ptr [rdi]
-0f c8  # bswap eax
-c3     # ret
+0000: 0f b6 07
+0003: c1 e0 08
+0006: 0f b6 57 01
+000a: 09 d0
+000c: c1 e0 08
+000f: 0f b6 57 02
+0013: 09 d0
+0015: c1 e0 08
+0018: 0f b6 57 03
+001c: 09 d0
+001e: c3

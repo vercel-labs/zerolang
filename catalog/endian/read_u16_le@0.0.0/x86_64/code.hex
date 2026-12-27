@@ -1,4 +1,4 @@
-# endian/read_u16_le (linux-x86_64, zerolang-leaf-v1)
-# rdi = buf (readable span >= 2 bytes, align 1) -> rax = unsigned 16-bit LE value
-0f b7 07  # movzx eax, word ptr [rdi]
-c3        # ret
+; endian/read_u16_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (readable span >= 2 bytes, align 1) -> rax = unsigned 16-bit LE value
+0000: 0f b7 07 ; movzx eax, word ptr [rdi]
+0003: c3       ; ret

@@ -3,10 +3,10 @@
   "id": "endian-arm64/read_u32_be",
   "version": "0.0.0",
   "target": "linux-aarch64",
-  "isa_profile": "zerolang-func-arm64-v2",
+  "isa_profile": "zerolang-leaf-arm64-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:542ca7230677831d3f0032c634d6decdba8e038e52e4fd1e0ca708d58f79d115",
-  "code_bytes": 12,
+  "code_sha256": "sha256:053dcc82452d46aad94a4d29044b30f0700d2e2e009cb1091b771219130f2254",
+  "code_bytes": 44,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -46,11 +46,11 @@
       }
     ],
     "clobbers": [
-      "x0"
+      "x0",
+      "x1",
+      "x2"
     ],
     "preserves": [
-      "x1",
-      "x2",
       "x3",
       "x4",
       "x5",

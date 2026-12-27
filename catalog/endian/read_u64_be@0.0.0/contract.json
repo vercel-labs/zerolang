@@ -3,10 +3,10 @@
   "id": "endian/read_u64_be",
   "version": "0.0.0",
   "target": "linux-x86_64",
-  "isa_profile": "zerolang-func-v3",
+  "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:bd624770ec35465f67bcb6fa081aa411beac86696e63006ed5c7ae1ad85d63b7",
-  "code_bytes": 7,
+  "code_sha256": "sha256:c45950ed7c52ac68a66fda20bc5bbd7ba2a170843954bafd6ab85991209c02fb",
+  "code_bytes": 81,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -46,7 +46,9 @@
       }
     ],
     "clobbers": [
-      "rax"
+      "rax",
+      "rdx",
+      "flags"
     ],
     "preserves": [
       "rbx",
@@ -57,14 +59,12 @@
       "r14",
       "r15",
       "rcx",
-      "rdx",
       "rsi",
       "rdi",
       "r8",
       "r9",
       "r10",
-      "r11",
-      "flags"
+      "r11"
     ],
     "stack_bytes": 0,
     "stack_align": 8

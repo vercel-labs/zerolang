@@ -1,8 +1,8 @@
-# endian/read_u16_be (linux-x86_64, zerolang-leaf-v1)
-# rdi = buf (readable span >= 2 bytes, align 1) -> rax = unsigned 16-bit BE value
-0f b6 07        # movzx eax, byte ptr [rdi]
-c1 e0 08        # shl eax, 8
-0f b6 57 01     # movzx edx, byte ptr [rdi + 1]
-09 d0           # or eax, edx
-25 ff ff 00 00  # and eax, 0xffff
-c3              # ret
+; endian/read_u16_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (readable span >= 2 bytes, align 1) -> rax = unsigned 16-bit BE value
+0000: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0003: c1 e0 08       ; shl eax, 8
+0006: 0f b6 57 01    ; movzx edx, byte ptr [rdi + 1]
+000a: 09 d0          ; or eax, edx
+000c: 25 ff ff 00 00 ; and eax, 0xffff
+0011: c3             ; ret
