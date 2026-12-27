@@ -17,6 +17,8 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { liftX64Insn } from "../src/verify/lift-x64.ts";
+import { verifyWriteSafety } from "../src/xplat/write-safety.ts";
 import { runCli } from "./harness.ts";
 
 function hexBytes(hex: string): number[] {
@@ -85,4 +87,24 @@ test("CLI: zero disassemble --hex decodes VEX, fs:, indirect call, shld, and 66-
     report.instructions.map((i) => i.mnemonic),
     ["vxorps", "vmovups", "mov", "call", "shld", "addpd", "ret"],
   );
+});
+
+test("security regressions: fs:/gs: refused in write-safety and on register-only insns, and vmovq xmm,xmm refused in exact lift", () => {
+  // 1. Register-only instruction with fs: prefix (`64 92` xchg edx, eax) is refused by both decoders.
+  assert.equal(decodeLeaf([0x64, 0x92, 0xc3]).ok, false);
+
+  // 2. fs:-prefixed memory store (`64 48 89 07 c3` = mov fs:[rdi], rax; ret) is refused by portable write-safety.
+  const ws = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [0x64, 0x48, 0x89, 0x07, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(ws.ok, false);
+
+  // 3. vmovq xmm0, xmm1 (`c5 fa 7e c1`) is refused by exact lift so upper-lane zeroing cannot be mislifted.
+  const dec = decodeLeaf([0xc5, 0xfa, 0x7e, 0xc1, 0xc3]);
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    assert.notEqual(liftX64Insn(dec.insns[0]!).tier, "exact");
+  }
 });

@@ -4975,12 +4975,16 @@ export function decodeLeaf(bytes: readonly number[], maxInsns?: number): DecodeR
     const insn = one.insn;
     for (let pi = offset; pi < offset + insn.length; pi++) {
       const pb = bytes[pi] as number;
-      if (pb === 0x64) {
-        insn.segPrefix = "fs";
-        break;
-      }
-      if (pb === 0x65) {
-        insn.segPrefix = "gs";
+      if (pb === 0x64 || pb === 0x65) {
+        if (insn.memAccess.length === 0) {
+          return failure(
+            "opcode-not-allowed",
+            offset,
+            bytes,
+            "segment prefix requires a memory operand",
+          );
+        }
+        insn.segPrefix = pb === 0x64 ? "fs" : "gs";
         break;
       }
       if (pb === 0x66 || pb === 0x67 || pb === 0x2e || pb === 0xf3 || pb === 0xf2 || pb === 0xf0 || (pb >= 0x40 && pb <= 0x4f)) {

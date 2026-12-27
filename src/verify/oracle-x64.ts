@@ -2477,6 +2477,23 @@ export function decodeOneWithOracle(bytes: readonly number[], offset: number = 0
   if (result.insn.length <= 0) {
     return { ok: false, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message: "zero-length instruction" };
   }
+  for (let pi = offset; pi < offset + result.insn.length; pi++) {
+    const pb = bytes[pi] as number;
+    if (pb === 0x64 || pb === 0x65) {
+      if (result.insn.operands.indexOf("[") < 0) {
+        return {
+          ok: false,
+          offset,
+          bytesHex: sliceHex(bytes, offset, offset + result.insn.length),
+          message: "segment prefix requires a memory operand",
+        };
+      }
+      break;
+    }
+    if (pb !== 0x66 && pb !== 0x67 && pb !== 0xf0 && pb !== 0xf2 && pb !== 0xf3 && pb !== 0x2e) {
+      break;
+    }
+  }
   return result;
 }
 
