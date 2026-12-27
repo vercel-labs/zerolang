@@ -2,5 +2,5 @@
 
 - Code size: 82 bytes (single bounded loop <= len iterations, 0 stack bytes, 0 callee-saved registers used).
 - Bundle validation: passes `zero catalog validate`.
-- Standalone verifier: passes `zero catalog verify` under `zerolang-leaf-v1` (dual-decoder cross-check, memory bounds proof, and live execution of all 13 public vectors).
+- Standalone verifier: passes `zero catalog verify` under `zerolang-leaf-v1` (dual-decoder cross-check, memory bounds proof, and live execution of all 15 public vectors).
 - Portable qualification: passes `zero xplat-qualify`.

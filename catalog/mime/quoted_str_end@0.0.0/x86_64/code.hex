@@ -1,5 +1,5 @@
 ; mime/quoted_str_end (linux-x86_64, zerolang-leaf-v1)
-; rdi = buf, rsi = len -> rax = byte offset of closing '"' in RFC 9110 quoted-string starting at buf[0]=='"', or -1
+; rdi = buf, rsi = len -> rax = byte offset of closing '"' in RFC 9110 quoted-string (allowing HTAB, 0x20..0x7e, and obs-text 0x80..0xff), or -1
 0000: 48 83 fe 02          ; cmp rsi, 2
 0004: 72 44                ; jb fail
 0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
@@ -10,11 +10,12 @@
 0015: 48 39 f1             ; loop: cmp rcx, rsi
 0018: 73 30                ; jae fail
 001a: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
-001e: 83 f8 09             ; cmp eax, 0x09
-0021: 74 0a                ; je byte_ok
-0023: 44 8d 40 e0          ; lea r8d, [rax - 0x20]
-0027: 41 83 f8 5e          ; cmp r8d, 0x5e
-002b: 77 1d                ; ja fail
+001e: 83 f8 7f             ; cmp eax, 0x7f
+0021: 74 27                ; je fail
+0023: 83 f8 20             ; cmp eax, 0x20
+0026: 73 05                ; jae byte_ok
+0028: 83 f8 09             ; cmp eax, 0x09
+002b: 75 1d                ; jne fail
 002d: 85 d2                ; byte_ok: test edx, edx
 002f: 74 04                ; jz not_esc
 0031: 31 d2                ; xor edx, edx

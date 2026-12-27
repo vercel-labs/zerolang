@@ -1,31 +1,32 @@
 ; mime-arm64/quoted_str_end (linux-aarch64, zerolang-leaf-arm64-v1)
-; x0 = buf, x1 = len -> x0 = byte offset of closing '"' in RFC 9110 quoted-string starting at buf[0]=='"', or -1
+; x0 = buf, x1 = len -> x0 = byte offset of closing '"' in RFC 9110 quoted-string (allowing HTAB, 0x20..0x7e, and obs-text 0x80..0xff), or -1
 0000: 3f 08 00 f1  ; cmp x1, #2
-0004: 43 03 00 54  ; b.lo fail
+0004: 63 03 00 54  ; b.lo fail
 0008: 03 00 40 39  ; ldrb w3, [x0, #0]
 000c: 7f 88 00 71  ; cmp w3, #0x22
-0010: e1 02 00 54  ; b.ne fail
+0010: 01 03 00 54  ; b.ne fail
 0014: 22 00 80 d2  ; movz x2, #1
 0018: 04 00 80 52  ; movz w4, #0
 001c: 5f 00 01 eb  ; loop: cmp x2, x1
-0020: 62 02 00 54  ; b.hs fail
+0020: 82 02 00 54  ; b.hs fail
 0024: 03 68 62 38  ; ldrb w3, [x0, x2]
-0028: 7f 24 00 71  ; cmp w3, #0x09
-002c: 80 00 00 54  ; b.eq byte_ok
-0030: 65 80 00 51  ; sub w5, w3, #0x20
-0034: bf 78 01 71  ; cmp w5, #0x5e
-0038: a8 01 00 54  ; b.hi fail
-003c: 64 00 00 34  ; byte_ok: cbz w4, not_esc
-0040: 04 00 80 52  ; movz w4, #0
-0044: 06 00 00 14  ; b next
-0048: 7f 88 00 71  ; not_esc: cmp w3, #0x22
-004c: c0 00 00 54  ; b.eq found
-0050: 7f 70 01 71  ; cmp w3, #0x5c
-0054: 41 00 00 54  ; b.ne next
-0058: 24 00 80 52  ; movz w4, #1
-005c: 42 04 00 91  ; next: add x2, x2, #1
-0060: ef ff ff 17  ; b loop
-0064: e0 03 02 aa  ; found: mov x0, x2
-0068: c0 03 5f d6  ; ret
-006c: 00 00 80 92  ; fail: movn x0, #0
-0070: c0 03 5f d6  ; ret
+0028: 7f fc 01 71  ; cmp w3, #0x7f
+002c: 20 02 00 54  ; b.eq fail
+0030: 7f 80 00 71  ; cmp w3, #0x20
+0034: 62 00 00 54  ; b.hs byte_ok
+0038: 7f 24 00 71  ; cmp w3, #0x09
+003c: a1 01 00 54  ; b.ne fail
+0040: 64 00 00 34  ; byte_ok: cbz w4, not_esc
+0044: 04 00 80 52  ; movz w4, #0
+0048: 06 00 00 14  ; b next
+004c: 7f 88 00 71  ; not_esc: cmp w3, #0x22
+0050: c0 00 00 54  ; b.eq found
+0054: 7f 70 01 71  ; cmp w3, #0x5c
+0058: 41 00 00 54  ; b.ne next
+005c: 24 00 80 52  ; movz w4, #1
+0060: 42 04 00 91  ; next: add x2, x2, #1
+0064: ee ff ff 17  ; b loop
+0068: e0 03 02 aa  ; found: mov x0, x2
+006c: c0 03 5f d6  ; ret
+0070: 00 00 80 92  ; fail: movn x0, #0
+0074: c0 03 5f d6  ; ret

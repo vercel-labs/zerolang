@@ -221,6 +221,40 @@
       "returns": {
         "end_off": -1
       }
+    },
+    {
+      "name": "obs_text_utf8_allowed",
+      "buffers": {
+        "buf": "22636166c3a922"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 6
+      }
+    },
+    {
+      "name": "obs_text_bounds_80_ff_and_escaped",
+      "buffers": {
+        "buf": "22805cff22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": 4
+      }
     }
   ]
 }
