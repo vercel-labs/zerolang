@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/midpoint_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0af0d488401ed6b2a551b8bd2b434e5ba3d1e18c6bed326ac39e6f6fa848de7f",
+    "intent.md": "sha256:4c33fb93085e6b0036d1d574cedc094dfffff0a83164d3353a75550936f309c0",
+    "tests/public.json": "sha256:ade8a267eda9640293c10a836f779b86f7349bd1edfb9ad62425cf34f7d97855",
+    "x86_64/code.hex": "sha256:26cf47861d8b9c2094b378099b6de90fc90032aa3afc1b29193b99b884708edf",
+    "x86_64/convention.md": "sha256:48d3aeebdff2712e6c830a68486bbd22f2988f44604a137a564662e2501b6f68",
+    "x86_64/proof-card.md": "sha256:4062f594fc614d9bf8b204141149ccca676edda47b7fe139cb45bd898a23fa5b"
+  },
+  "bundle_digest": "sha256:12f3b12356fd50d13e292fa853677e938b7ff105da7448e5884b3a1bec0b8219",
+  "tests_digest": "sha256:2e2a4f2a3f8972264ab2f0008ec4513d8c44f9798cdd122dd678e85e1d51add3"
+}
