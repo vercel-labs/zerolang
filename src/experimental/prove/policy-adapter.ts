@@ -486,13 +486,6 @@ export function receiptToAssuranceInput(
     addUniquePremise(premises, "local_self_signed");
   }
 
-  if (okVal && profile !== "smt-only" && profile.length > 0) {
-    cf.push("static_decoded", "dual_decoder_checked", "cfg_closed");
-    spatial.push("spatial_checked");
-    temporal.push("temporal_checked");
-    syscalls.push("syscall_bounded");
-  }
-
   const ccObj = asObj(objGet(root, "crosscheck"));
   const ccEnabled = ccObj !== null && asBool(objGet(ccObj, "enabled")) === true;
   const ccAgreed = ccObj !== null ? (asSafeInt(objGet(ccObj, "agreed")) ?? 0) : 0;
@@ -538,6 +531,35 @@ export function receiptToAssuranceInput(
         }
       }
     }
+  }
+
+  // Only award base control-flow & memory-safety facts when spatial verification or SMT bounds
+  // actually ran. Native ELF/leaf and non-threads Wasm targets always run static spatial
+  // verification when `profile !== "smt-only"`, whereas `wasm32-threads` / `wasm64-threads`
+  // skip `verifyWasmModuleLeaf` on the taint-only `side-channel` fast path (`static-taint-v1`)
+  // and therefore require verified SMT proof/bounds queries (`formula_checked`) instead.
+  const isWasmThreadsTarget = target === "wasm32-threads" || target === "wasm64-threads";
+  const isNonThreadsVerifiedTarget =
+    target === "linux-x86_64" ||
+    target === "linux-aarch64" ||
+    target === "wasm32" ||
+    target === "wasm64";
+  const baseSafetyVerified =
+    okVal &&
+    profile !== "smt-only" &&
+    profile.length > 0 &&
+    (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "SIDE_CHANNEL_PROVED") &&
+    (isNonThreadsVerifiedTarget ||
+      (isWasmThreadsTarget &&
+        lowering !== "static-taint-v1" &&
+        proofMode !== "side-channel" &&
+        functional.includes("formula_checked")));
+
+  if (baseSafetyVerified) {
+    cf.push("static_decoded", "dual_decoder_checked", "cfg_closed");
+    spatial.push("spatial_checked");
+    temporal.push("temporal_checked");
+    syscalls.push("syscall_bounded");
   }
 
   if (solver !== "none" && solver !== "not_applicable" && solver.length > 0) {

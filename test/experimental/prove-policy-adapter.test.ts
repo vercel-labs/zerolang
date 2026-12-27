@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -561,4 +564,82 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
     requireFunctional: true,
   });
   assert.equal(rPartialNv.ok, false);
+});
+
+test("security regression: wasm32-threads / wasm64-threads taint-only side-channel fast-path receipts with public OOB loads never earn base memory-safety facts", () => {
+  // Real valid wasm32-threads module with 1-page (65536 B) memory and an exported function `oob(i32) -> i32`
+  // that performs a public out-of-bounds `i32.load align=2 offset=65536` (reads bytes 65536..65539 > 65536),
+  // drops the loaded value, and returns 0 (constant-time + secret erased).
+  const wasmOobMod = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type section (1): 1 type (i32) -> i32
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    // Function section (3): func 0 -> type 0
+    0x03, 0x02, 0x01, 0x00,
+    // Memory section (5): 1 unshared memory min=1 max=1 (65536 B)
+    0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+    // Export section (7): export "oob" -> func 0
+    0x07, 0x07, 0x01, 0x03, 0x6f, 0x6f, 0x62, 0x00, 0x00,
+    // Code section (10):
+    //   0 locals; i32.const 0; i32.load align=2 offset=65536 (0x80 0x80 0x04); drop;
+    //   i32.const 0; local.set 0 (erase secret param); i32.const 0; end
+    0x0a, 0x12, 0x01, 0x10, 0x00,
+    0x41, 0x00,
+    0x28, 0x02, 0x80, 0x80, 0x04,
+    0x1a,
+    0x41, 0x00, 0x21, 0x00,
+    0x41, 0x00,
+    0x0b,
+  ]);
+  const specJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "sec", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      outputs: [],
+      erase: { memory: [] },
+    },
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-1119-threads-oob-"));
+  try {
+    const wasmPath = join(dir, "oob.wasm");
+    const specPath = join(dir, "spec.json");
+    writeFileSync(wasmPath, wasmOobMod);
+    writeFileSync(specPath, specJson, "utf8");
+
+    const prove = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads",
+      "--mode", "side-channel",
+      "--wasm", wasmPath,
+      "--func", "oob",
+      "--spec", specPath,
+      "--solver", "z3",
+    ]);
+    assert.equal(prove.status, 0, prove.stdout + prove.stderr);
+    const parsed = JSON.parse(prove.stdout) as Record<string, unknown>;
+    assert.equal(parsed.verdict, "SIDE_CHANNEL_PROVED");
+    assert.equal(parsed.lowering, "static-taint-v1");
+    assert.equal(typeof parsed.seal, "string");
+
+    // This taint-only fast-path receipt skipped spatial verification and SMT bounds;
+    // it MUST NOT earn base memory-safety facts or pass ANY deployable policy (even without requireSecretErasure)!
+    for (const pol of ["local-replay", "conditional-release", "deployed-execution"] as const) {
+      const dec = evaluateProofReceiptPolicy(pol, prove.stdout, {
+        requireConstantTime: true,
+      });
+      assert.equal(dec.ok, false, `wasm32-threads taint-only OOB receipt must fail ${pol}`);
+      assert.deepEqual(dec.effectiveAxes.spatial, [], `spatial must stay empty under ${pol}`);
+      assert.deepEqual(dec.effectiveAxes.cf, [], `cf must stay empty under ${pol}`);
+      assert.deepEqual(dec.effectiveAxes.temporal, [], `temporal must stay empty under ${pol}`);
+      assert.deepEqual(dec.effectiveAxes.syscalls, [], `syscalls must stay empty under ${pol}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
