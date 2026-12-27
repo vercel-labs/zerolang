@@ -163,6 +163,39 @@ test("CLI: zero fuzz --elf --symbol works on AArch64 ELF (buf-len-to-u64 and u64
     assert.equal(j2.crashes, 0);
     assert.equal(j2.verified, false);
 
+    // Omitting both --abi and --signature defaults consistently without subject-digest-mismatch.
+    const defaultAbiRun = runCli([
+      "fuzz",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--iterations", "5",
+      "--seed", "9",
+    ]);
+    assert.equal(defaultAbiRun.status, 0, defaultAbiRun.stderr + defaultAbiRun.stdout);
+    const defaultAbiJson = JSON.parse(defaultAbiRun.stdout) as { ok: boolean; crashes: number; verified: boolean };
+    assert.equal(defaultAbiJson.ok, true);
+    assert.equal(defaultAbiJson.crashes, 0);
+    assert.equal(defaultAbiJson.verified, false);
+
+    // --max-input exceeding profile.maxInputBytes (4096) fails closed with exit 2.
+    const overInput = runCli([
+      "fuzz",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--max-input", "8192",
+      "--iterations", "5",
+    ]);
+    assert.equal(overInput.status, 2);
+
+    // Oversized --iterations fails closed with exit 2.
+    const overIter = runCli([
+      "fuzz",
+      "--elf", elfPath,
+      "--symbol", "branch_fn",
+      "--iterations", "9999999",
+    ]);
+    assert.equal(overIter.status, 2);
+
     // Cross-arch profile fails closed with exit 2.
     const badProf = runCli([
       "fuzz",

@@ -705,14 +705,35 @@ export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzRes
     };
   }
 
+  if (!Number.isSafeInteger(options.maxInput) || options.maxInput < 0 || options.maxInput > profile.maxInputBytes) {
+    return {
+      kind: "refusal",
+      error: "usage",
+      detail: `--max-input (${String(options.maxInput)}) must be in [0, ${String(profile.maxInputBytes)}] for profile "${profile.id}"`,
+      status: EXIT_HOST,
+    };
+  }
+  for (let sIdx = 0; sIdx < options.seeds.length; sIdx++) {
+    const seedBytes = options.seeds[sIdx]!;
+    if (seedBytes.length > options.maxInput) {
+      return {
+        kind: "refusal",
+        error: "input-too-large",
+        detail: `seed #${String(sIdx)} (${String(seedBytes.length)} bytes) exceeds --max-input (${String(options.maxInput)})`,
+        status: EXIT_IMAGE,
+      };
+    }
+  }
+
+  const effectiveSig = abiRes.signatureId ?? "buf-len-to-u64";
   const builtSubject = buildSymbolSubjectAndProvenance(sym, {
     profileId: profile.id,
     abiId: abiRes.spec.id,
-    signatureId: abiRes.signatureId,
+    signatureId: effectiveSig,
     callerStackBytes: abiRes.callerStackBytes,
   });
-  const effectiveSig = abiRes.signatureId ?? "buf-len-to-u64";
   const codeBytes = Uint8Array.from(sym.codeBytes);
+  const effectiveMaxGen = effectiveSig === "u64-to-u64" ? Math.min(options.maxInput, 8) : options.maxInput;
 
   const runOne = (input: readonly number[], iteration: number): RunReply => {
     const isU64 = effectiveSig === "u64-to-u64";
@@ -750,7 +771,7 @@ export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzRes
   let shrinkCases = 0;
 
   for (let iteration = 1; iteration <= options.iterations; iteration++) {
-    const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
+    const input: number[] = caseInput(iteration - 1, options.seeds, rng, effectiveMaxGen);
     const reply = runOne(input, iteration);
     if (reply.error !== "") {
       const isRefusal =
