@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_clock_seq", "buffers": { "buf": "ffffffffffffffff8000ffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "clock_seq": 0 } },
+    { "name": "rfc_example_v4", "buffers": { "buf": "550e8400e29b41d4a716446655440000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "clock_seq": 10006 } },
+    { "name": "max_14bit_clock_seq", "buffers": { "buf": "0000000000000000bfff000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "clock_seq": 16383 } }
+  ]
+}
