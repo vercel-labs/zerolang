@@ -132,6 +132,9 @@ export type HeadlessAppRunOptions = {
   readonly maxTranscriptEntries?: number;
   /** Single shared total byte budget across all captured stdout, stderr, and dialog writes (default 8 MiB). */
   readonly maxOutputBytes?: number;
+  /** Budget for the payload bytes the transcript keeps (one entry per host call, default 8 MiB).
+   *  Without it a guest that reads a dialog over and over grows host memory without limit. */
+  readonly maxTranscriptBytes?: number;
   readonly allowUnverified?: boolean;
 };
 
@@ -647,6 +650,15 @@ function runHeadlessAppInternal(
     opts.maxOutputBytes !== undefined && Number.isSafeInteger(opts.maxOutputBytes) && opts.maxOutputBytes >= 0
       ? opts.maxOutputBytes
       : DEFAULT_MAX_HEADLESS_OUTPUT_BYTES;
+  const maxTranscriptBytes =
+    opts.maxTranscriptBytes !== undefined && Number.isSafeInteger(opts.maxTranscriptBytes) && opts.maxTranscriptBytes >= 0
+      ? opts.maxTranscriptBytes
+      : 8 * 1024 * 1024;
+  let transcriptBytes = 0;
+  // One copy of the dialog fixture for every open, made once and charged once: each open used to
+  // copy the whole fixture into host memory outside any budget.
+  let dialogOpenData: number[] | null = null;
+  let dialogOpenCharged = false;
   let totalCapturedOutputBytes = 0;
   const presentedDigests: PayloadDigestRef[] = [];
   const audioDigests: PayloadDigestRef[] = [];
@@ -940,7 +952,16 @@ function runHeadlessAppInternal(
           detail = `transcript exceeded max entries (${String(maxEntries)})`;
           return finalize();
         }
-        entries.push({
+        {
+        const entryBytes = (payloadIn === null ? 0 : payloadIn.bytes) + outHex.length;
+        if (transcriptBytes + entryBytes > maxTranscriptBytes) {
+          outcome = "transcript-cap-exceeded";
+          detail = `transcript payload exceeded its budget (${String(transcriptBytes + entryBytes)}/${String(maxTranscriptBytes)} bytes)`;
+          return finalize();
+        }
+        transcriptBytes += entryBytes;
+      }
+      entries.push({
           seq: entries.length,
           step: steps,
           virtual_ns: virtualNowNs,
@@ -1414,11 +1435,23 @@ function runHeadlessAppInternal(
           if (alloc === null) {
             result = HOST_ERRNO.EMFILE;
           } else {
-            alloc.slot.fileData = Array.from(opts.dialogFixture.openData);
-            alloc.slot.fileOffset = 0;
-            alloc.slot.fileReadable = true;
-            alloc.slot.fileWritable = false;
-            result = alloc.handle;
+            if (dialogOpenData === null) {
+              dialogOpenData = Array.from(opts.dialogFixture.openData);
+            }
+            if (totalCapturedOutputBytes + dialogOpenData.length > maxOutputBytes) {
+              retireSlot(alloc.slot);
+              result = HOST_ERRNO.ENOSPC;
+            } else {
+              if (!dialogOpenCharged) {
+                totalCapturedOutputBytes += dialogOpenData.length;
+                dialogOpenCharged = true;
+              }
+              alloc.slot.fileData = dialogOpenData;
+              alloc.slot.fileOffset = 0;
+              alloc.slot.fileReadable = true;
+              alloc.slot.fileWritable = false;
+              result = alloc.handle;
+            }
           }
         }
       } else if (slotIdx === 46) {
@@ -1452,6 +1485,15 @@ function runHeadlessAppInternal(
         outcome = "transcript-cap-exceeded";
         detail = `transcript exceeded max entries (${String(maxEntries)})`;
         return finalize();
+      }
+      {
+        const entryBytes = (payloadIn === null ? 0 : payloadIn.bytes) + outHex.length;
+        if (transcriptBytes + entryBytes > maxTranscriptBytes) {
+          outcome = "transcript-cap-exceeded";
+          detail = `transcript payload exceeded its budget (${String(transcriptBytes + entryBytes)}/${String(maxTranscriptBytes)} bytes)`;
+          return finalize();
+        }
+        transcriptBytes += entryBytes;
       }
       entries.push({
         seq: entries.length,

@@ -400,6 +400,25 @@ test("Headless Replay v2 executes a 16-frame app-v1 core with audio null-sink, s
   assert.equal(Buffer.from(live.savedDocuments[0]!).toString("utf8"), "PNG!");
   assert.equal(live.transcript.schema, HOST_TRANSCRIPT_V2_SCHEMA);
 
+  // A transcript payload budget bounds what repeated dialog reads keep in host memory: the entry
+  // count alone let a guest grow the transcript without limit.
+  const capped = runHeadlessAppV2({ ...runOpts, maxTranscriptBytes: 64 });
+  assert.equal(capped.ok, true, capped.ok ? "" : capped.message);
+  if (capped.ok) {
+    assert.equal(capped.outcome, "transcript-cap-exceeded", "dialog reads must stop at the transcript budget");
+    assert.ok(capped.transcript.entries.length < live.transcript.entries.length);
+  }
+
+  // The fixture is copied once and charged to the output budget, not copied per open: a copy that
+  // does not fit is refused with -ENOSPC instead of living outside every budget.
+  const tooTight = runHeadlessAppV2({ ...runOpts, maxOutputBytes: 4 });
+  assert.equal(tooTight.ok, true, tooTight.ok ? "" : tooTight.message);
+  if (tooTight.ok) {
+    const openEntry = tooTight.transcript.entries.find((e) => e.slot_name === "host_dialog_open");
+    assert.ok(openEntry !== undefined, "the core opens a dialog");
+    assert.equal(openEntry!.result, HOST_ERRNO.ENOSPC, "a fixture copy outside the budget is refused");
+  }
+
   // Verify in-core negative checks from transcript:
   // entry 1: host_close(win_h) == -EBADF; entry 2: host_win_set_mode(FULLSCREEN) == -EPERM (-1)
   assert.equal(live.transcript.entries[1]!.slot_name, "host_close");
