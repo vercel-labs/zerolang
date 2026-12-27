@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "prefix_len": 0 } },
+    { "name": "core_only", "buffers": { "buf": "312e322e33" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "prefix_len": 5 } },
+    { "name": "with_prerelease", "buffers": { "buf": "312e322e332d616c7068612e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "prefix_len": 5 } },
+    { "name": "with_build_meta", "buffers": { "buf": "312e322e332b6275696c642e3432" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 14 }, "len": 14 }, "returns": { "prefix_len": 5 } },
+    { "name": "with_both", "buffers": { "buf": "312e322e332d72632e312b7368612e35313134663835" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 22 }, "len": 22 }, "returns": { "prefix_len": 5 } },
+    { "name": "longer_core", "buffers": { "buf": "31302e32302e333030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "prefix_len": 9 } }
+  ]
+}
