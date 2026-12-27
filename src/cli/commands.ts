@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -153,6 +153,7 @@ import {
   catalogRangesFor,
   catalogRoot,
   checkBundleNotYanked,
+  checkTrustedPosixEntry,
   createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   leafAbiProblem,
@@ -4684,8 +4685,23 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (yankedActive !== null) {
     return refuse(yankedActive.code, yankedActive.message);
   }
-  const bundleParentCatalog = dirname(dirname(resolve(resolvedBundleDir)));
-  if (bundleParentCatalog !== activeCatalogRoot) {
+  const slashIdx = bundle.id.indexOf("/");
+  const expectedDomain = slashIdx > 0 ? bundle.id.slice(0, slashIdx) : "";
+  const expectedLeafDir = slashIdx > 0 ? `${bundle.id.slice(slashIdx + 1)}@${bundle.version}` : "";
+  const trustedAncestorCatalog = (bdir: string): string | null => {
+    if (expectedDomain.length === 0 || expectedLeafDir.length === 0) return null;
+    const absBdir = resolve(bdir);
+    if (basename(absBdir) !== expectedLeafDir) return null;
+    const domDir = dirname(absBdir);
+    if (basename(domDir) !== expectedDomain) return null;
+    const catDir = dirname(domDir);
+    if (catDir === domDir || catDir === dirname(catDir)) return null;
+    if (checkTrustedPosixEntry(domDir, "dir").ok === false) return null;
+    if (checkTrustedPosixEntry(catDir, "dir").ok === false) return null;
+    return catDir;
+  };
+  const bundleParentCatalog = trustedAncestorCatalog(resolvedBundleDir);
+  if (bundleParentCatalog !== null && bundleParentCatalog !== activeCatalogRoot) {
     const yankedBundleCat = checkBundleNotYanked(bundleParentCatalog, bundle.bundle_digest);
     if (yankedBundleCat !== null) {
       return refuse(yankedBundleCat.code, yankedBundleCat.message);
@@ -4698,8 +4714,12 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     realBundleDir = null;
   }
   if (realBundleDir !== null) {
-    const realParentCatalog = dirname(dirname(realBundleDir));
-    if (realParentCatalog !== activeCatalogRoot && realParentCatalog !== bundleParentCatalog) {
+    const realParentCatalog = trustedAncestorCatalog(realBundleDir);
+    if (
+      realParentCatalog !== null &&
+      realParentCatalog !== activeCatalogRoot &&
+      realParentCatalog !== bundleParentCatalog
+    ) {
       const yankedRealCat = checkBundleNotYanked(realParentCatalog, bundle.bundle_digest);
       if (yankedRealCat !== null) {
         return refuse(yankedRealCat.code, yankedRealCat.message);

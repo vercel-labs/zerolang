@@ -7,7 +7,16 @@
  * `catalog place` and `verify --project` refuse yanked digests fail-closed by default, and a
  * malformed or symlinked `yanked.json` always fails closed (`catalog-yanked-invalid`).
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 import {
@@ -25,6 +34,12 @@ import { readContainedRegularFile, sha256Buffer } from "./validate.ts";
 export const YANKED_SCHEMA = "zerolang-yanked-v1";
 export const YANKED_FILENAME = "yanked.json";
 export const MAX_YANKED_ENTRIES = 4096;
+export const MAX_YANKED_BYTES = 1024 * 1024;
+
+const YANKED_OPEN_FLAGS: number =
+  constants.O_RDONLY |
+  (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
+  (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
 
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const ROUTINE_ID_RE = /^[a-z][a-z0-9_-]*\/[a-z][a-z0-9_]*$/;
@@ -229,12 +244,75 @@ export function loadYankedRegistry(catalogDir: string): LoadedYankedRegistry {
       };
     }
   }
+  if (lst.size > MAX_YANKED_BYTES) {
+    return {
+      ok: false,
+      code: "catalog-yanked-invalid",
+      message: `${YANKED_FILENAME} exceeds maximum size of ${String(MAX_YANKED_BYTES)} bytes`,
+    };
+  }
   let text: string;
+  let fd = -1;
   try {
-    text = readFileSync(yankedPath, "utf8");
+    fd = openSync(yankedPath, YANKED_OPEN_FLAGS);
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) {
+      return {
+        ok: false,
+        code: "catalog-yanked-invalid",
+        message: `${YANKED_FILENAME} must be a regular file (symlinks and special files are refused)`,
+      };
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      const uid = process.getuid();
+      if (fst.uid !== uid && fst.uid !== 0) {
+        return {
+          ok: false,
+          code: "catalog-yanked-invalid",
+          message: `${YANKED_FILENAME} is owned by untrusted uid ${String(fst.uid)}`,
+        };
+      }
+      if ((fst.mode & 0o022) !== 0) {
+        return {
+          ok: false,
+          code: "catalog-yanked-invalid",
+          message: `${YANKED_FILENAME} is group- or world-writable (refused)`,
+        };
+      }
+    }
+    if (fst.size > MAX_YANKED_BYTES) {
+      return {
+        ok: false,
+        code: "catalog-yanked-invalid",
+        message: `${YANKED_FILENAME} exceeds maximum size of ${String(MAX_YANKED_BYTES)} bytes`,
+      };
+    }
+    const buf = Buffer.allocUnsafe(MAX_YANKED_BYTES + 1);
+    let totalRead = 0;
+    while (totalRead < buf.length) {
+      const n = readSync(fd, buf, totalRead, buf.length - totalRead, null);
+      if (n <= 0) break;
+      totalRead += n;
+    }
+    if (totalRead > MAX_YANKED_BYTES) {
+      return {
+        ok: false,
+        code: "catalog-yanked-invalid",
+        message: `${YANKED_FILENAME} exceeds maximum size of ${String(MAX_YANKED_BYTES)} bytes`,
+      };
+    }
+    text = buf.subarray(0, totalRead).toString("utf8");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, code: "catalog-yanked-invalid", message: `cannot read ${YANKED_FILENAME}: ${msg}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
   }
   const parsed = parseJson(text);
   if (!parsed.ok) {

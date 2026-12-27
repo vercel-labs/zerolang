@@ -347,6 +347,49 @@ test("yanked.json refuses catalog place and verify --project fail-closed, reject
     const symLoad = loadYankedRegistry(symCat);
     assert.equal(symLoad.ok, false);
     if (!symLoad.ok) assert.equal(symLoad.code, "catalog-yanked-invalid");
+
+    // 6. Negative: oversized (> 1 MiB) yanked.json fails closed on stat/bounded read.
+    const bigCat = join(tmpRoot, "big-cat");
+    mkdirSync(bigCat, { recursive: true });
+    chmodSync(bigCat, 0o755);
+    const bigPath = join(bigCat, "yanked.json");
+    writeFileSync(bigPath, " ".repeat(1024 * 1024 + 64), "utf8");
+    chmodSync(bigPath, 0o644);
+    const bigLoad = loadYankedRegistry(bigCat);
+    assert.equal(bigLoad.ok, false);
+    if (!bigLoad.ok) {
+      assert.equal(bigLoad.code, "catalog-yanked-invalid");
+      assert.match(bigLoad.message, /exceeds maximum size/);
+    }
+
+    // 7. Negative: ancestor lookup for standalone --bundle does not read yanked.json from
+    // an untrusted or non-catalog ancestor directory (e.g. world-writable parent or non-matching layout).
+    cpSync(clean.dir, join(otherCat, "rev", "clean@0.0.0"), { recursive: true });
+    const standaloneParent = join(tmpRoot, "standalone-parent");
+    const standaloneSub = join(standaloneParent, "arbitrary");
+    mkdirSync(standaloneSub, { recursive: true });
+    chmodSync(standaloneParent, 0o755);
+    chmodSync(standaloneSub, 0o755);
+    writeFileSync(join(standaloneParent, "yanked.json"), "{ invalid json", "utf8");
+    chmodSync(join(standaloneParent, "yanked.json"), 0o644);
+    const standaloneBundle = join(standaloneSub, "custom-bundle-dir");
+    cpSync(clean.dir, standaloneBundle, { recursive: true });
+    const projStandalone = join(tmpRoot, "proj-standalone");
+    assert.equal(
+      runZero(["create", projStandalone, "--range", "main:4096:128", "--range", "slot1:4224:128", "--leaf", STARTER], {
+        ZERO_CATALOG_DIR: otherCat,
+      }).status,
+      0,
+    );
+    const placeStandalone = runZero(
+      ["catalog", "place", "--project", projStandalone, "--bundle", standaloneBundle, "--range", "slot1"],
+      { ZERO_CATALOG_DIR: otherCat },
+    );
+    assert.equal(
+      placeStandalone.status,
+      0,
+      `standalone --bundle should not probe unrelated ancestor yanked.json: ${placeStandalone.stdout}${placeStandalone.stderr}`,
+    );
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
