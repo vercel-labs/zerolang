@@ -1,0 +1,55 @@
+; utf8/decode_buf (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx * 4, align 4), rsi = src (read span = rdx), rdx = len -> rax = codepoint count or -1
+0000: 53             ; push rbx
+0001: 55             ; push rbp
+0002: 45 31 db       ; xor r11d, r11d
+0005: 31 c9          ; xor ecx, ecx
+0007: 39 d1          ; cmp ecx, edx
+0009: 73 6d          ; jae 0x78
+000b: 0f b6 04 0e    ; movzx eax, byte ptr [rsi + rcx]
+000f: ff c1          ; inc ecx
+0011: 3c 80          ; cmp al, 0x80
+0013: 72 51          ; jb 0x66
+0015: 3c c2          ; cmp al, 0xc2
+0017: 72 5b          ; jb 0x74
+0019: 31 ed          ; xor ebp, ebp
+001b: 41 b1 01       ; mov r9b, 1
+001e: 3c e0          ; cmp al, 0xe0
+0020: 72 11          ; jb 0x33
+0022: 41 fe c1       ; inc r9b
+0025: ff c5          ; inc ebp
+0027: 3c f0          ; cmp al, 0xf0
+0029: 72 08          ; jb 0x33
+002b: 41 fe c1       ; inc r9b
+002e: 83 c5 1f       ; add ebp, 0x1f
+0031: 2c f0          ; sub al, 0xf0
+0033: 24 1f          ; and al, 0x1f
+0035: 39 d1          ; cmp ecx, edx
+0037: 73 3b          ; jae 0x74
+0039: 0f b6 1c 0e    ; movzx ebx, byte ptr [rsi + rcx]
+003d: ff c1          ; inc ecx
+003f: 80 f3 80       ; xor bl, 0x80
+0042: 80 fb 40       ; cmp bl, 0x40
+0045: 73 2d          ; jae 0x74
+0047: c1 e0 06       ; shl eax, 6
+004a: 09 d8          ; or eax, ebx
+004c: 41 fe c9       ; dec r9b
+004f: 75 e4          ; jne 0x35
+0051: 89 c3          ; mov ebx, eax
+0053: c1 eb 0b       ; shr ebx, 0xb
+0056: 39 eb          ; cmp ebx, ebp
+0058: 72 1a          ; jb 0x74
+005a: 83 fb 1b       ; cmp ebx, 0x1b
+005d: 74 15          ; je 0x74
+005f: 3d ff ff 10 00 ; cmp eax, 0x10ffff
+0064: 77 0e          ; ja 0x74
+0066: 49 39 d3       ; cmp r11, rdx
+0069: 73 09          ; jae 0x74
+006b: 42 89 04 9f    ; mov dword ptr [rdi + r11*4], eax
+006f: 49 ff c3       ; inc r11
+0072: eb 93          ; jmp 0x07
+0074: 49 83 cb ff    ; or r11, -1
+0078: 4c 89 d8       ; mov rax, r11
+007b: 5d             ; pop rbp
+007c: 5b             ; pop rbx
+007d: c3             ; ret

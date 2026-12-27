@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": { "buf": "", "out": "a5a5a5a5a5a5a5a5" },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 0 },
+        "len": 0,
+        "out_spans": { "buffer": "out", "offset": 0, "len": 0 }
+      },
+      "returns": { "line_count": 0 },
+      "post": { "out": "a5a5a5a5a5a5a5a5" }
+    },
+    {
+      "name": "single_no_lf",
+      "buffers": {
+        "buf": "616263",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 3 },
+        "len": 3,
+        "out_spans": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "line_count": 1 },
+      "post": { "out": "000000000300000000000000000000000000000000000000" }
+    },
+    {
+      "name": "two_lines_no_trailing_lf",
+      "buffers": {
+        "buf": "61620a6364",
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 5 },
+        "len": 5,
+        "out_spans": { "buffer": "out", "offset": 0, "len": 40 }
+      },
+      "returns": { "line_count": 2 },
+      "post": { "out": "00000000020000000300000002000000000000000000000000000000000000000000000000000000" }
+    },
+    {
+      "name": "two_empty_lines",
+      "buffers": { "buf": "0a0a", "out": "ffffffffffffffffffffffffffffffff" },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 2 },
+        "len": 2,
+        "out_spans": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "line_count": 2 },
+      "post": { "out": "00000000000000000100000000000000" }
+    },
+    {
+      "name": "trailing_lf_canary_guarded",
+      "buffers": {
+        "buf": "610a",
+        "out": "cccccccccccccccc00000000000000000000000000000000dddddddddddddddd"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 2 },
+        "len": 2,
+        "out_spans": { "buffer": "out", "offset": 8, "len": 16 }
+      },
+      "returns": { "line_count": 1 },
+      "post": {
+        "out": "cccccccccccccccc00000000010000000000000000000000dddddddddddddddd"
+      }
+    }
+  ]
+}
