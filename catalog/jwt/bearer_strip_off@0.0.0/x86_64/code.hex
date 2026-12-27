@@ -1,0 +1,29 @@
+; jwt/bearer_strip_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = hdr, rsi = len -> rax = byte offset of non-empty token after case-insensitive "Bearer" + SP/HTAB+, or -1
+0000: 48 83 fe 08          ; cmp rsi, 8
+0004: 72 49                ; jb fail
+0006: 8b 07                ; mov eax, dword ptr [rdi]
+0008: 0d 20 20 20 20       ; or eax, 0x20202020
+000d: 3d 62 65 61 72       ; cmp eax, 0x72616562
+0012: 75 3b                ; jne fail
+0014: 0f b7 47 04          ; movzx eax, word ptr [rdi + 4]
+0018: 0d 20 20 00 00       ; or eax, 0x2020
+001d: 3d 65 72 00 00       ; cmp eax, 0x7265
+0022: 75 2b                ; jne fail
+0024: 0f b6 47 06          ; movzx eax, byte ptr [rdi + 6]
+0028: 83 f8 20             ; cmp eax, 0x20
+002b: 74 05                ; je ws_ok
+002d: 83 f8 09             ; cmp eax, 0x09
+0030: 75 1d                ; jne fail
+0032: b8 07 00 00 00       ; ws_ok: mov eax, 7
+0037: 48 39 f0             ; loop: cmp rax, rsi
+003a: 73 13                ; jae fail
+003c: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0040: 83 f9 20             ; cmp ecx, 0x20
+0043: 74 05                ; je next
+0045: 83 f9 09             ; cmp ecx, 0x09
+0048: 75 0c                ; jne done
+004a: 48 ff c0             ; next: inc rax
+004d: eb e8                ; jmp loop
+004f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0056: c3                   ; done: ret
