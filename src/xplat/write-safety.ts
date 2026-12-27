@@ -408,6 +408,12 @@ function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   }
 }
 
+export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
+  readonly rodataOffsetFromCore?: number;
+  /** Override maximum readable `.rodata` byte length (defaults to 16 KiB for `xplat-112k-v1`). */
+  readonly rodataLimitBytes?: number;
+};
 function resolvePcRelRodata(
   targetVa: number,
   rodataBaseVa: number = RODATA_BASE_VA,
@@ -903,7 +909,7 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
  * Every store and every host-call output buffer (`ptr_w`) must be statically proved in
  * bounds inside `stack` (excluding return/callee-saved slots), `scratch`, or live `alloc(id)`.
  */
-export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
+export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyResult {
   // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
   const coreRes = verifyCore(opts);
   if (!coreRes.ok) {
@@ -912,8 +918,18 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
 
   const isa = opts.isa;
   const isAppV1 = hasAppV1Profile(opts.activeProfiles);
-  const rodataBaseVa = isAppV1 ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore : RODATA_BASE_VA;
-  const rodataLimitBytes = isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes;
+  const rodataBaseVa =
+    opts.rodataOffsetFromCore !== undefined
+      ? CORE_BASE_VA + opts.rodataOffsetFromCore
+      : isAppV1
+        ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
+        : RODATA_BASE_VA;
+  const rodataLimitBytes =
+    opts.rodataLimitBytes !== undefined
+      ? opts.rodataLimitBytes
+      : isAppV1
+        ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
+        : XPLAT_112K_LAYOUT.rodataBytes;
   const rodataEndVa = rodataBaseVa + rodataLimitBytes;
   const slotRes =
     opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
@@ -1412,6 +1428,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           }
         } else if (
           op === "test" &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.immediate === null &&
           insn.readsRegs.length === 2 &&
@@ -1420,6 +1437,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           next.cmpFact = makeCmpFact(normReg(isa, insn.readsRegs[0]!), 0, true);
         } else if (
           (op === "cmp" || op === "subs") &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.srcWidth === 64 &&
           !insn.operandModifier &&
@@ -1428,7 +1446,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           const r0 = normReg(isa, insn.readsRegs[0]!);
           if (insn.immediate !== null && insn.readsRegs.length === 1) {
             next.cmpFact = makeCmpFact(r0, insn.immediate, false);
-          } else if (insn.readsRegs.length >= 2) {
+          } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
             next.cmpFact = r1Val.kind === "const" ? makeCmpFact(r0, r1Val.value, false) : null;
           } else {

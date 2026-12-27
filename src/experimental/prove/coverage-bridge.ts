@@ -52,6 +52,7 @@ import { loadProject, testsDigest } from "../../project/project.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
   verifyProofReceiptSeal,
+  type ProofAssumptionEntry,
   type ProofAssumedCalleeSeal,
   type ProofPathArm,
   type ProofPathCoverage,
@@ -327,6 +328,52 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
     ...(rgSha !== undefined ? { rely_guarantee_sha256: rgSha } : {}),
     ...(parsedAssumptions !== undefined ? { assumptions: parsedAssumptions } : {}),
   };
+}
+
+/**
+ * Extracts and validates `assumption_ledger` from a receipt object for seal verification.
+ * Returns `{ ok: true, ledger: null }` when absent and `{ ok: false }` when malformed or empty.
+ */
+export function parseAssumptionLedgerFromReceipt(
+  root: JsonObject,
+): { ok: true; ledger: ProofAssumptionEntry[] | null } | { ok: false; message: string } {
+  const node = objGet(root, "assumption_ledger");
+  if (node === null) return { ok: true, ledger: null };
+  const arr = asArr(node);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "receipt assumption_ledger must be a non-empty array" };
+  }
+  const out: ProofAssumptionEntry[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const eo = asObj(arr[i] ?? null);
+    if (eo === null) {
+      return { ok: false, message: `receipt assumption_ledger[${String(i)}] must be an object` };
+    }
+    const eid = asString(objGet(eo, "id"));
+    const ecat = asString(objGet(eo, "category"));
+    const eattested = asBool(objGet(eo, "attested"));
+    const esum = asString(objGet(eo, "summary"));
+    if (
+      eid === null ||
+      eid.length === 0 ||
+      (ecat !== "platform" &&
+        ecat !== "model_exclusion" &&
+        ecat !== "hardware_timing" &&
+        ecat !== "fp_env") ||
+      eattested === null ||
+      esum === null ||
+      esum.length === 0
+    ) {
+      return { ok: false, message: `receipt assumption_ledger[${String(i)}] has invalid fields` };
+    }
+    out.push({
+      id: eid,
+      category: ecat,
+      attested: eattested,
+      summary: esum,
+    });
+  }
+  return { ok: true, ledger: out };
 }
 
 /**
@@ -701,6 +748,12 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedLedger = parseAssumptionLedgerFromReceipt(root);
+    if (!parsedLedger.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const threadsSeal = parseThreadsSealFromReceipt(root);
     const sealPayload: ProofSealPayload = {
       schema: asString(objGet(root, "schema")) ?? "",
@@ -729,6 +782,7 @@ export function buildProofCoverageOverlay(
       path_coverage: pathCoverage,
       threads: threadsSeal,
       assumed_callees: receiptAssumedCallees,
+      assumption_ledger: parsedLedger.ledger,
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

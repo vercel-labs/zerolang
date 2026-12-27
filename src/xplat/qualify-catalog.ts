@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
 import { validateContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
@@ -96,8 +96,6 @@ type ParsedContract = {
   readonly verification_mode: string;
   readonly code_sha256: string;
   readonly rodata: ParsedRodataSpec | null;
-  readonly nonStackPtrRegs: readonly string[];
-  readonly nonStackIntRegs: readonly string[];
   readonly rawJson: JsonValue;
 };
 
@@ -225,44 +223,6 @@ function readContract(path: string, rootPath: string, rootReal: string): ParsedC
     rodata = { sha256: rSha, bytes: rBytes };
   }
 
-  const nonStackPtrRegs: string[] = [];
-  const nonStackIntRegs: string[] = [];
-  const rawAbi = asObj(objGet(raw, "abi"));
-  const abiParams = rawAbi !== null ? asArr(objGet(rawAbi, "params")) : null;
-  if (abiParams !== null) {
-    for (let i = 0; i < abiParams.length; i++) {
-      const pObj = asObj(abiParams[i]!);
-      if (pObj === null) continue;
-      const reg = asString(objGet(pObj, "reg")) ?? "";
-      const kind = asString(objGet(pObj, "kind")) ?? "";
-      if (reg.length === 0) continue;
-      const regions = asArr(objGet(pObj, "regions"));
-      const access = asString(objGet(pObj, "access")) ?? "";
-      if (
-        (kind === "ptr" || kind === "struct_ptr") &&
-        (access === "write" || access === "readwrite") &&
-        regions !== null &&
-        regions.length > 0
-      ) {
-        // Writable entry pointer parameters belong to the caller (base >= entry RSP, strictly
-        // disjoint from this leaf's own local saved-slot frame below entry RSP when indexed with
-        // strictly non-negative forward offsets and displacements).
-        nonStackPtrRegs.push(reg);
-      } else if (kind === "int") {
-        const minVal = asSafeInt(objGet(pObj, "min"));
-        const rawMax = objGet(pObj, "max");
-        const maxNum = asSafeInt(rawMax);
-        const maxStr = asString(rawMax);
-        const boundedMax =
-          (maxNum !== null && maxNum >= 0 && maxNum <= 16_777_216) ||
-          maxStr === "profile.max_input_bytes" ||
-          maxStr === "profile.max_copy_bytes";
-        if (minVal !== null && minVal >= 0 && boundedMax) {
-          nonStackIntRegs.push(reg);
-        }
-      }
-    }
-  }
   return {
     id,
     version,
@@ -270,8 +230,6 @@ function readContract(path: string, rootPath: string, rootReal: string): ParsedC
     verification_mode,
     code_sha256,
     rodata,
-    nonStackPtrRegs,
-    nonStackIntRegs,
     rawJson: parsed.value,
   };
 }
@@ -727,8 +685,6 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     bytes,
     allowedHostSlots: [],
     entryMode: "leaf",
-    nonStackPtrRegs: contract.nonStackPtrRegs,
-    nonStackIntRegs: contract.nonStackIntRegs,
   });
   if (!coreRes.ok && isa === "x86_64" && coreRes.code === "core-callee-saved-clobbered") {
     const provedOffsets = proveNonStackStoreOffsetsViaContract(contract, bytes, bundleDir, rootReal);
@@ -738,8 +694,6 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
         bytes,
         allowedHostSlots: [],
         entryMode: "leaf",
-        nonStackPtrRegs: contract.nonStackPtrRegs,
-        nonStackIntRegs: contract.nonStackIntRegs,
         provedNonStackStoreOffsets: provedOffsets,
       });
     }
