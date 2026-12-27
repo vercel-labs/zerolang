@@ -1383,6 +1383,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       );
     }
 
+    if (insn.opClass === "atomic" || insn.opClass === "barrier" || insn.lockPrefix === true) {
+      return fail(
+        "core-atomic-forbidden",
+        insn.offset,
+        `atomic/barrier instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is forbidden in single-threaded portable v1 cores`,
+      );
+    }
+
     if (isa === "x86_64") {
       const formEntry = lookupX64FormPolicy(insn);
       const reqLevel: CpuLevel =
