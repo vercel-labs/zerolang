@@ -22,6 +22,7 @@ import { readEvaluatorKey } from "../../receipt/key.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
   verifyProofReceiptSeal,
+  type ProofAssumptionEntry,
   type ProofSealPayload,
 } from "./attestation.ts";
 import {
@@ -362,6 +363,48 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const solverVersion = asString(objGet(root, "solver_version"));
 
+  let assumptionLedger: ProofAssumptionEntry[] | null = null;
+  const rawLedgerVal = objGet(root, "assumption_ledger");
+  if (rawLedgerVal !== null) {
+    const rawLedgerArr = asArr(rawLedgerVal);
+    if (rawLedgerArr === null || rawLedgerArr.length === 0) {
+      return fail("verify-receipt-invalid-assumptions", "receipt assumption_ledger must be a non-empty array");
+    }
+    assumptionLedger = [];
+    for (let i = 0; i < rawLedgerArr.length; i++) {
+      const eo = asObj(rawLedgerArr[i] ?? null);
+      if (eo === null) {
+        return fail("verify-receipt-invalid-assumptions", `receipt assumption_ledger[${String(i)}] must be an object`);
+      }
+      const eid = asString(objGet(eo, "id"));
+      const ecat = asString(objGet(eo, "category"));
+      const eattested = asBool(objGet(eo, "attested"));
+      const esum = asString(objGet(eo, "summary"));
+      if (
+        eid === null ||
+        eid.length === 0 ||
+        (ecat !== "platform" &&
+          ecat !== "model_exclusion" &&
+          ecat !== "hardware_timing" &&
+          ecat !== "fp_env") ||
+        eattested === null ||
+        esum === null ||
+        esum.length === 0
+      ) {
+        return fail(
+          "verify-receipt-invalid-assumptions",
+          `receipt assumption_ledger[${String(i)}] has invalid fields`,
+        );
+      }
+      assumptionLedger.push({
+        id: eid,
+        category: ecat,
+        attested: eattested,
+        summary: esum,
+      });
+    }
+  }
+
   const sealPayload: ProofSealPayload = {
     schema,
     lowering,
@@ -389,6 +432,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     path_coverage: pathCoverage,
     threads: threadsSeal,
     assumed_callees: assumedCallees,
+    assumption_ledger: assumptionLedger,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
