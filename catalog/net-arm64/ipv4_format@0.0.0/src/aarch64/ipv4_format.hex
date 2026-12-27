@@ -1,0 +1,51 @@
+; net-arm64/ipv4_format (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (writable >= 15B), x1 = packed big-endian u32 IPv4 -> x0 = bytes written (7..15)
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 04 03 80 d2 ; movz x4, #24
+000c: 7f 10 00 f1 ; loop: cmp x3, #4
+0010: 62 05 00 54 ; b.hs done
+0014: 25 24 c4 1a ; lsr w5, w1, w4
+0018: a5 1c 00 12 ; and w5, w5, #0xff
+001c: 27 05 80 52 ; movz w7, #41
+0020: a6 7c 07 1b ; mul w6, w5, w7
+0024: c6 7c 0c 53 ; lsr w6, w6, #12
+0028: 87 0c 80 52 ; movz w7, #100
+002c: c7 7c 07 1b ; mul w7, w6, w7
+0030: a5 00 07 4b ; sub w5, w5, w7
+0034: a7 19 80 52 ; movz w7, #205
+0038: a8 7c 07 1b ; mul w8, w5, w7
+003c: 08 7d 0b 53 ; lsr w8, w8, #11
+0040: 47 01 80 52 ; movz w7, #10
+0044: 07 7d 07 1b ; mul w7, w8, w7
+0048: a5 00 07 4b ; sub w5, w5, w7
+004c: e6 00 00 34 ; cbz w6, chk_t
+0050: 5f 3c 00 f1 ; cmp x2, #15
+0054: 42 03 00 54 ; b.hs done
+0058: c6 c0 00 11 ; add w6, w6, #0x30
+005c: 06 68 22 38 ; strb w6, [x0, x2]
+0060: 42 04 00 91 ; add x2, x2, #1
+0064: 02 00 00 14 ; b emit_t
+0068: c8 00 00 34 ; chk_t: cbz w8, emit_u
+006c: 5f 3c 00 f1 ; emit_t: cmp x2, #15
+0070: 62 02 00 54 ; b.hs done
+0074: 08 c1 00 11 ; add w8, w8, #0x30
+0078: 08 68 22 38 ; strb w8, [x0, x2]
+007c: 42 04 00 91 ; add x2, x2, #1
+0080: 5f 3c 00 f1 ; emit_u: cmp x2, #15
+0084: c2 01 00 54 ; b.hs done
+0088: a5 c0 00 11 ; add w5, w5, #0x30
+008c: 05 68 22 38 ; strb w5, [x0, x2]
+0090: 42 04 00 91 ; add x2, x2, #1
+0094: 7f 0c 00 f1 ; cmp x3, #3
+0098: c0 00 00 54 ; b.eq next
+009c: 5f 3c 00 f1 ; cmp x2, #15
+00a0: e2 00 00 54 ; b.hs done
+00a4: c7 05 80 52 ; movz w7, #0x2e
+00a8: 07 68 22 38 ; strb w7, [x0, x2]
+00ac: 42 04 00 91 ; add x2, x2, #1
+00b0: 84 20 00 51 ; next: sub w4, w4, #8
+00b4: 63 04 00 91 ; add x3, x3, #1
+00b8: d5 ff ff 17 ; b loop
+00bc: e0 03 02 aa ; done: mov x0, x2
+00c0: c0 03 5f d6 ; ret

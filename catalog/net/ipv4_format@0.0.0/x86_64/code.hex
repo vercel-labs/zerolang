@@ -1,0 +1,44 @@
+; net/ipv4_format (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= 15B), rsi = packed big-endian u32 IPv4 -> rax = bytes written (7..15)
+0000: 31 c0          ; xor eax, eax
+0002: 45 31 c0       ; xor r8d, r8d
+0005: b9 18 00 00 00 ; mov ecx, 24
+000a: 49 83 f8 04    ; loop: cmp r8, 4
+000e: 73 6d          ; jae done
+0010: 89 f2          ; mov edx, esi
+0012: d3 ea          ; shr edx, cl
+0014: 0f b6 d2       ; movzx edx, dl
+0017: 44 6b d2 29    ; imul r10d, edx, 41
+001b: 41 c1 ea 0c    ; shr r10d, 12
+001f: 45 6b ca 64    ; imul r9d, r10d, 100
+0023: 44 29 ca       ; sub edx, r9d
+0026: 44 6b da 67    ; imul r11d, edx, 103
+002a: 41 c1 eb 0a    ; shr r11d, 10
+002e: 45 6b cb 0a    ; imul r9d, r11d, 10
+0032: 44 29 ca       ; sub edx, r9d
+0035: 48 83 f8 0c    ; cmp rax, 12
+0039: 77 42          ; ja done
+003b: 45 85 d2       ; test r10d, r10d
+003e: 74 0c          ; je chk_t
+0040: 41 83 c2 30    ; add r10d, 0x30
+0044: 44 88 14 07    ; mov byte ptr [rdi + rax], r10b
+0048: ff c0          ; inc eax
+004a: eb 05          ; jmp emit_t
+004c: 45 85 db       ; chk_t: test r11d, r11d
+004f: 74 0a          ; je emit_u
+0051: 41 83 c3 30    ; emit_t: add r11d, 0x30
+0055: 44 88 1c 07    ; mov byte ptr [rdi + rax], r11b
+0059: ff c0          ; inc eax
+005b: 83 c2 30       ; emit_u: add edx, 0x30
+005e: 88 14 07       ; mov byte ptr [rdi + rax], dl
+0061: ff c0          ; inc eax
+0063: 49 83 f8 03    ; cmp r8, 3
+0067: 74 0c          ; je next
+0069: 48 83 f8 0f    ; cmp rax, 15
+006d: 73 0e          ; jae done
+006f: c6 04 07 2e    ; mov byte ptr [rdi + rax], 0x2e
+0073: ff c0          ; inc eax
+0075: 83 e9 08       ; next: sub ecx, 8
+0078: 49 ff c0       ; inc r8
+007b: eb 8d          ; jmp loop
+007d: c3             ; done: ret
