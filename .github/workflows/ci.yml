@@ -78,12 +78,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  verify:
-    name: Verify (Node and scriptc --strict parity)
+  verify-node:
+    name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
     needs: build-zero
     runs-on: ubuntu-latest
-    # Keep headroom as the verified catalog grows; scriptc --strict tests run in parallel in verify-strict.
-    timeout-minutes: 60
+    # Four shards of test:node in parallel; parity runs once after all shards succeed.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -143,8 +147,50 @@ jobs:
             exit 1
           }
 
-      - name: Test under Node
-        run: pnpm run test:node
+      - name: Test under Node (shard ${{ matrix.shard }} of 4)
+        run: node --test --test-shard=${{ matrix.shard }}/4 test/*.test.ts test/experimental/*.test.ts
+
+  verify:
+    name: Verify (Node and scriptc --strict parity)
+    needs: [build-zero, verify-node]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built dist binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zero-dist-linux-x64
+          path: dist
+
+      - name: Restore executable permissions on dist binaries
+        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+
+      - name: Allow user namespaces for the guest helper only
+        run: |
+          set -euo pipefail
+          sudo tee /etc/apparmor.d/zerolang-guest-exec >/dev/null <<PROFILE
+          #include <tunables/global>
+          profile zerolang-guest-exec "${GITHUB_WORKSPACE}/dist/guest-exec" flags=(unconfined) {
+            userns,
+            #include if exists <local/zerolang-guest-exec>
+          }
+          PROFILE
+          sudo apparmor_parser -r -W /etc/apparmor.d/zerolang-guest-exec
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
