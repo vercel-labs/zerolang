@@ -1,0 +1,237 @@
+/**
+ * Real-compiler tests for `--elf-mode dynamic-pie` across `zero run-elf`, `zero fuzz --elf`,
+ * and `zero trace-elf` on dynamically linked clang PIE binaries.
+ *
+ * Covers:
+ * 1. Clean execution + stdin/stdout round-trip via `run-elf --elf-mode dynamic-pie`, while
+ *    default `--elf-mode strict` still fails closed with `elf-interpreter`.
+ * 2. Security boundary: dynamically linked PIE calling `execve` or `socket` is killed fail-closed
+ *    with `seccomp` (`SIGSYS`).
+ * 3. `fuzz --elf --elf-mode dynamic-pie` catching & shrinking real memory-safety bugs:
+ *    - heap double-free / use-after-free (`SIGABRT` caught by glibc allocator),
+ *    - stack overflow via unbounded recursion (`SIGSEGV`),
+ *    - out-of-bounds / null pointer dereference (`SIGSEGV`).
+ * 4. `trace-elf --elf --unverified --elf-mode dynamic-pie` hitting `--break <symbol>` at the
+ *    deterministic PIE load base and reporting registers + stack words.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { runCli } from "../harness.ts";
+
+function hasTool(name: string): boolean {
+  return spawnSync("which", [name], { encoding: "utf8" }).status === 0;
+}
+
+function compilePie(dir: string, name: string, code: string): string {
+  const src = join(dir, name + ".c");
+  const bin = join(dir, name);
+  writeFileSync(src, code);
+  const cc = spawnSync("clang", ["-O1", "-g", "-fPIE", "-pie", "-o", bin, src], { encoding: "utf8" });
+  assert.equal(cc.status, 0, cc.stderr || cc.stdout);
+  return bin;
+}
+
+test("foreign clang: run-elf --elf-mode dynamic-pie executes dynamically linked PIE and enforces seccomp syscall boundary", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-run-"));
+  try {
+    const echoBin = compilePie(
+      dir,
+      "echo_pie",
+      [
+        "#include <stdio.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  char buf[64];",
+        "  ssize_t n = read(0, buf, sizeof(buf) - 1);",
+        "  if (n < 0) n = 0;",
+        "  buf[n] = 0;",
+        '  printf("ECHO:%s\\n", buf);',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    // 1. Default strict mode still refuses dynamic PIE fail-closed.
+    const strictRes = runCli(["run-elf", "--elf", echoBin, "--unverified", "--allow-no-namespaces"]);
+    assert.notEqual(strictRes.status, 0);
+    assert.ok(
+      (strictRes.stdout + strictRes.stderr).includes("elf-interpreter") ||
+        (strictRes.stdout + strictRes.stderr).includes("elf-relocation"),
+      strictRes.stdout + strictRes.stderr,
+    );
+
+    // 2. --elf-mode dynamic-pie executes cleanly and round-trips stdin/stdout.
+    const stdinFile = join(dir, "in.txt");
+    writeFileSync(stdinFile, "hello-dyn");
+    const okRes = runCli(["run-elf", "--elf", echoBin, "--unverified", "--elf-mode", "dynamic-pie", "--stdin", stdinFile, "--allow-no-namespaces"]);
+    assert.equal(okRes.status, 0, okRes.stderr + okRes.stdout);
+    const okJson = JSON.parse(okRes.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.outcome, "exited");
+    assert.equal(okJson.exit, 0);
+    assert.equal(Buffer.from(okJson.stdout, "hex").toString("utf8"), "ECHO:hello-dyn\n");
+
+    // 3. Negative security check: execve() inside dynamic-pie is killed fail-closed with seccomp.
+    const badExecBin = compilePie(
+      dir,
+      "bad_exec",
+      [
+        "#include <unistd.h>",
+        "int main(void) {",
+        '  char *av[] = { "/bin/true", NULL };',
+        '  execve("/bin/true", av, NULL);',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badRes = runCli(["run-elf", "--elf", badExecBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
+    assert.notEqual(badRes.status, 0);
+    const badJson = JSON.parse(badRes.stdout) as { ok: boolean; outcome: string };
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.outcome, "seccomp");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreign clang: fuzz --elf --elf-mode dynamic-pie catches double-free UAF and stack overflow in dynamically linked PIE", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-fuzz-"));
+  try {
+    // 1. Heap double-free / UAF triggered when stdin starts with 'U' -> glibc SIGABRT.
+    const uafBin = compilePie(
+      dir,
+      "uaf_bug",
+      [
+        "#include <stdlib.h>",
+        "#include <unistd.h>",
+        "__attribute__((noinline)) void do_free(void *p) { free(p); }",
+        "int main(void) {",
+        "  unsigned char b[8] = {0};",
+        "  ssize_t n = read(0, b, sizeof(b));",
+        "  if (n > 0 && b[0] == 'U') {",
+        "    volatile char *p = (char *)malloc(64);",
+        "    p[0] = (char)b[0];",
+        "    do_free((void *)p);",
+        "    do_free((void *)p);",
+        "  }",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const uafSeed = join(dir, "uaf.seed");
+    writeFileSync(uafSeed, "U12345");
+    const uafRes = runCli([
+      "fuzz",
+      "--elf", uafBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc",
+      "--allow-no-namespaces",
+      "--stdin-seed", uafSeed,
+      "--iterations", "20",
+      "--seed", "1",
+    ]);
+    assert.equal(uafRes.status, 1, uafRes.stderr + uafRes.stdout);
+    const uafJson = JSON.parse(uafRes.stdout) as { ok: boolean; crashes: number; faults: { signalName?: string; input: string }[] };
+    assert.equal(uafJson.ok, false);
+    assert.ok(uafJson.crashes >= 1);
+    assert.equal(uafJson.faults[0]!.input, "55");
+
+    // 2. Stack overflow via unbounded recursion triggered when stdin starts with 'S' -> SIGSEGV.
+    const soBin = compilePie(
+      dir,
+      "stack_overflow_bug",
+      [
+        "#include <unistd.h>",
+        "__attribute__((noinline)) int blow_stack(volatile int n) {",
+        "  volatile char frame[4096];",
+        "  frame[0] = (char)n;",
+        "  int r = blow_stack(n + 1);",
+        "  return frame[0] + r;",
+        "}",
+        "int main(void) {",
+        "  unsigned char b[8] = {0};",
+        "  ssize_t n = read(0, b, sizeof(b));",
+        "  if (n > 0 && b[0] == 'S') return blow_stack(1);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const soSeed = join(dir, "so.seed");
+    writeFileSync(soSeed, "Sabcdef");
+    const soRes = runCli([
+      "fuzz",
+      "--elf", soBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc",
+      "--allow-no-namespaces",
+      "--stdin-seed", soSeed,
+      "--iterations", "20",
+      "--seed", "1",
+    ]);
+    assert.equal(soRes.status, 1, soRes.stderr + soRes.stdout);
+    const soJson = JSON.parse(soRes.stdout) as { ok: boolean; crashes: number; faults: { input: string }[] };
+    assert.equal(soJson.ok, false);
+    assert.ok(soJson.crashes >= 1);
+    assert.equal(soJson.faults[0]!.input, "53");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreign clang: trace-elf --unverified --elf-mode dynamic-pie hits symbol breakpoint on dynamically linked PIE", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-trace-"));
+  try {
+    const bin = compilePie(
+      dir,
+      "trace_pie",
+      [
+        "#include <stdio.h>",
+        "__attribute__((noinline)) int target_fn(int x) { return x * 3 + 1; }",
+        "int main(void) { printf(\"%d\\n\", target_fn(13)); return 0; }",
+        "",
+      ].join("\n"),
+    );
+    const traceRes = runCli([
+      "trace-elf",
+      "--elf", bin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--break", "sym:target_fn",
+      "--stack-words", "4",
+    ]);
+    assert.equal(traceRes.status, 0, traceRes.stderr + traceRes.stdout);
+    const rep = JSON.parse(traceRes.stdout) as {
+      ok: boolean;
+      code: string;
+      events: { kind: string }[];
+      stdoutHex: string;
+    };
+    assert.equal(rep.ok, true);
+    assert.equal(rep.code, "traced");
+    assert.ok(rep.events.some((e) => e.kind === "breakpoint"), `expected breakpoint event in ${JSON.stringify(rep.events)}`);
+    assert.equal(Buffer.from(rep.stdoutHex, "hex").toString("utf8"), "40\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

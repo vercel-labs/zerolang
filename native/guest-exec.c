@@ -98,6 +98,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/personality.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -5721,6 +5722,278 @@ static int open_isolated_stdin_fd(const uint8_t *input, uint64_t input_len) {
   return -1;
 }
 
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+
+static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char **error) {
+  if (len < 64) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  if (p[0] != 0x7f || p[1] != 'E' || p[2] != 'L' || p[3] != 'F' || p[4] != 2 || p[5] != 1 || p[6] != 1) {
+    *error = "elf-magic";
+    return -1;
+  }
+  uint16_t type = rd16(p + 16);
+  uint16_t machine = rd16(p + 18);
+  if (machine != GUEST_ELF_MACHINE) {
+    *error = "elf-machine";
+    return -1;
+  }
+  if (type != ET_DYN && type != ET_EXEC) {
+    *error = "elf-type";
+    return -1;
+  }
+  uint64_t phoff = rd64(p + 32);
+  uint16_t phentsize = rd16(p + 54);
+  uint16_t phnum = rd16(p + 56);
+  uint64_t ph_bytes = 0, ph_end = 0;
+  if (phentsize != 56 || phnum == 0 || phnum > 64 || mul_u64(phnum, phentsize, &ph_bytes) != 0 ||
+      add_u64(phoff, ph_bytes, &ph_end) != 0 || ph_end > len) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  int have_load = 0, have_interp = 0;
+  for (uint16_t i = 0; i < phnum; i++) {
+    const uint8_t *ph = p + phoff + (uint64_t)i * 56u;
+    uint32_t ptype = rd32(ph);
+    uint32_t pflags = rd32(ph + 4);
+    uint64_t poff = rd64(ph + 8);
+    uint64_t pfilesz = rd64(ph + 32);
+    uint64_t pmemsz = rd64(ph + 40);
+    if (ptype == 3) {
+      /* PT_INTERP must be a NUL-terminated absolute path inside the ELF. */
+      uint64_t iend = 0;
+      if (pfilesz < 2 || pfilesz > 256 || add_u64(poff, pfilesz, &iend) != 0 || iend > len) {
+        *error = "elf-interpreter";
+        return -1;
+      }
+      if (p[poff] != '/' || p[poff + pfilesz - 1] != '\0') {
+        *error = "elf-interpreter";
+        return -1;
+      }
+      have_interp = 1;
+    } else if (ptype == PT_LOAD && pmemsz > 0) {
+      if ((pflags & (PF_W | PF_X)) == (PF_W | PF_X)) {
+        *error = "elf-wx-segment";
+        return -1;
+      }
+      uint64_t fend = 0;
+      if (pfilesz > pmemsz || add_u64(poff, pfilesz, &fend) != 0 || fend > len) {
+        *error = "elf-segment";
+        return -1;
+      }
+      have_load = 1;
+    }
+  }
+  if (!have_load) {
+    *error = "elf-segment";
+    return -1;
+  }
+  if (!have_interp) {
+    *error = "elf-no-interpreter";
+    return -1;
+  }
+  return 0;
+}
+
+static int dynamic_pie_syscall_allowed(int nr) {
+  /* Unconditionally forbid dangerous process/network/kernel-escape syscalls after exec. */
+  if (nr == SYS_execve
+#ifdef SYS_execveat
+      || nr == SYS_execveat
+#endif
+#ifdef SYS_fork
+      || nr == SYS_fork
+#endif
+#ifdef SYS_vfork
+      || nr == SYS_vfork
+#endif
+      || nr == SYS_ptrace
+#ifdef SYS_socket
+      || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
+      nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
+#endif
+      || nr == SYS_mount || nr == SYS_umount2 || nr == SYS_pivot_root || nr == SYS_chroot
+#ifdef SYS_bpf
+      || nr == SYS_bpf
+#endif
+      || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
+    return 0;
+  }
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == nr) return 1;
+  }
+  if (g_is_runtime_profile >= 1) {
+    /* Allow glibc dynamic-linker startup stat/access checks on x86-64/arm64. */
+#ifdef SYS_access
+    if (nr == SYS_access) return 1;
+#endif
+#ifdef SYS_stat
+    if (nr == SYS_stat) return 1;
+#endif
+#ifdef SYS_lstat
+    if (nr == SYS_lstat) return 1;
+#endif
+#ifdef SYS_readlink
+    if (nr == SYS_readlink) return 1;
+#endif
+#ifdef SYS_newfstatat
+    if (nr == SYS_newfstatat) return 1;
+#endif
+  }
+  return 0;
+}
+
+static int write_all_fd(int fd, const uint8_t *buf, uint64_t len) {
+  uint64_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, buf + off, (size_t)(len - off));
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (n == 0) return -1;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+
+static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0 || !WIFSTOPPED(status)) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+  unsigned long opts = PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEEXEC |
+                       PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  if (ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)opts) != 0) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+  if (ptrace(PTRACE_SYSCALL, pid, NULL, NULL) != 0) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+
+  int seen_exec = 0;
+  int in_syscall = 0;
+  for (;;) {
+    drain(st->out_fd, &st->out);
+    drain(st->err_fd, &st->err);
+    if (now_us() >= deadline) {
+      st->timed_out = 1;
+      st->outcome = OUT_TIMEOUT;
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      return;
+    }
+    pid_t w = waitpid(pid, &status, WNOHANG);
+    if (w == 0) {
+      struct timespec nap = {.tv_sec = 0, .tv_nsec = 500000L};
+      nanosleep(&nap, NULL);
+      continue;
+    }
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      st->reaped = 1;
+      return;
+    }
+    drain(st->out_fd, &st->out);
+    drain(st->err_fd, &st->err);
+
+    if (WIFEXITED(status)) {
+      st->reaped = 1;
+      st->status = status;
+      st->exit_code = WEXITSTATUS(status);
+      st->outcome = OUT_EXITED;
+      return;
+    }
+    if (WIFSIGNALED(status)) {
+      st->reaped = 1;
+      st->status = status;
+      int s = WTERMSIG(status);
+      st->sig = s;
+      st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
+      return;
+    }
+    if (!WIFSTOPPED(status)) continue;
+
+    int sig = WSTOPSIG(status);
+    unsigned int ev = (unsigned int)(status >> 16);
+    if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC) {
+      seen_exec = 1;
+      /* Next SIGTRAP|0x80 is the syscall-exit stop of execveat itself; start in_syscall = 1 so it toggles to 0. */
+      in_syscall = 1;
+      ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK)) {
+      st->outcome = OUT_SECCOMP;
+      st->sig = SIGSYS;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if (sig == (SIGTRAP | 0x80)) {
+      if (seen_exec) {
+        in_syscall = !in_syscall;
+        if (in_syscall) {
+          guest_regs_t regs;
+          if (guest_get_regs(pid, &regs) == 0) {
+            int nr = (int)guest_reg_syscall_nr(&regs);
+            if (!dynamic_pie_syscall_allowed(nr)) {
+              st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+              st->sig = SIGSYS;
+              st->outcome = OUT_SECCOMP;
+              kill(pid, SIGKILL);
+              return;
+            }
+          }
+        }
+      }
+      ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGSTOP && !seen_exec) {
+      ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGTRAP && ev != 0) {
+      ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGXCPU) {
+      st->sig = SIGXCPU;
+      st->outcome = OUT_CPU_LIMIT;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if (sig == SIGSYS) {
+      st->sig = SIGSYS;
+      st->outcome = OUT_SECCOMP;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+        (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+      ptrace(PTRACE_SYSCALL, pid, NULL, (void *)(uintptr_t)sig);
+      continue;
+    }
+    /* Fatal signal (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, etc.) — record exact fault info. */
+    fault_from_stop(pid, sig, &st->fault);
+    st->have_fault = 1;
+    st->offset_known = 0;
+    st->sig = sig;
+    st->outcome = OUT_FAULT;
+    kill(pid, SIGKILL);
+    return;
+  }
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
@@ -5760,7 +6033,7 @@ int main(int argc, char **argv) {
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
-  int elf_mode_static_pie = 0, elf_mode_given = 0;
+  int elf_mode_static_pie = 0, elf_mode_dynamic_pie = 0, elf_mode_given = 0;
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
@@ -5830,8 +6103,9 @@ int main(int argc, char **argv) {
     if (strcmp(a, "--elf") == 0) elf_path = v;
     else if (strcmp(a, "--elf-mode") == 0) {
       elf_mode_given = 1;
-      if (strcmp(v, "strict") == 0) elf_mode_static_pie = 0;
-      else if (strcmp(v, "static-pie") == 0) elf_mode_static_pie = 1;
+      if (strcmp(v, "strict") == 0) { elf_mode_static_pie = 0; elf_mode_dynamic_pie = 0; }
+      else if (strcmp(v, "static-pie") == 0) { elf_mode_static_pie = 1; elf_mode_dynamic_pie = 0; }
+      else if (strcmp(v, "dynamic-pie") == 0) { elf_mode_static_pie = 0; elf_mode_dynamic_pie = 1; }
       else return fail(2, "usage", v);
     }
     else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
@@ -6112,6 +6386,9 @@ int main(int argc, char **argv) {
   if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
   if (round_up_page(stack_bytes, &stack_bytes) != 0) return fail(2, "usage", "--stack-bytes");
   char bad_syscall[128] = {0};
+  if (elf_mode_dynamic_pie && syscall_spec == NULL) {
+    syscall_spec = "runtime-libc";
+  }
   if (syscall_spec != NULL && elf_path == NULL) {
     if (check_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
       return fail(2, "leaf-syscall", bad_syscall);
@@ -6189,21 +6466,32 @@ int main(int argc, char **argv) {
     }
   }
   uint64_t eff_mem_span = max_virtual_bytes > rss_bytes ? max_virtual_bytes : rss_bytes;
+  if (elf_mode_dynamic_pie && coverage) {
+    return fail(2, "usage", "--coverage is not supported with --elf-mode dynamic-pie");
+  }
+  if (elf_mode_dynamic_pie && syscall_spec == NULL) {
+    syscall_spec = "runtime-libc";
+  }
   if (elf_path != NULL) {
     const char *error = NULL;
-    if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
-    uint64_t needed = stack_bytes;
-    for (int i = 0; i < image.count; i++) {
-      if (add_u64(needed, image.segment[i].len, &needed) != 0) {
-        return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
+    if (elf_mode_dynamic_pie) {
+      memset(&image, 0, sizeof image);
+      if (validate_dynamic_pie_elf(code, code_len, &error) != 0) return fail(2, error, NULL);
+    } else {
+      if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
+      uint64_t needed = stack_bytes;
+      for (int i = 0; i < image.count; i++) {
+        if (add_u64(needed, image.segment[i].len, &needed) != 0) {
+          return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
+        }
       }
-    }
-    if (needed > eff_mem_span) {
-      char detail[192];
-      snprintf(detail, sizeof detail,
-               "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
-               (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
-      return fail(2, "rss-limit-exceeded", detail);
+      if (needed > eff_mem_span) {
+        char detail[192];
+        snprintf(detail, sizeof detail,
+                 "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
+                 (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
+        return fail(2, "rss-limit-exceeded", detail);
+      }
     }
   }
   /* Enforce host CPU ISA + optional feature capability gate. */
@@ -6554,6 +6842,21 @@ int main(int argc, char **argv) {
     }
   }
 
+  int dyn_mfd = -1, dyn_stdin_mfd = -1;
+  if (elf_mode_dynamic_pie) {
+    dyn_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-pie", MFD_CLOEXEC);
+    if (dyn_mfd < 0 || write_all_fd(dyn_mfd, code, code_len) != 0 || lseek(dyn_mfd, 0, SEEK_SET) < 0) {
+      if (dyn_mfd >= 0) close(dyn_mfd);
+      return fail(2, "setup", "memfd_create elf failed");
+    }
+    dyn_stdin_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-stdin", MFD_CLOEXEC);
+    if (dyn_stdin_mfd < 0 || (input_len > 0 && write_all_fd(dyn_stdin_mfd, input, input_len) != 0) ||
+        lseek(dyn_stdin_mfd, 0, SEEK_SET) < 0) {
+      close(dyn_mfd);
+      if (dyn_stdin_mfd >= 0) close(dyn_stdin_mfd);
+      return fail(2, "setup", "memfd_create stdin failed");
+    }
+  }
   pid_t pid = fork();
   if (pid < 0) {
     if (cg_sync[0] >= 0) close(cg_sync[0]);
@@ -6594,6 +6897,52 @@ int main(int argc, char **argv) {
     if (ready_fd >= 0) {
       close(ready_fd);
       ready_fd = -1;
+    }
+    if (elf_mode_dynamic_pie) {
+      dup2(dyn_stdin_mfd, 0);
+      dup2(out_pipe[1], 1);
+      dup2(err_pipe[1], 2);
+      if (dyn_mfd != 3) {
+        if (dup2(dyn_mfd, 3) < 0) _exit(125);
+        close(dyn_mfd);
+        dyn_mfd = 3;
+      }
+      (void)fcntl(dyn_mfd, F_SETFD, FD_CLOEXEC);
+      close_fds_from(4);
+      (void)personality(ADDR_NO_RANDOMIZE);
+      if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(125);
+      struct rlimit rl;
+      uint64_t cpu_s = (cpu_ms + 999u) / 1000u;
+      if (cpu_s < 1u) cpu_s = 1u;
+      rl.rlim_cur = rl.rlim_max = cpu_s;
+      (void)setrlimit(RLIMIT_CPU, &rl);
+      uint64_t dyn_as = max_virtual_bytes_given ? max_virtual_bytes
+                                                : (effective_rss_bytes >= (512ULL * 1024 * 1024)
+                                                       ? effective_rss_bytes
+                                                       : (512ULL * 1024 * 1024));
+      rl.rlim_cur = rl.rlim_max = dyn_as;
+      (void)setrlimit(RLIMIT_AS, &rl);
+      rl.rlim_cur = rl.rlim_max = 0;
+      (void)setrlimit(RLIMIT_CORE, &rl);
+      uint64_t dyn_stack = stack_bytes >= (512ULL * 1024) ? stack_bytes : (512ULL * 1024);
+      rl.rlim_cur = rl.rlim_max = dyn_stack;
+      (void)setrlimit(RLIMIT_STACK, &rl);
+      rl.rlim_cur = rl.rlim_max = max_fds < 64u ? 64u : max_fds;
+      (void)setrlimit(RLIMIT_NOFILE, &rl);
+      if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(125);
+      raise(SIGSTOP);
+      char *dyn_argv[MAX_ARGV + 2];
+      dyn_argv[0] = (char *)"guest";
+      int max_a = extra_argc < MAX_ARGV ? extra_argc : MAX_ARGV;
+      for (int ai = 0; ai < max_a; ai++) {
+        dyn_argv[ai + 1] = (char *)extra_argv[ai];
+      }
+      dyn_argv[1 + max_a] = NULL;
+      char *dyn_envp[1] = {NULL};
+#ifdef SYS_execveat
+      syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
+#endif
+      _exit(125);
     }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
@@ -6723,7 +7072,13 @@ int main(int argc, char **argv) {
   uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
   uint64_t deadline = start + eff_timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
+  if (dyn_mfd >= 0) close(dyn_mfd);
+  if (dyn_stdin_mfd >= 0) close(dyn_stdin_mfd);
+  if (elf_mode_dynamic_pie) {
+    run_dynamic_pie_guest(pid, deadline, &st);
+  } else {
+    run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
+  }
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   kill(-pid, SIGKILL);

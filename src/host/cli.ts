@@ -1394,8 +1394,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     if (flag === "--elf") {
       elfPath = value;
     } else if (flag === "--elf-mode") {
-      if (value !== "strict" && value !== "static-pie") {
-        return { options: null, error: "usage", detail: "unknown --elf-mode " + value + " (expected strict or static-pie)" };
+      if (value !== "strict" && value !== "static-pie" && value !== "dynamic-pie") {
+        return { options: null, error: "usage", detail: "unknown --elf-mode " + value + " (expected strict, static-pie, or dynamic-pie)" };
       }
       options.elfMode = value;
     } else if (flag === "--project") {
@@ -1747,7 +1747,7 @@ function runElfCommand(args: readonly string[]): number {
 
   const reply = runElf({
     elf: options.elf as Uint8Array,
-    elfMode: options.elfMode === "static-pie" ? "static-pie" : undefined,
+    elfMode: options.elfMode === "static-pie" || options.elfMode === "dynamic-pie" ? options.elfMode : undefined,
     maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
     allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
     cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
@@ -1760,7 +1760,10 @@ function runElfCommand(args: readonly string[]): number {
     readyFile: options.readyFile ?? undefined,
     readyTimeoutMs: options.readyTimeoutMs ?? undefined,
     unverified: !verified,
-    allowSyscalls: effectiveAllowSyscalls,
+    allowSyscalls:
+      options.elfMode === "dynamic-pie" && effectiveAllowSyscalls === DEFAULT_SYSCALLS
+        ? "runtime-libc"
+        : effectiveAllowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
     maxInput: options.maxInput,
@@ -2691,8 +2694,8 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
     } else if (flag === "--elf-mode") {
-      if (value !== "strict" && value !== "static-pie") {
-        return fuzzUsage("unknown --elf-mode " + value + " (expected strict or static-pie)");
+      if (value !== "strict" && value !== "static-pie" && value !== "dynamic-pie") {
+        return fuzzUsage("unknown --elf-mode " + value + " (expected strict, static-pie, or dynamic-pie)");
       }
       options.elfMode = value;
     } else if (flag === "--iterations") {

@@ -1138,7 +1138,7 @@ function spawnHelper(
  * guarantee is the boundary: the segments are mapped where the image puts them, no byte
  * is translated or relocated, and every syscall has to be declared.
  */
-export type ElfMode = "strict" | "static-pie";
+export type ElfMode = "strict" | "static-pie" | "dynamic-pie";
 
 export type ElfRequest = {
   elf: Uint8Array;
@@ -1276,8 +1276,8 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
     req.allowSyscalls,
     req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
   ];
-  if (req.elfMode === "static-pie") {
-    args.push("--elf-mode", "static-pie");
+  if (req.elfMode === "static-pie" || req.elfMode === "dynamic-pie") {
+    args.push("--elf-mode", req.elfMode);
   }
   if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
     args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));

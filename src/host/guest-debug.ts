@@ -44,6 +44,7 @@ import {
   isArm64EmuBackend,
   platformSupportsGuest,
   stripDriveLetterSlash,
+  type ElfMode,
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
@@ -81,6 +82,7 @@ export type VerifiedRangeFrameInfo = {
 
 export type GuestDebugRequest = {
   readonly elf: Uint8Array;
+  readonly elfMode?: ElfMode;
   readonly argv?: readonly string[];
   readonly stdin?: Uint8Array;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64";
@@ -698,6 +700,9 @@ export function guestDebugArguments(
     "--stdout-cap", String(mergedLimits.stdoutCap),
     "--stderr-cap", String(mergedLimits.stderrCap),
   ];
+  if (req.elfMode === "static-pie" || req.elfMode === "dynamic-pie") {
+    args.push("--elf-mode", req.elfMode);
+  }
   if (req.stackBytes !== undefined) {
     args.push("--stack-bytes", String(req.stackBytes));
   }

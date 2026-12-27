@@ -5093,8 +5093,18 @@ function traceElfCommand(args: Args): number {
     stdinBytes = buf;
   }
 
+  const elfModeRaw = flagValue(args, "elf-mode");
+  let elfMode: "strict" | "static-pie" | "dynamic-pie" | undefined = undefined;
+  if (elfModeRaw !== null) {
+    if (elfModeRaw === "strict" || elfModeRaw === "static-pie" || elfModeRaw === "dynamic-pie") {
+      elfMode = elfModeRaw;
+    } else {
+      return usageError("trace-elf --elf-mode must be strict, static-pie, or dynamic-pie");
+    }
+  }
   const report = runTraceElf({
     elfPath,
+    elfMode,
     projectDir: flagValue(args, "project"),
     unverified: hasFlag(args, "unverified"),
     targetArch,
