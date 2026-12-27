@@ -691,7 +691,7 @@ export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzRes
   const abiRes = resolveForeignAbiContext({
     abi: options.abi ?? null,
     target: sym.target,
-    signature: options.signature ?? null,
+    signature: options.signature ?? "buf-len-to-u64",
     callerStackBytes: options.callerStackBytes ?? 0,
     profile,
     hasExplicitContract: false,

@@ -274,6 +274,20 @@ test("CLI: zero fuzz --elf --symbol works on x86-64 ELF and refuses unverified s
       assert.equal(j.crashes, 0);
       assert.equal(j.verified, false);
       assert.equal(j.whole_image_verified, false);
+      // Omitting both --abi and --signature on a buffer-reading x86-64 symbol seeds buf-len-to-u64.
+      const defaultBufRun = runCli([
+        "fuzz",
+        "--allow-no-namespaces",
+        "--elf", elfPath,
+        "--symbol", "sum_bytes",
+        "--iterations", "5",
+        "--seed", "11",
+      ]);
+      assert.equal(defaultBufRun.status, 0, defaultBufRun.stderr + defaultBufRun.stdout);
+      const defaultBufJson = JSON.parse(defaultBufRun.stdout) as { ok: boolean; crashes: number; verified: boolean };
+      assert.equal(defaultBufJson.ok, true);
+      assert.equal(defaultBufJson.crashes, 0);
+      assert.equal(defaultBufJson.verified, false);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
