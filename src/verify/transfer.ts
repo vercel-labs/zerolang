@@ -3664,6 +3664,9 @@ function signedOperandBounds(
   if (operand.sub === "high8" || operand.sub === "low8" || operand.sub === "low16") {
     return null;
   }
+  if ((operand.offset ?? 0) !== 0) {
+    return null;
+  }
   if (width === 64 && operand.sub !== "full64") {
     return null;
   }
@@ -3715,6 +3718,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     flags.kind === "cmp" &&
     flags.width === 64 &&
     flags.lhs.kind === "reg" &&
+    (flags.lhs.offset ?? 0) === 0 &&
     flags.rhs.kind === "imm" &&
     flags.rhs.signedVal < 0 &&
     flags.rhs.signedVal >= -64 &&
@@ -3912,9 +3916,12 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   }
 
   // Signed comparison refinement when at least one operand is a tracked `SIntVal` at matching width.
+  // Drop signed refinement whenever MOV flag rewriting attached a non-zero offset to either operand.
   if (
     flags.kind === "cmp" &&
     (flags.width === 32 || flags.width === 64) &&
+    (flags.lhs.kind !== "reg" || (flags.lhs.offset ?? 0) === 0) &&
+    (flags.rhs.kind !== "reg" || (flags.rhs.offset ?? 0) === 0) &&
     (normCc === "l" || normCc === "le" || normCc === "g" || normCc === "ge" || normCc === "e" || normCc === "ne")
   ) {
     const w: SIntWidth = flags.width;
@@ -4010,6 +4017,8 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (
       flags.width === 64 &&
       flags.lhs.kind === "reg" &&
+      (flags.lhs.offset ?? 0) === 0 &&
+      (flags.rhs.kind !== "reg" || (flags.rhs.offset ?? 0) === 0) &&
       lhs === null &&
       getRegIdx(next, flags.lhs.reg).tag === "top" &&
       rhs !== null &&
