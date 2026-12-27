@@ -34,6 +34,7 @@ import {
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
 import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
+import { computeStatementId, isSha256StatementId } from "./statement.ts";
 import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 export const VERIFY_RECEIPT_REPORT_SCHEMA = "zerolang-verify-receipt-v1";
@@ -55,6 +56,7 @@ export type VerifyReceiptOptions = {
   requireTrustedSolver: boolean;
   disallowCacheHit: boolean;
   allowConditional?: boolean;
+  expectedStatementId?: string | null;
 };
 
 export type VerifyReceiptResult =
@@ -75,6 +77,7 @@ export type VerifyReceiptResult =
       hints_sha256: string | null;
       vc_set_sha256: string;
       solved_query_set_sha256: string | null;
+      statement_id: string;
       seal_verified: true;
     }
   | {
@@ -484,6 +487,34 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
   }
 
+  const statementId = computeStatementId({
+    target,
+    profile,
+    proof_mode: proofMode,
+    code_sha256: codeSha,
+    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    contract_sha256: contractSha,
+    spec_sha256: specSha,
+    hints_sha256: hintsSha,
+    wasm_func_index: subject.wasm_func_index,
+    fragment_exits: subject.fragment_exits,
+  });
+
+  if (opts.expectedStatementId !== undefined && opts.expectedStatementId !== null) {
+    if (!isSha256StatementId(opts.expectedStatementId)) {
+      return fail(
+        "verify-receipt-invalid-statement-id",
+        `--expected-statement-id must be sha256:<64 hex>, got '${opts.expectedStatementId}'`,
+      );
+    }
+    if (opts.expectedStatementId !== statementId) {
+      return fail(
+        "verify-receipt-statement-mismatch",
+        `statement_id mismatch: expected ${opts.expectedStatementId}, computed ${statementId}`,
+      );
+    }
+  }
+
   return {
     ok: true,
     schema: VERIFY_RECEIPT_REPORT_SCHEMA,
@@ -501,6 +532,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     hints_sha256: hintsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
+    statement_id: statementId,
     seal_verified: true,
   };
 }

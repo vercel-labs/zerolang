@@ -4986,6 +4986,7 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireTrustedSolver: flags.some((f) => f.name === "require-trusted-solver"),
     disallowCacheHit: flags.some((f) => f.name === "no-cache-hit"),
     allowConditional: flags.some((f) => f.name === "allow-conditional"),
+    expectedStatementId: flagValue(flags, "expected-statement-id"),
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }
