@@ -6236,9 +6236,11 @@ int main(int argc, char **argv) {
   }
   g_coverage_mode = coverage ? 1 : 0;
   if (coverage && declared_has_cov_remap_syscall()) {
-    if (g_is_runtime_profile > 0) {
-      /* Named runtime profiles omit madvise/mremap/munmap under --coverage so seccomp blocks them
-       * while preserving non-remapping profile behavior (e.g. SIGURG delivery). */
+    int is_named_profile = (g_is_runtime_profile > 0) ||
+                           (elf_path != NULL && (syscall_spec == NULL || strcmp(syscall_spec, "elf-static") == 0));
+    if (is_named_profile) {
+      /* Named profiles (elf-static and runtime-*) omit madvise/mremap/munmap under --coverage so
+       * seccomp blocks them while preserving default and runtime whole-ELF coverage behavior. */
       strip_cov_remap_syscalls();
     } else {
       return fail(1, "cov-code-remap-disallowed",
