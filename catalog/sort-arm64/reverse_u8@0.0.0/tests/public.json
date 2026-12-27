@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "len_out": 0
+      },
+      "post": {
+        "buf": ""
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "buf": "61"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "len_out": 1
+      },
+      "post": {
+        "buf": "61"
+      }
+    },
+    {
+      "name": "even",
+      "buffers": {
+        "buf": "61626364"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "len_out": 4
+      },
+      "post": {
+        "buf": "64636261"
+      }
+    },
+    {
+      "name": "odd",
+      "buffers": {
+        "buf": "6162636465"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "len_out": 5
+      },
+      "post": {
+        "buf": "6564636261"
+      }
+    },
+    {
+      "name": "palindrome",
+      "buffers": {
+        "buf": "72616365636172"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "len_out": 7
+      },
+      "post": {
+        "buf": "72616365636172"
+      }
+    }
+  ]
+}
