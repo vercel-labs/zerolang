@@ -1,0 +1,17 @@
+; url/path_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = end offset of RFC 3986 path before '?'/'#'/EOF, or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 22                ; jae done
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 3f             ; cmp ecx, 0x3f
+000e: 74 19                ; je done
+0010: 83 f9 23             ; cmp ecx, 0x23
+0013: 74 14                ; je done
+0015: 83 e9 21             ; sub ecx, 0x21
+0018: 83 f9 5e             ; cmp ecx, 0x5e
+001b: 73 05                ; jae err
+001d: 48 ff c0             ; inc rax
+0020: eb e0                ; jmp loop
+0022: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0029: c3                   ; done: ret
