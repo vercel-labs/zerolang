@@ -1,0 +1,23 @@
+0000: 0f b6 47 08          ; movzx eax, byte ptr [rdi+8]
+0004: 48 c1 e0 08          ; shl rax, 8
+0008: 0f b6 4f 09          ; movzx ecx, byte ptr [rdi+9]
+000c: 48 09 c8             ; or rax, rcx
+000f: 48 c1 e0 08          ; shl rax, 8
+0013: 0f b6 4f 0a          ; movzx ecx, byte ptr [rdi+10]
+0017: 48 09 c8             ; or rax, rcx
+001a: 48 c1 e0 08          ; shl rax, 8
+001e: 0f b6 4f 0b          ; movzx ecx, byte ptr [rdi+11]
+0022: 48 09 c8             ; or rax, rcx
+0025: 48 c1 e0 08          ; shl rax, 8
+0029: 0f b6 4f 0c          ; movzx ecx, byte ptr [rdi+12]
+002d: 48 09 c8             ; or rax, rcx
+0030: 48 c1 e0 08          ; shl rax, 8
+0034: 0f b6 4f 0d          ; movzx ecx, byte ptr [rdi+13]
+0038: 48 09 c8             ; or rax, rcx
+003b: 48 c1 e0 08          ; shl rax, 8
+003f: 0f b6 4f 0e          ; movzx ecx, byte ptr [rdi+14]
+0043: 48 09 c8             ; or rax, rcx
+0046: 48 c1 e0 08          ; shl rax, 8
+004a: 0f b6 4f 0f          ; movzx ecx, byte ptr [rdi+15]
+004e: 48 09 c8             ; or rax, rcx
+0051: c3                   ; ret
