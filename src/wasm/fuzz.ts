@@ -447,9 +447,9 @@ function runOneFuzzCase(
           kind: "trapped",
           trap: "unreachable",
           detail: "exhaustion: " + res.reason,
-          funcIndex: -1,
-          pc: -1,
-          byteOffset: 0,
+          funcIndex: res.funcIndex,
+          pc: res.pc,
+          byteOffset: res.byteOffset,
         };
       }
       if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };

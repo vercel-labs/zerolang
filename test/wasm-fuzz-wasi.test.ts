@@ -172,12 +172,14 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     const crashLoopJson = JSON.parse(crashLoop.stdout) as {
       ok: boolean;
       crashes: number;
-      faults: { detail: string; input: string }[];
+      faults: { detail: string; input: string; funcIndex: number; byteOffset: number }[];
     };
     assert.equal(crashLoopJson.ok, false);
     assert.equal(crashLoopJson.crashes, 1);
     assert.equal(crashLoopJson.faults[0]!.input, "21");
     assert.match(crashLoopJson.faults[0]!.detail, /out-of-fuel/);
+    assert.ok(crashLoopJson.faults[0]!.funcIndex >= 0, "exhaustion fault must preserve stopping funcIndex");
+    assert.ok(crashLoopJson.faults[0]!.byteOffset > 0, "exhaustion fault must preserve stopping byteOffset");
 
     // 4. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
     const badWasm = buildWasiStdinFuzzModule({ badImport: true });
