@@ -513,7 +513,9 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       allowedHostSlots: slots,
       cpuLevel: coreRes.cpuLevel,
       strictReadSafety: strictReads,
-      actualRodataBytes: rodataRes.bytes.length > 0 ? rodataRes.bytes.length : XPLAT_112K_LAYOUT.rodataBytes,
+      actualRodataBytes: strictReads
+        ? rodataRes.bytes.length
+        : (rodataRes.bytes.length > 0 ? rodataRes.bytes.length : XPLAT_112K_LAYOUT.rodataBytes),
     });
     if (!ws.ok) {
       return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({

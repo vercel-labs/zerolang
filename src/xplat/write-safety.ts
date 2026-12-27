@@ -1373,6 +1373,20 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const strictReadSafety = opts.strictReadSafety === true;
   const contextBytes = opts.contextBytes ?? HOST_CONTEXT_LAYOUT.sizeBytes;
   const actualRodataBytes = opts.rodataLimitBytes ?? opts.actualRodataBytes ?? XPLAT_112K_LAYOUT.rodataBytes;
+  if (
+    !Number.isSafeInteger(contextBytes) ||
+    contextBytes < 0 ||
+    contextBytes > 4096 ||
+    !Number.isSafeInteger(actualRodataBytes) ||
+    actualRodataBytes < 0 ||
+    actualRodataBytes > 4 * 1024 * 1024
+  ) {
+    return fail(
+      "core-invalid-memory-bounds",
+      0,
+      `invalid contextBytes (${String(contextBytes)}) or actualRodataBytes (${String(actualRodataBytes)})`,
+    );
+  }
   const rodataBaseVa =
     opts.rodataOffsetFromCore !== undefined
       ? CORE_BASE_VA + opts.rodataOffsetFromCore
@@ -1380,6 +1394,16 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const rodataEndVa = rodataBaseVa + actualRodataBytes;
   const placedContracts = opts.placedContracts;
   const placedRanges: readonly PlacedCoreRange[] = opts.placedRanges ?? [];
+  for (let pi = 0; pi < placedRanges.length; pi++) {
+    const pr = placedRanges[pi]!;
+    if (placedContracts === undefined || !placedContracts.has(pr.entryOffset)) {
+      return fail(
+        "core-missing-placed-contract",
+        pr.entryOffset,
+        `placed range at 0x${pr.entryOffset.toString(16)} is missing a verified RoutineContract in placedContracts`,
+      );
+    }
+  }
 
   // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
   // In non-leaf mode, defer non-SP store saved-slot invalidation to Phase 3 (which proves
@@ -1867,10 +1891,19 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 );
               }
               const spanHi = spanBounds.hi;
-              // Check alignment when `param.align > 1` (requires exact aligned offset on stack/scratch/alloc/rodata).
+              // Check alignment when `param.align > 1` (argv_str is 1-byte packed; stack is 16-byte aligned; page-aligned regions up to 4096).
               if (param.align > 1) {
+                const maxRegionAlign =
+                  argVal.kind === "ptr"
+                    ? (argVal.region === "argv_str"
+                        ? 1
+                        : argVal.region === "stack"
+                          ? 16
+                          : 4096)
+                    : 0;
                 const aligned =
                   argVal.kind === "ptr" &&
+                  param.align <= maxRegionAlign &&
                   argVal.lo === argVal.hi &&
                   Number.isInteger(argVal.lo) &&
                   ((argVal.lo % param.align) === 0);

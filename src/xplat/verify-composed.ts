@@ -7,7 +7,13 @@
  */
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
-import { cpuLevelRank, minCpuLevelForProfile } from "../verify/isa-policy.ts";
+import {
+  cpuLevelRank,
+  minCpuLevelForProfile,
+  scanArm64RequiredFeatures,
+  scanX64RequiredIsaBytes,
+  x64LevelToFeatureMask,
+} from "../verify/isa-policy.ts";
 
 import { HOST_CONTEXT_LAYOUT, XPLAT_112K_LAYOUT } from "./host-abi.ts";
 import type { CoreEntryMode } from "./receipt.ts";
@@ -183,6 +189,40 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
       if (subsetErr !== null) return subsetErr;
 
       const slice = opts.bytes.slice(p.rangeStart, p.rangeEnd);
+      // Lockstep hardware-feature scan on every placed catalog routine so optional ISA features
+      // disallowed at `declaredPortableLevel` cannot slip past `verifyCore`'s authored-only scan.
+      if (opts.isa === "x86_64") {
+        const x64Scan = scanX64RequiredIsaBytes(slice, false);
+        if (x64Scan.ok) {
+          if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
+            return fail(
+              "composed-cpu-level-exceeded",
+              p.rangeStart,
+              `placed routine '${p.contract.id}@${p.contract.version}' requires ${x64Scan.level} (exceeds ${declaredPortableLevel})`,
+            );
+          }
+          const allowedFeatMask = x64LevelToFeatureMask(cpuRes.policyLevel);
+          const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
+          if (extraFeats !== 0) {
+            return fail(
+              "composed-cpu-feature-disallowed",
+              p.rangeStart,
+              `placed routine '${p.contract.id}@${p.contract.version}' requires optional x86-64 feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+            );
+          }
+        }
+      } else {
+        const armScan = scanArm64RequiredFeatures(slice, true);
+        if (!armScan.ok || armScan.featuresMask !== 0) {
+          return fail(
+            "composed-cpu-feature-disallowed",
+            p.rangeStart + (armScan.ok ? 0 : armScan.offset),
+            armScan.ok
+              ? `placed routine '${p.contract.id}@${p.contract.version}' requires optional AArch64 HWCAP mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`
+              : armScan.message,
+          );
+        }
+      }
       const catReport = verifyContractBytes(p.contract, slice);
       if (!catReport.ok) {
         return fail(

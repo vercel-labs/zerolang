@@ -896,4 +896,40 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
   });
   assert.equal(rF.ok, false);
   if (!rF.ok) assert.equal(rF.code, "core-unproved-read");
+
+  // (g) Security negative: invalid actualRodataBytes/contextBytes or placedRange without placedContract MUST fail closed!
+  const rBadRo = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: regBtMem,
+    allowedHostSlots: ["host_exit"],
+    actualRodataBytes: -1,
+  });
+  assert.equal(rBadRo.ok, false);
+  if (!rBadRo.ok) assert.equal(rBadRo.code, "core-invalid-memory-bounds");
+
+  const rMissingContract = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: uninitRegPop,
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 4, rangeEnd: 8, entryOffset: 4, stackBytes: 0, preserves: [] }],
+  });
+  assert.equal(rMissingContract.ok, false);
+  if (!rMissingContract.ok) assert.equal(rMissingContract.code, "core-missing-placed-contract");
+
+  // (h) Security negative: --strict-reads with NO --rodata must use actualRodataBytes=0 (fail closed on rodata read)!
+  const rodataRead0: number[] = [
+    0x48, 0x8d, 0x05, 0xf9, 0x3f, 0x01, 0x00, // lea rax, [rip + 0x13ff9] -> .rodata+0
+    0x48, 0x8b, 0x00, // mov rax, [rax]
+    0x31, 0xff, // xor edi, edi
+    ...x64Call(12, slotOffset(0)),
+  ];
+  const rEmptyRo = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: rodataRead0,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    actualRodataBytes: 0,
+  });
+  assert.equal(rEmptyRo.ok, false);
+  if (!rEmptyRo.ok) assert.equal(rEmptyRo.code, "core-unproved-read");
 });
