@@ -1,0 +1,13 @@
+; mem/xor_copy (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rdx), rsi = src (read span = rdx), rdx = len, rcx = key (u8) -> rax = len
+0000: 0f b6 c9       ; movzx ecx, cl
+0003: 45 31 c0       ; xor r8d, r8d
+0006: 49 39 d0       ; cmp r8, rdx
+0009: 73 11          ; jae 0x1c
+000b: 46 0f b6 0c 06 ; movzx r9d, byte ptr [rsi + r8]
+0010: 41 31 c9       ; xor r9d, ecx
+0013: 46 88 0c 07    ; mov byte ptr [rdi + r8], r9b
+0017: 49 ff c0       ; inc r8
+001a: eb ea          ; jmp 0x06
+001c: 48 89 d0       ; mov rax, rdx
+001f: c3             ; ret

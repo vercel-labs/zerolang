@@ -1,0 +1,345 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "digit_0",
+      "buffers": {
+        "arg": "30"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "digit_1",
+      "buffers": {
+        "arg": "31"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "digit_2",
+      "buffers": {
+        "arg": "32"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "ctrl_0x10_not_0",
+      "buffers": {
+        "arg": "10"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "on_lower",
+      "buffers": {
+        "arg": "6f6e"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "on_mixed",
+      "buffers": {
+        "arg": "4f6e"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "no_lower",
+      "buffers": {
+        "arg": "6e6f"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "no_upper",
+      "buffers": {
+        "arg": "4e4f"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "yes_lower",
+      "buffers": {
+        "arg": "796573"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "yes_mixed",
+      "buffers": {
+        "arg": "596553"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "off_lower",
+      "buffers": {
+        "arg": "6f6666"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "off_upper",
+      "buffers": {
+        "arg": "4f4646"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "true_lower",
+      "buffers": {
+        "arg": "74727565"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "true_upper",
+      "buffers": {
+        "arg": "54525545"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "false_lower",
+      "buffers": {
+        "arg": "66616c7365"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "false_mixed",
+      "buffers": {
+        "arg": "46614c7345"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "too_long",
+      "buffers": {
+        "arg": "66616c736531"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "trailing_space",
+      "buffers": {
+        "arg": "79657320"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "high_bit_true",
+      "buffers": {
+        "arg": "f4727565"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": -1
+      }
+    }
+  ]
+}

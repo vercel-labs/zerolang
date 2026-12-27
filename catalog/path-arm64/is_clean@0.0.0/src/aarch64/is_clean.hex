@@ -1,0 +1,36 @@
+; path-arm64/is_clean (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if canonical clean POSIX path, else 0
+0000: c1 03 00 b4  ; cbz x1, ret_zero
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 03 00 80 d2  ; movz x3, #0
+000c: 04 00 40 39  ; ldrb w4, [x0, #0]
+0010: 9f bc 00 71  ; cmp w4, #0x2f
+0014: 81 00 00 54  ; b.ne loop
+0018: 3f 04 00 f1  ; cmp x1, #1
+001c: 20 03 00 54  ; b.eq ret_one
+0020: 22 00 80 d2  ; movz x2, #1
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: 42 02 00 54  ; b.hs done
+002c: 04 68 62 38  ; ldrb w4, [x0, x2]
+0030: 44 02 00 34  ; cbz w4, ret_zero
+0034: 9f bc 00 71  ; cmp w4, #0x2f
+0038: a1 00 00 54  ; b.ne not_slash
+003c: 7f 0c 00 f1  ; cmp x3, #3
+0040: c1 01 00 54  ; b.ne ret_zero
+0044: 03 00 80 d2  ; movz x3, #0
+0048: 08 00 00 14  ; b next
+004c: 9f b8 00 71  ; not_slash: cmp w4, #0x2e
+0050: a1 00 00 54  ; b.ne other
+0054: 7f 0c 00 f1  ; cmp x3, #3
+0058: 82 00 00 54  ; b.hs next
+005c: 63 04 00 91  ; add x3, x3, #1
+0060: 02 00 00 14  ; b next
+0064: 63 00 80 d2  ; other: movz x3, #3
+0068: 42 04 00 91  ; next: add x2, x2, #1
+006c: ee ff ff 17  ; b loop
+0070: 7f 0c 00 f1  ; done: cmp x3, #3
+0074: 60 00 00 54  ; b.eq ret_one
+0078: 00 00 80 d2  ; ret_zero: movz x0, #0
+007c: c0 03 5f d6  ; ret
+0080: 20 00 80 d2  ; ret_one: movz x0, #1
+0084: c0 03 5f d6  ; ret

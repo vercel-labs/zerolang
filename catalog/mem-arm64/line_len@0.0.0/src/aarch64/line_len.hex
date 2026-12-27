@@ -1,0 +1,12 @@
+; mem-arm64/line_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1, align 1), x1 = len -> x0 = index of first 0x0a or len
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; cmp x2, x1
+0008: c2 00 00 54 ; b.hs 0x20
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f 28 00 71 ; cmp w3, #0xa
+0014: 60 00 00 54 ; b.eq 0x20
+0018: 42 04 00 91 ; add x2, x2, #1
+001c: fa ff ff 17 ; b 0x04
+0020: e0 03 02 aa ; mov x0, x2
+0024: c0 03 5f d6 ; ret

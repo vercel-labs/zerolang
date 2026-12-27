@@ -1,0 +1,260 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "root",
+      "buffers": {
+        "path": "2f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "abs_path",
+      "buffers": {
+        "path": "2f6574632f706173737764"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "bare_dotdot",
+      "buffers": {
+        "path": "2e2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "leading_dotdot",
+      "buffers": {
+        "path": "2e2e2f736563726574"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "trailing_dotdot",
+      "buffers": {
+        "path": "612f2e2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "middle_dotdot",
+      "buffers": {
+        "path": "612f2e2e2f62"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "embedded_nul",
+      "buffers": {
+        "path": "612f0062"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "is_safe_rel": 0
+      }
+    },
+    {
+      "name": "single_dot",
+      "buffers": {
+        "path": "2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "dot_slash_file",
+      "buffers": {
+        "path": "2e2f66696c652e747874"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "rel_nested",
+      "buffers": {
+        "path": "6469722f7375622f66696c652e747874"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "rel_trailing_slash",
+      "buffers": {
+        "path": "6469722f7375622f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "dotdot_prefix_name",
+      "buffers": {
+        "path": "612f2e2e68696464656e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "dotdot_suffix_name",
+      "buffers": {
+        "path": "612f66696c652e2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    },
+    {
+      "name": "triple_dot",
+      "buffers": {
+        "path": "2e2e2e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_safe_rel": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+; path-arm64/strip_trailing_slashes (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = length after stripping trailing '/' (preserves root "/" as 1)
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: e2 00 00 54  ; b.hs done
+0010: 04 68 62 38  ; ldrb w4, [x0, x2]
+0014: 9f bc 00 71  ; cmp w4, #0x2f
+0018: 40 00 00 54  ; b.eq next
+001c: 43 04 00 91  ; add x3, x2, #1
+0020: 42 04 00 91  ; next: add x2, x2, #1
+0024: f9 ff ff 17  ; b loop
+0028: 83 00 00 b5  ; done: cbnz x3, ret_last
+002c: 61 00 00 b4  ; cbz x1, ret_last
+0030: 20 00 80 d2  ; movz x0, #1
+0034: c0 03 5f d6  ; ret
+0038: e0 03 03 aa  ; ret_last: mov x0, x3
+003c: c0 03 5f d6  ; ret

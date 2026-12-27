@@ -1,0 +1,10 @@
+; utf8/is_continuation (linux-x86_64, zerolang-leaf-v1)
+; rdi = byte (u8) -> rax = 1 if 0x80..0xbf, else 0
+0000: 89 f8          ; mov eax, edi
+0002: 25 c0 00 00 00 ; and eax, 0xc0
+0007: 3d 80 00 00 00 ; cmp eax, 0x80
+000c: 74 03          ; je 0x11
+000e: 31 c0          ; xor eax, eax
+0010: c3             ; ret
+0011: b8 01 00 00 00 ; mov eax, 1
+0016: c3             ; ret

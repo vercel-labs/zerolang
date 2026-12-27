@@ -1,0 +1,14 @@
+; json-arm64/is_ws (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = 1 if RFC 8259 whitespace (0x20, 0x09, 0x0A, 0x0D), else 0
+0000: 1f 80 00 71 ; cmp w0, #0x20
+0004: 20 01 00 54 ; b.eq ret_one
+0008: 1f 24 00 71 ; cmp w0, #0x09
+000c: e0 00 00 54 ; b.eq ret_one
+0010: 1f 28 00 71 ; cmp w0, #0x0a
+0014: a0 00 00 54 ; b.eq ret_one
+0018: 1f 34 00 71 ; cmp w0, #0x0d
+001c: 60 00 00 54 ; b.eq ret_one
+0020: 00 00 80 d2 ; movz x0, #0
+0024: c0 03 5f d6 ; ret
+0028: 20 00 80 d2 ; ret_one: movz x0, #1
+002c: c0 03 5f d6 ; ret

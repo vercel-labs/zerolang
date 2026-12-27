@@ -1,0 +1,10 @@
+; mem-arm64/fill_u64 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (write span = x1 * 8, align 8), x1 = count, x2 = value (u64) -> x0 = count
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 7f 00 01 eb ; cmp x3, x1
+0008: 82 00 00 54 ; b.hs 0x18
+000c: 02 78 23 f8 ; str x2, [x0, x3, lsl #3]
+0010: 63 04 00 91 ; add x3, x3, #1
+0014: fc ff ff 17 ; b 0x04
+0018: e0 03 01 aa ; mov x0, x1
+001c: c0 03 5f d6 ; ret
