@@ -567,10 +567,12 @@ function firstOpcodeInfoFromHex(bytesHex: string): {
 const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "movaps", "movups", "movapd", "movupd", "movss", "movsd",
   "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
-  "movmskps", "movdqa", "movdqu", "movd", "movq",
-  "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
-  "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-  "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+  "movmskps", "movmskpd", "movdqa", "movdqu", "movd", "movq",
+  "addps", "addpd", "addss", "addsd", "subps", "subpd", "subss", "subsd", "mulps", "mulpd", "mulss", "mulsd", "divps", "divpd", "divss", "divsd",
+  "sqrtps", "sqrtpd", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+  "minps", "minpd", "minss", "minsd", "maxps", "maxpd", "maxss", "maxsd",
+  "cmppd", "shufpd", "unpcklpd", "unpckhpd", "cvtpd2ps", "cvtps2pd", "cvtss2sd", "cvtsd2ss",
+  "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si", "cvtss2si", "cvtsd2si",
   "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
   "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
   "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
@@ -649,7 +651,7 @@ export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
   } else if (op === "jmp" || op === "jcc" || op === "call") {
-    if (insn.opClass === "jmp_indirect") {
+    if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
       shape = mems.length > 0 ? "ind-mem" : "ind-reg";
     } else {
       shape = "rel";
@@ -702,7 +704,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
   } else if (op === "jmp" || op === "jcc" || op === "call") {
-    if (op === "jmp" && ops.length === 1 && !isImmText(ops[0] as string)) {
+    if ((op === "jmp" || op === "call") && ops.length === 1 && !isImmText(ops[0] as string)) {
       shape = hasMem ? "ind-mem" : "ind-reg";
     } else {
       shape = "rel";

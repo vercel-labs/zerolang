@@ -159,12 +159,53 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
     ],
   },
-  { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
+  { opClass: "avx_bitmask", prefixes: ["vpmovmskb", "vmovmskps", "vmovmskpd"] },
   { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  {
+    opClass: "avx_fp",
+    prefixes: [
+      "vmovups", "vmovupd", "vmovaps", "vmovapd", "vmovss", "vmovsd",
+      "vmovlps", "vmovlpd", "vmovhps", "vmovhpd", "vmovhlps", "vmovlhps",
+      "vmovsldup", "vmovshdup", "vmovddup",
+      "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vaddss", "vaddsd", "vsubps", "vsubpd", "vsubss", "vsubsd",
+      "vmulps", "vmulpd", "vmulss", "vmulsd", "vdivps", "vdivpd", "vdivss", "vdivsd",
+      "vminps", "vminpd", "vminss", "vminsd", "vmaxps", "vmaxpd", "vmaxss", "vmaxsd",
+      "vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd",
+      "vcomiss", "vcomisd", "vucomiss", "vucomisd",
+      "vcmpps", "vcmppd", "vcmpss", "vcmpsd",
+      "vcvtsi2ss", "vcvtsi2sd", "vcvttss2si", "vcvttsd2si", "vcvtss2si", "vcvtsd2si",
+      "vcvtss2sd", "vcvtsd2ss", "vcvtps2pd", "vcvtpd2ps",
+      "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtdq2pd", "vcvtpd2dq", "vcvttpd2dq",
+      "vunpcklps", "vunpcklpd", "vunpckhps", "vunpckhpd",
+      "vshufps", "vshufpd", "vblendps", "vblendpd", "vpblendd",
+      "vroundps", "vroundpd", "vroundss", "vroundsd",
+      "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
+      "vpermilps", "vpermilpd", "vperm2f128", "vpermq", "vpermpd",
+      "vinsertf128", "vextractf128",
+    ],
+  },
+  {
+    opClass: "avx_fma",
+    prefixes: [
+      "vfmadd132", "vfmadd213", "vfmadd231",
+      "vfmsub132", "vfmsub213", "vfmsub231",
+      "vfnmadd132", "vfnmadd213", "vfnmadd231",
+      "vfnmsub132", "vfnmsub213", "vfnmsub231",
+    ],
+  },
+  { opClass: "shift_double", prefixes: ["shld", "shrd"] },
+  {
+    opClass: "sse_fp",
+    prefixes: [
+      "addpd", "mulpd", "subpd", "divpd", "minpd", "maxpd", "sqrtpd",
+      "cvtpd2ps", "cmppd", "shufpd", "unpcklpd", "unpckhpd", "movmskpd",
+    ],
+  },
   { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx"] },
+  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
   { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
@@ -458,7 +499,14 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
       out.push({ offset: mine.offset, field: "length", ours: mine.length, oracle: theirs.length });
       continue;
     }
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass === "nop_66"
+            ? "nop"
+            : mine.opClass;
     const theirClass = classifyOracleX64Mnemonic(theirs.mnemonic, theirs.operands, theirs.bytesHex);
     if (theirClass !== expectedClass) {
       out.push({

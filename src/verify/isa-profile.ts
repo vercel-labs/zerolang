@@ -401,6 +401,20 @@ export function commonProfileRefusal(insn: PolicyInsn, profileName: string): Pol
       message: `${insn.opName} with a 32-bit address-size override is not allowed in ${profileName}`,
     };
   }
+  if (insn.segPrefix !== undefined) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} with ${insn.segPrefix}: segment prefix is not allowed in ${profileName}`,
+    };
+  }
+  if (insn.opClass === "nop_66") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `66-prefixed nop is not allowed in ${profileName}`,
+    };
+  }
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const isImm = insn.immediate !== null && insn.immediate !== undefined;
     const isMem = insn.memAccess !== undefined && insn.memAccess.length > 1;
