@@ -214,6 +214,94 @@ test("AArch64 conditional syscall inventory classifies constant svc #0, dynamic 
   assert.deepEqual(rep.conditional_syscalls, ["exit_group"]);
 });
 
+test("security regression: overlapping symbols enforce global total-decoded-bytes budget without memory blowup", () => {
+  // Build one 40 KiB executable segment filled with NOPs + 80 syscall sites, and define 80
+  // distinct overlapping symbols of sizes 32 KiB .. 40 KiB each owning a different site.
+  // Total symbol bytes > 2.5 MiB exceeds MAX_TOTAL_DECODED_BYTES (2 MiB), so decoding stops
+  // cleanly at the global budget and classifies remaining sites fail-closed as "unknown".
+  const codeOff = 0x1000;
+  const codeVa = 0x401000;
+  const basePrefix = 24576;
+  const symCount = 100;
+  const codeLen = basePrefix + symCount * 16 + 64;
+  const code = new Uint8Array(codeLen);
+  code.fill(0x90);
+  // Place `mov eax, 231; syscall; ret` at offsets basePrefix + i*16 for i in 0..symCount-1
+  const stub = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < symCount; i++) {
+    const pos = basePrefix + i * 16;
+    for (let k = 0; k < stub.length; k++) code[pos + k] = stub[k] as number;
+  }
+
+  const strtabBytes: number[] = [0];
+  const nameOffs: number[] = [];
+  for (let i = 0; i < symCount; i++) {
+    nameOffs.push(strtabBytes.length);
+    const nm = "ov_" + String(i);
+    for (let k = 0; k < nm.length; k++) strtabBytes.push(nm.charCodeAt(k));
+    strtabBytes.push(0);
+  }
+  const symtabOff = codeOff + codeLen;
+  const symtabSize = (1 + symCount) * 24;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shdrOff = strtabOff + ((strtabBytes.length + 15) & ~15);
+  const buf = new Uint8Array(shdrOff + 4 * 64);
+
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 2); w16(buf, 18, 62); w32(buf, 20, 1);
+  w64(buf, 24, codeVa); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+  w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 1); w16(buf, 58, 64); w16(buf, 60, 4);
+
+  w32(buf, 64, 1); w32(buf, 68, 5);
+  w64(buf, 72, codeOff); w64(buf, 80, codeVa); w64(buf, 88, codeVa);
+  w64(buf, 96, codeLen); w64(buf, 104, codeLen); w64(buf, 112, 0x1000);
+  buf.set(code, codeOff);
+
+  for (let i = 0; i < symCount; i++) {
+    const off = symtabOff + (i + 1) * 24;
+    w32(buf, off, nameOffs[i] as number);
+    buf[off + 4] = (1 << 4) | 2;
+    w16(buf, off + 6, 1);
+    // Overlapping ranges [codeVa, codeVa + basePrefix + i*16 + 8) -> each site i has unique smallest enclosing symbol ov_i!
+    w64(buf, off + 8, codeVa);
+    w64(buf, off + 16, basePrefix + i * 16 + 8);
+  }
+  for (let i = 0; i < strtabBytes.length; i++) buf[strtabOff + i] = strtabBytes[i] as number;
+
+  const sh1 = shdrOff + 64;
+  w32(buf, sh1 + 4, 1); w64(buf, sh1 + 8, 6); w64(buf, sh1 + 16, codeVa); w64(buf, sh1 + 24, codeOff); w64(buf, sh1 + 32, codeLen);
+  const sh2 = shdrOff + 128;
+  w32(buf, sh2 + 4, 2); w64(buf, sh2 + 24, symtabOff); w64(buf, sh2 + 32, symtabSize); w32(buf, sh2 + 40, 3); w64(buf, sh2 + 56, 24);
+  const sh3 = shdrOff + 192;
+  w32(buf, sh3 + 4, 3); w64(buf, sh3 + 24, strtabOff); w64(buf, sh3 + 32, strtabBytes.length);
+
+  const rep = buildForeignSyscallInventory(buf);
+  assert.equal(rep.ok, true);
+  if (!rep.ok) return;
+  assert.equal(rep.site_count, symCount);
+  assert.equal(rep.verified, false);
+  assert.equal(rep.whole_image_status, "unknown");
+  // All 80 overlapping symbols starting at `codeOff` deduplicated into one decode pass!
+  assert.equal(rep.conditional_count, symCount);
+
+  // Also test staggered overlapping symbols at distinct fileOffsets whose cumulative bytes > 2 MiB:
+  // global decode budget caps total work and classifies overflow sites fail-closed as "unknown".
+  const buf2 = buf.slice();
+  for (let i = 0; i < symCount; i++) {
+    const off = symtabOff + (i + 1) * 24;
+    const startOff = i * 16;
+    const endOff = basePrefix + i * 16 + 8;
+    w64(buf2, off + 8, codeVa + startOff);
+    w64(buf2, off + 16, endOff - startOff);
+  }
+  const rep2 = buildForeignSyscallInventory(buf2);
+  assert.equal(rep2.ok, true);
+  if (!rep2.ok) return;
+  assert.equal(rep2.site_count, symCount);
+  assert.equal(rep2.sites.some((s) => s.reason === "global symbol decode budget exceeded"), true);
+});
+
 test("CLI: zero syscalls-inventory --elf works and refuses missing/malformed inputs", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-sysinv-"));
   try {

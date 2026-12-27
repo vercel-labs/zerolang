@@ -33,7 +33,8 @@ export const FOREIGN_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-syscall-invent
 export const MAX_INVENTORY_SITES = 4096;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
 const MAX_SYMBOL_DECODE_INSNS = 32768;
-const MAX_SYMBOL_DECODE_CACHE = 4096;
+export const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
+export const MAX_TOTAL_DECODED_INSNS = 262144;
 const PF_X = 1;
 
 export type ForeignSyscallEncoding = "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
@@ -334,11 +335,11 @@ function recoverArm64StraightLineSyscallNr(
   return x8Const;
 }
 
-type DecodedSymbolCacheEntry = {
+type DecodedSymbolInfo = {
   insns: readonly DecodedInsn[];
   byOffset: Map<number, number>;
   branchTargets: Set<number>;
-} | null;
+};
 
 /**
  * Builds a conditional whole-image syscall inventory for a foreign ELF64 binary.
@@ -364,76 +365,120 @@ export function buildForeignSyscallInventory(
   }
 
   const scanned = scanExecutableSegments(elfBytes, elf);
-  const symbolDecodeCache = new Map<string, DecodedSymbolCacheEntry>();
 
-  const getDecodedSymbol = (sym: ElfSymbolEntry): DecodedSymbolCacheEntry => {
-    const key = String(sym.vaddr) + ":" + String(sym.size);
-    const cached = symbolDecodeCache.get(key);
-    if (cached !== undefined) return cached;
-    if (symbolDecodeCache.size >= MAX_SYMBOL_DECODE_CACHE) {
-      return null;
-    }
-    if (sym.fileOffset === null || sym.size <= 0 || sym.size > MAX_SYMBOL_DECODE_BYTES) {
-      symbolDecodeCache.set(key, null);
-      return null;
-    }
-    const end = sym.fileOffset + sym.size;
-    if (end > elfBytes.length) {
-      symbolDecodeCache.set(key, null);
-      return null;
-    }
-    const slice: number[] = new Array<number>(sym.size);
-    for (let i = 0; i < sym.size; i++) {
-      slice[i] = elfBytes[sym.fileOffset + i] as number;
-    }
-    const decoded = decodeForArch(arch, slice, MAX_SYMBOL_DECODE_INSNS);
-    if (decoded.ok === false) {
-      symbolDecodeCache.set(key, null);
-      return null;
-    }
-    const byOffset = new Map<number, number>();
-    for (let i = 0; i < decoded.insns.length; i++) {
-      byOffset.set(decoded.insns[i]!.offset, i);
-    }
-    const entry: DecodedSymbolCacheEntry = {
-      insns: decoded.insns,
-      byOffset,
-      branchTargets: collectBranchTargets(decoded.insns),
-    };
-    symbolDecodeCache.set(key, entry);
-    return entry;
+  // Pair each filtered hit with its smallest enclosing symbol and group by unique byte span
+  // `(fileOffset, size)` so each unique range is decoded at most once and never retained across spans.
+  type IndexedHit = {
+    order: number;
+    hit: RawSiteHit;
+    enclosing: ElfSymbolEntry | null;
   };
-
-  const sites: ForeignSyscallSite[] = [];
-  const conditionalNameSet = new Set<string>();
-  const forbiddenNameSet = new Set<string>();
-  let conditionalCount = 0;
-  let unknownCount = 0;
+  const filteredHits: IndexedHit[] = [];
+  const groups = new Map<number, { fileOffset: number; vaddr: number; maxSize: number; items: IndexedHit[] }>();
+  const ungrouped: IndexedHit[] = [];
 
   for (let i = 0; i < scanned.hits.length; i++) {
     const hit = scanned.hits[i]!;
     const enclosing = findEnclosingSymbol(execSymbols, hit.vaddr);
     const symName = enclosing !== null ? enclosing.name : null;
-
     if (matchSubstr !== null && matchSubstr.length > 0) {
       if (symName === null || symName.indexOf(matchSubstr) < 0) {
         continue;
       }
     }
-
-    let inDecodedInsn = false;
-    let status: ForeignSyscallSiteStatus = "unknown";
-    let syscallNumber: number | null = null;
-    let syscallName: string | null = null;
-    let tier: SyscallTier | null = null;
-    let forbidden = false;
-    let reason = "no enclosing symbol";
-
-    if (enclosing !== null) {
-      const dec = getDecodedSymbol(enclosing);
-      if (dec === null) {
-        reason = "enclosing symbol did not decode cleanly";
+    const item: IndexedHit = { order: filteredHits.length, hit, enclosing };
+    filteredHits.push(item);
+    if (enclosing === null || enclosing.fileOffset === null) {
+      ungrouped.push(item);
+    } else {
+      const foff = enclosing.fileOffset;
+      const cappedSize = enclosing.size <= MAX_SYMBOL_DECODE_BYTES ? enclosing.size : 0;
+      const existing = groups.get(foff);
+      if (existing === undefined) {
+        groups.set(foff, { fileOffset: foff, vaddr: enclosing.vaddr, maxSize: cappedSize, items: [item] });
       } else {
+        if (cappedSize > existing.maxSize) existing.maxSize = cappedSize;
+        existing.items.push(item);
+      }
+    }
+  }
+
+  const sites: (ForeignSyscallSite | null)[] = new Array<ForeignSyscallSite | null>(filteredHits.length);
+  for (let i = 0; i < filteredHits.length; i++) sites[i] = null;
+
+  const conditionalNameSet = new Set<string>();
+  const forbiddenNameSet = new Set<string>();
+  let conditionalCount = 0;
+  let unknownCount = 0;
+
+  for (let i = 0; i < ungrouped.length; i++) {
+    const item = ungrouped[i]!;
+    unknownCount += 1;
+    sites[item.order] = {
+      vaddr: "0x" + item.hit.vaddr.toString(16),
+      file_offset: item.hit.fileOffset,
+      encoding: item.hit.encoding,
+      bytes_hex: item.hit.bytesHex,
+      symbol: null,
+      in_decoded_insn: false,
+      status: "unknown",
+      syscall_number: null,
+      syscall_name: null,
+      tier: null,
+      permanently_forbidden: false,
+      reason: "no enclosing symbol",
+    };
+  }
+
+  let totalDecodedBytes = 0;
+  let totalDecodedInsns = 0;
+
+  groups.forEach((group) => {
+    let dec: DecodedSymbolInfo | null = null;
+    let decodeFailReason = "enclosing symbol did not decode cleanly";
+
+    if (group.maxSize <= 0 || group.maxSize > MAX_SYMBOL_DECODE_BYTES) {
+      decodeFailReason = "enclosing symbol exceeds per-symbol decode size cap";
+    } else if (group.fileOffset + group.maxSize > elfBytes.length) {
+      decodeFailReason = "enclosing symbol extends past file bounds";
+    } else if (totalDecodedBytes + group.maxSize > MAX_TOTAL_DECODED_BYTES || totalDecodedInsns >= MAX_TOTAL_DECODED_INSNS) {
+      decodeFailReason = "global symbol decode budget exceeded";
+    } else {
+      totalDecodedBytes += group.maxSize;
+      const slice: number[] = new Array<number>(group.maxSize);
+      for (let b = 0; b < group.maxSize; b++) {
+        slice[b] = elfBytes[group.fileOffset + b] as number;
+      }
+      const remainingInsns = MAX_TOTAL_DECODED_INSNS - totalDecodedInsns;
+      const maxInsns = remainingInsns < MAX_SYMBOL_DECODE_INSNS ? remainingInsns : MAX_SYMBOL_DECODE_INSNS;
+      const decoded = decodeForArch(arch, slice, maxInsns);
+      if (decoded.ok) {
+        totalDecodedInsns += decoded.insns.length;
+        const byOffset = new Map<number, number>();
+        for (let j = 0; j < decoded.insns.length; j++) {
+          byOffset.set(decoded.insns[j]!.offset, j);
+        }
+        dec = {
+          insns: decoded.insns,
+          byOffset,
+          branchTargets: collectBranchTargets(decoded.insns),
+        };
+      }
+    }
+
+    for (let i = 0; i < group.items.length; i++) {
+      const item = group.items[i]!;
+      const hit = item.hit;
+      const enclosing = item.enclosing!;
+      let inDecodedInsn = false;
+      let status: ForeignSyscallSiteStatus = "unknown";
+      let syscallNumber: number | null = null;
+      let syscallName: string | null = null;
+      let tier: SyscallTier | null = null;
+      let forbidden = false;
+      let reason = enclosing.size > MAX_SYMBOL_DECODE_BYTES ? "enclosing symbol exceeds per-symbol decode size cap" : decodeFailReason;
+
+      if (dec !== null && enclosing.size <= MAX_SYMBOL_DECODE_BYTES) {
         const localOff = hit.vaddr - enclosing.vaddr;
         const idx = dec.byOffset.get(localOff);
         if (idx === undefined) {
@@ -476,28 +521,35 @@ export function buildForeignSyscallInventory(
           }
         }
       }
-    }
 
-    if (status === "conditional") {
-      conditionalCount += 1;
-    } else {
-      unknownCount += 1;
-    }
+      if (status === "conditional") {
+        conditionalCount += 1;
+      } else {
+        unknownCount += 1;
+      }
 
-    sites.push({
-      vaddr: "0x" + hit.vaddr.toString(16),
-      file_offset: hit.fileOffset,
-      encoding: hit.encoding,
-      bytes_hex: hit.bytesHex,
-      symbol: symName,
-      in_decoded_insn: inDecodedInsn,
-      status,
-      syscall_number: syscallNumber,
-      syscall_name: syscallName,
-      tier,
-      permanently_forbidden: forbidden,
-      reason,
-    });
+      sites[item.order] = {
+        vaddr: "0x" + hit.vaddr.toString(16),
+        file_offset: hit.fileOffset,
+        encoding: hit.encoding,
+        bytes_hex: hit.bytesHex,
+        symbol: enclosing.name,
+        in_decoded_insn: inDecodedInsn,
+        status,
+        syscall_number: syscallNumber,
+        syscall_name: syscallName,
+        tier,
+        permanently_forbidden: forbidden,
+        reason,
+      };
+    }
+    // `dec` goes out of scope immediately — zero retained decoded instruction tables.
+  });
+
+  const finalSites: ForeignSyscallSite[] = [];
+  for (let i = 0; i < sites.length; i++) {
+    const s = sites[i];
+    if (s !== null && s !== undefined) finalSites.push(s);
   }
 
   const conditionalSyscalls = Array.from(conditionalNameSet).sort();
@@ -518,12 +570,12 @@ export function buildForeignSyscallInventory(
     exec_bytes: elf.execBytes,
     reloc_count: elf.relocCount,
     reloc_audit_digest: elf.relocAuditDigest,
-    site_count: sites.length,
+    site_count: finalSites.length,
     truncated: scanned.truncated,
     conditional_count: conditionalCount,
     unknown_count: unknownCount,
     conditional_syscalls: conditionalSyscalls,
     forbidden_candidates: forbiddenCandidates,
-    sites,
+    sites: finalSites,
   };
 }
