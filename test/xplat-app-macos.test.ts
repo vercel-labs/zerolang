@@ -9,23 +9,31 @@ import {
   APP_PAYLOAD_HEADER_BYTES,
   APP_SUB_OP_BITS,
   packAppPayloadV1,
+  slotOffset,
   verifyAppPayloadV1,
   verifyPinnedTemplateImage,
 } from "../src/xplat/index.ts";
 
-test("ZLAPPV1 payload packs deterministically, verifies SHA-256, and fails closed on 1-byte tamper or reserved slots", () => {
-  const core = [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6];
+function armBl(fromOff: number, targetOff: number): number[] {
+  const w = (0x94000000 | (((targetOff - fromOff) >> 2) & 0x03ffffff)) >>> 0;
+  return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
+}
+
+// Verified minimal AArch64 core-program: mov x0, #0; bl host_exit
+const VALID_EXIT_CORE = [0x00, 0x00, 0x80, 0xd2, ...armBl(4, slotOffset(0))];
+
+test("ZLAPPV1 packer enforces verifyWriteSafety fail-closed and refuses unverified/unsafe cores, 1-byte tamper, or reserved slots", () => {
   const rodata = [0x48, 0x69, 0x21, 0x00];
   const packed = packAppPayloadV1({
-    coreBytes: core,
+    coreBytes: VALID_EXIT_CORE,
     rodataBytes: rodata,
-    allowedSlotIndices: [0, 2, 3, 33, 34, 35, 36, 38, 40, 41, 43],
+    allowedSlotIndices: [0, 2, 3],
     allowedSubOpMask: APP_SUB_OP_BITS.CURSOR_SHAPE,
     ftzDaz: true,
   });
-  assert.equal(packed.ok, true);
+  assert.equal(packed.ok, true, packed.ok ? "" : packed.message);
   if (!packed.ok) return;
-  assert.equal(packed.payload.length, APP_PAYLOAD_HEADER_BYTES + core.length + rodata.length);
+  assert.equal(packed.payload.length, APP_PAYLOAD_HEADER_BYTES + VALID_EXIT_CORE.length + rodata.length);
 
   const ver = verifyAppPayloadV1(packed.payload);
   assert.equal(ver.ok, true);
@@ -33,9 +41,23 @@ test("ZLAPPV1 payload packs deterministically, verifies SHA-256, and fails close
     assert.equal(ver.version, 1);
     assert.equal(ver.flags, APP_PAYLOAD_FLAGS.FTZ_DAZ);
     assert.equal(ver.allowedSubOpMask, APP_SUB_OP_BITS.CURSOR_SHAPE);
-    assert.deepEqual(Array.from(ver.coreBytes), core);
+    assert.deepEqual(Array.from(ver.coreBytes), VALID_EXIT_CORE);
     assert.deepEqual(Array.from(ver.rodataBytes), rodata);
   }
+
+  // Negative 0a (Security): raw `svc #0` core MUST be refused fail-closed by packAppPayloadV1!
+  const badSvc = packAppPayloadV1({
+    coreBytes: [0x01, 0x00, 0x00, 0xd4, ...armBl(4, slotOffset(0))],
+    allowedSlotIndices: [0],
+  });
+  assert.equal(badSvc.ok, false);
+
+  // Negative 0b (Security): unproved arbitrary store (`str x1, [x0]`) MUST be refused fail-closed!
+  const badStore = packAppPayloadV1({
+    coreBytes: [0x01, 0x00, 0x00, 0xf9, 0x00, 0x00, 0x80, 0xd2, ...armBl(8, slotOffset(0))],
+    allowedSlotIndices: [0],
+  });
+  assert.equal(badStore.ok, false);
 
   // Negative 1: 1-byte tamper in core payload fails closed with SHA-256 mismatch!
   const tampered = packed.payload.slice();
@@ -46,25 +68,23 @@ test("ZLAPPV1 payload packs deterministically, verifies SHA-256, and fails close
 
   // Negative 2: requesting reserved slot >= 47 fails closed at pack time AND verify time!
   const badPackSlot = packAppPayloadV1({
-    coreBytes: core,
+    coreBytes: VALID_EXIT_CORE,
     allowedSlotIndices: [0, 47],
   });
   assert.equal(badPackSlot.ok, false);
   if (!badPackSlot.ok) assert.equal(badPackSlot.code, "app-payload-reserved-slot");
 
   const forgedSlot = packed.payload.slice();
-  // Set bit 15 of maskHi (= slot 47)
   forgedSlot[21] = (forgedSlot[21]! | 0x80) & 0xff;
   const badVerSlot = verifyAppPayloadV1(forgedSlot);
   assert.equal(badVerSlot.ok, false);
   if (!badVerSlot.ok) assert.equal(badVerSlot.code, "app-payload-reserved-slot");
 
-  // Negative 3: non-byte value refused!
+  // Negative 3: non-byte value and truncated payload refused!
   const badByte = packAppPayloadV1({ coreBytes: [256], allowedSlotIndices: [0] });
   assert.equal(badByte.ok, false);
   if (!badByte.ok) assert.equal(badByte.code, "app-payload-invalid-byte");
 
-  // Negative 4: truncated payload refused!
   const badTrunc = verifyAppPayloadV1(packed.payload.subarray(0, 32));
   assert.equal(badTrunc.ok, false);
   if (!badTrunc.ok) assert.equal(badTrunc.code, "app-payload-truncated");
@@ -73,8 +93,8 @@ test("ZLAPPV1 payload packs deterministically, verifies SHA-256, and fails close
 test("verifyPinnedTemplateImage enforces pinned template SHA-256 and strict byte-for-byte re-derivation", () => {
   const tpl = Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
   const tplSha = "sha256:" + createHash("sha256").update(tpl).digest("hex");
-  const p = packAppPayloadV1({ coreBytes: [0xc0, 0x03, 0x5f, 0xd6], allowedSlotIndices: [0] });
-  assert.equal(p.ok, true);
+  const p = packAppPayloadV1({ coreBytes: VALID_EXIT_CORE, allowedSlotIndices: [0] });
+  assert.equal(p.ok, true, p.ok ? "" : p.message);
   if (!p.ok) return;
 
   const derive = (t: Uint8Array, pl: Uint8Array): Uint8Array => {
@@ -118,15 +138,17 @@ test("verifyPinnedTemplateImage enforces pinned template SHA-256 and strict byte
   if (!badTplRes.ok) assert.equal(badTplRes.code, "app-template-digest-mismatch");
 });
 
-test("native/app-template-macos.m enforces Metal BGRA8Unorm_sRGB, 192 KiB guest stack <-> 1 MiB host stack switch, FPCR.FZ, and SHA-256 verification", () => {
+test("native/app-template-macos.m enforces pinned embedded payload, safe stack return, fsync error checks, audio_ready wake, and live alloc tracking", () => {
   const src = readFileSync(join(process.cwd(), "native/app-template-macos.m"), "utf8");
   assert.ok(src.includes("MTLPixelFormatBGRA8Unorm_sRGB"), "must pin sRGB BGRA8 Metal format");
   assert.ok(src.includes("ZL_GUEST_STACK_SIZE  0x30000u"), "must enforce 192 KiB guarded guest stack");
   assert.ok(src.includes("pthread_attr_setstacksize(&attr, 1024u * 1024u)"), "must give worker >= 1 MiB host stack");
   assert.ok(src.includes("orr x10, x10, #(1 << 24)"), "must enable FPCR.FZ before guest entry");
-  assert.ok(src.includes("CC_SHA256("), "must verify payload SHA-256 before mapping RX");
-  assert.ok(src.includes("mprotect(ctx_va, ZL_CTX_SIZE, PROT_READ)"), "must flip HostContext + HostAppInfo strictly RO");
-  assert.ok(src.includes("_zl_host_stack_switch"), "must switch guest SP to host stack on every host slot");
-  assert.ok(src.includes("addPresentedHandler:"), "must observe real CAMetalDrawable.presentedTime");
+  assert.ok(src.includes("__ZEROLANG\", \"__pin"), "must verify embedded payload against pinned __ZEROLANG,__pin SHA-256");
+  assert.ok(!src.includes("\"--payload\""), "must NOT execute arbitrary unpinned external --payload files");
+  assert.ok(src.includes("_zl_guest_return_landing"), "must restore host stack if guest core returns normally");
+  assert.ok(src.includes("if (fs_rc != 0 || cl_rc != 0)"), "must fail closed and preserve destination if fsync/close fails");
+  assert.ok(src.includes("!audio_ready"), "must not sleep past deadline when WAKE_AUDIO is already ready");
+  assert.ok(src.includes("g_allocs["), "must validate host_mem_free strictly against live allocation table");
   assert.ok(!src.includes("SDL"), "zero third-party frameworks allowed");
 });

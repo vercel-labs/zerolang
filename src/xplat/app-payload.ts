@@ -10,6 +10,9 @@
  */
 import { createHash } from "node:crypto";
 
+import { HOST_ABI_SLOTS } from "./host-abi.ts";
+import { verifyWriteSafety } from "./write-safety.ts";
+
 export const APP_PAYLOAD_MAGIC = "ZLAPPV1\0";
 export const APP_PAYLOAD_VERSION = 1;
 export const APP_PAYLOAD_HEADER_BYTES = 72;
@@ -109,20 +112,37 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
 
   let maskLo = 0;
   let maskHi = 0;
+  const baseSlotNames: string[] = [];
   for (let i = 0; i < opts.allowedSlotIndices.length; i++) {
     const idx = opts.allowedSlotIndices[i]!;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= APP_PAYLOAD_ACTIVE_SLOTS) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= HOST_ABI_SLOTS.length) {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside app-v1 active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(HOST_ABI_SLOTS.length - 1)}`,
       };
     }
+    baseSlotNames.push(HOST_ABI_SLOTS[idx]!.name);
     if (idx < 32) {
       maskLo = (maskLo | (1 << idx)) >>> 0;
     } else {
       maskHi = (maskHi | (1 << (idx - 32))) >>> 0;
     }
+  }
+
+  // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
+  const ws = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: Array.from(core),
+    allowedHostSlots: baseSlotNames,
+    entryMode: "core-program",
+  });
+  if (!ws.ok) {
+    return {
+      ok: false,
+      code: ws.code,
+      message: `guest core failed verification at 0x${ws.offset.toString(16)}: ${ws.message}`,
+    };
   }
 
   const subOps = (opts.allowedSubOpMask ?? 0) >>> 0;

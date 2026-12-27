@@ -214,6 +214,15 @@ static pthread_cond_t  g_wake_cond = PTHREAD_COND_INITIALIZER;
 
 static ZLHandleSlot g_handles[ZL_HANDLE_CAP];
 
+#define ZL_MAX_ALLOCS 256u
+typedef struct {
+    int    active;
+    void  *addr;
+    size_t len;
+} ZLAllocEntry;
+static ZLAllocEntry g_allocs[ZL_MAX_ALLOCS];
+static size_t       g_total_alloc_bytes = 0;
+
 /* Window / Metal / Input state (protected by g_lock). */
 static int          g_win_open = 0;
 static uint32_t     g_win_handle = 0;
@@ -586,11 +595,18 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             zl_retire_handle(s);
             pthread_mutex_unlock(&g_lock);
             if (is_save) {
-                fsync(fd);
-                close(fd);
-                if (rename(tmp, dst) != 0) {
+                int fs_rc = fsync(fd);
+                int fs_err = errno;
+                int cl_rc = close(fd);
+                int cl_err = errno;
+                if (fs_rc != 0 || cl_rc != 0) {
                     unlink(tmp);
-                    return (int64_t)(-errno);
+                    return (int64_t)(-(fs_rc != 0 ? fs_err : cl_err));
+                }
+                if (rename(tmp, dst) != 0) {
+                    int rn_err = errno;
+                    unlink(tmp);
+                    return (int64_t)(-rn_err);
                 }
                 return 0;
             }
@@ -600,13 +616,50 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         case 4: { /* host_mem_alloc(len) */
             if (a0 == 0 || a0 > ZL_MAX_FB_BYTES) return a0 == 0 ? ZL_ERR_EINVAL : ZL_ERR_ENOMEM;
             size_t len = ((size_t)a0 + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
+            pthread_mutex_lock(&g_lock);
+            int slot_i = -1;
+            for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
+                if (!g_allocs[i].active) { slot_i = (int)i; break; }
+            }
+            if (slot_i < 0 || g_total_alloc_bytes + len > ZL_MAX_FB_BYTES) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
             void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-            return p == MAP_FAILED ? ZL_ERR_ENOMEM : (int64_t)(uintptr_t)p;
+            if (p == MAP_FAILED) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
+            g_allocs[slot_i].active = 1;
+            g_allocs[slot_i].addr = p;
+            g_allocs[slot_i].len = len;
+            g_total_alloc_bytes += len;
+            pthread_mutex_unlock(&g_lock);
+            return (int64_t)(uintptr_t)p;
         }
-        case 5: { /* host_mem_free(ptr, len) */
-            if (a0 == 0 || a1 == 0) return ZL_ERR_EINVAL;
+        case 5: { /* host_mem_free(ptr, len) - strictly validates against live g_allocs! */
+            if (a0 == 0 || a1 == 0 || a1 > ZL_MAX_FB_BYTES) return ZL_ERR_EINVAL;
             size_t len = ((size_t)a1 + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
-            return munmap((void *)(uintptr_t)a0, len) == 0 ? 0 : ZL_ERR_EINVAL;
+            void *ptr = (void *)(uintptr_t)a0;
+            pthread_mutex_lock(&g_lock);
+            int found = -1;
+            for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
+                if (g_allocs[i].active && g_allocs[i].addr == ptr && len <= g_allocs[i].len) {
+                    found = (int)i;
+                    break;
+                }
+            }
+            if (found < 0) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_EINVAL;
+            }
+            size_t mapped = g_allocs[found].len;
+            g_allocs[found].active = 0;
+            g_allocs[found].addr = NULL;
+            g_allocs[found].len = 0;
+            g_total_alloc_bytes -= mapped;
+            pthread_mutex_unlock(&g_lock);
+            return munmap(ptr, mapped) == 0 ? 0 : ZL_ERR_EINVAL;
         }
         case 6: { /* host_clock_mono_ns() */
             return (int64_t)zl_mono_ns();
@@ -924,8 +977,10 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             zl_drain_null_audio_locked(now);
             int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
             int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
+            int audio_ready = wake_au && g_audio_open && (g_audio_queued_frames * 2u <= g_audio_cap_frames);
             if (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
                 !(wake_in && g_input_count > 0) &&
+                !audio_ready &&
                 now < a1) {
                 uint64_t target_ns = a1;
                 if (wake_au && g_audio_open && g_audio_queued_frames > g_audio_cap_frames / 2u) {
@@ -980,9 +1035,11 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                         NSSavePanel *panel = [NSSavePanel savePanel];
                         if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
                             const char *p = panel.URL.fileSystemRepresentation;
-                            snprintf(dst_ptr, 1024, "%s", p);
-                            snprintf(tmp_ptr, 1024, "%s.zltmp.XXXXXX", p);
-                            fd = mkstemp(tmp_ptr);
+                            int n1 = snprintf(dst_ptr, 1024, "%s", p);
+                            int n2 = snprintf(tmp_ptr, 1024, "%s.zltmp.XXXXXX", p);
+                            if (n1 > 0 && n1 < 1024 && n2 > 0 && n2 < 1024) {
+                                fd = mkstemp(tmp_ptr);
+                            }
                         }
                     }
                 }
@@ -1015,6 +1072,13 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
 extern void zl_host_stack_switch(void);
 extern void zl_enter_guest_asm(void *core_va, void *ctx_va, void *guest_sp_top, int ftz_on, void **host_sp_slot);
 
+void zl_guest_returned_unexpectedly(void) {
+    g_guest_exit_code = 1;
+    g_guest_done = 1;
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp stop:nil]; });
+    pthread_exit(NULL);
+}
+
 __asm__(
     ".text\n"
     ".p2align 4\n"
@@ -1027,10 +1091,22 @@ __asm__(
     "  orr x10, x10, #(1 << 24)\n"
     "  msr fpcr, x10\n"
     "1:\n"
+    "  adrp x30, _zl_guest_return_landing@PAGE\n"
+    "  add x30, x30, _zl_guest_return_landing@PAGEOFF\n"
     "  mov sp, x2\n"
     "  mov x16, x0\n"
     "  mov x0, x1\n"
     "  br x16\n"
+    "\n"
+    ".p2align 4\n"
+    ".globl _zl_guest_return_landing\n"
+    "_zl_guest_return_landing:\n"
+    /* If a guest core executes `ret` instead of `host_exit`, restore the 1 MiB host stack first! */
+    "  adrp x17, _g_host_stack_top@PAGE\n"
+    "  ldr x17, [x17, _g_host_stack_top@PAGEOFF]\n"
+    "  mov sp, x17\n"
+    "  bl _zl_guest_returned_unexpectedly\n"
+    "  brk #1\n"
     "\n"
     ".p2align 4\n"
     ".globl _zl_host_stack_switch\n"
@@ -1098,9 +1174,11 @@ static void *zl_guest_worker_main(void *arg) {
     ZLPayloadHeader hdr;
     memcpy(&hdr, wa->payload, sizeof(hdr));
     if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 || hdr.version != 1u ||
+        hdr.reserved != 0u ||
+        (hdr.allowed_slot_mask >> ZL_APP_SLOT_END) != 0ULL ||
         hdr.core_bytes == 0 || hdr.core_bytes > ZL_CORE_VA_MAX ||
         hdr.rodata_bytes > ZL_RODATA_VA_MAX ||
-        sizeof(hdr) + (size_t)hdr.core_bytes + (size_t)hdr.rodata_bytes > wa->payload_len) {
+        (uint64_t)hdr.core_bytes + (uint64_t)hdr.rodata_bytes > (uint64_t)(wa->payload_len - sizeof(hdr))) {
         fprintf(stderr, "zerolang-app: invalid payload header\n");
         g_guest_exit_code = 2;
         goto stop_app;
@@ -1113,7 +1191,7 @@ static void *zl_guest_worker_main(void *arg) {
         goto stop_app;
     }
 
-    g_allowed_slot_mask = hdr.allowed_slot_mask & ((1ULL << ZL_APP_SLOT_END) - 1ULL);
+    g_allowed_slot_mask = hdr.allowed_slot_mask;
     g_allowed_sub_ops = hdr.allowed_sub_ops;
     g_ftz_enabled = (hdr.flags & 1u) != 0;
 
@@ -1131,7 +1209,7 @@ static void *zl_guest_worker_main(void *arg) {
     uint8_t *ctx_va     = rodata_va + ZL_RODATA_VA_MAX;
     uint8_t *scratch_va = ctx_va + ZL_CTX_SIZE + ZL_PAGE_SIZE;
 
-    mprotect(tramp_va, ZL_TRAMP_VA_SIZE, PROT_READ | PROT_WRITE);
+    if (mprotect(tramp_va, ZL_TRAMP_VA_SIZE, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
     uint32_t *twords = (uint32_t *)tramp_va;
     for (size_t i = 0; i < ZL_TRAMP_VA_SIZE / 4u; i++) twords[i] = 0xd4200020u;
 
@@ -1153,24 +1231,24 @@ static void *zl_guest_worker_main(void *arg) {
         }
     }
     sys_icache_invalidate(tramp_va, ZL_TRAMP_VA_SIZE);
-    mprotect(tramp_va, ZL_TRAMP_VA_SIZE, PROT_READ | PROT_EXEC);
+    if (mprotect(tramp_va, ZL_TRAMP_VA_SIZE, PROT_READ | PROT_EXEC) != 0) { g_guest_exit_code = 2; goto stop_app; }
 
     size_t core_map = ((size_t)hdr.core_bytes + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
-    mprotect(core_va, core_map, PROT_READ | PROT_WRITE);
+    if (mprotect(core_va, core_map, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
     memcpy(core_va, wa->payload + sizeof(hdr), hdr.core_bytes);
     sys_icache_invalidate(core_va, core_map);
-    mprotect(core_va, core_map, PROT_READ | PROT_EXEC);
+    if (mprotect(core_va, core_map, PROT_READ | PROT_EXEC) != 0) { g_guest_exit_code = 2; goto stop_app; }
 
     if (hdr.rodata_bytes > 0) {
         size_t ro_map = ((size_t)hdr.rodata_bytes + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
-        mprotect(rodata_va, ro_map, PROT_READ | PROT_WRITE);
+        if (mprotect(rodata_va, ro_map, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
         memcpy(rodata_va, wa->payload + sizeof(hdr) + hdr.core_bytes, hdr.rodata_bytes);
-        mprotect(rodata_va, ro_map, PROT_READ);
+        if (mprotect(rodata_va, ro_map, PROT_READ) != 0) { g_guest_exit_code = 2; goto stop_app; }
     }
 
-    mprotect(scratch_va, ZL_SCRATCH_SIZE, PROT_READ | PROT_WRITE);
+    if (mprotect(scratch_va, ZL_SCRATCH_SIZE, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
 
-    mprotect(ctx_va, ZL_CTX_SIZE, PROT_READ | PROT_WRITE);
+    if (mprotect(ctx_va, ZL_CTX_SIZE, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
     memset(ctx_va, 0, ZL_CTX_SIZE);
     uint32_t abi_ver = 1u;
     uint32_t ctx_flags = g_ftz_enabled ? 1u : 0u;
@@ -1191,7 +1269,7 @@ static void *zl_guest_worker_main(void *arg) {
     memcpy(ctx_va + 80, &max_fb, 8);
     memcpy(ctx_va + 88, &actual_ro, 8);
     memcpy(ctx_va + 96, &actual_code, 8);
-    mprotect(ctx_va, ZL_CTX_SIZE, PROT_READ);
+    if (mprotect(ctx_va, ZL_CTX_SIZE, PROT_READ) != 0) { g_guest_exit_code = 2; goto stop_app; }
 
     uint8_t *stack_region = (uint8_t *)mmap(NULL, ZL_GUEST_STACK_SIZE + 2u * ZL_PAGE_SIZE,
                                             PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -1200,7 +1278,7 @@ static void *zl_guest_worker_main(void *arg) {
         goto stop_app;
     }
     uint8_t *guest_stack_base = stack_region + ZL_PAGE_SIZE;
-    mprotect(guest_stack_base, ZL_GUEST_STACK_SIZE, PROT_READ | PROT_WRITE);
+    if (mprotect(guest_stack_base, ZL_GUEST_STACK_SIZE, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
     void *guest_sp_top = guest_stack_base + ZL_GUEST_STACK_SIZE;
 
     zl_enter_guest_asm(core_va, ctx_va, guest_sp_top, g_ftz_enabled, &g_host_stack_top);
@@ -1215,41 +1293,26 @@ int main(int argc, char **argv) {
     mach_timebase_info(&g_timebase);
     zl_init_handles();
 
-    const uint8_t *payload = NULL;
-    size_t payload_len = 0;
-    uint8_t *file_buf = NULL;
-
+    /*
+     * Strictly fail-closed payload loading: execute ONLY a verified embedded Mach-O
+     * `__ZEROLANG,__payload` section whose SHA-256 matches the packer-pinned 32-byte
+     * `__ZEROLANG,__pin` section (never arbitrary external `--payload` files!).
+     */
     unsigned long sect_size = 0;
-    const uint8_t *sect = getsectiondata(&_mh_execute_header, "__ZEROLANG", "__payload", &sect_size);
-    if (sect != NULL && sect_size >= sizeof(ZLPayloadHeader)) {
-        payload = sect;
-        payload_len = (size_t)sect_size;
-    } else if (argc >= 3 && strcmp(argv[1], "--payload") == 0) {
-        FILE *f = fopen(argv[2], "rb");
-        if (!f) {
-            fprintf(stderr, "zerolang-app: cannot open payload '%s'\n", argv[2]);
-            return 2;
-        }
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (sz <= 0 || sz > 4 * 1024 * 1024) {
-            fclose(f);
-            return 2;
-        }
-        file_buf = (uint8_t *)malloc((size_t)sz);
-        if (!file_buf || fread(file_buf, 1, (size_t)sz, f) != (size_t)sz) {
-            fclose(f);
-            free(file_buf);
-            return 2;
-        }
-        fclose(f);
-        payload = file_buf;
-        payload_len = (size_t)sz;
-    } else {
-        fprintf(stderr, "zerolang-app: no embedded __ZEROLANG,__payload section and no --payload path\n");
+    const uint8_t *payload = getsectiondata(&_mh_execute_header, "__ZEROLANG", "__payload", &sect_size);
+    unsigned long pin_size = 0;
+    const uint8_t *pin = getsectiondata(&_mh_execute_header, "__ZEROLANG", "__pin", &pin_size);
+    if (payload == NULL || sect_size < sizeof(ZLPayloadHeader) || pin == NULL || pin_size != CC_SHA256_DIGEST_LENGTH) {
+        fprintf(stderr, "zerolang-app: missing pinned embedded __ZEROLANG,__payload/__pin sections\n");
         return 2;
     }
+    uint8_t whole_digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(payload, (CC_LONG)sect_size, whole_digest);
+    if (memcmp(whole_digest, pin, CC_SHA256_DIGEST_LENGTH) != 0) {
+        fprintf(stderr, "zerolang-app: embedded payload SHA-256 disagrees with pinned __ZEROLANG,__pin digest\n");
+        return 2;
+    }
+    size_t payload_len = (size_t)sect_size;
 
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -1264,7 +1327,6 @@ int main(int argc, char **argv) {
         pthread_t worker;
         if (pthread_create(&worker, &attr, zl_guest_worker_main, &wa) != 0) {
             pthread_attr_destroy(&attr);
-            free(file_buf);
             return 2;
         }
         pthread_attr_destroy(&attr);
@@ -1284,7 +1346,6 @@ int main(int argc, char **argv) {
         pthread_join(worker, NULL);
     }
 
-    free(file_buf);
     free(g_stage_pixels);
     return g_guest_exit_code;
 }
