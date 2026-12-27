@@ -883,3 +883,164 @@ test("Headless Replay v2 and SubjectV2 enforce replay byte/seq/time bounds, safe
   });
   assert.equal(badBytes.ok, false);
 });
+
+test("Headless Replay v2 charges full pixel/PCM payload bytes against aggregate maxPayloadBytes and clamps vsync after max-deadline timer wait", () => {
+  const u32le = (words: readonly number[]): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]!;
+      out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+    }
+    return out;
+  };
+  const blWord = (pcOff: number, slotIdx: number): number => {
+    const diff = (slotOffset(slotIdx) - pcOff) >> 2;
+    return (0x94000000 | (diff & 0x03ffffff)) >>> 0;
+  };
+
+  // 1. Repeated 32 MiB host_win_present (4 iterations = 128 MiB) MUST stop at the default 64 MiB
+  //    aggregate payload budget after 2 frames, rather than hashing hundreds of GiB for 80 B/call.
+  const presentSpamCore = u32le([
+    0xf9401413, // 0x00: ldr x19, [x0, #40] (scratch)
+    0x52800801, // 0x04: mov w1, #64
+    0xb9000261, // 0x08: str w1, [x19, #0]
+    0xb9000661, // 0x0c: str w1, [x19, #4]
+    0xb9000a7f, // 0x10: str wzr, [x19, #8]
+    0xaa1303e0, // 0x14: mov x0, x19
+    0xd2800001, // 0x18: mov x1, #0
+    0xd2800002, // 0x1c: mov x2, #0
+    blWord(0x20, 33), // 0x20: bl host_win_create
+    0xaa0003f4, // 0x24: mov x20, x0 (win_h)
+    0xd2a04000, // 0x28: movz x0, #0x200, lsl #16 (32 MiB)
+    blWord(0x2c, 4), // 0x2c: bl host_mem_alloc
+    0xaa0003f5, // 0x30: mov x21, x0 (32 MiB pixels)
+    0x52810001, // 0x34: mov w1, #2048
+    0xb9004261, // 0x38: str w1, [x19, #64]
+    0x52820001, // 0x3c: mov w1, #4096
+    0xb9004661, // 0x40: str w1, [x19, #68]
+    0x52840001, // 0x44: mov w1, #8192
+    0xb9004a61, // 0x48: str w1, [x19, #72]
+    0xb9004e7f, // 0x4c: str wzr, [x19, #76]
+    0xd2800096, // 0x50: mov x22, #4
+    // loop @ 0x54:
+    0xaa1403e0, // 0x54: mov x0, x20
+    0x91010261, // 0x58: add x1, x19, #64
+    0xaa1503e2, // 0x5c: mov x2, x21
+    0xd2a04003, // 0x60: movz x3, #0x200, lsl #16 (32 MiB)
+    blWord(0x64, 36), // 0x64: bl host_win_present
+    0xf10006d6, // 0x68: subs x22, x22, #1
+    0x54ffff41, // 0x6c: b.ne -6 insns (to 0x54)
+    0xd2800000, // 0x70: mov x0, #0
+    blWord(0x74, 0), // 0x74: bl host_exit
+  ]);
+  const spamOpts = {
+    coreBytes: presentSpamCore,
+    allowedHostSlots: ["host_exit", "host_mem_alloc", "host_win_create", "host_win_present"],
+    allowUnverified: true,
+  };
+  const spamRes = runHeadlessAppV2(spamOpts);
+  assert.equal(spamRes.ok, true, spamRes.ok ? "" : spamRes.message);
+  if (!spamRes.ok) return;
+  assert.equal(spamRes.outcome, "transcript-cap-exceeded");
+  assert.equal(spamRes.framesPresented, 2, "default 64 MiB payload budget must admit 2x 32 MiB frames and stop before the 3rd");
+  assert.match(spamRes.detail, /payload processing exceeded budget/);
+
+  // Replaying the cap-exceeded transcript under the same budget succeeds with exact parity,
+  // while replaying under a tighter maxPayloadBytes fails closed with replay-mismatch.
+  const spamReplayOk = replayHeadlessAppV2(spamOpts, spamRes.transcript);
+  assert.equal(spamReplayOk.ok, true);
+  if (spamReplayOk.ok) {
+    assert.equal(spamReplayOk.outcome, "transcript-cap-exceeded");
+    assert.equal(spamReplayOk.framesPresented, 2);
+  }
+  const spamReplayTight = replayHeadlessAppV2({ ...spamOpts, maxPayloadBytes: 32 * 1024 * 1024 }, spamRes.transcript);
+  assert.equal(spamReplayTight.ok, true);
+  if (spamReplayTight.ok) {
+    assert.equal(spamReplayTight.outcome, "replay-mismatch");
+    assert.match(spamReplayTight.detail, /maxPayloadBytes/);
+  }
+
+  // 2. Audio writes also charge full PCM payload bytes against maxPayloadBytes.
+  const audioSpamCore: number[] = [];
+  audioSpamCore.push(...armLdr64(19, 0, 40)); // x19 = scratch
+  // AudioDesc at [x19]: rate=48000, ch=2, fmt=1 (S16_LE), bufFrames=4096
+  audioSpamCore.push(...armMovZ(1, 48000));
+  audioSpamCore.push(...armStr32(1, 19, 0));
+  audioSpamCore.push(...armMovZ(1, 2));
+  audioSpamCore.push(...armStr32(1, 19, 4));
+  audioSpamCore.push(...armMovZ(1, 1));
+  audioSpamCore.push(...armStr32(1, 19, 8));
+  audioSpamCore.push(...armMovZ(1, 4096));
+  audioSpamCore.push(...armStr32(1, 19, 12));
+  audioSpamCore.push(...armMovReg(0, 19));
+  audioSpamCore.push(...armBl(audioSpamCore.length, slotOffset(40))); // host_audio_open
+  audioSpamCore.push(...armMovReg(20, 0));
+  for (let i = 0; i < 4; i++) {
+    audioSpamCore.push(...armMovReg(0, 20));
+    audioSpamCore.push(...armAddImm(1, 19, 64));
+    audioSpamCore.push(...armMovZ(2, 4096));
+    audioSpamCore.push(...armBl(audioSpamCore.length, slotOffset(41))); // host_audio_write (4 KiB)
+  }
+  audioSpamCore.push(...armMovZ(0, 0));
+  audioSpamCore.push(...armBl(audioSpamCore.length, slotOffset(0))); // host_exit
+  const audioCap = runHeadlessAppV2({
+    coreBytes: audioSpamCore,
+    allowedHostSlots: ["host_exit", "host_audio_open", "host_audio_write"],
+    maxPayloadBytes: 8192,
+    allowUnverified: true,
+  });
+  assert.equal(audioCap.ok, true);
+  if (audioCap.ok) {
+    assert.equal(audioCap.outcome, "transcript-cap-exceeded");
+    assert.equal(audioCap.audioWrites, 2, "8 KiB payload budget must admit 2x 4 KiB PCM writes and stop before the 3rd");
+  }
+
+  // 3. Max-deadline timer wait followed by 2x WAIT_VSYNC present keeps virtualNowNs <= MAX_VIRTUAL_NS
+  //    so replay accepts the recorded transcript cleanly.
+  const vsyncCapCore = u32le([
+    0xf9401413, // 0x00: ldr x19, [x0, #40]
+    0x52800081, // 0x04: mov w1, #4
+    0xb9000261, // 0x08: str w1, [x19, #0]
+    0xb9000661, // 0x0c: str w1, [x19, #4]
+    0xb9000a7f, // 0x10: str wzr, [x19, #8]
+    0xaa1303e0, // 0x14: mov x0, x19
+    0xd2800001, // 0x18: mov x1, #0
+    0xd2800002, // 0x1c: mov x2, #0
+    blWord(0x20, 33), // 0x20: bl host_win_create
+    0xaa0003f4, // 0x24: mov x20, x0
+    0x92800001, // 0x28: movn x1, #0 (u64::MAX)
+    0xd2800002, // 0x2c: mov x2, #0
+    blWord(0x30, 44), // 0x30: bl host_timer_wait_until
+    0x52800081, // 0x34: mov w1, #4
+    0xb9004261, // 0x38: str w1, [x19, #64]
+    0xb9004661, // 0x3c: str w1, [x19, #68]
+    0x52800201, // 0x40: mov w1, #16
+    0xb9004a61, // 0x44: str w1, [x19, #72]
+    0x52800021, // 0x48: mov w1, #1 (WAIT_VSYNC)
+    0xb9004e61, // 0x4c: str w1, [x19, #76]
+    // Present #1 (WAIT_VSYNC)
+    0xaa1403e0, 0x91010261, 0x91040262, 0xd2800803,
+    blWord(0x60, 36),
+    // Present #2 (WAIT_VSYNC)
+    0xaa1403e0, 0x91010261, 0x91040262, 0xd2800803,
+    blWord(0x74, 36),
+    0xd2800000,
+    blWord(0x7c, 0),
+  ]);
+  const vsyncOpts = {
+    coreBytes: vsyncCapCore,
+    allowedHostSlots: ["host_exit", "host_win_create", "host_timer_wait_until", "host_win_present"],
+    allowUnverified: true,
+  };
+  const liveVsync = runHeadlessAppV2(vsyncOpts);
+  assert.equal(liveVsync.ok, true);
+  if (!liveVsync.ok) return;
+  assert.equal(liveVsync.outcome, "exited");
+  assert.ok(liveVsync.virtualNowNs <= 9_000_000_000_000_000);
+  const replayVsync = replayHeadlessAppV2(vsyncOpts, liveVsync.transcript);
+  assert.equal(replayVsync.ok, true);
+  if (replayVsync.ok) {
+    assert.equal(replayVsync.outcome, "exited", replayVsync.detail);
+    assert.equal(replayVsync.framesPresented, 2);
+  }
+});

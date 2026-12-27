@@ -104,6 +104,7 @@ const INPUT_QUEUE_CAPACITY = 256;
 const MAX_HEADLESS_ALLOC_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_HEADLESS_OUTPUT_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const REPLAY_ALLOC_MIN_VA = 0x10000000;
 const REPLAY_ALLOC_MAX_VA = 0x70000000;
 
@@ -139,6 +140,9 @@ export type HeadlessAppRunOptions = {
   /** Budget for the payload bytes the transcript keeps (one entry per host call, default 8 MiB).
    *  Without it a guest that reads a dialog over and over grows host memory without limit. */
   readonly maxTranscriptBytes?: number;
+  /** Aggregate per-run byte budget across all pixel (`host_win_present`) and PCM (`host_audio_write`)
+   *  payloads copied and hashed by the host (default 64 MiB). */
+  readonly maxPayloadBytes?: number;
   readonly allowUnverified?: boolean;
 };
 
@@ -414,6 +418,10 @@ function runHeadlessAppInternal(
     opts.maxTranscriptBytes !== undefined && Number.isSafeInteger(opts.maxTranscriptBytes) && opts.maxTranscriptBytes >= 0
       ? opts.maxTranscriptBytes
       : DEFAULT_MAX_TRANSCRIPT_BYTES;
+  const maxPayloadBytes =
+    opts.maxPayloadBytes !== undefined && Number.isSafeInteger(opts.maxPayloadBytes) && opts.maxPayloadBytes >= 0
+      ? opts.maxPayloadBytes
+      : DEFAULT_MAX_PAYLOAD_BYTES;
 
   const fpMode = opts.fpMode ?? "ftz-daz";
   const allowedSubOps = Array.from(new Set(opts.allowedSubOps ?? [])).sort();
@@ -511,6 +519,7 @@ function runHeadlessAppInternal(
       return emptyRes(`replay transcript exceeds maxTranscriptEntries (${String(maxEntries)})`);
     }
     let replayPreBytes = 0;
+    let replayPayloadBytes = 0;
     let prevReplayNs = 0;
     for (let ei = 0; ei < replayTranscript.entries.length; ei++) {
       const e = replayTranscript.entries[ei]!;
@@ -529,6 +538,22 @@ function runHeadlessAppInternal(
         !Array.isArray(e.args)
       ) {
         return emptyRes(`replay transcript entry[${String(ei)}] has invalid seq/step/virtual_ns/result/out_hex`);
+      }
+      if (e.payload_in !== null) {
+        if (
+          typeof e.payload_in !== "object" ||
+          typeof e.payload_in.sha256 !== "string" ||
+          !Number.isSafeInteger(e.payload_in.bytes) ||
+          e.payload_in.bytes < 0
+        ) {
+          return emptyRes(`replay transcript entry[${String(ei)}] has invalid payload_in`);
+        }
+        replayPayloadBytes += e.payload_in.bytes;
+        if (replayPayloadBytes > maxPayloadBytes) {
+          return emptyRes(
+            `replay transcript payload bytes exceed maxPayloadBytes (${String(replayPayloadBytes)}/${String(maxPayloadBytes)} bytes)`,
+          );
+        }
       }
       prevReplayNs = e.virtual_ns;
       const eBytes = e.out_hex.length + (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
@@ -726,6 +751,7 @@ function runHeadlessAppInternal(
   const stdoutChunks: number[] = [];
   const stderrChunks: number[] = [];
   let transcriptBytes = 0;
+  let processedPayloadBytes = 0;
   // One copy of the dialog fixture for every open, made once and charged once: each open used to
   // copy the whole fixture into host memory outside any budget.
   let dialogOpenData: number[] | null = null;
@@ -878,17 +904,33 @@ function runHeadlessAppInternal(
         // host_win_present(win_h, desc, pixels, pixel_bytes)
         const pixPtr = rawArgs[2]!;
         const pixLen = rawArgs[3]!;
-        if (pixLen <= XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes) {
+        if (Number.isSafeInteger(pixLen) && pixLen >= 0 && pixLen <= XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes) {
+          if (processedPayloadBytes + pixLen > maxPayloadBytes) {
+            outcome = "transcript-cap-exceeded";
+            detail = `payload processing exceeded budget (${String(processedPayloadBytes + pixLen)}/${String(maxPayloadBytes)} bytes)`;
+            return finalize();
+          }
           const pix = mem.readGuestBytes(pixPtr, pixLen, XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes);
-          if (pix !== null) payloadIn = { sha256: sha256Prefixed(pix), bytes: pix.length };
+          if (pix !== null) {
+            processedPayloadBytes += pix.length;
+            payloadIn = { sha256: sha256Prefixed(pix), bytes: pix.length };
+          }
         }
       } else if (slotIdx === 41) {
         // host_audio_write(audio_h, samples, byte_len)
         const smpPtr = rawArgs[1]!;
         const smpLen = rawArgs[2]!;
-        if (smpLen <= 16 * 1024 * 1024) {
+        if (Number.isSafeInteger(smpLen) && smpLen >= 0 && smpLen <= 16 * 1024 * 1024) {
+          if (processedPayloadBytes + smpLen > maxPayloadBytes) {
+            outcome = "transcript-cap-exceeded";
+            detail = `payload processing exceeded budget (${String(processedPayloadBytes + smpLen)}/${String(maxPayloadBytes)} bytes)`;
+            return finalize();
+          }
           const smp = mem.readGuestBytes(smpPtr, smpLen, 16 * 1024 * 1024);
-          if (smp !== null) payloadIn = { sha256: sha256Prefixed(smp), bytes: smp.length };
+          if (smp !== null) {
+            processedPayloadBytes += smp.length;
+            payloadIn = { sha256: sha256Prefixed(smp), bytes: smp.length };
+          }
         }
       }
 
@@ -1186,7 +1228,7 @@ function runHeadlessAppInternal(
               alloc.slot.winW = w;
               alloc.slot.winH = h;
               alloc.slot.winStateFlags = HOST_WIN_STATE_FLAGS.FOCUSED | ((flags & HOST_WIN_FLAGS.FULLSCREEN) !== 0 ? HOST_WIN_STATE_FLAGS.FULLSCREEN : 0);
-              alloc.slot.winNextVblankNs = virtualNowNs + vblankPeriodNs;
+              alloc.slot.winNextVblankNs = Math.min(MAX_VIRTUAL_NS, virtualNowNs + vblankPeriodNs);
               activeWindowSlot = alloc.slot;
               result = alloc.handle;
             }
@@ -1267,9 +1309,9 @@ function runHeadlessAppInternal(
             s.winSubmittedId += 1;
             if ((flags & HOST_PRESENT_FLAGS.WAIT_VSYNC) !== 0) {
               if (virtualNowNs < s.winNextVblankNs) {
-                virtualNowNs = s.winNextVblankNs;
+                virtualNowNs = Math.min(MAX_VIRTUAL_NS, s.winNextVblankNs);
               }
-              s.winNextVblankNs = virtualNowNs + vblankPeriodNs;
+              s.winNextVblankNs = Math.min(MAX_VIRTUAL_NS, virtualNowNs + vblankPeriodNs);
               pumpScheduledInputUpTo(virtualNowNs);
               drainAudioUpTo(virtualNowNs);
             }
@@ -1483,12 +1525,15 @@ function runHeadlessAppInternal(
               } else {
                 const framesToDrain = activeAudioSlot.audioQueuedFrames - watermark;
                 const deltaNs = Math.ceil((framesToDrain * 1_000_000_000) / activeAudioSlot.audioRate);
-                const audioWakeNs = Math.max(virtualNowNs, activeAudioSlot.audioLastDrainNs + deltaNs);
+                const audioWakeNs = Math.min(
+                  MAX_VIRTUAL_NS,
+                  Math.max(virtualNowNs, activeAudioSlot.audioLastDrainNs + deltaNs),
+                );
                 if (audioWakeNs < wakeNs) wakeNs = audioWakeNs;
               }
             }
           }
-          virtualNowNs = wakeNs;
+          virtualNowNs = Math.min(MAX_VIRTUAL_NS, wakeNs);
           pumpScheduledInputUpTo(virtualNowNs);
           drainAudioUpTo(virtualNowNs);
           let reason = 0;
