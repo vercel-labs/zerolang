@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "audio/f32_to_s16_stereo",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:194afff2a2a452f0cdab6643e33f8986500e12947986b61b91b97e2601f254cc",
+    "intent.md": "sha256:98c6f032b3d15f890db42f074a31fdd151954fd3221f400090e649b6e88b14d5",
+    "tests/public.json": "sha256:67674fa0c7073a3920bb9471c5d3abde7eacce0a116375efc7b4a9b7e9885529",
+    "x86_64/code.hex": "sha256:bd7582f2beaffd52a13e207a8f21ef23f755d3bb3edef5a0b8682a1bd016a3b5",
+    "x86_64/convention.md": "sha256:f3ef7f1e05a966e5b3a7c5d697174e60ddd9e82b59298a08ec569cb9912af612",
+    "x86_64/proof-card.md": "sha256:f570fa1c2d9b9b34bbc9d840cefcc9a2b3e4a8060538a6c973b8cf9695a5735f"
+  },
+  "bundle_digest": "sha256:bb2e998dbff7f55557339fc3a62863b20c80cede7e2294b730cf967d87811053",
+  "tests_digest": "sha256:01b59ee3e18dc9104e067e79b6bf1822f1c7770794e46f334303562e396983bf"
+}

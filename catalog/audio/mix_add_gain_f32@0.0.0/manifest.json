@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "audio/mix_add_gain_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:35f47d1bcd51923d306d7ec039a10124baf75eb63c1a552f17acfb5e00450341",
+    "intent.md": "sha256:d8ee4026f55603a043ad8b46931ade3ebe556758795ca1d161a76a4ea8812a77",
+    "tests/public.json": "sha256:4d84293b13ffeab25a19a5ccf9042618cc24c355af6786ede0d0c006cd737cca",
+    "x86_64/code.hex": "sha256:8be7ed79e10f11f2f5f752af6674cd42198563d32db9832962d191f37cff9270",
+    "x86_64/convention.md": "sha256:ae2e1566415966f1623075a0c0440ea17fd8454e0c86d6b03806d68b736058f1",
+    "x86_64/proof-card.md": "sha256:55f6edf5c00568237ee7113384eb813877bd3bc917ca9260fdb8e64657c81c7f"
+  },
+  "bundle_digest": "sha256:41f9b2d262951015ba5f5e52544bf5d9e043870e7d2507ed4364ddc990b31be8",
+  "tests_digest": "sha256:23b8fa92f105dcc5f89ac2336dbd89a06aed0b94e81a76deb21515509b38bc2c"
+}

@@ -1,0 +1,20 @@
+0000: 48 89 d0             ; mov rax,rdx
+0003: 48 85 d2             ; test rdx,rdx
+0006: 74 46                ; je 0x4e
+0008: 41 b8 00 00 80 bf    ; mov r8d,0xbf800000
+000e: 66 41 0f 6e c8       ; movd xmm1,r8d
+0013: 41 b8 00 00 80 3f    ; mov r8d,0x3f800000
+0019: 66 41 0f 6e d0       ; movd xmm2,r8d
+001e: 41 b8 00 fe ff 46    ; mov r8d,0x46fffe00
+0024: 66 41 0f 6e d8       ; movd xmm3,r8d
+0029: 31 c9                ; xor ecx,ecx
+002b: f3 0f 10 04 8e       ; movss xmm0,DWORD PTR [rsi+rcx*4]
+0030: f3 0f 5f c1          ; maxss xmm0,xmm1
+0034: f3 0f 5d c2          ; minss xmm0,xmm2
+0038: f3 0f 59 c3          ; mulss xmm0,xmm3
+003c: f3 44 0f 2c c0       ; cvttss2si r8d,xmm0
+0041: 66 44 89 04 4f       ; mov WORD PTR [rdi+rcx*2],r8w
+0046: 48 ff c1             ; inc rcx
+0049: 48 39 d1             ; cmp rcx,rdx
+004c: 72 dd                ; jb 0x2b
+004e: c3                   ; ret

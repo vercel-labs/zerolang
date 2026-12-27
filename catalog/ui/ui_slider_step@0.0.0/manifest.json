@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ui/ui_slider_step",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7ef9004668844fac979da3baff5693d7b614bc8bfda3949149178ed80a29d1ec",
+    "intent.md": "sha256:f86e22b8bcb6ca7f48366a2844c2ff3e0360b44dc5cd3509c863c2cc9875aa2a",
+    "tests/public.json": "sha256:9ace68c0fb5222d47d7403994a0d7917bab90f81d662f27fcffcc9fe5d0862cc",
+    "x86_64/code.hex": "sha256:d56086b2f686f2c96cdae30d45de678576bb1eb5eddd6bd729ba56dfab126f95",
+    "x86_64/convention.md": "sha256:958b07dfb5049d42c85beb209d32c83e8d8e2dd545d9de04cd03bff14252ce20",
+    "x86_64/proof-card.md": "sha256:9db366c1c5fbcd26968aa84e98ecd2abe7e9679dc8d9f0d090a634bd4b7815b8"
+  },
+  "bundle_digest": "sha256:271554e75b71a74c292fbd72a1961d102d7bdec18104ce3ddfb7441418962c95",
+  "tests_digest": "sha256:f8b0c202938857be5dcbfca3ebf342b7832ecc3ec8c1172602947da79d6994a2"
+}
