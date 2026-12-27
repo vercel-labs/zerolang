@@ -474,7 +474,10 @@ function checkAccessAlignment(
   jumpTableCtx: JumpTableContext | null,
 ): string | null {
   for (const access of insn.memAccess) {
-    const req = access.requiredAlign ?? 1;
+    // Locked atomic RMW operations require natural operand-width alignment (2/4/8 B) so
+    // verified code never triggers split-lock stalls or cross-cacheline atomic tearing.
+    const baseReq = access.requiredAlign ?? 1;
+    const req = insn.lockPrefix === true && access.width > baseReq ? access.width : baseReq;
     if (req <= 1) {
       continue;
     }
