@@ -802,4 +802,18 @@ test("P3.2 Linux native guest-debug charges loopback socket-buffer reserve to rs
     "memory-budget-too-small",
     `networked debug guest with 6 MiB rssBytes must fail closed with memory-budget-too-small, got ${tooSmall.error} (${tooSmall.detail})`,
   );
+
+  // Security Review Finding 9: anonymous socketpairs must also charge the socket-memory reservation.
+  const tooSmallSocketpair = runGuestDebug({
+    elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "socketpair,exit_group",
+    limits: { rssBytes: 6 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+  });
+  assert.equal(tooSmallSocketpair.ok, false);
+  assert.equal(
+    tooSmallSocketpair.error,
+    "memory-budget-too-small",
+    `socketpair debug guest with 6 MiB rssBytes must fail closed with memory-budget-too-small, got ${tooSmallSocketpair.error} (${tooSmallSocketpair.detail})`,
+  );
 });

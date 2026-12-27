@@ -123,11 +123,25 @@ type WasmSymState = {
   takenArms: ProofPathArm[];
   armPrefixes: WasmArmPrefix[];
   selectArms: WasmSelectArm[];
+  approxArms: ProofPathArm[];
+  overApproximated: boolean;
+  exactSnapshot: { declCount: number; assertCount: number; pathLen: number } | null;
   returned: StackVal | null;
   nextFillId: number;
   termBudget: { remaining: number };
   termCache: Map<string, string>;
 };
+
+function markWasmOverApproximated(st: WasmSymState): void {
+  if (!st.overApproximated) {
+    st.exactSnapshot = {
+      declCount: st.extraDecls.length,
+      assertCount: st.extraAsserts.length,
+      pathLen: st.path.length,
+    };
+    st.overApproximated = true;
+  }
+}
 
 function chargeWasmChars(budget: { remaining: number }, n: number): boolean {
   budget.remaining -= n;
@@ -351,6 +365,9 @@ function cloneState(st: WasmSymState): WasmSymState {
     takenArms: st.takenArms.slice(),
     armPrefixes: st.armPrefixes.slice(),
     selectArms: st.selectArms.slice(),
+    approxArms: st.approxArms.slice(),
+    overApproximated: st.overApproximated,
+    exactSnapshot: st.exactSnapshot,
     returned: st.returned,
     nextFillId: st.nextFillId,
     termBudget: st.termBudget,
@@ -916,14 +933,18 @@ function stepWasmInsn(
     const t = cloneState(st);
     t.stack = baseStack.slice();
     t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
-    t.takenArms.push({ image_offset: ins.offset, arm: 1 });
-    t.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 1,
-      declCount: t.extraDecls.length,
-      assertCount: t.extraAsserts.length,
-      pathSnapshot: t.path.slice(),
-    });
+    if (!t.overApproximated) {
+      t.takenArms.push({ image_offset: ins.offset, arm: 1 });
+      t.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 1,
+        declCount: t.extraDecls.length,
+        assertCount: t.extraAsserts.length,
+        pathSnapshot: t.path.slice(),
+      });
+    } else {
+      t.approxArms.push({ image_offset: ins.offset, arm: 1 });
+    }
     t.frames.push({ kind: "if", startIdx: curIdx, elseIdx, endIdx, stackHeight: baseStack.length, arity });
     t.loc = { kind: "at", idx: curIdx + 1 };
 
@@ -931,14 +952,18 @@ function stepWasmInsn(
     const f = cloneState(st);
     f.stack = baseStack.slice();
     f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
-    f.takenArms.push({ image_offset: ins.offset, arm: 0 });
-    f.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 0,
-      declCount: f.extraDecls.length,
-      assertCount: f.extraAsserts.length,
-      pathSnapshot: f.path.slice(),
-    });
+    if (!f.overApproximated) {
+      f.takenArms.push({ image_offset: ins.offset, arm: 0 });
+      f.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 0,
+        declCount: f.extraDecls.length,
+        assertCount: f.extraAsserts.length,
+        pathSnapshot: f.path.slice(),
+      });
+    } else {
+      f.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    }
     if (elseIdx >= 0) {
       f.frames.push({ kind: "if", startIdx: curIdx, elseIdx, endIdx, stackHeight: baseStack.length, arity });
       f.loc = { kind: "at", idx: elseIdx + 1 };
@@ -994,26 +1019,34 @@ function stepWasmInsn(
     const t = cloneState(st);
     t.stack = baseStack.slice();
     t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
-    t.takenArms.push({ image_offset: ins.offset, arm: 1 });
-    t.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 1,
-      declCount: t.extraDecls.length,
-      assertCount: t.extraAsserts.length,
-      pathSnapshot: t.path.slice(),
-    });
+    if (!t.overApproximated) {
+      t.takenArms.push({ image_offset: ins.offset, arm: 1 });
+      t.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 1,
+        declCount: t.extraDecls.length,
+        assertCount: t.extraAsserts.length,
+        pathSnapshot: t.path.slice(),
+      });
+    } else {
+      t.approxArms.push({ image_offset: ins.offset, arm: 1 });
+    }
     if (!applyBranch(t, ins.imm.value, funcResultCount)) return { ok: false, code: "prove-decode-failed", message: "invalid br_if depth" };
     const f = cloneState(st);
     f.stack = baseStack.slice();
     f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
-    f.takenArms.push({ image_offset: ins.offset, arm: 0 });
-    f.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 0,
-      declCount: f.extraDecls.length,
-      assertCount: f.extraAsserts.length,
-      pathSnapshot: f.path.slice(),
-    });
+    if (!f.overApproximated) {
+      f.takenArms.push({ image_offset: ins.offset, arm: 0 });
+      f.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 0,
+        declCount: f.extraDecls.length,
+        assertCount: f.extraAsserts.length,
+        pathSnapshot: f.path.slice(),
+      });
+    } else {
+      f.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    }
     f.loc = { kind: "at", idx: curIdx + 1 };
     return { ok: true, next: [t, f] };
   }
@@ -1027,22 +1060,27 @@ function stepWasmInsn(
     if (!c || !v1 || !v2) return { ok: false, code: "prove-decode-failed", message: "select underflow" };
     const elseCond = "(= " + c.expr + " " + bv32(0) + ")";
     const cond = "(not " + elseCond + ")";
-    s.selectArms.push({
-      image_offset: ins.offset,
-      arm: 0,
-      cond: elseCond,
-      declCount: s.extraDecls.length,
-      assertCount: s.extraAsserts.length,
-      pathSnapshot: s.path.slice(),
-    });
-    s.selectArms.push({
-      image_offset: ins.offset,
-      arm: 1,
-      cond,
-      declCount: s.extraDecls.length,
-      assertCount: s.extraAsserts.length,
-      pathSnapshot: s.path.slice(),
-    });
+    if (!s.overApproximated) {
+      s.selectArms.push({
+        image_offset: ins.offset,
+        arm: 0,
+        cond: elseCond,
+        declCount: s.extraDecls.length,
+        assertCount: s.extraAsserts.length,
+        pathSnapshot: s.path.slice(),
+      });
+      s.selectArms.push({
+        image_offset: ins.offset,
+        arm: 1,
+        cond,
+        declCount: s.extraDecls.length,
+        assertCount: s.extraAsserts.length,
+        pathSnapshot: s.path.slice(),
+      });
+    } else {
+      s.approxArms.push({ image_offset: ins.offset, arm: 0 });
+      s.approxArms.push({ image_offset: ins.offset, arm: 1 });
+    }
     if (v1.type === "v128" || v2.type === "v128") {
       const l1 = lanesOf(v1);
       const l2 = lanesOf(v2);
@@ -2316,6 +2354,7 @@ function stepWasmInsn(
       const fpStep = stepWasmFpInsn(ins, {
         stack: s.stack,
         freshBv: (width, constraint) => {
+          markWasmOverApproximated(s);
           const sym = freshOpaqueBv(s, prefix, width === 32 ? "(_ BitVec 32)" : "(_ BitVec 64)");
           if (sym === null) return null;
           if (constraint !== undefined) {
@@ -2486,6 +2525,7 @@ function stepWasmInsn(
         message: `unmodeled wasm32 instruction 'call' (func ${String(targetIdx)} has no --callee summary) at insn index ${String(curIdx)}`,
       };
     }
+    markWasmOverApproximated(s);
     const arity = summary.paramTypes.length;
     if (s.stack.length < arity) {
       return { ok: false, code: "prove-decode-failed", message: `call ${String(targetIdx)} stack underflow` };
@@ -2551,6 +2591,9 @@ function stepWasmInsn(
       takenArms: [],
       armPrefixes: [],
       selectArms: [],
+      approxArms: [],
+      overApproximated: false,
+      exactSnapshot: null,
       returned: null,
       nextFillId: 0,
       termBudget: s.termBudget,
@@ -3732,7 +3775,7 @@ function runWasmAcyclic(
     }
     const curIns = insns[idx] as WasmInsn;
     if (item.steps > 0 && stopIndices.has(idx)) {
-      if (!isWasmStructuralDelimiter(curIns.opcode)) {
+      if (!isWasmStructuralDelimiter(curIns.opcode) && !st.overApproximated) {
         st.visitedInsns.push(curIns.offset);
         if (st.path.length === 0) unconditionalInsns.push(curIns.offset);
       }
@@ -3753,7 +3796,7 @@ function runWasmAcyclic(
         message: `wasm symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near insn index ${String(idx)}`,
       };
     }
-    if (!isWasmStructuralDelimiter(curIns.opcode)) {
+    if (!isWasmStructuralDelimiter(curIns.opcode) && !st.overApproximated) {
       st.visitedInsns.push(curIns.offset);
       if (st.path.length === 0) unconditionalInsns.push(curIns.offset);
     }
@@ -4396,6 +4439,9 @@ function emitWasmProofVcsImpl(
     takenArms: [],
     armPrefixes: [],
     selectArms: [],
+    approxArms: [],
+    overApproximated: false,
+    exactSnapshot: null,
     returned: null,
     nextFillId: 0,
     termBudget,
@@ -4523,6 +4569,7 @@ function emitWasmProofVcsImpl(
 
   // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
   // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, pre-obligations, entry, AND cutpoint) inherits them.
+  const preHasFpNanApprox = entryState.extraDecls.length > 0;
   for (let i = 0; i < entryState.extraDecls.length; i++) baseHeader.push(entryState.extraDecls[i] as string);
   for (let i = 0; i < entryState.extraAsserts.length; i++) preAsserts.push(entryState.extraAsserts[i] as string);
   entryState.extraDecls.length = 0;
@@ -4969,6 +5016,9 @@ function emitWasmProofVcsImpl(
         takenArms: [],
         armPrefixes: [],
         selectArms: [],
+        approxArms: [],
+        overApproximated: false,
+        exactSnapshot: null,
         returned: null,
         nextFillId: 0,
         termBudget: cutBudget,
@@ -5128,7 +5178,7 @@ function emitWasmProofVcsImpl(
   // `interference-havoc`, `--fp-model opaque-bv`, and `--wasm-feature relaxed-simd`, where
   // fresh unconstrained choice symbols are sound for universal `unsat` obligations only).
   let pathCoveragePlan: EntryWitnessPlan | null = null;
-  if (!interferenceHavoc && !conditionalMode && fpModel !== "opaque-bv" && !wasmFeatures.relaxedSimd) {
+  if (!interferenceHavoc && !conditionalMode && fpModel !== "opaque-bv" && !wasmFeatures.relaxedSimd && !preHasFpNanApprox) {
     const allBranchArms: ProofPathArm[] = [];
     for (let i = 0; i < body.insns.length; i++) {
       const pi = body.insns[i] as WasmInsn;
@@ -5178,6 +5228,7 @@ function emitWasmProofVcsImpl(
       for (let ei = 0; ei < cr.exits.length; ei++) {
         const ex = cr.exits[ei] as WasmSymState;
         for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+        for (let ai = 0; ai < ex.approxArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
         for (let si = 0; si < ex.selectArms.length; si++) {
           const sa = ex.selectArms[si]!;
           mayReachViaCutpointOrApprox.push({ image_offset: sa.image_offset, arm: sa.arm });
@@ -5191,10 +5242,17 @@ function emitWasmProofVcsImpl(
     const seenPrefixKeys = new Set<string>();
     for (let i = 0; i < entryRun.exits.length; i++) {
       const ex = entryRun.exits[i] as WasmSymState;
-      const qRes = buildWasmEntryWitnessQuery(ex.extraDecls, ex.extraAsserts, ex.path);
+      for (let ai = 0; ai < ex.approxArms.length; ai++) {
+        mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
+      }
+      const snap = ex.exactSnapshot;
+      const eDecls = snap !== null ? ex.extraDecls.slice(0, snap.declCount) : ex.extraDecls;
+      const eAsserts = snap !== null ? ex.extraAsserts.slice(0, snap.assertCount) : ex.extraAsserts;
+      const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
+      const qRes = buildWasmEntryWitnessQuery(eDecls, eAsserts, ePath);
       if (!qRes.ok) return qRes;
       const smt2 = qRes.smt2;
-      if (ex.path.length > 0 && smt2 === null) {
+      if (ePath.length > 0 && smt2 === null) {
         for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
         for (let si = 0; si < ex.selectArms.length; si++) {
           const sa = ex.selectArms[si]!;
@@ -5206,7 +5264,7 @@ function emitWasmProofVcsImpl(
         insns: ex.visitedInsns,
         arms: ex.takenArms,
         smt2,
-        truncatedByApprox: false,
+        truncatedByApprox: snap !== null,
       });
       for (let si = 0; si < ex.selectArms.length; si++) {
         const sa = ex.selectArms[si]!;

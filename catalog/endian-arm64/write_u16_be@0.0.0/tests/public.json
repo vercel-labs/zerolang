@@ -1,0 +1,165 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "dst": "a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 0
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "0000"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "dst": "a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 1
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "0001"
+      }
+    },
+    {
+      "name": "high_byte_only",
+      "buffers": {
+        "dst": "a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 32768
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "8000"
+      }
+    },
+    {
+      "name": "max_u16",
+      "buffers": {
+        "dst": "0000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 65535
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "ffff"
+      }
+    },
+    {
+      "name": "asymmetric_0102",
+      "buffers": {
+        "dst": "5555"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 258
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "0102"
+      }
+    },
+    {
+      "name": "asymmetric_cafe",
+      "buffers": {
+        "dst": "0000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "value": 51966
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "cafe"
+      }
+    },
+    {
+      "name": "unaligned_canary_1",
+      "buffers": {
+        "dst": "aa5555bb"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 2
+        },
+        "value": 4660
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "aa1234bb"
+      }
+    },
+    {
+      "name": "unaligned_canary_3",
+      "buffers": {
+        "dst": "112233000044"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 3,
+          "len": 2
+        },
+        "value": 65263
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "112233feef44"
+      }
+    }
+  ]
+}

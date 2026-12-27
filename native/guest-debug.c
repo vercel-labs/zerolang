@@ -426,6 +426,15 @@ static int declared_has_net_syscall(void) {
   return 0;
 }
 
+static int declared_has_socketpair_syscall(void) {
+#ifdef SYS_socketpair
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == SYS_socketpair) return 1;
+  }
+#endif
+  return 0;
+}
+
 static int is_fs_open_syscall(int nr) {
   switch (nr) {
 #ifdef SYS_open
@@ -1075,9 +1084,10 @@ int main(int argc, char **argv) {
    * Whenever any network syscall is admitted, CLONE_NEWNET + loopback + netns limits are MANDATORY
    * and fail closed if unavailable so the guest can never access the host network. */
   int needs_net = declared_has_net_syscall();
-  uint64_t nofile_limit = needs_net ? (uint64_t)GUEST_NET_DEFAULT_FDS : 64ULL;
+  int needs_socket_kmem = needs_net || declared_has_socketpair_syscall();
+  uint64_t nofile_limit = needs_socket_kmem ? (uint64_t)GUEST_NET_DEFAULT_FDS : 64ULL;
   uint64_t effective_rss_bytes = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
-  if (needs_net) {
+  if (needs_socket_kmem) {
     uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(nofile_limit);
     if (effective_rss_bytes <= net_kmem_reserve ||
         effective_rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
