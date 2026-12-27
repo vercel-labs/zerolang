@@ -810,18 +810,17 @@ export function buildWasmCoverageMap(
     selectedFuncIndex = resolvedSel.funcIndex;
   }
 
-  const verifyOpts: {
-    profile: typeof wasmAbi.profile;
-    features: typeof normFeatures;
-    funcSelector?: number;
-  } = {
-    profile: wasmAbi.profile,
-    features: normFeatures,
-  };
-  if (selectedFuncIndex !== null) {
-    verifyOpts.funcSelector = selectedFuncIndex;
-  }
-  const verified = verifyWasmModuleLeaf(byteList, verifyOpts);
+  const verified =
+    selectedFuncIndex !== null
+      ? verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+          funcSelector: selectedFuncIndex,
+        })
+      : verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+        });
   if (verified.ok === false) {
     return {
       ok: false,
