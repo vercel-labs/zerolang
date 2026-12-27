@@ -1,0 +1,15 @@
+0000: 0f b6 47 08          ; movzx eax, byte ptr [rdi+8]
+0004: 3d 80 00 00 00       ; cmp eax, 0x80
+0009: 72 14                ; jb ret_0
+000b: 3d c0 00 00 00       ; cmp eax, 0xc0
+0010: 72 10                ; jb ret_1
+0012: 3d e0 00 00 00       ; cmp eax, 0xe0
+0017: 72 0f                ; jb ret_2
+0019: b8 03 00 00 00       ; mov eax, 3
+001e: c3                   ; ret
+001f: 31 c0                ; ret_0: xor eax, eax
+0021: c3                   ; ret
+0022: b8 01 00 00 00       ; ret_1: mov eax, 1
+0027: c3                   ; ret
+0028: b8 02 00 00 00       ; ret_2: mov eax, 2
+002d: c3                   ; ret
