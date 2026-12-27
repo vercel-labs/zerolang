@@ -1,0 +1,42 @@
+; ini/dotenv_export_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = offset of key after leading SP/HTAB and optional "export" + SP/HTAB+
+0000: 31 c0                         ; xor eax, eax
+0002: 48 39 f0                      ; ws1: cmp rax, rsi
+0005: 73 6c                         ; jae ret_start
+0007: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 20                      ; cmp ecx, 0x20
+000e: 74 05                         ; je ws1_inc
+0010: 83 f9 09                      ; cmp ecx, 0x09
+0013: 75 05                         ; jne try_exp
+0015: 48 ff c0                      ; ws1_inc: inc rax
+0018: eb e8                         ; jmp ws1
+001a: 49 b8 65 78 70 6f 72 74 00 00 ; try_exp: mov r8, 0x74726f707865
+0024: 48 89 c2                      ; mov rdx, rax
+0027: 4d 85 c0                      ; exp_loop: test r8, r8
+002a: 74 1b                         ; jz exp_ws_req
+002c: 48 39 f2                      ; cmp rdx, rsi
+002f: 73 42                         ; jae ret_start
+0031: 0f b6 0c 17                   ; movzx ecx, byte ptr [rdi + rdx]
+0035: 45 0f b6 c8                   ; movzx r9d, r8b
+0039: 44 39 c9                      ; cmp ecx, r9d
+003c: 75 35                         ; jne ret_start
+003e: 49 c1 e8 08                   ; shr r8, 8
+0042: 48 ff c2                      ; inc rdx
+0045: eb e0                         ; jmp exp_loop
+0047: 48 39 f2                      ; exp_ws_req: cmp rdx, rsi
+004a: 73 27                         ; jae ret_start
+004c: 0f b6 0c 17                   ; movzx ecx, byte ptr [rdi + rdx]
+0050: 83 f9 20                      ; cmp ecx, 0x20
+0053: 74 05                         ; je ws2_loop
+0055: 83 f9 09                      ; cmp ecx, 0x09
+0058: 75 19                         ; jne ret_start
+005a: 48 ff c2                      ; ws2_loop: inc rdx
+005d: 48 39 f2                      ; cmp rdx, rsi
+0060: 73 11                         ; jae ret_start
+0062: 0f b6 0c 17                   ; movzx ecx, byte ptr [rdi + rdx]
+0066: 83 f9 20                      ; cmp ecx, 0x20
+0069: 74 ef                         ; je ws2_loop
+006b: 83 f9 09                      ; cmp ecx, 0x09
+006e: 74 ea                         ; je ws2_loop
+0070: 48 89 d0                      ; mov rax, rdx
+0073: c3                            ; ret_start: ret

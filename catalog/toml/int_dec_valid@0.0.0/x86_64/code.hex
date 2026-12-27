@@ -1,0 +1,45 @@
+; toml/int_dec_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid TOML v1.0.0 decimal integer (optional sign, no leading zeros, '_' only between digits), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 63          ; jz fail
+0005: 31 c9          ; xor ecx, ecx
+0007: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000a: 83 f8 2b       ; cmp eax, 0x2b
+000d: 74 05          ; je skip_sign
+000f: 83 f8 2d       ; cmp eax, 0x2d
+0012: 75 0c          ; jne chk_d0
+0014: 48 ff c1       ; skip_sign: inc rcx
+0017: 48 39 f1       ; cmp rcx, rsi
+001a: 73 4c          ; jae fail
+001c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0020: 48 ff c1       ; chk_d0: inc rcx
+0023: 83 f8 30       ; cmp eax, 0x30
+0026: 75 07          ; jne not_zero
+0028: 48 39 f1       ; cmp rcx, rsi
+002b: 74 35          ; je ok
+002d: eb 39          ; jmp fail
+002f: 83 e8 31       ; not_zero: sub eax, 0x31
+0032: 83 f8 08       ; cmp eax, 8
+0035: 77 31          ; ja fail
+0037: 31 d2          ; xor edx, edx
+0039: 48 39 f1       ; loop: cmp rcx, rsi
+003c: 73 20          ; jae end
+003e: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0042: 83 f8 5f       ; cmp eax, 0x5f
+0045: 75 08          ; jne chk_dig
+0047: 85 d2          ; test edx, edx
+0049: 75 1d          ; jnz fail
+004b: ff c2          ; inc edx
+004d: eb 0a          ; jmp next
+004f: 83 e8 30       ; chk_dig: sub eax, 0x30
+0052: 83 f8 09       ; cmp eax, 9
+0055: 77 11          ; ja fail
+0057: 31 d2          ; xor edx, edx
+0059: 48 ff c1       ; next: inc rcx
+005c: eb db          ; jmp loop
+005e: 85 d2          ; end: test edx, edx
+0060: 75 06          ; jnz fail
+0062: b8 01 00 00 00 ; ok: mov eax, 1
+0067: c3             ; ret
+0068: 31 c0          ; fail: xor eax, eax
+006a: c3             ; ret

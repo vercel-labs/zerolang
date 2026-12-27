@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "next_off": 0
+      }
+    },
+    {
+      "name": "simple_two_pairs",
+      "buffers": {
+        "line": "6c6576656c3d696e666f206d73673d6f6b"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "next_off": 11
+      }
+    },
+    {
+      "name": "quoted_with_space",
+      "buffers": {
+        "line": "6d73673d22686920746865726522206b3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "next_off": 15
+      }
+    },
+    {
+      "name": "quoted_with_escaped_quote",
+      "buffers": {
+        "line": "6d73673d2261205c22625c2222206b3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "next_off": 14
+      }
+    },
+    {
+      "name": "quoted_with_escaped_backslash",
+      "buffers": {
+        "line": "703d22633a5c5c22206b3d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "next_off": 9
+      }
+    },
+    {
+      "name": "multi_ws_sep",
+      "buffers": {
+        "line": "613d312020200920623d32"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "next_off": 8
+      }
+    },
+    {
+      "name": "single_pair_eof",
+      "buffers": {
+        "line": "6f6e6c793d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "next_off": 6
+      }
+    },
+    {
+      "name": "trailing_spaces",
+      "buffers": {
+        "line": "613d31202020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "next_off": 6
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "email-arm64/plus_tag_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5f4e486f30d8435b9ae443bdbfe515c63d125ec9bebdb8eb39e8e4a3af1ad9dc",
+    "aarch64/proof-card.md": "sha256:1cc2476502834d831a2cc8302b16413b147333413fc00070670eacd7d07de3c7",
+    "contract.json": "sha256:6740f433ee2330dfb0132cd51174fbaad7c2dc18f6f417981fb29ac713f282a2",
+    "intent.md": "sha256:a1726c68f02c4d36330815fdfa125f688028e0c5c8182e0dac1e45b6b55dea6b",
+    "src/aarch64/plus_tag_off.hex": "sha256:3533a9d06c1b8be87169fd008c7714352077efaf4ac3c723a67ac4e6df3a1ec5",
+    "tests/public.json": "sha256:aaa9e64c9f040b794a7e2c0f9dc1473717729dd181ac28263e9da64fa9bec71f"
+  },
+  "bundle_digest": "sha256:93f7544b32c427c36b14575a9628eefa30929c17464f6ffb2c149904ba204364",
+  "tests_digest": "sha256:e9401f7435703c13be783412296cc3ab02f7b8f99f082b87a00108262acb9d6d"
+}

@@ -1,0 +1,25 @@
+; toml-arm64/bool_parse (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 for "true", 0 for "false" (strict lowercase TOML v1.0.0), else -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: 01 01 00 54  ; b.ne try5
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 83 4e 8e 52  ; movz w3, #0x7274
+0010: a3 ae ac 72  ; movk w3, #0x6575, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: e1 01 00 54  ; b.ne fail
+001c: 20 00 80 d2  ; movz x0, #1
+0020: c0 03 5f d6  ; ret
+0024: 3f 14 00 f1  ; try5: cmp x1, #5
+0028: 61 01 00 54  ; b.ne fail
+002c: 02 00 40 b9  ; ldr w2, [x0, #0]
+0030: c3 2c 8c 52  ; movz w3, #0x6166
+0034: 83 6d ae 72  ; movk w3, #0x736c, lsl #16
+0038: 5f 00 03 6b  ; cmp w2, w3
+003c: c1 00 00 54  ; b.ne fail
+0040: 02 10 40 39  ; ldrb w2, [x0, #4]
+0044: 5f 94 01 71  ; cmp w2, #0x65
+0048: 61 00 00 54  ; b.ne fail
+004c: 00 00 80 d2  ; movz x0, #0
+0050: c0 03 5f d6  ; ret
+0054: 00 00 80 92  ; fail: movn x0, #0
+0058: c0 03 5f d6  ; ret

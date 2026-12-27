@@ -1,0 +1,8 @@
+; net/ipv4_is_link_local (linux-x86_64, zerolang-leaf-v1)
+; rdi = ipv4_be32 -> rax = 1 if in 169.254.0.0/16 (RFC 3927), else 0
+0000: 31 c0             ; xor eax, eax
+0002: 89 f9             ; mov ecx, edi
+0004: c1 e9 10          ; shr ecx, 16
+0007: 81 f9 fe a9 00 00 ; cmp ecx, 0xa9fe
+000d: 0f 94 c0          ; sete al
+0010: c3                ; ret

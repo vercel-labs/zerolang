@@ -26,7 +26,7 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { CallDiagnostic, Violation } from "./cfg.ts";
-import { checkTailCallContractCompat } from "./contract-check.ts";
+import { checkTailCallContractCompat, intParamClampedMax } from "./contract-check.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
@@ -38,6 +38,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSInt,
   isSyntheticRoRegionId,
   markWritten,
   normalizeState,
@@ -894,11 +895,30 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
-      const calleeMax = evalIntLimit(param.max, calleeProfile);
-      const callerMax = evalIntLimit(param.max, profile);
+      // Call-site range must fit the exact width-clamped range under which the callee was proved
+      // in `contractEntryState` (never allowing e.g. 300 into a u8-proved [0, 255] callee).
+      const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile);
+      const callerClamped = intParamClampedMax(param.width, param.max, profile);
+      const calleeMax = calleeClamped === null ? UNTRACKABLE_LIMIT : calleeClamped;
+      const callerMax = callerClamped === null ? UNTRACKABLE_LIMIT : callerClamped;
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
-      if (!isInt(val)) {
+      let lo: number;
+      let hi: number;
+      if (isInt(val)) {
+        lo = val.lo;
+        hi = val.hi;
+      } else if (
+        param.signed &&
+        isSInt(val) &&
+        (param.width === 64
+          ? val.width === 64
+          : param.width === 32 &&
+            (val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)))
+      ) {
+        lo = val.lo;
+        hi = val.hi;
+      } else {
         return {
           ok: false,
           violation: badCall(
@@ -913,17 +933,17 @@ function applyContractCall(
           ),
         };
       }
-      if (val.lo < param.min || val.hi > maxAllowed) {
+      if (lo < param.min || hi > maxAllowed) {
         return {
           ok: false,
           violation: badCall(
             "contract-precondition-failed",
             insn,
             `${label} precondition`,
-            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(lo)}, ${String(hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
             target,
             `${param.reg} (${param.name}): int [${String(param.min)}, ${maxLabel}]`,
-            `${param.reg}: int [${String(val.lo)}, ${String(val.hi)}]`,
+            `${param.reg}: int [${String(lo)}, ${String(hi)}]`,
             `add an explicit range guard on ${param.reg} branching to an error path when ${param.reg} < ${String(param.min)} or ${param.reg} > ${maxLabel}`,
           ),
         };

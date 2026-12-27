@@ -16,9 +16,13 @@
  *     `tbnz`, `adr`, `adrp`).
  */
 import { toHex } from "../../src/verify/bytes.ts";
-import { classOfArm64Mnemonic, compareArm64OperandRegisters, type OracleInsn } from "../../src/verify/cross-check-arm64.ts";
 import type { DecodedInsn } from "../../src/verify/decode-x64.ts";
 import { arm64NormalizeReg } from "../../src/verify/isa-arm64.ts";
+import {
+  classifyLlvmArm64Mnemonic,
+  compareLlvmArm64OperandRegisters,
+  type Arm64OracleText,
+} from "./mnemonic-map.ts";
 import type { Arm64OutsideInsn } from "./oracle.ts";
 
 export type Arm64Field =
@@ -113,14 +117,14 @@ function classesAgree(ours: DecodedInsn, outsideClass: string, outsideMnem: stri
 function registersCompatibleWithLlvm(mine: DecodedInsn, outside: Arm64OutsideInsn): string | null {
   const normMnem = normalizeLlvmMnemonic(outside.mnemonic);
   const normOps = normalizeLlvmOperands(outside.operands);
-  const oracleLike: OracleInsn = {
+  const oracleLike: Arm64OracleText = {
     offset: outside.offset,
     length: outside.length,
     bytesHex: outside.bytesHex,
     mnemonic: normMnem,
     operands: normOps,
   };
-  const strictErr = compareArm64OperandRegisters(mine, oracleLike);
+  const strictErr = compareLlvmArm64OperandRegisters(mine, oracleLike);
   if (strictErr === null) return null;
 
   // Allow differences solely due to elided `xzr`/`wzr` (canonical A64 alias omission)
@@ -339,7 +343,7 @@ export function compareAgainstArm64Outside(
 
     const normMnem = normalizeLlvmMnemonic(theirs.mnemonic);
     const normOps = normalizeLlvmOperands(theirs.operands);
-    const theirClass = classOfArm64Mnemonic(normMnem, normOps);
+    const theirClass = classifyLlvmArm64Mnemonic(normMnem, normOps);
     if (!classesAgree(mine, theirClass, normMnem)) {
       out.push({
         hex,

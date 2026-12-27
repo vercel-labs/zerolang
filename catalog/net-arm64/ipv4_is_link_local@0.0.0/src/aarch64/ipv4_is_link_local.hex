@@ -1,0 +1,10 @@
+; net-arm64/ipv4_is_link_local (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ipv4_be32 -> x0 = 1 if in 169.254.0.0/16 (RFC 3927), else 0
+0000: 01 7c 10 53  ; lsr w1, w0, #16
+0004: c2 3f 95 52  ; movz w2, #0xa9fe
+0008: 3f 00 02 6b  ; cmp w1, w2
+000c: 61 00 00 54  ; b.ne ret_zero
+0010: 20 00 80 d2  ; movz x0, #1
+0014: c0 03 5f d6  ; ret
+0018: 00 00 80 d2  ; ret_zero: movz x0, #0
+001c: c0 03 5f d6  ; ret

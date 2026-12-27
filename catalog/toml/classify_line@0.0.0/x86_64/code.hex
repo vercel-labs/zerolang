@@ -1,0 +1,34 @@
+; toml/classify_line (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 0 (blank/comment), 1 ([table]), 2 ([[array_table]]), 3 (key/statement)
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 44          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 20       ; cmp eax, 0x20
+000e: 74 05          ; je next
+0010: 83 f8 09       ; cmp eax, 0x09
+0013: 75 05          ; jne classify
+0015: 48 ff c1       ; next: inc rcx
+0018: eb e8          ; jmp loop
+001a: 83 f8 0a       ; classify: cmp eax, 0x0a
+001d: 74 2c          ; je ret_zero
+001f: 83 f8 0d       ; cmp eax, 0x0d
+0022: 74 27          ; je ret_zero
+0024: 83 f8 23       ; cmp eax, 0x23
+0027: 74 22          ; je ret_zero
+0029: 83 f8 5b       ; cmp eax, 0x5b
+002c: 75 20          ; jne ret_three
+002e: 48 ff c1       ; inc rcx
+0031: 48 39 f1       ; cmp rcx, rsi
+0034: 73 0f          ; jae ret_one
+0036: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+003a: 83 f8 5b       ; cmp eax, 0x5b
+003d: 75 06          ; jne ret_one
+003f: b8 02 00 00 00 ; mov eax, 2
+0044: c3             ; ret
+0045: b8 01 00 00 00 ; ret_one: mov eax, 1
+004a: c3             ; ret
+004b: 31 c0          ; ret_zero: xor eax, eax
+004d: c3             ; ret
+004e: b8 03 00 00 00 ; ret_three: mov eax, 3
+0053: c3             ; ret

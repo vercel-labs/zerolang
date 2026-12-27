@@ -1,3 +1,11 @@
 {
-  "cases": []
+  "cases": [
+    {
+      "name": "wait_returns_eagain_on_value_mismatch",
+      "op": "futex_wait",
+      "word": 3,
+      "expected": 2,
+      "expect_ret": -11
+    }
+  ]
 }

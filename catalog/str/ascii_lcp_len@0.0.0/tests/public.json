@@ -1,0 +1,166 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "a": "",
+        "b": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "lcp": 0
+      }
+    },
+    {
+      "name": "identical",
+      "buffers": {
+        "a": "616263646566",
+        "b": "616263646566"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 6
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "lcp": 6
+      }
+    },
+    {
+      "name": "diff_first",
+      "buffers": {
+        "a": "786263",
+        "b": "616263"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 3
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "lcp": 0
+      }
+    },
+    {
+      "name": "diff_mid",
+      "buffers": {
+        "a": "68747470733a2f2f61",
+        "b": "68747470733a2f2f62"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 9
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "lcp": 8
+      }
+    },
+    {
+      "name": "diff_last",
+      "buffers": {
+        "a": "68656c6c6f21",
+        "b": "68656c6c6f3f"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 6
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "lcp": 5
+      }
+    },
+    {
+      "name": "single_eq",
+      "buffers": {
+        "a": "5a",
+        "b": "5a"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 1
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "lcp": 1
+      }
+    },
+    {
+      "name": "single_ne",
+      "buffers": {
+        "a": "41",
+        "b": "61"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 1
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "lcp": 0
+      }
+    }
+  ]
+}

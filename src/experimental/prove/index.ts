@@ -195,6 +195,31 @@ export {
   type ProofReceiptValidationResult,
   type ProveReportV2ValidationResult,
 } from "./schema.ts";
+export {
+  buildDivergenceWitnessQuery,
+  evaluateRelaxedDivergenceAsync,
+  evaluateRelaxedDivergenceSync,
+  extractDeclaredConstNames,
+  formatRelaxedDivergenceMessage,
+  relaxedChoiceMeaning,
+  renameSmtSymbols,
+  type EvaluateRelaxedDivergenceOptions,
+  type EvaluateRelaxedDivergenceResult,
+  type RelaxedChoiceAssignment,
+  type RelaxedChoiceRole,
+  type RelaxedChoiceSiteInfo,
+  type RelaxedDivergenceBranchDetail,
+  type RelaxedDivergenceInputValue,
+  type RelaxedDivergenceKind,
+  type RelaxedDivergenceMemoryDetail,
+  type RelaxedDivergenceParamSymbol,
+  type RelaxedDivergencePlan,
+  type RelaxedDivergenceQuery,
+  type RelaxedDivergenceQueryChoice,
+  type RelaxedDivergenceReport,
+  type RelaxedDivergenceReturnDetail,
+  type RelaxedDivergenceWitness,
+} from "./relaxed-divergence.ts";
 export { emitArm64DiffCheckSmt2, emitArm64ProofVcs, type Arm64ConcreteState } from "./smt-arm64.ts";
 export {
   evaluateCarcaraOutput,

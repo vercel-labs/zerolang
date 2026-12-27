@@ -33,6 +33,8 @@ export const APP_SUB_OP_BITS = {
 } as const;
 
 export type PackAppPayloadOptions = {
+  /** Target guest ISA (`"aarch64"` default for macOS; `"x86_64"` for Linux/Win64). */
+  readonly isa?: "aarch64" | "x86_64";
   readonly coreBytes: readonly number[];
   readonly rodataBytes?: readonly number[];
   readonly allowedSlotIndices: readonly number[];
@@ -133,7 +135,7 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
   // Uses exact `xplat-gui-v1` rodata placement (`core + 0x40000`) and actual mapped rodata byte length.
   const ws = verifyWriteSafety({
-    isa: "aarch64",
+    isa: opts.isa ?? "aarch64",
     bytes: Array.from(core),
     allowedHostSlots: baseSlotNames,
     entryMode: "core-program",

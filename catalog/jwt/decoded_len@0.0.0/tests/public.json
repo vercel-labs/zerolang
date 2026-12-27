@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "len_0",
+      "params": {
+        "b64url_len": 0
+      },
+      "returns": {
+        "decoded_len": 0
+      }
+    },
+    {
+      "name": "len_1_invalid",
+      "params": {
+        "b64url_len": 1
+      },
+      "returns": {
+        "decoded_len": -1
+      }
+    },
+    {
+      "name": "len_2",
+      "params": {
+        "b64url_len": 2
+      },
+      "returns": {
+        "decoded_len": 1
+      }
+    },
+    {
+      "name": "len_3",
+      "params": {
+        "b64url_len": 3
+      },
+      "returns": {
+        "decoded_len": 2
+      }
+    },
+    {
+      "name": "len_4",
+      "params": {
+        "b64url_len": 4
+      },
+      "returns": {
+        "decoded_len": 3
+      }
+    },
+    {
+      "name": "len_5_invalid",
+      "params": {
+        "b64url_len": 5
+      },
+      "returns": {
+        "decoded_len": -1
+      }
+    },
+    {
+      "name": "len_6",
+      "params": {
+        "b64url_len": 6
+      },
+      "returns": {
+        "decoded_len": 4
+      }
+    },
+    {
+      "name": "len_7",
+      "params": {
+        "b64url_len": 7
+      },
+      "returns": {
+        "decoded_len": 5
+      }
+    },
+    {
+      "name": "len_20_jwt_hdr",
+      "params": {
+        "b64url_len": 20
+      },
+      "returns": {
+        "decoded_len": 15
+      }
+    },
+    {
+      "name": "len_43_hs256_sig",
+      "params": {
+        "b64url_len": 43
+      },
+      "returns": {
+        "decoded_len": 32
+      }
+    },
+    {
+      "name": "len_4096",
+      "params": {
+        "b64url_len": 4096
+      },
+      "returns": {
+        "decoded_len": 3072
+      }
+    }
+  ]
+}

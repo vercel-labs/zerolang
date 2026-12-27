@@ -1369,11 +1369,12 @@ test("verifyCore enforces closed per-instruction CPU level and feature allowlist
   const rSsse3V2 = verifyCore({ isa: "x86_64", bytes: ssse3Core, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
   assert.equal(rSsse3V2.ok, true, rSsse3V2.ok ? "" : rSsse3V2.message);
 
-  // 6. Optional AArch64 HWCAP feature (ARMv8.1 LSE `ldadd x1, x2, [x0]; ret`): refused at armv8.0-a!
+  // 6. Optional AArch64 HWCAP feature (ARMv8.1 LSE `ldadd x1, x2, [x0]; ret`): at armv8.0-a the
+  // atomic gate refuses it before the CPU-feature check, which is the more specific refusal.
   const armLse = [0x02, 0x00, 0x21, 0xf8, 0xc0, 0x03, 0x5f, 0xd6];
   const rArmLse = verifyCore({ isa: "aarch64", bytes: armLse, allowedHostSlots: [] });
   assert.equal(rArmLse.ok, false);
-  if (!rArmLse.ok) assert.equal(rArmLse.code, "core-cpu-feature-disallowed");
+  if (!rArmLse.ok) assert.equal(rArmLse.code, "core-atomic-forbidden");
 
   // 7. Unknown / cross-ISA cpuLevel rejected fail-closed.
   const rBadX64 = verifyCore({ isa: "x86_64", bytes: [0x31, 0xc0, 0xc3], allowedHostSlots: [], cpuLevel: "armv8.0-a" });

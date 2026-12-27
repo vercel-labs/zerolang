@@ -1,0 +1,25 @@
+; toml/literal_str_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '\'' in TOML v1.0.0 literal string (HTAB, 0x20..0x7e, and non-ASCII 0x80..0xff), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 33                ; jb fail
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 f8 27             ; cmp eax, 0x27
+000c: 75 2b                ; jne fail
+000e: b9 01 00 00 00       ; mov ecx, 1
+0013: 48 39 f1             ; loop: cmp rcx, rsi
+0016: 73 21                ; jae fail
+0018: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+001c: 83 f8 27             ; cmp eax, 0x27
+001f: 74 14                ; je found
+0021: 83 f8 7f             ; cmp eax, 0x7f
+0024: 74 13                ; je fail
+0026: 83 f8 20             ; cmp eax, 0x20
+0029: 73 05                ; jae next
+002b: 83 f8 09             ; cmp eax, 0x09
+002e: 75 09                ; jne fail
+0030: 48 ff c1             ; next: inc rcx
+0033: eb de                ; jmp loop
+0035: 48 89 c8             ; found: mov rax, rcx
+0038: c3                   ; ret
+0039: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0040: c3                   ; ret

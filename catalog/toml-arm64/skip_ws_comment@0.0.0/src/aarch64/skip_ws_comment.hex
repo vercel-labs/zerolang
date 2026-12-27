@@ -1,0 +1,25 @@
+; toml-arm64/skip_ws_comment (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = offset after leading SP/HTAB and optional '#' comment (stopping before LF/CR/end)
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; ws_loop: cmp x2, x1
+0008: 62 02 00 54  ; b.hs done
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: c0 00 00 54  ; b.eq ws_next
+0018: 7f 24 00 71  ; cmp w3, #0x09
+001c: 80 00 00 54  ; b.eq ws_next
+0020: 7f 8c 00 71  ; cmp w3, #0x23
+0024: 81 01 00 54  ; b.ne done
+0028: 03 00 00 14  ; b cmt_loop
+002c: 42 04 00 91  ; ws_next: add x2, x2, #1
+0030: f5 ff ff 17  ; b ws_loop
+0034: 42 04 00 91  ; cmt_loop: add x2, x2, #1
+0038: 5f 00 01 eb  ; cmp x2, x1
+003c: c2 00 00 54  ; b.hs done
+0040: 03 68 62 38  ; ldrb w3, [x0, x2]
+0044: 7f 28 00 71  ; cmp w3, #0x0a
+0048: 60 00 00 54  ; b.eq done
+004c: 7f 34 00 71  ; cmp w3, #0x0d
+0050: 21 ff ff 54  ; b.ne cmt_loop
+0054: e0 03 02 aa  ; done: mov x0, x2
+0058: c0 03 5f d6  ; ret

@@ -1,0 +1,25 @@
+; dns-arm64/name_eq_ci (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = a, x1 = b, x2 = len -> x0 = 1 if ASCII case-insensitively equal (RFC 4343), else 0
+0000: 03 00 80 d2  ; movz x3, #0
+0004: 7f 00 02 eb  ; loop: cmp x3, x2
+0008: 22 02 00 54  ; b.hs eq
+000c: 04 68 63 38  ; ldrb w4, [x0, x3]
+0010: 25 68 63 38  ; ldrb w5, [x1, x3]
+0014: 9f 00 05 6b  ; cmp w4, w5
+0018: 60 01 00 54  ; b.eq next
+001c: 86 04 01 51  ; sub w6, w4, #0x41
+0020: df 64 00 71  ; cmp w6, #25
+0024: 48 00 00 54  ; b.hi skip_a
+0028: 84 00 1b 32  ; orr w4, w4, #0x20
+002c: a6 04 01 51  ; skip_a: sub w6, w5, #0x41
+0030: df 64 00 71  ; cmp w6, #25
+0034: 48 00 00 54  ; b.hi skip_b
+0038: a5 00 1b 32  ; orr w5, w5, #0x20
+003c: 9f 00 05 6b  ; skip_b: cmp w4, w5
+0040: a1 00 00 54  ; b.ne neq
+0044: 63 04 00 91  ; next: add x3, x3, #1
+0048: ef ff ff 17  ; b loop
+004c: 20 00 80 d2  ; eq: movz x0, #1
+0050: c0 03 5f d6  ; ret
+0054: 00 00 80 d2  ; neq: movz x0, #0
+0058: c0 03 5f d6  ; ret

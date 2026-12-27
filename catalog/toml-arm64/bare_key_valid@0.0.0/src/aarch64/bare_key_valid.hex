@@ -1,0 +1,24 @@
+; toml-arm64/bare_key_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = key, x1 = len -> x0 = 1 if non-empty TOML v1.0.0 bare key ([A-Za-z0-9_-]+), else 0
+0000: 81 02 00 b4  ; cbz x1, fail
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: e2 01 00 54  ; b.hs ok
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f b4 00 71  ; cmp w3, #0x2d
+0018: 40 01 00 54  ; b.eq next
+001c: 7f 7c 01 71  ; cmp w3, #0x5f
+0020: 00 01 00 54  ; b.eq next
+0024: 64 c0 00 51  ; sub w4, w3, #0x30
+0028: 9f 24 00 71  ; cmp w4, #9
+002c: a9 00 00 54  ; b.ls next
+0030: 64 00 1b 32  ; orr w4, w3, #0x20
+0034: 84 84 01 51  ; sub w4, w4, #0x61
+0038: 9f 64 00 71  ; cmp w4, #25
+003c: a8 00 00 54  ; b.hi fail
+0040: 42 04 00 91  ; next: add x2, x2, #1
+0044: f1 ff ff 17  ; b loop
+0048: 20 00 80 d2  ; ok: movz x0, #1
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 d2  ; fail: movz x0, #0
+0054: c0 03 5f d6  ; ret

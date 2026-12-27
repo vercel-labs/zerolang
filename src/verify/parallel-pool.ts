@@ -58,6 +58,11 @@ function spawnVerifyWorker( // scriptc-allow SC6107
     Atomics.store(ctrl, slotIdx * 2, STATUS_ERROR);
     Atomics.notify(ctrl, slotIdx * 2, 1);
   });
+  w.on("exit", () => {
+    if (Atomics.compareExchange(ctrl, slotIdx * 2, STATUS_RUNNING, STATUS_ERROR) === STATUS_RUNNING) {
+      Atomics.notify(ctrl, slotIdx * 2, 1);
+    }
+  });
   return w;
 }
 
@@ -112,6 +117,71 @@ export function sha256Buffer(view: Uint8Array): string {
 export function verifySabIntegrity(inputSab: SharedArrayBuffer, expectedPreDigest: string): boolean {
   const postDigest = sha256Buffer(new Uint8Array(inputSab));
   return postDigest === expectedPreDigest;
+}
+
+export type ParsedAuthoredRangeWorkerOutput =
+  | { readonly ok: true; readonly outcomes: Map<string, ParallelRangeOutcome> }
+  | { readonly ok: false; readonly fallbackReason: string };
+
+/**
+ * Validates and parses one worker's authored-range JSON payload fail-closed against its
+ * exact assigned bucket: rejects malformed JSON, `ok !== true`, cross-bucket forged
+ * `rangeId`s, duplicate `rangeId`s, byte-length mismatches, missing ranges, or any refusal.
+ */
+export function parseAuthoredRangeWorkerOutput(
+  raw: string,
+  expectedBucket: readonly ParallelAuthoredRangeInput[],
+): ParsedAuthoredRangeWorkerOutput {
+  const parsed = parseJson(raw);
+  if (!parsed.ok) return { ok: false, fallbackReason: "worker-bad-json" };
+  const root = asObj(parsed.value);
+  if (root === null || asBool(objGet(root, "ok")) !== true) {
+    return { ok: false, fallbackReason: "worker-reported-error" };
+  }
+  const arr = asArr(objGet(root, "results"));
+  if (arr === null) return { ok: false, fallbackReason: "worker-missing-results" };
+
+  const expectedById = new Map<string, ParallelAuthoredRangeInput>();
+  for (let i = 0; i < expectedBucket.length; i++) {
+    const rg = expectedBucket[i]!;
+    expectedById.set(rg.rangeId, rg);
+  }
+
+  const outcomes = new Map<string, ParallelRangeOutcome>();
+  for (let i = 0; i < arr.length; i++) {
+    const item = asObj(arr[i]!);
+    if (item === null) return { ok: false, fallbackReason: "worker-bad-item" };
+    const rangeId = asString(objGet(item, "rangeId"));
+    const ok = asBool(objGet(item, "ok"));
+    const code = asString(objGet(item, "code"));
+    const offsetVal = objGet(item, "offset");
+    const offset = offsetVal === null || offsetVal.kind === "null" ? null : asSafeInt(offsetVal);
+    const message = asString(objGet(item, "message"));
+    const bytes = asSafeInt(objGet(item, "bytes"));
+    if (rangeId === null || ok === null || code === null || message === null || bytes === null) {
+      return { ok: false, fallbackReason: "worker-malformed-item" };
+    }
+    const expected = expectedById.get(rangeId);
+    if (expected === undefined) {
+      return { ok: false, fallbackReason: "worker-unexpected-range" };
+    }
+    if (outcomes.has(rangeId)) {
+      return { ok: false, fallbackReason: "worker-duplicate-range" };
+    }
+    // Deterministic refusal fallback: discard parallel outputs and replay sequentially on any refusal.
+    if (!ok) {
+      return { ok: false, fallbackReason: "refusal-replay-sequential" };
+    }
+    if (bytes !== expected.usedLength) {
+      return { ok: false, fallbackReason: "worker-bytes-mismatch" };
+    }
+    outcomes.set(rangeId, { rangeId, ok, code, offset, message, bytes });
+  }
+
+  if (outcomes.size !== expectedById.size) {
+    return { ok: false, fallbackReason: "worker-missing-range" };
+  }
+  return { ok: true, outcomes };
 }
 
 export type ParallelAuthoredRangeInput = {
@@ -327,32 +397,15 @@ export function runParallelAuthoredRanges( // scriptc-allow SC6107
       return { ok: false, fallbackReason: "worker-empty-output" };
     }
     const raw = Buffer.from(new Uint8Array(outSab, slot * PER_WORKER_OUT_CAP_BYTES, byteLen)).toString("utf8");
-    const parsed = parseJson(raw);
-    if (!parsed.ok) return { ok: false, fallbackReason: "worker-bad-json" };
-    const root = asObj(parsed.value);
-    if (root === null || asBool(objGet(root, "ok")) !== true) {
-      return { ok: false, fallbackReason: "worker-reported-error" };
+    const parsedOut = parseAuthoredRangeWorkerOutput(raw, buckets[slot]!);
+    if (!parsedOut.ok) {
+      return { ok: false, fallbackReason: parsedOut.fallbackReason };
     }
-    const arr = asArr(objGet(root, "results"));
-    if (arr === null) return { ok: false, fallbackReason: "worker-missing-results" };
-    for (let i = 0; i < arr.length; i++) {
-      const item = asObj(arr[i]!);
-      if (item === null) return { ok: false, fallbackReason: "worker-bad-item" };
-      const rangeId = asString(objGet(item, "rangeId"));
-      const ok = asBool(objGet(item, "ok"));
-      const code = asString(objGet(item, "code"));
-      const offsetVal = objGet(item, "offset");
-      const offset = offsetVal === null || offsetVal.kind === "null" ? null : asSafeInt(offsetVal);
-      const message = asString(objGet(item, "message"));
-      const bytes = asSafeInt(objGet(item, "bytes"));
-      if (rangeId === null || ok === null || code === null || message === null || bytes === null) {
-        return { ok: false, fallbackReason: "worker-malformed-item" };
+    for (const [rid, outcome] of parsedOut.outcomes) {
+      if (byId.has(rid)) {
+        return { ok: false, fallbackReason: "worker-duplicate-range" };
       }
-      // Deterministic refusal fallback: discard parallel outputs and replay sequentially on any refusal.
-      if (!ok) {
-        return { ok: false, fallbackReason: "refusal-replay-sequential" };
-      }
-      byId.set(rangeId, { rangeId, ok, code, offset, message, bytes });
+      byId.set(rid, outcome);
     }
   }
 

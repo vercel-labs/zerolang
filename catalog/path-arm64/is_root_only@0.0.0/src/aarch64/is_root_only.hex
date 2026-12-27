@@ -1,0 +1,15 @@
+; path-arm64/is_root_only (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if len >= 1 and every byte is '/', else 0
+0000: 61 01 00 b4  ; cbz x1, ret_zero
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: c2 00 00 54  ; b.hs ret_one
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f bc 00 71  ; cmp w3, #0x2f
+0018: a1 00 00 54  ; b.ne ret_zero
+001c: 42 04 00 91  ; add x2, x2, #1
+0020: fa ff ff 17  ; b loop
+0024: 20 00 80 d2  ; ret_one: movz x0, #1
+0028: c0 03 5f d6  ; ret
+002c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0030: c0 03 5f d6  ; ret

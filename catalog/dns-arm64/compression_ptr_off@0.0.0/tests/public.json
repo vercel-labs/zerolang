@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "pkt": ""
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "one_byte",
+      "buffers": {
+        "pkt": "c0"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "ptr_zero",
+      "buffers": {
+        "pkt": "c000"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": 0
+      }
+    },
+    {
+      "name": "ptr_12",
+      "buffers": {
+        "pkt": "c00c"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": 12
+      }
+    },
+    {
+      "name": "ptr_max_16383",
+      "buffers": {
+        "pkt": "ffff"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": 16383
+      }
+    },
+    {
+      "name": "ptr_mid",
+      "buffers": {
+        "pkt": "d234"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": 4660
+      }
+    },
+    {
+      "name": "normal_label_len",
+      "buffers": {
+        "pkt": "0377"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "reserved_0xbf",
+      "buffers": {
+        "pkt": "bfff"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "root_zero",
+      "buffers": {
+        "pkt": "0000"
+      },
+      "params": {
+        "pkt": {
+          "buffer": "pkt",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "offset": -1
+      }
+    }
+  ]
+}

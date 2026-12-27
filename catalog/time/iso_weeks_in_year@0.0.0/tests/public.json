@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "year_2015_53_weeks", "buffers": {}, "params": { "year": 2015 }, "returns": { "weeks": 53 } },
+    { "name": "year_2016_52_weeks", "buffers": {}, "params": { "year": 2016 }, "returns": { "weeks": 52 } },
+    { "name": "year_2020_leap_53_weeks", "buffers": {}, "params": { "year": 2020 }, "returns": { "weeks": 53 } },
+    { "name": "year_2024_leap_52_weeks", "buffers": {}, "params": { "year": 2024 }, "returns": { "weeks": 52 } },
+    { "name": "year_2026_53_weeks", "buffers": {}, "params": { "year": 2026 }, "returns": { "weeks": 53 } },
+    { "name": "year_2000_52_weeks", "buffers": {}, "params": { "year": 2000 }, "returns": { "weeks": 52 } },
+    { "name": "year_1900_52_weeks", "buffers": {}, "params": { "year": 1900 }, "returns": { "weeks": 52 } },
+    { "name": "year_2004_leap_thu_53_weeks", "buffers": {}, "params": { "year": 2004 }, "returns": { "weeks": 53 } }
+  ]
+}

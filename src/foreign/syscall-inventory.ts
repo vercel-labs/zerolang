@@ -85,7 +85,7 @@ export type ForeignSyscallInventoryReport = {
   target: ForeignTargetId;
   elf_type: ForeignElfType;
   symtab_present: boolean;
-  source_table: "symtab" | "dynsym" | "none";
+  source_table: "symtab" | "dynsym" | "gopclntab" | "none";
   exec_bytes: number;
   reloc_count: number;
   reloc_audit_digest: string;
@@ -506,9 +506,23 @@ function scanPltAndGotCalls(
   const condSet = new Set<string>();
   const forbSet = new Set<string>();
   let hitCallCap = false;
+  let evaluatedCalls = 0;
+  const MAX_PLT_EVALUATED_CALLS = 16384;
+  const lookupBudget = { remaining: 250000 };
+  const callerIndex = buildSymbolIntervalIndex(elf.symbols);
 
   const recordCall = (va: number, fileOff: number, targetSym: string, via: "plt" | "got"): void => {
-    const caller = findEnclosingSymbol(elf.symbols, va);
+    if (evaluatedCalls >= MAX_PLT_EVALUATED_CALLS || lookupBudget.remaining <= 0) {
+      hitCallCap = true;
+      pltTruncated = true;
+      return;
+    }
+    evaluatedCalls += 1;
+    const caller = findEnclosingSymbolIndexed(callerIndex, va, lookupBudget);
+    if (lookupBudget.remaining <= 0) {
+      hitCallCap = true;
+      pltTruncated = true;
+    }
     if (matchFilter !== null && matchFilter.length > 0) {
       const callerMatch = caller !== null && caller.name.indexOf(matchFilter) >= 0;
       const targetMatch = targetSym.indexOf(matchFilter) >= 0;
@@ -741,20 +755,72 @@ function scanExecutableSegments(
   return { hits, truncated };
 }
 
-function findEnclosingSymbol(
-  execSymbols: readonly ElfSymbolEntry[],
+type SymbolIntervalIndex = {
+  syms: ElfSymbolEntry[];
+  prefixMaxEnd: number[];
+};
+
+function buildSymbolIntervalIndex(syms: readonly ElfSymbolEntry[]): SymbolIntervalIndex {
+  const sorted: ElfSymbolEntry[] = [];
+  for (let i = 0; i < syms.length; i++) {
+    const s = syms[i]!;
+    if (s.size > 0) sorted.push(s);
+  }
+  sorted.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.size - b.size));
+  const prefixMaxEnd: number[] = [];
+  let maxEnd = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const s = sorted[i]!;
+    const end = s.vaddr + s.size;
+    if (end > maxEnd) maxEnd = end;
+    prefixMaxEnd.push(maxEnd);
+  }
+  return { syms: sorted, prefixMaxEnd };
+}
+
+function findEnclosingSymbolIndexed(
+  index: SymbolIntervalIndex,
   vaddr: number,
+  budget?: { remaining: number },
 ): ElfSymbolEntry | null {
+  const syms = index.syms;
+  const maxEnds = index.prefixMaxEnd;
+  if (syms.length === 0) return null;
+  let lo = 0;
+  let hi = syms.length - 1;
+  let right = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (syms[mid]!.vaddr <= vaddr) {
+      right = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (right < 0) return null;
   let best: ElfSymbolEntry | null = null;
-  for (let i = 0; i < execSymbols.length; i++) {
-    const sym = execSymbols[i]!;
+  for (let i = right; i >= 0; i--) {
+    if (maxEnds[i]! <= vaddr) break;
+    if (budget !== undefined) {
+      if (budget.remaining <= 0) break;
+      budget.remaining -= 1;
+    }
+    const sym = syms[i]!;
     if (vaddr >= sym.vaddr && vaddr < sym.vaddr + sym.size) {
-      if (best === null || sym.size < best.size) {
+      if (best === null || sym.size <= best.size) {
         best = sym;
       }
     }
   }
   return best;
+}
+
+function findEnclosingSymbol(
+  execSymbols: readonly ElfSymbolEntry[],
+  vaddr: number,
+): ElfSymbolEntry | null {
+  return findEnclosingSymbolIndexed(buildSymbolIntervalIndex(execSymbols), vaddr);
 }
 
 function isBranchOrBarrier(insn: DecodedInsn): boolean {
@@ -925,10 +991,11 @@ export function buildForeignSyscallInventory(
   const filteredHits: IndexedHit[] = [];
   const groups = new Map<number, { fileOffset: number; vaddr: number; maxSize: number; items: IndexedHit[] }>();
   const ungrouped: IndexedHit[] = [];
+  const execIndex = buildSymbolIntervalIndex(execSymbols);
 
   for (let i = 0; i < scanned.hits.length; i++) {
     const hit = scanned.hits[i]!;
-    const enclosing = findEnclosingSymbol(execSymbols, hit.vaddr);
+    const enclosing = findEnclosingSymbolIndexed(execIndex, hit.vaddr);
     const symName = enclosing !== null ? enclosing.name : null;
     if (matchSubstr !== null && matchSubstr.length > 0) {
       if (symName === null || symName.indexOf(matchSubstr) < 0) {

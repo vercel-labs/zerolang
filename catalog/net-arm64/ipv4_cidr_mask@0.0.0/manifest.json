@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_cidr_mask",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3b73dc8b4c47046f60b2435174c1bf3cf087e1a8257c089580b62de11f5b0a00",
+    "aarch64/proof-card.md": "sha256:bf42e979d0c36cd84dc6cae0b56c85330f1f5e34ce59b4a24f8c79246d10a6d3",
+    "contract.json": "sha256:8151b378ad1bda102da2130b72b8bb4bc2e0e11d838997d247756af1767285b9",
+    "intent.md": "sha256:bfef6e87b3a75cd36a15a945d4e46bb390e4bafaa60313ded80ff9e50afb7270",
+    "src/aarch64/ipv4_cidr_mask.hex": "sha256:b7dc2abfa456eec54b79cb1af8aa65cf9a63a0b59ddab95c2ee858ed0f956f1a",
+    "tests/public.json": "sha256:3bd03da4a24d9d3b48c76c4ee20fa7c8d5b134ec6c4ef9dcfbe62cb6d9da9d74"
+  },
+  "bundle_digest": "sha256:7e220b4325c3dbaf105fc75bdcb9fdd10f7c1edce4cdadb6a3a17cbdcd400730",
+  "tests_digest": "sha256:8fc7a1d16c47387e3f025a072cabc5d48ad38bc57de9bf1370ffb304dda500ee"
+}

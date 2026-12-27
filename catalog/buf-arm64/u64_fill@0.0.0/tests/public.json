@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "val": {
+          "u64": "0x9"
+        }
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "arr": ""
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "arr": "0000000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 1,
+        "val": {
+          "u64": "0xdeadbeef"
+        }
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "arr": "efbeadde00000000"
+      }
+    },
+    {
+      "name": "four",
+      "buffers": {
+        "arr": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 4,
+        "val": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "arr": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "zero_fill",
+      "buffers": {
+        "arr": "070000000000000008000000000000000900000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "val": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "arr": "000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

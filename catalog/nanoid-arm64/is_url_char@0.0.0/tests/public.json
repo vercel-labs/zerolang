@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "upper_A", "buffers": {}, "params": { "ch": 65 }, "returns": { "valid": 1 } },
+    { "name": "lower_z", "buffers": {}, "params": { "ch": 122 }, "returns": { "valid": 1 } },
+    { "name": "digit_0", "buffers": {}, "params": { "ch": 48 }, "returns": { "valid": 1 } },
+    { "name": "hyphen", "buffers": {}, "params": { "ch": 45 }, "returns": { "valid": 1 } },
+    { "name": "underscore", "buffers": {}, "params": { "ch": 95 }, "returns": { "valid": 1 } },
+    { "name": "plus_invalid", "buffers": {}, "params": { "ch": 43 }, "returns": { "valid": 0 } },
+    { "name": "slash_invalid", "buffers": {}, "params": { "ch": 47 }, "returns": { "valid": 0 } },
+    { "name": "space_invalid", "buffers": {}, "params": { "ch": 32 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,16 @@
+0000: 89 f8                ; mov eax, edi
+0002: 8d 48 d0             ; lea ecx, [rax-0x30]
+0005: 83 f9 09             ; cmp ecx, 9
+0008: 76 16                ; jbe ret_1
+000a: 3c 2d                ; cmp al, 0x2d
+000c: 74 12                ; je ret_1
+000e: 3c 5f                ; cmp al, 0x5f
+0010: 74 0e                ; je ret_1
+0012: 83 c8 20             ; or eax, 0x20
+0015: 83 e8 61             ; sub eax, 0x61
+0018: 83 f8 19             ; cmp eax, 25
+001b: 76 03                ; jbe ret_1
+001d: 31 c0                ; xor eax, eax
+001f: c3                   ; ret
+0020: b8 01 00 00 00       ; ret_1: mov eax, 1
+0025: c3                   ; ret

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_mask_bit_0", "buffers": {}, "params": { "mask": { "u64": "0x0" }, "bit": 0 }, "returns": { "set": 0 } },
+    { "name": "bit_0_set", "buffers": {}, "params": { "mask": { "u64": "0x1" }, "bit": 0 }, "returns": { "set": 1 } },
+    { "name": "bit_45_in_every_15m", "buffers": {}, "params": { "mask": { "u64": "0x200040008001" }, "bit": 45 }, "returns": { "set": 1 } },
+    { "name": "bit_44_not_in_every_15m", "buffers": {}, "params": { "mask": { "u64": "0x200040008001" }, "bit": 44 }, "returns": { "set": 0 } },
+    { "name": "bit_63_set", "buffers": {}, "params": { "mask": { "u64": "0x8000000000000000" }, "bit": 63 }, "returns": { "set": 1 } }
+  ]
+}

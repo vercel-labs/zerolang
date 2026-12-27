@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "trimmed_len": 0
+      }
+    },
+    {
+      "name": "all_ws",
+      "buffers": {
+        "buf": "2020090d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "trimmed_len": 0
+      }
+    },
+    {
+      "name": "trailing_spaces_crlf",
+      "buffers": {
+        "buf": "2020666f6f20200d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "trimmed_len": 5
+      }
+    },
+    {
+      "name": "no_trailing_ws",
+      "buffers": {
+        "buf": "76616c7565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "trimmed_len": 5
+      }
+    },
+    {
+      "name": "internal_space_kept",
+      "buffers": {
+        "buf": "6120622009"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "trimmed_len": 3
+      }
+    },
+    {
+      "name": "single_char",
+      "buffers": {
+        "buf": "780a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "trimmed_len": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+; ini-arm64/inline_comment_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val, x1 = len -> x0 = offset of first unquoted '#' or ';' (respecting '...' and "..." with escapes), or len
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 52  ; movz w4, #0
+0008: 05 00 80 52  ; movz w5, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 22 04 00 54  ; b.hs done
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 65 00 00 34  ; cbz w5, not_esc
+001c: 05 00 80 52  ; movz w5, #0
+0020: 1b 00 00 14  ; b next
+0024: e4 01 00 34  ; not_esc: cbz w4, unquoted
+0028: 9f 04 00 71  ; cmp w4, #1
+002c: a1 00 00 54  ; b.ne in_dquote
+0030: 7f 9c 00 71  ; cmp w3, #0x27
+0034: c1 02 00 54  ; b.ne next
+0038: 04 00 80 52  ; movz w4, #0
+003c: 14 00 00 14  ; b next
+0040: 7f 70 01 71  ; in_dquote: cmp w3, #0x5c
+0044: 61 00 00 54  ; b.ne chk_dq
+0048: 25 00 80 52  ; movz w5, #1
+004c: 10 00 00 14  ; b next
+0050: 7f 88 00 71  ; chk_dq: cmp w3, #0x22
+0054: c1 01 00 54  ; b.ne next
+0058: 04 00 80 52  ; movz w4, #0
+005c: 0c 00 00 14  ; b next
+0060: 7f 8c 00 71  ; unquoted: cmp w3, #0x23
+0064: 80 01 00 54  ; b.eq done
+0068: 7f ec 00 71  ; cmp w3, #0x3b
+006c: 40 01 00 54  ; b.eq done
+0070: 7f 9c 00 71  ; cmp w3, #0x27
+0074: 61 00 00 54  ; b.ne chk_open_dq
+0078: 24 00 80 52  ; movz w4, #1
+007c: 04 00 00 14  ; b next
+0080: 7f 88 00 71  ; chk_open_dq: cmp w3, #0x22
+0084: 41 00 00 54  ; b.ne next
+0088: 44 00 80 52  ; movz w4, #2
+008c: 42 04 00 91  ; next: add x2, x2, #1
+0090: df ff ff 17  ; b loop
+0094: e0 03 02 aa  ; done: mov x0, x2
+0098: c0 03 5f d6  ; ret

@@ -1,0 +1,21 @@
+; toml/bool_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 for "true", 0 for "false" (strict lowercase TOML v1.0.0), else -1
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 75 0f                ; jne try5
+0006: 8b 07                ; mov eax, dword ptr [rdi]
+0008: 3d 74 72 75 65       ; cmp eax, 0x65757274
+000d: 75 21                ; jne fail
+000f: b8 01 00 00 00       ; mov eax, 1
+0014: c3                   ; ret
+0015: 48 83 fe 05          ; try5: cmp rsi, 5
+0019: 75 15                ; jne fail
+001b: 8b 07                ; mov eax, dword ptr [rdi]
+001d: 3d 66 61 6c 73       ; cmp eax, 0x736c6166
+0022: 75 0c                ; jne fail
+0024: 0f b6 47 04          ; movzx eax, byte ptr [rdi + 4]
+0028: 83 f8 65             ; cmp eax, 0x65
+002b: 75 03                ; jne fail
+002d: 31 c0                ; xor eax, eax
+002f: c3                   ; ret
+0030: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0037: c3                   ; ret

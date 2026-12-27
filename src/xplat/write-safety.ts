@@ -31,6 +31,7 @@ import {
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
+import { XPLAT_GUI_V1_LAYOUT, hasAppV1Profile, resolveHostSlotsWithProfiles } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
 import { verifyCore, type VerifyCoreOptions } from "./verify-core.ts";
 
@@ -413,7 +414,6 @@ export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
   /** Override maximum readable `.rodata` byte length (defaults to 16 KiB for `xplat-112k-v1`). */
   readonly rodataLimitBytes?: number;
 };
-
 function resolvePcRelRodata(
   targetVa: number,
   rodataBaseVa: number = RODATA_BASE_VA,
@@ -917,16 +917,24 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   }
 
   const isa = opts.isa;
+  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
   const rodataBaseVa =
     opts.rodataOffsetFromCore !== undefined
       ? CORE_BASE_VA + opts.rodataOffsetFromCore
-      : RODATA_BASE_VA;
+      : isAppV1
+        ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
+        : RODATA_BASE_VA;
   const rodataLimitBytes =
     opts.rodataLimitBytes !== undefined
       ? opts.rodataLimitBytes
-      : XPLAT_112K_LAYOUT.rodataBytes;
+      : isAppV1
+        ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
+        : XPLAT_112K_LAYOUT.rodataBytes;
   const rodataEndVa = rodataBaseVa + rodataLimitBytes;
-  const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
+  const slotRes =
+    opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
+      ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
+      : resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) return fail(slotRes.code, 0, slotRes.message);
   const allowedSlotByIndex = new Map<number, HostSlotSpec>();
   for (let i = 0; i < slotRes.slots.length; i++) {
@@ -939,6 +947,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const insns = decoded.insns;
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
+    if (insns[i]!.segPrefix !== undefined) {
+      return fail(
+        "write-safety-segment-prefix",
+        insns[i]!.offset,
+        `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core write-safety`,
+      );
+    }
     indexByOffset.set(insns[i]!.offset, i);
   }
 

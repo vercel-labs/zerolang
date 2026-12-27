@@ -1,0 +1,10 @@
+; net-arm64/ipv4_cidr_mask (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = prefix_len (0..32) -> x0 = packed big-endian 32-bit IPv4 subnet mask
+0000: c0 00 00 b4  ; cbz x0, ret_zero
+0004: 01 04 80 52  ; movz w1, #32
+0008: 21 00 00 4b  ; sub w1, w1, w0
+000c: 00 00 80 12  ; movn w0, #0
+0010: 00 20 c1 1a  ; lsl w0, w0, w1
+0014: c0 03 5f d6  ; ret
+0018: 00 00 80 d2  ; ret_zero: movz x0, #0
+001c: c0 03 5f d6  ; ret

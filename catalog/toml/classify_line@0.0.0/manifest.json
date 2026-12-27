@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "toml/classify_line",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:135f8b7a8b137a0b7c8ea0c66af5b692f28eed21959398c2e792b4393fa14c74",
+    "intent.md": "sha256:5a8dc00d1bf8e7f46b2a7a579d684fa05b664707731a17c10168c87b7b8706f5",
+    "tests/public.json": "sha256:f9b0162fe10803166657108e796e2a87f7dbea3ac5c1f1fa7933fc1db09fdbf6",
+    "x86_64/code.hex": "sha256:92bf7ae047fe9923e7d816a95b6a0dede52f1a28c6250c74c8d2e60321ceb024",
+    "x86_64/convention.md": "sha256:5eb7cbf34d15b64de810db1096ed6f4da63defe9dc99e27801b799a0546b343a",
+    "x86_64/proof-card.md": "sha256:bffae286ccec2701b023711eac1adf05eea23ef59af2bae00a6c423c64278f9b"
+  },
+  "bundle_digest": "sha256:311b56750b2c0adc9a18d9fd09b2ec721c496546177f6c3be9be8219854c9be7",
+  "tests_digest": "sha256:84c0faa8423d50c32b5b9c4704380e56ce9791de691c3e70a52d7d314c5e3c4f"
+}

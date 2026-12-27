@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "local": ""
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "local": "616c696365"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dot_and_plus",
+      "buffers": {
+        "local": "66697273742e6c6173742b6e657773"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "all_atext_punct",
+      "buffers": {
+        "local": "612123242526272a2b2d2f3d3f5e5f607b7c7d7e7a"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leading_dot",
+      "buffers": {
+        "local": "2e616c696365"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "buffers": {
+        "local": "616c6963652e"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "double_dot",
+      "buffers": {
+        "local": "612e2e62"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_rejected",
+      "buffers": {
+        "local": "612062"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "at_rejected",
+      "buffers": {
+        "local": "614062"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "max_64_ok",
+      "buffers": {
+        "local": "61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 64
+        },
+        "len": 64
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "over_65_rejected",
+      "buffers": {
+        "local": "6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161"
+      },
+      "params": {
+        "local": {
+          "buffer": "local",
+          "offset": 0,
+          "len": 65
+        },
+        "len": 65
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

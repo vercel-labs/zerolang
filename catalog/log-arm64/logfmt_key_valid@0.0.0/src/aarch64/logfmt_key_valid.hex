@@ -1,0 +1,20 @@
+; log-arm64/logfmt_key_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = key, x1 = len -> x0 = 1 if non-empty logfmt key (all bytes in 0x21..0x7e excluding '=' and '"'), else 0
+0000: 01 02 00 b4  ; cbz x1, fail
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 62 01 00 54  ; b.hs ok
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f f4 00 71  ; cmp w3, #0x3d
+0018: 40 01 00 54  ; b.eq fail
+001c: 7f 88 00 71  ; cmp w3, #0x22
+0020: 00 01 00 54  ; b.eq fail
+0024: 63 84 00 51  ; sub w3, w3, #0x21
+0028: 7f 74 01 71  ; cmp w3, #0x5d
+002c: a8 00 00 54  ; b.hi fail
+0030: 42 04 00 91  ; add x2, x2, #1
+0034: f5 ff ff 17  ; b loop
+0038: 20 00 80 d2  ; ok: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; fail: movz x0, #0
+0044: c0 03 5f d6  ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "nanoid/is_valid_str",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:aa92ca33cea62f788b9cf74aeb3cd51b9da42ee4a9b4032deea1bcca30664b55",
+    "intent.md": "sha256:0e1b35e837a24febafe927f7f7174a26ac1b459b87ac8b55f02fa01ea2c23eb2",
+    "tests/public.json": "sha256:b347447664b59170c9b66601dc07acf476c8597c1045f066c41488ab61b903c6",
+    "x86_64/code.hex": "sha256:b83835039b5c289c97c1686deca418278d883c3688a54c53d8fe7cdb4a6ffc75",
+    "x86_64/convention.md": "sha256:2f4f4009b6921cee97491a0722e77ddf13909e373f0087ef96c28d5fb41b5e5c",
+    "x86_64/proof-card.md": "sha256:ad59062272cef395a3ed0f79292b9655392992d7cd490f28a5f22169dcff5237"
+  },
+  "bundle_digest": "sha256:e26e484bca652669a78438470b7e40ac3ceee1f92ceb37f08a2aef678c65683e",
+  "tests_digest": "sha256:92ba247cf63f2ec51a7b62e9419e066b4958d0df082a9a09f1f22a4195cb5be8"
+}

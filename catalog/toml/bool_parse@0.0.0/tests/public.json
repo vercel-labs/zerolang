@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "true_exact",
+      "buffers": {
+        "buf": "74727565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": 1
+      }
+    },
+    {
+      "name": "false_exact",
+      "buffers": {
+        "buf": "66616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "True_rejected",
+      "buffers": {
+        "buf": "54727565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "TRUE_rejected",
+      "buffers": {
+        "buf": "54525545"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "False_rejected",
+      "buffers": {
+        "buf": "46616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "FALSE_rejected",
+      "buffers": {
+        "buf": "46414c5345"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "digit_one_rejected",
+      "buffers": {
+        "buf": "31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "falsx_rejected",
+      "buffers": {
+        "buf": "66616c7378"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": -1
+      }
+    },
+    {
+      "name": "true_extra_rejected",
+      "buffers": {
+        "buf": "7472756520"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "value": -1
+      }
+    }
+  ]
+}

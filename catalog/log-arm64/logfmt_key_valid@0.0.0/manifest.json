@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "log-arm64/logfmt_key_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:951a6260af9c30d70539bfe389d24bdd23e94ab0d11163ed5d242cd9372de746",
+    "aarch64/proof-card.md": "sha256:fa402585c032efd5500786f122b096a9d1528277c2990eebd984260c95a053f5",
+    "contract.json": "sha256:9d57dde60db2c063eadda317f0b0c891d235e309ef2d45acbc04abc16ef7c5a7",
+    "intent.md": "sha256:85bbb066ce1ac7609dac7b8ae2d1258ad50bbece6f8bdc06dd937912f7484cb3",
+    "src/aarch64/logfmt_key_valid.hex": "sha256:4b87bfbb324c459826a6066362bb8bc85419e554c7962b03b510bd0ef8371a32",
+    "tests/public.json": "sha256:df6d22e1fb9eab305ee4806e672829afacded3d6c39bc52ee2ae82c9fe5bfc65"
+  },
+  "bundle_digest": "sha256:6c3dc856db7714e5a563458dd8bf7e0d26952aee8d6aa825e4e8bc6993e14d8d",
+  "tests_digest": "sha256:512f31e6ec505dd31d8f475c31be1095c6572ae3fc7698801d2f04d654f6c11e"
+}

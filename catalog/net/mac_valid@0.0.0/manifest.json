@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/mac_valid",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:480d5d20f4f82fa2077b38494a6b373034da526c5f15d50127c078e393e2f21c",
+    "intent.md": "sha256:c615f0ee0d43a6ddab452ec081fcc0522f31056462fe0a6dc57b5690024dd2ae",
+    "tests/public.json": "sha256:3fa43fbce0389add6eaecb84bfadf3256239f816de8da558589989b060c744c9",
+    "x86_64/code.hex": "sha256:f0e25b79365551dd18c99186ae5570d580f05454c55a41878cce4b97b77b0eee",
+    "x86_64/convention.md": "sha256:e08ac6949cb19938933f61b350037f801e87915512ca2ad2ffe45f57c49e6888",
+    "x86_64/proof-card.md": "sha256:7466af746829c7be806a283852a69f82f8e7b5d716aab72ec62cf264dc0ed13e"
+  },
+  "bundle_digest": "sha256:ffe116f83ed797d14a599067f54b4eefcb1e2eb0eed0ec953dd5f0a7f4080529",
+  "tests_digest": "sha256:66857010327cee852ce1023773cd002e115e5adfba4d90406ddc8e814ece4b80"
+}

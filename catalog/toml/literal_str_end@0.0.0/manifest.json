@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "toml/literal_str_end",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:36224f33163a19379e6801709dd40c45730b8cf2007e9dd26078822e3d5b1628",
+    "intent.md": "sha256:b79a4c06e0a44ad31725db6da7b38dd5ff7099f160f4c975552b7debc4bc2797",
+    "tests/public.json": "sha256:6e360ddd1150700771f55dc612aec523998c820cea293e314c2ef6f4dce35958",
+    "x86_64/code.hex": "sha256:b591f11f1dea8cc9a70e79de2fbeaefff8cce1e8ea6eb986aef87cff08a5102f",
+    "x86_64/convention.md": "sha256:c4e4ae56ad797d31f54a4702957c62aa4dfe96d31565d805a4b731d04c2018db",
+    "x86_64/proof-card.md": "sha256:b9030d81f2aab8578fc3e438fb55c77a248af0b94224fdd9bc5122511387297f"
+  },
+  "bundle_digest": "sha256:177c6b74b682b056d2c04c5a53fb7250c8372dd1a58d2ec2f3b271a286613e2e",
+  "tests_digest": "sha256:681caf9548d2e37a07c36761d704d56701a5a20230f3fc6add2f7372e9a139b1"
+}

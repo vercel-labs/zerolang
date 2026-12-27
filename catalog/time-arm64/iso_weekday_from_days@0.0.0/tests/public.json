@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "epoch_thursday_1970_01_01", "buffers": {}, "params": { "days": { "u64": "0x0" } }, "returns": { "iso_weekday": 4 } },
+    { "name": "friday_1970_01_02", "buffers": {}, "params": { "days": { "u64": "0x1" } }, "returns": { "iso_weekday": 5 } },
+    { "name": "saturday_1970_01_03", "buffers": {}, "params": { "days": { "u64": "0x2" } }, "returns": { "iso_weekday": 6 } },
+    { "name": "sunday_1970_01_04", "buffers": {}, "params": { "days": { "u64": "0x3" } }, "returns": { "iso_weekday": 7 } },
+    { "name": "monday_1970_01_05", "buffers": {}, "params": { "days": { "u64": "0x4" } }, "returns": { "iso_weekday": 1 } },
+    { "name": "wednesday_1969_12_31", "buffers": {}, "params": { "days": { "u64": "0xffffffffffffffff" } }, "returns": { "iso_weekday": 3 } },
+    { "name": "monday_1969_12_29", "buffers": {}, "params": { "days": { "u64": "0xfffffffffffffffd" } }, "returns": { "iso_weekday": 1 } },
+    { "name": "thursday_2024_02_29", "buffers": {}, "params": { "days": { "u64": "0x4d46" } }, "returns": { "iso_weekday": 4 } }
+  ]
+}

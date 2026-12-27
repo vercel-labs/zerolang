@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "equal_2024_02_29", "buffers": { "a": "e8070000020000001d000000", "b": "e8070000020000001d000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "equal": 1 } },
+    { "name": "diff_year", "buffers": { "a": "e8070000020000001d000000", "b": "e9070000020000001d000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "equal": 0 } },
+    { "name": "diff_month", "buffers": { "a": "e8070000020000001d000000", "b": "e8070000030000001d000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "equal": 0 } },
+    { "name": "diff_day", "buffers": { "a": "e8070000020000001d000000", "b": "e8070000020000001c000000" }, "params": { "a": { "buffer": "a", "offset": 0, "len": 12 }, "b": { "buffer": "b", "offset": 0, "len": 12 } }, "returns": { "equal": 0 } }
+  ]
+}

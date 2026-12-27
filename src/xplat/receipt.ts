@@ -16,6 +16,7 @@ import {
 } from "./targets.ts";
 
 export const VERIFIED_SUBJECT_SCHEMA = "zerolang-subject-v1";
+export const VERIFIED_SUBJECT_V2_SCHEMA = "zerolang-subject-v2";
 export const PORTABLE_RECEIPT_SCHEMA = "zerolang-portable-receipt-v1";
 
 export type CoreEntryMode = "leaf" | "core-program";
@@ -161,6 +162,197 @@ export function computeVerifiedSubjectDigest(input: VerifiedSubjectInput): strin
     verifier_version: input.verifier_version,
   });
   return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export type SubjectV2ProfileEntry = {
+  readonly id: string;
+  readonly digest: string;
+  readonly semantics_rev: string;
+};
+
+export type SubjectV2ProofPolicy = {
+  readonly read_safety: "strict-all-reads" | "unchecked";
+  readonly fp_mode: "ftz-daz" | "ieee-default";
+  readonly composed_contracts: boolean;
+};
+
+export type SubjectV2PlacementEntry = {
+  readonly range_start: number;
+  readonly range_end: number;
+  readonly entry_offset: number;
+  readonly id: string;
+  readonly version: string;
+  readonly isa: IsaId;
+  readonly code_sha256: string;
+  readonly rodata_sha256: string;
+  readonly contract_sha256: string;
+};
+
+export type SubjectV2CapabilityCeiling = {
+  readonly allowed_host_slots: readonly string[];
+  readonly allowed_sub_ops: readonly string[];
+  readonly fs_scope: "none" | "app-data-only" | "dialog-brokered";
+};
+
+/** Complete inputs bound into `zerolang-subject-v2` (carries forward every v1 input + profile composition). */
+export type VerifiedSubjectV2Input = {
+  readonly isa: IsaId;
+  readonly cpu_level: string;
+  readonly entry_mode: CoreEntryMode;
+  readonly core_sha256: string;
+  readonly rodata_sha256: string;
+  readonly relative_layout_id: string;
+  readonly max_stack_bytes: number;
+  readonly verifier_version: string;
+  readonly base_host_abi_digest: string;
+  readonly base_semantics_rev: string;
+  readonly profiles: readonly SubjectV2ProfileEntry[];
+  readonly actual_rodata_bytes: number;
+  readonly proof_policy: SubjectV2ProofPolicy;
+  readonly placements: readonly SubjectV2PlacementEntry[];
+  readonly effective_capability_ceiling: SubjectV2CapabilityCeiling;
+};
+
+export type SubjectV2DigestResult =
+  | { readonly ok: true; readonly digest: string }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Computes the deterministic `zerolang-subject-v2` digest for opt-in extension profiles
+ * (`app-v1`, `gpu-v1`). Enforces profile dependency ordering (e.g. `gpu-v1` requires `app-v1`),
+ * canonical profile/placement/capability sorting, and zero target-signing contamination.
+ */
+export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): SubjectV2DigestResult {
+  if (
+    !isSha256Digest(input.core_sha256) ||
+    !isSha256Digest(input.rodata_sha256) ||
+    !isSha256Digest(input.base_host_abi_digest) ||
+    !isSha256Digest(input.base_semantics_rev)
+  ) {
+    return {
+      ok: false,
+      code: "subject-v2-invalid-digest",
+      message: "core_sha256, rodata_sha256, base_host_abi_digest, and base_semantics_rev must be sha256:<64 hex>",
+    };
+  }
+  if (
+    !Number.isSafeInteger(input.max_stack_bytes) ||
+    input.max_stack_bytes < 0 ||
+    input.max_stack_bytes > MAX_PORTABLE_STACK_BYTES
+  ) {
+    return {
+      ok: false,
+      code: "subject-v2-invalid-stack",
+      message: `max_stack_bytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+    };
+  }
+  if (!Number.isSafeInteger(input.actual_rodata_bytes) || input.actual_rodata_bytes < 0) {
+    return { ok: false, code: "subject-v2-invalid-rodata-len", message: "actual_rodata_bytes must be a non-negative safe integer" };
+  }
+  const profileMap = new Map<string, SubjectV2ProfileEntry>();
+  let appAliases = 0;
+  let gpuAliases = 0;
+  for (let i = 0; i < input.profiles.length; i++) {
+    const p = input.profiles[i]!;
+    if (p.id.length === 0 || !isSha256Digest(p.digest) || !isSha256Digest(p.semantics_rev)) {
+      return { ok: false, code: "subject-v2-invalid-profile", message: `invalid profile entry '${p.id}'` };
+    }
+    if (profileMap.has(p.id)) {
+      return { ok: false, code: "subject-v2-duplicate-profile", message: `duplicate profile '${p.id}'` };
+    }
+    if (p.id === "host-abi-app-v1-draft" || p.id === "host-abi-app-v1" || p.id === "app-v1") {
+      appAliases += 1;
+      if (appAliases > 1) {
+        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting app-v1 profile alias '${p.id}'` };
+      }
+    }
+    if (p.id === "host-abi-gpu-v1-draft" || p.id === "host-abi-gpu-v1" || p.id === "gpu-v1") {
+      gpuAliases += 1;
+      if (gpuAliases > 1) {
+        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting gpu-v1 profile alias '${p.id}'` };
+      }
+    }
+    profileMap.set(p.id, p);
+  }
+  const hasApp = appAliases > 0;
+  const hasGpu = gpuAliases > 0;
+  if (hasGpu && !hasApp) {
+    return {
+      ok: false,
+      code: "subject-v2-missing-profile-dep",
+      message: "gpu-v1 profile requires app-v1 profile",
+    };
+  }
+
+  const canonicalProfiles = Array.from(profileMap.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const canonicalPlacements = input.placements
+    .slice()
+    .sort((a, b) => a.range_start - b.range_start);
+  for (let i = 0; i < canonicalPlacements.length; i++) {
+    const pl = canonicalPlacements[i]!;
+    if (
+      !Number.isSafeInteger(pl.range_start) ||
+      !Number.isSafeInteger(pl.range_end) ||
+      !Number.isSafeInteger(pl.entry_offset) ||
+      pl.range_start <= 0 ||
+      pl.range_end <= pl.range_start ||
+      pl.entry_offset !== pl.range_start
+    ) {
+      return { ok: false, code: "subject-v2-invalid-placement", message: `invalid placement range for '${pl.id}@${pl.version}'` };
+    }
+    if (pl.isa !== input.isa) {
+      return { ok: false, code: "subject-v2-invalid-placement", message: `placement '${pl.id}@${pl.version}' isa '${pl.isa}' disagrees with subject isa '${input.isa}'` };
+    }
+    if (i > 0 && canonicalPlacements[i - 1]!.range_end > pl.range_start) {
+      return { ok: false, code: "subject-v2-overlapping-placement", message: `overlapping placement for '${pl.id}@${pl.version}'` };
+    }
+    if (!isSha256Digest(pl.code_sha256) || !isSha256Digest(pl.rodata_sha256) || !isSha256Digest(pl.contract_sha256)) {
+      return { ok: false, code: "subject-v2-invalid-placement", message: `invalid sha256 digest in placement '${pl.id}@${pl.version}'` };
+    }
+  }
+
+  const canonicalCeiling = {
+    allowed_host_slots: canonicalizeHostSlots(input.effective_capability_ceiling.allowed_host_slots),
+    allowed_sub_ops: canonicalizeHostSlots(input.effective_capability_ceiling.allowed_sub_ops),
+    fs_scope: input.effective_capability_ceiling.fs_scope,
+  };
+
+  const payload = JSON.stringify({
+    schema: VERIFIED_SUBJECT_V2_SCHEMA,
+    isa: input.isa,
+    cpu_level: input.cpu_level,
+    entry_mode: input.entry_mode,
+    core_sha256: input.core_sha256,
+    rodata_sha256: input.rodata_sha256,
+    relative_layout_id: input.relative_layout_id,
+    max_stack_bytes: input.max_stack_bytes,
+    verifier_version: input.verifier_version,
+    base_host_abi_digest: input.base_host_abi_digest,
+    base_semantics_rev: input.base_semantics_rev,
+    profiles: canonicalProfiles.map((p) => ({ id: p.id, digest: p.digest, semantics_rev: p.semantics_rev })),
+    actual_rodata_bytes: input.actual_rodata_bytes,
+    proof_policy: {
+      read_safety: input.proof_policy.read_safety,
+      fp_mode: input.proof_policy.fp_mode,
+      composed_contracts: input.proof_policy.composed_contracts,
+    },
+    placements: canonicalPlacements.map((pl) => ({
+      range_start: pl.range_start,
+      range_end: pl.range_end,
+      entry_offset: pl.entry_offset,
+      id: pl.id,
+      version: pl.version,
+      isa: pl.isa,
+      code_sha256: pl.code_sha256,
+      rodata_sha256: pl.rodata_sha256,
+      contract_sha256: pl.contract_sha256,
+    })),
+    effective_capability_ceiling: canonicalCeiling,
+  });
+  return {
+    ok: true,
+    digest: "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex"),
+  };
 }
 
 function isSortedUniqueNonEmpty(items: readonly string[]): boolean {

@@ -1,0 +1,20 @@
+0000: 89 f8                ; mov eax, edi
+0002: 83 e0 3f             ; and eax, 63
+0005: 83 f8 19             ; cmp eax, 25
+0008: 77 04                ; ja not_upper
+000a: 83 c0 41             ; add eax, 0x41
+000d: c3                   ; ret
+000e: 83 f8 33             ; not_upper: cmp eax, 51
+0011: 77 04                ; ja not_lower
+0013: 83 c0 47             ; add eax, 0x47
+0016: c3                   ; ret
+0017: 83 f8 3d             ; not_lower: cmp eax, 61
+001a: 77 04                ; ja not_dig
+001c: 83 e8 04             ; sub eax, 4
+001f: c3                   ; ret
+0020: 83 f8 3e             ; not_dig: cmp eax, 62
+0023: 75 06                ; jne ret_under
+0025: b8 2d 00 00 00       ; mov eax, 0x2d
+002a: c3                   ; ret
+002b: b8 5f 00 00 00       ; ret_under: mov eax, 0x5f
+0030: c3                   ; ret

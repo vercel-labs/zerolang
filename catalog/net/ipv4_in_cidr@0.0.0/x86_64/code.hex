@@ -1,0 +1,15 @@
+; net/ipv4_in_cidr (linux-x86_64, zerolang-leaf-v1)
+; rdi = addr (ipv4_be32), rsi = net (ipv4_be32), rdx = prefix_len (0..32) -> rax = 1 if addr is in net/prefix_len, else 0
+0000: 85 d2          ; test edx, edx
+0002: 74 11          ; jz ret_one
+0004: 89 f8          ; mov eax, edi
+0006: 31 f0          ; xor eax, esi
+0008: b9 20 00 00 00 ; mov ecx, 32
+000d: 29 d1          ; sub ecx, edx
+000f: d3 e8          ; shr eax, cl
+0011: 85 c0          ; test eax, eax
+0013: 75 06          ; jnz ret_zero
+0015: b8 01 00 00 00 ; ret_one: mov eax, 1
+001a: c3             ; ret
+001b: 31 c0          ; ret_zero: xor eax, eax
+001d: c3             ; ret

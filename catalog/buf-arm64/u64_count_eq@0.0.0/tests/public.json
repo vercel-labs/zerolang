@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "target": {
+          "u64": "0x5"
+        }
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "none",
+      "buffers": {
+        "arr": "010000000000000002000000000000000300000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "target": {
+          "u64": "0x9"
+        }
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "some",
+      "buffers": {
+        "arr": "07000000000000000100000000000000070000000000000002000000000000000700000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 5,
+        "target": {
+          "u64": "0x7"
+        }
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "all",
+      "buffers": {
+        "arr": "ffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "target": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "zero_target",
+      "buffers": {
+        "arr": "000000000000000001000000000000000000000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "target": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "count": 2
+      }
+    }
+  ]
+}

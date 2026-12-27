@@ -1,0 +1,37 @@
+; mime-arm64/boundary_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if valid RFC 2046 multipart boundary (1..70 bchars, no trailing space), else 0
+0000: 21 04 00 b4  ; cbz x1, fail
+0004: 3f 18 01 f1  ; cmp x1, #70
+0008: e8 03 00 54  ; b.hi fail
+000c: 22 04 00 d1  ; sub x2, x1, #1
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f 80 00 71  ; cmp w3, #0x20
+0018: 60 03 00 54  ; b.eq fail
+001c: 02 00 80 d2  ; movz x2, #0
+0020: 5f 00 01 eb  ; loop: cmp x2, x1
+0024: c2 02 00 54  ; b.hs ok
+0028: 03 68 62 38  ; ldrb w3, [x0, x2]
+002c: 7f 80 00 71  ; cmp w3, #0x20
+0030: 20 02 00 54  ; b.eq next
+0034: 7f f4 00 71  ; cmp w3, #0x3d
+0038: e0 01 00 54  ; b.eq next
+003c: 7f fc 00 71  ; cmp w3, #0x3f
+0040: a0 01 00 54  ; b.eq next
+0044: 7f 7c 01 71  ; cmp w3, #0x5f
+0048: 60 01 00 54  ; b.eq next
+004c: 64 9c 00 51  ; sub w4, w3, #0x27
+0050: 9f 08 00 71  ; cmp w4, #2
+0054: 09 01 00 54  ; b.ls next
+0058: 64 ac 00 51  ; sub w4, w3, #0x2b
+005c: 9f 3c 00 71  ; cmp w4, #15
+0060: a9 00 00 54  ; b.ls next
+0064: 64 00 1b 32  ; orr w4, w3, #0x20
+0068: 84 84 01 51  ; sub w4, w4, #0x61
+006c: 9f 64 00 71  ; cmp w4, #25
+0070: a8 00 00 54  ; b.hi fail
+0074: 42 04 00 91  ; next: add x2, x2, #1
+0078: ea ff ff 17  ; b loop
+007c: 20 00 80 d2  ; ok: movz x0, #1
+0080: c0 03 5f d6  ; ret
+0084: 00 00 80 d2  ; fail: movz x0, #0
+0088: c0 03 5f d6  ; ret

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "log-arm64/syslog_pri_severity",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d49e8b46cc86ba46293b3cb05617a286a1a625d48b7656ce13ef6f76a70d94b1",
+    "aarch64/proof-card.md": "sha256:0f3c8d7a07d36ec3ba2c72f8f95496073c5edfe04db8b9a0633d5b201df6f495",
+    "contract.json": "sha256:a54f358617a9eca034e951667da75e0906ee525cc20f1226ef4215f3fe1d0711",
+    "intent.md": "sha256:e39779c6bb6fa797f5e2005e6199006e1180aa61e48d53e7d7a76baf575f2446",
+    "src/aarch64/syslog_pri_severity.hex": "sha256:b05f344b021e903876fac00ff50e3f8d579e39ebde7925e2c4b7b26daefbde2c",
+    "tests/public.json": "sha256:74b2699d8ace013648f06d325e5c1777e2bf8416eed050baf32cb156ca75ae50"
+  },
+  "bundle_digest": "sha256:85be7bc7a9a937caaeae18a2cb9501c44b16e0809f0e7662ec02a07f41bdfdd0",
+  "tests_digest": "sha256:4b7d49f7209382c4bd85974685a45070d51fda716e019b830f40779e134f90ed"
+}

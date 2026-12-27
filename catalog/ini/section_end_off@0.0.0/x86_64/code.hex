@@ -1,0 +1,29 @@
+; ini/section_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = offset of closing ']' in non-empty [section] starting at line[0]=='[' (no nested '[', NUL, CR, LF), or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 3d                ; jb fail
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 f8 5b             ; cmp eax, 0x5b
+000c: 75 35                ; jne fail
+000e: b9 01 00 00 00       ; mov ecx, 1
+0013: 48 39 f1             ; loop: cmp rcx, rsi
+0016: 73 2b                ; jae fail
+0018: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+001c: 83 f8 5d             ; cmp eax, 0x5d
+001f: 74 18                ; je got_close
+0021: 83 f8 5b             ; cmp eax, 0x5b
+0024: 74 1d                ; je fail
+0026: 85 c0                ; test eax, eax
+0028: 74 19                ; jz fail
+002a: 83 f8 0a             ; cmp eax, 0x0a
+002d: 74 14                ; je fail
+002f: 83 f8 0d             ; cmp eax, 0x0d
+0032: 74 0f                ; je fail
+0034: 48 ff c1             ; inc rcx
+0037: eb da                ; jmp loop
+0039: 48 83 f9 01          ; got_close: cmp rcx, 1
+003d: 76 04                ; jbe fail
+003f: 48 89 c8             ; mov rax, rcx
+0042: c3                   ; ret
+0043: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+004a: c3                   ; ret

@@ -55,6 +55,7 @@ export type CoverageSubject = {
   map_digest: string;
   selector_mode: SelectorMode;
   exclusions_digest: string | null;
+  verification_subject_digest?: string | null;
 };
 
 export type BranchArmSpec = {
@@ -126,6 +127,7 @@ export type CoverageMap = {
   image_sha256: string;
   map_digest: string;
   selector_mode: SelectorMode;
+  verification_subject_digest?: string | null;
   routines: MappedRoutine[];
   insn_by_offset: Map<number, MappedInsn>;
   branch_by_offset: Map<number, MappedBranch>;
@@ -147,6 +149,7 @@ export type CovRawManifest = {
   saturated: boolean;
   tool_version: string;
   backend: string;
+  whole_run_complete?: boolean;
 };
 
 export type CovRawEntryCount = {
@@ -281,6 +284,24 @@ export type ExcludedSummary = {
   pct_of_gross_bytes: number | null;
 };
 
+export type ForeignCoverageProvenance = {
+  elf_sha256: string;
+  target: string;
+  elf_type: string;
+  symbol: string;
+  vaddr: number;
+  file_offset: number;
+  size: number;
+  code_sha256: string;
+  checked_reloc_count: number;
+  reloc_audit_digest: string;
+  ro_region_count: number;
+  abi_id: string;
+  signature_id: string | null;
+  caller_stack_bytes: number;
+  verification_subject_digest: string;
+};
+
 export type CoverageSummaryReport = {
   schema: string;
   ok: boolean;
@@ -294,6 +315,8 @@ export type CoverageSummaryReport = {
   complete: boolean;
   whole_run_complete?: boolean;
   whole_image_verified?: boolean;
+  verification_subject_digest?: string | null;
+  elf_symbol?: ForeignCoverageProvenance;
   truncated: boolean;
   saturated: boolean;
   exclusions_digest: string | null;

@@ -1,0 +1,40 @@
+; log-arm64/logfmt_next_pair_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = byte offset of next logfmt pair after current pair (respecting quoted values) and SP/HTAB
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 52  ; movz w4, #0
+0008: 05 00 80 52  ; movz w5, #0
+000c: 5f 00 01 eb  ; pair_loop: cmp x2, x1
+0010: 02 04 00 54  ; b.hs done
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 65 00 00 34  ; cbz w5, not_esc
+001c: 05 00 80 52  ; movz w5, #0
+0020: 12 00 00 14  ; b pair_next
+0024: 24 01 00 34  ; not_esc: cbz w4, unquoted
+0028: 7f 70 01 71  ; cmp w3, #0x5c
+002c: 61 00 00 54  ; b.ne chk_qend
+0030: 25 00 80 52  ; movz w5, #1
+0034: 0d 00 00 14  ; b pair_next
+0038: 7f 88 00 71  ; chk_qend: cmp w3, #0x22
+003c: 61 01 00 54  ; b.ne pair_next
+0040: 04 00 80 52  ; movz w4, #0
+0044: 09 00 00 14  ; b pair_next
+0048: 7f 88 00 71  ; unquoted: cmp w3, #0x22
+004c: 61 00 00 54  ; b.ne chk_ws
+0050: 24 00 80 52  ; movz w4, #1
+0054: 05 00 00 14  ; b pair_next
+0058: 7f 80 00 71  ; chk_ws: cmp w3, #0x20
+005c: a0 00 00 54  ; b.eq ws_loop
+0060: 7f 24 00 71  ; cmp w3, #0x09
+0064: 60 00 00 54  ; b.eq ws_loop
+0068: 42 04 00 91  ; pair_next: add x2, x2, #1
+006c: e8 ff ff 17  ; b pair_loop
+0070: 42 04 00 91  ; ws_loop: add x2, x2, #1
+0074: 5f 00 01 eb  ; cmp x2, x1
+0078: c2 00 00 54  ; b.hs done
+007c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0080: 7f 80 00 71  ; cmp w3, #0x20
+0084: 60 ff ff 54  ; b.eq ws_loop
+0088: 7f 24 00 71  ; cmp w3, #0x09
+008c: 20 ff ff 54  ; b.eq ws_loop
+0090: e0 03 02 aa  ; done: mov x0, x2
+0094: c0 03 5f d6  ; ret

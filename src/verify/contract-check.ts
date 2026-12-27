@@ -101,18 +101,33 @@ function isWideU64Limit(width: number, limit: IntLimit): boolean {
   return typeof limit === "number" && limit > MAX_TRACKED;
 }
 
+/**
+ * Exact upper bound under which an integer parameter is proved in `contractEntryState`:
+ * `min(declaredLimit, widthMax(width))`, or `null` when `width === 64` with an untrackably
+ * wide limit (`profile.max_u64` or literal `> MAX_TRACKED`).
+ */
+export function intParamClampedMax(
+  width: 8 | 16 | 32 | 64,
+  limit: IntLimit,
+  profile: LeafProfile,
+): number | null {
+  if (isWideU64Limit(width, limit)) {
+    return null;
+  }
+  const declared = limitValue(limit, profile);
+  const clamp = widthMax(width);
+  return declared < clamp ? declared : clamp;
+}
+
 function paramRange(param: ContractParam, profile: LeafProfile): IntRange | null {
   if (param.kind !== "int") {
     return null;
   }
-  if (isWideU64Limit(param.width, param.max)) {
+  const hi = intParamClampedMax(param.width, param.max, profile);
+  if (hi === null) {
     return null;
   }
-  const lo = param.min;
-  const declared = limitValue(param.max, profile);
-  const clamp = widthMax(param.width);
-  const hi = declared < clamp ? declared : clamp;
-  return { reg: param.reg, lo: lo, hi: hi };
+  return { reg: param.reg, lo: param.min, hi: hi };
 }
 
 function findRange(ranges: readonly IntRange[], reg: string): IntRange | null {
@@ -284,6 +299,17 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     if (range === null) {
       wideIntRegs.push(param.reg);
       continue;
+    }
+    if (range.lo > range.hi) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-violation",
+          null,
+          "parameter range",
+          `parameter ${param.name} (${param.reg}) min ${String(range.lo)} exceeds ${String(param.width)}-bit clamped max ${String(range.hi)}`,
+        ),
+      };
     }
     addIntRange(ranges, range);
   }

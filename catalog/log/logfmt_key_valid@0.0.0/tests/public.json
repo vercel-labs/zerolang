@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "key": ""
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "key": "6c6576656c"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dotted_underscore",
+      "buffers": {
+        "key": "687474702e7374617475735f636f6465"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen_colon",
+      "buffers": {
+        "key": "782d7265713a6964"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "equals_rejected",
+      "buffers": {
+        "key": "6b3d76"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "quote_rejected",
+      "buffers": {
+        "key": "6b2276"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_rejected",
+      "buffers": {
+        "key": "612062"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "tab_rejected",
+      "buffers": {
+        "key": "610962"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "del_rejected",
+      "buffers": {
+        "key": "617f"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
