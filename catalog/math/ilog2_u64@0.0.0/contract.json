@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "math/ilog2_u64",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:010738091774b6b0927019cb42d3b482963c7468515236b51673cdac450e3ba7",
+  "code_bytes": 120,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "x",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "log2",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -1,
+        "max": 63
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "flags"
+    ],
+    "preserves": [
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "compress-arm64/gzip_stored_encode",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-func-arm64-v2",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:44742ad169a0ceb9f4f1f4d4f6b5e3084e3f00976aefd0ebe0b45fe63d92a442",
+  "code_bytes": 280,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "dst",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "add",
+          "a": {
+            "op": "param",
+            "reg": "x2"
+          },
+          "b": {
+            "op": "const",
+            "value": 23
+          }
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "x1",
+        "name": "src",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "param",
+          "reg": "x2"
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "x2",
+        "name": "src_len",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4073
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "out_len",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 23,
+        "max": 4096
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x3",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "x8",
+      "flags"
+    ],
+    "preserves": [
+      "x1",
+      "x2",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "x0",
+        "x1"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "nested_bounded_loop",
+    "max_iterations": {
+      "op": "mul",
+      "a": {
+        "op": "param",
+        "reg": "x2"
+      },
+      "b": {
+        "op": "const",
+        "value": 8
+      }
+    }
+  }
+}

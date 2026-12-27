@@ -1,0 +1,19 @@
+; cli/envz_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = envz, rsi = len -> rax = number of non-empty NUL-delimited entries
+0000: 31 c0             ; xor eax, eax
+0002: 31 d2             ; xor edx, edx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 48 39 f2          ; loop: cmp rdx, rsi
+000a: 73 20             ; jae done
+000c: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+0010: 85 c9             ; test ecx, ecx
+0012: 75 05             ; jnz non_nul
+0014: 45 31 c0          ; xor r8d, r8d
+0017: eb 0e             ; jmp next
+0019: 45 85 c0          ; non_nul: test r8d, r8d
+001c: 75 09             ; jnz next
+001e: 48 ff c0          ; inc rax
+0021: 41 b8 01 00 00 00 ; mov r8d, 1
+0027: 48 ff c2          ; next: inc rdx
+002a: eb db             ; jmp loop
+002c: c3                ; done: ret

@@ -1,0 +1,8 @@
+0000: 48 8b 07             ; mov rax, qword ptr [rdi]
+0003: 8b 57 08             ; mov edx, dword ptr [rdi+8]
+0006: 48 09 d0             ; or rax, rdx
+0009: 74 03                ; je ret_1
+000b: 31 c0                ; xor eax, eax
+000d: c3                   ; ret
+000e: b8 01 00 00 00       ; ret_1: mov eax, 1
+0013: c3                   ; ret

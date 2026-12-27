@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "next_off": 0
+      }
+    },
+    {
+      "name": "leading_comma",
+      "buffers": {
+        "arg": "2c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "next_off": 1
+      }
+    },
+    {
+      "name": "lone_comma",
+      "buffers": {
+        "arg": "2c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "next_off": 1
+      }
+    },
+    {
+      "name": "two_items",
+      "buffers": {
+        "arg": "612c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "next_off": 2
+      }
+    },
+    {
+      "name": "three_items",
+      "buffers": {
+        "arg": "666f6f2c6261722c62617a"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "no_comma",
+      "buffers": {
+        "arg": "73696e676c65"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "next_off": 6
+      }
+    },
+    {
+      "name": "trailing_comma",
+      "buffers": {
+        "arg": "6162632c"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "single_char",
+      "buffers": {
+        "arg": "78"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "next_off": 1
+      }
+    }
+  ]
+}

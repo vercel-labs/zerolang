@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/civil_eq",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:dfc521089cbf2c7a1939a0a2f44ea6ca65f81012d4e28fb09657796a8af511f3",
+    "aarch64/proof-card.md": "sha256:8aa8677fd4d6e905d5bbb7d5b8b749cce3bb088e2535a106bfdc8af8ddba0c81",
+    "contract.json": "sha256:20eeeee50fd682656ea95fbf0b309349d86d03b8ba2f767af0e1d0c3e7e7a572",
+    "intent.md": "sha256:da35a42d0266ed9c6b094084953391dd111a2aa407c825aee321ee2d8890956a",
+    "src/aarch64/civil_eq.hex": "sha256:c1a809ac7872e66d3193e0dc0ce1f208e532dcd20ec3c57f9abd15066094e5fa",
+    "tests/public.json": "sha256:ea952d1c24b31d3cfe6a0b55def03de771a3c715fb7bae980612805868fd9784"
+  },
+  "bundle_digest": "sha256:559e484d8580124cb30ddd61d3ecf4ec3484f9a6d68735216cdbdae8311c7d93",
+  "tests_digest": "sha256:58dbc6c1b87e0cecb8a26e4a1c750687b94d59228d12b79de2c1e9ff44e89806"
+}

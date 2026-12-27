@@ -1,0 +1,14 @@
+0000: 89 f8                ; mov eax, edi
+0002: 05 43 7a b4 59       ; add eax, 1505000003
+0007: b9 93 24 49 92       ; mov ecx, 0x92492493
+000c: 89 c2                ; mov edx, eax
+000e: 48 0f af c8          ; imul rcx, rax
+0012: 48 c1 e9 22          ; shr rcx, 34
+0016: 6b c9 07             ; imul ecx, ecx, 7
+0019: 29 ca                ; sub edx, ecx
+001b: 83 fa 05             ; cmp edx, 5
+001e: 72 06                ; jb ret_0
+0020: b8 01 00 00 00       ; mov eax, 1
+0025: c3                   ; ret
+0026: 31 c0                ; ret_0: xor eax, eax
+0028: c3                   ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cli/parse_u64_hex",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:702b4866b348abc6dcb6f11c642d1c109885a1ad123d23724dcb69e6f98ea650",
+    "intent.md": "sha256:f0fb6c0a0ccedaf32f90e827a255ac9fc51d803774ff84b32fb5fb73b7c956a5",
+    "tests/public.json": "sha256:08b3ceabaaddef01e9aa30f55b2ba86c6aaa1753ea1bd9c35e0c1c7156f14ae5",
+    "x86_64/code.hex": "sha256:d7a98f27001e26fba7f6e8da88aad53e39b9c0d684120c09d61f1a6019a7df52",
+    "x86_64/convention.md": "sha256:99af09ff74f49f6a8c284a4c0ccd7d171a2fb2199b46599b70baee189a6f7e16",
+    "x86_64/proof-card.md": "sha256:1085b2d65f3195501e4020170303c8a7505ee9f3d20a23f6e8f232886ef6255c"
+  },
+  "bundle_digest": "sha256:016e5eaab6ed75245270dc95294993bb43218b5fae803cc89fd90acaf1cec6e1",
+  "tests_digest": "sha256:8d430b6fd48eb1df1ea3020d831be4b4db3143dcf7e011c2cb68183886b6f721"
+}

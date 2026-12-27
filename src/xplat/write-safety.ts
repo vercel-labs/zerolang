@@ -939,6 +939,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const insns = decoded.insns;
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
+    if (insns[i]!.segPrefix !== undefined) {
+      return fail(
+        "write-safety-segment-prefix",
+        insns[i]!.offset,
+        `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core write-safety`,
+      );
+    }
     indexByOffset.set(insns[i]!.offset, i);
   }
 

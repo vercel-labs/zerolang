@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-arm64/getopt_spec_lookup",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fc6947abe14eea97eeba61da882e61dd87ff53f95b11353ef99859c0e198cac5",
+    "aarch64/proof-card.md": "sha256:e0282d6122b210562a3d8b989f0112cb6a551b9b87de35d844ca9d5b022e36fa",
+    "contract.json": "sha256:9c129fcf68ad3725b40dd0213819dd5305d441e0c9790fee7709575ffbbe5969",
+    "intent.md": "sha256:06caa56487094d684770723b773af8966fa1c24f407c08442c31700c70ca4a07",
+    "src/aarch64/getopt_spec_lookup.hex": "sha256:95ae91aac71cb0ec2484028069ccdd5450d694610dc65221a0d3f17a7443176a",
+    "tests/public.json": "sha256:089364c106fbc738b8ecd002a5dd179dc329a975a8c2ebe49d3fc402f09d3342"
+  },
+  "bundle_digest": "sha256:0731c322006ac418071eac1110f752f501de482433f24c0742b516f1c70a91c9",
+  "tests_digest": "sha256:35f21a0adc46dda53c2d18787bc565098fc03cdba87026b658bb688f7e17932c"
+}

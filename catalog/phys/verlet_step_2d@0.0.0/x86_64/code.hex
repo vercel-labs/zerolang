@@ -1,0 +1,21 @@
+0000: 66 0f 6e c1          ; movd xmm0,ecx
+0004: f3 0f 10 0f          ; movss xmm1,DWORD PTR [rdi]
+0008: f3 0f 10 57 04       ; movss xmm2,DWORD PTR [rdi+0x4]
+000d: 0f 28 d9             ; movaps xmm3,xmm1
+0010: f3 0f 58 d9          ; addss xmm3,xmm1
+0014: f3 0f 5c 1e          ; subss xmm3,DWORD PTR [rsi]
+0018: f3 0f 10 22          ; movss xmm4,DWORD PTR [rdx]
+001c: f3 0f 59 e0          ; mulss xmm4,xmm0
+0020: f3 0f 58 dc          ; addss xmm3,xmm4
+0024: f3 0f 11 0e          ; movss DWORD PTR [rsi],xmm1
+0028: f3 0f 11 1f          ; movss DWORD PTR [rdi],xmm3
+002c: 0f 28 da             ; movaps xmm3,xmm2
+002f: f3 0f 58 da          ; addss xmm3,xmm2
+0033: f3 0f 5c 5e 04       ; subss xmm3,DWORD PTR [rsi+0x4]
+0038: f3 0f 10 62 04       ; movss xmm4,DWORD PTR [rdx+0x4]
+003d: f3 0f 59 e0          ; mulss xmm4,xmm0
+0041: f3 0f 58 dc          ; addss xmm3,xmm4
+0045: f3 0f 11 56 04       ; movss DWORD PTR [rsi+0x4],xmm2
+004a: f3 0f 11 5f 04       ; movss DWORD PTR [rdi+0x4],xmm3
+004f: 31 c0                ; xor eax,eax
+0051: c3                   ; ret

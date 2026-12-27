@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "endian/read_i32_le",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6e29f0c24b2e06c8bc52bf25721ec6d8d44f19101ab053eb417662c8eec6ebf5",
+    "intent.md": "sha256:19c642dc633f47360e0af0fcd86d25b5fd0e355862c4bd87d35d3f235d8ba4c7",
+    "tests/public.json": "sha256:32326247a45a1724e60fb7f339c84694c400c3c439556a40d9be5bf420bd0c2c",
+    "x86_64/code.hex": "sha256:53d61b354210dd96f2a4c9a4449e9cfe93172d4ea1a3305a64432e586c002e38",
+    "x86_64/convention.md": "sha256:fe02e9cbd3a2bc4eaf4e219c9e3d82c90bc619a193bb5dba800bc906f3a0d9c9",
+    "x86_64/proof-card.md": "sha256:b4b7f3a379b336f7c96852e5cc97f03797954c8a1d0946d52d62b25a4369b5b8"
+  },
+  "bundle_digest": "sha256:7f2058de3cce82352ffd689a669c50596f53a5e40e5169fbbe3fb179f965383d",
+  "tests_digest": "sha256:0e29738669670c8025db4727251e78f341b64d004298201ae28c399ff3b9e57b"
+}

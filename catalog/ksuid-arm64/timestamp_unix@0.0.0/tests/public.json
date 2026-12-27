@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "epoch_zero", "buffers": { "buf": "00000000aabbccddeeff00112233445566778899" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "unix_sec": { "u64": "0x53724e00" } } },
+    { "name": "official_spec_example", "buffers": { "buf": "0669f7efb5a1cd34b5f99d1154fb6853345c9735" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "unix_sec": { "u64": "0x59dc45ef" } } },
+    { "name": "max_u32_ts", "buffers": { "buf": "ffffffff00000000000000000000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 } }, "returns": { "unix_sec": { "u64": "0x153724dff" } } },
+    { "name": "unaligned_offset_1", "buffers": { "buf": "ee0669f7efb5a1cd34b5f99d1154fb6853345c9735ff" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 20 } }, "returns": { "unix_sec": { "u64": "0x59dc45ef" } } }
+  ]
+}

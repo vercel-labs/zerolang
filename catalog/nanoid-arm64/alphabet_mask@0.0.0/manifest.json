@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "nanoid-arm64/alphabet_mask",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:63459f2ac626e2616205d2573e5e166cc73d8c7c7c1ea72a8c68402c3e1e2e40",
+    "aarch64/proof-card.md": "sha256:7cb383aa0d8fb9d09407fdbc674869734a21e4051b2c46b366ad2df9835a280a",
+    "contract.json": "sha256:0e29ac2f274fb001d9d03a60af4125fca37f5d7586439470603e35f8f4cace7a",
+    "intent.md": "sha256:0a290928de7c7ec471ef3e398001330fb2a5aa75c465a0c727552609127712fc",
+    "src/aarch64/alphabet_mask.hex": "sha256:5346164270c625104da2ebf431d5100bd7ad4070e2cd4a345f1428e9e6e3277b",
+    "tests/public.json": "sha256:ae123f014e99f31dd9878c551de83eb1c83e5ca9ac29b63031cfb035346f73d3"
+  },
+  "bundle_digest": "sha256:427fce7237d4696686e4fc6b39f3dcca791d4cd3b49dabbf4aad92aaa04ae7db",
+  "tests_digest": "sha256:51b7c88100b2452449528d39358e38d01b5caa814c3b6cdd7c839f388ef974d6"
+}

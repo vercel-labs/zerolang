@@ -1,0 +1,31 @@
+; json/unescape_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = escape char after '\' (0..255) -> rax = decoded byte, or -1 if invalid
+0000: 89 f8                ; mov eax, edi
+0002: 83 f8 22             ; cmp eax, 0x22
+0005: 74 48                ; je done
+0007: 83 f8 5c             ; cmp eax, 0x5c
+000a: 74 43                ; je done
+000c: 83 f8 2f             ; cmp eax, 0x2f
+000f: 74 3e                ; je done
+0011: 83 f8 62             ; cmp eax, 0x62
+0014: 75 06                ; jne chk_f
+0016: b8 08 00 00 00       ; mov eax, 0x08
+001b: c3                   ; ret
+001c: 83 f8 66             ; chk_f: cmp eax, 0x66
+001f: 75 06                ; jne chk_n
+0021: b8 0c 00 00 00       ; mov eax, 0x0c
+0026: c3                   ; ret
+0027: 83 f8 6e             ; chk_n: cmp eax, 0x6e
+002a: 75 06                ; jne chk_r
+002c: b8 0a 00 00 00       ; mov eax, 0x0a
+0031: c3                   ; ret
+0032: 83 f8 72             ; chk_r: cmp eax, 0x72
+0035: 75 06                ; jne chk_t
+0037: b8 0d 00 00 00       ; mov eax, 0x0d
+003c: c3                   ; ret
+003d: 83 f8 74             ; chk_t: cmp eax, 0x74
+0040: 75 06                ; jne bad
+0042: b8 09 00 00 00       ; mov eax, 0x09
+0047: c3                   ; ret
+0048: 48 c7 c0 ff ff ff ff ; bad: mov rax, -1
+004f: c3                   ; done: ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "month_0_invalid", "buffers": {}, "params": { "month": 0 }, "returns": { "quarter": 0 } },
+    { "name": "jan_q1", "buffers": {}, "params": { "month": 1 }, "returns": { "quarter": 1 } },
+    { "name": "mar_q1", "buffers": {}, "params": { "month": 3 }, "returns": { "quarter": 1 } },
+    { "name": "apr_q2", "buffers": {}, "params": { "month": 4 }, "returns": { "quarter": 2 } },
+    { "name": "jun_q2", "buffers": {}, "params": { "month": 6 }, "returns": { "quarter": 2 } },
+    { "name": "jul_q3", "buffers": {}, "params": { "month": 7 }, "returns": { "quarter": 3 } },
+    { "name": "sep_q3", "buffers": {}, "params": { "month": 9 }, "returns": { "quarter": 3 } },
+    { "name": "oct_q4", "buffers": {}, "params": { "month": 10 }, "returns": { "quarter": 4 } },
+    { "name": "dec_q4", "buffers": {}, "params": { "month": 12 }, "returns": { "quarter": 4 } },
+    { "name": "month_13_invalid", "buffers": {}, "params": { "month": 13 }, "returns": { "quarter": 0 } }
+  ]
+}

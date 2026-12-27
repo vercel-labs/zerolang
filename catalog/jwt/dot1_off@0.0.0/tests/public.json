@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "tok": ""
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "dot1": -1
+      }
+    },
+    {
+      "name": "one_char",
+      "buffers": {
+        "tok": "61"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "dot1": -1
+      }
+    },
+    {
+      "name": "leading_dot",
+      "buffers": {
+        "tok": "2e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "dot1": -1
+      }
+    },
+    {
+      "name": "no_dot",
+      "buffers": {
+        "tok": "616263646566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "dot1": -1
+      }
+    },
+    {
+      "name": "minimal",
+      "buffers": {
+        "tok": "61622e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "dot1": 2
+      }
+    },
+    {
+      "name": "sample_jwt",
+      "buffers": {
+        "tok": "65794a68624763694f694a49557a49314e694a392e65794a7a645749694f6949784d6a4d30496e302e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 84
+        },
+        "len": 84
+      },
+      "returns": {
+        "dot1": 20
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "buffers": {
+        "tok": "612e"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "dot1": 1
+      }
+    }
+  ]
+}

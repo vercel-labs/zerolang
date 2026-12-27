@@ -1361,6 +1361,15 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   if (insns.length === 0) {
     return fail("core-empty", 0, "decoded portable core contains zero instructions");
   }
+  for (let i = 0; i < insns.length; i++) {
+    if (insns[i]!.segPrefix !== undefined) {
+      return fail(
+        "core-segment-prefix",
+        insns[i]!.offset,
+        `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core`,
+      );
+    }
+  }
 
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {

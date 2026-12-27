@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "buffers": {}, "params": { "sec": { "u64": "0x0" }, "nsec": 0 }, "returns": { "ns": { "u64": "0x0" } } },
+    { "name": "only_nsec", "buffers": {}, "params": { "sec": { "u64": "0x0" }, "nsec": 999999999 }, "returns": { "ns": { "u64": "0x3b9ac9ff" } } },
+    { "name": "one_and_half_sec", "buffers": {}, "params": { "sec": { "u64": "0x1" }, "nsec": 500000000 }, "returns": { "ns": { "u64": "0x59682f00" } } },
+    { "name": "exact_max_u64", "buffers": {}, "params": { "sec": { "u64": "0x44b82fa09" }, "nsec": 709551615 }, "returns": { "ns": { "u64": "0xffffffffffffffff" } } },
+    { "name": "overflow_in_add", "buffers": {}, "params": { "sec": { "u64": "0x44b82fa09" }, "nsec": 709551616 }, "returns": { "ns": { "u64": "0xffffffffffffffff" } } },
+    { "name": "overflow_in_sec", "buffers": {}, "params": { "sec": { "u64": "0x44b82fa0a" }, "nsec": 0 }, "returns": { "ns": { "u64": "0xffffffffffffffff" } } },
+    { "name": "max_u64_sec", "buffers": {}, "params": { "sec": { "u64": "0xffffffffffffffff" }, "nsec": 999999999 }, "returns": { "ns": { "u64": "0xffffffffffffffff" } } }
+  ]
+}

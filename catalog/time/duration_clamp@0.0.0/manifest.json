@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/duration_clamp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d27aac643b083ecccfe4ff0dd961d49164fd9c8ae5409c005b9ea27031ed34ca",
+    "intent.md": "sha256:b7dec42898bb3fc87ecbfda8b920681febe08ea4f22ec3e434aad9b6f07d1334",
+    "tests/public.json": "sha256:bcb848cf8f92a09e8a308adeb008f4cf350392ad14edb2b78f3033fe3a61c461",
+    "x86_64/code.hex": "sha256:6d5250c860f015831aae1c9acd0612bfc9477b8442d9d028f831eef9a49f53f9",
+    "x86_64/convention.md": "sha256:e8225273269bd411337967a9f9aa061cf8468ae1c94c056fdd2ed4bfd8c53c28",
+    "x86_64/proof-card.md": "sha256:57bbdf6cfde260326fd6075651259deebb620f1876a36281a47d9fa255f8b568"
+  },
+  "bundle_digest": "sha256:dd6ecaceb11b06fc2d15432cff9c4c1d836016fdf0f3f387e60a16644972fbda",
+  "tests_digest": "sha256:95b5bc4bdb39214c7e0ca3d0a3ccb659e0162446c098af1cd3a17cc8bebfedba"
+}

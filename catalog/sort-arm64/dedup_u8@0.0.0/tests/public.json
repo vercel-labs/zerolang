@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "new_len": 0
+      },
+      "post": {
+        "buf": ""
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "buf": "78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "new_len": 1
+      },
+      "post": {
+        "buf": "78"
+      }
+    },
+    {
+      "name": "all_same",
+      "buffers": {
+        "buf": "6161616161"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "new_len": 1
+      },
+      "post": {
+        "buf": "6161616161"
+      }
+    },
+    {
+      "name": "runs",
+      "buffers": {
+        "buf": "616162626263636461"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "new_len": 5
+      },
+      "post": {
+        "buf": "616263646163636461"
+      }
+    },
+    {
+      "name": "no_dups",
+      "buffers": {
+        "buf": "6162636465"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "new_len": 5
+      },
+      "post": {
+        "buf": "6162636465"
+      }
+    }
+  ]
+}

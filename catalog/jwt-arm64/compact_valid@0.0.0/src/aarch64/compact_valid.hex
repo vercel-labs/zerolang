@@ -1,0 +1,43 @@
+; jwt-arm64/compact_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tok, x1 = len -> x0 = 1 if valid 3-part RFC 7519 compact JWS/JWT (header.payload.sig, each unpadded Base64URL with len%4!=1), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 05 00 80 d2  ; movz x5, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 62 03 00 54  ; b.hs end
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 7f b8 00 71  ; cmp w3, #0x2e
+001c: 41 01 00 54  ; b.ne not_dot
+0020: e4 03 00 b4  ; cbz x4, fail
+0024: 86 04 40 92  ; and x6, x4, #3
+0028: df 04 00 f1  ; cmp x6, #1
+002c: 80 03 00 54  ; b.eq fail
+0030: a5 04 00 91  ; add x5, x5, #1
+0034: bf 08 00 f1  ; cmp x5, #2
+0038: 28 03 00 54  ; b.hi fail
+003c: 04 00 80 d2  ; movz x4, #0
+0040: 0d 00 00 14  ; b next
+0044: 7f b4 00 71  ; not_dot: cmp w3, #0x2d
+0048: 40 01 00 54  ; b.eq ok_char
+004c: 7f 7c 01 71  ; cmp w3, #0x5f
+0050: 00 01 00 54  ; b.eq ok_char
+0054: 66 c0 00 51  ; sub w6, w3, #0x30
+0058: df 24 00 71  ; cmp w6, #9
+005c: a9 00 00 54  ; b.ls ok_char
+0060: 66 00 1b 32  ; orr w6, w3, #0x20
+0064: c6 84 01 51  ; sub w6, w6, #0x61
+0068: df 64 00 71  ; cmp w6, #25
+006c: 88 01 00 54  ; b.hi fail
+0070: 84 04 00 91  ; ok_char: add x4, x4, #1
+0074: 42 04 00 91  ; next: add x2, x2, #1
+0078: e5 ff ff 17  ; b loop
+007c: bf 08 00 f1  ; end: cmp x5, #2
+0080: e1 00 00 54  ; b.ne fail
+0084: c4 00 00 b4  ; cbz x4, fail
+0088: 86 04 40 92  ; and x6, x4, #3
+008c: df 04 00 f1  ; cmp x6, #1
+0090: 60 00 00 54  ; b.eq fail
+0094: 20 00 80 d2  ; movz x0, #1
+0098: c0 03 5f d6  ; ret
+009c: 00 00 80 d2  ; fail: movz x0, #0
+00a0: c0 03 5f d6  ; ret

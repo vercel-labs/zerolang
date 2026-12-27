@@ -1,0 +1,21 @@
+; mime/is_tspecial (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 2045 tspecial ( ) < > @ , ; : \ " / [ ] ? =, else 0
+0000: 83 ff 22       ; cmp edi, 0x22
+0003: 74 25          ; je ret_one
+0005: 83 ff 2c       ; cmp edi, 0x2c
+0008: 74 20          ; je ret_one
+000a: 83 ff 2f       ; cmp edi, 0x2f
+000d: 74 1b          ; je ret_one
+000f: 8d 47 d8       ; lea eax, [rdi - 0x28]
+0012: 83 f8 01       ; cmp eax, 1
+0015: 76 13          ; jbe ret_one
+0017: 8d 47 c6       ; lea eax, [rdi - 0x3a]
+001a: 83 f8 06       ; cmp eax, 6
+001d: 76 0b          ; jbe ret_one
+001f: 8d 47 a5       ; lea eax, [rdi - 0x5b]
+0022: 83 f8 02       ; cmp eax, 2
+0025: 76 03          ; jbe ret_one
+0027: 31 c0          ; xor eax, eax
+0029: c3             ; ret
+002a: b8 01 00 00 00 ; ret_one: mov eax, 1
+002f: c3             ; ret

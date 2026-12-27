@@ -1,0 +1,10 @@
+; mem/fill_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write span = rsi * 8, align 8), rsi = count, rdx = value (u64) -> rax = count
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; cmp rcx, rsi
+0005: 73 09          ; jae 0x10
+0007: 48 89 14 cf    ; mov qword ptr [rdi + rcx*8], rdx
+000b: 48 ff c1       ; inc rcx
+000e: eb f2          ; jmp 0x02
+0010: 48 89 f0       ; mov rax, rsi
+0013: c3             ; ret

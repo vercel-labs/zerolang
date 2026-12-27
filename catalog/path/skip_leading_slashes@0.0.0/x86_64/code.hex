@@ -1,0 +1,11 @@
+; path/skip_leading_slashes (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = offset of first non-'/' byte (or len if all slashes/empty)
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; loop: cmp rax, rsi
+0005: 73 0e       ; jae done
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 2f    ; cmp ecx, 0x2f
+000e: 75 05       ; jne done
+0010: 48 ff c0    ; inc rax
+0013: eb ed       ; jmp loop
+0015: c3          ; done: ret

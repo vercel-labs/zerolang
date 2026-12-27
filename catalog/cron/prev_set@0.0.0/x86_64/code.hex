@@ -1,0 +1,15 @@
+0000: b8 40 00 00 00       ; mov eax, 64
+0005: 89 f6                ; mov esi, esi
+0007: 31 c9                ; xor ecx, ecx
+0009: 48 83 f9 40          ; loop: cmp rcx, 64
+000d: 73 18                ; jae done
+000f: 48 39 f1             ; cmp rcx, rsi
+0012: 77 13                ; ja done
+0014: 48 89 fa             ; mov rdx, rdi
+0017: 48 d3 ea             ; shr rdx, cl
+001a: f6 c2 01             ; test dl, 1
+001d: 74 03                ; jz next
+001f: 48 89 c8             ; mov rax, rcx
+0022: 48 ff c1             ; next: inc rcx
+0025: eb e2                ; jmp loop
+0027: c3                   ; done: ret

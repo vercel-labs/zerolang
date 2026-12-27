@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "time/iso8601_fmt_date",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:ca1dd08b3aa76b9665d5a65d1946a2ed136335525aa35c70ca480cf0960a987d",
+  "code_bytes": 127,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "dst",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 10
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "year",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 9999
+      },
+      {
+        "reg": "rdx",
+        "name": "month",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 12
+      },
+      {
+        "reg": "rcx",
+        "name": "day",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 31
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "written",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 10,
+        "max": 10
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "rsi",
+      "r8",
+      "r9",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "rdi",
+      "r10",
+      "r11"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

@@ -1493,3 +1493,57 @@ test("security: verify-leaf --elf with a rodata-bearing contract validates RIP-r
     assert.equal(overrideRes.status, 2, "--rodata-hex must not override ELF PT_LOAD segments");
   });
 });
+
+test("security: a leaf returning a verified rodata address satisfies only a full-width unsigned integer return", () => {
+  /* Code at VA 0x1000: `lea rax, [rip + 0xff9]; ret` -> target VA 0x2000, the real PT_LOAD R segment. */
+  const realLeaX64 = [0x48, 0x8d, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0xc3];
+  const makeContract = (max: unknown): Record<string, unknown> => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_return",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 8,
+    rodata: { sha256: "sha256:" + "1".repeat(64), bytes: 16, align: 8 },
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "rax", name: "val", kind: "int", signed: false, width: 64, min: 0, max }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  withTempDir((dir) => {
+    const elfPath = join(dir, "rodata-return.elf");
+    writeFileSync(
+      elfPath,
+      buildSyntheticElf({
+        codeBytes: realLeaX64,
+        rodataBytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        symbols: [{ name: "rodata_addr", vaddr: 0x1000, size: realLeaX64.length }],
+      }),
+    );
+
+    // An address in a verified read-only region is an unsigned 64-bit value: a full-width return admits it.
+    const widePath = join(dir, "wide.json");
+    writeFileSync(widePath, JSON.stringify(makeContract("profile.max_u64")));
+    const wide = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "rodata_addr", "--contract", widePath]);
+    assert.equal(wide.status, 0, `a full-width unsigned return must admit a verified rodata address; got: ${wide.stdout}`);
+
+    // The same address is NOT provably inside a narrower bound, so a bounded return still fails closed.
+    const boundedPath = join(dir, "bounded.json");
+    writeFileSync(boundedPath, JSON.stringify(makeContract(4096)));
+    const bounded = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "rodata_addr", "--contract", boundedPath]);
+    assert.equal(bounded.status, 1, `a bounded integer return must still refuse an address; got: ${bounded.stdout}`);
+    const boundedJson = JSON.parse(bounded.stdout) as { ok: boolean; code: string };
+    assert.equal(boundedJson.ok, false);
+    assert.equal(boundedJson.code, "return-value");
+  });
+});

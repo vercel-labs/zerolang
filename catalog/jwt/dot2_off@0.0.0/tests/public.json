@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "tok": ""
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "dot2": -1
+      }
+    },
+    {
+      "name": "two_parts",
+      "buffers": {
+        "tok": "61622e6364"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "dot2": -1
+      }
+    },
+    {
+      "name": "minimal",
+      "buffers": {
+        "tok": "61622e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "dot2": 5
+      }
+    },
+    {
+      "name": "sample_jwt",
+      "buffers": {
+        "tok": "65794a68624763694f694a49557a49314e694a392e65794a7a645749694f6949784d6a4d30496e302e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 84
+        },
+        "len": 84
+      },
+      "returns": {
+        "dot2": 40
+      }
+    },
+    {
+      "name": "empty_header",
+      "buffers": {
+        "tok": "2e63642e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "dot2": -1
+      }
+    },
+    {
+      "name": "empty_payload",
+      "buffers": {
+        "tok": "61622e2e6566"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "dot2": -1
+      }
+    },
+    {
+      "name": "empty_sig",
+      "buffers": {
+        "tok": "61622e63642e"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "dot2": -1
+      }
+    },
+    {
+      "name": "four_parts_rejected",
+      "buffers": {
+        "tok": "61622e63642e65662e6768"
+      },
+      "params": {
+        "tok": {
+          "buffer": "tok",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "dot2": -1
+      }
+    }
+  ]
+}

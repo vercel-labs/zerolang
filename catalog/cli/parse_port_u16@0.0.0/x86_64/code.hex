@@ -1,0 +1,28 @@
+; cli/parse_port_u16 (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = TCP/UDP port in 1..65535, or -1 if invalid
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 40                ; jz invalid
+0005: 31 c0                ; xor eax, eax
+0007: 31 c9                ; xor ecx, ecx
+0009: 48 39 f1             ; loop: cmp rcx, rsi
+000c: 73 29                ; jae done
+000e: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
+0012: 83 ea 30             ; sub edx, 0x30
+0015: 83 fa 09             ; cmp edx, 9
+0018: 77 2b                ; ja invalid
+001a: 49 89 c0             ; mov r8, rax
+001d: 48 c1 e0 03          ; shl rax, 3
+0021: 4c 01 c0             ; add rax, r8
+0024: 4c 01 c0             ; add rax, r8
+0027: 48 01 d0             ; add rax, rdx
+002a: 48 3d ff ff 00 00    ; cmp rax, 65535
+0030: 77 13                ; ja invalid
+0032: 48 ff c1             ; inc rcx
+0035: eb d2                ; jmp loop
+0037: 48 85 c0             ; done: test rax, rax
+003a: 74 09                ; jz invalid
+003c: 48 3d ff ff 00 00    ; cmp rax, 65535
+0042: 77 01                ; ja invalid
+0044: c3                   ; ret
+0045: 48 c7 c0 ff ff ff ff ; invalid: mov rax, -1
+004c: c3                   ; ret

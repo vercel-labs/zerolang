@@ -1,0 +1,16 @@
+; path/is_root_only (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if len >= 1 and every byte is '/', else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 1b          ; jz ret_zero
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 0e          ; jae ret_one
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 83 f8 2f       ; cmp eax, 0x2f
+0013: 75 0b          ; jne ret_zero
+0015: 48 ff c1       ; inc rcx
+0018: eb ed          ; jmp loop
+001a: b8 01 00 00 00 ; ret_one: mov eax, 1
+001f: c3             ; ret
+0020: 31 c0          ; ret_zero: xor eax, eax
+0022: c3             ; ret

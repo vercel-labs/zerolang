@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_f_pad6", "buffers": { "buf": "4d593d3d3d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_fo_pad4", "buffers": { "buf": "4d5a58513d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_foo_pad3", "buffers": { "buf": "4d5a5857363d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_foob_pad1", "buffers": { "buf": "4d5a58573659513d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_fooba_pad0", "buffers": { "buf": "4d5a585736595442" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 1 } },
+    { "name": "rfc4648_foobar_16B", "buffers": { "buf": "4d5a5857365954424f493d3d3d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "is_valid": 1 } },
+    { "name": "reject_pad2", "buffers": { "buf": "4d5a585736593d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_pad5", "buffers": { "buf": "4d5a583d3d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_pad7", "buffers": { "buf": "4d3d3d3d3d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_pad8", "buffers": { "buf": "3d3d3d3d3d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_data_after_pad", "buffers": { "buf": "4d593d413d3d3d3d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_non_multiple_of_8", "buffers": { "buf": "4d5a5857365954" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_illegal_digit_0", "buffers": { "buf": "4d5a585736595430" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } },
+    { "name": "reject_lowercase", "buffers": { "buf": "6d7a787736797462" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_valid": 0 } }
+  ]
+}

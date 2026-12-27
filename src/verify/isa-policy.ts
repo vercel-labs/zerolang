@@ -14,6 +14,9 @@ export type CpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "
 
 export type X64ProfileFeatureId =
   | "atomic"
+  | "io"
+  | "mmap"
+  | "threads"
   | "cx16"
   | "tls"
   | "adx"
@@ -28,6 +31,9 @@ export type X64ProfileFeatureId =
 
 export type Arm64ProfileFeatureId =
   | "atomic"
+  | "io"
+  | "mmap"
+  | "threads"
   | "lse"
   | "tls"
   | "crc32"
@@ -46,6 +52,9 @@ export type ProfileFeatureId = X64ProfileFeatureId | Arm64ProfileFeatureId;
 
 export const X64_PROFILE_FEATURES: readonly X64ProfileFeatureId[] = [
   "atomic",
+  "io",
+  "mmap",
+  "threads",
   "cx16",
   "tls",
   "adx",
@@ -61,6 +70,9 @@ export const X64_PROFILE_FEATURES: readonly X64ProfileFeatureId[] = [
 
 export const ARM64_PROFILE_FEATURES: readonly Arm64ProfileFeatureId[] = [
   "atomic",
+  "io",
+  "mmap",
+  "threads",
   "lse",
   "tls",
   "crc32",
@@ -244,11 +256,60 @@ function isKnownArm64Feature(name: string): name is Arm64ProfileFeatureId {
   return (ARM64_PROFILE_FEATURES as readonly string[]).indexOf(name) >= 0;
 }
 
+function isPureLeafBase(base: string): boolean {
+  return base === "zerolang-leaf-v1" || base === "zerolang-catalog-v1" || base === "zerolang-leaf-arm64-v1";
+}
+
+function isSyscallCapabilityFeature(feat: ProfileFeatureId): boolean {
+  return feat === "io" || feat === "mmap" || feat === "threads";
+}
+
+/**
+ * Computes the closed `allowedSideEffects` list for a base profile plus validated opt-in
+ * capability features (`+io`, `+mmap`, `+threads`). Frozen base profiles remain untouched
+ * when no syscall capability feature is requested.
+ */
+export function sideEffectsForProfileFeatures(
+  baseSideEffects: readonly string[],
+  features: readonly ProfileFeatureId[],
+): readonly string[] {
+  let hasSys = false;
+  for (let i = 0; i < features.length; i++) {
+    if (isSyscallCapabilityFeature(features[i]!)) {
+      hasSys = true;
+      break;
+    }
+  }
+  if (!hasSys) return baseSideEffects;
+
+  const out: string[] = [];
+  const push = (cls: string): void => {
+    if (out.indexOf(cls) < 0) out.push(cls);
+  };
+  for (let i = 0; i < baseSideEffects.length; i++) push(baseSideEffects[i]!);
+  for (let i = 0; i < features.length; i++) {
+    const f = features[i]!;
+    if (f === "io") {
+      push("syscall:read");
+      push("syscall:write");
+      push("syscall:exit");
+    } else if (f === "mmap") {
+      push("syscall:mmap_rw");
+      push("syscall:mprotect");
+      push("syscall:seccomp");
+    } else if (f === "threads") {
+      push("syscall:futex");
+      push("syscall:clone");
+    }
+  }
+  return out;
+}
+
 /**
  * Parses a native profile specification `<base>[+<feature>...]` into its validated
  * architecture, base profile, sorted unique feature list, and canonical identifier.
  * Fails closed (`null`) on unknown bases, unknown features, empty segments, duplicates,
- * or cross-architecture features.
+ * cross-architecture features, or syscall features (`+io`/`+mmap`/`+threads`) on pure v1 leaves.
  */
 export function parseProfileSpec(profileId: string): ParsedProfile | null {
   if (profileId.length === 0) return null;
@@ -265,6 +326,7 @@ export function parseProfileSpec(profileId: string): ParsedProfile | null {
     return { arch, base, features: [], canonicalId: base };
   }
 
+  const pureLeaf = isPureLeafBase(base);
   const seen: ProfileFeatureId[] = [];
   for (let i = 1; i < parts.length; i++) {
     const raw = parts[i] as string;
@@ -275,6 +337,7 @@ export function parseProfileSpec(profileId: string): ParsedProfile | null {
       return null;
     }
     const feat = raw as ProfileFeatureId;
+    if (pureLeaf && isSyscallCapabilityFeature(feat)) return null;
     if (seen.indexOf(feat) >= 0) return null;
     seen.push(feat);
   }
@@ -504,10 +567,12 @@ function firstOpcodeInfoFromHex(bytesHex: string): {
 const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "movaps", "movups", "movapd", "movupd", "movss", "movsd",
   "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
-  "movmskps", "movdqa", "movdqu", "movd", "movq",
-  "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
-  "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-  "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+  "movmskps", "movmskpd", "movdqa", "movdqu", "movd", "movq",
+  "addps", "addpd", "addss", "addsd", "subps", "subpd", "subss", "subsd", "mulps", "mulpd", "mulss", "mulsd", "divps", "divpd", "divss", "divsd",
+  "sqrtps", "sqrtpd", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+  "minps", "minpd", "minss", "minsd", "maxps", "maxpd", "maxss", "maxsd",
+  "cmppd", "shufpd", "unpcklpd", "unpckhpd", "cvtpd2ps", "cvtps2pd", "cvtss2sd", "cvtsd2ss",
+  "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si", "cvtss2si", "cvtsd2si",
   "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
   "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
   "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
@@ -586,7 +651,7 @@ export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
   } else if (op === "jmp" || op === "jcc" || op === "call") {
-    if (insn.opClass === "jmp_indirect") {
+    if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
       shape = mems.length > 0 ? "ind-mem" : "ind-reg";
     } else {
       shape = "rel";
@@ -639,7 +704,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
   } else if (op === "jmp" || op === "jcc" || op === "call") {
-    if (op === "jmp" && ops.length === 1 && !isImmText(ops[0] as string)) {
+    if ((op === "jmp" || op === "call") && ops.length === 1 && !isImmText(ops[0] as string)) {
       shape = hasMem ? "ind-mem" : "ind-reg";
     } else {
       shape = "rel";

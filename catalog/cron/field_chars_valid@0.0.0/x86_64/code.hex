@@ -1,0 +1,35 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 48 39 f1             ; loop: cmp rcx, rsi
+0008: 73 44                ; jae end
+000a: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+000e: 8d 50 d0             ; lea edx, [rax-0x30]
+0011: 83 fa 09             ; cmp edx, 9
+0014: 77 0e                ; ja not_dig
+0016: 41 83 f8 02          ; cmp r8d, 2
+001a: 74 3d                ; je bad
+001c: 41 b8 01 00 00 00    ; mov r8d, 1
+0022: eb 25                ; jmp next
+0024: 3c 2a                ; not_dig: cmp al, 0x2a
+0026: 75 0d                ; jne not_star
+0028: 45 85 c0             ; test r8d, r8d
+002b: 75 2c                ; jnz bad
+002d: 41 b8 02 00 00 00    ; mov r8d, 2
+0033: eb 14                ; jmp next
+0035: 3c 2c                ; not_star: cmp al, 0x2c
+0037: 74 08                ; je is_sep
+0039: 3c 2d                ; cmp al, 0x2d
+003b: 74 04                ; je is_sep
+003d: 3c 2f                ; cmp al, 0x2f
+003f: 75 18                ; jne bad
+0041: 45 85 c0             ; is_sep: test r8d, r8d
+0044: 74 13                ; je bad
+0046: 45 31 c0             ; xor r8d, r8d
+0049: 48 ff c1             ; next: inc rcx
+004c: eb b7                ; jmp loop
+004e: 45 85 c0             ; end: test r8d, r8d
+0051: 74 06                ; je bad
+0053: b8 01 00 00 00       ; mov eax, 1
+0058: c3                   ; ret
+0059: 31 c0                ; bad: xor eax, eax
+005b: c3                   ; ret

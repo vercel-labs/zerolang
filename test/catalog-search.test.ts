@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { copyVerifiedBundleSource, searchCatalog, showCatalogRoutine } from "../src/catalog/search.ts";
-import { computeBundleDigest } from "../src/catalog/validate.ts";
+import { computeBundleDigest, computeTestsDigest, validateBundleDir } from "../src/catalog/validate.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 type DiscoveryQuery = {
@@ -555,5 +555,170 @@ test("Rosetta aliases auto-expand canonical domain/name entries across arm64, wa
   assert.equal(wrongTarget.ok, true);
   if (wrongTarget.ok) {
     assert.equal(wrongTarget.matches.length, 0, "wasm64-core must not match x86-64/arm64/wasm32 path bundles");
+  }
+});
+
+test("prefix match on an ID token cannot outrank an exact Rosetta alias hit even in a large catalog", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-search-alias-rank-"));
+  try {
+    const coreDir = join(tmp, "core-arm64", "fmt_u64_dec@0.0.0");
+    mkdirSync(join(tmp, "core-arm64"), { recursive: true });
+    cpSync(join(ROOT, "catalog/core-arm64/fmt_u64_dec@0.0.0"), coreDir, { recursive: true });
+
+    // Competing bundle whose ID contains token "format", which is a prefix of alias query "formatuint".
+    const competeDir = join(tmp, "demo-arm64", "format_iso_date@0.0.0");
+    mkdirSync(join(tmp, "demo-arm64"), { recursive: true });
+    cpSync(join(ROOT, "catalog/core-arm64/fmt_u64_dec@0.0.0"), competeDir, { recursive: true });
+    const contract = JSON.parse(readFileSync(join(competeDir, "contract.json"), "utf8")) as { id: string };
+    contract.id = "demo-arm64/format_iso_date";
+    writeFileSync(join(competeDir, "contract.json"), JSON.stringify(contract, null, 2) + "\n", "utf8");
+    writeFileSync(
+      join(competeDir, "intent.md"),
+      "# demo-arm64/format_iso_date@0.0.0\n\nFormat an ISO date into ASCII YYYY-MM-DD.\n",
+      "utf8",
+    );
+    const manifest = JSON.parse(readFileSync(join(competeDir, "manifest.json"), "utf8")) as {
+      schema: string;
+      kind?: "routine";
+      id: string;
+      version: string;
+      files: Record<string, string>;
+      bundle_digest: string;
+      tests_digest?: string | null;
+    };
+    manifest.id = "demo-arm64/format_iso_date";
+    const sortedEntries: { path: string; sha256: string }[] = [];
+    for (const rel of Object.keys(manifest.files).sort()) {
+      const buf = readFileSync(join(competeDir, rel));
+      const sha = "sha256:" + createHash("sha256").update(buf).digest("hex");
+      sortedEntries.push({ path: rel, sha256: sha });
+    }
+    const sortedFiles: Record<string, string> = {};
+    for (const e of sortedEntries) sortedFiles[e.path] = e.sha256;
+    manifest.files = sortedFiles;
+    manifest.bundle_digest = computeBundleDigest(sortedEntries, manifest.kind);
+    manifest.tests_digest = computeTestsDigest(sortedEntries);
+    writeFileSync(join(competeDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+    const checkCompete = validateBundleDir(competeDir);
+    assert.equal(checkCompete.ok, true, checkCompete.ok ? "" : JSON.stringify(checkCompete.errors));
+
+    // Inflate corpus size to 602 bundles so df(formatuint)=0 yields a large IDF (> 7.4).
+    const fillerDomain = join(tmp, "filler-arm64");
+    mkdirSync(fillerDomain, { recursive: true });
+    for (let i = 0; i < 600; i++) {
+      const fdir = join(fillerDomain, `noop_${String(i)}@0.0.0`);
+      mkdirSync(join(fdir, "src", "aarch64"), { recursive: true });
+      writeFileSync(join(fdir, "src", "aarch64", "noop.hex"), "c0 03 5f d6\n");
+      writeFileSync(
+        join(fdir, "manifest.json"),
+        JSON.stringify({
+          schema: "zerolang-manifest-v2",
+          kind: "routine",
+          id: `filler-arm64/noop_${String(i)}`,
+          version: "0.0.0",
+          files: {
+            "contract.json": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "intent.md": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "src/aarch64/noop.hex": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          },
+          bundle_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        }),
+      );
+      writeFileSync(
+        join(fdir, "contract.json"),
+        JSON.stringify({
+          schema: "zerolang-contract-v1",
+          id: `filler-arm64/noop_${String(i)}`,
+          version: "0.0.0",
+          target: "linux-aarch64",
+          isa_profile: "zerolang-leaf-arm64-v1",
+          code_bytes: 4,
+        }),
+      );
+      writeFileSync(join(fdir, "intent.md"), `# filler-arm64/noop_${String(i)}@0.0.0\n\nNo-op filler bundle.\n`);
+    }
+
+    const aliasRes = searchCatalog({ catalogDir: tmp, target: "linux-aarch64", query: "formatuint", limit: 5 });
+    assert.equal(aliasRes.ok, true);
+    assert.equal(
+      aliasRes.matches[0]?.id,
+      "core-arm64/fmt_u64_dec",
+      `expected exact alias core-arm64/fmt_u64_dec #1, got ${JSON.stringify(aliasRes.matches.map((m) => [m.id, m.score]))}`,
+    );
+
+    const directRes = searchCatalog({ catalogDir: tmp, target: "linux-aarch64", query: "format", limit: 5 });
+    assert.equal(directRes.ok, true);
+    assert.equal(directRes.matches[0]?.id, "demo-arm64/format_iso_date");
+
+    const exactIdRes = searchCatalog({ catalogDir: tmp, target: "linux-aarch64", query: "format_iso_date", limit: 5 });
+    assert.equal(exactIdRes.ok, true);
+    assert.equal(exactIdRes.matches[0]?.id, "demo-arm64/format_iso_date");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("canonical ID abbreviations keep cli/opt_split_eq ranked #1 on Q06 even when extra split bundles lower idf(split)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-search-q06-rank-"));
+  try {
+    mkdirSync(join(tmp, "cli"), { recursive: true });
+    cpSync(join(ROOT, "catalog/cli/opt_split_eq@0.0.0"), join(tmp, "cli/opt_split_eq@0.0.0"), { recursive: true });
+    cpSync(join(ROOT, "catalog/cli/env_split_eq@0.0.0"), join(tmp, "cli/env_split_eq@0.0.0"), { recursive: true });
+    cpSync(join(ROOT, "catalog/cli/env_key_prefix_match@0.0.0"), join(tmp, "cli/env_key_prefix_match@0.0.0"), {
+      recursive: true,
+    });
+    mkdirSync(join(tmp, "rng"), { recursive: true });
+    cpSync(join(ROOT, "catalog/rng/splitmix64@0.0.0"), join(tmp, "rng/splitmix64@0.0.0"), { recursive: true });
+
+    // Add 30 unrelated split_* bundles to push idf("split") well below idf("key").
+    const splitDomain = join(tmp, "extra");
+    mkdirSync(splitDomain, { recursive: true });
+    for (let i = 0; i < 30; i++) {
+      const sdir = join(splitDomain, `split_line_${String(i)}@0.0.0`);
+      mkdirSync(join(sdir, "x86_64"), { recursive: true });
+      writeFileSync(join(sdir, "x86_64", "code.hex"), "31 c0 c3\n");
+      writeFileSync(
+        join(sdir, "manifest.json"),
+        JSON.stringify({
+          schema: "zerolang-manifest-v1",
+          id: `extra/split_line_${String(i)}`,
+          version: "0.0.0",
+          files: {
+            "contract.json": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "intent.md": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "x86_64/code.hex": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          },
+          bundle_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        }),
+      );
+      writeFileSync(
+        join(sdir, "contract.json"),
+        JSON.stringify({
+          schema: "zerolang-contract-v1",
+          id: `extra/split_line_${String(i)}`,
+          version: "0.0.0",
+          target: "linux-x86_64",
+          isa_profile: "zerolang-leaf-v1",
+          code_bytes: 3,
+        }),
+      );
+      writeFileSync(join(sdir, "intent.md"), `# extra/split_line_${String(i)}@0.0.0\n\nSplit a line buffer on newline.\n`);
+    }
+
+    const res = searchCatalog({
+      catalogDir: tmp,
+      target: "linux-x86_64",
+      profile: "zerolang-leaf-v1",
+      query: "split key=value option equals sign",
+      limit: 5,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(
+      res.matches[0]?.id,
+      "cli/opt_split_eq",
+      `expected cli/opt_split_eq #1 under diluted idf(split), got ${JSON.stringify(res.matches.map((m) => [m.id, m.score]))}`,
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

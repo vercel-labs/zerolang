@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "path-arm64/is_win_drive_abs",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:990a1d46d4c50b15b9cba6bac7eaaab56d06ee3af2d2e8d6b441b218d1168744",
+    "aarch64/proof-card.md": "sha256:b6d7260d8f642e10018fcc7b361ea73d61f5114238667b37ba1fbe211723d491",
+    "contract.json": "sha256:83c5470e78f66fa263a844ab6618b97e380ee787fc5d8c5edf4c42cc8dc4c4b0",
+    "intent.md": "sha256:5b004af1b586b88c2de0a48cf5029911ec64a3d5a4d72e163f3f5bbb6148e2b1",
+    "src/aarch64/is_win_drive_abs.hex": "sha256:0b50b669400b4c8c0616900f7a7ebbbec86c14f492b3dc229e7c4e5f683dc2f0",
+    "tests/public.json": "sha256:79bd58a2356f24b0037143f4658d34801587824fe39a964e3512a294cbee5cf5"
+  },
+  "bundle_digest": "sha256:0927d009f76228b254a38d4a669c5fe809779477a8b2d22bfb62fa0ac44eb271",
+  "tests_digest": "sha256:326a1ec013068e7f825688a8ae10830bcadc6b2b8cb748153b0e0e663b587a76"
+}

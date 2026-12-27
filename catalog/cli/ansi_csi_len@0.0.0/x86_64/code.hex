@@ -1,0 +1,34 @@
+; cli/ansi_csi_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of leading ECMA-48 CSI escape sequence (>=3), or 0
+0000: 48 83 fe 03       ; cmp rsi, 3
+0004: 72 51             ; jb ret_zero
+0006: 0f b6 07          ; movzx eax, byte ptr [rdi]
+0009: 83 f8 1b          ; cmp eax, 0x1b
+000c: 75 49             ; jne ret_zero
+000e: 0f b6 47 01       ; movzx eax, byte ptr [rdi + 1]
+0012: 83 f8 5b          ; cmp eax, 0x5b
+0015: 75 40             ; jne ret_zero
+0017: b9 02 00 00 00    ; mov ecx, 2
+001c: 45 31 c0          ; xor r8d, r8d
+001f: 48 39 f1          ; loop: cmp rcx, rsi
+0022: 73 33             ; jae ret_zero
+0024: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
+0028: 8d 50 c0          ; lea edx, [rax - 0x40]
+002b: 83 fa 3e          ; cmp edx, 0x3e
+002e: 76 22             ; jbe found
+0030: 8d 50 d0          ; lea edx, [rax - 0x30]
+0033: 83 fa 0f          ; cmp edx, 0x0f
+0036: 77 07             ; ja chk_inter
+0038: 45 85 c0          ; test r8d, r8d
+003b: 75 1a             ; jnz ret_zero
+003d: eb 0e             ; jmp next
+003f: 8d 50 e0          ; chk_inter: lea edx, [rax - 0x20]
+0042: 83 fa 0f          ; cmp edx, 0x0f
+0045: 77 10             ; ja ret_zero
+0047: 41 b8 01 00 00 00 ; mov r8d, 1
+004d: 48 ff c1          ; next: inc rcx
+0050: eb cd             ; jmp loop
+0052: 48 8d 41 01       ; found: lea rax, [rcx + 1]
+0056: c3                ; ret
+0057: 31 c0             ; ret_zero: xor eax, eax
+0059: c3                ; ret

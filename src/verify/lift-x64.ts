@@ -743,9 +743,7 @@ function liftAvx2(insn: DecodedInsn, nextOffset: number): LiftedInsn | null {
       let val: IrVecExpr | null = null;
       if (mem !== null && mem.kind === "read") {
         val = { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes: memBytes };
-      } else if (isXmmName(insn.srcReg)) {
-        val = { kind: "vecReg", reg: insn.srcReg as string, width: 128 };
-      } else if (insn.srcReg !== null) {
+      } else if (insn.srcReg !== null && !isXmmName(insn.srcReg)) {
         val = {
           kind: "vecFromGpr",
           expr: { kind: "reg", place: makePlace(insn.srcReg, gprBits, insn.srcSubReg) },
@@ -3574,6 +3572,9 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
         return (insn.memAccess[0] as MemAccess).kind === "write"
           ? `avx2/${op}_${memw}_xmm`
           : `avx2/${op}_xmm_${memw}`;
+      }
+      if (isXmmName(insn.dstReg) && isXmmName(insn.srcReg)) {
+        return null;
       }
       return isXmmName(insn.dstReg) ? `avx2/${op}_xmm_${gpr}` : `avx2/${op}_${gpr}_xmm`;
     }

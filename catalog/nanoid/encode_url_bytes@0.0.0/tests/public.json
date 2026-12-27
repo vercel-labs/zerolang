@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "src": "", "dst": "" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 0 }, "dst": { "buffer": "dst", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "status": 0 }, "post": { "dst": "" } },
+    { "name": "boundary_indices_and_masking", "buffers": { "src": "00191a33343d3e3f407ffeff", "dst": "a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "src": { "buffer": "src", "offset": 0, "len": 12 }, "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "status": 0 }, "post": { "dst": "415a617a30392d5f415f2d5f" } },
+    { "name": "unaligned_canary", "buffers": { "src": "ee00191a33343d3e3f407ffeffdd", "dst": "aa000000000000000000000000bb" }, "params": { "src": { "buffer": "src", "offset": 1, "len": 12 }, "dst": { "buffer": "dst", "offset": 1, "len": 12 }, "len": 12 }, "returns": { "status": 0 }, "post": { "dst": "aa415a617a30392d5f415f2d5fbb" } }
+  ]
+}

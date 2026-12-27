@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "path/has_backslash",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:22ac25b454c1a6828bb17e33e0344bcde30556a1069c840af17785d2e64b68ea",
+    "intent.md": "sha256:51431ce1d5745565f19fa13ccf47b6f23af8337c325b8446f6e40f7b8737969e",
+    "tests/public.json": "sha256:3d167a30c64f307dc2d27ca2a49dc2c8cb47a4593be5dcad681d6ea9b91a314b",
+    "x86_64/code.hex": "sha256:1b3d8253bddc003fd59e4e30c100146e1e44d86b7280c46a5e68574024853076",
+    "x86_64/convention.md": "sha256:bc8894d71ca89a6b8550dbbed56804c27647cd44ec4e5c70d52ee98ee6192e83",
+    "x86_64/proof-card.md": "sha256:03c3b2bc1286c03938a6be9f9e0d5f1de78be8bdb64f21c89ad73c4c1cf30bbb"
+  },
+  "bundle_digest": "sha256:a5cdad66042318610801cdc8897be1089d419ecbaa1b16f17323e6eb90e277b8",
+  "tests_digest": "sha256:3e0f79afc09f4ce6eaf979cc47bf37e09c85d9c53050371fb0a1141824d1759a"
+}

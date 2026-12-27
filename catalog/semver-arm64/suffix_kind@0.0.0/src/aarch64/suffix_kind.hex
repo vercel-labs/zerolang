@@ -1,0 +1,28 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 52 ; movz w3, #0
+0008: 04 00 80 52 ; movz w4, #0
+000c: 5f 00 01 eb ; loop: cmp x2, x1
+0010: 62 02 00 54 ; b.hs done
+0014: 05 68 62 38 ; ldrb w5, [x0, x2]
+0018: bf ac 00 71 ; cmp w5, #0x2b
+001c: 81 00 00 54 ; b.ne not_plus
+0020: 84 00 00 35 ; cbnz w4, set_b2
+0024: 24 00 80 52 ; movz w4, #1
+0028: 0b 00 00 14 ; b next
+002c: 64 00 00 34 ; not_plus: cbz w4, chk_dash
+0030: 44 00 80 52 ; set_b2: movz w4, #2
+0034: 08 00 00 14 ; b next
+0038: bf b4 00 71 ; chk_dash: cmp w5, #0x2d
+003c: 81 00 00 54 ; b.ne chk_pre
+0040: 83 00 00 35 ; cbnz w3, set_p2
+0044: 23 00 80 52 ; movz w3, #1
+0048: 03 00 00 14 ; b next
+004c: 43 00 00 34 ; chk_pre: cbz w3, next
+0050: 43 00 80 52 ; set_p2: movz w3, #2
+0054: 42 04 00 91 ; next: add x2, x2, #1
+0058: ed ff ff 17 ; b loop
+005c: 60 7c 01 53 ; done: lsr w0, w3, #1
+0060: 84 00 1f 12 ; and w4, w4, #2
+0064: 00 00 04 2a ; orr w0, w0, w4
+0068: 00 04 00 12 ; and w0, w0, #3
+006c: c0 03 5f d6 ; ret

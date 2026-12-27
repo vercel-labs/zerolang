@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 0 }, "returns": { "written": 1 }, "post": { "dst": "30a5a5a5" } },
+    { "name": "one", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 1 }, "returns": { "written": 1 }, "post": { "dst": "31a5a5a5" } },
+    { "name": "nine", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 9 }, "returns": { "written": 1 }, "post": { "dst": "39a5a5a5" } },
+    { "name": "ten_a", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 10 }, "returns": { "written": 1 }, "post": { "dst": "61a5a5a5" } },
+    { "name": "fifteen_f", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 15 }, "returns": { "written": 1 }, "post": { "dst": "66a5a5a5" } },
+    { "name": "sixteen_10", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 16 }, "returns": { "written": 2 }, "post": { "dst": "3130a5a5" } },
+    { "name": "db8", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 3512 }, "returns": { "written": 3 }, "post": { "dst": "646238a5" } },
+    { "name": "2001", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 8193 }, "returns": { "written": 4 }, "post": { "dst": "32303031" } },
+    { "name": "fe80", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 65152 }, "returns": { "written": 4 }, "post": { "dst": "66653830" } },
+    { "name": "ffff", "buffers": { "dst": "a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "hextet": 65535 }, "returns": { "written": 4 }, "post": { "dst": "66666666" } }
+  ]
+}

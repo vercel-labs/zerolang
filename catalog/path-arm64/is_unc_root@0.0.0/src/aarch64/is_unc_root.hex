@@ -1,0 +1,42 @@
+; path-arm64/is_unc_root (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if starts with \\server\share or //server/share (non-empty server & share, no NUL anywhere), else 0
+0000: 3f 14 00 f1  ; cmp x1, #5
+0004: a3 04 00 54  ; b.lo fail
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f 70 01 71  ; cmp w2, #0x5c
+0010: 60 00 00 54  ; b.eq sep_ok
+0014: 5f bc 00 71  ; cmp w2, #0x2f
+0018: 01 04 00 54  ; b.ne fail
+001c: 04 04 40 39  ; sep_ok: ldrb w4, [x0, #1]
+0020: 9f 00 02 6b  ; cmp w4, w2
+0024: a1 03 00 54  ; b.ne fail
+0028: 04 08 40 39  ; ldrb w4, [x0, #2]
+002c: 64 03 00 34  ; cbz w4, fail
+0030: 9f 00 02 6b  ; cmp w4, w2
+0034: 20 03 00 54  ; b.eq fail
+0038: 63 00 80 d2  ; movz x3, #3
+003c: 7f 00 01 eb  ; loop: cmp x3, x1
+0040: c2 02 00 54  ; b.hs fail
+0044: 04 68 63 38  ; ldrb w4, [x0, x3]
+0048: 84 02 00 34  ; cbz w4, fail
+004c: 9f 00 02 6b  ; cmp w4, w2
+0050: 60 00 00 54  ; b.eq got_sep
+0054: 63 04 00 91  ; add x3, x3, #1
+0058: f9 ff ff 17  ; b loop
+005c: 63 04 00 91  ; got_sep: add x3, x3, #1
+0060: 7f 00 01 eb  ; cmp x3, x1
+0064: a2 01 00 54  ; b.hs fail
+0068: 04 68 63 38  ; ldrb w4, [x0, x3]
+006c: 64 01 00 34  ; cbz w4, fail
+0070: 9f 00 02 6b  ; cmp w4, w2
+0074: 20 01 00 54  ; b.eq fail
+0078: 63 04 00 91  ; nul_loop: add x3, x3, #1
+007c: 7f 00 01 eb  ; cmp x3, x1
+0080: 82 00 00 54  ; b.hs ok
+0084: 04 68 63 38  ; ldrb w4, [x0, x3]
+0088: 84 00 00 34  ; cbz w4, fail
+008c: fb ff ff 17  ; b nul_loop
+0090: 20 00 80 d2  ; ok: movz x0, #1
+0094: c0 03 5f d6  ; ret
+0098: 00 00 80 d2  ; fail: movz x0, #0
+009c: c0 03 5f d6  ; ret

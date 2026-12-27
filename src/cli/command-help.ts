@@ -146,6 +146,13 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
       "                                          verify a structural and offset fingerprint against a host .wasm module (read-only)",
     ],
   ],
+  [
+    "catalog dependents",
+    [
+      "  zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact | --json]",
+      "                                          list direct and transitive catalog bundles depending on a bundle or digest",
+    ],
+  ],
 ]);
 
 function isKnownTopCommand(cmd: string): boolean {
@@ -280,7 +287,8 @@ function formatCommandHelp(displayKey: string, lookupKey: string, wantsJson: boo
     lookupKey === "catalog" ||
     lookupKey === "catalog search" ||
     lookupKey === "catalog show" ||
-    lookupKey === "catalog place"
+    lookupKey === "catalog place" ||
+    lookupKey === "catalog dependents"
   ) {
     outLines.push(
       "Catalog discovery (when --catalog-dir is omitted): ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog.",

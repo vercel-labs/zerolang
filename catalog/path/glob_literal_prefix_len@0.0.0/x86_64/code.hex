@@ -1,0 +1,19 @@
+; path/glob_literal_prefix_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = pat, rsi = len -> rax = byte offset of first glob metachar (*, ?, [, \, {), or len if none
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; loop: cmp rax, rsi
+0005: 73 22       ; jae done
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 2a    ; cmp ecx, 0x2a
+000e: 74 19       ; je done
+0010: 83 f9 3f    ; cmp ecx, 0x3f
+0013: 74 14       ; je done
+0015: 83 f9 5b    ; cmp ecx, 0x5b
+0018: 74 0f       ; je done
+001a: 83 f9 5c    ; cmp ecx, 0x5c
+001d: 74 0a       ; je done
+001f: 83 f9 7b    ; cmp ecx, 0x7b
+0022: 74 05       ; je done
+0024: 48 ff c0    ; inc rax
+0027: eb d9       ; jmp loop
+0029: c3          ; done: ret

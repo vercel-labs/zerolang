@@ -1,0 +1,11 @@
+0000: e1 fd 94 d2 ; movz x1, #0xa7ef
+0004: c1 78 a9 f2 ; movk x1, #0x4bc6, lsl #16
+0008: e1 26 d1 f2 ; movk x1, #0x8937, lsl #32
+000c: 21 08 e0 f2 ; movk x1, #0x0041, lsl #48
+0010: 1f 00 01 eb ; cmp x0, x1
+0014: 88 00 00 54 ; b.hi sat
+0018: 02 7d 80 d2 ; movz x2, #1000
+001c: 00 7c 02 9b ; mul x0, x0, x2
+0020: 02 00 00 14 ; b done
+0024: 00 00 80 92 ; sat: movn x0, #0
+0028: c0 03 5f d6 ; done: ret

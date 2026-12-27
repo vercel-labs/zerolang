@@ -1,0 +1,7 @@
+0000: 8b 07                ; mov eax, dword ptr [rdi]
+0002: 85 c0                ; test eax, eax
+0004: 74 06                ; je ret_0
+0006: b8 01 00 00 00       ; mov eax, 1
+000b: c3                   ; ret
+000c: 31 c0                ; ret_0: xor eax, eax
+000e: c3                   ; ret

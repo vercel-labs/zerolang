@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_0_0_0_0", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 0 }, "returns": { "written": 7 }, "post": { "dst": "302e302e302e30a5a5a5a5a5a5a5a5" } },
+    { "name": "loopback_127_0_0_1", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 2130706433 }, "returns": { "written": 9 }, "post": { "dst": "3132372e302e302e31a5a5a5a5a5a5" } },
+    { "name": "ten_twenty_thirty_forty", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 169090600 }, "returns": { "written": 11 }, "post": { "dst": "31302e32302e33302e3430a5a5a5a5" } },
+    { "name": "lan_192_168_1_1", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 3232235777 }, "returns": { "written": 11 }, "post": { "dst": "3139322e3136382e312e31a5a5a5a5" } },
+    { "name": "max_255_255_255_255", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 4294967295 }, "returns": { "written": 15 }, "post": { "dst": "3235352e3235352e3235352e323535" } },
+    { "name": "boundaries_100_99_9_10", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 1684211978 }, "returns": { "written": 11 }, "post": { "dst": "3130302e39392e392e3130a5a5a5a5" } },
+    { "name": "boundaries_200_109_209_199", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 3362640327 }, "returns": { "written": 15 }, "post": { "dst": "3230302e3130392e3230392e313939" } },
+    { "name": "small_1_2_3_4", "buffers": { "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "ipv4_be32": 16909060 }, "returns": { "written": 7 }, "post": { "dst": "312e322e332e34a5a5a5a5a5a5a5a5" } }
+  ]
+}

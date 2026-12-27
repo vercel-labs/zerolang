@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "dns/name_eq_ci",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2125266639f8759443ecc356a60af0f96d854767a8b1691071e386ac11b910ff",
+    "intent.md": "sha256:b0a775b8400ebac9821e08e349dba6a9373b8ac2d796c5433db9ef624510484c",
+    "tests/public.json": "sha256:7d49fc971e2a644585339ecc088e3f971ed821ff8ee458b2cfefd59a75e633e3",
+    "x86_64/code.hex": "sha256:c1d3745837a8dbf23aed7085b23e1e1082ea13d6aa9dac39db6642aa705d9ef8",
+    "x86_64/convention.md": "sha256:67ae374ce5457b7cb7e1008a03d92fb348250ab33a60762959b2ff81ff3711d9",
+    "x86_64/proof-card.md": "sha256:632a9e95d39c170691a4d5c6ed4c8a5c22bb59d3908350e8778636869a931d7c"
+  },
+  "bundle_digest": "sha256:0a76023dd5bb8e9c49def9551947876ff9ca9186f493a40c6e69f573554bb153",
+  "tests_digest": "sha256:07602b59d672e19befa04c69e7b59bce0cfac1a80d761ffdb218c23db6e72156"
+}

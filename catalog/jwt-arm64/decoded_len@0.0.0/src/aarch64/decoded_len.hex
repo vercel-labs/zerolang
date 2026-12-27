@@ -1,0 +1,13 @@
+; jwt-arm64/decoded_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b64url_len (0..max_input_bytes) -> x0 = exact decoded byte length of unpadded Base64URL, or -1 if len % 4 == 1
+0000: 01 04 40 92  ; and x1, x0, #3
+0004: 3f 04 00 f1  ; cmp x1, #1
+0008: e0 00 00 54  ; b.eq fail
+000c: 02 fc 42 d3  ; lsr x2, x0, #2
+0010: 40 04 02 8b  ; add x0, x2, x2, lsl #1
+0014: 61 00 00 b4  ; cbz x1, done
+0018: 21 04 00 d1  ; sub x1, x1, #1
+001c: 00 00 01 8b  ; add x0, x0, x1
+0020: c0 03 5f d6  ; done: ret
+0024: 00 00 80 92  ; fail: movn x0, #0
+0028: c0 03 5f d6  ; ret

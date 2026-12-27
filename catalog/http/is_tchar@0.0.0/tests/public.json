@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "space_0x20", "buffers": {}, "params": { "byte": 32 }, "returns": { "is_tchar": 0 } },
+    { "name": "bang_0x21", "buffers": {}, "params": { "byte": 33 }, "returns": { "is_tchar": 1 } },
+    { "name": "dquote_0x22", "buffers": {}, "params": { "byte": 34 }, "returns": { "is_tchar": 0 } },
+    { "name": "hash_0x23", "buffers": {}, "params": { "byte": 35 }, "returns": { "is_tchar": 1 } },
+    { "name": "squote_0x27", "buffers": {}, "params": { "byte": 39 }, "returns": { "is_tchar": 1 } },
+    { "name": "lparen_0x28", "buffers": {}, "params": { "byte": 40 }, "returns": { "is_tchar": 0 } },
+    { "name": "star_0x2a", "buffers": {}, "params": { "byte": 42 }, "returns": { "is_tchar": 1 } },
+    { "name": "comma_0x2c", "buffers": {}, "params": { "byte": 44 }, "returns": { "is_tchar": 0 } },
+    { "name": "hyphen_0x2d", "buffers": {}, "params": { "byte": 45 }, "returns": { "is_tchar": 1 } },
+    { "name": "slash_0x2f", "buffers": {}, "params": { "byte": 47 }, "returns": { "is_tchar": 0 } },
+    { "name": "digit_0_0x30", "buffers": {}, "params": { "byte": 48 }, "returns": { "is_tchar": 1 } },
+    { "name": "colon_0x3a", "buffers": {}, "params": { "byte": 58 }, "returns": { "is_tchar": 0 } },
+    { "name": "at_0x40", "buffers": {}, "params": { "byte": 64 }, "returns": { "is_tchar": 0 } },
+    { "name": "upper_A_0x41", "buffers": {}, "params": { "byte": 65 }, "returns": { "is_tchar": 1 } },
+    { "name": "lbracket_0x5b", "buffers": {}, "params": { "byte": 91 }, "returns": { "is_tchar": 0 } },
+    { "name": "caret_0x5e", "buffers": {}, "params": { "byte": 94 }, "returns": { "is_tchar": 1 } },
+    { "name": "lbrace_0x7b", "buffers": {}, "params": { "byte": 123 }, "returns": { "is_tchar": 0 } },
+    { "name": "pipe_0x7c", "buffers": {}, "params": { "byte": 124 }, "returns": { "is_tchar": 1 } },
+    { "name": "tilde_0x7e", "buffers": {}, "params": { "byte": 126 }, "returns": { "is_tchar": 1 } },
+    { "name": "del_0x7f", "buffers": {}, "params": { "byte": 127 }, "returns": { "is_tchar": 0 } }
+  ]
+}

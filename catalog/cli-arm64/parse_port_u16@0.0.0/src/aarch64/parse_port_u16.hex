@@ -1,0 +1,27 @@
+; cli-arm64/parse_port_u16 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = arg, x1 = len -> x0 = TCP/UDP port in 1..65535, or -1 if invalid
+0000: e1 02 00 b4  ; cbz x1, invalid
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 03 00 80 d2  ; movz x3, #0
+000c: e5 ff 9f d2  ; movz x5, #0xffff
+0010: 7f 00 01 eb  ; loop: cmp x3, x1
+0014: a2 01 00 54  ; b.hs done
+0018: 04 68 63 38  ; ldrb w4, [x0, x3]
+001c: 84 c0 00 51  ; sub w4, w4, #0x30
+0020: 9f 24 00 71  ; cmp w4, #9
+0024: c8 01 00 54  ; b.hi invalid
+0028: 46 f0 7d d3  ; lsl x6, x2, #3
+002c: c6 00 02 8b  ; add x6, x6, x2
+0030: c6 00 02 8b  ; add x6, x6, x2
+0034: c2 00 04 8b  ; add x2, x6, x4
+0038: 5f 00 05 eb  ; cmp x2, x5
+003c: 08 01 00 54  ; b.hi invalid
+0040: 63 04 00 91  ; add x3, x3, #1
+0044: f3 ff ff 17  ; b loop
+0048: a2 00 00 b4  ; done: cbz x2, invalid
+004c: 5f 00 05 eb  ; cmp x2, x5
+0050: 68 00 00 54  ; b.hi invalid
+0054: e0 03 02 aa  ; mov x0, x2
+0058: c0 03 5f d6  ; ret
+005c: 00 00 80 92  ; invalid: movn x0, #0
+0060: c0 03 5f d6  ; ret
