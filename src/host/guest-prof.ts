@@ -322,8 +322,11 @@ export function runArm64ProfileEmu(
   });
   const startMs = Date.now();
   const deadline = startMs + limits.timeoutMs;
+  const cpuBudgetUs = limits.cpuMs * 1000;
+  const cpuStart = process.cpuUsage();
+  const SIGXCPU = 24;
   const mem = new EmuMemory(limits.rssBytes);
-  mem.deadlineMs = deadline;
+  mem.deadlineMs = Math.min(deadline, startMs + limits.cpuMs);
 
   const stackSize = req.stackBytes ?? 256 * 1024;
   const stackBase = 0x30000000;
@@ -428,9 +431,19 @@ export function runArm64ProfileEmu(
   const MAX_INSNS = 5_000_000;
 
   for (let iter = 0; iter < MAX_INSNS; iter++) {
-    if ((iter & 0x3ff) === 0 && Date.now() >= deadline) {
-      outcome = "timeout";
-      break;
+    if ((iter & 0x3ff) === 0) {
+      if (Date.now() >= deadline) {
+        outcome = "timeout";
+        break;
+      }
+      if (cpuBudgetUs > 0) {
+        const spent = process.cpuUsage(cpuStart);
+        if (spent.user + spent.system >= cpuBudgetUs) {
+          outcome = "timeout";
+          signal = SIGXCPU;
+          break;
+        }
+      }
     }
     const curPc = cpu.getPc();
     if (instructions % sampleEvery === 0 && samples.length < maxSamples) {

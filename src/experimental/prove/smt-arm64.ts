@@ -276,12 +276,26 @@ type Arm64SymState = {
   visitedInsns: number[];
   takenArms: ProofPathArm[];
   armPrefixes: RecordedArm64ArmPrefix[];
+  approxArms: ProofPathArm[];
+  overApproximated: boolean;
+  exactSnapshot: { declCount: number; defCount: number; pathLen: number } | null;
   nextSym: { n: number };
   termBudget: { remaining: number };
   termCache: Map<string, string>;
   allowFp?: boolean;
   fpRoundingMode?: FpRoundingMode;
 };
+
+function markArm64OverApproximated(st: Arm64SymState): void {
+  if (!st.overApproximated) {
+    st.exactSnapshot = {
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathLen: st.path.length,
+    };
+    st.overApproximated = true;
+  }
+}
 
 function chargeChars(budget: { remaining: number }, chars: number): boolean {
   budget.remaining -= chars;
@@ -385,6 +399,9 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
     armPrefixes: st.armPrefixes.slice(),
+    approxArms: st.approxArms.slice(),
+    overApproximated: st.overApproximated,
+    exactSnapshot: st.exactSnapshot,
     nextSym: st.nextSym,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
@@ -450,6 +467,9 @@ function freshState(
       visitedInsns: [],
       takenArms: [],
       armPrefixes: [],
+      approxArms: [],
+      overApproximated: false,
+      exactSnapshot: null,
       nextSym,
       termBudget,
       termCache: new Map<string, string>(),
@@ -1117,6 +1137,7 @@ function applyArm64CalleeSummary(
   siteOffset: number,
   preCallSink: Arm64PreCallObligation[],
 ): { ok: true } | { ok: false; code: string; message: string } {
+  markArm64OverApproximated(st);
   // Non-tail `bl` writes `x30` (LR) with the return address BEFORE entering the callee,
   // so callee preconditions, implicit param checks, and `__pre_x30`/`__pre_w30` snapshots
   // observe BL's new LR rather than the caller's old LR (and omitting LR save/restore is
@@ -1449,25 +1470,33 @@ function stepBranchSystem(
     const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
-    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
-    stTaken.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: takenArm,
-      declCount: stTaken.decls.length,
-      defCount: stTaken.defs.length,
-      pathSnapshot: stTaken.path.slice(),
-    });
+    if (!stTaken.overApproximated) {
+      stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+      stTaken.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: takenArm,
+        declCount: stTaken.decls.length,
+        defCount: stTaken.defs.length,
+        pathSnapshot: stTaken.path.slice(),
+      });
+    } else {
+      stTaken.approxArms.push({ image_offset: ins.offset, arm: takenArm });
+    }
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
-    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
-    stFall.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 0,
-      declCount: stFall.decls.length,
-      defCount: stFall.defs.length,
-      pathSnapshot: stFall.path.slice(),
-    });
+    if (!stFall.overApproximated) {
+      stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+      stFall.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 0,
+        declCount: stFall.decls.length,
+        defCount: stFall.defs.length,
+        pathSnapshot: stFall.path.slice(),
+      });
+    } else {
+      stFall.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    }
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -1488,25 +1517,33 @@ function stepBranchSystem(
     const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
-    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
-    stTaken.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: takenArm,
-      declCount: stTaken.decls.length,
-      defCount: stTaken.defs.length,
-      pathSnapshot: stTaken.path.slice(),
-    });
+    if (!stTaken.overApproximated) {
+      stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+      stTaken.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: takenArm,
+        declCount: stTaken.decls.length,
+        defCount: stTaken.defs.length,
+        pathSnapshot: stTaken.path.slice(),
+      });
+    } else {
+      stTaken.approxArms.push({ image_offset: ins.offset, arm: takenArm });
+    }
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
-    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
-    stFall.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 0,
-      declCount: stFall.decls.length,
-      defCount: stFall.defs.length,
-      pathSnapshot: stFall.path.slice(),
-    });
+    if (!stFall.overApproximated) {
+      stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+      stFall.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 0,
+        declCount: stFall.decls.length,
+        defCount: stFall.defs.length,
+        pathSnapshot: stFall.path.slice(),
+      });
+    } else {
+      stFall.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    }
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -1517,32 +1554,41 @@ function stepBranchSystem(
     if (ins.branchTarget === null) return unmodeled(ins);
     const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     if ((condIdx & 0xe) === 0xe) {
-      st.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+      if (!st.overApproximated) st.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+      else st.approxArms.push({ image_offset: ins.offset, arm: takenArm });
       st.loc = { kind: "at", offset: ins.branchTarget };
       return { ok: true, next: [st] };
     }
     const cExpr = bindBool(st, evalArm64CondIdx(st, condIdx));
     const stTaken = cloneState(st);
     stTaken.path.push(cExpr);
-    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
-    stTaken.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: takenArm,
-      declCount: stTaken.decls.length,
-      defCount: stTaken.defs.length,
-      pathSnapshot: stTaken.path.slice(),
-    });
+    if (!stTaken.overApproximated) {
+      stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+      stTaken.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: takenArm,
+        declCount: stTaken.decls.length,
+        defCount: stTaken.defs.length,
+        pathSnapshot: stTaken.path.slice(),
+      });
+    } else {
+      stTaken.approxArms.push({ image_offset: ins.offset, arm: takenArm });
+    }
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push("(not " + cExpr + ")");
-    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
-    stFall.armPrefixes.push({
-      image_offset: ins.offset,
-      arm: 0,
-      declCount: stFall.decls.length,
-      defCount: stFall.defs.length,
-      pathSnapshot: stFall.path.slice(),
-    });
+    if (!stFall.overApproximated) {
+      stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+      stFall.armPrefixes.push({
+        image_offset: ins.offset,
+        arm: 0,
+        declCount: stFall.decls.length,
+        defCount: stFall.defs.length,
+        pathSnapshot: stFall.path.slice(),
+      });
+    } else {
+      stFall.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    }
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -2422,6 +2468,7 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         return ci === undefined ? null : evalArm64CondIdx(st, ci);
       },
       freshBv: (w, constraint) => {
+        markArm64OverApproximated(st);
         const sym = "arm64_fpnan_" + String(st.nextSym.n);
         st.nextSym.n += 1;
         const decl = "(declare-const " + sym + " (_ BitVec " + String(w) + "))";
@@ -4104,8 +4151,10 @@ function runAcyclic(
       };
     }
     if (item.steps > 0 && stopOffsets.has(off)) {
-      st.visitedInsns.push(off);
-      if (st.path.length === 0) unconditionalInsns.push(off);
+      if (!st.overApproximated) {
+        st.visitedInsns.push(off);
+        if (st.path.length === 0) unconditionalInsns.push(off);
+      }
       exits.push(st);
       continue;
     }
@@ -4131,8 +4180,10 @@ function runAcyclic(
         message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
-    st.visitedInsns.push(off);
-    if (st.path.length === 0) unconditionalInsns.push(off);
+    if (!st.overApproximated) {
+      st.visitedInsns.push(off);
+      if (st.path.length === 0) unconditionalInsns.push(off);
+    }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
     const word = readArm64Word(codeBytes, off);
@@ -4830,6 +4881,7 @@ export function emitArm64ProofVcs(
 
   // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
   // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, safety, entry, AND cutpoint) inherits them.
+  const preHasFpNanApprox = entry.st.decls.length > 0;
   for (let i = 0; i < entry.st.decls.length; i++) baseHeader.push(entry.st.decls[i] as string);
   for (let i = 0; i < entry.st.path.length; i++) preAsserts.push(entry.st.path[i] as string);
   entry.st.decls.length = 0;
@@ -5578,6 +5630,7 @@ export function emitArm64ProofVcs(
     for (let ei = 0; ei < rc.exits.length; ei++) {
       const ex = rc.exits[ei] as Arm64SymState;
       for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+      for (let ai = 0; ai < ex.approxArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
     }
   }
   const entryPaths: EntryWitnessPathRecord[] = [];
@@ -5585,10 +5638,17 @@ export function emitArm64ProofVcs(
   const seenPrefixKeys = new Set<string>();
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
-    const qRes = buildArm64EntryWitnessQuery(ex.decls, ex.defs, ex.path);
+    for (let ai = 0; ai < ex.approxArms.length; ai++) {
+      mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
+    }
+    const snap = ex.exactSnapshot;
+    const eDecls = snap !== null ? ex.decls.slice(0, snap.declCount) : ex.decls;
+    const eDefs = snap !== null ? ex.defs.slice(0, snap.defCount) : ex.defs;
+    const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
+    const qRes = buildArm64EntryWitnessQuery(eDecls, eDefs, ePath);
     if (!qRes.ok) return qRes;
     const smt2 = qRes.smt2;
-    if (ex.path.length > 0 && smt2 === null) {
+    if (ePath.length > 0 && smt2 === null) {
       for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
       continue;
     }
@@ -5596,7 +5656,7 @@ export function emitArm64ProofVcs(
       insns: ex.visitedInsns,
       arms: ex.takenArms,
       smt2,
-      truncatedByApprox: false,
+      truncatedByApprox: snap !== null,
     });
     for (let pi = 0; pi < ex.armPrefixes.length; pi++) {
       const ap = ex.armPrefixes[pi]!;
@@ -5616,15 +5676,17 @@ export function emitArm64ProofVcs(
       }
     }
   }
-  const pathCoveragePlan: EntryWitnessPlan = {
-    offsetsAreAbsolute: false,
-    unconditionalInsns: entryRun.unconditionalInsns,
-    entryPaths,
-    selectArmQueries: [],
-    armPrefixQueries,
-    allBranchArms,
-    mayReachViaCutpointOrApprox,
-  };
+  const pathCoveragePlan: EntryWitnessPlan | null = preHasFpNanApprox
+    ? null
+    : {
+        offsetsAreAbsolute: false,
+        unconditionalInsns: entryRun.unconditionalInsns,
+        entryPaths,
+        selectArmQueries: [],
+        armPrefixQueries,
+        allBranchArms,
+        mayReachViaCutpointOrApprox,
+      };
 
   const setHash = createHash("sha256");
   for (let i = 0; i < vcs.length; i++) {
