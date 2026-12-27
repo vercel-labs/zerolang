@@ -7,9 +7,9 @@
     "intent.md": "sha256:0cda8d092f0bbe921c3824dc91bb7df71c3a20c119df6f60e0c36dfc4bce14eb",
     "tests/public.json": "sha256:8f31306574a06a81157d7094d67ba9ae821e15efcdeedd6dd0d700d2e8abb482",
     "x86_64/code.hex": "sha256:13a0e117b07fdf273dec4ce71bcd28b104e88ee7b75451ccdf744172c7cd6770",
-    "x86_64/convention.md": "sha256:4e2bb90b3860d369f01f3862ad76f986117a66b72a633aad8732a1cb512ecd40",
+    "x86_64/convention.md": "sha256:9f8c345e3139c441ee7c317af4de7d7d7ccc0d66a053b9f1991bead4a9fb8c4a",
     "x86_64/proof-card.md": "sha256:a3bd6d5a3a789dea2748f3737a634f6f6d5c9756045097d617b3b1efa8f1aa91"
   },
-  "bundle_digest": "sha256:333d0fc7a9ab0c3bbb60d087155962a94ecf679789cc82649d2d708c7ea88ffb",
+  "bundle_digest": "sha256:c0655ce1ec176ac9155054eec1f913e6e973dc558e0b8e6a0886ad0c2b771753",
   "tests_digest": "sha256:f6baf96856dcdd0a60596c9c9bf3e03d20c101b9c1d5280b34e7cebe77157a10"
 }

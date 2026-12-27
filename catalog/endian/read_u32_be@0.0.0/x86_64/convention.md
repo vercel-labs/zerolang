@@ -2,4 +2,4 @@
 
 - `rdi`: non-null readable pointer (`span_bytes >= 4`, `align >= 1`).
 - Returns unsigned 32-bit big-endian integer zero-extended in `rax`.
-- Clobbers: rax. Preserves all callee-saved and remaining caller-saved GPRs.
+- Clobbers: rax, rdx, flags. Preserves: rbx, rbp, rsp, r12, r13, r14, r15, rcx, rsi, rdi, r8, r9, r10, r11.
