@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
@@ -527,4 +528,51 @@ jobs:
           # head invocation on normal auto-discovery.
           ZERO_CATALOG_DIR="$BASE_DIR/catalog" node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --write-baseline /tmp/base-hex.json >/dev/null
           ZERO_CATALOG_DIR="$BASE_DIR/catalog" node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
+
+  catalog-verify:
+    name: Verify (catalog in-process shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build guest-exec helper
+        run: pnpm run build:guest
+
+      - name: Reconcile catalog verify shards
+        if: matrix.shard == 1
+        run: pnpm run test:catalog:verify:reconcile
+
+      - name: Restore catalog verify digest cache
+        uses: actions/cache@v4
+        with:
+          path: .zerolang-catalog-verify-cache
+          key: catalog-verify-v1-s${{ matrix.shard }}-${{ hashFiles('src/arch/**/*.ts', 'src/catalog/**/*.ts', 'src/verify/**/*.ts', 'src/wasm/**/*.ts', 'src/xplat/**/*.ts') }}-${{ hashFiles('catalog/**/manifest.json') }}
+          restore-keys: |
+            catalog-verify-v1-s${{ matrix.shard }}-${{ hashFiles('src/arch/**/*.ts', 'src/catalog/**/*.ts', 'src/verify/**/*.ts', 'src/wasm/**/*.ts', 'src/xplat/**/*.ts') }}-
+
+      - name: Run sharded in-process catalog verification
+        run: node scripts/catalog-verify-shard.ts --shard ${{ matrix.shard }} --shards 4 --cache-dir .zerolang-catalog-verify-cache --json > /tmp/catalog-verify-shard.json && node -e 'const r = JSON.parse(require("node:fs").readFileSync("/tmp/catalog-verify-shard.json","utf8")); console.log({ ok: r.ok, shard: r.shard, shards: r.shards, verified: r.verified, cached: r.cached, failed: r.failed, elapsedMs: r.elapsedMs }); if (!r.ok) process.exit(1);'
           node bench/hex-regression-check.ts --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
