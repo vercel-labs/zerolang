@@ -3,13 +3,13 @@
   "id": "dns/compression_ptr_off",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:03f9d9c3496ca6de445c4716abd6d319edaa428da96798cc6ff2a61c31c5f57f",
+    "contract.json": "sha256:711583718256d8360242d29d8cbb24b185d803a9b103fc9fa87f706208d7164d",
     "intent.md": "sha256:d00703d78214c34d03c039fb1d4fce64408c9d16c4d36dfb36ea494ef798ed6c",
     "tests/public.json": "sha256:4e99c60dca224753e8efd332f0cfef9eb88c7d4588fe29a857817f9bb079f293",
     "x86_64/code.hex": "sha256:7f5c25e64a1ac864b71a006c512ee3220f25db65971e8a2919e0e8f95b371f2b",
     "x86_64/convention.md": "sha256:bb4acca8c0f8030f4c612809bbe560d3142b4d6c4d3f849c0d599aa5e1a31906",
     "x86_64/proof-card.md": "sha256:bf2e0df94626af8067d73c0adc6cbd9590d2462620d5017eed01885643897854"
   },
-  "bundle_digest": "sha256:e01f1880a24cc69d49262cb3e2fd51d83a42863962317210309e746561e73aa3",
+  "bundle_digest": "sha256:608254f731e60bfcee8ea1ded3baa18bccb3b9d145c65de7e8d004ba43c514e0",
   "tests_digest": "sha256:e909939d3b4098b8a2f8c4963189f877038f9bf4293cc28774923ad4395d6bd9"
 }

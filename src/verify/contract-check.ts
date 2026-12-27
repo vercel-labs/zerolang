@@ -884,11 +884,6 @@ export function checkReturnValue(
     return null;
   }
   const value = returnValue(state, ret.reg, arch);
-  // A range that reaches below zero is outside the domain's value set, so a comparison
-  // there would put a wrapped value against a signed bound. Such a return is unchecked.
-  if (ret.kind === "int" && ret.min < 0) {
-    return null;
-  }
   if (
     ret.kind === "ptr" &&
     ret.nullable &&
@@ -899,6 +894,12 @@ export function checkReturnValue(
     return null;
   }
   if (value.tag === "top") {
+    // A signed return that allows negative values (e.g. -1 / -EINVAL error sentinels)
+    // produces wrapped/untracked values in the non-negative domain, so `top` stays lenient
+    // here while named non-negative values below are strictly checked against declared max.
+    if (ret.kind === "int" && ret.min < 0) {
+      return null;
+    }
     // An unknown 64-bit value only satisfies a full unsigned 64-bit return with no
     // parameter upper bound. Any bounded return (including 32-bit or profile.max_tracked)
     // must fail closed.
@@ -936,6 +937,9 @@ export function checkReturnValue(
       return null;
     }
     if (!isInt(value)) {
+      if (ret.min < 0) {
+        return null;
+      }
       return refuse(
         "return-value",
         insn,
@@ -946,7 +950,32 @@ export function checkReturnValue(
     const clamp = widthMax(ret.width);
     const declared = limitValue(ret.max, profile);
     const hi = declared < clamp ? declared : clamp;
-    if (value.lo < ret.min || value.hi > hi) {
+    let outOfRange = false;
+    let effectiveHi = value.hi;
+    if (ret.signed && ret.min < 0 && ret.width < 64) {
+      // Narrow signed returns (8/16/32-bit) can carry negative values as two's-complement
+      // unsigned bit patterns inside [2^(W-1), 2^W - 1] in the non-negative domain.
+      const signBit = Math.pow(2, ret.width - 1);
+      const mod = Math.pow(2, ret.width);
+      if (value.hi >= mod) {
+        outOfRange = true;
+      } else if (value.lo >= signBit) {
+        const signedLo = value.lo - mod;
+        const signedHi = value.hi - mod;
+        outOfRange = signedLo < ret.min || signedHi > hi;
+        effectiveHi = signedHi;
+      } else if (value.hi >= signBit) {
+        // Interval straddles the sign bit: non-negative half [value.lo, signBit - 1]
+        // and negative half [-signBit, value.hi - mod].
+        outOfRange = signBit - 1 > hi || -signBit < ret.min;
+        effectiveHi = signBit - 1;
+      } else {
+        outOfRange = value.lo < ret.min || value.hi > hi;
+      }
+    } else {
+      outOfRange = value.lo < ret.min || value.hi > hi;
+    }
+    if (outOfRange) {
       return refuse(
         "return-range-violation",
         insn,
@@ -959,12 +988,12 @@ export function checkReturnValue(
       const paramMin = intParamEntryMin(contract, paramReg);
       const lengthVar = contractLengthVar(contract);
       const isLenParam = lengthVar !== null && lengthVar === paramReg;
-      const provenByMin = paramMin !== null && paramMin >= 0 && value.hi <= paramMin;
-      const provenByLenRel = isLenParam && value.maxMinusLen !== null && value.maxMinusLen <= 0;
-      const provenByLenLo = isLenParam && value.hi <= state.lenLo;
+      const provenByMin = paramMin !== null && paramMin >= 0 && effectiveHi <= paramMin;
+      const provenByLenRel = isLenParam && (effectiveHi <= 0 || (value.maxMinusLen !== null && value.maxMinusLen <= 0));
+      const provenByLenLo = isLenParam && effectiveHi <= state.lenLo;
       const paramPreserved = contract.abi.preserves.indexOf(paramReg) >= 0;
       const liveParam = paramPreserved ? returnValue(state, paramReg, arch) : topVal();
-      const provenByLiveMin = isInt(liveParam) && value.hi <= liveParam.lo;
+      const provenByLiveMin = isInt(liveParam) && effectiveHi <= liveParam.lo;
       if (!provenByMin && !provenByLenRel && !provenByLenLo && !provenByLiveMin) {
         return refuse(
           "return-range-violation",

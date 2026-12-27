@@ -297,6 +297,69 @@ test("a return the analysis cannot name is refused for a narrow range", () => {
   assert.match(result.message, /no value the analysis can name/);
 });
 
+test("a signed return above its declared max is refused", () => {
+  const contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: true, min: -1, max: 63 },
+  ]);
+  // mov eax, 100; ret
+  const result = run("b8 64 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "return-range-violation");
+});
+
+test("a signed return inside its declared max verifies", () => {
+  const contract = contractOf([intParam("rdi", "profile.max_input_bytes")], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: true, min: -1, max: 63 },
+  ]);
+  // test rdi, rdi; jne +8; mov rax, -1; ret; mov eax, 42; ret
+  const result = run("48 85 ff 75 08 48 c7 c0 ff ff ff ff c3 b8 2a 00 00 00 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("narrow signed 8- and 16-bit negative bit patterns verify within declared min and refuse below min", () => {
+  const i8Contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 8, signed: true, min: -1, max: 100 },
+  ]);
+  // mov eax, 0xff (-1 in i8); ret -> verifies
+  const okI8 = run("b8 ff 00 00 00 c3", i8Contract);
+  assert.equal(okI8.ok, true, okI8.message);
+  // mov eax, 0xfe (-2 in i8, below min -1); ret -> refused
+  const badI8 = run("b8 fe 00 00 00 c3", i8Contract);
+  assert.equal(badI8.ok, false);
+  assert.equal(badI8.code, "return-range-violation");
+
+  const i16Contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 16, signed: true, min: -2, max: 1000 },
+  ]);
+  // mov eax, 0xffff (-1 in i16); ret -> verifies
+  const okI16 = run("b8 ff ff 00 00 c3", i16Contract);
+  assert.equal(okI16.ok, true, okI16.message);
+  // mov eax, 0x0500 (1280 > max 1000); ret -> refused
+  const badI16 = run("b8 00 05 00 00 c3", i16Contract);
+  assert.equal(badI16.ok, false);
+  assert.equal(badI16.code, "return-range-violation");
+});
+
+test("negative narrow signed returns satisfy max_param while unguarded positive returns fail closed", () => {
+  const i8MaxParam = contractOf([intParam("rdi", "profile.max_input_bytes")], [
+    { reg: "rax", name: "status", kind: "int", width: 8, signed: true, min: -1, max: 127, max_param: "rdi" },
+  ]);
+  // mov eax, 0xff (-1 in i8 <= rdi >= 0); ret -> verifies
+  const okNeg = run("b8 ff 00 00 00 c3", i8MaxParam);
+  assert.equal(okNeg.ok, true, okNeg.message);
+  // mov eax, 0x05 (+5 not proven <= rdi which may be 0); ret -> refused
+  const badPos = run("b8 05 00 00 00 c3", i8MaxParam);
+  assert.equal(badPos.ok, false);
+  assert.equal(badPos.code, "return-range-violation");
+
+  const i16MaxParam = contractOf([intParam("rdi", "profile.max_input_bytes")], [
+    { reg: "rax", name: "status", kind: "int", width: 16, signed: true, min: -1, max: 1000, max_param: "rdi" },
+  ]);
+  // mov eax, 0xffff (-1 in i16 <= rdi >= 0); ret -> verifies
+  const okNeg16 = run("b8 ff ff 00 00 c3", i16MaxParam);
+  assert.equal(okNeg16.ok, true, okNeg16.message);
+});
+
 // Register discipline.
 test("writing a preserved register is refused", () => {
   const contract = contractOf([], [], {
