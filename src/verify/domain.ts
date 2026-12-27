@@ -2046,6 +2046,31 @@ function joinLenModMasks(
   return out.size > 0 ? out : undefined;
 }
 
+/**
+ * A length-modulus fact says a register holds `L & mask`. `a` carries no more than `b` when every
+ * mask `a` names `b` names with the same value: a dropped mask is strictly weaker information, so it
+ * may never compare equal to (or below) the state that still holds it.
+ */
+function lenModMasksLeq(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): boolean {
+  if (a === undefined || a.size === 0) return true;
+  if (b === undefined || b.size === 0) return false;
+  let ok = true;
+  a.forEach((mask, reg) => {
+    if (b.get(reg) !== mask) ok = false;
+  });
+  return ok;
+}
+
+function equalLenModMasks(
+  a: ReadonlyMap<number, number> | undefined,
+  b: ReadonlyMap<number, number> | undefined,
+): boolean {
+  return lenModMasksLeq(a, b) && lenModMasksLeq(b, a);
+}
+
 function regBoundsLeq(a: readonly RegBound[] | undefined, b: readonly RegBound[] | undefined): boolean {
   if (b === undefined || b.length === 0) return true;
   if (a === undefined || a.length === 0) return false;
@@ -2983,6 +3008,9 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   if (!regBoundsLeq(a.regLeq, b.regLeq)) return false;
   if (!regDiffsLeq(a.regDiffs, b.regDiffs)) return false;
   if (!regSumLenLeq(a.regSumLen, b.regSumLen)) return false;
+  // `stateLeq(a, b)` says `a` carries at least what `b` carries (`regBoundsLeq` returns true for an
+  // empty `b`), so the mask check runs the same direction: every mask of `b` must survive in `a`.
+  if (!lenModMasksLeq(b.lenModMasks, a.lenModMasks)) return false;
   if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
   return true;
 }
@@ -3002,6 +3030,7 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (!equalRegBounds(a.regLeq, b.regLeq)) return false;
   if (!equalRegDiffs(a.regDiffs, b.regDiffs)) return false;
   if (!equalRegSumLen(a.regSumLen, b.regSumLen)) return false;
+  if (!equalLenModMasks(a.lenModMasks, b.lenModMasks)) return false;
   if (!negLenGapLeq(a.negLenGap, b.negLenGap) || !negLenGapLeq(b.negLenGap, a.negLenGap)) return false;
   return true;
 }

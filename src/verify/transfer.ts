@@ -2845,6 +2845,12 @@ export function applyInsn(
     }
     syncWalks(state, called.state, null, callMask, arch);
     establishWalks(called.state, profile, arch, walkHints);
+    // The same registers lose their relations: `regLeq`, `regDiffs`, `regSumLen`, `lenModMasks` and
+    // the negative-gap tracker all describe values the callee just replaced, and a relation that
+    // survives would bound the value the call returned.
+    for (let r = 0; r < 32; r++) {
+      if ((callMask & (1 << r)) !== 0) clearRegRelationsFor(called.state, r);
+    }
     return { ok: true, state: called.state };
   }
 
@@ -3385,6 +3391,8 @@ function syncRegRelations(
                 remReg: g.remReg,
                 maxRem: g.maxRem,
                 slack: ns,
+                // A counter step keeps `v(reg)` unchanged (the slack moves with the counter), so a
+                // marker that described it before the step still describes it after.
                 strictlyNeg: g.strictlyNeg,
               };
             } else {
@@ -3488,14 +3496,18 @@ function syncRegRelations(
       if (counterIdx >= 0) {
         const strictlyNeg = dstBefore.maxMinusLen !== null && dstBefore.maxMinusLen <= -1;
         after.negLenGap = { reg: dstIdx, counter: counterIdx, remReg: -1, maxRem: 0, slack: 0, strictlyNeg };
-        // `sub dstIdx, srcIdx` sets flags identically to `cmp counterIdx, srcIdx` because v_before(dstIdx) === v(counterIdx)
-        // and neither counterIdx nor srcIdx was written.
-        after.flags = {
-          kind: "cmp",
-          width: 64,
-          lhs: { kind: "reg", reg: counterIdx, sub: "full64" },
-          rhs: { kind: "reg", reg: srcIdx, sub: "full64" },
-        };
+        // A form that sets flags makes them identical to `cmp counterIdx, srcIdx`, because
+        // v_before(dstIdx) === v(counterIdx) and neither counterIdx nor srcIdx was written. A form
+        // that sets none (AArch64 plain `sub`) leaves NZCV alone: inventing the comparison here would
+        // overwrite the flags the hardware still holds.
+        if (insn.flagEffect !== "none") {
+          after.flags = {
+            kind: "cmp",
+            width: 64,
+            lhs: { kind: "reg", reg: counterIdx, sub: "full64" },
+            rhs: { kind: "reg", reg: srcIdx, sub: "full64" },
+          };
+        }
       }
       return;
     }
@@ -4210,7 +4222,16 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (pruneDead && lhs.lo >= rhs.hi) {
       return null;
     }
-    if (next.negLenGap !== undefined && lhsReg === next.negLenGap.counter && rhsIsLen) {
+    // `counter < L` proves the saved gap negative only while the tracker records that gap as
+    // `counter + remainder - L`. A non-zero slack (left by a counter step) can make the gap zero
+    // even though the counter is below the length; the remainder itself is checked where the gap is
+    // consumed (`remZero`), so it does not have to be zero here.
+    if (
+      next.negLenGap !== undefined &&
+      lhsReg === next.negLenGap.counter &&
+      rhsIsLen &&
+      next.negLenGap.slack === 0
+    ) {
       next.negLenGap = { ...next.negLenGap, strictlyNeg: true };
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1)) && pruneDead) return null;

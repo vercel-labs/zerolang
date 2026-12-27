@@ -660,7 +660,19 @@ function checkAccess(
     let effIndexName: string | null = access.index;
     const rawBaseIdx = archGprIndex(arch, access.base);
     let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : ({ tag: "top" } as RegVal);
-    if (!isPtr(baseValue) && access.scale === 1 && !access.indexSigned32 && access.index !== null) {
+    // The swap below reads the index's *whole* register value, so it is only meaningful when the
+    // operand names that whole register. A W-register index (AArch64 `[xN, wM, uxtw]`, or any other
+    // narrowing/extending form) carries only the low 32 bits: swapping there would prove an access
+    // against the full X pointer the hardware never formed.
+    const indexIsWholeRegister =
+      access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+    if (
+      !isPtr(baseValue) &&
+      access.scale === 1 &&
+      !access.indexSigned32 &&
+      access.index !== null &&
+      indexIsWholeRegister
+    ) {
       const rawIdxIdx = archGprIndex(arch, access.index);
       const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : ({ tag: "top" } as RegVal);
       if (isPtr(rawIdxVal) && isInt(baseValue)) {
