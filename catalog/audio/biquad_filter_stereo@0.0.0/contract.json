@@ -80,7 +80,7 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": 1048576
+        "max": "profile.max_copy_bytes"
       }
     ],
     "returns": [
@@ -91,7 +91,7 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": 1048576
+        "max": "profile.max_copy_bytes"
       }
     ],
     "clobbers": [

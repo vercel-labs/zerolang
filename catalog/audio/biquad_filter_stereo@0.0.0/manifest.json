@@ -3,13 +3,13 @@
   "id": "audio/biquad_filter_stereo",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:8a6998c236172d5b4578208e197b759058ab9bd3b64139f87ea4fdc06420b14d",
+    "contract.json": "sha256:87e6f29fdb71234c835511d60c9d013b9c9642576b1229475ec436eed76b9d53",
     "intent.md": "sha256:ff0d3fb78dfebe5376608cb88c93612e089eff0cd62cbb10935031d897cc997b",
     "tests/public.json": "sha256:e992563dc0ac06c4736354ed5b0f44a36914a4ba23431af8e08fffdc52260828",
     "x86_64/code.hex": "sha256:a1e88ab97d39070a066466af12fd2d34f6a4ab2ef3325e52ff5d81dee8330c4f",
     "x86_64/convention.md": "sha256:e2a9fcf72ba249d151599814e10ea2a96b826a97e8e466a07c17f189a6218ffe",
     "x86_64/proof-card.md": "sha256:88317a9de6145bf4f25a79155bccc67fd491bf40aec4b2e66d8ac32c7e907d38"
   },
-  "bundle_digest": "sha256:9f1e7d95915bc927894807999973ad7aac74f307df8e1ee90b5fd4bc8ac37d57",
+  "bundle_digest": "sha256:d1cfb3679cfe09200412fd88d476006e4bcc6969ec513e428828580987005878",
   "tests_digest": "sha256:c6526fcbe5a44c57073ec661c1fd40620dd7fd6ed7ccd9b03fb480a9f052e0ac"
 }
