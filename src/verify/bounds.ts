@@ -784,7 +784,27 @@ function checkAccess(
       const guardedByRelative =
         offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
       if (!guardedByLength && !guardedByRelative) {
-        return "this access is not proven to stay inside the region's declared span";
+        // The access is inside the region's declared max span (checked above) but
+        // neither the region's proven length (`region.lenLo`) nor a relation to the
+        // length variable rules it inside. Name the offending byte offset and the
+        // span the length is declared over, so an agent fixing the routine knows
+        // which guard is missing.
+        const reach = offHi + access.width;
+        return (
+          "this access reaches byte " +
+          String(reach) +
+          " (offset " +
+          String(offHi) +
+          "+" +
+          String(access.width) +
+          ") of region \"" +
+          candidateBase +
+          "\", which its declared length span (" +
+          String(region.lenLo) +
+          ".." +
+          String(region.lenHi) +
+          " bytes) is not proven to cover"
+        );
       }
     }
   }

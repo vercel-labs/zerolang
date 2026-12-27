@@ -188,6 +188,8 @@ export type IrVecExpr =
   | { kind: "vecBroadcastGpr"; width: IrVecWidth; laneBits: 8 | 32 | 64; val: IrExpr }
   /** Zero-extends packed 16-bit lanes in the low half of `a` to 32-bit lanes (`vpmovzxwd`). */
   | { kind: "vecZxwd"; width: IrVecWidth; a: IrVecExpr }
+  /** Unsigned-byte × signed-byte 4-way dot-product accumulate into 32-bit lanes (`vpdpbusd`). */
+  | { kind: "vecDpbusd"; width: IrVecWidth; acc: IrVecExpr; a: IrVecExpr; b: IrVecExpr }
   /** Takes the low (`high: false`) or high (`high: true`) 128 bits of a 256-bit vector. */
   | { kind: "vecExtract128"; a: IrVecExpr; high: boolean };
 

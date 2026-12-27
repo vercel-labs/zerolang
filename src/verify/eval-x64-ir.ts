@@ -1096,6 +1096,25 @@ function evalVecExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: 
       }
       return out;
     }
+    case "vecDpbusd": {
+      const acc = evalVecExpr(state, tmps, expr.acc);
+      const a = evalVecExpr(state, tmps, expr.a);
+      const b = evalVecExpr(state, tmps, expr.b);
+      if (acc === null || a === null || b === null) return null;
+      const words = vecWordCount(expr.width);
+      const out = new Uint32Array(16);
+      for (let i = 0; i < words; i++) {
+        let sum = acc[i]! | 0;
+        const base = i * 4;
+        for (let k = 0; k < 4; k++) {
+          const u = vecByte(a, base + k);
+          const s = (vecByte(b, base + k) << 24) >> 24;
+          sum = (sum + u * s) | 0;
+        }
+        out[i] = sum >>> 0;
+      }
+      return out;
+    }
     case "vecExtract128": {
       const a = evalVecExpr(state, tmps, expr.a);
       if (a === null) return null;

@@ -624,8 +624,8 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const reg = asString(objGet(obj, "reg"));
     const hex = asString(objGet(obj, "hex"));
     if (reg === null || reg.length === 0) return { ok: false, code: "hints-invalid", message: "vec_eq.reg must be a vector register string" };
-    if (hex === null || (hex.length !== 32 && hex.length !== 64) || !/^[0-9a-fA-F]+$/.test(hex)) {
-      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit) or 64 (256-bit) hex characters" };
+    if (hex === null || (hex.length !== 32 && hex.length !== 64 && hex.length !== 128) || !/^[0-9a-fA-F]+$/.test(hex)) {
+      return { ok: false, code: "hints-invalid", message: "vec_eq.hex must be 32 (128-bit), 64 (256-bit), or 128 (512-bit) hex characters" };
     }
     return { ok: true, expr: { op: "vec_eq", reg, hex: hex.toLowerCase() }, sort: "bool" };
   }
@@ -645,7 +645,7 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (lb !== 8 && lb !== 16 && lb !== 32 && lb !== 64) {
       return { ok: false, code: "hints-invalid", message: "vec_lane.lane_bits must be 8, 16, 32, or 64" };
     }
-    const totalBits = reg.startsWith("ymm") ? 256 : 128;
+    const totalBits = reg.startsWith("zmm") ? 512 : reg.startsWith("ymm") ? 256 : 128;
     const maxLanes = totalBits / lb;
     if (!Number.isInteger(idx) || idx < 0 || idx >= maxLanes) {
       return { ok: false, code: "hints-invalid", message: `vec_lane.index must be in [0, ${String(maxLanes - 1)}]` };
@@ -1773,6 +1773,13 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     }
     if (ftz || daz) {
       return fail("spec-unsupported-fp-env", "QF_FPBV proofs require IEEE-754 non-flushing mode (flush_to_zero=false, denormals_are_zero=false)");
+    }
+    if (!masked) {
+      // The native FP lowering models masked-exception IEEE-754 arithmetic (e.g. `divss` by zero
+      // yields ±inf, not a fault); it never emits the trap/fault obligations an unmasked
+      // environment would require. Fail closed rather than risk proving trapping FP ops as a
+      // normal return under an `exceptions_masked: false` assumption.
+      return fail("spec-unsupported-fp-env", "QF_FPBV proofs require masked FP exceptions (exceptions_masked=true)");
     }
     fpEnv = {
       register: regRaw as FpEnvRegister,
