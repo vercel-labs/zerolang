@@ -11,15 +11,15 @@ import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
 const NET_IP_TEXT_BUNDLES = [
-  "net/ipv4_format@0.0.0",
+  "net/ipv4_fmt@0.0.0",
   "net/ipv6_parse_hextet@0.0.0",
-  "net/ipv6_format_hextet@0.0.0",
-  "net/ipv6_format_full@0.0.0",
+  "net/ipv6_fmt_hextet@0.0.0",
+  "net/ipv6_fmt_full@0.0.0",
   "net/ipv6_parse_full@0.0.0",
-  "net-arm64/ipv4_format@0.0.0",
+  "net-arm64/ipv4_fmt@0.0.0",
   "net-arm64/ipv6_parse_hextet@0.0.0",
-  "net-arm64/ipv6_format_hextet@0.0.0",
-  "net-arm64/ipv6_format_full@0.0.0",
+  "net-arm64/ipv6_fmt_hextet@0.0.0",
+  "net-arm64/ipv6_fmt_full@0.0.0",
   "net-arm64/ipv6_parse_full@0.0.0",
 ] as const;
 
@@ -42,18 +42,18 @@ test("all 10 ipv4/ipv6 text parse and format bundles validate, verify with live 
   }
 });
 
-test("calling net/ipv4_format enforces writable 15-byte dst (positive 15B scratch passes; 12B or rodata fails closed)", () => {
-  const loaded = readBundle(join("catalog", "net/ipv4_format@0.0.0"));
+test("calling net/ipv4_fmt enforces writable 15-byte dst (positive 15B scratch passes; 12B or rodata fails closed)", () => {
+  const loaded = readBundle(join("catalog", "net/ipv4_fmt@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
-  // Caller (`0x401000`): `mov esi, 0x7f000001; call ipv4_format@0x401100; ret`
+  // Caller (`0x401000`): `mov esi, 0x7f000001; call ipv4_fmt@0x401100; ret`
   //   0x00: be 01 00 00 7f     mov esi, 0x7f000001
   //   0x05: e8 f6 00 00 00     call +0xf6 (next=0x0a -> 0x401100)
   //   0x0a: c3                 ret
   const callerBytes = [0xbe, 0x01, 0x00, 0x00, 0x7f, 0xe8, 0xf6, 0x00, 0x00, 0x00, 0xc3];
   const makeCallerContract = (span: number, access: "write" | "read", region: "scratch" | "rodata") => ({
     ...loaded.contract,
-    id: `test/net_ipv4_format_caller_${String(span)}_${access}`,
+    id: `test/net_ipv4_fmt_caller_${String(span)}_${access}`,
     code_bytes: callerBytes.length,
     abi: {
       ...loaded.contract.abi,
@@ -79,7 +79,7 @@ test("calling net/ipv4_format enforces writable 15-byte dst (positive 15B scratc
     callerVa: 0x401000,
     targets: [
       {
-        rangeId: "ipv4_format",
+        rangeId: "ipv4_fmt",
         entryVa: 0x401100,
         allowedOffsets: [0],
         contract: loaded.contract,
@@ -92,10 +92,10 @@ test("calling net/ipv4_format enforces writable 15-byte dst (positive 15B scratc
   assert.equal(okRes.ok, true, okRes.ok ? "" : okRes.message);
 
   const shortRes = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(12, "write", "scratch"));
-  assert.equal(shortRes.ok, false, "passing a 12-byte span to net/ipv4_format must fail closed");
+  assert.equal(shortRes.ok, false, "passing a 12-byte span to net/ipv4_fmt must fail closed");
   if (!shortRes.ok) assert.equal(shortRes.code, "contract-precondition-failed");
 
   const roRes = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(15, "read", "rodata"));
-  assert.equal(roRes.ok, false, "passing a read-only rodata pointer to net/ipv4_format must fail closed");
+  assert.equal(roRes.ok, false, "passing a read-only rodata pointer to net/ipv4_fmt must fail closed");
   if (!roRes.ok) assert.equal(roRes.code, "contract-precondition-failed");
 });

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-arm64/ipv4_fmt",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3cdf99f8b97847c486101b958ec4fd9aa1dc82624040336d1d545ee96bb7f1d2",
+    "aarch64/proof-card.md": "sha256:27172ec2fd7c04ba90678bfc619e97381a4a4389d72710b7c3fa6d9bc7f4004b",
+    "contract.json": "sha256:e05f65762e430d7f210360ebba6b7fab04fedd7a21502c450bc230d558f5906a",
+    "intent.md": "sha256:2a58d464b981faa4c81d6a90d795f96f3ddc38408dbd4bb7aafaa8f348cffc08",
+    "src/aarch64/ipv4_fmt.hex": "sha256:0f3d4d2f707f9bc80881b42b99792bca8cc036f79a814d5fdb1b423ee91c463b",
+    "tests/public.json": "sha256:c97dc3e4c1b6b83a1721efe250a5d45716fdcc0341fa2ddd5f2a9d9d669be734"
+  },
+  "bundle_digest": "sha256:a2a89d3831f17d1a9858f9c89c2dc077ff955c4227735d93e2d58cd251021ffe",
+  "tests_digest": "sha256:559be9f69582838445e58c5c9b317ffec6e4aa75aead8bf34e55600f5a5ed8fd"
+}
