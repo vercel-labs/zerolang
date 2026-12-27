@@ -159,6 +159,9 @@ function buildIsolatedMirror(
     let curDst = mirrorDir;
     for (let depth = 0; depth < parts.length; depth++) {
       const seg = parts[depth]!;
+      if (existsSync(curDst) && lstatSync(curDst).isSymbolicLink()) {
+        rmSync(curDst, { force: true });
+      }
       mkdirSync(curDst, { recursive: true });
       const isLast = depth === parts.length - 1;
       for (const entry of readdirSync(curSrc)) {
@@ -167,11 +170,19 @@ function buildIsolatedMirror(
         const dstPath = join(curDst, entry);
         if (entry === seg) {
           if (isLast) {
+            if (existsSync(dstPath)) {
+              rmSync(dstPath, { recursive: true, force: true });
+            }
             writeFileSync(dstPath, readFileSync(srcPath, "utf8"), "utf8");
+          } else if (existsSync(dstPath) && lstatSync(dstPath).isSymbolicLink()) {
+            rmSync(dstPath, { force: true });
           }
           continue;
         }
         if (isLast && copyParentFiles && entry.endsWith(".ts")) {
+          if (existsSync(dstPath) && lstatSync(dstPath).isSymbolicLink()) {
+            rmSync(dstPath, { force: true });
+          }
           if (!existsSync(dstPath)) {
             writeFileSync(dstPath, readFileSync(srcPath, "utf8"), "utf8");
           }
@@ -186,27 +197,15 @@ function buildIsolatedMirror(
     }
   };
 
-  ensureRealPath(targetRel, true);
   if (testRel !== null) {
-    // Remove any top-level symlink for `test` created while mirroring `src/...`
-    const firstSeg = testRel.split("/").filter((p) => p.length > 0)[0];
-    if (firstSeg !== undefined) {
-      const topDst = join(mirrorDir, firstSeg);
-      if (existsSync(topDst)) {
-        try {
-          const stats = lstatSync(topDst);
-          if (stats.isSymbolicLink()) {
-            // Only remove if it's a symlink, not a directory with real files
-            rmSync(topDst);
-          }
-        } catch {
-          // Ignore errors reading symlink status
-        }
-      }
-    }
     ensureRealPath(testRel, false);
   }
-  return join(mirrorDir, targetRel);
+  ensureRealPath(targetRel, true);
+  const mirrorTarget = join(mirrorDir, targetRel);
+  if (lstatSync(mirrorTarget).isSymbolicLink()) {
+    throw new Error(`soundness-mutate: mirror target '${mirrorTarget}' must not be a symlink`);
+  }
+  return mirrorTarget;
 }
 
 export type RunSoundnessMutationOptions = {
