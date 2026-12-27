@@ -2001,6 +2001,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "solver_mode",
   "solver_binary_sha256",
   "solver_trusted",
+  "solver_provenance",
   "secondary_solver",
   "secondary_solver_version",
   "crosscheck",
@@ -2750,6 +2751,38 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       if (esum === null || esum.length === 0) {
         return { ok: false, code: "receipt-invalid", message: `assumption_ledger[${String(i)}].summary must be a non-empty string` };
       }
+    }
+  }
+
+  const provVal = objGet(root, "solver_provenance");
+  if (provVal !== null) {
+    const prov = asString(provVal);
+    if (
+      prov !== "compiled_pin" &&
+      prov !== "local_self_pinned" &&
+      prov !== "unpinned_path" &&
+      prov !== "not_applicable"
+    ) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "solver_provenance must be compiled_pin, local_self_pinned, unpinned_path, or not_applicable",
+      };
+    }
+    const trustedBool = asBool(objGet(root, "solver_trusted")) === true;
+    if ((prov === "compiled_pin" || prov === "local_self_pinned") && !trustedBool) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `solver_provenance '${prov}' requires solver_trusted=true`,
+      };
+    }
+    if ((prov === "unpinned_path" || prov === "not_applicable") && trustedBool) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `solver_provenance '${prov}' requires solver_trusted=false`,
+      };
     }
   }
 
