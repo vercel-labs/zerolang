@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "val": "00000000000000000000000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 0
+      },
+      "post": {
+        "val": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "val": "01000000000000000000000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 0
+      },
+      "post": {
+        "val": "02000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "bit63_crosses_to_bit64",
+      "buffers": {
+        "val": "00000000000000800000000000000000"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 0
+      },
+      "post": {
+        "val": "00000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "bit127_shifts_out",
+      "buffers": {
+        "val": "00000000000000000000000000000080"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 1
+      },
+      "post": {
+        "val": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "all_ones",
+      "buffers": {
+        "val": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 1
+      },
+      "post": {
+        "val": "feffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "mixed_pattern",
+      "buffers": {
+        "val": "0100000000000080efcdab8967452381"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "carry_out": 1
+      },
+      "post": {
+        "val": "0200000000000000df9b5713cf8a4602"
+      }
+    }
+  ]
+}
