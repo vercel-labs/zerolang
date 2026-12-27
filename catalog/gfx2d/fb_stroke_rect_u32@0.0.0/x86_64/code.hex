@@ -1,0 +1,92 @@
+0000: 48 83 ec 18          ; sub rsp,24
+0004: 31 c0                ; xor eax,eax (drawn=0)
+0006: 48 85 d2             ; test rdx,rdx (stride)
+0009: 0f 84 46 01 00 00    ; je done
+000f: 45 89 c2             ; mov r10d,r8d (w)
+0012: 4d 85 d2             ; test r10,r10
+0015: 0f 84 3a 01 00 00    ; je done
+001b: 4d 89 c3             ; mov r11,r8
+001e: 49 c1 eb 20          ; shr r11,32 (h)
+0022: 4d 85 db             ; test r11,r11
+0025: 0f 84 2a 01 00 00    ; je done
+002b: 48 89 4c 24 10       ; mov [rsp+16],rcx (start_idx)
+0030: 49 89 ca             ; mov r10,rcx
+0033: 45 31 db             ; xor r11d,r11d
+0036: 49 39 f2             ; cmp r10,rsi
+0039: 0f 83 16 01 00 00    ; jae done
+003f: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
+0043: 48 ff c0             ; inc rax
+0046: 49 ff c2             ; inc r10
+0049: 49 ff c3             ; inc r11
+004c: 45 39 c3             ; cmp r11d,r8d (col < w)
+004f: 72 e5                ; jb top_loop
+0051: 4d 89 c3             ; mov r11,r8
+0054: 49 c1 eb 20          ; shr r11,32 (h)
+0058: 49 83 fb 01          ; cmp r11,1
+005c: 0f 86 f3 00 00 00    ; jbe done
+0062: 4c 89 1c 24          ; mov [rsp],r11 (h)
+0066: 49 83 fb 02          ; cmp r11,2
+006a: 0f 84 9f 00 00 00    ; je bottom
+0070: 44 89 1c 24          ; mov [rsp],r11d (u32 h)
+0074: b9 01 00 00 00       ; mov ecx,1 (row_i=1, written once per iter!)
+0079: 48 39 f1             ; cmp rcx,rsi (row_i < count)
+007c: 0f 83 d3 00 00 00    ; jae done
+0082: 44 8b 14 24          ; mov r10d,[rsp] (u32 h)
+0086: 49 ff ca             ; dec r10 (h-1)
+0089: 4c 39 d1             ; cmp rcx,r10 (row_i >= h-1?)
+008c: 0f 83 7d 00 00 00    ; jae bottom
+0092: 49 89 ca             ; mov r10,rcx (row_i)
+0095: 4c 0f af d2          ; imul r10,rdx (row_i*stride)
+0099: 4c 03 54 24 10       ; add r10,[rsp+16] (row_base)
+009e: 4d 89 d3             ; mov r11,r10
+00a1: 49 c1 eb 20          ; shr r11,32
+00a5: 4d 85 db             ; test r11,r11
+00a8: 0f 85 a7 00 00 00    ; jne done (overflow)
+00ae: 45 89 d2             ; mov r10d,r10d (exact u32)
+00b1: 49 39 f2             ; cmp r10,rsi (left)
+00b4: 0f 83 9b 00 00 00    ; jae done
+00ba: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
+00be: 48 ff c0             ; inc rax
+00c1: 45 89 c3             ; mov r11d,r8d (w)
+00c4: 49 83 fb 01          ; cmp r11,1
+00c8: 76 29                ; jbe mid_next
+00ca: 49 ff cb             ; dec r11 (w-1)
+00cd: 4d 01 da             ; add r10,r11 (right idx)
+00d0: 4d 89 d3             ; mov r11,r10
+00d3: 49 c1 eb 20          ; shr r11,32
+00d7: 4d 85 db             ; test r11,r11
+00da: 0f 85 75 00 00 00    ; jne done (overflow)
+00e0: 45 89 d2             ; mov r10d,r10d (exact u32)
+00e3: 49 39 f2             ; cmp r10,rsi
+00e6: 0f 83 69 00 00 00    ; jae done
+00ec: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
+00f0: 48 ff c0             ; inc rax
+00f3: 48 ff c1             ; inc rcx (row_i++)
+00f6: 48 39 f1             ; cmp rcx,rsi (row_i < count)
+00f9: 0f 83 56 00 00 00    ; jae done
+00ff: 44 8b 14 24          ; mov r10d,[rsp] (u32 h)
+0103: 49 ff ca             ; dec r10 (h-1)
+0106: 4c 39 d1             ; cmp rcx,r10 (row_i < h-1)
+0109: 0f 82 6a ff ff ff    ; jb mid_loop
+010f: 44 8b 14 24          ; mov r10d,[rsp] (u32 h)
+0113: 49 ff ca             ; dec r10 (h-1)
+0116: 4c 0f af d2          ; imul r10,rdx ((h-1)*stride)
+011a: 4c 03 54 24 10       ; add r10,[rsp+16] (bot_base)
+011f: 4d 89 d3             ; mov r11,r10
+0122: 49 c1 eb 20          ; shr r11,32
+0126: 4d 85 db             ; test r11,r11
+0129: 0f 85 26 00 00 00    ; jne done (overflow)
+012f: 45 89 d2             ; mov r10d,r10d (exact u32)
+0132: 49 39 f2             ; cmp r10,rsi
+0135: 0f 83 1a 00 00 00    ; jae done
+013b: 45 31 db             ; xor r11d,r11d
+013e: 49 39 f2             ; cmp r10,rsi
+0141: 73 12                ; jae done
+0143: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
+0147: 48 ff c0             ; inc rax
+014a: 49 ff c2             ; inc r10
+014d: 49 ff c3             ; inc r11
+0150: 45 39 c3             ; cmp r11d,r8d
+0153: 72 e9                ; jb bot_loop
+0155: 48 83 c4 18          ; add rsp,24
+0159: c3                   ; ret

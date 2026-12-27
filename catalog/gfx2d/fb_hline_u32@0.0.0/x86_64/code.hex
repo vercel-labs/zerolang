@@ -1,0 +1,11 @@
+0000: 31 c0                ; xor eax,eax
+0002: 48 85 c9             ; test rcx,rcx
+0005: 74 14                ; je done
+0007: 48 39 f2             ; cmp rdx,rsi
+000a: 73 0f                ; jae done
+000c: 44 89 04 97          ; mov DWORD PTR [rdi+rdx*4],r8d
+0010: 48 ff c2             ; inc rdx
+0013: 48 ff c0             ; inc rax
+0016: 48 39 c8             ; cmp rax,rcx
+0019: 72 ec                ; jb loop
+001b: c3                   ; ret

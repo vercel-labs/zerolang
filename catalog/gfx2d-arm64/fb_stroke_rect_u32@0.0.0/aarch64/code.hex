@@ -1,0 +1,50 @@
+0000: 0c 00 80 d2          ; mov x12,#0x0 (drawn)
+0004: e2 05 00 b4          ; cbz x2,done (stride)
+0008: e6 03 04 2a          ; mov w6,w4 (w)
+000c: a6 05 00 b4          ; cbz x6,done
+0010: 87 fc 60 d3          ; lsr x7,x4,#32 (h)
+0014: 67 05 00 b4          ; cbz x7,done
+0018: e9 03 03 aa          ; mov x9,x3 (row_base)
+001c: ed 03 09 aa          ; mov x13,x9
+0020: 0a 00 80 d2          ; mov x10,#0x0
+0024: bf 01 01 eb          ; cmp x13,x1
+0028: c2 04 00 54          ; b.hs done
+002c: 05 78 2d b8          ; str w5,[x0,x13,lsl #2]
+0030: ad 05 00 91          ; add x13,x13,#0x1
+0034: 8c 05 00 91          ; add x12,x12,#0x1
+0038: 4a 05 00 91          ; add x10,x10,#0x1
+003c: 5f 01 06 eb          ; cmp x10,x6
+0040: 23 ff ff 54          ; b.lo top_loop
+0044: ff 04 00 f1          ; cmp x7,#0x1
+0048: c9 03 00 54          ; b.ls done
+004c: 29 01 02 8b          ; add x9,x9,x2
+0050: eb 08 00 d1          ; sub x11,x7,#0x2
+0054: 2b 02 00 b4          ; cbz x11,bottom
+0058: ce 04 00 d1          ; sub x14,x6,#0x1 (w-1)
+005c: 3f 01 01 eb          ; cmp x9,x1
+0060: 02 03 00 54          ; b.hs done
+0064: 05 78 29 b8          ; str w5,[x0,x9,lsl #2]
+0068: 8c 05 00 91          ; add x12,x12,#0x1
+006c: 0e 01 00 b4          ; cbz x14,mid_next (w==1)
+0070: df 01 01 eb          ; cmp x14,x1 (w-1 < count)
+0074: 62 02 00 54          ; b.hs done
+0078: 2d 01 0e 8b          ; add x13,x9,x14
+007c: bf 01 01 eb          ; cmp x13,x1
+0080: 02 02 00 54          ; b.hs done
+0084: 05 78 2d b8          ; str w5,[x0,x13,lsl #2]
+0088: 8c 05 00 91          ; add x12,x12,#0x1
+008c: 29 01 02 8b          ; add x9,x9,x2
+0090: 6b 05 00 f1          ; subs x11,x11,#0x1
+0094: 41 fe ff 54          ; b.ne mid_loop
+0098: ed 03 09 aa          ; mov x13,x9
+009c: 0a 00 80 d2          ; mov x10,#0x0
+00a0: bf 01 01 eb          ; cmp x13,x1
+00a4: e2 00 00 54          ; b.hs done
+00a8: 05 78 2d b8          ; str w5,[x0,x13,lsl #2]
+00ac: ad 05 00 91          ; add x13,x13,#0x1
+00b0: 8c 05 00 91          ; add x12,x12,#0x1
+00b4: 4a 05 00 91          ; add x10,x10,#0x1
+00b8: 5f 01 06 eb          ; cmp x10,x6
+00bc: 23 ff ff 54          ; b.lo bot_loop
+00c0: e0 03 0c aa          ; mov x0,x12
+00c4: c0 03 5f d6          ; ret

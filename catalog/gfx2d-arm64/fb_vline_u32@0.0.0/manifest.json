@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "gfx2d-arm64/fb_vline_u32",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:007d2455a6b3db1797c32f6f5b11a679a18e91941c5e824b7f6513feed7ca09e",
+    "aarch64/convention.md": "sha256:2da5a502f976b6a8948ee1551d8efef243aa3c7d2b6c5f9f9b577ed534b5b356",
+    "aarch64/proof-card.md": "sha256:01637d4a616a85029ba91665f15c0418e4bae52227cdfa14d40254340f4e9658",
+    "contract.json": "sha256:f133032d6f49ff64a2297d9f8aada35024e38e9bb30bed8bc850304bfe4bc237",
+    "intent.md": "sha256:d46b8b91bbd98c98938e6f62793bbc609b19e31eddbf4b6e563b6a908a580c4d",
+    "tests/public.json": "sha256:035ca0cd9e2c24f8b42c76cd34329fbbd27fba1aea74874671b3b5789824d8ab"
+  },
+  "bundle_digest": "sha256:b6dbb91d3e023a8e551ef1400922f238160ee87f55a6860dd83556b9b8e4d526",
+  "tests_digest": "sha256:0db9abcf800016a6c64ab3207b11881e826a380f79c48d1df44003a51803847e"
+}

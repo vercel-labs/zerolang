@@ -1,0 +1,43 @@
+0000: 89 f8                ; mov eax,edi
+0002: 25 ff ff ff 00       ; and eax,0x00ffffff
+0007: 85 d2                ; test edx,edx
+0009: 75 01                ; jne check255
+000b: c3                   ; ret
+000c: 81 fa ff 00 00 00    ; cmp edx,255
+0012: 72 08                ; jb blend
+0014: 89 f0                ; mov eax,esi
+0016: 25 ff ff ff 00       ; and eax,0x00ffffff
+001b: c3                   ; ret
+001c: 41 b8 00 01 00 00    ; mov r8d,256
+0022: 41 29 d0             ; sub r8d,edx
+0025: 44 0f b6 cf          ; movzx r9d,dil
+0029: 45 0f af c8          ; imul r9d,r8d
+002d: 44 0f b6 d6          ; movzx r10d,sil
+0031: 44 0f af d2          ; imul r10d,edx
+0035: 45 01 d1             ; add r9d,r10d
+0038: 41 c1 e9 08          ; shr r9d,8
+003c: 44 89 c8             ; mov eax,r9d
+003f: 41 89 f9             ; mov r9d,edi
+0042: 41 c1 e9 08          ; shr r9d,8
+0046: 41 81 e1 ff 00 00 00 ; and r9d,0xff
+004d: 45 0f af c8          ; imul r9d,r8d
+0051: 41 89 f2             ; mov r10d,esi
+0054: 41 c1 ea 08          ; shr r10d,8
+0058: 41 81 e2 ff 00 00 00 ; and r10d,0xff
+005f: 44 0f af d2          ; imul r10d,edx
+0063: 45 01 d1             ; add r9d,r10d
+0066: 41 81 e1 00 ff 00 00 ; and r9d,0xff00
+006d: 44 09 c8             ; or eax,r9d
+0070: 41 89 f9             ; mov r9d,edi
+0073: 41 c1 e9 10          ; shr r9d,16
+0077: 41 81 e1 ff 00 00 00 ; and r9d,0xff
+007e: 45 0f af c8          ; imul r9d,r8d
+0082: 41 89 f2             ; mov r10d,esi
+0085: 41 c1 ea 10          ; shr r10d,16
+0089: 41 81 e2 ff 00 00 00 ; and r10d,0xff
+0090: 44 0f af d2          ; imul r10d,edx
+0094: 45 01 d1             ; add r9d,r10d
+0097: 41 c1 e1 08          ; shl r9d,8
+009b: 41 81 e1 00 00 ff 00 ; and r9d,0xff0000
+00a2: 44 09 c8             ; or eax,r9d
+00a5: c3                   ; ret

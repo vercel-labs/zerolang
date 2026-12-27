@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "gfx2d/fb_stroke_rect_u32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:bd5958d27830594dae63e4297d936722447818a49ec40f1dded1fa0addda9ce8",
+    "intent.md": "sha256:e584d1e16bd72ad112567bb69f58b4a362e410a3ad7fa51e9b4aa6a87b0dd504",
+    "tests/public.json": "sha256:1f93200feb957873da0b8665f02d6b63b76dcbade9d9c8c8132d8679a3db4cef",
+    "x86_64/code.hex": "sha256:9cff354e4cfee74e8e93a2523b99b2ef9ae79fedde61e26a7b8c3d7e5cf81f4c",
+    "x86_64/convention.md": "sha256:5283238af53e7464b28ea25fd065dc51ca24477e55e0c73778c55d5c981dcce5",
+    "x86_64/proof-card.md": "sha256:db01a86a7992fb090eeb9c07958cfff774d220ac09781cd716ba9da4cfb261d6"
+  },
+  "bundle_digest": "sha256:08552e4e5593517dea41d51c57fbc07f557ede055cb1bfbe58c85ddbd3dbc7c3",
+  "tests_digest": "sha256:8b4fd937639f43d1628234f0831a2aa124db2838fea9e79fc42941201f907da7"
+}

@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_len",
+      "buffers": {
+        "dst": "44332211"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 1,
+        "start_idx": 0,
+        "len": 0,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 0
+      },
+      "post": {
+        "dst": "44332211"
+      }
+    },
+    {
+      "name": "draw_middle_span",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000efbeadde"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 5,
+        "start_idx": 1,
+        "len": 3,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 3
+      },
+      "post": {
+        "dst": "0000000033221100332211003322110000000000efbeadde"
+      }
+    },
+    {
+      "name": "clip_tail",
+      "buffers": {
+        "dst": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 4,
+        "start_idx": 2,
+        "len": 10,
+        "color": 11189196
+      },
+      "returns": {
+        "drawn": 2
+      },
+      "post": {
+        "dst": "0000000000000000ccbbaa00ccbbaa00"
+      }
+    },
+    {
+      "name": "start_oob",
+      "buffers": {
+        "dst": "44332211"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 1,
+        "start_idx": 5,
+        "len": 3,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 0
+      },
+      "post": {
+        "dst": "44332211"
+      }
+    }
+  ]
+}

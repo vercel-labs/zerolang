@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_stride",
+      "buffers": {
+        "dst": "44332211"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 1,
+        "stride": 0,
+        "start_idx": 0,
+        "len": 3,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 0
+      },
+      "post": {
+        "dst": "44332211"
+      }
+    },
+    {
+      "name": "draw_col_1_3rows",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000efbeadde"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 36
+        },
+        "count": 9,
+        "stride": 3,
+        "start_idx": 1,
+        "len": 3,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 3
+      },
+      "post": {
+        "dst": "000000003322110000000000000000003322110000000000000000003322110000000000efbeadde"
+      }
+    },
+    {
+      "name": "clip_bottom",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "count": 6,
+        "stride": 3,
+        "start_idx": 2,
+        "len": 5,
+        "color": 11189196
+      },
+      "returns": {
+        "drawn": 2
+      },
+      "post": {
+        "dst": "0000000000000000ccbbaa000000000000000000ccbbaa00"
+      }
+    }
+  ]
+}
