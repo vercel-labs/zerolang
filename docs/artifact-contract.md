@@ -1548,6 +1548,17 @@ refused as `cov-empty-target`.
   - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
     scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
     `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
+- Fixed-slot callee closures (`closure.json`, schema `zerolang-closure-v1`):
+  - `zerolang-manifest-v2` bundles with `kind: "set"` may seal `closure.json`
+    (`schema: "zerolang-closure-v1"`) declaring `id`, `version`, `target` (`"linux-x86_64"` or
+    `"linux-aarch64"`), page-aligned `base_va`, `total_bytes` (`<= 262144`, multiple of `16`),
+    up to `64` disjoint 16-byte-aligned fixed-capacity `slots`, and a strictly acyclic `edges`
+    call graph (`closure-cycle` fails closed).
+  - Bytes are authored directly and verified verbatim with zero relocation or rewriting:
+    `verifyClosureBundle` validates all manifest seals, decodes every slot's final bytes,
+    proves every direct `call`/`bl` targets an allowed `entry_offset` of a declared `edges`
+    destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
+    discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
 - Orthogonal opt-in system-capability and atomic profile features (`+io`, `+mmap`, `+threads`,
   `+atomic`, and AArch64 `+lse`):
   - Non-leaf native profiles (`zerolang-func-v2` and above on `linux-x86_64`;
