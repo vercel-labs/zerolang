@@ -639,3 +639,163 @@ test("CLI: zero coverage --elf --symbol works on x86-64 ELF and refuses unverifi
     }
   });
 });
+
+test("security regression: --run-elf coverage refuses exec p_memsz > p_filesz zero-fill aliasing and ignores intra-page tail", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+  const guestPath = join(ROOT, "dist", "guest-exec");
+  if (!existsSync(guestPath)) return;
+
+  withTempDir((dir: string) => {
+    const w16 = (b: Uint8Array, o: number, v: number): void => {
+      b[o] = v & 0xff;
+      b[o + 1] = (v >>> 8) & 0xff;
+    };
+    const w32 = (b: Uint8Array, o: number, v: number): void => {
+      b[o] = v & 0xff;
+      b[o + 1] = (v >>> 8) & 0xff;
+      b[o + 2] = (v >>> 16) & 0xff;
+      b[o + 3] = (v >>> 24) & 0xff;
+    };
+    const w64 = (b: Uint8Array, o: number, v: number): void => {
+      w32(b, o, v >>> 0);
+      w32(b, o + 4, Math.floor(v / 0x100000000) >>> 0);
+    };
+
+    // 1. Crafted ELF with exec PT_LOAD 0 having p_memsz=0x3000 > p_filesz=0x1000 (zero-fill tail
+    // at 0x401000..0x403000 aliasing file offset 0x2000), while verified symbol `target_leaf`
+    // lives in PT_LOAD 1 at vaddr 0x500000 / file offset 0x2000. `_start` executes in 0x402000
+    // and exits 0 without ever calling 0x500000.
+    const bssElf = new Uint8Array(0x4000);
+    bssElf[0] = 0x7f; bssElf[1] = 0x45; bssElf[2] = 0x4c; bssElf[3] = 0x46;
+    bssElf[4] = 2; bssElf[5] = 1; bssElf[6] = 1;
+    w16(bssElf, 16, 2); // ET_EXEC
+    w16(bssElf, 18, 62); // EM_X86_64
+    w32(bssElf, 20, 1);
+    const startOff = 0x100;
+    const startVa = 0x400000 + startOff;
+    w64(bssElf, 24, startVa); // e_entry
+    w64(bssElf, 32, 64); // e_phoff
+    const shoff = 0x3800;
+    w64(bssElf, 40, shoff); // e_shoff
+    w16(bssElf, 52, 64);
+    w16(bssElf, 54, 56);
+    w16(bssElf, 56, 3); // 3 PT_LOADs
+    w16(bssElf, 58, 64);
+    w16(bssElf, 60, 4); // null, .text2, .symtab, .strtab
+    w16(bssElf, 62, 3); // e_shstrndx
+
+    const writePhdr = (idx: number, flags: number, off: number, va: number, fsz: number, msz: number): void => {
+      const p = 64 + idx * 56;
+      w32(bssElf, p + 0, 1); // PT_LOAD
+      w32(bssElf, p + 4, flags);
+      w64(bssElf, p + 8, off);
+      w64(bssElf, p + 16, va);
+      w64(bssElf, p + 24, va);
+      w64(bssElf, p + 32, fsz);
+      w64(bssElf, p + 40, msz);
+      w64(bssElf, p + 48, 0x1000);
+    };
+    writePhdr(0, 5, 0x0, 0x400000, 0x1000, 0x3000); // PF_R|PF_X with 2-page zero-fill BSS tail!
+    writePhdr(1, 5, 0x2000, 0x500000, 0x1000, 0x1000); // PF_R|PF_X holding verified `target_leaf`
+    writePhdr(2, 6, 0x3000, 0x600000, 0x1000, 0x1000); // PF_R|PF_W scratch page
+
+    // `_start` at 0x400100: mov eax, 231 (exit_group); xor edi, edi; syscall
+    const startCode = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05];
+    for (let i = 0; i < startCode.length; i++) bssElf[startOff + i] = startCode[i]!;
+
+    // Verified symbol `target_leaf` at file offset 0x2000 (vaddr 0x500000): xor eax, eax; ret
+    bssElf[0x2000] = 0x31;
+    bssElf[0x2001] = 0xc0;
+    bssElf[0x2002] = 0xc3;
+
+    // .strtab at 0x3200: "\0target_leaf\0"
+    const strOff = 0x3200;
+    const strData = "\0target_leaf\0";
+    for (let i = 0; i < strData.length; i++) bssElf[strOff + i] = strData.charCodeAt(i);
+    // .symtab at 0x3300 (entry 1 = target_leaf at 0x500000, size 3, STT_FUNC, shndx 1)
+    const symOff = 0x3300;
+    w32(bssElf, symOff + 24 + 0, 1);
+    bssElf[symOff + 24 + 4] = (1 << 4) | 2;
+    w16(bssElf, symOff + 24 + 6, 1);
+    w64(bssElf, symOff + 24 + 8, 0x500000);
+    w64(bssElf, symOff + 24 + 16, 3);
+
+    // Section headers at shoff: 0=null, 1=.text2, 2=.symtab, 3=.strtab
+    const s1 = shoff + 64;
+    w32(bssElf, s1 + 4, 1); w64(bssElf, s1 + 8, 6); w64(bssElf, s1 + 16, 0x500000);
+    w64(bssElf, s1 + 24, 0x2000); w64(bssElf, s1 + 32, 0x1000);
+    const s2 = shoff + 128;
+    w32(bssElf, s2 + 4, 2); w64(bssElf, s2 + 24, symOff); w64(bssElf, s2 + 32, 48);
+    w32(bssElf, s2 + 40, 3); w64(bssElf, s2 + 56, 24);
+    const s3 = shoff + 192;
+    w32(bssElf, s3 + 4, 3); w64(bssElf, s3 + 24, strOff); w64(bssElf, s3 + 32, strData.length);
+
+    const bssElfPath = join(dir, "exec-bss-alias.elf");
+    writeFileSync(bssElfPath, bssElf);
+
+    // Both CLI --run-elf coverage AND direct guest-exec --coverage MUST refuse fail-closed.
+    const cliRes = runCli([
+      "coverage",
+      "--elf", bssElfPath,
+      "--symbol", "target_leaf",
+      "--run-elf",
+      "--allow-no-namespaces",
+      "--format", "json",
+    ]);
+    assert.equal(cliRes.status, 1, cliRes.stderr + cliRes.stdout);
+    const cliJson = JSON.parse(cliRes.stdout) as { ok: boolean; code: string };
+    assert.equal(cliJson.ok, false);
+    assert.equal(cliJson.code, "cov-exec-bss-disallowed");
+
+    const directRes = spawnSync(
+      guestPath,
+      ["--elf", bssElfPath, "--coverage", "--allow-no-namespaces", "--allow-syscalls", "exit_group"],
+      { encoding: "utf8" },
+    );
+    assert.equal(directRes.status, 1, directRes.stderr + directRes.stdout);
+    const directJson = JSON.parse(directRes.stdout) as { ok: boolean; error: string };
+    assert.equal(directJson.ok, false);
+    assert.equal(directJson.error, "cov-exec-bss-disallowed");
+
+    // 2. Intra-page zero-fill padding test: PT_LOAD 0 has p_filesz == p_memsz == 0x200 (mapped
+    // as a 4 KiB page with zero bytes at 0x400200..0x400fff). `_start` runs `add [rax], al`
+    // (00 00) at 0x400200 (past p_filesz!) then hits SIGSEGV or exits — verify text_file_offset_of
+    // NEVER translates any address >= p_vaddr + p_filesz (0 hits at file offsets >= 0x200).
+    const padElf = new Uint8Array(0x2000);
+    padElf[0] = 0x7f; padElf[1] = 0x45; padElf[2] = 0x4c; padElf[3] = 0x46;
+    padElf[4] = 2; padElf[5] = 1; padElf[6] = 1;
+    w16(padElf, 16, 2);
+    w16(padElf, 18, 62);
+    w32(padElf, 20, 1);
+    w64(padElf, 24, 0x4001f0); // e_entry right before 0x400200
+    w64(padElf, 32, 64);
+    w16(padElf, 52, 64);
+    w16(padElf, 54, 56);
+    w16(padElf, 56, 2); // PT_LOAD 0 (RX, filesz=memsz=0x200) + PT_LOAD 1 (RW scratch at 0x600000)
+    // PT_LOAD 0: vaddr=0x400000, off=0, filesz=0x200, memsz=0x200
+    w32(padElf, 64 + 0, 1); w32(padElf, 64 + 4, 5);
+    w64(padElf, 64 + 8, 0); w64(padElf, 64 + 16, 0x400000); w64(padElf, 64 + 24, 0x400000);
+    w64(padElf, 64 + 32, 0x200); w64(padElf, 64 + 40, 0x200); w64(padElf, 64 + 48, 0x1000);
+    // PT_LOAD 1: vaddr=0x600000, off=0x1000, filesz=0x1000, memsz=0x1000
+    w32(padElf, 120 + 0, 1); w32(padElf, 120 + 4, 6);
+    w64(padElf, 120 + 8, 0x1000); w64(padElf, 120 + 16, 0x600000); w64(padElf, 120 + 24, 0x600000);
+    w64(padElf, 120 + 32, 0x1000); w64(padElf, 120 + 40, 0x1000); w64(padElf, 120 + 48, 0x1000);
+
+    // At 0x4001f0: `mov eax, 0x600000` (b8 00 00 60 00) + 11 NOPs -> falls straight into 0x400200 (00 00...)!
+    // Executes zero-fill bytes at 0x400200..0x400ffe until hitting the guard page at 0x401000.
+    padElf[0x1f0] = 0xb8; padElf[0x1f1] = 0x00; padElf[0x1f2] = 0x00; padElf[0x1f3] = 0x60; padElf[0x1f4] = 0x00;
+    for (let k = 0x1f5; k < 0x200; k++) padElf[k] = 0x90;
+
+    const padElfPath = join(dir, "intra-page-tail.elf");
+    writeFileSync(padElfPath, padElf);
+    const padRes = spawnSync(
+      guestPath,
+      ["--elf", padElfPath, "--coverage", "--max-coverage-steps", "50", "--allow-no-namespaces", "--allow-syscalls", "exit_group"],
+      { encoding: "utf8" },
+    );
+    const padJson = JSON.parse(padRes.stdout) as { coverage?: { insns: [number, number][] } };
+    assert.ok(padJson.coverage, padRes.stdout);
+    const tailHits = padJson.coverage.insns.filter(([off]) => off >= 0x200);
+    assert.equal(tailHits.length, 0, "intra-page zero-fill past p_filesz must record 0 coverage hits");
+  });
+});

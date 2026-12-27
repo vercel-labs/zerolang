@@ -1110,6 +1110,7 @@ export type ForeignSymbolCoverageMapResult =
       signatureId: ForeignSignatureId;
       callerStackBytes: number;
       abiCtx: ForeignAbiVerifyContext;
+      loadSegments: readonly { flags: number; vaddr: number; fileOffset: number; fileSize: number; memSize: number }[];
     }
   | {
       ok: false;
@@ -1264,5 +1265,6 @@ export function buildForeignSymbolCoverageMap(
     signatureId: effectiveSig,
     callerStackBytes: abiRes.callerStackBytes,
     abiCtx: abiRes.verifyCtx,
+    loadSegments: elf.loadSegments,
   };
 }

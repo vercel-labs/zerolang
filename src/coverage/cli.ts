@@ -2216,6 +2216,34 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     let backendName = "";
 
     if (runElfMode) {
+      // Refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill executable tail) or
+      // overlapping executable file ranges so unrelated VAs can never alias the verified symbol's file offset.
+      const execLoads: { fileOffset: number; fileSize: number; memSize: number }[] = [];
+      for (let s = 0; s < built.loadSegments.length; s++) {
+        const seg = built.loadSegments[s]!;
+        if ((seg.flags & 1) === 0) continue; // PF_X = 1
+        if (seg.memSize > seg.fileSize) {
+          return refuse(
+            "cov-exec-bss-disallowed",
+            "executable PT_LOAD segment has p_memsz > p_filesz (zero-fill executable tail), which is refused during --run-elf coverage",
+          );
+        }
+        execLoads.push(seg);
+      }
+      for (let a = 0; a < execLoads.length; a++) {
+        const sa = execLoads[a]!;
+        const aEnd = sa.fileOffset + sa.fileSize;
+        for (let b = a + 1; b < execLoads.length; b++) {
+          const sb = execLoads[b]!;
+          const bEnd = sb.fileOffset + sb.fileSize;
+          if (sa.fileOffset < bEnd && sb.fileOffset < aEnd) {
+            return refuse(
+              "cov-exec-bss-disallowed",
+              "overlapping executable PT_LOAD file ranges are refused during --run-elf coverage",
+            );
+          }
+        }
+      }
       backendName = useArm64Emu ? "arm64-emu-foreign-elf" : "guest-exec-foreign-elf";
       for (let k = 0; k < cases.length; k++) {
         const tc = cases[k]!;

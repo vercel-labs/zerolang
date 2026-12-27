@@ -1181,7 +1181,7 @@ static void set_limit(int resource, uint64_t soft, uint64_t hard) {
  * same way, not both to a page boundary, so the page a segment starts in is mapped whole
  * and the segment's first byte still lands at exactly the address its header names. */
 typedef struct {
-  uint64_t base, len, file_off, file_size, page_off;
+  uint64_t base, len, file_off, file_size, mem_size, page_off;
   uint32_t flags;
 } elf_segment;
 
@@ -1591,6 +1591,7 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, int static_
       return -1;
     }
     seg.file_size = seg_file_size;
+    seg.mem_size = mem_span;
     img->segment[img->count++] = seg;
   }
   if (img->count == 0) {
@@ -3644,14 +3645,17 @@ static int image_offset_of(uint64_t address, uint64_t *off) {
   return 0;
 }
 
-/* Map a virtual address inside an executable text/code region back to its file offset. */
+/* Map a virtual address inside the FILE-BACKED part of an executable text/code region back to its
+ * file offset. Never translates zero-fill BSS or intra-page padding past p_filesz (vaddr >= base + file_size). */
 static int text_file_offset_of(uint64_t address, uint64_t *off) {
   for (int i = 0; i < g_share->region_count; i++) {
     const region_rec region = g_share->region[i];
     if (region.name != REG_CODE && region.name != REG_TEXT) continue;
-    uint64_t region_end = 0;
-    if (add_u64(region.base, region.len, &region_end) != 0) continue;
-    if (address < region.base || address >= region_end) continue;
+    uint64_t backed_len = region.name == REG_TEXT ? region.file_size : region.len;
+    if (backed_len == 0 || backed_len > region.len) continue;
+    uint64_t backed_end = 0;
+    if (add_u64(region.base, backed_len, &backed_end) != 0) continue;
+    if (address < region.base || address >= backed_end) continue;
     if (add_u64(region.file_off, address - region.base, off) != 0) return 0;
     return 1;
   }
@@ -6353,6 +6357,35 @@ int main(int argc, char **argv) {
   if (elf_path != NULL) {
     const char *error = NULL;
     if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
+    if (coverage) {
+      /* Under --coverage, refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill
+       * executable tail) or overlapping executable file ranges so unrelated VAs can never alias
+       * a verified symbol's file offset. */
+      for (int i = 0; i < image.count; i++) {
+        const elf_segment *seg = &image.segment[i];
+        if ((seg->flags & PF_X) == 0) continue;
+        if (seg->mem_size > seg->file_size) {
+          return fail(1, "cov-exec-bss-disallowed",
+                      "executable PT_LOAD segment has p_memsz > p_filesz (zero-fill executable tail), which is refused during --coverage");
+        }
+        uint64_t i_end = 0;
+        if (add_u64(seg->file_off, seg->file_size, &i_end) != 0) {
+          return fail(1, "cov-exec-bss-disallowed", "executable PT_LOAD file range overflow");
+        }
+        for (int j = i + 1; j < image.count; j++) {
+          const elf_segment *other = &image.segment[j];
+          if ((other->flags & PF_X) == 0) continue;
+          uint64_t j_end = 0;
+          if (add_u64(other->file_off, other->file_size, &j_end) != 0) {
+            return fail(1, "cov-exec-bss-disallowed", "executable PT_LOAD file range overflow");
+          }
+          if (seg->file_off < j_end && other->file_off < i_end) {
+            return fail(1, "cov-exec-bss-disallowed",
+                        "overlapping executable PT_LOAD file ranges are refused during --coverage");
+          }
+        }
+      }
+    }
     uint64_t needed = stack_bytes;
     for (int i = 0; i < image.count; i++) {
       if (add_u64(needed, image.segment[i].len, &needed) != 0) {
@@ -6966,14 +6999,6 @@ int main(int argc, char **argv) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(1, "cov-code-modified", "executable text bytes changed or were discarded during coverage collection");
   }
-  if (output_staged && output_path != NULL) {
-    char export_err[256] = {0};
-    if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
-      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
-      return fail(2, "output-unavailable",
-                  export_err[0] != 0 ? export_err : "failed to export staged output directory");
-    }
-  }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
   st.exit_code = WIFEXITED(st.status) ? WEXITSTATUS(st.status) : 128 + st.sig;
@@ -7015,6 +7040,14 @@ int main(int argc, char **argv) {
   if (coverage && (st.outcome == OUT_EXITED || st.outcome == OUT_RETURNED) && !st.cov_text_verified) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(1, "cov-code-modified", "executable text bytes could not be verified at exit during coverage collection");
+  }
+  if (output_staged && output_path != NULL) {
+    char export_err[256] = {0};
+    if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "output-unavailable",
+                  export_err[0] != 0 ? export_err : "failed to export staged output directory");
+    }
   }
   /* A run that was asked for several calls and answered fewer has not finished, whatever the
    * ending looked like: the reply must not present it as a run that did what it was asked. */
