@@ -1,0 +1,36 @@
+0000: 0f 28 d0             ; movaps xmm2,xmm0
+0003: 0f c6 d2 55          ; g
+0007: f3 0f 5f d0          ; max(r,g)
+000b: 0f 28 d8             ; movaps xmm3,xmm0
+000e: 0f c6 db aa          ; b
+0012: f3 0f 5f d3          ; mx = max(r,g,b)
+0016: 0f 28 d9             ; movaps xmm3,xmm1
+0019: 0f c6 db 55          ; knee
+001d: 0f 57 e4             ; 0.0
+0020: f3 0f 5f dc          ; kk = max(knee, 0)
+0024: 0f 28 ea             ; movaps xmm5,xmm2
+0027: f3 0f 5c e9          ; mx - thr
+002b: 0f 28 f5             ; movaps xmm6,xmm5
+002e: f3 0f 58 eb          ; mx - thr + kk
+0032: f3 0f 5f ec          ; maxss xmm5,xmm4
+0036: 0f 28 fb             ; movaps xmm7,xmm3
+0039: f3 0f 58 fb          ; 2*kk
+003d: f3 0f 5d ef          ; soft0
+0041: f3 0f 59 ed          ; soft0^2
+0045: f3 0f 58 ff          ; 4*kk
+0049: b8 bd 37 86 35       ; mov eax,0x358637bd (0.000001)
+004e: 66 0f 6e c8          ; 1e-6
+0052: f3 0f 58 f9          ; 4*kk + 1e-6
+0056: f3 0f 5e ef          ; soft
+005a: f3 0f 5f ee          ; max(soft, mx - thr)
+005e: f3 0f 5f d1          ; max(mx, 1e-6)
+0062: f3 0f 5e ea          ; contrib
+0066: f3 0f 5f ec          ; clamp >= 0
+006a: 0f c6 ed 00          ; splat contrib
+006e: 0f 59 c5             ; rgb * contrib
+0071: 44 0f 28 c0          ; movaps xmm8,xmm0
+0075: 0f c6 c0 aa          ; lane0 = b
+0079: 0f 14 c4             ; xmm0 = (b, 0, ?, ?)
+007c: 44 0f c6 c0 44       ; shufps xmm8,xmm0,0x44 (r,g,b,0)
+0081: 41 0f 28 c0          ; movaps xmm0,xmm8
+0085: c3                   ; ret

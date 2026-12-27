@@ -1,0 +1,26 @@
+0000: b8 bd 37 86 35       ; mov eax,0x358637bd (0.000001)
+0005: 66 0f 6e d8          ; xmm3 = 1e-6
+0009: f3 0f 5f d3          ; k = max(k, 1e-6)
+000d: 0f 28 e1             ; movaps xmm4,xmm1
+0010: f3 0f 5c e0          ; b - a
+0014: f3 0f 5e e2          ; (b - a) / k
+0018: b8 00 00 00 3f       ; mov eax,0x3f000000 (0.5)
+001d: 66 0f 6e e8          ; xmm5 = 0.5
+0021: f3 0f 59 e5          ; mulss xmm4,xmm5
+0025: f3 0f 58 e5          ; 0.5 + 0.5*(b-a)/k
+0029: 0f 57 f6             ; 0.0
+002c: b8 00 00 80 3f       ; mov eax,0x3f800000 (1)
+0031: 66 0f 6e f8          ; xmm7 = 1.0
+0035: f3 0f 5f e6          ; maxss xmm4,xmm6
+0039: f3 0f 5d e7          ; h = clamp(..., 0, 1)
+003d: f3 0f 5c c1          ; a - b
+0041: f3 0f 59 c4          ; mulss xmm0,xmm4
+0045: f3 0f 58 c1          ; mix(b, a, h)
+0049: f3 0f 5c fc          ; 1 - h
+004d: f3 0f 59 fc          ; h*(1-h)
+0051: f3 0f 59 fa          ; k*h*(1-h)
+0055: f3 0f 5c c7          ; d = mix - k*h*(1-h)
+0059: 0f 14 c4             ; lanes 0,1 = d,h
+005c: 0f 14 f6             ; 0,0
+005f: 0f c6 c6 44          ; xmm0 = (d, h, 0, 0)
+0063: c3                   ; ret

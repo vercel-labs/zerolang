@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "on_edge",
+      "buffers": {},
+      "params": {
+        "d": {
+          "bytes": "00000000"
+        },
+        "aa_w": {
+          "bytes": "0ad7233c"
+        }
+      },
+      "returns": {
+        "cov": {
+          "bytes": "0000003f0000003f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "fully_inside",
+      "buffers": {},
+      "params": {
+        "d": {
+          "bytes": "cdcc4cbd"
+        },
+        "aa_w": {
+          "bytes": "0ad7233c"
+        }
+      },
+      "returns": {
+        "cov": {
+          "bytes": "0000803f0000803f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "fully_outside",
+      "buffers": {},
+      "params": {
+        "d": {
+          "bytes": "cdcc4c3d"
+        },
+        "aa_w": {
+          "bytes": "0ad7233c"
+        }
+      },
+      "returns": {
+        "cov": {
+          "bytes": "00000000000000000000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "quarter_fringe",
+      "buffers": {},
+      "params": {
+        "d": {
+          "bytes": "0ad7233b"
+        },
+        "aa_w": {
+          "bytes": "0ad7233c"
+        }
+      },
+      "returns": {
+        "cov": {
+          "bytes": "0000803e0000203e0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    }
+  ]
+}

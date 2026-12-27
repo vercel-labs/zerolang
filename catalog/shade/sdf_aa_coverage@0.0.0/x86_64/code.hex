@@ -1,0 +1,24 @@
+0000: b8 bd 37 86 35       ; mov eax,0x358637bd (0.000001)
+0005: 66 0f 6e d0          ; 1e-6
+0009: f3 0f 5f ca          ; aa_w = max(aa_w, 1e-6)
+000d: f3 0f 5e c1          ; d / aa_w
+0011: b8 00 00 00 3f       ; mov eax,0x3f000000 (0.5)
+0016: 66 0f 6e d8          ; 0.5
+001a: f3 0f 5c d8          ; 0.5 - d/aa_w
+001e: 0f 57 e4             ; 0.0
+0021: b8 00 00 80 3f       ; mov eax,0x3f800000 (1)
+0026: 66 0f 6e e8          ; 1.0
+002a: f3 0f 5f dc          ; maxss xmm3,xmm4
+002e: f3 0f 5d dd          ; lin = clamp(..., 0, 1)
+0032: b8 00 00 40 40       ; mov eax,0x40400000 (3)
+0037: 66 0f 6e f0          ; 3.0
+003b: 0f 28 fb             ; movaps xmm7,xmm3
+003e: f3 0f 58 fb          ; 2*lin
+0042: f3 0f 5c f7          ; 3 - 2*lin
+0046: 0f 28 fb             ; movaps xmm7,xmm3
+0049: f3 0f 59 fb          ; lin^2
+004d: f3 0f 59 fe          ; smooth_cov
+0051: 0f 14 df             ; lin, smooth
+0054: 0f c6 dc 44          ; (lin, smooth, 0, 0)
+0058: 0f 28 c3             ; movaps xmm0,xmm3
+005b: c3                   ; ret

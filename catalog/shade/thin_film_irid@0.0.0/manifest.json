@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/thin_film_irid",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:87e974ce2ea15e8cf8cbc706557ad3f9b971096c82b4e8083901d5594efbffcc",
+    "intent.md": "sha256:0f5e758ca2a6e861550f58ab671e825b25b30f16db56dada4bec971693a47f85",
+    "tests/public.json": "sha256:b39357c5c418b3a333c8b1107aece9f46ad178b0977254a09cdff5975053309a",
+    "x86_64/code.hex": "sha256:a7542e19b6c022832a5f4107a4828dc0f7f46a7d4f8b132c5c0e7dce798db913",
+    "x86_64/convention.md": "sha256:e9904b12efa0611e74b5e6dfef9b06af27b2b31c9ad3f2657a82f8b40ebeff0f",
+    "x86_64/proof-card.md": "sha256:e7c3d0dad2c8f115735aad5236d5811349d4d235a143558f89bb4263b58ac14f"
+  },
+  "bundle_digest": "sha256:78577d8d7cb05733aa8f63127eed81d3e2f3739ac4a0ce2c5d8f89bdab357390",
+  "tests_digest": "sha256:8869ddbb2cf8207c65fb4fb26b4b5939b4ae10b245d1edeb846b089f90c4c25b"
+}
