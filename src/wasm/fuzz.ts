@@ -22,6 +22,8 @@ import { buildHostMemoryImports } from "./trace.ts";
 import {
   DEFAULT_LIMITS,
   WASM_HARD_MAX_MEMORY_BYTES,
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
   decodeWasmModule,
   externRefVal,
   f32BitsVal,
@@ -34,6 +36,7 @@ import {
   run,
   v128Val,
   type DebugHooks,
+  type ImportEntry,
   type RuntimeLimits,
   type TrapKind,
   type WasmModule,
@@ -92,6 +95,12 @@ export type WasmFuzzOptions = {
   onCaseComplete?: ((outcome: string) => void) | null;
   /** Opt-in WebAssembly extension authorizations (default empty). */
   features?: WasmFeatureSet;
+  /** Optional argv passed to WASI `args_get` / `args_sizes_get`. */
+  argv?: readonly string[];
+  /** Optional read-only `/fixture` directory for WASI modules. */
+  fixtureDir?: string | null;
+  /** Optional deterministic seed for WASI `clock_time_get` and `random_get`. */
+  wasiTestSeed?: number | null;
 };
 
 export type WasmFuzzFault = {
@@ -345,6 +354,24 @@ type SingleCaseOutcome =
   | { kind: "timeout" }
   | { kind: "refusal"; code: string; detail: string };
 
+type WasmFuzzWasiConfig = {
+  argv?: readonly string[];
+  fixtureDir?: string | null;
+  testSeed?: number | null;
+};
+
+function combineWasmFuzzImports(
+  memImports: readonly ImportEntry[] | null,
+  wasiImports: readonly ImportEntry[],
+): ImportEntry[] | null {
+  const out: ImportEntry[] = [];
+  if (memImports !== null) {
+    for (let i = 0; i < memImports.length; i++) out.push(memImports[i]!);
+  }
+  for (let i = 0; i < wasiImports.length; i++) out.push(wasiImports[i]!);
+  return out.length > 0 ? out : null;
+}
+
 function runOneFuzzCase(
   mod: WasmModule,
   exportName: string,
@@ -352,47 +379,76 @@ function runOneFuzzCase(
   input: readonly number[],
   limits: Partial<RuntimeLimits>,
   hooks: DebugHooks | null = null,
+  wasiCfg: WasmFuzzWasiConfig = {},
 ): SingleCaseOutcome {
   const maxMemBytes = limits.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const memImports = buildHostMemoryImports(mod, maxMemBytes);
-  const instRes = instantiateModule(mod, { limits, imports: memImports, hooks });
-  if (!instRes.ok) {
-    if (instRes.trap !== null) {
-      return { kind: "trapped", trap: instRes.trap, detail: instRes.detail, funcIndex: -1, pc: -1, byteOffset: 0 };
+  const stdinBytes = new Uint8Array(input.length);
+  for (let i = 0; i < input.length; i++) stdinBytes[i] = (input[i] as number) & 0xff;
+  const wasiRes = buildWasiPreview1Imports(mod, {
+    argv: wasiCfg.argv,
+    stdin: stdinBytes,
+    fixtureDir: wasiCfg.fixtureDir ?? null,
+    testSeed: wasiCfg.testSeed ?? null,
+    stdoutCap: 65536,
+    stderrCap: 65536,
+  });
+  if (!wasiRes.ok) {
+    return { kind: "refusal", code: wasiRes.code, detail: wasiRes.detail };
+  }
+  const wasiHost: WasiPreview1Host | null = wasiRes.host;
+  const imports = combineWasmFuzzImports(memImports, wasiRes.imports);
+  try {
+    const instRes = instantiateModule(mod, { limits, imports, hooks });
+    if (!instRes.ok) {
+      if (wasiHost !== null && wasiHost.exited) {
+        return { kind: "returned" };
+      }
+      if (instRes.trap !== null) {
+        return { kind: "trapped", trap: instRes.trap, detail: instRes.detail, funcIndex: -1, pc: -1, byteOffset: 0 };
+      }
+      return { kind: "refusal", code: "instantiate-error", detail: instRes.detail };
     }
-    return { kind: "refusal", code: "instantiate-error", detail: instRes.detail };
-  }
-  const inst = instRes.instance;
-  if (inst.memories.length > 0 && input.length > 0) {
-    const mem0 = inst.memories[0]!.bytes;
-    const n = input.length < mem0.length ? input.length : mem0.length;
-    for (let i = 0; i < n; i++) {
-      mem0[i] = (input[i] as number) & 0xff;
+    const inst = instRes.instance;
+    // For non-WASI modules, seed linear memory 0 with input bytes; WASI modules read stdin via fd_read(0).
+    if (wasiHost === null && inst.memories.length > 0 && input.length > 0) {
+      const mem0 = inst.memories[0]!.bytes;
+      const n = input.length < mem0.length ? input.length : mem0.length;
+      for (let i = 0; i < n; i++) {
+        mem0[i] = (input[i] as number) & 0xff;
+      }
     }
-  }
-  const args = buildFuzzArgs(funcType, input, inst.memories.length > 0, mod.memory0Is64);
-  const prep = prepareCall(inst, exportName, args);
-  if (!prep.ok) {
-    return { kind: "refusal", code: "prepare-error", detail: prep.detail };
-  }
-  const res = run(inst);
-  if (res.status === "returned") return { kind: "returned" };
-  if (res.status === "trapped") {
-    return {
-      kind: "trapped",
-      trap: res.trap,
-      detail: res.detail,
-      funcIndex: res.funcIndex,
-      pc: res.pc,
-      byteOffset: res.byteOffset,
-    };
-  }
-  if (res.status === "stopped") {
-    if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };
-    if (res.reason === "timeout") return { kind: "timeout" };
+    const args = buildFuzzArgs(funcType, input, inst.memories.length > 0, mod.memory0Is64);
+    const prep = prepareCall(inst, exportName, args);
+    if (!prep.ok) {
+      return { kind: "refusal", code: "prepare-error", detail: prep.detail };
+    }
+    const res = run(inst);
+    if (res.status === "returned") return { kind: "returned" };
+    if (res.status === "trapped") {
+      if (wasiHost !== null && wasiHost.exited) {
+        return { kind: "returned" };
+      }
+      return {
+        kind: "trapped",
+        trap: res.trap,
+        detail: res.detail,
+        funcIndex: res.funcIndex,
+        pc: res.pc,
+        byteOffset: res.byteOffset,
+      };
+    }
+    if (res.status === "stopped") {
+      if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };
+      if (res.reason === "timeout") return { kind: "timeout" };
+      return { kind: "returned" };
+    }
     return { kind: "returned" };
+  } finally {
+    if (wasiHost !== null) {
+      wasiHost.closeAll();
+    }
   }
-  return { kind: "returned" };
 }
 
 /**
@@ -486,17 +542,40 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   }
 
   const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
+  const wasiCfg: WasmFuzzWasiConfig = {
+    argv: options.argv,
+    fixtureDir: options.fixtureDir ?? null,
+    testSeed: options.wasiTestSeed ?? seed,
+  };
 
   // Probe instantiation once up-front so memory-cap / validation / missing-import errors fail closed immediately.
-  const probeImports = buildHostMemoryImports(mod, maxMemoryBytes);
-  const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null });
-  if (!probe.ok) {
-    return {
-      kind: "refusal",
-      code: probe.trap !== null ? "trapped" : "instantiate-error",
-      detail: probe.detail,
-      status: 1,
-    };
+  const probeMemImports = buildHostMemoryImports(mod, maxMemoryBytes);
+  const probeWasi = buildWasiPreview1Imports(mod, {
+    argv: wasiCfg.argv,
+    stdin: new Uint8Array(0),
+    fixtureDir: wasiCfg.fixtureDir ?? null,
+    testSeed: wasiCfg.testSeed ?? null,
+    stdoutCap: 65536,
+    stderrCap: 65536,
+  });
+  if (!probeWasi.ok) {
+    return { kind: "refusal", code: probeWasi.code, detail: probeWasi.detail, status: 1 };
+  }
+  const probeImports = combineWasmFuzzImports(probeMemImports, probeWasi.imports);
+  try {
+    const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null });
+    if (!probe.ok && !(probeWasi.host !== null && probeWasi.host.exited)) {
+      return {
+        kind: "refusal",
+        code: probe.trap !== null ? "trapped" : "instantiate-error",
+        detail: probe.detail,
+        status: 1,
+      };
+    }
+  } finally {
+    if (probeWasi.host !== null) {
+      probeWasi.host.closeAll();
+    }
   }
 
   const mnemonicCache = new Map<number, string>();
@@ -522,7 +601,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       options.coverageHooksFactory !== undefined && options.coverageHooksFactory !== null
         ? options.coverageHooksFactory()
         : null;
-    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks);
+    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks, wasiCfg);
     totalCases += 1;
 
     if (res.kind === "refusal") {
@@ -570,7 +649,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       const shrunk = shrinkInput(
         input,
         (candidate) => {
-          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits);
+          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits, null, wasiCfg);
           return (
             probeRes.kind === "trapped" &&
             probeRes.trap === res.trap &&
