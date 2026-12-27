@@ -1,0 +1,139 @@
+/**
+ * Positive and negative tests for `--allow-unbounded-memory` on `zero verify-wasm-leaf` and
+ * `zero validate-wasm` (handling LLVM-emitted `(memory N)` modules without an explicit max).
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { WASM32_LEAF_PROFILE, WASM32_WASI_PROFILE } from "../src/wasm/targets.ts";
+import { validateWasmModuleBytes } from "../src/wasm/validate.ts";
+import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
+import { runCli } from "./harness.ts";
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function strBytes(s: string): number[] {
+  const out = uleb(s.length);
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+
+function section(id: number, body: number[]): number[] {
+  return [id, ...uleb(body.length), ...body];
+}
+
+/**
+ * Builds a wasm32 module with an LLVM-style unbounded memory `(memory min)` (flags=0x00, no max).
+ */
+function buildNoMaxMemoryModule(opts: { minPages: number; withMemoryGrow?: boolean }): number[] {
+  const typeSec = section(1, [
+    1,
+    0x60, 2, 0x7f, 0x7f, 1, 0x7f, // (i32, i32) -> i32
+  ]);
+  const funcSec = section(3, [1, 0]);
+  const memSec = section(5, [1, 0x00, ...uleb(opts.minPages)]); // flags=0x00 (no max)
+  const expSec = section(7, [
+    2,
+    ...strBytes("memory"), 0x02, 0,
+    ...strBytes("add_u32"), 0x00, 0,
+  ]);
+  const body = opts.withMemoryGrow
+    ? [0x00, 0x41, 0x01, 0x40, 0x00, 0x0b] // i32.const 1; memory.grow 0; end
+    : [0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b]; // local.get 0; local.get 1; i32.add; end
+  const codeSec = section(10, [1, ...uleb(body.length), ...body]);
+  return [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec,
+    ...funcSec,
+    ...memSec,
+    ...expSec,
+    ...codeSec,
+  ];
+}
+
+test("verify-wasm-leaf and validate-wasm accept LLVM-style no-max memories under --allow-unbounded-memory while keeping default and memory.grow fail-closed", () => {
+  const leafMod = buildNoMaxMemoryModule({ minPages: 1 });
+  const mod = buildNoMaxMemoryModule({ minPages: 2 });
+
+  // 1. Default without opt-in still fails closed with memory-unbounded.
+  assert.equal(validateWasmModuleBytes(leafMod, { profile: WASM32_LEAF_PROFILE }).code, "memory-unbounded");
+  assert.equal(verifyWasmModuleLeaf(leafMod, { profile: WASM32_LEAF_PROFILE }).code, "memory-unbounded");
+  assert.equal(verifyWasmModuleLeaf(mod, { profile: WASM32_WASI_PROFILE }).code, "memory-unbounded");
+
+  // 2. Opt-in allowUnboundedMemory accepts `(memory 1)` on wasm32-core and `(memory 2)` on wasm32-wasi when memory.grow is absent.
+  const valOk = validateWasmModuleBytes(leafMod, { profile: WASM32_LEAF_PROFILE, allowUnboundedMemory: true });
+  assert.equal(valOk.ok, true, valOk.message);
+  const verOk = verifyWasmModuleLeaf(leafMod, { profile: WASM32_LEAF_PROFILE, allowUnboundedMemory: true });
+  assert.equal(verOk.ok, true, verOk.message);
+  assert.equal(verOk.assumptions?.hostMemoryUnboundedMax, true);
+
+  const wasiOk = verifyWasmModuleLeaf(mod, { profile: WASM32_WASI_PROFILE, allowUnboundedMemory: true });
+  assert.equal(wasiOk.ok, true, wasiOk.message);
+  assert.equal(wasiOk.assumptions?.hostMemoryUnboundedMax, true);
+
+  // 3. Negative: memory.grow is STILL refused even with allowUnboundedMemory.
+  const growMod = buildNoMaxMemoryModule({ minPages: 2, withMemoryGrow: true });
+  const growFail = verifyWasmModuleLeaf(growMod, { profile: WASM32_WASI_PROFILE, allowUnboundedMemory: true });
+  assert.equal(growFail.ok, false);
+
+  // 4. Negative: combining allowUnboundedMemory + allowBoundedMemoryGrow fails closed.
+  const comboFail = verifyWasmModuleLeaf(mod, {
+    profile: WASM32_WASI_PROFILE,
+    allowUnboundedMemory: true,
+    allowBoundedMemoryGrow: true,
+  });
+  assert.equal(comboFail.ok, false);
+  assert.equal(comboFail.code, "memory-grow-unbounded");
+
+  // 5. Negative: min > profile.memory.maxPages fails closed even with allowUnboundedMemory.
+  const hugeMin = buildNoMaxMemoryModule({ minPages: 500 });
+  const hugeFail = verifyWasmModuleLeaf(hugeMin, { profile: WASM32_WASI_PROFILE, allowUnboundedMemory: true });
+  assert.equal(hugeFail.ok, false);
+
+  // 6. CLI parity on both verify-wasm-leaf and validate-wasm.
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-nomax-"));
+  try {
+    const wasmPath = join(dir, "llvm_nomax.wasm");
+    writeFileSync(wasmPath, Uint8Array.from(mod));
+
+    const defCli = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-wasi"]);
+    assert.equal(defCli.status, 1);
+    assert.equal((JSON.parse(defCli.stdout) as { code: string }).code, "memory-unbounded");
+
+    const okCli = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-wasi", "--allow-unbounded-memory"]);
+    assert.equal(okCli.status, 0, okCli.stderr + okCli.stdout);
+    assert.equal((JSON.parse(okCli.stdout) as { ok: boolean }).ok, true);
+
+    const valCli = runCli(["validate-wasm", "--wasm", wasmPath, "--target", "wasm32-wasi", "--allow-unbounded-memory"]);
+    assert.equal(valCli.status, 0, valCli.stderr + valCli.stdout);
+    assert.equal((JSON.parse(valCli.stdout) as { ok: boolean }).ok, true);
+
+    // Optional real clang --target=wasm32 test if wasm-ld is available.
+    if (spawnSync("which", ["clang"], { encoding: "utf8" }).status === 0 && spawnSync("which", ["wasm-ld"], { encoding: "utf8" }).status === 0) {
+      const cSrc = join(dir, "leaf.c");
+      const cWasm = join(dir, "clang_leaf.wasm");
+      writeFileSync(cSrc, "unsigned int add_u32(unsigned int a, unsigned int b) { return a + b; }\n");
+      const cc = spawnSync("clang", ["--target=wasm32", "-O2", "-nostdlib", "-Wl,--no-entry", "-Wl,--export=add_u32", "-o", cWasm, cSrc], { encoding: "utf8" });
+      if (cc.status === 0) {
+        const clangCli = runCli(["verify-wasm-leaf", "--wasm", cWasm, "--target", "wasm32-wasi", "--func", "add_u32", "--allow-unbounded-memory"]);
+        assert.equal(clangCli.status, 0, clangCli.stderr + clangCli.stdout);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

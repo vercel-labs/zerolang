@@ -7301,6 +7301,8 @@ export type WasmModuleVerifyOptions = {
   callContext?: WasmCallContext | null;
   /** Declared struct/pointer-bounds assumptions for entry parameters and nested pointer fields. */
   structBounds?: WasmStructBoundsSpec | null;
+  /** Opt in to LLVM-style non-shared memories without an explicit max limit (forbidden alongside `allowBoundedMemoryGrow`). */
+  allowUnboundedMemory?: boolean;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -7314,6 +7316,7 @@ export type WasmModuleVerifyCliFlags = {
   checkRaceFreedom?: boolean;
   ownership?: WasmOwnershipSpec | null;
   allowBoundedMemoryGrow?: boolean;
+  allowUnboundedMemory?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
   features?: WasmFeatureSet;
   patchMode?: boolean;
@@ -7372,6 +7375,9 @@ export function buildWasmModuleVerifyOptions(
   if (impCheck.ok === false) {
     return { ok: false, message: impCheck.message };
   }
+  if (flags.allowUnboundedMemory === true && flags.allowBoundedMemoryGrow === true) {
+    return { ok: false, message: "--allow-unbounded-memory cannot be combined with --allow-bounded-memory-grow" };
+  }
   const opts: WasmModuleVerifyOptions = {
     profile: flags.profile,
     funcSelector: flags.funcSelector,
@@ -7383,6 +7389,7 @@ export function buildWasmModuleVerifyOptions(
     checkRaceFreedom: flags.checkRaceFreedom === true,
     ownership: flags.ownership ?? null,
     allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
+    allowUnboundedMemory: flags.allowUnboundedMemory === true,
     hostImports: flags.hostImports,
     features: flags.features,
   };
@@ -7619,6 +7626,16 @@ export function verifyWasmModuleLeaf(
 
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
+  const allowUnboundedMemory = options.allowUnboundedMemory === true;
+  if (allowUnboundedMemory && options.allowBoundedMemoryGrow === true) {
+    return {
+      ...base,
+      code: "memory-grow-unbounded",
+      message: "cannot combine allowUnboundedMemory with allowBoundedMemoryGrow",
+      violatedInvariant: "memory-bounds",
+      oracle: oracleInfo,
+    };
+  }
   let hostMemoryUnboundedMax = false;
   const memories: WasmMemoryBound[] = [];
   const allTables: WasmTableBound[] = [];
@@ -7708,11 +7725,12 @@ export function verifyWasmModuleLeaf(
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
         const allowHostUnbounded =
-          patchMode &&
+          (patchMode || (allowUnboundedMemory && options.allowBoundedMemoryGrow !== true)) &&
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === isMemory64 &&
-          lim.min >= 1 &&
+          (lim.minHi ?? 0) === 0 &&
+          lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
           lim.min <= profile.memory.maxPages;
         if (!allowHostUnbounded) {
           return {
@@ -7744,11 +7762,12 @@ export function verifyWasmModuleLeaf(
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
       const allowHostUnbounded =
-        patchMode &&
+        (patchMode || (allowUnboundedMemory && options.allowBoundedMemoryGrow !== true)) &&
         lim.max === null &&
         lim.shared !== true &&
         (lim.memory64 === true) === isMemory64 &&
-        lim.min >= 1 &&
+        (lim.minHi ?? 0) === 0 &&
+        lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
         lim.min <= profile.memory.maxPages;
       if (!allowHostUnbounded) {
         return {
@@ -9491,12 +9510,13 @@ export function verifyWasmModuleLeaf(
   }
 
   let finalAssumptions: WasmLeafAssumptions | undefined = threadsAssumptions;
-  if (structBoundAssumptions !== undefined) {
+  if (structBoundAssumptions !== undefined || hostMemoryUnboundedMax) {
     finalAssumptions = {
       entryAbiGranted: threadsAssumptions !== undefined ? threadsAssumptions.entryAbiGranted : false,
       ptrAlign: threadsAssumptions !== undefined ? threadsAssumptions.ptrAlign : 1,
       workerOnly: threadsAssumptions !== undefined ? threadsAssumptions.workerOnly : workerOnly,
-      structBounds: structBoundAssumptions,
+      ...(structBoundAssumptions !== undefined ? { structBounds: structBoundAssumptions } : {}),
+      ...(hostMemoryUnboundedMax ? { hostMemoryUnboundedMax: true } : {}),
     };
   }
 
