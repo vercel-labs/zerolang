@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/blackbody_ramp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:841e0ade08f1c6113680c1bd4dfdb3971f543ec2b5cbecc116e47c9f713fc75f",
+    "intent.md": "sha256:f1fde2df9311de43e3961eaf9c1f848c1f68dfe0ecc871bdf9158fd42d14320d",
+    "tests/public.json": "sha256:20111547687b0bebd82d6c8fe0be75bb0a6d4cedc38de4017ee2d0bd93ad5f0d",
+    "x86_64/code.hex": "sha256:a8da6c1f96264ea3807fd3b1fc24e016b7250d6e66078f5bd5caccb90649c602",
+    "x86_64/convention.md": "sha256:8962ea5de85d86344ba5880793c0efb825f9a04e0d93e092fd87784b5acd8e03",
+    "x86_64/proof-card.md": "sha256:233c64e29642ef6eaeda4edf9d77432086f8f2db1aaa6aa0fbfa972e51dcff8d"
+  },
+  "bundle_digest": "sha256:33d20c9a47f9a4525845c48b343aeae9c6432bd32a686e4b82186f6bc6c813d4",
+  "tests_digest": "sha256:057d82816dbb266c6af227f3507768bcd14455359f6b28109966d107139f4a76"
+}

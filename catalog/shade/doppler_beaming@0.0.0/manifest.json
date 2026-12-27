@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/doppler_beaming",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f5740f5b5a3b154fddb915f3490d5f4d4bd3dd090ea365c80ff8857a791f3927",
+    "intent.md": "sha256:c10a1f64dbf124c4fb87415626a26f3522cb49343f9b7671ca50844a8e588d70",
+    "tests/public.json": "sha256:a992a852d1364b76b03b3457fe8e3e7a3a496b934d0fb98db184d9695a38ac3b",
+    "x86_64/code.hex": "sha256:166ccdee59ec5938276cbd08d75a49f03d79d21f2d7d5952dc317e2c94a3ed58",
+    "x86_64/convention.md": "sha256:66c4e17ec51f907422442b8c1bd28c2ef5a72fbf653d6528b3a703b9fc99c871",
+    "x86_64/proof-card.md": "sha256:5bc7de49814d0ac6e7b5e47c2fa1c8805eba0503a44a36418092a313b548765c"
+  },
+  "bundle_digest": "sha256:16392e980f4198b5993a8551cfaf53f6e1bd639b77d75224502cd9f0d9f089c3",
+  "tests_digest": "sha256:12cebc79ad80aa1439532702eeea219952979d6b211bb21252dbd0e0f184faf5"
+}

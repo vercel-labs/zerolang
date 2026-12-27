@@ -1,0 +1,52 @@
+0000: 0f 57 d2             ; 0.0
+0003: b8 00 00 80 3f       ; mov eax,0x3f800000 (1)
+0008: 66 0f 6e d8          ; 1.0
+000c: b8 00 00 00 3f       ; mov eax,0x3f000000 (0.5)
+0011: 66 0f 6e e0          ; 0.5
+0015: 0f 28 c8             ; movaps xmm1,xmm0
+0018: f3 0f 5f ca          ; maxss xmm1,xmm2
+001c: f3 0f 5d cb          ; minss xmm1,xmm3
+0020: 0f c6 c9 00          ; shufps xmm1,xmm1,0x0
+0024: f3 0f 5c c4          ; subss xmm0,xmm4
+0028: f3 0f 5f c2          ; maxss xmm0,xmm2
+002c: f3 0f 5d c3          ; minss xmm0,xmm3
+0030: 0f c6 c0 00          ; shufps xmm0,xmm0,0x0
+0034: b8 3d 0a d7 3e       ; mov eax,0x3ed70a3d (0.42)
+0039: 66 0f 6e e0          ; movd xmm4,eax
+003d: b8 bc 74 13 3d       ; mov eax,0x3d1374bc (0.036)
+0042: 66 0f 6e f8          ; movd xmm7,eax
+0046: 0f 14 e7             ; unpcklps xmm4,xmm7
+0049: b8 0a d7 23 3c       ; mov eax,0x3c23d70a (0.01)
+004e: 66 0f 6e f0          ; movd xmm6,eax
+0052: b8 00 00 00 00       ; mov eax,0x0 (0)
+0057: 66 0f 6e f8          ; movd xmm7,eax
+005b: 0f 14 f7             ; unpcklps xmm6,xmm7
+005e: 0f c6 e6 44          ; vec4(0.42,0.036,0.01,0)
+0062: b8 85 eb 01 40       ; mov eax,0x4001eb85 (2.03)
+0067: 66 0f 6e e8          ; movd xmm5,eax
+006b: b8 c9 76 3e 3f       ; mov eax,0x3f3e76c9 (0.744)
+0070: 66 0f 6e f8          ; movd xmm7,eax
+0074: 0f 14 ef             ; unpcklps xmm5,xmm7
+0077: b8 cd cc cc 3d       ; mov eax,0x3dcccccd (0.1)
+007c: 66 0f 6e f0          ; movd xmm6,eax
+0080: b8 00 00 00 00       ; mov eax,0x0 (0)
+0085: 66 0f 6e f8          ; movd xmm7,eax
+0089: 0f 14 f7             ; unpcklps xmm6,xmm7
+008c: 0f c6 ee 44          ; vec4(2.03,0.744,0.1,0)
+0090: 0f 59 e9             ; mulps xmm5,xmm1
+0093: 0f 58 e5             ; addps xmm4,xmm5
+0096: b8 cd cc 8c 3f       ; mov eax,0x3f8ccccd (1.1)
+009b: 66 0f 6e e8          ; movd xmm5,eax
+009f: b8 5c 8f e2 3f       ; mov eax,0x3fe28f5c (1.77)
+00a4: 66 0f 6e f8          ; movd xmm7,eax
+00a8: 0f 14 ef             ; unpcklps xmm5,xmm7
+00ab: b8 5c 8f a2 3f       ; mov eax,0x3fa28f5c (1.27)
+00b0: 66 0f 6e f0          ; movd xmm6,eax
+00b4: b8 00 00 00 00       ; mov eax,0x0 (0)
+00b9: 66 0f 6e f8          ; movd xmm7,eax
+00bd: 0f 14 f7             ; unpcklps xmm6,xmm7
+00c0: 0f c6 ee 44          ; vec4(1.1,1.77,1.27,0)
+00c4: 0f 59 e8             ; mulps xmm5,xmm0
+00c7: 0f 58 e5             ; addps xmm4,xmm5
+00ca: 0f 28 c4             ; movaps xmm0,xmm4
+00cd: c3                   ; ret

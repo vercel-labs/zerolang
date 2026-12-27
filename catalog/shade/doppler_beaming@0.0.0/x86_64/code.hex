@@ -1,0 +1,21 @@
+0000: 0f 57 d2             ; 0.0
+0003: b8 33 33 73 3f       ; mov eax,0x3f733333 (0.95)
+0008: 66 0f 6e d8          ; 0.95
+000c: f3 0f 5f ca          ; maxss xmm1,xmm2
+0010: f3 0f 5d cb          ; s = clamp(strength, 0, 0.95)
+0014: b8 00 00 80 bf       ; mov eax,0xbf800000 (-1)
+0019: 66 0f 6e e0          ; -1.0
+001d: b8 00 00 80 3f       ; mov eax,0x3f800000 (1)
+0022: 66 0f 6e e8          ; 1.0
+0026: f3 0f 5f c4          ; maxss xmm0,xmm4
+002a: f3 0f 5d c5          ; c = clamp(cos_angle, -1, 1)
+002e: f3 0f 59 c1          ; s*c
+0032: f3 0f 58 c5          ; 1 + s*c
+0036: b8 9a 99 19 3e       ; mov eax,0x3e19999a (0.15)
+003b: 66 0f 6e f0          ; 0.15
+003f: f3 0f 5f c6          ; factor
+0043: 0f 28 c8             ; movaps xmm1,xmm0
+0046: f3 0f 59 c8          ; factor^2
+004a: 0f 14 c1             ; (factor, factor^2)
+004d: 0f c6 c2 44          ; (factor, factor^2, 0, 0)
+0051: c3                   ; ret

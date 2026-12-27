@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_distance",
+      "buffers": {},
+      "params": {
+        "sigma_rgb": {
+          "bytes": "e17a143f295c0f3eae47613d00000000"
+        },
+        "dist": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "transmittance": {
+          "bytes": "0000803f0000803f0000803f00000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "pelagic_5m",
+      "buffers": {},
+      "params": {
+        "sigma_rgb": {
+          "bytes": "e17a143f295c0f3eae47613d00000000"
+        },
+        "dist": {
+          "bytes": "0000a040"
+        }
+      },
+      "returns": {
+        "transmittance": {
+          "bytes": "31d6953d2afefd3e4f80423f00000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "negative_dist_clamped",
+      "buffers": {},
+      "params": {
+        "sigma_rgb": {
+          "bytes": "e17a143f295c0f3eae47613d00000000"
+        },
+        "dist": {
+          "bytes": "000040c0"
+        }
+      },
+      "returns": {
+        "transmittance": {
+          "bytes": "0000803f0000803f0000803f00000000",
+          "tolerance": 0.00001
+        }
+      }
+    }
+  ]
+}
