@@ -13,6 +13,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
+import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import type { RoDataRegion } from "../verify/jump-tables.ts";
 import {
   buildForeignSymbolSubject,
@@ -911,6 +913,9 @@ function parseGoPclntabSection(
     const entryOff = readU32(bytes, rec);
     const funcOff = readU32(bytes, rec + 4);
     const nextEntryOff = readU32(bytes, rec + 8);
+    if (entryOff % expectedMinLC !== 0) {
+      return null;
+    }
     if (i > 0 && entryOff < prevEndOff) {
       return null;
     }
@@ -937,26 +942,11 @@ function parseGoPclntabSection(
     const fileOff = execSymbolFileOffset(loadSegments, vaddr, rawSize);
     if (fileOff === null) continue;
 
-    // Go's x86-64 linker pads inter-function spans to 16-, 32-, or 64-byte boundaries with `0xcc` (INT3).
-    // Safely trim trailing `0xcc` alignment padding (1..63 bytes) ONLY when the span ends on a
-    // 16-byte boundary and the byte immediately preceding the `0xcc` run is `0xc3` (`ret`).
-    let size = rawSize;
-    if (target === "linux-x86_64" && vaddrEnd % 16 === 0 && rawSize > 1) {
-      let pad = 0;
-      const maxPad = rawSize - 1 < 63 ? rawSize - 1 : 63;
-      while (pad < maxPad && (bytes[fileOff + rawSize - 1 - pad] as number) === 0xcc) {
-        pad += 1;
-      }
-      if (pad > 0 && (bytes[fileOff + rawSize - 1 - pad] as number) === 0xc3) {
-        size = rawSize - pad;
-      }
-    }
-
     out.push({
       name,
       vaddr,
       fileOffset: fileOff,
-      size,
+      size: rawSize,
       shndx: textSecIdx >= 0 ? textSecIdx : 0,
       binding: "global",
       kind: "func",
@@ -1347,16 +1337,23 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       shstrSec.size <= bytes.length - shstrSec.offset
     ) {
       let pclnIdx = -1;
+      let duplicatePcln = false;
       let textSecIdx = -1;
+      let duplicateText = false;
       for (let i = 0; i < sections.length; i++) {
         const sec = sections[i] as SectionHeader;
         const sname = readCStringBounded(bytes, shstrSec.offset, shstrSec.size, sec.nameOff);
-        if (sname === ".gopclntab" && pclnIdx < 0) pclnIdx = i;
-        else if (sname === ".text" && textSecIdx < 0) textSecIdx = i;
+        if (sname === ".gopclntab") {
+          if (pclnIdx >= 0) duplicatePcln = true;
+          else pclnIdx = i;
+        } else if (sname === ".text") {
+          if (textSecIdx >= 0) duplicateText = true;
+          else textSecIdx = i;
+        }
       }
-      if (pclnIdx >= 0) {
+      if (pclnIdx >= 0 && !duplicatePcln) {
         const pclnSec = sections[pclnIdx] as SectionHeader;
-        const textSec = textSecIdx >= 0 ? (sections[textSecIdx] as SectionHeader) : null;
+        const textSec = textSecIdx >= 0 && !duplicateText ? (sections[textSecIdx] as SectionHeader) : null;
         const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments, relocIntervals);
         if (goSyms !== null) {
           if (symbols.length === 0) {
@@ -1479,6 +1476,49 @@ export function resolveElfExecutableRange(
  * - Refuses to trim if any direct branch (`b`, `bl`, `b.cond`, `cbz`, `cbnz`, `tbz`, `tbnz`)
  *   in the remaining prefix targets an offset at or past the trim point.
  */
+/**
+ * Trims unreachable trailing x86-64 `0xcc` (`INT3`) linker alignment padding appended inside
+ * Go `.gopclntab` function spans (`go build -ldflags="-s -w"`).
+ *
+ * Fail-closed rules (matching `trimUnreachableArm64ZeroPadding`):
+ * - Only runs when `codeBytes.length >= 2`, the span ends on a 16-byte VA boundary, and the
+ *   entire raw span decodes cleanly via `decodeLeaf` (so multi-byte immediates ending in
+ *   `0xc3 0xcc` are never split).
+ * - Requires trailing trimmed instructions to be 1-byte `0xcc` traps (`1..63` bytes).
+ * - Requires the decoded instruction immediately preceding the trailing `0xcc` run to be an
+ *   unconditional control-flow terminator (`ret`, `jmp`, or `jmp_indirect`).
+ * - Refuses to trim if any branch/jump in the remaining prefix targets an offset at or past
+ *   the trim point.
+ */
+function trimUnreachableX64Int3Padding(codeBytes: number[], vaddr: number): number[] {
+  if (codeBytes.length < 2) return codeBytes;
+  const vaddrEnd = addSafe(vaddr, codeBytes.length);
+  if (vaddrEnd === null || vaddrEnd % 16 !== 0) return codeBytes;
+  let pad = 0;
+  const maxPad = codeBytes.length - 1 < 63 ? codeBytes.length - 1 : 63;
+  while (pad < maxPad && (codeBytes[codeBytes.length - 1 - pad] as number) === 0xcc) {
+    pad += 1;
+  }
+  if (pad === 0) return codeBytes;
+  const trimEnd = codeBytes.length - pad;
+  const prefix = codeBytes.slice(0, trimEnd);
+  const dec = decodeLeaf(prefix);
+  if (dec.ok === false || dec.insns.length === 0) return codeBytes;
+  const insns = dec.insns;
+  const term = insns[insns.length - 1] as DecodedInsn;
+  if (term.offset + term.length !== trimEnd) return codeBytes;
+  if (term.opClass !== "ret" && term.opClass !== "jmp" && term.opClass !== "jmp_indirect") {
+    return codeBytes;
+  }
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i] as DecodedInsn;
+    if (ins.branchTarget !== null && ins.branchTarget >= trimEnd) {
+      return codeBytes;
+    }
+  }
+  return prefix;
+}
+
 function trimUnreachableArm64ZeroPadding(codeBytes: number[]): number[] {
   if (codeBytes.length < 8 || codeBytes.length % 4 !== 0) {
     return codeBytes;
@@ -1704,7 +1744,11 @@ export function resolveElfSymbol(
     rawCodeBytes.push(bytes[chosen.fileOffset + k] as number);
   }
   const codeBytes =
-    elf.target === "linux-aarch64" ? trimUnreachableArm64ZeroPadding(rawCodeBytes) : rawCodeBytes;
+    elf.target === "linux-aarch64"
+      ? trimUnreachableArm64ZeroPadding(rawCodeBytes)
+      : elf.target === "linux-x86_64" && elf.sourceTable === "gopclntab"
+        ? trimUnreachableX64Int3Padding(rawCodeBytes, chosen.vaddr)
+        : rawCodeBytes;
   const codeSha256 = sha256BytesHex(codeBytes);
 
   return {

@@ -35,6 +35,8 @@ function buildStrippedGoElf(opts: {
   nonMonotonicFtab?: boolean;
   padTo32?: boolean;
   nonRetTrailingCc?: boolean;
+  reachableTrap?: boolean;
+  immEndingC3Cc?: boolean;
 } = {}): Uint8Array {
   const arch = opts.arch ?? "x86_64";
   const isArm64 = arch === "aarch64";
@@ -55,6 +57,22 @@ function buildStrippedGoElf(opts: {
     rawSpan = 8;
     w32(buf, textOff + 0, 0xd2800000);
     w32(buf, textOff + 4, 0xd65f03c0);
+  } else if (opts.reachableTrap) {
+    // `test eax, eax; jz +1 (-> offset 5 = int3); ret; int3...` -> reachable trap MUST NOT be trimmed!
+    buf[textOff + 0] = 0x85;
+    buf[textOff + 1] = 0xc0;
+    buf[textOff + 2] = 0x74;
+    buf[textOff + 3] = 0x01;
+    buf[textOff + 4] = 0xc3;
+    for (let k = 5; k < rawSpan; k++) buf[textOff + k] = 0xcc;
+  } else if (opts.immEndingC3Cc) {
+    // 11 NOPs + `mov eax, 0xccc30000` (`b8 00 00 c3 cc`) -> last two bytes are inside an immediate, NOT `ret; int3`!
+    for (let k = 0; k < 11; k++) buf[textOff + k] = 0x90;
+    buf[textOff + 11] = 0xb8;
+    buf[textOff + 12] = 0x00;
+    buf[textOff + 13] = 0x00;
+    buf[textOff + 14] = 0xc3;
+    buf[textOff + 15] = 0xcc;
   } else if (opts.nonRetTrailingCc) {
     buf[textOff + 0] = 0x90;
     buf[textOff + 1] = 0x90;
@@ -212,6 +230,24 @@ test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArc
       assert.equal(s.resolved.size, 3);
       assert.deepEqual(s.resolved.codeBytes, [0x31, 0xc0, 0xc3]);
     }
+  }
+
+  // 5. Security regressions: a reachable `int3` target or an immediate ending in `0xc3 0xcc` MUST NOT be trimmed.
+  const reachTrap = buildStrippedGoElf({ arch: "x86_64", reachableTrap: true });
+  const pReach = parseForeignElf(reachTrap);
+  assert.equal(pReach.ok, true);
+  if (pReach.ok) {
+    const s = resolveElfSymbol(reachTrap, pReach.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) assert.equal(s.resolved.size, 16);
+  }
+  const immC3Cc = buildStrippedGoElf({ arch: "x86_64", immEndingC3Cc: true });
+  const pImm = parseForeignElf(immC3Cc);
+  assert.equal(pImm.ok, true);
+  if (pImm.ok) {
+    const s = resolveElfSymbol(immC3Cc, pImm.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) assert.equal(s.resolved.size, 16);
   }
 });
 
