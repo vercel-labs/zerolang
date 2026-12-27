@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arr": ""
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "key": {
+          "u64": "0x5"
+        }
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "before_first",
+      "buffers": {
+        "arr": "0a0000000000000014000000000000001e00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "key": {
+          "u64": "0x5"
+        }
+      },
+      "returns": {
+        "index": 0
+      }
+    },
+    {
+      "name": "past_dups",
+      "buffers": {
+        "arr": "0a000000000000001400000000000000140000000000000014000000000000001e00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 5,
+        "key": {
+          "u64": "0x14"
+        }
+      },
+      "returns": {
+        "index": 4
+      }
+    },
+    {
+      "name": "after_last",
+      "buffers": {
+        "arr": "0a0000000000000014000000000000001e00000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "key": {
+          "u64": "0x1e"
+        }
+      },
+      "returns": {
+        "index": 3
+      }
+    },
+    {
+      "name": "between",
+      "buffers": {
+        "arr": "0a00000000000000140000000000000028000000000000003200000000000000"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 4,
+        "key": {
+          "u64": "0x19"
+        }
+      },
+      "returns": {
+        "index": 2
+      }
+    },
+    {
+      "name": "u64_max",
+      "buffers": {
+        "arr": "00000000000000000000000000000080ffffffffffffffff"
+      },
+      "params": {
+        "arr": {
+          "buffer": "arr",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 3,
+        "key": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "index": 2
+      }
+    }
+  ]
+}
