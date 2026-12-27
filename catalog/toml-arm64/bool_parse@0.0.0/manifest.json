@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "toml-arm64/bool_parse",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:687360eadbc7292e27b377b067ac324224e94f4192d7eb23fbb4f923f79f5812",
+    "aarch64/proof-card.md": "sha256:951606d2528f3419cd8f8dde6a1fdfde654bf1a7795fafab80a9d6b6ca1f3bf0",
+    "contract.json": "sha256:3c712cb97427305815b5f3198ff161d0662550e1ddd0a4f546fce8b2edda2897",
+    "intent.md": "sha256:d729250f3ceb6a304ae9b26e0ff78c5ef34a2f60b23f576cfabc59d57473aa9e",
+    "src/aarch64/bool_parse.hex": "sha256:aff0bf82906e15db0d7130851f08931a3eed48726bb88e4711cc3032adad710a",
+    "tests/public.json": "sha256:cda89326d29c352416d3f8d7b0065ea87242ce452364649f979dcf698200abd0"
+  },
+  "bundle_digest": "sha256:333fd9c78f721539f8b4cb83ec3afaa96cf5c9b004f4130578de87c469c8ee2d",
+  "tests_digest": "sha256:e01e645751317494b21e4c9edbb1978b5572a8a78db1efa970301c7927b03a57"
+}

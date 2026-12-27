@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "toml/bool_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0f87ef1548e25b0c6ccfdacc1dbf95ce4ac72b095c1b01c048a509d8a6f07fb5",
+    "intent.md": "sha256:e049b4fa50c7c78cd35f8c2535e3f5ca79c0e7587c5162de04f1d04d702ccc39",
+    "tests/public.json": "sha256:cda89326d29c352416d3f8d7b0065ea87242ce452364649f979dcf698200abd0",
+    "x86_64/code.hex": "sha256:1a075bed6d9599bd6d3af8a220d8059a38f3f0273e9113aee5711a6455c5a743",
+    "x86_64/convention.md": "sha256:7af9cbbf2fb9502a9e2de853dd2ef08753c5aaaf9a628f64fd844267f81c089b",
+    "x86_64/proof-card.md": "sha256:bd4de7a1dfbd3828d9e10f982e622980b4a9a60d0888265a64c2b4c5df0b9802"
+  },
+  "bundle_digest": "sha256:b2bd78e5d930c027b85ca35953045d4ee41859217f6adf6ea11c215810eef9b6",
+  "tests_digest": "sha256:e01e645751317494b21e4c9edbb1978b5572a8a78db1efa970301c7927b03a57"
+}

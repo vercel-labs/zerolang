@@ -1,0 +1,42 @@
+; toml-arm64/int_dec_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if valid TOML v1.0.0 decimal integer (optional sign, no leading zeros, '_' only between digits), else 0
+0000: c1 04 00 b4  ; cbz x1, fail
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f ac 00 71  ; cmp w3, #0x2b
+0010: 60 00 00 54  ; b.eq skip_sign
+0014: 7f b4 00 71  ; cmp w3, #0x2d
+0018: a1 00 00 54  ; b.ne chk_d0
+001c: 42 04 00 91  ; skip_sign: add x2, x2, #1
+0020: 5f 00 01 eb  ; cmp x2, x1
+0024: a2 03 00 54  ; b.hs fail
+0028: 03 68 62 38  ; ldrb w3, [x0, x2]
+002c: 42 04 00 91  ; chk_d0: add x2, x2, #1
+0030: 7f c0 00 71  ; cmp w3, #0x30
+0034: 81 00 00 54  ; b.ne not_zero
+0038: 5f 00 01 eb  ; cmp x2, x1
+003c: a0 02 00 54  ; b.eq ok
+0040: 16 00 00 14  ; b fail
+0044: 63 c4 00 51  ; not_zero: sub w3, w3, #0x31
+0048: 7f 20 00 71  ; cmp w3, #8
+004c: 68 02 00 54  ; b.hi fail
+0050: 04 00 80 52  ; movz w4, #0
+0054: 5f 00 01 eb  ; loop: cmp x2, x1
+0058: a2 01 00 54  ; b.hs end
+005c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0060: 7f 7c 01 71  ; cmp w3, #0x5f
+0064: 81 00 00 54  ; b.ne chk_dig
+0068: 84 01 00 35  ; cbnz w4, fail
+006c: 24 00 80 52  ; movz w4, #1
+0070: 05 00 00 14  ; b next
+0074: 63 c0 00 51  ; chk_dig: sub w3, w3, #0x30
+0078: 7f 24 00 71  ; cmp w3, #9
+007c: e8 00 00 54  ; b.hi fail
+0080: 04 00 80 52  ; movz w4, #0
+0084: 42 04 00 91  ; next: add x2, x2, #1
+0088: f3 ff ff 17  ; b loop
+008c: 64 00 00 35  ; end: cbnz w4, fail
+0090: 20 00 80 d2  ; ok: movz x0, #1
+0094: c0 03 5f d6  ; ret
+0098: 00 00 80 d2  ; fail: movz x0, #0
+009c: c0 03 5f d6  ; ret

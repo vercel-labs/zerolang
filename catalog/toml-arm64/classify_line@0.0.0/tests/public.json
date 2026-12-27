@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "ws_only",
+      "buffers": {
+        "line": "200920"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "lf_only",
+      "buffers": {
+        "line": "20200a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "crlf",
+      "buffers": {
+        "line": "0d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "comment",
+      "buffers": {
+        "line": "2020232068656164696e67"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "table",
+      "buffers": {
+        "line": "5b7061636b6167655d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "indented_table",
+      "buffers": {
+        "line": "20205b646570656e64656e636965735d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "lone_lbracket",
+      "buffers": {
+        "line": "5b"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "array_table",
+      "buffers": {
+        "line": "5b5b62696e5d5d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "indented_array_table",
+      "buffers": {
+        "line": "095b5b70726f64756374735d5d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "kv_pair",
+      "buffers": {
+        "line": "20206e616d65203d20227a65726f22"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "quoted_key",
+      "buffers": {
+        "line": "22612e6222203d2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 3
+      }
+    }
+  ]
+}
