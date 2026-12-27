@@ -1,0 +1,26 @@
+; http/version_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = (major << 8) | minor for "HTTP/D.D", or -1
+0000: 48 83 fe 08          ; cmp rsi, 8
+0004: 72 39                ; jb err
+0006: 8b 07                ; mov eax, dword ptr [rdi]
+0008: 3d 48 54 54 50       ; cmp eax, 0x50545448
+000d: 75 30                ; jne err
+000f: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+0013: 83 f9 2f             ; cmp ecx, 0x2f
+0016: 75 27                ; jne err
+0018: 0f b6 47 05          ; movzx eax, byte ptr [rdi + 5]
+001c: 83 e8 30             ; sub eax, 0x30
+001f: 83 f8 0a             ; cmp eax, 0x0a
+0022: 73 1b                ; jae err
+0024: 0f b6 4f 06          ; movzx ecx, byte ptr [rdi + 6]
+0028: 83 f9 2e             ; cmp ecx, 0x2e
+002b: 75 12                ; jne err
+002d: 0f b6 4f 07          ; movzx ecx, byte ptr [rdi + 7]
+0031: 83 e9 30             ; sub ecx, 0x30
+0034: 83 f9 0a             ; cmp ecx, 0x0a
+0037: 73 06                ; jae err
+0039: c1 e0 08             ; shl eax, 8
+003c: 01 c8                ; add eax, ecx
+003e: c3                   ; ret
+003f: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0046: c3                   ; ret

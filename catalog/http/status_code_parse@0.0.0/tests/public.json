@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "code_100", "buffers": { "buf": "313030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": 100 } },
+    { "name": "code_200_ok", "buffers": { "buf": "323030204f4b" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "status_code": 200 } },
+    { "name": "code_301", "buffers": { "buf": "333031" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": 301 } },
+    { "name": "code_404", "buffers": { "buf": "343034" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": 404 } },
+    { "name": "code_503", "buffers": { "buf": "353033" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": 503 } },
+    { "name": "code_599", "buffers": { "buf": "353939" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": 599 } },
+    { "name": "code_099_rejected", "buffers": { "buf": "303939" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": -1 } },
+    { "name": "code_600_rejected", "buffers": { "buf": "363030" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": -1 } },
+    { "name": "non_digit_d1", "buffers": { "buf": "326130" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": -1 } },
+    { "name": "non_digit_d2", "buffers": { "buf": "323078" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "status_code": -1 } },
+    { "name": "truncated_2_bytes", "buffers": { "buf": "3230" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "status_code": -1 } },
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "status_code": -1 } }
+  ]
+}
