@@ -1197,12 +1197,18 @@ function verifyCommand(args: readonly string[]): number {
 
   const leafCacheDirArg = flagValue(args, "--cache-dir");
   const leafFull = args.indexOf("--full") >= 0;
-  const leafVerifyCache = createVerifyCacheCapability({
-    command: "verify-leaf",
-    full: leafFull,
-    cacheDir: leafCacheDirArg,
-    toolVersion: VERSION,
-  });
+  // Bypass the disk verify cache whenever --max-leaf-bytes overrides the frozen profile cap
+  // or --elf-calls constructs a dynamic pinned call table, so cached entries keyed by profile.id
+  // can never leak across overridden limits or call tables.
+  const leafVerifyCache =
+    maxLeafBytesArg !== null || elfCallsArg !== null
+      ? null
+      : createVerifyCacheCapability({
+          command: "verify-leaf",
+          full: leafFull,
+          cacheDir: leafCacheDirArg,
+          toolVersion: VERSION,
+        });
   let result: VerifyResult;
   try {
     result = verifyLeaf(

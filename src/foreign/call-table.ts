@@ -70,12 +70,28 @@ function findUniqueExecutableSymbolByVa(
   return match;
 }
 
+function stripCallerEntryAssumptions(
+  abiCtx: ForeignAbiVerifyContext | null | undefined,
+): ForeignAbiVerifyContext | null {
+  if (abiCtx === undefined || abiCtx === null) return null;
+  return {
+    abiId: abiCtx.abiId,
+    target: abiCtx.target,
+    signatureId: null,
+    preservedRegs: abiCtx.preservedRegs,
+    entryStackResidue: abiCtx.entryStackResidue,
+    requireXmm15ZeroAtRet: abiCtx.requireXmm15ZeroAtRet,
+    callerStack: null,
+  };
+}
+
 function collectDirectCallTargetVas(
   arch: ArchDescriptor,
   codeBytes: readonly number[],
   callerVa: number,
+  maxTargets: number,
 ): { ok: true; vas: number[] } | { ok: false; code: string; message: string } {
-  const dec = decodeForArch(arch, codeBytes);
+  const dec = decodeForArch(arch, codeBytes, MAX_FOREIGN_LEAF_BYTES);
   if (dec.ok === false) {
     return { ok: false, code: dec.code, message: dec.message };
   }
@@ -85,9 +101,22 @@ function collectDirectCallTargetVas(
     const insn = dec.insns[i]!;
     if (insn.opClass === "call" && insn.branchTarget !== null) {
       const targetVa = callerVa + insn.branchTarget;
-      // Ignore intra-function calls inside the caller itself (handled by local CFG if any).
-      if (targetVa >= callerVa && targetVa < callerVa + codeBytes.length) continue;
+      // Direct self-call or intra-function call is recursive / non-leaf and must fail closed.
+      if (targetVa >= callerVa && targetVa < callerVa + codeBytes.length) {
+        return {
+          ok: false,
+          code: "elf-call-cycle",
+          message: `direct self/intra-function call to 0x${targetVa.toString(16)} inside 0x${callerVa.toString(16)}`,
+        };
+      }
       if (!seen.has(targetVa)) {
+        if (vas.length >= maxTargets) {
+          return {
+            ok: false,
+            code: "elf-call-target-limit",
+            message: `direct call target count exceeds ${String(maxTargets)}-symbol limit`,
+          };
+        }
         seen.add(targetVa);
         vas.push(targetVa);
       }
@@ -174,7 +203,7 @@ export function buildPinnedElfCallTable(
     const calleeNames: string[] = [];
 
     if (options.mode === "auto") {
-      const subVas = collectDirectCallTargetVas(options.arch, callee.codeBytes, callee.vaddr);
+      const subVas = collectDirectCallTargetVas(options.arch, callee.codeBytes, callee.vaddr, maxTargets);
       if (subVas.ok === false) {
         activeStack.delete(callee.vaddr);
         return { ok: false, code: subVas.code, message: `callee "${callee.symbol}": ${subVas.message}` };
@@ -218,7 +247,7 @@ export function buildPinnedElfCallTable(
       profile: options.profile,
       callCtx: subCallCtx,
       jumpTableCtx: subJtCtx,
-      abiCtx: options.abiCtx ?? null,
+      abiCtx: stripCallerEntryAssumptions(options.abiCtx),
     });
     activeStack.delete(callee.vaddr);
 
@@ -250,7 +279,7 @@ export function buildPinnedElfCallTable(
 
   const rootTargets: CallTarget[] = [];
   if (options.mode === "auto") {
-    const rootVas = collectDirectCallTargetVas(options.arch, rootSym.codeBytes, rootSym.vaddr);
+    const rootVas = collectDirectCallTargetVas(options.arch, rootSym.codeBytes, rootSym.vaddr, maxTargets);
     if (rootVas.ok === false) {
       return rootVas;
     }
