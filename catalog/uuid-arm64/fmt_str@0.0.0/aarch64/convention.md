@@ -1,4 +1,4 @@
-# uuid-arm64/format AArch64 convention
+# uuid-arm64/fmt_str AArch64 convention
 
 - `x0`: non-null readable pointer (`span_bytes >= 16`, `align >= 1`).
 - `x1`: non-null writable pointer (`span_bytes >= 36`, `align >= 1`, disjoint from `x0`).

@@ -11,13 +11,13 @@ import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
 const UUID_CODEC_BUNDLES = [
-  "uuid/format@0.0.0",
+  "uuid/fmt_str@0.0.0",
   "uuid/parse@0.0.0",
   "uuid/is_valid_str@0.0.0",
   "uuid/v7_timestamp_ms@0.0.0",
   "uuid/v7_set_timestamp_ms@0.0.0",
   "uuid/is_max@0.0.0",
-  "uuid-arm64/format@0.0.0",
+  "uuid-arm64/fmt_str@0.0.0",
   "uuid-arm64/parse@0.0.0",
   "uuid-arm64/is_valid_str@0.0.0",
   "uuid-arm64/v7_timestamp_ms@0.0.0",
@@ -49,8 +49,8 @@ test("all 12 uuid codec bundles validate, verify with live cases, and pass xplat
   }
 });
 
-test("calling uuid/format via FUNC_V2_PROFILE enforces disjoint 16B src and 36B writable dst", () => {
-  const loaded = readBundle(join("catalog", "uuid/format@0.0.0"));
+test("calling uuid/fmt_str via FUNC_V2_PROFILE enforces disjoint 16B src and 36B writable dst", () => {
+  const loaded = readBundle(join("catalog", "uuid/fmt_str@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -115,7 +115,7 @@ test("calling uuid/format via FUNC_V2_PROFILE enforces disjoint 16B src and 36B 
   if (!shortRes.ok) assert.equal(shortRes.code, "contract-precondition-failed");
 
   const roRes = verifyLeaf(callerBytes, FUNC_V2_PROFILE, callCtx, makeCallerContract(36, "rodata", "read", true));
-  assert.equal(roRes.ok, false, "read-only dst for uuid/format must fail closed");
+  assert.equal(roRes.ok, false, "read-only dst for uuid/fmt_str must fail closed");
   if (!roRes.ok) assert.equal(roRes.code, "contract-precondition-failed");
 });
 

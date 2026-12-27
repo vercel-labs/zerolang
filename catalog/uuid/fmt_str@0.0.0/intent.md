@@ -1,4 +1,4 @@
-# uuid/format@0.0.0
+# uuid/fmt_str@0.0.0
 
 Formats a 16-byte RFC 9562 UUID buffer into a 36-byte canonical lowercase hyphenated ASCII string (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
 

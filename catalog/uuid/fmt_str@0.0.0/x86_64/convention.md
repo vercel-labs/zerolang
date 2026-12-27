@@ -1,4 +1,4 @@
-# uuid/format x86-64 convention
+# uuid/fmt_str x86-64 convention
 
 - `rdi`: non-null readable pointer (`span_bytes >= 16`, `align >= 1`).
 - `rsi`: non-null writable pointer (`span_bytes >= 36`, `align >= 1`, disjoint from `rdi`).

@@ -1,4 +1,4 @@
-# uuid-arm64/format@0.0.0 proof card
+# uuid-arm64/fmt_str@0.0.0 proof card
 
 - Code size: 140 bytes (bounded 32-iteration loop, 0 stack bytes, 0 callee-saved registers used).
 - Bundle validation: passes `zero catalog validate`.
