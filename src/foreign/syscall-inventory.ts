@@ -229,8 +229,8 @@ const LIBC_WRAPPER_SYSCALLS: ReadonlyMap<string, readonly string[]> = new Map<st
   ["popen", ["execve", "clone"]],
   ["posix_spawn", ["execve", "clone"]],
   ["posix_spawnp", ["execve", "clone"]],
-  ["fork", ["clone"]],
-  ["vfork", ["clone"]],
+  ["fork", ["fork", "clone"]],
+  ["vfork", ["vfork", "clone"]],
   ["pthread_create", ["clone"]],
   ["dlopen", ["openat", "mmap", "mprotect"]],
   ["unlink", ["unlinkat"]],
@@ -264,19 +264,22 @@ function scanPltAndGotCalls(
   importedSymbols: ForeignImportedSymbolSummary[];
   conditionalNames: string[];
   forbiddenNames: string[];
+  truncated: boolean;
 } {
-  const empty = { pltCalls: [], importedSymbols: [], conditionalNames: [], forbiddenNames: [] };
+  const empty = { pltCalls: [], importedSymbols: [], conditionalNames: [], forbiddenNames: [], truncated: false };
   if (elfBytes.length < 64) return empty;
   const shoff = readU64LeSafe(elfBytes, 40);
   const shentsize = readU16Le(elfBytes, 58);
   const shnum = readU16Le(elfBytes, 60);
   const shstrndx = readU16Le(elfBytes, 62);
+  if (shnum > MAX_PLT_SECTIONS) {
+    return { pltCalls: [], importedSymbols: [], conditionalNames: [], forbiddenNames: [], truncated: true };
+  }
   if (
     shoff === null ||
     shoff === 0 ||
     shentsize !== 64 ||
     shnum === 0 ||
-    shnum > MAX_PLT_SECTIONS ||
     shoff + shnum * 64 > elfBytes.length
   ) {
     return empty;
@@ -318,7 +321,8 @@ function scanPltAndGotCalls(
   // 1. Build GOT slot VA -> imported symbol name map from SHT_RELA (.rela.plt / .rela.dyn).
   const gotVaToSym = new Map<number, string>();
   let totalRelocs = 0;
-  for (let i = 0; i < secs.length && totalRelocs < MAX_PLT_RELOCS; i++) {
+  let pltTruncated = false;
+  for (let i = 0; i < secs.length; i++) {
     const s = secs[i]!;
     if (s.type !== SHT_RELA || s.entsize < 24 || s.offset + s.size > elfBytes.length) continue;
     if (s.link >= secs.length) continue;
@@ -329,7 +333,11 @@ function scanPltAndGotCalls(
     if (strSec.type !== SHT_STRTAB || strSec.offset + strSec.size > elfBytes.length) continue;
     const symCount = Math.floor(symSec.size / symSec.entsize);
     const count = Math.floor(s.size / s.entsize);
-    for (let r = 0; r < count && totalRelocs < MAX_PLT_RELOCS; r++) {
+    for (let r = 0; r < count; r++) {
+      if (totalRelocs >= MAX_PLT_RELOCS) {
+        pltTruncated = true;
+        break;
+      }
       totalRelocs += 1;
       const at = s.offset + r * s.entsize;
       const rOffset = readU64LeSafe(elfBytes, at);
@@ -351,7 +359,9 @@ function scanPltAndGotCalls(
       }
     }
   }
-  if (gotVaToSym.size === 0) return empty;
+  if (gotVaToSym.size === 0) {
+    return { pltCalls: [], importedSymbols: [], conditionalNames: [], forbiddenNames: [], truncated: pltTruncated };
+  }
 
   // 2. Build PLT stub VA -> imported symbol name map from .plt / .plt.sec / .plt.got.
   const pltVaToSym = new Map<number, string>();
@@ -437,12 +447,15 @@ function scanPltAndGotCalls(
   const forbSet = new Set<string>();
 
   const recordCall = (va: number, fileOff: number, targetSym: string, via: "plt" | "got"): void => {
-    if (pltCalls.length >= MAX_PLT_CALL_SITES) return;
     const caller = findEnclosingSymbol(elf.symbols, va);
     if (matchFilter !== null && matchFilter.length > 0) {
       const callerMatch = caller !== null && caller.name.indexOf(matchFilter) >= 0;
       const targetMatch = targetSym.indexOf(matchFilter) >= 0;
       if (!callerMatch && !targetMatch) return;
+    }
+    if (pltCalls.length >= MAX_PLT_CALL_SITES) {
+      pltTruncated = true;
+      return;
     }
     const implied = impliedSyscallsForImport(targetSym);
     let forbidden = false;
@@ -479,7 +492,7 @@ function scanPltAndGotCalls(
     }
   };
 
-  for (let s = 0; s < elf.loadSegments.length && pltCalls.length < MAX_PLT_CALL_SITES; s++) {
+  for (let s = 0; s < elf.loadSegments.length && !pltTruncated; s++) {
     const seg = elf.loadSegments[s]!;
     if ((seg.flags & PF_X) === 0) continue;
     const start = seg.fileOffset;
@@ -487,7 +500,7 @@ function scanPltAndGotCalls(
     if (start < 0 || len <= 0 || start + len > elfBytes.length) continue;
 
     if (elf.target === "linux-x86_64") {
-      for (let i = 0; i < len && pltCalls.length < MAX_PLT_CALL_SITES; i++) {
+      for (let i = 0; i < len && !pltTruncated; i++) {
         const va = seg.vaddr + i;
         if (inPltSection(va)) continue;
         const b0 = elfBytes[start + i] as number;
@@ -511,7 +524,7 @@ function scanPltAndGotCalls(
         }
       }
     } else if (elf.target === "linux-aarch64") {
-      for (let i = 0; i + 4 <= len && pltCalls.length < MAX_PLT_CALL_SITES; i += 4) {
+      for (let i = 0; i + 4 <= len && !pltTruncated; i += 4) {
         const va = seg.vaddr + i;
         if (inPltSection(va)) continue;
         const w = readU32Le(elfBytes, start + i);
@@ -546,6 +559,7 @@ function scanPltAndGotCalls(
     importedSymbols,
     conditionalNames: Array.from(condSet),
     forbiddenNames: Array.from(forbSet),
+    truncated: pltTruncated,
   };
 }
 
@@ -1036,7 +1050,7 @@ export function buildForeignSyscallInventory(
     reloc_audit_digest: elf.relocAuditDigest,
     site_count: finalSites.length,
     false_positive_bytes_filtered: falsePositiveFiltered,
-    truncated: scanned.truncated,
+    truncated: scanned.truncated || pltScan.truncated,
     conditional_count: conditionalCount,
     unknown_count: unknownCount,
     conditional_syscalls: conditionalSyscalls,
