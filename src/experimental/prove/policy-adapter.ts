@@ -158,6 +158,12 @@ export function receiptToAssuranceInput(
   if (ledgerRes.ledger !== null) {
     for (let i = 0; i < ledgerRes.ledger.length; i++) {
       const entry = ledgerRes.ledger[i]!;
+      if (
+        entry.id === "cpu_timing_mode_unattested" &&
+        opts.hardwareTimingModeAttested === true
+      ) {
+        continue;
+      }
       if (!entry.attested && KNOWN_PREMISES.has(entry.id)) {
         addUniquePremise(premises, entry.id as AssurancePremiseFlag);
       }

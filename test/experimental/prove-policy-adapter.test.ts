@@ -32,6 +32,14 @@ test("live side-channel receipt passes local-replay and conditional-release but 
   });
   assert.equal(de.ok, false);
   assert.ok(de.failures.some((f) => f.code === "forbidden-premise" && f.axis === "ct_timing"));
+
+  // Positive: once hardware timing mode is independently attested, deployed-execution accepts the same native receipt.
+  const deAttested = evaluateProofReceiptPolicy("deployed-execution", prove.stdout, {
+    requireConstantTime: true,
+    requireSecretErasure: true,
+    hardwareTimingModeAttested: true,
+  });
+  assert.equal(deAttested.ok, true, JSON.stringify(deAttested.failures));
 });
 
 test("policy adapter fails closed on smt-only, unpinned PATH solver, REFUTED contradiction, and malformed JSON", () => {
