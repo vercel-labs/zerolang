@@ -14,7 +14,7 @@
  *
  * Standalone TypeScript script runnable under Node 24 (`node scripts/check-ci-pins.ts`).
  */
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -83,45 +83,278 @@ function buildLogicalLines(content: string): LogicalLine[] {
   return logical;
 }
 
+function splitShellWords(cmd: string): string[] | null {
+  const words: string[] = [];
+  let cur = "";
+  let inToken = false;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!;
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\") {
+        if (i + 1 >= cmd.length) return null;
+        const next = cmd[i + 1]!;
+        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+          cur += next;
+          i += 1;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inDouble = false;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (inToken) {
+        words.push(cur);
+        cur = "";
+        inToken = false;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      inToken = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      inToken = true;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 >= cmd.length) return null;
+      cur += cmd[i + 1]!;
+      inToken = true;
+      i += 1;
+      continue;
+    }
+    cur += ch;
+    inToken = true;
+  }
+  if (inSingle || inDouble) return null;
+  if (inToken) words.push(cur);
+  return words;
+}
+
+const CURL_SAFE_ZERO_ARG_LONG = new Set([
+  "--fail",
+  "--fail-with-body",
+  "--silent",
+  "--show-error",
+  "--location",
+  "--compressed",
+  "--no-progress-meter",
+  "--tlsv1.2",
+  "--tlsv1.3",
+  "--proto-default",
+]);
+
+const CURL_SAFE_ONE_ARG_LONG = new Set([
+  "--retry",
+  "--retry-delay",
+  "--retry-max-time",
+  "--connect-timeout",
+  "--max-time",
+  "--header",
+  "--user-agent",
+  "--proto",
+]);
+
+const WGET_SAFE_ZERO_ARG_LONG = new Set([
+  "--quiet",
+  "--no-verbose",
+  "--https-only",
+]);
+
+const WGET_SAFE_ONE_ARG_LONG = new Set([
+  "--tries",
+  "--timeout",
+  "--waitretry",
+  "--header",
+  "--user-agent",
+]);
+
+function isSafeHttpsUrl(arg: string): boolean {
+  if (!arg.startsWith("https://")) return false;
+  // Refuse curl URL globbing `{a,b}` / `[1-2]` and shell variable expansions `$...`
+  if (/[{}\[\]$`]/.test(arg)) return false;
+  return arg.length > "https://".length;
+}
+
+function isSafeTargetPath(target: string): boolean {
+  return target.length > 0 && target !== "-" && !/[\s$`]/.test(target);
+}
+
 function extractDownloadTarget(cmd: string): string | null {
-  const isCurl = /(?:^|[\s;|&(])(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?curl\b/i.test(cmd);
-  const isWget = /(?:^|[\s;|&(])(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?wget\b/i.test(cmd);
+  const words = splitShellWords(cmd);
+  if (words === null || words.length < 2) return null;
 
-  // Refuse multi-URL downloads in a single invocation so every artifact requires its own checksummed step.
-  const urlMatches = cmd.match(/\b(?:https?|ftp):\/\/[^\s"';|&]+/gi);
-  if (urlMatches !== null && urlMatches.length > 1) {
-    return null;
-  }
-
-  if (isCurl) {
-    // Refuse implicit remote-name, config-file, or chained `--next` / `-:` curl forms that can download unchecked artifacts.
-    if (/(?:^|\s)(?:-[A-Za-z]*O[A-Za-z]*|--remote-name(?:-all)?|-K\b|--config(?:=|\s)|--next\b|-:\b)/.test(cmd)) {
-      return null;
+  // Allow optional benign wrappers (`sudo`, `command`, `env VAR=VAL`) before curl/wget.
+  let idx = 0;
+  while (idx < words.length) {
+    const w = words[idx]!;
+    if (w === "sudo" || w === "command" || w === "env") {
+      idx += 1;
+      continue;
     }
-    const matches = Array.from(
-      cmd.matchAll(/(?:^|\s)(?:-o\s*|--output(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g),
-    );
-    if (matches.length !== 1) return null;
-    const m = matches[0]!;
-    const target = m[1] ?? m[2] ?? m[3] ?? "";
-    return target.length > 0 && target !== "-" ? target : null;
-  }
-
-  if (isWget) {
-    // Refuse `-i`/`--input-file` batch downloads or multiple `-O`/`--output-document` targets.
-    if (/(?:^|\s)(?:-i\b|--input-file(?:=|\s))/.test(cmd)) {
-      return null;
+    if (idx > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) {
+      idx += 1;
+      continue;
     }
-    const matches = Array.from(
-      cmd.matchAll(/(?:^|\s)(?:-O\s*|--output-document(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g),
-    );
-    if (matches.length !== 1) return null;
-    const m = matches[0]!;
-    const target = m[1] ?? m[2] ?? m[3] ?? "";
-    return target.length > 0 && target !== "-" ? target : null;
+    break;
+  }
+  if (idx >= words.length) return null;
+  const bin = words[idx]!.replace(/^\/(?:usr\/)?bin\//, "").toLowerCase();
+  if (bin !== "curl" && bin !== "wget") return null;
+
+  const targets: string[] = [];
+  const urls: string[] = [];
+
+  for (let i = idx + 1; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "--") {
+      for (let j = i + 1; j < words.length; j++) {
+        urls.push(words[j]!);
+      }
+      break;
+    }
+
+    if (bin === "curl") {
+      if (w === "-o" || w === "--output") {
+        if (i + 1 >= words.length) return null;
+        targets.push(words[++i]!);
+        continue;
+      }
+      if (w.startsWith("--output=")) {
+        targets.push(w.slice("--output=".length));
+        continue;
+      }
+      if (w.startsWith("--url=")) {
+        urls.push(w.slice("--url=".length));
+        continue;
+      }
+      if (w === "--url") {
+        if (i + 1 >= words.length) return null;
+        urls.push(words[++i]!);
+        continue;
+      }
+      if (w.startsWith("--")) {
+        const eqIdx = w.indexOf("=");
+        const flagName = eqIdx >= 0 ? w.slice(0, eqIdx) : w;
+        if (CURL_SAFE_ZERO_ARG_LONG.has(flagName) && eqIdx < 0) continue;
+        if (CURL_SAFE_ONE_ARG_LONG.has(flagName)) {
+          if (eqIdx < 0) {
+            if (i + 1 >= words.length) return null;
+            i += 1;
+          }
+          continue;
+        }
+        // Fail closed on any unlisted long flag (`--output-dir`, `--remote-name`, `--config`, `--next`, `--insecure`, etc.)
+        return null;
+      }
+      if (w.startsWith("-") && w.length > 1) {
+        // Parse combined short options strictly (`-fsSL`, `-fsSLo /tmp/x`, `-o/tmp/x`).
+        for (let k = 1; k < w.length; k++) {
+          const fl = w[k]!;
+          if (fl === "f" || fl === "s" || fl === "S" || fl === "L") continue;
+          if (fl === "o") {
+            const rest = w.slice(k + 1);
+            if (rest.length > 0) {
+              targets.push(rest);
+            } else {
+              if (i + 1 >= words.length) return null;
+              targets.push(words[++i]!);
+            }
+            break;
+          }
+          if (fl === "H" || fl === "A" || fl === "m") {
+            const rest = w.slice(k + 1);
+            if (rest.length === 0) {
+              if (i + 1 >= words.length) return null;
+              i += 1;
+            }
+            break;
+          }
+          // Fail closed on any unlisted short flag (`-O`, `-J`, `-K`, `-k`, `-C`, `-z`, `-:` etc.)
+          return null;
+        }
+        continue;
+      }
+      urls.push(w);
+    } else {
+      // wget
+      if (w === "-O" || w === "--output-document") {
+        if (i + 1 >= words.length) return null;
+        targets.push(words[++i]!);
+        continue;
+      }
+      if (w.startsWith("--output-document=")) {
+        targets.push(w.slice("--output-document=".length));
+        continue;
+      }
+      if (w.startsWith("--")) {
+        const eqIdx = w.indexOf("=");
+        const flagName = eqIdx >= 0 ? w.slice(0, eqIdx) : w;
+        if (WGET_SAFE_ZERO_ARG_LONG.has(flagName) && eqIdx < 0) continue;
+        if (WGET_SAFE_ONE_ARG_LONG.has(flagName)) {
+          if (eqIdx < 0) {
+            if (i + 1 >= words.length) return null;
+            i += 1;
+          }
+          continue;
+        }
+        return null;
+      }
+      if (w.startsWith("-") && w.length > 1) {
+        if (w === "-nv") continue;
+        for (let k = 1; k < w.length; k++) {
+          const fl = w[k]!;
+          if (fl === "q") continue;
+          if (fl === "O") {
+            const rest = w.slice(k + 1);
+            if (rest.length > 0) {
+              targets.push(rest);
+            } else {
+              if (i + 1 >= words.length) return null;
+              targets.push(words[++i]!);
+            }
+            break;
+          }
+          if (fl === "t" || fl === "T" || fl === "U") {
+            const rest = w.slice(k + 1);
+            if (rest.length === 0) {
+              if (i + 1 >= words.length) return null;
+              i += 1;
+            }
+            break;
+          }
+          return null;
+        }
+        continue;
+      }
+      urls.push(w);
+    }
   }
 
-  return null;
+  if (targets.length !== 1 || urls.length !== 1) return null;
+  const target = targets[0]!;
+  const url = urls[0]!;
+  if (!isSafeTargetPath(target) || !isSafeHttpsUrl(url)) return null;
+  return target;
 }
 
 function hasUnsafeChaining(cmd: string): boolean {
@@ -299,11 +532,34 @@ function readBoundedRegularWorkflow(filePath: string): { readonly ok: true; read
 
 export function auditCiWorkflows(repoRoot: string): CiPinAuditReport {
   const wfDir = join(repoRoot, ".github", "workflows");
+  const violations: CiPinViolation[] = [];
+  let downloadsVerified = 0;
+
+  let wfStat;
+  try {
+    wfStat = lstatSync(wfDir);
+  } catch {
+    violations.push({
+      file: ".github/workflows",
+      line: 1,
+      rule: "floating-action-ref",
+      detail: ".github/workflows directory is missing",
+    });
+    return { ok: false, filesScanned: 0, downloadsVerified: 0, violations };
+  }
+  if (!wfStat.isDirectory() || wfStat.isSymbolicLink()) {
+    violations.push({
+      file: ".github/workflows",
+      line: 1,
+      rule: "floating-action-ref",
+      detail: ".github/workflows must be a real directory (not a symlink)",
+    });
+    return { ok: false, filesScanned: 0, downloadsVerified: 0, violations };
+  }
+
   const files = readdirSync(wfDir)
     .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
     .sort();
-  const violations: CiPinViolation[] = [];
-  let downloadsVerified = 0;
 
   if (files.length === 0) {
     violations.push({

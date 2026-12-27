@@ -197,4 +197,27 @@ test("check-ci-pins fails closed on bypasses (multiline pipe, var URL, commented
   );
   assert.equal(rMultiUrl.violations.length, 1);
   assert.equal(rMultiUrl.violations[0]!.rule, "unchecksummed-download");
+
+  // Combined short flag `-fsSLo` smuggling a second output, `--output-dir` path diversion,
+  // `-k`/`--insecure`, curl URL globbing `{a,b}`, multi-var URLs, and cleartext `http://` MUST fail closed.
+  for (const [name, dlLine] of [
+    ["combined-short-o", 'curl -fsSL -o /tmp/a.tar.gz "https://example.com/a.tar.gz" -fsSLo /tmp/b.tar.gz "https://example.com/b.tar.gz"'],
+    ["output-dir", 'curl -fsSL --output-dir /evil -o /tmp/a.tar.gz "https://example.com/a.tar.gz"'],
+    ["insecure-tls", 'curl -fsSLk -o /tmp/a.tar.gz "https://example.com/a.tar.gz"'],
+    ["url-globbing", 'curl -fsSL -o /tmp/a.tar.gz "https://example.com/{a,b}.tar.gz"'],
+    ["multi-var-urls", 'curl -fsSL -o /tmp/a.tar.gz "$URL1" "$URL2"'],
+    ["cleartext-http", 'curl -fsSL -o /tmp/a.tar.gz "http://example.com/a.tar.gz"'],
+  ] as const) {
+    const res = auditWorkflowText(
+      `${name}.yml`,
+      [
+        "steps:",
+        "  - run: |",
+        `      ${dlLine}`,
+        `      echo "${sha}  /tmp/a.tar.gz" | sha256sum -c -`,
+      ].join("\n"),
+    );
+    assert.equal(res.violations.length, 1, `${name} must fail closed`);
+    assert.equal(res.violations[0]!.rule, "unchecksummed-download");
+  }
 });
