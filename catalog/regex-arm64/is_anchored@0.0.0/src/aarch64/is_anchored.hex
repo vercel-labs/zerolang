@@ -1,0 +1,33 @@
+; regex-arm64/is_anchored (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pat, x1 = len -> x0 = 2-bit anchor mask (bit 0 = leading '^', bit 1 = unescaped trailing '$', 0..3)
+0000: 06 00 80 d2  ; movz x6, #0
+0004: 81 03 00 b4  ; cbz x1, ret_zero
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f 78 01 71  ; cmp w3, #0x5e
+0010: 41 00 00 54  ; b.ne init
+0014: 26 00 80 d2  ; movz x6, #1
+0018: 02 00 80 d2  ; init: movz x2, #0
+001c: 04 00 80 d2  ; movz x4, #0
+0020: 05 00 80 d2  ; movz x5, #0
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: 02 02 00 54  ; b.hs finish
+002c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0030: 7f 70 01 71  ; cmp w3, #0x5c
+0034: 81 00 00 54  ; b.ne not_bs
+0038: 84 00 40 d2  ; eor x4, x4, #1
+003c: 05 00 80 d2  ; movz x5, #0
+0040: 08 00 00 14  ; b next
+0044: 7f 90 00 71  ; not_bs: cmp w3, #0x24
+0048: 81 00 00 54  ; b.ne clear_both
+004c: 64 00 00 b5  ; cbnz x4, clear_both
+0050: 45 00 80 d2  ; movz x5, #2
+0054: 03 00 00 14  ; b next
+0058: 04 00 80 d2  ; clear_both: movz x4, #0
+005c: 05 00 80 d2  ; movz x5, #0
+0060: 42 04 00 91  ; next: add x2, x2, #1
+0064: f0 ff ff 17  ; b loop
+0068: c0 00 05 aa  ; finish: orr x0, x6, x5
+006c: 00 04 40 92  ; and x0, x0, #3
+0070: c0 03 5f d6  ; ret
+0074: 00 00 80 d2  ; ret_zero: movz x0, #0
+0078: c0 03 5f d6  ; ret

@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "empty_group",
+      "buffers": {
+        "buf": "2829"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "close_off": 1
+      }
+    },
+    {
+      "name": "nested_groups",
+      "buffers": {
+        "buf": "2861286229632964"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "rparen_in_class_ignored",
+      "buffers": {
+        "buf": "285b295d6129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "lparen_in_class_ignored",
+      "buffers": {
+        "buf": "285b285d6129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "escaped_rparen_ignored",
+      "buffers": {
+        "buf": "28615c296229"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": 5
+      }
+    },
+    {
+      "name": "escaped_rbrack_in_class",
+      "buffers": {
+        "buf": "285b5c5d29615d6229"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "close_off": 8
+      }
+    },
+    {
+      "name": "unbalanced_nested",
+      "buffers": {
+        "buf": "28286129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unclosed_class",
+      "buffers": {
+        "buf": "285b6129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "not_lparen",
+      "buffers": {
+        "buf": "6129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "close_off": -1
+      }
+    }
+  ]
+}

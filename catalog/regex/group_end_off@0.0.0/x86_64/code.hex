@@ -1,0 +1,45 @@
+; regex/group_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of matching closing ')' for '(' at buf[0] (respecting \ escapes and [...] classes), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 65                ; jb fail
+0006: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+0009: 83 f9 28             ; cmp ecx, 0x28
+000c: 75 5d                ; jne fail
+000e: b8 01 00 00 00       ; mov eax, 1
+0013: 31 d2                ; xor edx, edx
+0015: 41 b8 01 00 00 00    ; mov r8d, 1
+001b: 45 31 c9             ; xor r9d, r9d
+001e: 48 39 f0             ; loop: cmp rax, rsi
+0021: 73 48                ; jae fail
+0023: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0027: 45 85 c9             ; test r9d, r9d
+002a: 74 05                ; jz not_esc
+002c: 45 31 c9             ; xor r9d, r9d
+002f: eb 35                ; jmp next
+0031: 83 f9 5c             ; not_esc: cmp ecx, 0x5c
+0034: 75 05                ; jne chk_cls
+0036: 41 ff c1             ; inc r9d
+0039: eb 2b                ; jmp next
+003b: 85 d2                ; chk_cls: test edx, edx
+003d: 74 09                ; jz out_cls
+003f: 83 f9 5d             ; cmp ecx, 0x5d
+0042: 75 22                ; jne next
+0044: 31 d2                ; xor edx, edx
+0046: eb 1e                ; jmp next
+0048: 83 f9 5b             ; out_cls: cmp ecx, 0x5b
+004b: 75 04                ; jne chk_lp
+004d: ff c2                ; inc edx
+004f: eb 15                ; jmp next
+0051: 83 f9 28             ; chk_lp: cmp ecx, 0x28
+0054: 75 05                ; jne chk_rp
+0056: 41 ff c0             ; inc r8d
+0059: eb 0b                ; jmp next
+005b: 83 f9 29             ; chk_rp: cmp ecx, 0x29
+005e: 75 06                ; jne next
+0060: 41 ff c8             ; dec r8d
+0063: 75 01                ; jnz next
+0065: c3                   ; ret
+0066: 48 ff c0             ; next: inc rax
+0069: eb b3                ; jmp loop
+006b: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0072: c3                   ; ret

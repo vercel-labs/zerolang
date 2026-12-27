@@ -1,0 +1,34 @@
+; regex/char_class_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing ']' in POSIX/PCRE bracket expression (handling leading ]/^] and \ escapes), or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 4a                ; jb fail
+0006: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+0009: 83 f9 5b             ; cmp ecx, 0x5b
+000c: 75 42                ; jne fail
+000e: b8 01 00 00 00       ; mov eax, 1
+0013: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+0017: 83 f9 5e             ; cmp ecx, 0x5e
+001a: 75 02                ; jne set_r8
+001c: ff c0                ; inc eax
+001e: 49 89 c0             ; set_r8: mov r8, rax
+0021: 31 d2                ; xor edx, edx
+0023: 48 39 f0             ; loop: cmp rax, rsi
+0026: 73 28                ; jae fail
+0028: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+002c: 85 d2                ; test edx, edx
+002e: 74 04                ; jz not_esc
+0030: 31 d2                ; xor edx, edx
+0032: eb 17                ; jmp next
+0034: 83 f9 5c             ; not_esc: cmp ecx, 0x5c
+0037: 75 07                ; jne chk_rb
+0039: ba 01 00 00 00       ; mov edx, 1
+003e: eb 0b                ; jmp next
+0040: 83 f9 5d             ; chk_rb: cmp ecx, 0x5d
+0043: 75 06                ; jne next
+0045: 4c 39 c0             ; cmp rax, r8
+0048: 74 01                ; je next
+004a: c3                   ; ret
+004b: 48 ff c0             ; next: inc rax
+004e: eb d3                ; jmp loop
+0050: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0057: c3                   ; ret
