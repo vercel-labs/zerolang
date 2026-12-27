@@ -330,6 +330,49 @@ test("catalog place --with-deps places a transitive diamond DAG atomically, reus
       ],
     );
 
+    // Project 2b (Regression): auto-placing an earlier dependency (`dep/leaf`) MUST NOT consume
+    // a range explicitly reserved by `--dep-range` for a later dependency (`dep/left`).
+    const proj2b = join(tmpRoot, "proj2b");
+    const c2b = runZero(
+      [
+        "create", proj2b,
+        "--range", "main:4096:128",
+        "--range", "first_slot:4224:128",
+        "--range", "second_slot:4352:128",
+        "--range", "third_slot:4480:128",
+        "--range", "r_top:4608:128",
+        "--leaf", STARTER,
+      ],
+      env,
+    );
+    assert.equal(c2b.status, 0, c2b.stdout + c2b.stderr);
+    const placeReserved = runZero(
+      [
+        "catalog", "place",
+        "--project", proj2b,
+        "--bundle", top.dir,
+        "--range", "r_top",
+        "--with-deps",
+        "--dep-range", "dep/left=first_slot",
+        "--no-compact",
+      ],
+      env,
+    );
+    assert.equal(placeReserved.status, 0, placeReserved.stdout + placeReserved.stderr);
+    const reservedJson = JSON.parse(placeReserved.stdout) as {
+      ok: boolean;
+      placed_deps: { id: string; range: string; reused: boolean }[];
+    };
+    assert.equal(reservedJson.ok, true);
+    assert.deepEqual(
+      reservedJson.placed_deps.map((d) => [d.id, d.range]),
+      [
+        ["dep/leaf", "second_slot"],
+        ["dep/left", "first_slot"],
+        ["dep/right", "third_slot"],
+      ],
+    );
+
     // Project 3 (Negative): insufficient empty ranges MUST fail closed with capacity-overflow without mutating project.json!
     const proj3 = join(tmpRoot, "proj3");
     const c3 = runZero(
