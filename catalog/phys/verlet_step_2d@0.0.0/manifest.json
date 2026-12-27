@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "phys/verlet_step_2d",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:db62be4d31df3fade44af1a6e1b6836fe7241d7c29b590655c6cee4f890a5914",
+    "intent.md": "sha256:1b7a7f7714497d98718e6d606a60cade7c8ad4747668d6de226375747c2f7de7",
+    "tests/public.json": "sha256:cf4086e80e0e9debe61f306c32797eb3b81474d0eb3a48194b43dbd10f6c8843",
+    "x86_64/code.hex": "sha256:a6d4d2d71d5aef016670defdda4b8a527ebe72ffb29bb17b6bc012d218bafad2",
+    "x86_64/convention.md": "sha256:ab683af0c88e970a649e59e59e7556d3447ef7b15b637f48021de7f4eafd8734",
+    "x86_64/proof-card.md": "sha256:4fb036575bf2466b0b968ceaf4453ca36f448fd9530890e68752426b19972430"
+  },
+  "bundle_digest": "sha256:74de62ebbfa4fc41ee1e18d7d482c979797087d4af99b48adaae9776f72483fb",
+  "tests_digest": "sha256:bc0b77d6e1960525c7ee04975ac97c5fc266f07c157f8e14af5c203877a6b962"
+}

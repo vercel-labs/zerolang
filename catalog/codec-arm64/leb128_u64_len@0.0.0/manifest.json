@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/leb128_u64_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:cd4908ccc7cb468a5970dd651eea36cfbb7fb6850682c4d42fce83f274d49a62",
+    "aarch64/proof-card.md": "sha256:c30fc3ad1d4531ca90ab26bfd555a0f9ad897d8dc7f39edc0956adce7f107b91",
+    "contract.json": "sha256:b72082c2d4da29c7987f0013747904561c78caab0e059a5516e4955ebdb11eed",
+    "intent.md": "sha256:fb599cc46dd4cb86a9c1130d686e2d2e2e016c343f5e0d3f9119d16e83cb1b79",
+    "src/aarch64/leb128_u64_len.hex": "sha256:a37ad4abf2a32740cb1ae8afbc1298795ec60ff7148b940566bad811c72f4e85",
+    "tests/public.json": "sha256:14e79ceb1f10dce0d7c399e8c90d4e3b6ec32fdda6cc41b22b35a6cc7d556580"
+  },
+  "bundle_digest": "sha256:3d3836a52ac52af5919565a412b9fc4039f394942bcf81a7deefd67e221419d6",
+  "tests_digest": "sha256:d5d10c4b5a7bce7497df81ad37949a1e3aabd4244a13b18c13b36a2de3504d42"
+}

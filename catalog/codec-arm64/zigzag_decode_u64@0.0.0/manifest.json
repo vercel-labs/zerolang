@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/zigzag_decode_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1edd44b4c22b6e4e0e4a97a0d05d260df7714eb107cf4a047676baf56ca58920",
+    "aarch64/proof-card.md": "sha256:8f1734a696773168f02ded3a883db8aeeb8be54b2201a4fc16e4001e4ebf50f3",
+    "contract.json": "sha256:ceaf223f6a886f5da7e1554179db935e856b4282ef8de7cd5c160039163f4aa9",
+    "intent.md": "sha256:32094b0899249b62083fd1f3f4adcb00954cccb98cf8108a0bcc91be53a35810",
+    "src/aarch64/zigzag_decode_u64.hex": "sha256:823b5c651c940bf22691bbfbfe6f246899fcc06cf60f5febd3c11e81953071f7",
+    "tests/public.json": "sha256:82f301652fb069adf679d7508ab18beaa8281b49c7f25df6581c4b259666d933"
+  },
+  "bundle_digest": "sha256:23e16bc2b222e0b85f70c72eef31ee77b6172c564b1d3f79aea3e0bf1075899a",
+  "tests_digest": "sha256:1c7d5ee8c9c52587f8ce855f38d158dc495e1cecd14cd927f68e63b8ebad5f11"
+}
