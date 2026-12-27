@@ -1,0 +1,37 @@
+; md/atx_heading_level (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = CommonMark §4.2 ATX heading level (1..6 after 0..3 SP and before EOF/SP/HTAB/CR/LF), or 0
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; sp_loop: cmp rcx, rsi
+0005: 73 46       ; jae ret_zero
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20       ; cmp al, 0x20
+000d: 75 0b       ; jne chk_h
+000f: 48 ff c1    ; inc rcx
+0012: 48 83 f9 04 ; cmp rcx, 4
+0016: 73 35       ; jae ret_zero
+0018: eb e8       ; jmp sp_loop
+001a: 31 d2       ; chk_h: xor edx, edx
+001c: 48 39 f1    ; h_loop: cmp rcx, rsi
+001f: 73 24       ; jae chk_lvl
+0021: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0025: 3c 23       ; cmp al, 0x23
+0027: 75 0c       ; jne chk_sep
+0029: ff c2       ; inc edx
+002b: 83 fa 06    ; cmp edx, 6
+002e: 77 1d       ; ja ret_zero
+0030: 48 ff c1    ; inc rcx
+0033: eb e7       ; jmp h_loop
+0035: 3c 20       ; chk_sep: cmp al, 0x20
+0037: 74 0c       ; je chk_lvl
+0039: 3c 09       ; cmp al, 0x09
+003b: 74 08       ; je chk_lvl
+003d: 3c 0a       ; cmp al, 0x0a
+003f: 74 04       ; je chk_lvl
+0041: 3c 0d       ; cmp al, 0x0d
+0043: 75 08       ; jne ret_zero
+0045: 83 fa 06    ; chk_lvl: cmp edx, 6
+0048: 77 03       ; ja ret_zero
+004a: 89 d0       ; mov eax, edx
+004c: c3          ; ret
+004d: 31 c0       ; ret_zero: xor eax, eax
+004f: c3          ; ret

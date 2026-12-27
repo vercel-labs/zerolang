@@ -1,0 +1,25 @@
+; md-arm64/blockquote_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = byte offset of CommonMark §5.1 blockquote content after 0..3 SP, '>', and optional single SP, or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; sp_loop: cmp x2, x1
+0008: 62 02 00 54  ; b.hs fail
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: a1 00 00 54  ; b.ne chk_gt
+0018: 42 04 00 91  ; add x2, x2, #1
+001c: 5f 10 00 f1  ; cmp x2, #4
+0020: a2 01 00 54  ; b.hs fail
+0024: f8 ff ff 17  ; b sp_loop
+0028: 7f f8 00 71  ; chk_gt: cmp w3, #0x3e
+002c: 41 01 00 54  ; b.ne fail
+0030: 42 04 00 91  ; add x2, x2, #1
+0034: 5f 00 01 eb  ; cmp x2, x1
+0038: a2 00 00 54  ; b.hs done
+003c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0040: 7f 80 00 71  ; cmp w3, #0x20
+0044: 41 00 00 54  ; b.ne done
+0048: 42 04 00 91  ; add x2, x2, #1
+004c: e0 03 02 aa  ; done: mov x0, x2
+0050: c0 03 5f d6  ; ret
+0054: 00 00 80 92  ; fail: movn x0, #0
+0058: c0 03 5f d6  ; ret

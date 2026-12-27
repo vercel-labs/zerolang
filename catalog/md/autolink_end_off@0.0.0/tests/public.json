@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "https_url",
+      "buffers": {
+        "buf": "3c68747470733a2f2f6578616d706c652e636f6d2f613e207461696c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "close_off": 22
+      }
+    },
+    {
+      "name": "mailto_uri",
+      "buffers": {
+        "buf": "3c6d61696c746f3a754065782e6f72673e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "close_off": 16
+      }
+    },
+    {
+      "name": "min_2char_scheme_empty_uri",
+      "buffers": {
+        "buf": "3c61623a3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": 4
+      }
+    },
+    {
+      "name": "scheme_with_plus_dash_dot",
+      "buffers": {
+        "buf": "3c636f61702b7463702d312e303a686f73743e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "close_off": 18
+      }
+    },
+    {
+      "name": "scheme_32_chars_ok",
+      "buffers": {
+        "buf": "3c61313233343536373839303132333435363738393031323334353637383930313a783e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 36
+        },
+        "len": 36
+      },
+      "returns": {
+        "close_off": 35
+      }
+    },
+    {
+      "name": "scheme_33_chars_rejected",
+      "buffers": {
+        "buf": "3c6131323334353637383930313233343536373839303132333435363738393031323a783e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 37
+        },
+        "len": 37
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "scheme_1_char_rejected",
+      "buffers": {
+        "buf": "3c613a623e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "digit_start_scheme_rejected",
+      "buffers": {
+        "buf": "3c31613a623e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "space_in_uri_rejected",
+      "buffers": {
+        "buf": "3c687474703a2f2f6120623e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "lt_in_uri_rejected",
+      "buffers": {
+        "buf": "3c687474703a2f2f613c623e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "del_in_uri_rejected",
+      "buffers": {
+        "buf": "3c687474703a7f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unclosed_rejected",
+      "buffers": {
+        "buf": "3c68747470733a2f2f6578616d706c652e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "close_off": -1
+      }
+    }
+  ]
+}
