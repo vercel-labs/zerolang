@@ -69,6 +69,8 @@ function buildSyntheticMachO64(payCapacity: number, opts?: { zerofill?: boolean;
   dv.setUint32(segOff + 4, cmdSize, true);
   const segName = "__ZEROLANG";
   for (let i = 0; i < segName.length; i++) buf[segOff + 8 + i] = segName.charCodeAt(i);
+  dv.setBigUint64(segOff + 40, BigInt(pinOff), true); // fileoff
+  dv.setBigUint64(segOff + 48, BigInt(payOff + payCapacity - pinOff), true); // filesize
   dv.setUint32(segOff + 64, 2, true); // nsects = 2
 
   const writeSect = (idx: number, sName: string, size: number, fileOff: number, flags: number): void => {
@@ -166,6 +168,54 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
   const badPayload = armPay.payload.slice();
   badPayload[72] = (badPayload[72]! ^ 1) & 0xff;
   assert.equal(patchPinnedMachOAppImage(machTpl, badPayload).ok, false, "tampered ZLAPPV1 payload must fail before patching");
+
+  // 3. Security hardening negatives (reproduced failing-first on 00a84957):
+  //    (a) Duplicate PE `.zlpay` section smuggling:
+  const dupPe = new Uint8Array(0x280 + 4096 + 4096);
+  dupPe.set(buildSyntheticPe32Plus(4096), 0);
+  {
+    const ddv = new DataView(dupPe.buffer);
+    ddv.setUint16(0x40 + 6, 4, true); // 4 sections
+    const s3 = 0x40 + 24 + 0x70 + 3 * 40;
+    for (let i = 0; i < ".zlpay".length; i++) dupPe[s3 + i] = ".zlpay".charCodeAt(i);
+    ddv.setUint32(s3 + 8, 4096, true); // VirtualSize
+    ddv.setUint32(s3 + 16, 4096, true); // SizeOfRawData
+    ddv.setUint32(s3 + 20, 0x280 + 4096, true); // second .zlpay
+  }
+  assert.equal(patchPinnedPeAppImage(dupPe, x64Pay.payload).ok, false, "duplicate PE .zlpay must fail closed");
+
+  //    (b) PE `.zlpin` overlapping PE header (`rawPtr = 0x40`):
+  const hdrOverlapPe = buildSyntheticPe32Plus(4096);
+  new DataView(hdrOverlapPe.buffer).setUint32(0x40 + 24 + 0x70 + 20, 0x40, true);
+  assert.equal(patchPinnedPeAppImage(hdrOverlapPe, x64Pay.payload).ok, false, "PE section overlapping header must fail closed");
+
+  //    (c) PE `.zlpay` with `VirtualSize` smaller than payload length (OS maps fewer bytes than on disk!):
+  const smallVSizePe = buildSyntheticPe32Plus(4096);
+  new DataView(smallVSizePe.buffer).setUint32(0x40 + 24 + 0x70 + 2 * 40 + 8, 16, true);
+  assert.equal(patchPinnedPeAppImage(smallVSizePe, x64Pay.payload).ok, false, "PE VirtualSize < payload length must fail closed");
+
+  //    (d) Mach-O non-regular `S_GB_ZEROFILL` (type 12) section must fail closed:
+  const gbZfMach = buildSyntheticMachO64(4096);
+  new DataView(gbZfMach.buffer).setUint32(32 + 72 + 80 + 64, 12, true);
+  assert.equal(patchPinnedMachOAppImage(gbZfMach, armPay.payload).ok, false, "Mach-O S_GB_ZEROFILL must fail closed");
+
+  //    (e) Mach-O `__pin` overlapping load commands (`secFileOff = 32`):
+  const cmdOverlapMach = buildSyntheticMachO64(4096);
+  new DataView(cmdOverlapMach.buffer).setUint32(32 + 72 + 48, 32, true);
+  assert.equal(patchPinnedMachOAppImage(cmdOverlapMach, armPay.payload).ok, false, "Mach-O section overlapping load commands must fail closed");
+
+  //    (f) `verifyPinnedAppImage` MUST reject wrong `expectedTemplateSha256` BEFORE parsing untrusted template bytes!
+  const badTplVerify = verifyPinnedAppImage({
+    format: "pe32plus",
+    expectedTemplateSha256: "sha256:" + "0".repeat(64),
+    templateBytes: new Uint8Array(8),
+    payloadBytes: x64Pay.payload,
+    imageBytes: new Uint8Array(8),
+  });
+  assert.equal(badTplVerify.ok, false);
+  if (!badTplVerify.ok) {
+    assert.equal(badTplVerify.code, "app-template-digest-mismatch", "must check template digest before parsing headers");
+  }
 });
 
 test("patchPinnedElfAppImage packs, re-derives, and live-executes app-arcade-v1, app-ocean-3d-v1, and app-carve-3d-v1 on Linux x86-64 with bit-for-bit AArch64 parity", () => {

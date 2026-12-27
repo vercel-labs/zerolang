@@ -35,6 +35,7 @@ export type PatchPinnedAppImageResult =
 type SectionSpan = {
   readonly fileOff: number;
   readonly fileSize: number;
+  readonly virtualSize?: number;
   readonly sizeFieldOff?: number;
 };
 
@@ -54,6 +55,15 @@ function readCString(bytes: Uint8Array, start: number, maxEnd: number): string {
   return out;
 }
 
+function readNullTerminatedCString(bytes: Uint8Array, start: number, maxEnd: number): string | null {
+  let end = start;
+  while (end < maxEnd && bytes[end] !== 0) end += 1;
+  if (end >= maxEnd) return null;
+  let out = "";
+  for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]!);
+  return out;
+}
+
 function rangesOverlap(a: SectionSpan, b: SectionSpan): boolean {
   return a.fileOff < b.fileOff + b.fileSize && b.fileOff < a.fileOff + a.fileSize;
 }
@@ -64,14 +74,14 @@ function validateSpanInFile(span: SectionSpan, fileLen: number): boolean {
     Number.isSafeInteger(span.fileSize) &&
     span.fileOff >= 0 &&
     span.fileSize >= 0 &&
-    span.fileOff + span.fileSize <= fileLen
+    BigInt(span.fileOff) + BigInt(span.fileSize) <= BigInt(fileLen)
   );
 }
 
 /**
  * Patches a compiled Linux x86-64 ELF64 `app-template-linux` binary with a verified `ZLAPPV1`
- * payload and its 32-byte SHA-256 pin. Refuses unverified payloads, missing/SHT_NOBITS/overlapping
- * sections, or undersized `.zlapp_payload` capacity.
+ * payload and its 32-byte SHA-256 pin. Refuses unverified payloads, duplicate/missing/SHT_NOBITS/
+ * header-overlapping sections, or invalid capacity.
  */
 export function patchPinnedElfAppImage(
   templateBytes: Uint8Array,
@@ -80,7 +90,9 @@ export function patchPinnedElfAppImage(
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
-  if (templateBytes.length < 64) {
+  const fileLen = templateBytes.length;
+  const fileLenBig = BigInt(fileLen);
+  if (fileLen < 64) {
     return { ok: false, code: "app-image-elf-truncated", message: "ELF64 template shorter than 64-byte header" };
   }
   if (
@@ -100,26 +112,34 @@ export function patchPinnedElfAppImage(
   const shNum = dv.getUint16(60, true);
   const shStrNdx = dv.getUint16(62, true);
   if (
-    shOffBig > BigInt(templateBytes.length) ||
+    shOffBig < 64n ||
     shEntSize < 64 ||
     shNum === 0 ||
     shStrNdx >= shNum
   ) {
     return { ok: false, code: "app-image-elf-bad-shdr", message: "invalid ELF64 section header table metadata" };
   }
-  const shOff = Number(shOffBig);
-  if (shOff + shNum * shEntSize > templateBytes.length) {
+  const shTableSizeBig = BigInt(shNum) * BigInt(shEntSize);
+  if (shOffBig + shTableSizeBig > fileLenBig) {
     return { ok: false, code: "app-image-elf-bad-shdr", message: "ELF64 section header table extends past EOF" };
   }
+  const shOff = Number(shOffBig);
+  const shTableSpan: SectionSpan = { fileOff: shOff, fileSize: Number(shTableSizeBig) };
 
   const strShOff = shOff + shStrNdx * shEntSize;
+  const strShType = dv.getUint32(strShOff + 4, true);
+  if (strShType !== 3) {
+    return { ok: false, code: "app-image-elf-bad-shstrtab", message: `ELF64 .shstrtab is not SHT_STRTAB (type=${String(strShType)})` };
+  }
   const strOffBig = dv.getBigUint64(strShOff + 24, true);
   const strSizeBig = dv.getBigUint64(strShOff + 32, true);
-  if (strOffBig + strSizeBig > BigInt(templateBytes.length)) {
-    return { ok: false, code: "app-image-elf-bad-shstrtab", message: "ELF64 .shstrtab extends past EOF" };
+  if (strOffBig < 64n || strSizeBig === 0n || strOffBig + strSizeBig > fileLenBig) {
+    return { ok: false, code: "app-image-elf-bad-shstrtab", message: "ELF64 .shstrtab extends past EOF or overlaps ELF header" };
   }
   const strOff = Number(strOffBig);
   const strEnd = strOff + Number(strSizeBig);
+  const strSpan: SectionSpan = { fileOff: strOff, fileSize: Number(strSizeBig) };
+  const elfHdrSpan: SectionSpan = { fileOff: 0, fileSize: 64 };
 
   let pinSec: SectionSpan | null = null;
   let metaSec: SectionSpan | null = null;
@@ -129,25 +149,38 @@ export function patchPinnedElfAppImage(
     const off = shOff + i * shEntSize;
     const nameOff = dv.getUint32(off, true);
     const shType = dv.getUint32(off + 4, true);
-    if (strOff + nameOff >= strEnd) continue;
-    const name = readCString(templateBytes, strOff + nameOff, strEnd);
+    if (BigInt(strOff) + BigInt(nameOff) >= BigInt(strEnd)) continue;
+    const name = readNullTerminatedCString(templateBytes, strOff + nameOff, strEnd);
+    if (name === null) {
+      return { ok: false, code: "app-image-elf-bad-shstrtab", message: "ELF64 section name is not NUL-terminated inside .shstrtab" };
+    }
     if (name !== ".zlapp_pin" && name !== ".zlapp_payload_meta" && name !== ".zlapp_payload") continue;
-    // SHT_PROGBITS === 1; refuse SHT_NOBITS (8) because it has no on-disk bytes to patch!
+    // SHT_PROGBITS === 1; refuse SHT_NOBITS (8) and all non-PROGBITS types!
     if (shType !== 1) {
       return { ok: false, code: "app-image-elf-nobits", message: `ELF section ${name} is not SHT_PROGBITS (type=${String(shType)})` };
     }
     const secOffBig = dv.getBigUint64(off + 24, true);
     const secSizeBig = dv.getBigUint64(off + 32, true);
-    if (secOffBig > BigInt(templateBytes.length) || secSizeBig > BigInt(templateBytes.length)) {
+    if (secOffBig < 64n || secOffBig + secSizeBig > fileLenBig) {
       return { ok: false, code: "app-image-elf-section-oob", message: `ELF section ${name} offset/size out of bounds` };
     }
     const span: SectionSpan = { fileOff: Number(secOffBig), fileSize: Number(secSizeBig) };
-    if (!validateSpanInFile(span, templateBytes.length)) {
+    if (!validateSpanInFile(span, fileLen)) {
       return { ok: false, code: "app-image-elf-section-oob", message: `ELF section ${name} extends past EOF` };
     }
-    if (name === ".zlapp_pin") pinSec = span;
-    else if (name === ".zlapp_payload_meta") metaSec = span;
-    else paySec = span;
+    if (rangesOverlap(span, elfHdrSpan) || rangesOverlap(span, shTableSpan) || rangesOverlap(span, strSpan)) {
+      return { ok: false, code: "app-image-section-overlap", message: `ELF section ${name} overlaps ELF header, section table, or .shstrtab` };
+    }
+    if (name === ".zlapp_pin") {
+      if (pinSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate ELF section .zlapp_pin" };
+      pinSec = span;
+    } else if (name === ".zlapp_payload_meta") {
+      if (metaSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate ELF section .zlapp_payload_meta" };
+      metaSec = span;
+    } else {
+      if (paySec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate ELF section .zlapp_payload" };
+      paySec = span;
+    }
   }
 
   if (pinSec === null || metaSec === null || paySec === null) {
@@ -157,11 +190,11 @@ export function patchPinnedElfAppImage(
       message: "ELF64 template missing one or more required .zlapp_pin/.zlapp_payload_meta/.zlapp_payload sections",
     };
   }
-  if (pinSec.fileSize < 32 || metaSec.fileSize < 8 || paySec.fileSize < payloadBytes.length) {
+  if (pinSec.fileSize !== 32 || metaSec.fileSize !== 8 || paySec.fileSize < payloadBytes.length) {
     return {
       ok: false,
       code: "app-image-section-capacity",
-      message: `ELF64 section capacity insufficient (pin=${String(pinSec.fileSize)}, meta=${String(metaSec.fileSize)}, pay=${String(paySec.fileSize)}, need=${String(payloadBytes.length)})`,
+      message: `ELF64 section capacity invalid (pin=${String(pinSec.fileSize)}, meta=${String(metaSec.fileSize)}, pay=${String(paySec.fileSize)}, need=${String(payloadBytes.length)})`,
     };
   }
   if (rangesOverlap(pinSec, metaSec) || rangesOverlap(pinSec, paySec) || rangesOverlap(metaSec, paySec)) {
@@ -171,9 +204,7 @@ export function patchPinnedElfAppImage(
   const out = new Uint8Array(templateBytes);
   const outDv = new DataView(out.buffer, out.byteOffset, out.byteLength);
   const pinDigest = sha256Bytes(payloadBytes);
-  out.fill(0, pinSec.fileOff, pinSec.fileOff + pinSec.fileSize);
   out.set(pinDigest, pinSec.fileOff);
-  out.fill(0, metaSec.fileOff, metaSec.fileOff + metaSec.fileSize);
   outDv.setBigUint64(metaSec.fileOff, BigInt(payloadBytes.length), true);
   out.fill(0, paySec.fileOff, paySec.fileOff + paySec.fileSize);
   out.set(payloadBytes, paySec.fileOff);
@@ -199,13 +230,16 @@ export function patchPinnedPeAppImage(
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
-  if (templateBytes.length < 0x40 || templateBytes[0] !== 0x4d || templateBytes[1] !== 0x5a) {
+  const fileLen = templateBytes.length;
+  const fileLenBig = BigInt(fileLen);
+  if (fileLen < 0x40 || templateBytes[0] !== 0x4d || templateBytes[1] !== 0x5a) {
     return { ok: false, code: "app-image-pe-bad-magic", message: "template is not a valid PE32+ executable (missing MZ)" };
   }
   const dv = new DataView(templateBytes.buffer, templateBytes.byteOffset, templateBytes.byteLength);
   const peOff = dv.getUint32(0x3c, true);
   if (
-    peOff + 24 > templateBytes.length ||
+    peOff < 0x40 ||
+    BigInt(peOff) + 24n > fileLenBig ||
     templateBytes[peOff] !== 0x50 ||
     templateBytes[peOff + 1] !== 0x45 ||
     templateBytes[peOff + 2] !== 0 ||
@@ -217,7 +251,7 @@ export function patchPinnedPeAppImage(
   const numSections = dv.getUint16(peOff + 6, true);
   const optSize = dv.getUint16(peOff + 20, true);
   const optOff = peOff + 24;
-  if (optSize < 68 || optOff + optSize > templateBytes.length) {
+  if (optSize < 68 || BigInt(optOff) + BigInt(optSize) > fileLenBig) {
     return { ok: false, code: "app-image-pe-bad-opt", message: "PE32+ optional header truncated" };
   }
   const optMagic = dv.getUint16(optOff, true);
@@ -225,9 +259,11 @@ export function patchPinnedPeAppImage(
     return { ok: false, code: "app-image-pe-not-pe32plus", message: `expected PE32+ optional magic 0x20b, got 0x${optMagic.toString(16)}` };
   }
   const secTableOff = optOff + optSize;
-  if (numSections === 0 || secTableOff + numSections * 40 > templateBytes.length) {
+  const secTableEndBig = BigInt(secTableOff) + BigInt(numSections) * 40n;
+  if (numSections === 0 || secTableEndBig > fileLenBig) {
     return { ok: false, code: "app-image-pe-bad-sections", message: "PE32+ section table extends past EOF" };
   }
+  const headersSpan: SectionSpan = { fileOff: 0, fileSize: Number(secTableEndBig) };
 
   let pinSec: SectionSpan | null = null;
   let metaSec: SectionSpan | null = null;
@@ -237,15 +273,26 @@ export function patchPinnedPeAppImage(
     const off = secTableOff + i * 40;
     const name = readCString(templateBytes, off, off + 8);
     if (name !== ".zlpin" && name !== ".zlmeta" && name !== ".zlpay") continue;
+    const virtualSize = dv.getUint32(off + 8, true);
     const rawSize = dv.getUint32(off + 16, true);
     const rawPtr = dv.getUint32(off + 20, true);
-    const span: SectionSpan = { fileOff: rawPtr, fileSize: rawSize };
-    if (rawPtr === 0 || !validateSpanInFile(span, templateBytes.length)) {
+    const span: SectionSpan = { fileOff: rawPtr, fileSize: rawSize, virtualSize };
+    if (rawPtr === 0 || !validateSpanInFile(span, fileLen)) {
       return { ok: false, code: "app-image-pe-section-oob", message: `PE section ${name} raw range invalid or past EOF` };
     }
-    if (name === ".zlpin") pinSec = span;
-    else if (name === ".zlmeta") metaSec = span;
-    else paySec = span;
+    if (rangesOverlap(span, headersSpan)) {
+      return { ok: false, code: "app-image-section-overlap", message: `PE section ${name} overlaps PE headers or section table` };
+    }
+    if (name === ".zlpin") {
+      if (pinSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate PE section .zlpin" };
+      pinSec = span;
+    } else if (name === ".zlmeta") {
+      if (metaSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate PE section .zlmeta" };
+      metaSec = span;
+    } else {
+      if (paySec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate PE section .zlpay" };
+      paySec = span;
+    }
   }
 
   if (pinSec === null || metaSec === null || paySec === null) {
@@ -255,11 +302,14 @@ export function patchPinnedPeAppImage(
       message: "PE32+ template missing one or more required .zlpin/.zlmeta/.zlpay sections",
     };
   }
-  if (pinSec.fileSize < 32 || metaSec.fileSize < 8 || paySec.fileSize < payloadBytes.length) {
+  const effectivePinCap = pinSec.virtualSize !== undefined && pinSec.virtualSize > 0 ? Math.min(pinSec.fileSize, pinSec.virtualSize) : pinSec.fileSize;
+  const effectiveMetaCap = metaSec.virtualSize !== undefined && metaSec.virtualSize > 0 ? Math.min(metaSec.fileSize, metaSec.virtualSize) : metaSec.fileSize;
+  const effectivePayCap = paySec.virtualSize !== undefined && paySec.virtualSize > 0 ? Math.min(paySec.fileSize, paySec.virtualSize) : paySec.fileSize;
+  if (effectivePinCap < 32 || effectiveMetaCap < 8 || effectivePayCap < payloadBytes.length) {
     return {
       ok: false,
       code: "app-image-section-capacity",
-      message: `PE32+ section capacity insufficient (pin=${String(pinSec.fileSize)}, meta=${String(metaSec.fileSize)}, pay=${String(paySec.fileSize)}, need=${String(payloadBytes.length)})`,
+      message: `PE32+ section capacity insufficient (pin=${String(effectivePinCap)}, meta=${String(effectiveMetaCap)}, pay=${String(effectivePayCap)}, need=${String(payloadBytes.length)})`,
     };
   }
   if (rangesOverlap(pinSec, metaSec) || rangesOverlap(pinSec, paySec) || rangesOverlap(metaSec, paySec)) {
@@ -300,7 +350,9 @@ export function patchPinnedMachOAppImage(
   const pv = verifyAppPayloadV1(payloadBytes);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
-  if (templateBytes.length < 32) {
+  const fileLen = templateBytes.length;
+  const fileLenBig = BigInt(fileLen);
+  if (fileLen < 32) {
     return { ok: false, code: "app-image-macho-truncated", message: "Mach-O template shorter than 32-byte header" };
   }
   const dv = new DataView(templateBytes.buffer, templateBytes.byteOffset, templateBytes.byteLength);
@@ -310,7 +362,7 @@ export function patchPinnedMachOAppImage(
   }
   const ncmds = dv.getUint32(16, true);
   const sizeofcmds = dv.getUint32(20, true);
-  if (32 + sizeofcmds > templateBytes.length) {
+  if (BigInt(32) + BigInt(sizeofcmds) > fileLenBig) {
     return { ok: false, code: "app-image-macho-bad-cmds", message: "Mach-O load commands extend past EOF" };
   }
 
@@ -318,6 +370,7 @@ export function patchPinnedMachOAppImage(
   let paySec: SectionSpan | null = null;
   let cmdOff = 32;
   const cmdsEnd = 32 + sizeofcmds;
+  const headerAndCmdsSpan: SectionSpan = { fileOff: 0, fileSize: cmdsEnd };
 
   for (let c = 0; c < ncmds; c++) {
     if (cmdOff + 8 > cmdsEnd) {
@@ -325,7 +378,7 @@ export function patchPinnedMachOAppImage(
     }
     const cmd = dv.getUint32(cmdOff, true);
     const cmdsize = dv.getUint32(cmdOff + 4, true);
-    if (cmdsize < 8 || cmdOff + cmdsize > cmdsEnd) {
+    if (cmdsize < 8 || (cmdsize & 3) !== 0 || BigInt(cmdOff) + BigInt(cmdsize) > BigInt(cmdsEnd)) {
       return { ok: false, code: "app-image-macho-bad-cmds", message: "invalid Mach-O load command size" };
     }
     // LC_SEGMENT_64 === 0x19 (72-byte header followed by nsects * 80-byte section_64 structs)
@@ -333,8 +386,10 @@ export function patchPinnedMachOAppImage(
       if (cmdsize < 72) {
         return { ok: false, code: "app-image-macho-bad-seg", message: "truncated LC_SEGMENT_64" };
       }
+      const segFileOff = dv.getBigUint64(cmdOff + 40, true);
+      const segFileSize = dv.getBigUint64(cmdOff + 48, true);
       const nsects = dv.getUint32(cmdOff + 64, true);
-      if (72 + nsects * 80 > cmdsize) {
+      if (BigInt(72) + BigInt(nsects) * 80n > BigInt(cmdsize)) {
         return { ok: false, code: "app-image-macho-bad-seg", message: "LC_SEGMENT_64 sections exceed cmdsize" };
       }
       for (let s = 0; s < nsects; s++) {
@@ -347,20 +402,31 @@ export function patchPinnedMachOAppImage(
         const secFileOff = dv.getUint32(sOff + 48, true);
         const secFlags = dv.getUint32(sOff + 64, true);
         const secType = secFlags & 0xff;
-        // S_ZEROFILL === 1; refuse zero-fill sections with no file backing!
-        if (secType === 1 || secFileOff === 0 || secSizeBig > BigInt(templateBytes.length)) {
-          return { ok: false, code: "app-image-macho-section-invalid", message: `Mach-O section ${segName},${sectName} has no valid file backing` };
+        // Strictly require S_REGULAR (0): refuse S_ZEROFILL (1), S_GB_ZEROFILL (12), etc.!
+        if (secType !== 0 || secFileOff === 0 || BigInt(secFileOff) + secSizeBig > fileLenBig) {
+          return { ok: false, code: "app-image-macho-section-invalid", message: `Mach-O section ${segName},${sectName} is not a valid file-backed S_REGULAR section` };
+        }
+        if (segFileSize === 0n || segFileOff + segFileSize > fileLenBig || BigInt(secFileOff) < segFileOff || BigInt(secFileOff) + secSizeBig > segFileOff + segFileSize) {
+          return { ok: false, code: "app-image-macho-section-oob", message: `Mach-O section ${segName},${sectName} lies outside its parent LC_SEGMENT_64 file range` };
         }
         const span: SectionSpan = {
           fileOff: secFileOff,
           fileSize: Number(secSizeBig),
           sizeFieldOff: sOff + 40,
         };
-        if (!validateSpanInFile(span, templateBytes.length)) {
+        if (!validateSpanInFile(span, fileLen)) {
           return { ok: false, code: "app-image-macho-section-oob", message: `Mach-O section ${segName},${sectName} extends past EOF` };
         }
-        if (sectName === "__pin") pinSec = span;
-        else paySec = span;
+        if (rangesOverlap(span, headerAndCmdsSpan)) {
+          return { ok: false, code: "app-image-section-overlap", message: `Mach-O section ${segName},${sectName} overlaps Mach-O header or load commands` };
+        }
+        if (sectName === "__pin") {
+          if (pinSec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate Mach-O section __ZEROLANG,__pin" };
+          pinSec = span;
+        } else {
+          if (paySec !== null) return { ok: false, code: "app-image-duplicate-section", message: "duplicate Mach-O section __ZEROLANG,__payload" };
+          paySec = span;
+        }
       }
     }
     cmdOff += cmdsize;
@@ -416,7 +482,8 @@ export function patchPinnedAppImage(
 
 /**
  * Strict byte-for-byte re-derivation verifier for any ELF64, PE32+, or Mach-O 64-bit
- * pinned app executable produced by `patchPinnedAppImage`.
+ * pinned app executable produced by `patchPinnedAppImage`. Checks the pinned template
+ * SHA-256 digest and payload integrity BEFORE parsing executable headers.
  */
 export function verifyPinnedAppImage(opts: {
   readonly format: AppImageFormat;
@@ -425,6 +492,14 @@ export function verifyPinnedAppImage(opts: {
   readonly payloadBytes: Uint8Array;
   readonly imageBytes: Uint8Array;
 }): { readonly ok: true; readonly imageSha256: string } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const actualTplSha = "sha256:" + sha256Hex(opts.templateBytes);
+  if (actualTplSha !== opts.expectedTemplateSha256) {
+    return {
+      ok: false,
+      code: "app-template-digest-mismatch",
+      message: `template digest ${actualTplSha} disagrees with pinned ${opts.expectedTemplateSha256}`,
+    };
+  }
   const probe = patchPinnedAppImage(opts.format, opts.templateBytes, opts.payloadBytes);
   if (!probe.ok) return probe;
   return verifyPinnedTemplateImage({
