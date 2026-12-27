@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "crlf_row",
+      "buffers": {
+        "buf": "612c620d0a632c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "lf_row",
+      "buffers": {
+        "buf": "612c620a632c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "no_eol_eof",
+      "buffers": {
+        "buf": "612c622c63"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": 5
+      }
+    },
+    {
+      "name": "embedded_lf_in_quotes",
+      "buffers": {
+        "buf": "22610a62222c630a64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_off": 7
+      }
+    },
+    {
+      "name": "embedded_crlf_with_escape",
+      "buffers": {
+        "buf": "226122220d0a62220d0a78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_off": 8
+      }
+    },
+    {
+      "name": "leading_lf",
+      "buffers": {
+        "buf": "0a612c62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "unclosed_quote_eof",
+      "buffers": {
+        "buf": "22610a62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

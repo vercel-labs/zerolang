@@ -1,0 +1,19 @@
+; csv/unquoted_field_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset of first ',', CR, or LF (or len), or -1 if stray '"' appears
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 1d                ; jae done
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 22             ; cmp ecx, 0x22
+000e: 74 15                ; je fail
+0010: 83 f9 2c             ; cmp ecx, 0x2c
+0013: 74 0f                ; je done
+0015: 83 f9 0a             ; cmp ecx, 0x0a
+0018: 74 0a                ; je done
+001a: 83 f9 0d             ; cmp ecx, 0x0d
+001d: 74 05                ; je done
+001f: 48 ff c0             ; inc rax
+0022: eb de                ; jmp loop
+0024: c3                   ; done: ret
+0025: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+002c: c3                   ; ret

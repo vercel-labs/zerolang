@@ -1,0 +1,26 @@
+; csv-arm64/field_count (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = row, x1 = len -> x0 = number of RFC 4180 CSV fields (0 if empty, -1 if unclosed quote)
+0000: 61 00 00 b5  ; cbnz x1, non_empty
+0004: 00 00 80 d2  ; movz x0, #0
+0008: c0 03 5f d6  ; ret
+000c: 22 00 80 d2  ; non_empty: movz x2, #1
+0010: 03 00 80 d2  ; movz x3, #0
+0014: 04 00 80 d2  ; movz x4, #0
+0018: 7f 00 01 eb  ; loop: cmp x3, x1
+001c: 82 01 00 54  ; b.hs finish
+0020: 05 68 63 38  ; ldrb w5, [x0, x3]
+0024: bf 88 00 71  ; cmp w5, #0x22
+0028: 61 00 00 54  ; b.ne chk_comma
+002c: 84 00 40 d2  ; eor x4, x4, #1
+0030: 05 00 00 14  ; b next
+0034: 84 00 00 b5  ; chk_comma: cbnz x4, next
+0038: bf b0 00 71  ; cmp w5, #0x2c
+003c: 41 00 00 54  ; b.ne next
+0040: 42 04 00 91  ; add x2, x2, #1
+0044: 63 04 00 91  ; next: add x3, x3, #1
+0048: f4 ff ff 17  ; b loop
+004c: 64 00 00 b5  ; finish: cbnz x4, fail
+0050: e0 03 02 aa  ; mov x0, x2
+0054: c0 03 5f d6  ; ret
+0058: 00 00 80 92  ; fail: movn x0, #0
+005c: c0 03 5f d6  ; ret

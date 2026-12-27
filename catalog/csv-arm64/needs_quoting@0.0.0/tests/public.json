@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "field": ""
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "needs_quote": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "field": "68656c6c6f20776f726c6420313233"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "needs_quote": 0
+      }
+    },
+    {
+      "name": "with_comma",
+      "buffers": {
+        "field": "53616e204672616e636973636f2c204341"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "with_quote",
+      "buffers": {
+        "field": "7361792022686922"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "with_lf",
+      "buffers": {
+        "field": "6c696e65310a6c696e6532"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "with_cr",
+      "buffers": {
+        "field": "6c696e65310d6c696e6532"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    },
+    {
+      "name": "semi_and_tab_ok",
+      "buffers": {
+        "field": "613b620963"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "needs_quote": 0
+      }
+    },
+    {
+      "name": "comma_at_end",
+      "buffers": {
+        "field": "6162632c"
+      },
+      "params": {
+        "field": {
+          "buffer": "field",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_quote": 1
+      }
+    }
+  ]
+}

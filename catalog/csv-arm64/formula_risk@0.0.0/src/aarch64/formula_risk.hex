@@ -1,0 +1,20 @@
+; csv-arm64/formula_risk (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = field, x1 = len -> x0 = 1 if non-empty field starts with OWASP CSV formula trigger ('=', '+', '-', '@', HTAB, CR), else 0
+0000: c1 01 00 b4  ; cbz x1, ret_zero
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 5f f4 00 71  ; cmp w2, #0x3d
+000c: a0 01 00 54  ; b.eq ret_one
+0010: 5f ac 00 71  ; cmp w2, #0x2b
+0014: 60 01 00 54  ; b.eq ret_one
+0018: 5f b4 00 71  ; cmp w2, #0x2d
+001c: 20 01 00 54  ; b.eq ret_one
+0020: 5f 00 01 71  ; cmp w2, #0x40
+0024: e0 00 00 54  ; b.eq ret_one
+0028: 5f 24 00 71  ; cmp w2, #0x09
+002c: a0 00 00 54  ; b.eq ret_one
+0030: 5f 34 00 71  ; cmp w2, #0x0d
+0034: 60 00 00 54  ; b.eq ret_one
+0038: 00 00 80 d2  ; ret_zero: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret_one: movz x0, #1
+0044: c0 03 5f d6  ; ret

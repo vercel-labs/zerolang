@@ -1,0 +1,20 @@
+; csv/needs_quoting (linux-x86_64, zerolang-leaf-v1)
+; rdi = field, rsi = len -> rax = 1 if field contains ',', '"', CR, or LF (requires RFC 4180 quoting), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 1d          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 2c       ; cmp eax, 0x2c
+000e: 74 17          ; je ret_one
+0010: 83 f8 22       ; cmp eax, 0x22
+0013: 74 12          ; je ret_one
+0015: 83 f8 0a       ; cmp eax, 0x0a
+0018: 74 0d          ; je ret_one
+001a: 83 f8 0d       ; cmp eax, 0x0d
+001d: 74 08          ; je ret_one
+001f: 48 ff c1       ; inc rcx
+0022: eb de          ; jmp loop
+0024: 31 c0          ; ret_zero: xor eax, eax
+0026: c3             ; ret
+0027: b8 01 00 00 00 ; ret_one: mov eax, 1
+002c: c3             ; ret

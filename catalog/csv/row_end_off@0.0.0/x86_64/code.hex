@@ -1,0 +1,24 @@
+; csv/row_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset of first unquoted CR or LF (or len if balanced quotes), or -1 if unclosed quote
+0000: 31 c0                ; xor eax, eax
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f0             ; loop: cmp rax, rsi
+0007: 73 21                ; jae finish
+0009: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000d: 83 f9 22             ; cmp ecx, 0x22
+0010: 75 05                ; jne chk_eol
+0012: 83 f2 01             ; xor edx, 1
+0015: eb 0e                ; jmp next
+0017: 85 d2                ; chk_eol: test edx, edx
+0019: 75 0a                ; jnz next
+001b: 83 f9 0a             ; cmp ecx, 0x0a
+001e: 74 0e                ; je ret_ok
+0020: 83 f9 0d             ; cmp ecx, 0x0d
+0023: 74 09                ; je ret_ok
+0025: 48 ff c0             ; next: inc rax
+0028: eb da                ; jmp loop
+002a: 85 d2                ; finish: test edx, edx
+002c: 75 01                ; jnz fail
+002e: c3                   ; ret_ok: ret
+002f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0036: c3                   ; ret
