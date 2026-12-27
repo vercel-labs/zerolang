@@ -1,0 +1,28 @@
+; path/has_single_dot (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = 1 if path contains a standalone "." component, else 0
+0000: 31 d2             ; xor edx, edx
+0002: 45 31 c0          ; xor r8d, r8d
+0005: 48 39 f2          ; loop: cmp rdx, rsi
+0008: 73 2e             ; jae end
+000a: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+000e: 83 f9 2f          ; cmp ecx, 0x2f
+0011: 75 0b             ; jne not_slash
+0013: 41 83 f8 01       ; cmp r8d, 1
+0017: 74 28             ; je ret_one
+0019: 45 31 c0          ; xor r8d, r8d
+001c: eb 15             ; jmp next
+001e: 83 f9 2e          ; not_slash: cmp ecx, 0x2e
+0021: 75 0a             ; jne set2
+0023: 45 85 c0          ; test r8d, r8d
+0026: 75 05             ; jnz set2
+0028: 41 ff c0          ; inc r8d
+002b: eb 06             ; jmp next
+002d: 41 b8 02 00 00 00 ; set2: mov r8d, 2
+0033: 48 ff c2          ; next: inc rdx
+0036: eb cd             ; jmp loop
+0038: 41 83 f8 01       ; end: cmp r8d, 1
+003c: 74 03             ; je ret_one
+003e: 31 c0             ; xor eax, eax
+0040: c3                ; ret
+0041: b8 01 00 00 00    ; ret_one: mov eax, 1
+0046: c3                ; ret
