@@ -1,0 +1,19 @@
+0000: 00 14 00 12 ; and w0, w0, #63
+0004: 1f 64 00 71 ; cmp w0, #25
+0008: 68 00 00 54 ; b.hi not_upper
+000c: 00 04 01 11 ; add w0, w0, #0x41
+0010: c0 03 5f d6 ; ret
+0014: 1f cc 00 71 ; not_upper: cmp w0, #51
+0018: 68 00 00 54 ; b.hi not_lower
+001c: 00 1c 01 11 ; add w0, w0, #0x47
+0020: c0 03 5f d6 ; ret
+0024: 1f f4 00 71 ; not_lower: cmp w0, #61
+0028: 68 00 00 54 ; b.hi not_dig
+002c: 00 10 00 51 ; sub w0, w0, #4
+0030: c0 03 5f d6 ; ret
+0034: 1f f8 00 71 ; not_dig: cmp w0, #62
+0038: 61 00 00 54 ; b.ne ret_under
+003c: a0 05 80 52 ; movz w0, #0x2d
+0040: c0 03 5f d6 ; ret
+0044: e0 0b 80 52 ; ret_under: movz w0, #0x5f
+0048: c0 03 5f d6 ; ret

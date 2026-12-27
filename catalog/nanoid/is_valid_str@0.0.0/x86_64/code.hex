@@ -1,0 +1,23 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 2e                ; je bad
+0005: 31 c9                ; xor ecx, ecx
+0007: 48 39 f1             ; loop: cmp rcx, rsi
+000a: 73 21                ; jae ok
+000c: 0f b6 04 0f          ; movzx eax, byte ptr [rdi+rcx]
+0010: 8d 50 d0             ; lea edx, [rax-0x30]
+0013: 83 fa 09             ; cmp edx, 9
+0016: 76 10                ; jbe next
+0018: 3c 2d                ; cmp al, 0x2d
+001a: 74 0c                ; je next
+001c: 3c 5f                ; cmp al, 0x5f
+001e: 74 08                ; je next
+0020: 0c 20                ; or al, 0x20
+0022: 2c 61                ; sub al, 0x61
+0024: 3c 19                ; cmp al, 25
+0026: 77 0b                ; ja bad
+0028: 48 ff c1             ; next: inc rcx
+002b: eb da                ; jmp loop
+002d: b8 01 00 00 00       ; ok: mov eax, 1
+0032: c3                   ; ret
+0033: 31 c0                ; bad: xor eax, eax
+0035: c3                   ; ret
