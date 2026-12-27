@@ -1,0 +1,5 @@
+; log/syslog_pri_severity (linux-x86_64, zerolang-leaf-v1)
+; rdi = pri (0..191) -> rax = RFC 5424 severity (pri & 7, 0..7)
+0000: 48 89 f8    ; mov rax, rdi
+0003: 48 83 e0 07 ; and rax, 7
+0007: c3          ; ret

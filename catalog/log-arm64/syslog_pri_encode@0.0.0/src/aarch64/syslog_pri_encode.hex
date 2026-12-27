@@ -1,0 +1,4 @@
+; log-arm64/syslog_pri_encode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = facility (0..23), x1 = severity (0..7) -> x0 = RFC 5424 PRI (facility * 8 + severity, 0..191)
+0000: 20 0c 00 8b  ; add x0, x1, x0, lsl #3
+0004: c0 03 5f d6  ; ret
