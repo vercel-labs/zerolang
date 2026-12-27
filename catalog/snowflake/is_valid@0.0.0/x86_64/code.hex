@@ -1,0 +1,6 @@
+0000: 48 85 ff             ; test rdi, rdi
+0003: 78 06                ; js ret_0
+0005: b8 01 00 00 00       ; mov eax, 1
+000a: c3                   ; ret
+000b: 31 c0                ; ret_0: xor eax, eax
+000d: c3                   ; ret
