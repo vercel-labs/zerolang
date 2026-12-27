@@ -101,6 +101,8 @@ export type WasmFuzzOptions = {
   fixtureDir?: string | null;
   /** Optional deterministic seed for WASI `clock_time_get` and `random_get`. */
   wasiTestSeed?: number | null;
+  /** When true, treat fuel exhaustion / timeout stops as fuzz crashes (opt-in; default false). */
+  crashOnExhaustion?: boolean;
 };
 
 export type WasmFuzzFault = {
@@ -380,6 +382,7 @@ function runOneFuzzCase(
   limits: Partial<RuntimeLimits>,
   hooks: DebugHooks | null = null,
   wasiCfg: WasmFuzzWasiConfig = {},
+  crashOnExhaustion: boolean = false,
 ): SingleCaseOutcome {
   const maxMemBytes = limits.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const memImports = buildHostMemoryImports(mod, maxMemBytes);
@@ -439,6 +442,16 @@ function runOneFuzzCase(
       };
     }
     if (res.status === "stopped") {
+      if (crashOnExhaustion && (res.reason === "out-of-fuel" || res.reason === "timeout")) {
+        return {
+          kind: "trapped",
+          trap: "unreachable",
+          detail: "exhaustion: " + res.reason,
+          funcIndex: -1,
+          pc: -1,
+          byteOffset: 0,
+        };
+      }
       if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };
       if (res.reason === "timeout") return { kind: "timeout" };
       return { kind: "returned" };
@@ -605,7 +618,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       options.coverageHooksFactory !== undefined && options.coverageHooksFactory !== null
         ? options.coverageHooksFactory()
         : null;
-    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks, wasiCfg);
+    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks, wasiCfg, options.crashOnExhaustion === true);
     totalCases += 1;
 
     if (res.kind === "refusal") {
@@ -653,7 +666,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       const shrunk = shrinkInput(
         input,
         (candidate) => {
-          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits, null, wasiCfg);
+          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits, null, wasiCfg, options.crashOnExhaustion === true);
           return (
             probeRes.kind === "trapped" &&
             probeRes.trap === res.trap &&

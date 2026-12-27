@@ -1966,6 +1966,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
   const argv: string[] = [];
   let fixtureDir: string | null = null;
   let wasiTestSeed: number | null = null;
+  let crashOnExhaustion = false;
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -2060,6 +2061,8 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
       wasiTestSeed = n;
+    } else if (flag === "--crash-on-exhaustion") {
+      crashOnExhaustion = true;
     } else {
       return failUsage("unknown flag " + flag);
     }
@@ -2135,6 +2138,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
     argv: argv.length > 0 ? argv : undefined,
     fixtureDir,
     wasiTestSeed,
+    crashOnExhaustion,
   });
   if (result.kind === "refusal") {
     const refusal: { ok: boolean; code: string; message: string; line?: number } = {
