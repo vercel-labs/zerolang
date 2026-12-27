@@ -3175,7 +3175,8 @@ function syncRegRelations(
     dstBefore.offLo === 0 &&
     dstBefore.offHi === 0 &&
     isPtr(dstAfter) &&
-    dstAfter.base === "input"
+    dstAfter.base === "input" &&
+    (dstAfter.bases === undefined || (dstAfter.bases.length === 1 && dstAfter.bases[0] === "input"))
   ) {
     const idxReg = archGprIndex(arch, insn.srcReg);
     clearRegRelationsFor(after, dstIdx);
@@ -3206,15 +3207,19 @@ function syncRegRelations(
     return;
   }
 
-  // 2. Register-to-register `mov dst, src` (full 64-bit, or 32-bit of a <= u32 non-negative int).
+  // 2. Register-to-register `mov dst, src` (full 64-bit, or 32-bit ONLY when the SOURCE was already <= u32).
   if (
     insn.opName === "mov" &&
     insn.srcReg !== null &&
     insn.memAccess.length === 0 &&
-    (insn.opWidth === 64 || (insn.opWidth === 32 && isInt(dstAfter) && dstAfter.hi <= 0xffffffff))
+    (insn.opWidth === 64 || insn.opWidth === 32)
   ) {
     const srcIdx = archGprIndex(arch, insn.srcReg);
-    if (srcIdx >= 0 && srcIdx !== dstIdx) {
+    const srcBefore = srcIdx >= 0 ? before.regs[srcIdx]! : null;
+    const widthPreserving =
+      insn.opWidth === 64 ||
+      (srcBefore !== null && isInt(srcBefore) && srcBefore.hi <= 0xffffffff);
+    if (srcIdx >= 0 && srcIdx !== dstIdx && widthPreserving) {
       const prevLeq = before.regLeq;
       const prevDiffs = before.regDiffs;
       const prevSum = before.regSumLen;
@@ -3345,7 +3350,12 @@ function syncRegRelations(
           const nextSum: RegSumLen[] = [];
           for (let i = 0; i < after.regSumLen.length; i++) {
             const e = after.regSumLen[i]!;
-            if (e.a === dstIdx || e.b === dstIdx) {
+            if (e.a === dstIdx && e.b === dstIdx) {
+              const ns = e.slack + stepDelta * 2;
+              if (Math.abs(ns) <= 64) {
+                nextSum.push({ a: e.a, b: e.b, slack: ns, exact: e.exact });
+              }
+            } else if (e.a === dstIdx || e.b === dstIdx) {
               const ns = e.slack + stepDelta;
               if (Math.abs(ns) <= 64) {
                 nextSum.push(
@@ -3363,6 +3373,8 @@ function syncRegRelations(
         if (after.negLenGap !== undefined) {
           const g = after.negLenGap;
           if (g.reg === dstIdx) {
+            after.negLenGap = undefined;
+          } else if (g.counter === dstIdx && g.remReg === dstIdx) {
             after.negLenGap = undefined;
           } else if (g.counter === dstIdx || g.remReg === dstIdx) {
             const ns = g.slack - stepDelta;
