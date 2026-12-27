@@ -37,6 +37,7 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-leaf",
   "infer-contract",
   "symbols",
+  "syscalls-inventory",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",

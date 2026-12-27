@@ -1,3 +1,61 @@
 {
-  "cases": []
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mprotect_guarded_zero_length_einval",
+      "syscalls": [
+        "mprotect"
+      ],
+      "params": {
+        "addr": 16384,
+        "length": 0,
+        "prot": 1
+      },
+      "returns": {
+        "status": -22
+      }
+    },
+    {
+      "name": "mprotect_guarded_unaligned_addr_einval",
+      "syscalls": [
+        "mprotect"
+      ],
+      "params": {
+        "addr": 16385,
+        "length": 4096,
+        "prot": 1
+      },
+      "returns": {
+        "status": -22
+      }
+    },
+    {
+      "name": "mprotect_guarded_unknown_prot_einval",
+      "syscalls": [
+        "mprotect"
+      ],
+      "params": {
+        "addr": 16384,
+        "length": 4096,
+        "prot": 8
+      },
+      "returns": {
+        "status": -22
+      }
+    },
+    {
+      "name": "mprotect_guarded_wx_einval",
+      "syscalls": [
+        "mprotect"
+      ],
+      "params": {
+        "addr": 16384,
+        "length": 4096,
+        "prot": 6
+      },
+      "returns": {
+        "status": -22
+      }
+    }
+  ]
 }
