@@ -9,12 +9,56 @@ import {
   type ProofSubject,
 } from "../../src/experimental/prove/attestation.ts";
 import { evaluateProofReceiptPolicy } from "../../src/experimental/prove/policy-adapter.ts";
+import { computeQuerySetDigest, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
 import { runCli } from "../harness.ts";
 
 const TEST_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-function sealFunctionalFixture(base: Record<string, unknown>, overrides: Record<string, unknown>, key: string): string {
+function sealFunctionalFixture(
+  base: Record<string, unknown>,
+  overrides: Record<string, unknown>,
+  key: string,
+  dualSolverQueries: boolean = false,
+): string {
   const sha = "sha256:" + "a".repeat(64);
+  const queries: SolvedQueryRecord[] = [
+    {
+      vc_name: "vc_non_vacuity",
+      role: "non_vacuity",
+      part_index: null,
+      query_sha256: sha,
+      solver: "z3",
+      status: "sat",
+      ms: 1,
+      reduction_checked: false,
+      callee_target: null,
+    },
+    {
+      vc_name: "vc_entry_0_ret",
+      role: "original",
+      part_index: null,
+      query_sha256: sha,
+      solver: "z3",
+      status: "unsat",
+      ms: 2,
+      reduction_checked: false,
+      callee_target: null,
+    },
+  ];
+  if (dualSolverQueries) {
+    queries.push({
+      vc_name: "vc_entry_0_ret",
+      role: "original",
+      part_index: null,
+      query_sha256: sha,
+      solver: "bitwuzla",
+      status: "unsat",
+      ms: 2,
+      reduction_checked: false,
+      callee_target: null,
+    });
+  }
+  const querySetSha = computeQuerySetDigest(queries);
   const rec: Record<string, unknown> = {
     ...base,
     lowering: "x64-ir-v1",
@@ -27,7 +71,9 @@ function sealFunctionalFixture(base: Record<string, unknown>, overrides: Record<
     solver_mode: "single",
     solver_binary_sha256: sha,
     solver_trusted: true,
-    solved_query_set_sha256: sha,
+    secondary_solver: dualSolverQueries ? "bitwuzla" : null,
+    secondary_solver_version: dualSolverQueries ? "0.11.1" : null,
+    solved_query_set_sha256: querySetSha,
     vcs: [
       {
         name: "vc_non_vacuity",
@@ -50,30 +96,7 @@ function sealFunctionalFixture(base: Record<string, unknown>, overrides: Record<
         solved_query_digests: [sha],
       },
     ],
-    solved_queries: [
-      {
-        vc_name: "vc_non_vacuity",
-        role: "non_vacuity",
-        part_index: null,
-        query_sha256: sha,
-        solver: "z3",
-        status: "sat",
-        ms: 1,
-        reduction_checked: false,
-        callee_target: null,
-      },
-      {
-        vc_name: "vc_entry_0_ret",
-        role: "original",
-        part_index: null,
-        query_sha256: sha,
-        solver: "z3",
-        status: "unsat",
-        ms: 2,
-        reduction_checked: false,
-        callee_target: null,
-      },
-    ],
+    solved_queries: queries,
     side_channel: { checked: false },
     ...overrides,
   };
@@ -131,7 +154,6 @@ test("live side-channel receipt verifies HMAC seal, passes local-replay/conditio
   });
   assert.equal(cr.ok, true, JSON.stringify(cr.failures));
 
-  // Negative: deployed-execution forbids cpu_timing_mode_unattested when unattested.
   const de = evaluateProofReceiptPolicy("deployed-execution", prove.stdout, {
     requireConstantTime: true,
     requireSecretErasure: true,
@@ -139,7 +161,6 @@ test("live side-channel receipt verifies HMAC seal, passes local-replay/conditio
   assert.equal(de.ok, false);
   assert.ok(de.failures.some((f) => f.code === "forbidden-premise" && f.axis === "ct_timing"));
 
-  // Positive: once hardware timing mode is independently attested, deployed-execution accepts the verified receipt.
   const deAttested = evaluateProofReceiptPolicy("deployed-execution", prove.stdout, {
     requireConstantTime: true,
     requireSecretErasure: true,
@@ -147,7 +168,7 @@ test("live side-channel receipt verifies HMAC seal, passes local-replay/conditio
   });
   assert.equal(deAttested.ok, true, JSON.stringify(deAttested.failures));
 
-  // Security negative: tampering 1 field on a live sealed receipt MUST fail closed with contradiction_observed!
+  // Security negative: tampering 1 field on a live sealed receipt MUST fail closed with contradiction_observed.
   const tampered = JSON.parse(prove.stdout) as Record<string, unknown>;
   tampered.code_sha256 = "sha256:" + "0".repeat(64);
   const tamRes = evaluateProofReceiptPolicy("local-replay", JSON.stringify(tampered), {
@@ -157,7 +178,7 @@ test("live side-channel receipt verifies HMAC seal, passes local-replay/conditio
   assert.equal(tamRes.contradicted, true);
 });
 
-test("policy adapter rejects forged seals, smt-only, unpinned PATH solver, crosscheck disagreement, and malformed JSON", () => {
+test("policy adapter rejects forged seals, spoofed unsealed crosscheck, tampered solved_queries, smt-only, unpinned PATH solver, and malformed JSON", () => {
   const prove = runCli([
     "--experimental=prove", "prove",
     "--dir", "catalog/crypto/ct_is_zero@0.0.0",
@@ -167,12 +188,61 @@ test("policy adapter rejects forged seals, smt-only, unpinned PATH solver, cross
   assert.equal(prove.status, 0);
   const base = JSON.parse(prove.stdout) as Record<string, unknown>;
 
-  // 1. Forged HMAC seal MUST fail closed under every policy even with valid crosscheck & compiled pin.
+  // 1. Positive: validly sealed dual-solver crosschecked + compiled-pin receipt passes deployed-execution.
   const validCrosschecked = sealFunctionalFixture(
     base,
     { crosscheck: { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 } },
     TEST_KEY,
+    true,
   );
+  const deOk = evaluateProofReceiptPolicy("deployed-execution", validCrosschecked, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(deOk.ok, true, JSON.stringify(deOk.failures));
+
+  // 2. Security negative: editing unsealed `crosscheck` on a validly sealed SINGLE-SOLVER receipt
+  //    MUST NOT earn `solver_crosschecked` or pass `deployed-execution`!
+  const singleSolver = sealFunctionalFixture(
+    base,
+    { crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } },
+    TEST_KEY,
+    false,
+  );
+  const spoofedCc = JSON.parse(singleSolver) as Record<string, unknown>;
+  spoofedCc.crosscheck = { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 };
+  const deSpoofedCc = evaluateProofReceiptPolicy("deployed-execution", JSON.stringify(spoofedCc), {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(deSpoofedCc.ok, false, "spoofing unsealed crosscheck on single-solver receipt must fail deployed-execution");
+  assert.equal(deSpoofedCc.effectiveAxes.functional.includes("solver_crosschecked"), false);
+
+  // 3. Security negative: adding a fake bitwuzla entry to `solved_queries` breaks the HMAC-sealed
+  //    `solved_query_set_sha256` and triggers unconditional contradiction invalidation!
+  const spoofedQueries = JSON.parse(singleSolver) as Record<string, unknown>;
+  (spoofedQueries.solved_queries as SolvedQueryRecord[]).push({
+    vc_name: "vc_entry_0_ret",
+    role: "original",
+    part_index: null,
+    query_sha256: "sha256:" + "a".repeat(64),
+    solver: "bitwuzla",
+    status: "unsat",
+    ms: 1,
+    reduction_checked: false,
+    callee_target: null,
+  });
+  const deSpoofedQ = evaluateProofReceiptPolicy("deployed-execution", JSON.stringify(spoofedQueries), {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(deSpoofedQ.ok, false);
+  assert.equal(deSpoofedQ.contradicted, true, "tampered solved_queries must fail solved_query_set_sha256 check");
+
+  // 4. Forged HMAC seal MUST fail closed under every policy.
   const forged = JSON.parse(validCrosschecked) as Record<string, unknown>;
   forged.seal = "hmac-sha256:" + "0".repeat(64);
   for (const pol of ["local-replay", "conditional-release", "deployed-execution"] as const) {
@@ -185,23 +255,25 @@ test("policy adapter rejects forged seals, smt-only, unpinned PATH solver, cross
     assert.equal(r.contradicted, true);
   }
 
-  // 2. Positive: validly sealed crosschecked + compiled-pin receipt passes deployed-execution.
-  const deOk = evaluateProofReceiptPolicy("deployed-execution", validCrosschecked, {
+  // 5. Unsealed receipt (`seal: null`) emits empty axes and fails closed.
+  const unsealed = JSON.parse(validCrosschecked) as Record<string, unknown>;
+  unsealed.seal = null;
+  const rUnsealed = evaluateProofReceiptPolicy("local-replay", JSON.stringify(unsealed), {
     evaluatorKey: TEST_KEY,
-    requireFunctional: true,
-    compiledSolverPinVerified: true,
   });
-  assert.equal(deOk.ok, true, JSON.stringify(deOk.failures));
+  assert.equal(rUnsealed.ok, false);
+  assert.deepEqual(rUnsealed.effectiveAxes.cf, []);
+  assert.deepEqual(rUnsealed.effectiveAxes.functional, []);
 
-  // 3. smt-only profile omits static verifier facts -> fails all 3 policies even when sealed.
-  const smtOnly = sealFunctionalFixture(base, { profile: "smt-only" }, TEST_KEY);
+  // 6. smt-only profile fails all 3 policies even when sealed.
+  const smtOnly = sealFunctionalFixture(base, { profile: "smt-only" }, TEST_KEY, false);
   for (const pol of ["local-replay", "conditional-release", "deployed-execution"] as const) {
     const r = evaluateProofReceiptPolicy(pol, smtOnly, { evaluatorKey: TEST_KEY });
     assert.equal(r.ok, false, `${pol} must reject smt-only receipt`);
   }
 
-  // 4. Active solver with solver_trusted=false -> rejected by conditional-release & deployed-execution.
-  const unpinned = sealFunctionalFixture(base, { solver_trusted: false }, TEST_KEY);
+  // 7. Active solver with solver_trusted=false -> rejected by conditional-release & deployed-execution.
+  const unpinned = sealFunctionalFixture(base, { solver_trusted: false }, TEST_KEY, false);
   const crUnpinned = evaluateProofReceiptPolicy("conditional-release", unpinned, {
     evaluatorKey: TEST_KEY,
     requireFunctional: true,
@@ -209,11 +281,12 @@ test("policy adapter rejects forged seals, smt-only, unpinned PATH solver, cross
   assert.equal(crUnpinned.ok, false);
   assert.ok(crUnpinned.failures.some((f) => f.code === "forbidden-premise" && f.detail.includes("unpinned_path")));
 
-  // 5. Crosscheck disagreement -> unconditional contradiction invalidation even with valid seal.
+  // 8. Crosscheck disagreement -> unconditional contradiction invalidation even with valid seal.
   const disagreed = sealFunctionalFixture(
     base,
     { crosscheck: { enabled: true, agreed: 0, disagreed: 1, ineligible: 0 } },
     TEST_KEY,
+    true,
   );
   const deDisagreed = evaluateProofReceiptPolicy("deployed-execution", disagreed, {
     evaluatorKey: TEST_KEY,
@@ -223,7 +296,7 @@ test("policy adapter rejects forged seals, smt-only, unpinned PATH solver, cross
   assert.equal(deDisagreed.ok, false);
   assert.equal(deDisagreed.contradicted, true);
 
-  // 6. Malformed JSON fails closed.
+  // 9. Malformed JSON fails closed.
   const badJson = evaluateProofReceiptPolicy("local-replay", "{not-json");
   assert.equal(badJson.ok, false);
   assert.equal(badJson.contradicted, true);
