@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "path-arm64/strip_trailing_slashes",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5bccf32f8a6b95a24eddf5ee4acaa043217e7b0a5963e9aaad4b5b3de7359bae",
+    "aarch64/proof-card.md": "sha256:cc005e684cfbf1586516f8a1542bd90228e37d54aecd4c4860800f3da3a3205b",
+    "contract.json": "sha256:bc8ea9e68fe4111723c7b008630489209f94fdaee77868e56fdb3521ef43e525",
+    "intent.md": "sha256:fac4723bf481778dc6334f8b6e7ca78694dbd8f52863ff6d9185391a83a1a3e8",
+    "src/aarch64/strip_trailing_slashes.hex": "sha256:07021f75acb8a18cd92db3af3e716c306523aaf4d0825b88fa84afbbe1b23d94",
+    "tests/public.json": "sha256:f067498d28165166c9510d0c55ce55fa7fb7d305f1f11f2f5b81832cf2c6a221"
+  },
+  "bundle_digest": "sha256:267a4e21bf95fbd6b1a83b8dcf9a11ee669ed3a416421129ec4fdd36a834dd6d",
+  "tests_digest": "sha256:a3ee5677ad1beb7c18815412172d02aa1ed8069f423680455b0468e1add8917c"
+}

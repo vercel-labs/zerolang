@@ -1,0 +1,18 @@
+; path/strip_trailing_slashes (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = length after stripping trailing '/' (preserves root "/" as 1)
+0000: 31 c0             ; xor eax, eax
+0002: 31 d2             ; xor edx, edx
+0004: 48 39 f2          ; loop: cmp rdx, rsi
+0007: 73 12             ; jae done
+0009: 0f b6 0c 17       ; movzx ecx, byte ptr [rdi + rdx]
+000d: 83 f9 2f          ; cmp ecx, 0x2f
+0010: 74 04             ; je next
+0012: 48 8d 42 01       ; lea rax, [rdx + 1]
+0016: 48 ff c2          ; next: inc rdx
+0019: eb e9             ; jmp loop
+001b: 48 85 c0          ; done: test rax, rax
+001e: 75 0a             ; jnz ret_ok
+0020: 48 85 f6          ; test rsi, rsi
+0023: 74 05             ; jz ret_ok
+0025: b8 01 00 00 00    ; mov eax, 1
+002a: c3                ; ret_ok: ret
