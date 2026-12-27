@@ -3753,11 +3753,12 @@ function verifyFunctionBody(
   allowBoundedMemoryGrow: boolean = false,
   allowRelaxedSimd: boolean = false,
   structBounds: WasmStructBoundsSpec | null = null,
+  forbidMemoryGrow: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
   const isStrictKernel = profile.strictKernel === true;
-  const allowMemoryGrow = resolveEffectiveAllowMemoryGrow(profile, allowBoundedMemoryGrow);
+  const allowMemoryGrow = forbidMemoryGrow ? false : resolveEffectiveAllowMemoryGrow(profile, allowBoundedMemoryGrow);
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
@@ -7663,7 +7664,7 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports);
+    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports, allowUnboundedMemory);
     const impKey = imp.module + "." + imp.name;
     let isAllowedForeign = false;
     if (impCheck.ok === false) {
@@ -7725,7 +7726,7 @@ export function verifyWasmModuleLeaf(
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
         const allowHostUnbounded =
-          (patchMode || (allowUnboundedMemory && options.allowBoundedMemoryGrow !== true)) &&
+          (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === isMemory64 &&
@@ -7762,7 +7763,7 @@ export function verifyWasmModuleLeaf(
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
       const allowHostUnbounded =
-        (patchMode || (allowUnboundedMemory && options.allowBoundedMemoryGrow !== true)) &&
+        (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
         lim.max === null &&
         lim.shared !== true &&
         (lim.memory64 === true) === isMemory64 &&
@@ -8488,6 +8489,7 @@ export function verifyWasmModuleLeaf(
       options.allowBoundedMemoryGrow === true,
       features.relaxedSimd,
       structBounds,
+      allowUnboundedMemory,
     );
     if (res.ok === false) {
       return {
@@ -9102,7 +9104,7 @@ export function verifyWasmModuleLeaf(
     maxGrowPages: 0,
   };
   let hasHostFuncrefEscape = false;
-  if (resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)) {
+  if (!allowUnboundedMemory && resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)) {
     for (let ti = 0; ti < allTables.length; ti++) {
       workBudget.remaining -= 1;
       if (workBudget.remaining < 0) return budgetExceeded(null);
@@ -9362,6 +9364,7 @@ export function verifyWasmModuleLeaf(
       options.allowBoundedMemoryGrow === true,
       features.relaxedSimd,
       applyStructBounds,
+      allowUnboundedMemory,
     );
     if (res.ok === false) {
       return {

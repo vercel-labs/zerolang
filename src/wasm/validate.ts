@@ -2161,7 +2161,7 @@ export function validateDecodedWasmModule(
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports);
+      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports, allowUnboundedMemory);
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,
@@ -2205,6 +2205,7 @@ export function validateDecodedWasmModule(
           const allowNoMax =
             allowUnboundedMemory &&
             !allowMemoryGrow &&
+            profile.threads !== true &&
             lim.max === null &&
             lim.shared !== true &&
             (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
@@ -2352,6 +2353,7 @@ export function validateDecodedWasmModule(
         const allowNoMax =
           allowUnboundedMemory &&
           !allowMemoryGrow &&
+          profile.threads !== true &&
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
