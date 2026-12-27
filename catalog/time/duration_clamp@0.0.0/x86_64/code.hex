@@ -1,0 +1,8 @@
+0000: 48 89 f8             ; mov rax, rdi
+0003: 48 39 d0             ; cmp rax, rdx
+0006: 76 03                ; jbe chk_lo
+0008: 48 89 d0             ; mov rax, rdx
+000b: 48 39 f0             ; chk_lo: cmp rax, rsi
+000e: 73 03                ; jae done
+0010: 48 89 f0             ; mov rax, rsi
+0013: c3                   ; done: ret

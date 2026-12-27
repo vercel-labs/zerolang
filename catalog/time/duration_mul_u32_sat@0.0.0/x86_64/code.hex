@@ -1,0 +1,15 @@
+0000: 89 f1                ; mov ecx, esi
+0002: 48 89 f8             ; mov rax, rdi
+0005: 48 c1 e8 20          ; shr rax, 32
+0009: 48 0f af c1          ; imul rax, rcx
+000d: 48 89 c2             ; mov rdx, rax
+0010: 48 c1 ea 20          ; shr rdx, 32
+0014: 48 85 d2             ; test rdx, rdx
+0017: 75 0f                ; jnz sat
+0019: 48 c1 e0 20          ; shl rax, 32
+001d: 89 fa                ; mov edx, edi
+001f: 48 0f af d1          ; imul rdx, rcx
+0023: 48 01 d0             ; add rax, rdx
+0026: 73 07                ; jae done
+0028: 48 c7 c0 ff ff ff ff ; sat: mov rax, -1
+002f: c3                   ; done: ret

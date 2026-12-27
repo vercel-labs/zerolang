@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/duration_clamp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:2b81a2b7eb8632a6aac3dd1c664f2a8dbee7193b6a2a1eaca825ad7ee107ef21",
+    "aarch64/proof-card.md": "sha256:8bbd81f67170db7769361b94bbdc1d9fdc7d935988b3905c64bba2a15a7627f2",
+    "contract.json": "sha256:e78d22c727be79c99e664d6242d1d0cf4c4d83963eea2ba22b12a2689de986bf",
+    "intent.md": "sha256:06b5486512810d89aa5883c877f6edcdf4f4a11b9f634d85093e08d8e2699041",
+    "src/aarch64/duration_clamp.hex": "sha256:8cadacf578a4d150263210bcc85459476be08ee0e5fed0fb3e33b7c2727dc832",
+    "tests/public.json": "sha256:bcb848cf8f92a09e8a308adeb008f4cf350392ad14edb2b78f3033fe3a61c461"
+  },
+  "bundle_digest": "sha256:8c60fba42ddd650764ed3f4ad910bac837a1891cb0978be4c4d3122be2333597",
+  "tests_digest": "sha256:95b5bc4bdb39214c7e0ca3d0a3ccb659e0162446c098af1cd3a17cc8bebfedba"
+}
