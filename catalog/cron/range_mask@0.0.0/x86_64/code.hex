@@ -1,0 +1,16 @@
+0000: 31 c0                ; xor eax, eax
+0002: 89 f9                ; mov ecx, edi
+0004: 89 f6                ; mov esi, esi
+0006: 89 d2                ; mov edx, edx
+0008: 45 31 c0             ; xor r8d, r8d
+000b: 49 83 f8 40          ; loop: cmp r8, 64
+000f: 73 19                ; jae done
+0011: 48 39 f1             ; cmp rcx, rsi
+0014: 77 14                ; ja done
+0016: 41 b9 01 00 00 00    ; mov r9d, 1
+001c: 49 d3 e1             ; shl r9, cl
+001f: 4c 09 c8             ; or rax, r9
+0022: 48 01 d1             ; add rcx, rdx
+0025: 49 ff c0             ; inc r8
+0028: eb e1                ; jmp loop
+002a: c3                   ; done: ret

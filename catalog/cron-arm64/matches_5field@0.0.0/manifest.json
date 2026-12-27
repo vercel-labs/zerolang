@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cron-arm64/matches_5field",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:2a6b1b62d946a418e8d926f5d79ec5d09b05bb53b664c14230c418eaa3ae944c",
+    "aarch64/proof-card.md": "sha256:15201852e6db4fe782e379f9329281fa3545f540817febe149d7bf3bfb20cde0",
+    "contract.json": "sha256:2987e31a21e860649c4387b3d20da05a144a786362568089bc00e57308e438c0",
+    "intent.md": "sha256:be6fa514f3d72b6fd8b2a7a53c47a3cebd6b9f3e28efaadec688ebd13537ad9c",
+    "src/aarch64/matches_5field.hex": "sha256:513459c18726a0d3e32508413021a0d4b253f8941c3dff25047e67bc959c27d3",
+    "tests/public.json": "sha256:045f88b6a312bb26496732ed395e3a8c5ea6e0c094ebd33a06fb90507c0562f6"
+  },
+  "bundle_digest": "sha256:7f56ec0db773a6af6238eeb70d46e545e346e470684e893e3421aa559cccac64",
+  "tests_digest": "sha256:763e80251a346a3a54e71270a06d8eac61ac7196327e22a2e8e7ed4f2e763aaf"
+}

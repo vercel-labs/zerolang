@@ -1,0 +1,22 @@
+0000: 41 89 ca             ; mov r10d, ecx
+0003: 48 8b 07             ; mov rax, qword ptr [rdi]
+0006: 89 f1                ; mov ecx, esi
+0008: 48 d3 e8             ; shr rax, cl
+000b: 4c 8b 5f 08          ; mov r11, qword ptr [rdi+8]
+000f: 89 d1                ; mov ecx, edx
+0011: 49 d3 eb             ; shr r11, cl
+0014: 4c 21 d8             ; and rax, r11
+0017: 4c 8b 5f 10          ; mov r11, qword ptr [rdi+16]
+001b: 44 89 d1             ; mov ecx, r10d
+001e: 49 d3 eb             ; shr r11, cl
+0021: 4c 21 d8             ; and rax, r11
+0024: 4c 8b 5f 18          ; mov r11, qword ptr [rdi+24]
+0028: 44 89 c1             ; mov ecx, r8d
+002b: 49 d3 eb             ; shr r11, cl
+002e: 4c 21 d8             ; and rax, r11
+0031: 4c 8b 5f 20          ; mov r11, qword ptr [rdi+32]
+0035: 44 89 c9             ; mov ecx, r9d
+0038: 49 d3 eb             ; shr r11, cl
+003b: 4c 21 d8             ; and rax, r11
+003e: 83 e0 01             ; and eax, 1
+0041: c3                   ; ret
