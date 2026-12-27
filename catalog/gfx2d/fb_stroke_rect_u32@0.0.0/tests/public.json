@@ -72,6 +72,30 @@
       "post": {
         "dst": "44332211"
       }
+    },
+    {
+      "name": "width_gt_stride_clips_right_draws_bottom",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "count": 6,
+        "stride": 2,
+        "start_idx": 0,
+        "size_wh": 12884901893,
+        "color": 1122867
+      },
+      "returns": {
+        "drawn": 8
+      },
+      "post": {
+        "dst": "332211003322110033221100332211003322110033221100"
+      }
     }
   ]
 }

@@ -3,13 +3,13 @@
   "id": "gfx2d-arm64/fb_stroke_rect_u32",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.hex": "sha256:83f558ead7270389fcf1721575597304af7724eedfc895504c509dcc901f2982",
+    "aarch64/code.hex": "sha256:392fb4985cb818094f3909f93d74875987527c72bd7f62def8aafde5f2987455",
     "aarch64/convention.md": "sha256:4064d0ad742decaa756c37a518727735210b8815cfe96a3e05aa86eb44f6e679",
     "aarch64/proof-card.md": "sha256:be0753d19b9fdb5893264103a22d453a5f413e790fe7fcd036e9a68d9898afed",
-    "contract.json": "sha256:b4dcc9214307822b62a89a973cc8e665e07d5f431f6e7e22cffc3d79e14d67c7",
+    "contract.json": "sha256:449edc07a2c8bf721f340611ecda3ae0b86a9604509956415c093ee3f0e93048",
     "intent.md": "sha256:d4dc68802df89d07031ab020e1f40e1dbc23989ee612304f033042b871224595",
-    "tests/public.json": "sha256:1f93200feb957873da0b8665f02d6b63b76dcbade9d9c8c8132d8679a3db4cef"
+    "tests/public.json": "sha256:5d75bce39c4a03c6a403bb90d9fd58f79c673e1073a1c7713c633da0112bf8d0"
   },
-  "bundle_digest": "sha256:55b19e02c78ea096d5e65ea25c9ed0e7b261b9c558b733617f86bba91aec4a3e",
-  "tests_digest": "sha256:8b4fd937639f43d1628234f0831a2aa124db2838fea9e79fc42941201f907da7"
+  "bundle_digest": "sha256:d48287bcfb9878551ff7388a4d1ac19848d08222c950482e39939980e925da10",
+  "tests_digest": "sha256:79d13b9b24121548d1843d33065ec67cf62f863b465263ccc4b63fed7124509b"
 }

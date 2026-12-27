@@ -55,10 +55,10 @@
 00d0: 4d 89 d3             ; mov r11,r10
 00d3: 49 c1 eb 20          ; shr r11,32
 00d7: 4d 85 db             ; test r11,r11
-00da: 0f 85 75 00 00 00    ; jne done (overflow)
+00da: 0f 85 13 00 00 00    ; jne mid_next (right overflow)
 00e0: 45 89 d2             ; mov r10d,r10d (exact u32)
 00e3: 49 39 f2             ; cmp r10,rsi
-00e6: 0f 83 69 00 00 00    ; jae done
+00e6: 0f 83 07 00 00 00    ; jae mid_next
 00ec: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
 00f0: 48 ff c0             ; inc rax
 00f3: 48 ff c1             ; inc rcx (row_i++)
@@ -75,7 +75,7 @@
 011f: 4d 89 d3             ; mov r11,r10
 0122: 49 c1 eb 20          ; shr r11,32
 0126: 4d 85 db             ; test r11,r11
-0129: 0f 85 26 00 00 00    ; jne done (overflow)
+0129: 0f 85 26 00 00 00    ; jne done (bottom overflow)
 012f: 45 89 d2             ; mov r10d,r10d (exact u32)
 0132: 49 39 f2             ; cmp r10,rsi
 0135: 0f 83 1a 00 00 00    ; jae done

@@ -5,7 +5,7 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-func-v2",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:07d1f921b180a2905610502b09db3f4da87936dc8d95f060b9a1d34d7c82a639",
+  "code_sha256": "sha256:8f52727bddedcbc59f8b3f06b861e6e8de879b4b09414ea2f2f812194963b74c",
   "code_bytes": 346,
   "rodata": null,
   "allowed_entry_offsets": [

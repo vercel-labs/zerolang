@@ -27,10 +27,10 @@
 0068: 8c 05 00 91          ; add x12,x12,#0x1
 006c: 0e 01 00 b4          ; cbz x14,mid_next (w==1)
 0070: df 01 01 eb          ; cmp x14,x1 (w-1 < count)
-0074: 62 02 00 54          ; b.hs done
+0074: c2 00 00 54          ; b.hs mid_next
 0078: 2d 01 0e 8b          ; add x13,x9,x14
 007c: bf 01 01 eb          ; cmp x13,x1
-0080: 02 02 00 54          ; b.hs done
+0080: 62 00 00 54          ; b.hs mid_next
 0084: 05 78 2d b8          ; str w5,[x0,x13,lsl #2]
 0088: 8c 05 00 91          ; add x12,x12,#0x1
 008c: 29 01 02 8b          ; add x9,x9,x2
