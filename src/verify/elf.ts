@@ -3766,11 +3766,12 @@ function parseGnuPropertyNoteBytes(
     if (namesz > end - namePos) {
       return { ok: false, offset: pos, message: "malformed or out-of-bounds note name inside PT_GNU_PROPERTY" };
     }
-    const nameAligned = Math.ceil(namesz / 4) * 4;
-    if (nameAligned > end - namePos) {
+    // ELF64 PT_GNU_PROPERTY aligns header+name to 8 bytes (matching Linux fs/binfmt_elf.c & glibc dl-prop.h).
+    const headerAndNameAligned = Math.ceil((12 + namesz) / 8) * 8;
+    if (headerAndNameAligned > end - pos) {
       return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
     }
-    const descPos = namePos + nameAligned;
+    const descPos = pos + headerAndNameAligned;
     if (descsz > end - descPos) {
       return { ok: false, offset: pos, message: "malformed or out-of-bounds note entry inside PT_GNU_PROPERTY" };
     }
@@ -4001,7 +4002,7 @@ export function verifyElfHardening(
   let stackHeader: { at: number; flags: number } | null = null;
   let propertyHeader: { at: number; flags: number; fileOffset: number; vaddr: number; fileSize: number; memorySize: number; align: number } | null = null;
   let relroHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
-  let dynamicHeader: { fileOffset: number; fileSize: number } | null = null;
+  let dynamicHeader: { fileOffset: number; vaddr: number; fileSize: number; memorySize: number } | null = null;
   let hasRelro = false;
 
   for (let index = 0; index < phnum; index++) {
@@ -4047,8 +4048,8 @@ export function verifyElfHardening(
         return refuse("elf-program-header", "the image has more than one PT_DYNAMIC header", at, "program headers");
       }
       base.elf.hardening.has_dynamic = true;
-      if (pOffset <= image.length && pFilesz <= image.length - pOffset) {
-        dynamicHeader = { fileOffset: pOffset, fileSize: pFilesz };
+      if (pOffset <= image.length && pFilesz <= image.length - pOffset && pFilesz <= pMemsz) {
+        dynamicHeader = { fileOffset: pOffset, vaddr: pVaddr, fileSize: pFilesz, memorySize: pMemsz };
       }
       continue;
     }
@@ -4110,8 +4111,10 @@ export function verifyElfHardening(
   base.elf.segments = segments;
 
   // RELRO + BIND_NOW detection from PT_GNU_RELRO + PT_DYNAMIC:
-  // Require a non-empty PT_GNU_RELRO overlapping a writable PT_LOAD (and covering DT_PLTGOT when present)
-  // plus BIND_NOW before reporting "full" RELRO.
+  // Require PT_GNU_RELRO to be non-empty, file-backed, and strictly contained inside a writable PT_LOAD
+  // with matching VA/file-offset congruence; require PT_DYNAMIC to be strictly contained inside a
+  // readable PT_LOAD with matching VA/file-offset congruence; and require DT_PLTGOT (when present)
+  // to be covered by PT_GNU_RELRO plus BIND_NOW before reporting "full" RELRO.
   if (
     relroHeader !== null &&
     relroHeader.memorySize > 0 &&
@@ -4123,18 +4126,42 @@ export function verifyElfHardening(
   ) {
     const relroStart = relroHeader.vaddr;
     const relroEnd = relroHeader.vaddr + relroHeader.memorySize;
-    let coversWritableLoad = false;
+    let containedInWritableLoad = false;
     for (let i = 0; i < loads.length; i++) {
       const load = loads[i]!;
       if ((load.flags & PF_W) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
-      if (relroEnd > load.vaddr && relroStart < load.vaddr + load.memorySize) {
-        coversWritableLoad = true;
+      if (
+        relroStart >= load.vaddr &&
+        relroEnd <= load.vaddr + load.memorySize &&
+        relroHeader.fileOffset >= load.fileOffset &&
+        relroHeader.fileSize <= (load.fileOffset + load.fileSize) - relroHeader.fileOffset &&
+        relroHeader.vaddr - load.vaddr === relroHeader.fileOffset - load.fileOffset
+      ) {
+        containedInWritableLoad = true;
         break;
+      }
+    }
+    let dynInLoad = false;
+    if (dynamicHeader !== null && dynamicHeader.vaddr <= Number.MAX_SAFE_INTEGER - dynamicHeader.memorySize) {
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.memorySize) continue;
+        if (
+          dynamicHeader.vaddr >= load.vaddr &&
+          dynamicHeader.vaddr + dynamicHeader.memorySize <= load.vaddr + load.memorySize &&
+          dynamicHeader.fileOffset >= load.fileOffset &&
+          dynamicHeader.fileSize <= (load.fileOffset + load.fileSize) - dynamicHeader.fileOffset &&
+          dynamicHeader.vaddr - load.vaddr === dynamicHeader.fileOffset - load.fileOffset
+        ) {
+          dynInLoad = true;
+          break;
+        }
       }
     }
     let bindNow = false;
     let pltGotVa: number | null = null;
-    if (dynamicHeader !== null) {
+    let hasJmpRel = false;
+    if (dynamicHeader !== null && dynInLoad) {
       const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
       for (let i = 0; i < entryCount; i++) {
         const off = dynamicHeader.fileOffset + i * 16;
@@ -4145,6 +4172,9 @@ export function verifyElfHardening(
         if (tag === 3 && val !== null) {
           // DT_PLTGOT
           pltGotVa = val;
+        } else if (tag === 23) {
+          // DT_JMPREL
+          hasJmpRel = true;
         } else if (tag === DT_BIND_NOW) {
           bindNow = true;
         } else if (tag === DT_FLAGS && val !== null && (val & DF_BIND_NOW) !== 0) {
@@ -4154,10 +4184,13 @@ export function verifyElfHardening(
         }
       }
     }
-    const gotCovered = pltGotVa === null || (pltGotVa >= relroStart && pltGotVa < relroEnd);
-    if (coversWritableLoad && gotCovered) {
+    const gotCovered =
+      pltGotVa !== null
+        ? pltGotVa >= relroStart && pltGotVa <= Number.MAX_SAFE_INTEGER - 8 && pltGotVa + 8 <= relroEnd
+        : !hasJmpRel;
+    if (containedInWritableLoad && gotCovered) {
       base.elf.hardening.relro = bindNow ? "full" : "partial";
-    } else if (coversWritableLoad) {
+    } else if (containedInWritableLoad) {
       base.elf.hardening.relro = "partial";
     }
   }
@@ -4232,6 +4265,21 @@ export function verifyElfHardening(
         "segments " + String(previous.index) + " and " + String(current.index) + " overlap in memory",
         null,
         "segments",
+      );
+    }
+    const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / arch.pageBytes) * arch.pageBytes;
+    const curMapPageStart = Math.floor(current.vaddr / arch.pageBytes) * arch.pageBytes;
+    if (
+      curMapPageStart < prevMapPageEnd &&
+      (((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
+        ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0))
+    ) {
+      return refuse(
+        "elf-wx",
+        "segments " + String(previous.index) + " and " + String(current.index) +
+          " share a mapped page with both writable and executable permissions",
+        null,
+        "segment permissions",
       );
     }
     const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;

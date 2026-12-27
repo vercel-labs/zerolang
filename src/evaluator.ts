@@ -1870,22 +1870,30 @@ function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
     if (stat.size > maxBytes) {
       return { ok: false, kind: "too-large", size: stat.size };
     }
-    const limit = maxBytes + 1;
-    const chunk = Buffer.alloc(65536);
-    const parts: Buffer[] = [];
+    let cap = stat.size > 0 ? Math.min(stat.size, maxBytes) : Math.min(65536, maxBytes);
+    let out = new Uint8Array(cap);
     let total = 0;
-    while (total < limit) {
-      const want = Math.min(chunk.length, limit - total);
-      const n = readSync(fd, chunk, 0, want, null);
+    const probe = Buffer.alloc(1);
+    while (true) {
+      if (total === out.length) {
+        if (total >= maxBytes) {
+          const extra = readSync(fd, probe, 0, 1, null);
+          if (extra > 0) {
+            return { ok: false, kind: "too-large", size: total + 1 };
+          }
+          break;
+        }
+        const nextCap = Math.min(maxBytes, Math.max(cap * 2, cap + 65536));
+        const grown = new Uint8Array(nextCap);
+        grown.set(out.subarray(0, total));
+        out = grown;
+        cap = nextCap;
+      }
+      const n = readSync(fd, out, total, out.length - total, null);
       if (n <= 0) break;
-      parts.push(Buffer.from(chunk.subarray(0, n)));
       total += n;
     }
-    if (total > maxBytes) {
-      return { ok: false, kind: "too-large", size: total };
-    }
-    const joined = Buffer.concat(parts, total);
-    return { ok: true, bytes: new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength) };
+    return { ok: true, bytes: out.subarray(0, total) };
   } catch {
     return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
   } finally {
@@ -1893,47 +1901,103 @@ function readElfRawBounded(path: string, maxBytes: number): ElfRawRead {
   }
 }
 
-function parseHexToUint8Bounded(
-  text: string,
-  maxBytes: number,
+function readHexFileStreamingToUint8(
+  path: string,
+  maxHexSourceBytes: number,
+  maxDecodedBytes: number,
 ): { ok: true; bytes: Uint8Array } | { ok: false; detail: string } {
-  const out = new Uint8Array(Math.min(maxBytes, Math.ceil(text.length / 2) + 1));
-  let outLen = 0;
-  let hi = -1;
-  let inComment = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (inComment) {
-      if (c === 10) inComment = false;
-      continue;
-    }
-    if (c === 35 || (c === 47 && i + 1 < text.length && text.charCodeAt(i + 1) === 47)) {
-      if (hi >= 0) return { ok: false, detail: "odd number of hex digits before comment" };
-      inComment = true;
-      continue;
-    }
-    if (c === 32 || c === 9 || c === 10 || c === 13 || c === 44) {
-      if (hi >= 0) return { ok: false, detail: "odd number of hex digits" };
-      continue;
-    }
-    let nib = -1;
-    if (c >= 48 && c <= 57) nib = c - 48;
-    else if (c >= 65 && c <= 70) nib = c - 55;
-    else if (c >= 97 && c <= 102) nib = c - 87;
-    else return { ok: false, detail: `unexpected character "${text[i]}" in hex file` };
-    if (hi < 0) {
-      hi = nib;
-    } else {
-      if (outLen >= maxBytes) {
-        return { ok: false, detail: `decoded hex exceeds ${String(maxBytes)}-byte bound` };
-      }
-      out[outLen] = (hi << 4) | nib;
-      outLen += 1;
-      hi = -1;
-    }
+  if (path.length === 0 || path.indexOf("\0") >= 0) {
+    return { ok: false, detail: `invalid path "${path}"` };
   }
-  if (hi >= 0) return { ok: false, detail: "trailing nibble in hex file" };
-  return { ok: true, bytes: out.subarray(0, outLen) };
+  let fd = -1;
+  try {
+    fd = openSync(path, ELF_HEX_OPEN_FLAGS);
+  } catch {
+    return { ok: false, detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, detail: `${path} is not a regular file` };
+    }
+    if (stat.size > maxHexSourceBytes) {
+      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(maxHexSourceBytes)}-byte bound` };
+    }
+    const chunk = Buffer.alloc(65536);
+    let cap = Math.min(maxDecodedBytes, Math.max(4096, Math.ceil(stat.size / 2)));
+    let out = new Uint8Array(cap);
+    let outLen = 0;
+    let totalSrc = 0;
+    let hi = -1;
+    let inComment = false;
+    let pendingSlash = false;
+    while (true) {
+      const n = readSync(fd, chunk, 0, chunk.length, null);
+      if (n <= 0) break;
+      totalSrc += n;
+      if (totalSrc > maxHexSourceBytes) {
+        return { ok: false, detail: `${path} exceeds ${String(maxHexSourceBytes)}-byte bound` };
+      }
+      for (let i = 0; i < n; i++) {
+        const c = chunk[i] as number;
+        if (inComment) {
+          if (c === 10) inComment = false;
+          continue;
+        }
+        if (pendingSlash) {
+          if (c === 47) {
+            pendingSlash = false;
+            inComment = true;
+            continue;
+          }
+          return { ok: false, detail: `unexpected "/" in hex file` };
+        }
+        if (c === 35) {
+          if (hi >= 0) return { ok: false, detail: "odd number of hex digits before comment" };
+          inComment = true;
+          continue;
+        }
+        if (c === 47) {
+          if (hi >= 0) return { ok: false, detail: "odd number of hex digits before comment" };
+          pendingSlash = true;
+          continue;
+        }
+        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 44) {
+          if (hi >= 0) return { ok: false, detail: "odd number of hex digits" };
+          continue;
+        }
+        let nib = -1;
+        if (c >= 48 && c <= 57) nib = c - 48;
+        else if (c >= 65 && c <= 70) nib = c - 55;
+        else if (c >= 97 && c <= 102) nib = c - 87;
+        else return { ok: false, detail: `unexpected byte 0x${c.toString(16)} in hex file` };
+        if (hi < 0) {
+          hi = nib;
+        } else {
+          if (outLen >= maxDecodedBytes) {
+            return { ok: false, detail: `decoded hex exceeds ${String(maxDecodedBytes)}-byte bound` };
+          }
+          if (outLen === out.length) {
+            const nextCap = Math.min(maxDecodedBytes, Math.max(cap * 2, cap + 65536));
+            const grown = new Uint8Array(nextCap);
+            grown.set(out.subarray(0, outLen));
+            out = grown;
+            cap = nextCap;
+          }
+          out[outLen] = (hi << 4) | nib;
+          outLen += 1;
+          hi = -1;
+        }
+      }
+    }
+    if (pendingSlash) return { ok: false, detail: `trailing "/" in hex file` };
+    if (hi >= 0) return { ok: false, detail: "trailing nibble in hex file" };
+    return { ok: true, bytes: out.subarray(0, outLen) };
+  } catch {
+    return { ok: false, detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function verifyElfCommand(args: readonly string[]): number {
@@ -2040,12 +2104,13 @@ function verifyElfCommand(args: readonly string[]): number {
     if (indirectArg !== null) {
       return usageError("--indirect-targets is not supported with --layout hardening");
     }
+    if (targetArg !== null && targetArg !== "linux-x86_64" && targetArg !== "linux-aarch64") {
+      return usageError(`unknown --target "${targetArg}" for --layout hardening; expected "linux-x86_64" or "linux-aarch64"`);
+    }
     let rawBytes: Uint8Array;
     if (fileArg !== null) {
       const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
-      const textRes = readHexFileBoundedForElf(fileArg, hexBound);
-      if (textRes.ok === false) return usageError(textRes.detail);
-      const parsedHex = parseHexToUint8Bounded(textRes.text, maxImageBytes);
+      const parsedHex = readHexFileStreamingToUint8(fileArg, hexBound, maxImageBytes);
       if (parsedHex.ok === false) return usageError(`${fileArg}: ${parsedHex.detail}`);
       rawBytes = parsedHex.bytes;
     } else {
