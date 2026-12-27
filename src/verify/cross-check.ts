@@ -19,7 +19,7 @@ export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
-  field: "count" | "offset" | "length" | "class" | "operands" | "formKey";
+  field: "count" | "offset" | "length" | "class" | "operands" | "formKey" | "branchTarget";
   ours: string | number;
   oracle: string | number;
 };
@@ -426,6 +426,33 @@ export function compareOperandRegisters(mine: DecodedInsn, operands: string): st
   return null;
 }
 
+function parseSignedHexTarget(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length < 3) return null;
+  let pos = 0;
+  let neg = false;
+  if (s.charCodeAt(0) === 45) {
+    neg = true;
+    pos = 1;
+  }
+  if (pos + 2 >= s.length) return null;
+  if (s.charCodeAt(pos) !== 48) return null;
+  const x = s.charCodeAt(pos + 1);
+  if (x !== 120 && x !== 88) return null;
+  pos += 2;
+  let value = 0;
+  for (let i = pos; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let digit = -1;
+    if (c >= 48 && c <= 57) digit = c - 48;
+    else if (c >= 97 && c <= 102) digit = c - 87;
+    else if (c >= 65 && c <= 70) digit = c - 55;
+    else return null;
+    value = value * 16 + digit;
+  }
+  return neg ? -value : value;
+}
+
 export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly OracleInsn[]): Disagreement[] {
   const out: Disagreement[] = [];
   if (ours.length !== oracle.length) {
@@ -483,6 +510,19 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "formKey",
         ours: ourFormKey,
         oracle: theirFormKey,
+      });
+      continue;
+    }
+    const oracleTarget =
+      theirClass === "jmp" || theirClass === "jcc" || theirClass === "call"
+        ? parseSignedHexTarget(theirs.operands)
+        : null;
+    if (mine.branchTarget !== oracleTarget) {
+      out.push({
+        offset: mine.offset,
+        field: "branchTarget",
+        ours: mine.branchTarget === null ? "null" : mine.branchTarget,
+        oracle: oracleTarget === null ? "null" : oracleTarget,
       });
     }
   }
