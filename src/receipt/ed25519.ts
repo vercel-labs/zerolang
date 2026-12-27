@@ -75,17 +75,30 @@ export function canonicalCiAttestationMessage(payload: CiAttestationPayload): Bu
 }
 
 function validatePayloadFields(payload: CiAttestationPayload): string | null {
+  if (payload === null || typeof payload !== "object") {
+    return "attestation must be an object";
+  }
   if (payload.schema !== CI_ATTESTATION_SCHEMA) {
     return `unsupported schema '${String(payload.schema)}'`;
   }
   if (payload.provenance !== "ci_signed_unreplayed" && payload.provenance !== "ci_signed_replayed") {
     return `invalid provenance '${String(payload.provenance)}'`;
   }
-  if (payload.signer_key_id.length === 0) return "signer_key_id must be non-empty";
-  if (!isSha256Digest(payload.image_sha256)) return "image_sha256 must be sha256:<64 hex>";
-  if (!isSha256Digest(payload.evidence_sha256)) return "evidence_sha256 must be sha256:<64 hex>";
-  if (!isSha256Digest(payload.statement_id)) return "statement_id must be sha256:<64 hex>";
-  if (payload.signed_at_utc.length === 0) return "signed_at_utc must be non-empty";
+  if (typeof payload.signer_key_id !== "string" || payload.signer_key_id.length === 0) {
+    return "signer_key_id must be a non-empty string";
+  }
+  if (typeof payload.image_sha256 !== "string" || !isSha256Digest(payload.image_sha256)) {
+    return "image_sha256 must be sha256:<64 hex>";
+  }
+  if (typeof payload.evidence_sha256 !== "string" || !isSha256Digest(payload.evidence_sha256)) {
+    return "evidence_sha256 must be sha256:<64 hex>";
+  }
+  if (typeof payload.statement_id !== "string" || !isSha256Digest(payload.statement_id)) {
+    return "statement_id must be sha256:<64 hex>";
+  }
+  if (typeof payload.signed_at_utc !== "string" || payload.signed_at_utc.length === 0) {
+    return "signed_at_utc must be a non-empty string";
+  }
   return null;
 }
 
@@ -118,6 +131,9 @@ export function verifyCiAttestation(
   attestation: SignedCiAttestation,
   publicKeyPem: string,
 ): CiAttestationVerifyResult {
+  if (attestation === null || typeof attestation !== "object") {
+    return { ok: false, code: "attestation-invalid-payload", message: "attestation must be an object" };
+  }
   if (attestation.algorithm !== "ed25519") {
     return { ok: false, code: "attestation-bad-algorithm", message: "algorithm must be ed25519" };
   }
@@ -125,8 +141,15 @@ export function verifyCiAttestation(
   if (err !== null) {
     return { ok: false, code: "attestation-invalid-payload", message: err };
   }
-  if (!/^[A-Za-z0-9+/]+=*$/.test(attestation.signature_base64) || attestation.signature_base64.length < 64) {
+  if (
+    typeof attestation.signature_base64 !== "string" ||
+    !/^[A-Za-z0-9+/]+=*$/.test(attestation.signature_base64) ||
+    attestation.signature_base64.length < 64
+  ) {
     return { ok: false, code: "attestation-bad-signature", message: "malformed base64 signature" };
+  }
+  if (typeof publicKeyPem !== "string" || publicKeyPem.length === 0) {
+    return { ok: false, code: "attestation-verify-error", message: "publicKeyPem must be a non-empty string" };
   }
   let sigBytes: Buffer;
   try {

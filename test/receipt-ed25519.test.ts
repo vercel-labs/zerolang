@@ -63,4 +63,16 @@ test("Ed25519 CI attestation signs and verifies (image, evidence, statement_id) 
   assert.equal(badSig.ok, false);
   const badPem = verifyCiAttestation(signed, "not-a-pem-key");
   assert.equal(badPem.ok, false);
+
+  // Negative 4: missing/null runtime fields from untrusted JSON.parse MUST fail closed without throwing.
+  for (const malformed of [
+    null,
+    { ...signed, signer_key_id: undefined },
+    { ...signed, signed_at_utc: null },
+    { ...signed, image_sha256: null },
+    { ...signed, signature_base64: null },
+  ]) {
+    const r = verifyCiAttestation(malformed as never, kp1.publicKeyPem);
+    assert.equal(r.ok, false, "malformed runtime attestation must return { ok: false } without throwing");
+  }
 });
