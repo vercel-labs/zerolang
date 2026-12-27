@@ -172,6 +172,7 @@ import {
   type ProofAssumptionEntry,
   type ProofPathCoverage,
   type ProofSubject,
+  type SolverProvenance,
 } from "./attestation.ts";
 import {
   evaluateEntryWitnessPlanAsync,
@@ -2171,6 +2172,7 @@ type PreparedProve =
       relaxedDivergencePlan: RelaxedDivergencePlan | null;
       solverBinarySha256: string | null;
       solverTrusted: boolean;
+      solverProvenance: SolverProvenance;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
       elfSymbol: ElfSymbolProvenance | null;
       assumedCallees: readonly AssumedCalleeReceipt[] | null;
@@ -3451,6 +3453,7 @@ function prepareProve(
       solver_mode: "not_applicable",
       solver_binary_sha256: null,
       solver_trusted: false,
+      solver_provenance: "not_applicable",
       rlimit: null,
       side_channel: scReceipt,
       subject: scSubject,
@@ -3490,6 +3493,7 @@ function prepareProve(
             solver_mode: "not_applicable",
             solver_binary_sha256: null,
             solver_trusted: false,
+            solver_provenance: "not_applicable",
             secondary_solver: null,
             secondary_solver_version: null,
             crosscheck: emptyCrosscheck,
@@ -3532,6 +3536,7 @@ function prepareProve(
             solver_mode: "not_applicable",
             solver_binary_sha256: null,
             solver_trusted: false,
+            solver_provenance: "not_applicable",
             secondary_solver: null,
             secondary_solver_version: null,
             crosscheck: emptyCrosscheck,
@@ -3955,6 +3960,7 @@ function prepareProve(
           solver_mode: "none" as SolverMode,
           solver_binary_sha256: null,
           solver_trusted: false,
+          solver_provenance: "not_applicable" as SolverProvenance,
           secondary_solver: null,
           secondary_solver_version: null,
           crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 } as CrosscheckSummary,
@@ -4222,6 +4228,7 @@ function prepareProve(
             solver_mode: cached.solver_mode,
             solver_binary_sha256: solverAttest.sha256,
             solver_trusted: solverAttest.trusted,
+            solver_provenance: solverAttest.provenance,
             secondary_solver: cached.secondary_solver,
             secondary_solver_version: cached.secondary_solver_version,
             crosscheck: cached.crosscheck,
@@ -4311,6 +4318,7 @@ function prepareProve(
     relaxedDivergencePlan: emitted.relaxedDivergencePlan ?? null,
     solverBinarySha256: solverAttest.sha256,
     solverTrusted: solverAttest.trusted,
+    solverProvenance: solverAttest.provenance,
     buildSideChannelReceipt,
     elfSymbol: elfSymbolProvenance,
     assumedCallees: assumedCalleesReceipt,
@@ -4465,6 +4473,7 @@ function formatProveBatch(
         solver_mode: prep.plan.mode,
         solver_binary_sha256: prep.solverBinarySha256,
         solver_trusted: prep.solverTrusted,
+        solver_provenance: prep.solverProvenance,
         rlimit: prep.rlimit,
         side_channel: sideChannelReceipt,
         subject: prep.subject,
@@ -4507,6 +4516,7 @@ function formatProveBatch(
       solver_mode: prep.plan.mode,
       solver_binary_sha256: prep.solverBinarySha256,
       solver_trusted: prep.solverTrusted,
+      solver_provenance: prep.solverProvenance,
       secondary_solver: prep.plan.secondary,
       secondary_solver_version: prep.plan.secondaryVersion,
       crosscheck: batch.crosscheck,
