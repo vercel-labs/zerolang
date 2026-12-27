@@ -43,6 +43,26 @@ export type VerifiedGroundInstantiation =
       readonly message: string;
     };
 
+const HEX_LITERAL_RE = /^#x[0-9a-fA-F]+$/;
+const BIN_LITERAL_RE = /^#b[01]+$/;
+const NUMERAL_OR_DECIMAL_RE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+const SIMPLE_SYMBOL_RE = /^[A-Za-z~!@$%^&*+=<>.?/_-][A-Za-z0-9~!@$%^&*+=<>.?/_-]*$/;
+const KEYWORD_RE = /^:[A-Za-z0-9~!@$%^&*+=<>.?/_-]+$/;
+
+function isValidSmtAtom(tok: string): boolean {
+  if (tok.startsWith("#")) {
+    return HEX_LITERAL_RE.test(tok) || BIN_LITERAL_RE.test(tok);
+  }
+  if (tok.startsWith(":")) {
+    return KEYWORD_RE.test(tok);
+  }
+  const first = tok.charCodeAt(0);
+  if (first >= 48 && first <= 57) {
+    return NUMERAL_OR_DECIMAL_RE.test(tok);
+  }
+  return SIMPLE_SYMBOL_RE.test(tok);
+}
+
 function tokenizeSExpr(src: string): string[] | null {
   const out: string[] = [];
   let i = 0;
@@ -74,7 +94,9 @@ function tokenizeSExpr(src: string): string[] | null {
       if (c === "|" || c === '"') return null;
       end += 1;
     }
-    out.push(src.slice(i, end));
+    const atom = src.slice(i, end);
+    if (!isValidSmtAtom(atom)) return null;
+    out.push(atom);
     i = end;
   }
   return out;
@@ -117,7 +139,13 @@ export function formatSExpr(expr: SExpr): string {
 
 function containsQuantifierOrLet(expr: SExpr): boolean {
   if (expr.kind === "atom") {
-    return expr.value === "forall" || expr.value === "exists" || expr.value === "let";
+    return (
+      expr.value === "forall" ||
+      expr.value === "exists" ||
+      expr.value === "let" ||
+      expr.value === "match" ||
+      expr.value === "lambda"
+    );
   }
   for (let i = 0; i < expr.items.length; i++) {
     if (containsQuantifierOrLet(expr.items[i]!)) return true;

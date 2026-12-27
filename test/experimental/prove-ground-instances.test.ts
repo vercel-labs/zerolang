@@ -76,4 +76,24 @@ test("verifyGroundInstantiations negative controls refuse malformed, missing, ex
   const letTerm = verifyGroundInstantiations(formula, [{ i: "(let ((z #x00)) z)", j: "#x01" }]);
   assert.equal(letTerm.ok, false);
   if (!letTerm.ok) assert.equal(letTerm.code, "nested-quantifier-disallowed");
+
+  // 8. SMT-LIB `match` binder inside body or ground term MUST be refused (`#discussion_r5067016843`).
+  const matchBody = verifyGroundInstantiations(
+    "(forall ((x T)) (match x ((c y) (= x y))))",
+    [{ x: "y" }],
+  );
+  assert.equal(matchBody.ok, false);
+  if (!matchBody.ok) assert.equal(matchBody.code, "nested-quantifier-disallowed");
+
+  const matchTerm = verifyGroundInstantiations(formula, [{ i: "(match d ((c v) v))", j: "#x01" }]);
+  assert.equal(matchTerm.ok, false);
+  if (!matchTerm.ok) assert.equal(matchTerm.code, "nested-quantifier-disallowed");
+
+  // 9. Malformed SMT-LIB bit-vector / binary literals (`#xGG`, `#b2`, `#x`, `#z0`) MUST be rejected (`#discussion_r5067016849`).
+  for (const badAtom of ["#xGG", "#b2", "#x", "#b", "#z0", "123abc"]) {
+    assert.equal(parseStrictSExpr(badAtom), null, `expected malformed atom '${badAtom}' to fail`);
+    const badRes = verifyGroundInstantiations(formula, [{ i: badAtom, j: "#x01" }]);
+    assert.equal(badRes.ok, false, `expected malformed ground term '${badAtom}' to fail`);
+    if (!badRes.ok) assert.equal(badRes.code, "malformed-sexpr");
+  }
 });
