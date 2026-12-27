@@ -3842,6 +3842,7 @@ export function verifyElfHardening(
   image: Uint8Array,
   options: {
     maxImageBytes?: number;
+    expectedTarget?: string | null;
     cet?: ElfCetPolicy;
     btiPac?: ElfCetPolicy;
     requireGuardGaps?: boolean;
@@ -3958,6 +3959,14 @@ export function verifyElfHardening(
       "ELF machine is " + String(machine) + "; expected EM_X86_64 (62) or EM_AARCH64 (183)",
       18,
       "ELF machine",
+    );
+  }
+  if (options.expectedTarget !== undefined && options.expectedTarget !== null && arch.id !== options.expectedTarget) {
+    return refuse(
+      "elf-machine",
+      "ELF machine target " + arch.id + " does not match requested --target " + options.expectedTarget,
+      18,
+      "ELF target",
     );
   }
   if (phnum === 0 || phnum > MAX_HARDENING_PHNUM || phentsize !== PROGRAM_HEADER_BYTES) {
@@ -4224,25 +4233,27 @@ export function verifyElfHardening(
     }
   }
 
-  // Locate entry point inside an executable PT_LOAD and inspect landing pad.
+  // Locate entry point inside an executable PT_LOAD and inspect landing pad strictly within loaded p_filesz.
   let entryOffset: number | null = null;
+  let entrySegFileEnd = 0;
   for (let i = 0; i < loads.length; i++) {
     const load = loads[i]!;
     if ((load.flags & PF_X) !== 0 && entry >= load.vaddr && entry < load.vaddr + load.fileSize) {
       entryOffset = load.fileOffset + (entry - load.vaddr);
+      entrySegFileEnd = load.fileOffset + load.fileSize;
       break;
     }
   }
   if (entryOffset === null) {
     return refuse("elf-layout", "entry point 0x" + entry.toString(16) + " does not fall inside an executable PT_LOAD segment", 24, "entry point");
   }
-  if (arch.id === X86_64_ARCH.id && entryOffset + 4 <= image.length) {
+  if (arch.id === X86_64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
     base.elf.hardening.entry_endbr64 =
       (image[entryOffset] as number) === 0xf3 &&
       (image[entryOffset + 1] as number) === 0x0f &&
       (image[entryOffset + 2] as number) === 0x1e &&
       (image[entryOffset + 3] as number) === 0xfa;
-  } else if (arch.id === AARCH64_ARCH.id && entryOffset + 4 <= image.length) {
+  } else if (arch.id === AARCH64_ARCH.id && entryOffset + 4 <= entrySegFileEnd && entryOffset + 4 <= image.length) {
     const w = u32Le(image, entryOffset);
     // AArch64 BTI c / j / jc / paciasp / pacibsp landing pads
     base.elf.hardening.entry_bti =

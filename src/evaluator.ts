@@ -1506,6 +1506,7 @@ const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (process.platform === "win32
 
 function readHexFileBoundedForElf(
   path: string,
+  maxHexSourceBytes: number = MAX_ELF_HEX_SOURCE_BYTES,
 ): { ok: true; text: string } | { ok: false; detail: string } {
   if (path.length === 0 || path.indexOf("\0") >= 0) {
     return { ok: false, detail: `invalid path "${path}"` };
@@ -1530,10 +1531,10 @@ function readHexFileBoundedForElf(
     if (stat.isFile() === false) {
       return { ok: false, detail: `${path} is not a regular file` };
     }
-    if (stat.size > MAX_ELF_HEX_SOURCE_BYTES) {
-      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    if (stat.size > maxHexSourceBytes) {
+      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(maxHexSourceBytes)}-byte bound` };
     }
-    const limit = MAX_ELF_HEX_SOURCE_BYTES + 1;
+    const limit = maxHexSourceBytes + 1;
     const chunk = Buffer.alloc(65536);
     const parts: Buffer[] = [];
     let total = 0;
@@ -1545,8 +1546,8 @@ function readHexFileBoundedForElf(
       parts.push(Buffer.from(chunk.subarray(0, n)));
       total += n;
     }
-    if (total > MAX_ELF_HEX_SOURCE_BYTES) {
-      return { ok: false, detail: `${path} exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    if (total > maxHexSourceBytes) {
+      return { ok: false, detail: `${path} exceeds ${String(maxHexSourceBytes)}-byte bound` };
     }
     return { ok: true, text: Buffer.concat(parts, total).toString("utf8") };
   } catch {
@@ -1703,9 +1704,22 @@ function verifyElfCommand(args: readonly string[]): number {
   }
 
   if (layout === "hardening") {
+    if (profileArg !== null) {
+      return usageError("--profile is not supported with --layout hardening");
+    }
+    if (allowSyscallsArg !== null) {
+      return usageError("--allow-syscalls is not supported with --layout hardening");
+    }
+    if (maxBssArg !== null) {
+      return usageError("--max-bss-bytes is not supported with --layout hardening");
+    }
+    if (indirectArg !== null) {
+      return usageError("--indirect-targets is not supported with --layout hardening");
+    }
     let rawBytes: Uint8Array;
     if (fileArg !== null) {
-      const textRes = readHexFileBoundedForElf(fileArg);
+      const hexBound = 4 * maxImageBytes;
+      const textRes = readHexFileBoundedForElf(fileArg, hexBound);
       if (textRes.ok === false) return usageError(textRes.detail);
       const parsedHex = parseHexInput(textRes.text);
       if (parsedHex.ok === false) return usageError(`${fileArg}: ${parsedHex.error.message}`);
@@ -1751,6 +1765,7 @@ function verifyElfCommand(args: readonly string[]): number {
     }
     const result = verifyElfHardening(rawBytes, {
       maxImageBytes,
+      expectedTarget: targetArg,
       cet,
       btiPac,
       requireGuardGaps,
