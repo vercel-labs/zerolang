@@ -700,3 +700,186 @@ test("Headless Replay v2 enforces a single shared total output byte budget acros
   assert.equal(writes[3]!.result, HOST_ERRNO.ENOSPC);
   assert.equal(writes[4]!.result, HOST_ERRNO.ENOSPC);
 });
+
+test("Headless Replay v2 and SubjectV2 enforce replay byte/seq/time bounds, safe virtual clock, input queue cap, strict 32-bit handles, and digest/ISA validation", () => {
+  // 1. SubjectV2 rejects malformed digests, out-of-range max_stack_bytes, alias duplicates, and mismatched placement ISA.
+  const validSha = "sha256:" + "a".repeat(64);
+  const baseSubj = {
+    isa: "aarch64" as const,
+    cpu_level: "armv8.0-a",
+    entry_mode: "core-program" as const,
+    core_sha256: validSha,
+    rodata_sha256: validSha,
+    relative_layout_id: "xplat-gui-v1",
+    max_stack_bytes: 16384,
+    verifier_version: "xplat-verifier-v2",
+    base_host_abi_digest: validSha,
+    base_semantics_rev: validSha,
+    profiles: [
+      { id: APP_V1_PROFILE_ID, digest: computeAppV1ExtensionDigest(), semantics_rev: APP_V1_SEMANTICS_REV },
+    ],
+    actual_rodata_bytes: 0,
+    proof_policy: { read_safety: "strict-all-reads" as const, fp_mode: "ftz-daz" as const, composed_contracts: false },
+    placements: [],
+    effective_capability_ceiling: { allowed_host_slots: ["host_exit"], allowed_sub_ops: [], fs_scope: "none" as const },
+  };
+  assert.equal(computeVerifiedSubjectV2Digest({ ...baseSubj, core_sha256: "not-a-sha" }).ok, false);
+  assert.equal(computeVerifiedSubjectV2Digest({ ...baseSubj, max_stack_bytes: -1 }).ok, false);
+  assert.equal(
+    computeVerifiedSubjectV2Digest({
+      ...baseSubj,
+      profiles: [
+        { id: APP_V1_PROFILE_ID, digest: computeAppV1ExtensionDigest(), semantics_rev: APP_V1_SEMANTICS_REV },
+        { id: "app-v1", digest: computeAppV1ExtensionDigest(), semantics_rev: APP_V1_SEMANTICS_REV },
+      ],
+    }).ok,
+    false,
+  );
+  assert.equal(
+    computeVerifiedSubjectV2Digest({
+      ...baseSubj,
+      placements: [
+        {
+          range_start: 16,
+          range_end: 32,
+          entry_offset: 16,
+          id: "demo/fn",
+          version: "0.0.0",
+          isa: "x86_64",
+          code_sha256: validSha,
+          rodata_sha256: validSha,
+          contract_sha256: validSha,
+        },
+      ],
+    }).ok,
+    false,
+  );
+
+  // 2. Replay enforces maxTranscriptBytes and rejects non-monotonic virtual_ns / bad seq.
+  const infoCore: number[] = [];
+  infoCore.push(...armLdr64(19, 0, 40)); // x19 = scratch
+  infoCore.push(...armMovZ(1, 64));
+  infoCore.push(...armStr32(1, 19, 0));
+  infoCore.push(...armStr32(1, 19, 4));
+  infoCore.push(...armMovZ(1, 0));
+  infoCore.push(...armStr32(1, 19, 8));
+  infoCore.push(...armMovReg(0, 19));
+  infoCore.push(...armMovZ(1, 0));
+  infoCore.push(...armMovZ(2, 0));
+  infoCore.push(...armBl(infoCore.length, slotOffset(33))); // host_win_create
+  infoCore.push(...armMovReg(20, 0));
+  infoCore.push(...armMovReg(1, 19));
+  infoCore.push(...armBl(infoCore.length, slotOffset(35))); // host_win_info (writes 96 B -> 192 hex chars)
+  infoCore.push(...armMovZ(0, 0));
+  infoCore.push(...armBl(infoCore.length, slotOffset(0))); // host_exit
+
+  const liveInfo = runHeadlessAppV2({
+    coreBytes: infoCore,
+    allowedHostSlots: ["host_exit", "host_win_create", "host_win_info"],
+    allowUnverified: true,
+  });
+  assert.equal(liveInfo.ok, true);
+  if (!liveInfo.ok) return;
+  assert.equal(liveInfo.outcome, "exited");
+
+  const repBudget = replayHeadlessAppV2(
+    {
+      coreBytes: infoCore,
+      allowedHostSlots: ["host_exit", "host_win_create", "host_win_info"],
+      allowUnverified: true,
+      maxTranscriptBytes: 10,
+    },
+    liveInfo.transcript,
+  );
+  assert.equal(repBudget.ok, true);
+  if (repBudget.ok) {
+    assert.equal(repBudget.outcome, "replay-mismatch");
+    assert.match(repBudget.detail, /maxTranscriptBytes/);
+  }
+
+  const badEntries = liveInfo.transcript.entries.map((e, idx) => ({
+    ...e,
+    seq: idx,
+    virtual_ns: idx === 0 ? 5_000_000 : 1_000, // goes backwards!
+  }));
+  const { transcript_sha256: _ignored, ...baseInfoT } = liveInfo.transcript;
+  const badTimeBase = { ...baseInfoT, entries: badEntries };
+  const badTimeT = { ...badTimeBase, transcript_sha256: computeTranscriptV2Digest(badTimeBase) };
+  const repBadTime = replayHeadlessAppV2(
+    {
+      coreBytes: infoCore,
+      allowedHostSlots: ["host_exit", "host_win_create", "host_win_info"],
+      allowUnverified: true,
+    },
+    badTimeT,
+  );
+  assert.equal(repBadTime.ok, true);
+  if (repBadTime.ok) {
+    assert.equal(repBadTime.outcome, "replay-mismatch");
+  }
+
+  // 3. host_timer_wait_until clamps u64::MAX deadline to safe integer virtual clock,
+  //    and winInputQueue never exceeds 256 events even with >300 non-MOUSE_MOVE events.
+  const clkCore: number[] = [];
+  clkCore.push(...armLdr64(19, 0, 40));
+  clkCore.push(...armMovZ(1, 64));
+  clkCore.push(...armStr32(1, 19, 0));
+  clkCore.push(...armStr32(1, 19, 4));
+  clkCore.push(...armMovZ(1, 0));
+  clkCore.push(...armStr32(1, 19, 8));
+  clkCore.push(...armMovReg(0, 19));
+  clkCore.push(...armMovZ(1, 0));
+  clkCore.push(...armMovZ(2, 0));
+  clkCore.push(...armBl(clkCore.length, slotOffset(33))); // host_win_create
+  clkCore.push(...armMovReg(20, 0));
+  // movn x1, #0 => 0xffffffffffffffff
+  clkCore.push(0x01, 0x00, 0x80, 0x92);
+  clkCore.push(...armMovZ(2, 0));
+  clkCore.push(...armBl(clkCore.length, slotOffset(44))); // host_timer_wait_until
+  // Poll twice with max=256: second poll must return 0 because queue was strictly capped at 256!
+  clkCore.push(...armMovReg(0, 20));
+  clkCore.push(...armMovReg(1, 19));
+  clkCore.push(...armMovZ(2, 256));
+  clkCore.push(...armBl(clkCore.length, slotOffset(39))); // host_input_poll #1
+  clkCore.push(...armMovReg(0, 20));
+  clkCore.push(...armMovReg(1, 19));
+  clkCore.push(...armMovZ(2, 256));
+  clkCore.push(...armBl(clkCore.length, slotOffset(39))); // host_input_poll #2
+  clkCore.push(...armMovZ(0, 0));
+  clkCore.push(...armBl(clkCore.length, slotOffset(0))); // host_exit
+
+  const manyKeys = Array.from({ length: 320 }, (_, i) => ({
+    timestamp_ns: 2_000_000 + i * 1000,
+    kind: HOST_INPUT_KIND.KEY_DOWN,
+    code: i & 0x7f,
+  }));
+  const clkRes = runHeadlessAppV2({
+    coreBytes: clkCore,
+    allowedHostSlots: ["host_exit", "host_win_create", "host_timer_wait_until", "host_input_poll"],
+    scriptedInput: manyKeys,
+    allowUnverified: true,
+  });
+  assert.equal(clkRes.ok, true);
+  if (!clkRes.ok) return;
+  assert.equal(clkRes.outcome, "exited");
+  assert.equal(Number.isSafeInteger(clkRes.virtualNowNs), true, "virtualNowNs must remain a safe integer");
+  const polls = clkRes.transcript.entries.filter((e) => e.slot_name === "host_input_poll");
+  assert.equal(polls.length, 2);
+  assert.equal(polls[0]!.result, 256);
+  assert.equal(polls[1]!.result, 0, "winInputQueue must never grow past INPUT_QUEUE_CAPACITY (256)");
+
+  // 4. Invalid refreshMhz and out-of-range coreBytes fail closed.
+  const badRefresh = runHeadlessAppV2({
+    coreBytes: infoCore,
+    allowedHostSlots: ["host_exit", "host_win_create", "host_win_info"],
+    refreshMhz: 0,
+    allowUnverified: true,
+  });
+  assert.equal(badRefresh.ok, false);
+  const badBytes = runHeadlessAppV2({
+    coreBytes: [256, 0, 0, 0],
+    allowedHostSlots: ["host_exit"],
+    allowUnverified: true,
+  });
+  assert.equal(badBytes.ok, false);
+});

@@ -223,10 +223,35 @@ export type SubjectV2DigestResult =
  * canonical profile/placement/capability sorting, and zero target-signing contamination.
  */
 export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): SubjectV2DigestResult {
-  if (!Number.isInteger(input.actual_rodata_bytes) || input.actual_rodata_bytes < 0) {
-    return { ok: false, code: "subject-v2-invalid-rodata-len", message: "actual_rodata_bytes must be a non-negative integer" };
+  if (
+    !isSha256Digest(input.core_sha256) ||
+    !isSha256Digest(input.rodata_sha256) ||
+    !isSha256Digest(input.base_host_abi_digest) ||
+    !isSha256Digest(input.base_semantics_rev)
+  ) {
+    return {
+      ok: false,
+      code: "subject-v2-invalid-digest",
+      message: "core_sha256, rodata_sha256, base_host_abi_digest, and base_semantics_rev must be sha256:<64 hex>",
+    };
+  }
+  if (
+    !Number.isSafeInteger(input.max_stack_bytes) ||
+    input.max_stack_bytes < 0 ||
+    input.max_stack_bytes > MAX_PORTABLE_STACK_BYTES
+  ) {
+    return {
+      ok: false,
+      code: "subject-v2-invalid-stack",
+      message: `max_stack_bytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+    };
+  }
+  if (!Number.isSafeInteger(input.actual_rodata_bytes) || input.actual_rodata_bytes < 0) {
+    return { ok: false, code: "subject-v2-invalid-rodata-len", message: "actual_rodata_bytes must be a non-negative safe integer" };
   }
   const profileMap = new Map<string, SubjectV2ProfileEntry>();
+  let appAliases = 0;
+  let gpuAliases = 0;
   for (let i = 0; i < input.profiles.length; i++) {
     const p = input.profiles[i]!;
     if (p.id.length === 0 || !isSha256Digest(p.digest) || !isSha256Digest(p.semantics_rev)) {
@@ -235,10 +260,22 @@ export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): S
     if (profileMap.has(p.id)) {
       return { ok: false, code: "subject-v2-duplicate-profile", message: `duplicate profile '${p.id}'` };
     }
+    if (p.id === "host-abi-app-v1-draft" || p.id === "host-abi-app-v1" || p.id === "app-v1") {
+      appAliases += 1;
+      if (appAliases > 1) {
+        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting app-v1 profile alias '${p.id}'` };
+      }
+    }
+    if (p.id === "host-abi-gpu-v1-draft" || p.id === "host-abi-gpu-v1" || p.id === "gpu-v1") {
+      gpuAliases += 1;
+      if (gpuAliases > 1) {
+        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting gpu-v1 profile alias '${p.id}'` };
+      }
+    }
     profileMap.set(p.id, p);
   }
-  const hasApp = profileMap.has("host-abi-app-v1-draft") || profileMap.has("host-abi-app-v1") || profileMap.has("app-v1");
-  const hasGpu = profileMap.has("host-abi-gpu-v1-draft") || profileMap.has("host-abi-gpu-v1") || profileMap.has("gpu-v1");
+  const hasApp = appAliases > 0;
+  const hasGpu = gpuAliases > 0;
   if (hasGpu && !hasApp) {
     return {
       ok: false,
@@ -253,8 +290,18 @@ export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): S
     .sort((a, b) => a.range_start - b.range_start);
   for (let i = 0; i < canonicalPlacements.length; i++) {
     const pl = canonicalPlacements[i]!;
-    if (pl.range_start <= 0 || pl.range_end <= pl.range_start || pl.entry_offset !== pl.range_start) {
+    if (
+      !Number.isSafeInteger(pl.range_start) ||
+      !Number.isSafeInteger(pl.range_end) ||
+      !Number.isSafeInteger(pl.entry_offset) ||
+      pl.range_start <= 0 ||
+      pl.range_end <= pl.range_start ||
+      pl.entry_offset !== pl.range_start
+    ) {
       return { ok: false, code: "subject-v2-invalid-placement", message: `invalid placement range for '${pl.id}@${pl.version}'` };
+    }
+    if (pl.isa !== input.isa) {
+      return { ok: false, code: "subject-v2-invalid-placement", message: `placement '${pl.id}@${pl.version}' isa '${pl.isa}' disagrees with subject isa '${input.isa}'` };
     }
     if (i > 0 && canonicalPlacements[i - 1]!.range_end > pl.range_start) {
       return { ok: false, code: "subject-v2-overlapping-placement", message: `overlapping placement for '${pl.id}@${pl.version}'` };

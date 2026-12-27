@@ -96,10 +96,14 @@ const EPERM_ERRNO = -1;
 const DEFAULT_MAX_STEPS = 2_000_000;
 const DEFAULT_MAX_TRANSCRIPT_ENTRIES = 8192;
 const DEFAULT_REFRESH_MHZ = 60_000;
+const MIN_REFRESH_MHZ = 1_000; // 1 Hz
+const MAX_REFRESH_MHZ = 1_000_000; // 1000 Hz
 const DEFAULT_VBLANK_PERIOD_NS = 16_666_667;
+const MAX_VIRTUAL_NS = 9_000_000_000_000_000; // safely below Number.MAX_SAFE_INTEGER
 const INPUT_QUEUE_CAPACITY = 256;
 const MAX_HEADLESS_ALLOC_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_HEADLESS_OUTPUT_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 const REPLAY_ALLOC_MIN_VA = 0x10000000;
 const REPLAY_ALLOC_MAX_VA = 0x70000000;
 
@@ -362,14 +366,54 @@ function runHeadlessAppInternal(
   if (!slotRes.ok) {
     return { ok: false, code: slotRes.code, offset: 0, message: slotRes.message };
   }
+  for (let i = 0; i < opts.coreBytes.length; i++) {
+    const b = opts.coreBytes[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return { ok: false, code: "app-core-byte-invalid", offset: i, message: `coreBytes[${String(i)}] must be an integer in [0, 255]` };
+    }
+  }
+  const rawRodata = opts.rodataBytes ?? [];
+  for (let i = 0; i < rawRodata.length; i++) {
+    const b = rawRodata[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return { ok: false, code: "app-rodata-byte-invalid", offset: i, message: `rodataBytes[${String(i)}] must be an integer in [0, 255]` };
+    }
+  }
   const coreBuf = Uint8Array.from(opts.coreBytes);
-  const rodataBuf = Uint8Array.from(opts.rodataBytes ?? []);
+  const rodataBuf = Uint8Array.from(rawRodata);
   if (coreBuf.length === 0 || coreBuf.length > XPLAT_GUI_V1_LAYOUT.coreCodeMaxBytes) {
     return { ok: false, code: "app-core-size-invalid", offset: 0, message: `core length ${String(coreBuf.length)} B outside (0, 256 KiB]` };
   }
   if (rodataBuf.length > XPLAT_GUI_V1_LAYOUT.rodataMaxBytes) {
     return { ok: false, code: "app-rodata-size-invalid", offset: 0, message: `rodata length ${String(rodataBuf.length)} B exceeds 1 MiB` };
   }
+  if (
+    opts.refreshMhz !== undefined &&
+    (!Number.isSafeInteger(opts.refreshMhz) || opts.refreshMhz < MIN_REFRESH_MHZ || opts.refreshMhz > MAX_REFRESH_MHZ)
+  ) {
+    return {
+      ok: false,
+      code: "app-invalid-option",
+      offset: 0,
+      message: `refreshMhz must be an integer in [${String(MIN_REFRESH_MHZ)}, ${String(MAX_REFRESH_MHZ)}]`,
+    };
+  }
+  const maxSteps =
+    opts.maxSteps !== undefined && Number.isSafeInteger(opts.maxSteps) && opts.maxSteps >= 0
+      ? opts.maxSteps
+      : DEFAULT_MAX_STEPS;
+  const maxEntries =
+    opts.maxTranscriptEntries !== undefined && Number.isSafeInteger(opts.maxTranscriptEntries) && opts.maxTranscriptEntries >= 0
+      ? opts.maxTranscriptEntries
+      : DEFAULT_MAX_TRANSCRIPT_ENTRIES;
+  const maxOutputBytes =
+    opts.maxOutputBytes !== undefined && Number.isSafeInteger(opts.maxOutputBytes) && opts.maxOutputBytes >= 0
+      ? opts.maxOutputBytes
+      : DEFAULT_MAX_HEADLESS_OUTPUT_BYTES;
+  const maxTranscriptBytes =
+    opts.maxTranscriptBytes !== undefined && Number.isSafeInteger(opts.maxTranscriptBytes) && opts.maxTranscriptBytes >= 0
+      ? opts.maxTranscriptBytes
+      : DEFAULT_MAX_TRANSCRIPT_BYTES;
 
   const fpMode = opts.fpMode ?? "ftz-daz";
   const allowedSubOps = Array.from(new Set(opts.allowedSubOps ?? [])).sort();
@@ -460,9 +504,38 @@ function runHeadlessAppInternal(
     ) {
       return emptyRes("transcript core/rodata/fp_mode mismatch");
     }
-    const maxReplayEntries = opts.maxTranscriptEntries ?? DEFAULT_MAX_TRANSCRIPT_ENTRIES;
-    if (replayTranscript.entries.length > maxReplayEntries) {
-      return emptyRes(`replay transcript exceeds maxTranscriptEntries (${String(maxReplayEntries)})`);
+    if (!Array.isArray(replayTranscript.entries)) {
+      return emptyRes("replay transcript entries must be an array");
+    }
+    if (replayTranscript.entries.length > maxEntries) {
+      return emptyRes(`replay transcript exceeds maxTranscriptEntries (${String(maxEntries)})`);
+    }
+    let replayPreBytes = 0;
+    let prevReplayNs = 0;
+    for (let ei = 0; ei < replayTranscript.entries.length; ei++) {
+      const e = replayTranscript.entries[ei]!;
+      if (
+        typeof e !== "object" ||
+        e === null ||
+        typeof e.out_hex !== "string" ||
+        !Number.isSafeInteger(e.seq) ||
+        e.seq !== ei ||
+        !Number.isSafeInteger(e.step) ||
+        e.step <= 0 ||
+        !Number.isSafeInteger(e.virtual_ns) ||
+        e.virtual_ns < prevReplayNs ||
+        e.virtual_ns > MAX_VIRTUAL_NS ||
+        !Number.isSafeInteger(e.result) ||
+        !Array.isArray(e.args)
+      ) {
+        return emptyRes(`replay transcript entry[${String(ei)}] has invalid seq/step/virtual_ns/result/out_hex`);
+      }
+      prevReplayNs = e.virtual_ns;
+      const eBytes = e.out_hex.length + (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
+      replayPreBytes += eBytes;
+      if (replayPreBytes > maxTranscriptBytes) {
+        return emptyRes(`replay transcript payload exceeds maxTranscriptBytes (${String(replayPreBytes)}/${String(maxTranscriptBytes)} bytes)`);
+      }
     }
     const { transcript_sha256: claimedHash, ...baseT } = replayTranscript;
     if (computeTranscriptV2Digest(baseT) !== claimedHash) {
@@ -601,6 +674,7 @@ function runHeadlessAppInternal(
   }
 
   const resolveHandle = (rawH: number): HeadlessHandleSlot | null => {
+    if (!Number.isSafeInteger(rawH) || rawH < 0 || rawH > 0xffffffff) return null;
     const u = unpackTaggedHandle(rawH >>> 0);
     if (u === null) return null;
     const s = handles[u.idx]!;
@@ -630,6 +704,8 @@ function runHeadlessAppInternal(
 
   const retireSlot = (s: HeadlessHandleSlot): void => {
     s.active = false;
+    s.fileData = [];
+    s.winInputQueue = [];
     const ng = nextHandleGeneration(s.gen);
     if (ng === null) s.retired = true;
     else s.gen = ng;
@@ -649,14 +725,6 @@ function runHeadlessAppInternal(
   const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
   const stdoutChunks: number[] = [];
   const stderrChunks: number[] = [];
-  const maxOutputBytes =
-    opts.maxOutputBytes !== undefined && Number.isSafeInteger(opts.maxOutputBytes) && opts.maxOutputBytes >= 0
-      ? opts.maxOutputBytes
-      : DEFAULT_MAX_HEADLESS_OUTPUT_BYTES;
-  const maxTranscriptBytes =
-    opts.maxTranscriptBytes !== undefined && Number.isSafeInteger(opts.maxTranscriptBytes) && opts.maxTranscriptBytes >= 0
-      ? opts.maxTranscriptBytes
-      : 8 * 1024 * 1024;
   let transcriptBytes = 0;
   // One copy of the dialog fixture for every open, made once and charged once: each open used to
   // copy the whole fixture into host memory outside any budget.
@@ -685,14 +753,23 @@ function runHeadlessAppInternal(
         activeWindowSlot.winKeyBitmap[idx] = (activeWindowSlot.winKeyBitmap[idx] ?? 0) & ~(1 << (code & 7));
       }
       if (activeWindowSlot.winInputQueue.length >= INPUT_QUEUE_CAPACITY) {
-        // Overflow policy: drop oldest MOUSE_MOVE only and set LOST + INPUT_OVERFLOW.
+        // Overflow policy: drop oldest MOUSE_MOVE if present, set LOST + INPUT_OVERFLOW, and
+        // never grow winInputQueue past INPUT_QUEUE_CAPACITY.
         const mmIdx = activeWindowSlot.winInputQueue.findIndex((e) => e.kind === HOST_INPUT_KIND.MOUSE_MOVE);
+        activeWindowSlot.winStateFlags |= HOST_WIN_STATE_FLAGS.INPUT_OVERFLOW;
         if (mmIdx >= 0) {
           activeWindowSlot.winInputQueue.splice(mmIdx, 1);
+          activeWindowSlot.winInputQueue.push(ev);
+        } else if (ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
+          const nonCloseIdx = activeWindowSlot.winInputQueue.findIndex((e) => e.kind !== HOST_INPUT_KIND.WIN_CLOSE);
+          if (nonCloseIdx >= 0) {
+            activeWindowSlot.winInputQueue.splice(nonCloseIdx, 1);
+            activeWindowSlot.winInputQueue.push(ev);
+          }
         }
-        activeWindowSlot.winStateFlags |= HOST_WIN_STATE_FLAGS.INPUT_OVERFLOW;
+      } else {
+        activeWindowSlot.winInputQueue.push(ev);
       }
-      activeWindowSlot.winInputQueue.push(ev);
     }
   };
 
@@ -712,8 +789,6 @@ function runHeadlessAppInternal(
     }
   };
 
-  const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
-  const maxEntries = opts.maxTranscriptEntries ?? DEFAULT_MAX_TRANSCRIPT_ENTRIES;
   let steps = 0;
   let replayCursor = 0;
   let outcome: HeadlessAppOutcome = "timeout";
@@ -731,8 +806,9 @@ function runHeadlessAppInternal(
         presentedDigests.length !== replayTranscript.frames_presented ||
         audioDigests.length !== replayTranscript.audio_writes
       ) {
+        const observedOutcome = outcome;
         outcome = "replay-mismatch";
-        detail = `terminal outcome mismatch (observed=${outcome}/exit=${String(exitCode)}/sig=${String(signal)}/entries=${String(replayCursor)}, recorded=${replayTranscript.outcome}/exit=${String(replayTranscript.exit_code)}/sig=${String(replayTranscript.signal)}/entries=${String(replayTranscript.entries.length)})`;
+        detail = `terminal outcome mismatch (observed=${observedOutcome}/exit=${String(exitCode)}/sig=${String(signal)}/entries=${String(replayCursor)}, recorded=${replayTranscript.outcome}/exit=${String(replayTranscript.exit_code)}/sig=${String(replayTranscript.signal)}/entries=${String(replayTranscript.entries.length)})`;
       }
     }
     const baseT: Omit<HostCallTranscriptV2, "transcript_sha256"> = {
@@ -824,9 +900,9 @@ function runHeadlessAppInternal(
         }
         const rec = replayTranscript.entries[replayCursor]!;
         replayCursor += 1;
-        if (rec.slot_index !== slotIdx || rec.slot_name !== spec.name || rec.args.length !== rawArgs.length) {
+        if (rec.step !== steps || rec.slot_index !== slotIdx || rec.slot_name !== spec.name || rec.args.length !== rawArgs.length) {
           outcome = "replay-mismatch";
-          detail = `transcript mismatch at seq ${String(rec.seq)}: expected ${rec.slot_name}, got ${spec.name}`;
+          detail = `transcript mismatch at seq ${String(rec.seq)}: expected ${rec.slot_name}@step=${String(rec.step)}, got ${spec.name}@step=${String(steps)}`;
           return finalize();
         }
         for (let ai = 0; ai < rawArgs.length; ai++) {
@@ -1018,7 +1094,7 @@ function runHeadlessAppInternal(
           } else if (totalCapturedOutputBytes + data.length > maxOutputBytes) {
             result = HOST_ERRNO.ENOSPC;
           } else if (s.kind === "stdio") {
-            const dst = h === 1 ? stdoutChunks : stderrChunks;
+            const dst = (h >>> 0) === 1 ? stdoutChunks : stderrChunks;
             for (let i = 0; i < data.length; i++) dst.push(data[i]!);
             totalCapturedOutputBytes += data.length;
             result = data.length;
@@ -1077,7 +1153,8 @@ function runHeadlessAppInternal(
         result = virtualNowNs;
       } else if (slotIdx === 8) {
         // host_sleep_ns(ns)
-        virtualNowNs += Math.min(rawArgs[0]!, 10_000_000_000);
+        const deltaNs = Math.min(rawArgs[0]!, 10_000_000_000);
+        virtualNowNs = Math.min(MAX_VIRTUAL_NS, virtualNowNs + deltaNs);
         pumpScheduledInputUpTo(virtualNowNs);
         drainAudioUpTo(virtualNowNs);
         result = 0;
@@ -1097,7 +1174,7 @@ function runHeadlessAppInternal(
           const titleOk = titleLen === 0 || mem.readGuestBytes(rawArgs[1]!, titleLen, XPLAT_GUI_V1_LAYOUT.maxTitleBytes) !== null;
           if (!titleOk) {
             result = HOST_ERRNO.EFAULT;
-          } else if (w === 0 || h === 0 || (flags & ~HOST_WIN_FLAGS.ALL_MASK) !== 0) {
+          } else if (w === 0 || h === 0 || w > 16384 || h > 16384 || (flags & ~HOST_WIN_FLAGS.ALL_MASK) !== 0) {
             result = HOST_ERRNO.EINVAL;
           } else if ((flags & HOST_WIN_FLAGS.FULLSCREEN) !== 0 && !allowedSubOpSet.has("gui-fullscreen")) {
             result = EPERM_ERRNO;
@@ -1364,13 +1441,19 @@ function runHeadlessAppInternal(
       } else if (slotIdx === 44) {
         // host_timer_wait_until(win_h, deadline_ns, flags) -> wake_reason bitmask
         const s = resolveHandle(rawArgs[0]!);
-        const deadlineNs = rawArgs[1]!;
+        const rawDeadlineNs = rawArgs[1]!;
         const flags = rawArgs[2]!;
         if (s === null || s.kind !== "window") {
           result = HOST_ERRNO.EBADF;
-        } else if ((flags & ~HOST_TIMER_WAIT_FLAGS.ALL_MASK) !== 0) {
+        } else if (
+          !Number.isSafeInteger(flags) ||
+          flags < 0 ||
+          flags > 0xffffffff ||
+          (flags & ~HOST_TIMER_WAIT_FLAGS.ALL_MASK) !== 0
+        ) {
           result = HOST_ERRNO.EINVAL;
         } else {
+          const deadlineNs = Math.min(rawDeadlineNs, MAX_VIRTUAL_NS);
           let wakeNs = Math.max(virtualNowNs, deadlineNs);
           // Already-pending sticky CLOSE or queued input (when WAKE_ON_INPUT) wakes immediately at virtualNowNs!
           const wakeOnInput = (flags & HOST_TIMER_WAIT_FLAGS.WAKE_ON_INPUT) !== 0;
@@ -1440,16 +1523,16 @@ function runHeadlessAppInternal(
           if (alloc === null) {
             result = HOST_ERRNO.EMFILE;
           } else {
-            // The fixture is copied and charged once per run; a later open reuses that copy, so
-            // it neither takes budget again nor fails because the budget is now tight.
+            // The fixture is copied and charged once per run; check budget BEFORE copying so an
+            // oversized fixture never allocates host memory on a rejected open.
             if (dialogOpenData === null) {
-              const copy = Array.from(opts.dialogFixture.openData);
-              if (totalCapturedOutputBytes + copy.length > maxOutputBytes) {
+              const openLen = opts.dialogFixture.openData.length;
+              if (totalCapturedOutputBytes + openLen > maxOutputBytes) {
                 retireSlot(alloc.slot);
                 result = HOST_ERRNO.ENOSPC;
               } else {
-                dialogOpenData = copy;
-                totalCapturedOutputBytes += copy.length;
+                dialogOpenData = Array.from(opts.dialogFixture.openData);
+                totalCapturedOutputBytes += openLen;
               }
             }
             if (dialogOpenData !== null) {
