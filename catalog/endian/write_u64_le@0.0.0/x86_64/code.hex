@@ -1,0 +1,5 @@
+# endian/write_u64_le (linux-x86_64, zerolang-leaf-v1)
+# rdi = dst (writable span >= 8, align 1), rsi = value (u64) -> rax = 8
+48 89 37        # mov qword ptr [rdi], rsi
+b8 08 00 00 00  # mov eax, 8
+c3              # ret

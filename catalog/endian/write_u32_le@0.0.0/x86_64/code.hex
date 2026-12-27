@@ -1,0 +1,5 @@
+# endian/write_u32_le (linux-x86_64, zerolang-leaf-v1)
+# rdi = dst (writable span >= 4, align 1), rsi = value (0..4294967295) -> rax = 4
+89 37           # mov dword ptr [rdi], esi
+b8 04 00 00 00  # mov eax, 4
+c3              # ret

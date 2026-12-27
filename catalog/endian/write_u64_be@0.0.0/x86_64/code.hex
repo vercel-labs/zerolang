@@ -1,0 +1,7 @@
+# endian/write_u64_be (linux-x86_64, zerolang-func-v3)
+# rdi = dst (writable span >= 8, align 1), rsi = value (u64) -> rax = 8
+48 89 f0        # mov rax, rsi
+48 0f c8        # bswap rax
+48 89 07        # mov qword ptr [rdi], rax
+b8 08 00 00 00  # mov eax, 8
+c3              # ret

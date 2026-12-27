@@ -1,0 +1,7 @@
+# endian-arm64/write_u16_be (linux-aarch64, zerolang-leaf-arm64-v1)
+# x0 = dst (writable span >= 2, align 1), x1 = value (0..65535) -> x0 = 2
+01 04 00 39  # strb w1, [x0, #1]
+22 7c 08 53  # lsr w2, w1, #8
+02 00 00 39  # strb w2, [x0]
+40 00 80 d2  # movz x0, #2
+c0 03 5f d6  # ret

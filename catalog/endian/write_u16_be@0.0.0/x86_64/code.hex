@@ -1,0 +1,8 @@
+# endian/write_u16_be (linux-x86_64, zerolang-leaf-v1)
+# rdi = dst (writable span >= 2, align 1), rsi = value (0..65535) -> rax = 2
+89 f0           # mov eax, esi
+88 47 01        # mov byte ptr [rdi + 1], al
+c1 e8 08        # shr eax, 8
+88 07           # mov byte ptr [rdi], al
+b8 02 00 00 00  # mov eax, 2
+c3              # ret
