@@ -372,6 +372,10 @@ function combineWasmFuzzImports(
   return out.length > 0 ? out : null;
 }
 
+function isPanicWasiExitCode(code: number): boolean {
+  return code === 101 || (code >= 128 && code <= 255);
+}
+
 function runOneFuzzCase(
   mod: WasmModule,
   exportName: string,
@@ -402,6 +406,16 @@ function runOneFuzzCase(
     const instRes = instantiateModule(mod, { limits, imports, hooks });
     if (!instRes.ok) {
       if (wasiHost !== null && wasiHost.exited) {
+        if (wasiHost.exitCode !== null && isPanicWasiExitCode(wasiHost.exitCode)) {
+          return {
+            kind: "trapped",
+            trap: "unreachable",
+            detail: `wasi proc_exit(${String(wasiHost.exitCode)}) panic`,
+            funcIndex: -1,
+            pc: -1,
+            byteOffset: 0,
+          };
+        }
         return { kind: "returned" };
       }
       if (instRes.trap !== null) {
@@ -427,6 +441,16 @@ function runOneFuzzCase(
     if (res.status === "returned") return { kind: "returned" };
     if (res.status === "trapped") {
       if (wasiHost !== null && wasiHost.exited) {
+        if (wasiHost.exitCode !== null && isPanicWasiExitCode(wasiHost.exitCode)) {
+          return {
+            kind: "trapped",
+            trap: "unreachable",
+            detail: `wasi proc_exit(${String(wasiHost.exitCode)}) panic`,
+            funcIndex: res.funcIndex,
+            pc: res.pc,
+            byteOffset: res.byteOffset,
+          };
+        }
         return { kind: "returned" };
       }
       return {

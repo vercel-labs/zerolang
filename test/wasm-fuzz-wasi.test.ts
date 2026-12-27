@@ -39,8 +39,10 @@ function section(id: number, body: number[]): number[] {
  * - if `trapOnBang` is true and nread > 0 and memory[64] == 0x21 ('!'), executes `unreachable`
  * - otherwise calls `proc_exit(0)`.
  */
-function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: boolean } = {}): Uint8Array {
+function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; panicOnBang?: boolean; exitCode?: number; badImport?: boolean } = {}): Uint8Array {
   const trapOnBang = opts.trapOnBang ?? false;
+  const panicOnBang = opts.panicOnBang ?? false;
+  const exitCode = opts.exitCode ?? 0;
   const badImport = opts.badImport ?? false;
 
   const typeSec = section(1, [
@@ -73,8 +75,8 @@ function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: bool
     0x41, 0x04, 0x41, 0x10, 0x36, 0x02, 0x00, // i32.store [4] = 16
     0x41, 0x00, 0x41, 0x00, 0x41, 0x01, 0x41, 0x10, 0x10, 0x00, 0x1a, // call fd_read(0,0,1,16); drop
   ];
-  if (trapOnBang) {
-    // if (i32.load[16] > 0 && i32.load8_u[32] == 0x21) unreachable
+  if (trapOnBang || panicOnBang) {
+    // if (i32.load[16] > 0 && i32.load8_u[32] == 0x21) unreachable / proc_exit(101)
     bodyInsns.push(
       0x41, 0x10, 0x28, 0x02, 0x00, // i32.load [16] (nread)
       0x41, 0x00, 0x4a, // i32.gt_s 0
@@ -82,12 +84,12 @@ function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: bool
       0x41, 0x20, 0x2d, 0x00, 0x00, // i32.load8_u [32]
       0x41, 0x21, 0x46, // i32.eq 0x21
       0x04, 0x40, // if
-      0x00, // unreachable
+      ...(panicOnBang ? [0x41, 0xe5, 0x00, 0x10, 0x01] : [0x00]), // proc_exit(101) or unreachable
       0x0b, // end
       0x0b, // end
     );
   }
-  bodyInsns.push(0x41, 0x00, 0x10, 0x01, 0x0b); // call proc_exit(0); end
+  bodyInsns.push(0x41, exitCode & 0x3f, 0x10, 0x01, 0x0b); // call proc_exit(exitCode); end
 
   const codeSec = section(10, [1, ...uleb(bodyInsns.length), ...bodyInsns]);
   return Uint8Array.from([
@@ -142,7 +144,31 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     assert.equal(crashJson.faults[0]!.trap, "unreachable");
     assert.equal(crashJson.faults[0]!.input, "21");
 
-    // 3. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
+    // 3. WASI proc_exit(101) panic is counted & shrunk as a crash, while normal exit code 1 is not.
+    const panicWasm = buildWasiStdinFuzzModule({ panicOnBang: true });
+    const panicRes = runWasmFuzz({
+      wasmBytes: panicWasm,
+      filePath: "panic_wasi.wasm",
+      seeds: [[0x21, 0x61, 0x62]],
+      iterations: 3,
+      seed: 1,
+    });
+    assert.equal(panicRes.kind, "report");
+    if (panicRes.kind === "report") {
+      assert.equal(panicRes.report.ok, false);
+      assert.equal(panicRes.report.crashes, 1);
+      assert.equal(panicRes.report.faults[0]!.input, "21");
+      assert.match(panicRes.report.faults[0]!.detail, /proc_exit\(101\)/);
+    }
+    const errExitWasm = buildWasiStdinFuzzModule({ exitCode: 1 });
+    const errExitRes = runWasmFuzz({ wasmBytes: errExitWasm, filePath: "exit1.wasm", iterations: 3, seed: 1 });
+    assert.equal(errExitRes.kind, "report");
+    if (errExitRes.kind === "report") {
+      assert.equal(errExitRes.report.ok, true);
+      assert.equal(errExitRes.report.crashes, 0);
+    }
+
+    // 4. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
     const badWasm = buildWasiStdinFuzzModule({ badImport: true });
     const badRes = runWasmFuzz({ wasmBytes: badWasm, filePath: "bad.wasm", iterations: 5 });
     assert.equal(badRes.kind, "refusal");

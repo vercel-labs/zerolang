@@ -501,11 +501,15 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
-      if (outcome !== "fault") {
+      const isPanicExit =
+        outcome === "exited" &&
+        (found.run.exit === 101 || (found.run.exit >= 128 && found.run.exit <= 255));
+      if (outcome !== "fault" && !isPanicExit) {
         continue;
       }
 
-      const key: string = faultKey(found.run, found.faultClass, found.offset);
+      const crashClass: string | null = isPanicExit ? `panic-exit-${String(found.run.exit)}` : found.faultClass;
+      const key: string = isPanicExit ? `panic-exit-${String(found.run.exit)}` : faultKey(found.run, found.faultClass, found.offset);
       const already: number | undefined = seen.get(key);
       if (already !== undefined) {
         const fault: FuzzFault = faults[already] as FuzzFault;
@@ -525,10 +529,16 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
             return false;
           }
           const again: Case = describe(attempt.reply, map);
-          if (again.run.outcome !== "fault") {
+          const againPanic =
+            again.run.outcome === "exited" &&
+            (again.run.exit === 101 || (again.run.exit >= 128 && again.run.exit <= 255));
+          if (again.run.outcome !== "fault" && !againPanic) {
             return false;
           }
-          if (faultKey(again.run, again.faultClass, again.offset) === key) {
+          const againKey = againPanic
+            ? `panic-exit-${String(again.run.exit)}`
+            : faultKey(again.run, again.faultClass, again.offset);
+          if (againKey === key) {
             chosenArgv = attempt.argv;
             return true;
           }
@@ -541,7 +551,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       const entry: FuzzFault = {
         signal: found.run.signal ?? 0,
         signalName: found.run.signalName,
-        faultClass: found.faultClass,
+        faultClass: crashClass,
         faultRegion: regionName(found.faultRegion),
         offset: found.offset,
         rip: found.run.fault === null ? "" : found.run.fault.rip,

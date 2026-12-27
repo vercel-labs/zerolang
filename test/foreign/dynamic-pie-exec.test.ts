@@ -101,24 +101,77 @@ test("foreign clang: run-elf --elf-mode dynamic-pie executes dynamically linked 
     assert.equal(badJson.ok, false);
     assert.equal(badJson.outcome, "seccomp");
 
-    // 4. Negative security check: reading /etc/passwd or writing /tmp is killed fail-closed with seccomp.
+    // 4. Negative security check: reading /etc/passwd returns -EACCES without opening the file,
+    //    while writing /tmp is still killed fail-closed with seccomp.
     const badReadBin = compilePie(
       dir,
       "bad_read",
       [
+        "#include <errno.h>",
         "#include <fcntl.h>",
         "#include <unistd.h>",
         "int main(void) {",
         '  int fd = open("/etc/passwd", O_RDONLY);',
-        "  if (fd >= 0) close(fd);",
-        "  return 0;",
+        "  if (fd >= 0) { close(fd); return 99; }",
+        "  return errno == EACCES ? 42 : 98;",
         "}",
         "",
       ].join("\n"),
     );
     const badReadRes = runCli(["run-elf", "--elf", badReadBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces"]);
-    assert.notEqual(badReadRes.status, 0);
-    assert.equal((JSON.parse(badReadRes.stdout) as { outcome: string }).outcome, "seccomp");
+    assert.equal(badReadRes.status, 0, badReadRes.stderr + badReadRes.stdout);
+    const badReadJson = JSON.parse(badReadRes.stdout) as { ok: boolean; outcome: string; exit: number };
+    assert.equal(badReadJson.ok, true);
+    assert.equal(badReadJson.outcome, "exited");
+    assert.equal(badReadJson.exit, 42, "denied read-only openat must return -EACCES without opening host file");
+
+    // 4b. Fuzzing a dynamic-PIE binary that probes /proc/self/maps during panic and exits 101
+    //     survives the denied openat (-EACCES) and records + shrinks the panic exit as a crash.
+    const panicBin = compilePie(
+      dir,
+      "panic_exit",
+      [
+        "#include <errno.h>",
+        "#include <fcntl.h>",
+        "#include <stdlib.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  unsigned char buf[64];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  for (ssize_t i = 0; i < n; i++) {",
+        "    if (buf[i] == 'P') {",
+        '      int fd = open("/proc/self/maps", O_RDONLY);',
+        "      if (fd >= 0) close(fd);",
+        "      _exit(101);",
+        "    }",
+        "  }",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const panicSeed = join(dir, "panic_seed.bin");
+    writeFileSync(panicSeed, "xxPyy");
+    const panicFuzz = runCli([
+      "fuzz",
+      "--elf", panicBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc",
+      "--allow-no-namespaces",
+      "--stdin-seed", panicSeed,
+      "--iterations", "3",
+      "--max-input", "8",
+    ]);
+    assert.equal(panicFuzz.status, 1, panicFuzz.stderr + panicFuzz.stdout);
+    const panicJson = JSON.parse(panicFuzz.stdout) as {
+      ok: boolean;
+      crashes: number;
+      faults: { faultClass: string; input: string }[];
+    };
+    assert.equal(panicJson.ok, false);
+    assert.equal(panicJson.crashes, 1);
+    assert.equal(panicJson.faults[0]!.faultClass, "panic-exit-101");
+    assert.equal(panicJson.faults[0]!.input, "50");
 
     const badWriteBin = compilePie(
       dir,
