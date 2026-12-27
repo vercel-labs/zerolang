@@ -15,7 +15,41 @@
         "len": 0
       },
       "returns": {
-        "checksum": 1
+        "hash": 2166136261
+      }
+    },
+    {
+      "name": "ascii_a",
+      "buffers": {
+        "buf": "61"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": 3826002220
+      }
+    },
+    {
+      "name": "ascii_foobar",
+      "buffers": {
+        "buf": "666f6f626172"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "hash": 3214735720
       }
     },
     {
@@ -32,7 +66,7 @@
         "len": 1
       },
       "returns": {
-        "checksum": 65537
+        "hash": 84696351
       }
     },
     {
@@ -49,41 +83,7 @@
         "len": 1
       },
       "returns": {
-        "checksum": 16777472
-      }
-    },
-    {
-      "name": "ascii_123456789",
-      "buffers": {
-        "buf": "313233343536373839"
-      },
-      "params": {
-        "buf": {
-          "buffer": "buf",
-          "offset": 0,
-          "len": 9
-        },
-        "len": 9
-      },
-      "returns": {
-        "checksum": 152961502
-      }
-    },
-    {
-      "name": "wikipedia",
-      "buffers": {
-        "buf": "57696b697065646961"
-      },
-      "params": {
-        "buf": {
-          "buffer": "buf",
-          "offset": 0,
-          "len": 9
-        },
-        "len": 9
-      },
-      "returns": {
-        "checksum": 300286872
+        "hash": 2047574606
       }
     },
     {
@@ -100,7 +100,7 @@
         "len": 7
       },
       "returns": {
-        "checksum": 109970176
+        "hash": 132047284
       }
     }
   ]

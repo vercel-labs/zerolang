@@ -12,12 +12,12 @@ import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
 const HASH_BUNDLES = [
   "hash/djb2_64@0.0.0",
-  "hash/adler32@0.0.0",
+  "hash/fnv1a_32@0.0.0",
   "hash/crc32_ieee@0.0.0",
   "hash/crc32c@0.0.0",
   "hash/murmur3_fmix64@0.0.0",
   "hash-arm64/djb2_64@0.0.0",
-  "hash-arm64/adler32@0.0.0",
+  "hash-arm64/fnv1a_32@0.0.0",
   "hash-arm64/crc32_ieee@0.0.0",
   "hash-arm64/crc32c@0.0.0",
   "hash-arm64/murmur3_fmix64@0.0.0",
