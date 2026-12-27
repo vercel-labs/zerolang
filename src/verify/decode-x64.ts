@@ -1357,7 +1357,10 @@ function decodeXaddCmpxchg(
     reads.push(normalizeReg(rmOperand));
     writes.push(normalizeReg(rmOperand));
   }
-  writes.push(normalizeReg(regOperand));
+  // `xadd` swaps its operands, so the source register receives the destination's old value.
+  // `cmpxchg` does not: the source register keeps its whole value (a 32-bit form does not even
+  // zero-extend it), and only the destination and RAX change.
+  if (isXadd) writes.push(normalizeReg(regOperand));
   for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
   if (isXadd) {
     return readableInsn(offset, cur, "xadd", {

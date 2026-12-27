@@ -169,3 +169,25 @@ test("x86-64 +atomic fails closed on missing feature, unaligned address, read-on
   const havocRes = verifyLeaf(havocLeak, atomicV2, null, rw8);
   assert.equal(havocRes.ok, false, "lock xadd result must be widened to unknown before indexing");
 });
+
+test("cmpxchg leaves its source register whole, so an index built from it cannot look bounded", () => {
+  const contract = makeBufContract({ access: "readwrite", align: 4, spanBytes: 8 });
+  const profile = profileById("zerolang-func-v2+atomic");
+  assert.ok(profile !== null, "atomic profile must exist");
+  if (profile === null) return;
+
+  // mov rcx, 0x1_0000_0000   ; the low 32 bits are zero, the upper half is not
+  // lock cmpxchg [rdi], ecx  ; 32-bit source: ecx is an operand, never written
+  // mov al, [rdi + rcx]      ; the same register indexes the 8-byte buffer
+  // ret
+  const bytes = hexBytes("48 b9 00 00 00 00 01 00 00 00 f0 0f b1 0f 8a 04 0f c3");
+  const res = verifyLeaf(bytes, profile, null, contract);
+  assert.equal(res.ok, false, "an index carrying the source register's upper bits must not look bounded");
+  assert.match(res.code, /memory|bounds|read/);
+
+  // Control: the same program with a source register whose value fits the buffer verifies, so the
+  // refusal above is about the 32-bit form leaving the register alone, not about cmpxchg itself.
+  const narrow = hexBytes("48 c7 c1 00 00 00 00 f0 0f b1 0f 8a 04 0f c3");
+  const okRes = verifyLeaf(narrow, profile, null, contract);
+  assert.equal(okRes.ok, true, okRes.code + ": " + okRes.message);
+});
