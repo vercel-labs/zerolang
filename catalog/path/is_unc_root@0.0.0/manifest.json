@@ -3,13 +3,13 @@
   "id": "path/is_unc_root",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:2c41d73d319b6a71bbc771f65a452043a2162a2af3a304318e22ae001533ff62",
+    "contract.json": "sha256:db30a65a18d0d7edc0828c48b2273344e94f3c3578ff7eb68cf6380d0d7dafeb",
     "intent.md": "sha256:e3f58f4adfd8ff4aeca6498b0013c3fd1d20b9aefaf16f81f91d62622b673c18",
-    "tests/public.json": "sha256:ecd12085a0a383e9f5ad807e80fab3d12e8e09b2e35095c95592c3a16d15c254",
-    "x86_64/code.hex": "sha256:6d4964ab6798949cc8282adad355b95a989472d8b5028c549e7618fe4969ce5e",
+    "tests/public.json": "sha256:2386e304f7eb23d3b1af3c683570092cd0db0fdc3bfbb3398b37e2b986bd06bb",
+    "x86_64/code.hex": "sha256:f8c79b7dcd3f82d3bbf0bdf371edc704c1879181f8030737f7298af6a078181f",
     "x86_64/convention.md": "sha256:0c84ad9267cb88ced0ded0c6b3179b1c93bb6fb6d8fa7168ca01ccb750a60bf6",
-    "x86_64/proof-card.md": "sha256:b605e8d3d703caff612e360fe732826fade0ca244ef6fc4d5ef3249c4316286a"
+    "x86_64/proof-card.md": "sha256:721a4c4a17758847abc305fe425a99c010b11f84aee86301aed0fce6dbe7fc16"
   },
-  "bundle_digest": "sha256:1cc17d56ff6797494366e9996ade2510f1f17f3f5bb86146e901f486a442f412",
-  "tests_digest": "sha256:6f7af036d65ae79d4d60437a5f9c9fd24f6cdfa443cb312549ad6d5f6141111f"
+  "bundle_digest": "sha256:c744dc2851c1346331690f297c9af8e815d76254a29d6e7588cef43fe929257d",
+  "tests_digest": "sha256:f5a3c4b49181446ed731b1b5d94cd8cc8121f3d0eb55b95a938cb39c05b3931a"
 }

@@ -187,6 +187,40 @@
       "returns": {
         "is_unc": 0
       }
+    },
+    {
+      "name": "nul_in_share_tail",
+      "buffers": {
+        "path": "5c5c7372765c73680078"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "is_unc": 0
+      }
+    },
+    {
+      "name": "nul_trailing",
+      "buffers": {
+        "path": "2f2f686f73742f736861726500"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "is_unc": 0
+      }
     }
   ]
 }

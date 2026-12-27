@@ -5,12 +5,12 @@
   "version": "0.0.0",
   "files": {
     "aarch64/convention.md": "sha256:ad21140a035e6f24f872d6d028e394aa5158463647dc76a8412267c7ba471139",
-    "aarch64/proof-card.md": "sha256:594e0d15d7d23fabec155fff70e7c0ab8bbde3b5a9e89e9364ed49f059e5b831",
-    "contract.json": "sha256:1fb10e1e4a28730efbf03059cdc42a890218f731b3fe90065ccdab836284ee32",
+    "aarch64/proof-card.md": "sha256:93db67a7ec4cd6004cb9be1becc8d734f82783f9648e2b890f6b3a491a339e20",
+    "contract.json": "sha256:dbfa635470168a3023b14066ec2488d1f85617631ca02ac56e8dd47359f0de9c",
     "intent.md": "sha256:a23f20a443d089976a2b9fef6ba757733e70457c824054a4d5269f70fbf4ae66",
-    "src/aarch64/is_unc_root.hex": "sha256:8edfc7927ade1130c2c92d64eca7590fa6ff254d706149fa9bd034f306b91058",
-    "tests/public.json": "sha256:ecd12085a0a383e9f5ad807e80fab3d12e8e09b2e35095c95592c3a16d15c254"
+    "src/aarch64/is_unc_root.hex": "sha256:677a0ee2c756493223479c7f0812ca35e0523f16e164c587ecce5378ccc02e96",
+    "tests/public.json": "sha256:2386e304f7eb23d3b1af3c683570092cd0db0fdc3bfbb3398b37e2b986bd06bb"
   },
-  "bundle_digest": "sha256:f7f75f673c2e2fdafcc50816e1e3024228aa9c8256e43b2375785c14edec7952",
-  "tests_digest": "sha256:6f7af036d65ae79d4d60437a5f9c9fd24f6cdfa443cb312549ad6d5f6141111f"
+  "bundle_digest": "sha256:b8cf44417bfae8a4b1201b8b7fa080a00ca9a1fafcf87fc5d1f1d5ec68483f3f",
+  "tests_digest": "sha256:f5a3c4b49181446ed731b1b5d94cd8cc8121f3d0eb55b95a938cb39c05b3931a"
 }
