@@ -63,6 +63,36 @@ export {
 } from "./apps-gate.ts";
 
 export {
+  GPU_BUF_USAGE,
+  GPU_BUILTIN_PIPE,
+  GPU_CMD,
+  GPU_CMD_STREAM_HEADER_BYTES,
+  GPU_CMD_STREAM_MAGIC,
+  GPU_ERR,
+  GPU_LIMITS,
+  GPU_PIPE_KIND,
+  GPU_TEX_FMT,
+  GPU_V1_PROFILE_ID,
+  GPU_V1_REQUIRES,
+  GPU_V1_SEMANTICS_REV,
+  GPU_V1_SLOT_COUNT,
+  GPU_V1_SLOT_END,
+  GPU_V1_SLOT_START,
+  GPU_WIRE_SIZES,
+  GpuCommandStreamBuilder,
+  GpuNullBackend,
+  HOST_GPU_V1_SLOTS,
+  computeGpuV1ExtensionDigest,
+  validateGpuCommandStream,
+  type GpuCommandSummary,
+  type GpuResourceKind,
+  type GpuResourceState,
+  type GpuStreamValidationResult,
+  type GpuSubmitOutcome,
+  type GpuValidationOptions,
+} from "./gpu-v1.ts";
+
+export {
   PORTABLE_RECEIPT_SCHEMA,
   VERIFIED_SUBJECT_SCHEMA,
   canonicalizeHostSlots,
