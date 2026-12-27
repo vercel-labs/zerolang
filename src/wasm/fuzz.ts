@@ -565,12 +565,16 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   try {
     const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null });
     if (!probe.ok && !(probeWasi.host !== null && probeWasi.host.exited)) {
-      return {
-        kind: "refusal",
-        code: probe.trap !== null ? "trapped" : "instantiate-error",
-        detail: probe.detail,
-        status: 1,
-      };
+      // If a WASI module's (start) function trapped on empty stdin, let the fuzz loop
+      // record and shrink the crashing input instead of aborting up-front with a refusal.
+      if (!(probeWasi.host !== null && probe.trap !== null)) {
+        return {
+          kind: "refusal",
+          code: probe.trap !== null ? "trapped" : "instantiate-error",
+          detail: probe.detail,
+          status: 1,
+        };
+      }
     }
   } finally {
     if (probeWasi.host !== null) {
