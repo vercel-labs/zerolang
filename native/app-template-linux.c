@@ -512,15 +512,26 @@ int main(void) {
         return 3;
     }
 
+    /* The exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`, 64 B):
+     * +0 abi_version (u32) and +4 flags (u32), +8 argc, +16 argv, +24 envc,
+     * +32 envp, +40 scratch_ptr, +48 scratch_len, +56 reserved. The verifier
+     * reads +40 and +48 as the writable scratch region, so nothing else is
+     * written there. */
+    uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
-    ctx64[0] = 1ULL;                         /* abi_version */
-    ctx64[1] = 0ULL;                         /* argc */
-    ctx64[2] = 0ULL;                         /* argv */
-    ctx64[3] = (uint64_t)(uintptr_t)scratch_va;
-    ctx64[4] = ZL_SCRATCH_BYTES;
-    ctx64[5] = g_slot_mask;
-    ctx64[6] = 1ULL;                         /* os_id = Linux */
-    ctx64[7] = (uint64_t)(uintptr_t)rodata_va;
+    ctx32[0] = 1U;                              /* +0: abi_version */
+    ctx32[1] = 0U;                              /* +4: flags */
+    ctx64[1] = 0ULL;                            /* +8: argc */
+    ctx64[2] = 0ULL;                            /* +16: argv */
+    ctx64[3] = 0ULL;                            /* +24: envc */
+    ctx64[4] = 0ULL;                            /* +32: envp */
+    ctx64[5] = (uint64_t)(uintptr_t)scratch_va; /* +40: scratch_ptr */
+    ctx64[6] = ZL_SCRATCH_BYTES;                /* +48: scratch_len */
+    ctx64[7] = 0ULL;                            /* +56: reserved */
+    /* The capability mask and the OS id ride in the 64..127 profile extension
+     * area, clear of HostAppInfo: +104 and +112. */
+    ctx64[13] = g_slot_mask;                    /* +104: capability mask */
+    ctx64[14] = 1ULL;                           /* +112: os_id = Linux */
     /* HostAppInfo at ctx+128: dpi_scale_milli=1000, refresh_mhz=60000, audio_rate=48000 */
     uint32_t *app32 = (uint32_t *)(ctx_page + 128);
     app32[0] = 1U;     /* app_abi_version */

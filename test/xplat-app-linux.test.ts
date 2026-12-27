@@ -8,6 +8,8 @@ import { join, resolve } from "node:path";
 
 import {
   APP_PAYLOAD_MAX_CORE_BYTES,
+  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
+  HOST_CONTEXT_LAYOUT,
   packAppPayloadV1,
   verifyAppPayloadV1,
   slotOffset,
@@ -169,5 +171,54 @@ test("native/app-template-linux.c compiles cleanly with -Werror, refuses unpinne
     assert.equal(badRun.status, 2, `tampered payload must fail closed with exit 2, got ${String(badRun.status)}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the Linux app template writes the shared HostContext layout, with the capability mask out of the verifier's scratch fields", () => {
+  const src = readFileSync(resolve(ROOT, "native/app-template-linux.c"), "utf8");
+  // The verifier reads these two offsets as the writable scratch region (write-safety.ts,
+  // `HOST_CONTEXT_LAYOUT`): a template that writes anything else there hands the guest a
+  // scratch pointer and length the verifier never proved.
+  assert.equal(HOST_CONTEXT_LAYOUT.scratchPtrOffset, 40, "scratch_ptr stays at the shared +40");
+  assert.equal(HOST_CONTEXT_LAYOUT.scratchLenOffset, 48, "scratch_len stays at the shared +48");
+  const ptrIndex = HOST_CONTEXT_LAYOUT.scratchPtrOffset / 8;
+  const lenIndex = HOST_CONTEXT_LAYOUT.scratchLenOffset / 8;
+  assert.ok(
+    src.includes(`ctx64[${String(ptrIndex)}] = (uint64_t)(uintptr_t)scratch_va;`),
+    "must write the real scratch pointer at the shared scratch_ptr offset",
+  );
+  assert.ok(
+    src.includes(`ctx64[${String(lenIndex)}] = ZL_SCRATCH_BYTES;`),
+    "must write the real scratch length at the shared scratch_len offset",
+  );
+  // Negative: the capability mask and the OS id are not this region's to use.
+  assert.equal(
+    src.includes(`ctx64[${String(ptrIndex)}] = g_slot_mask;`),
+    false,
+    "must not write the capability mask where the verifier reads scratch_ptr",
+  );
+  assert.equal(
+    src.includes(`ctx64[${String(lenIndex)}] = 1ULL;`),
+    false,
+    "must not write an OS id where the verifier reads scratch_len",
+  );
+  // They live in the profile extension area instead, clear of HostAppInfo and of the
+  // 64-byte base layout.
+  const maskIndex = 13;
+  const osIdIndex = 14;
+  assert.ok(
+    maskIndex * 8 >= 64 && maskIndex * 8 < HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
+    "capability mask must sit inside the 64..127 profile extension area",
+  );
+  assert.ok(
+    osIdIndex * 8 >= 64 && osIdIndex * 8 < HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
+    "OS id must sit inside the 64..127 profile extension area",
+  );
+  assert.ok(src.includes(`ctx64[${String(maskIndex)}] = g_slot_mask;`), "capability mask at +104");
+  assert.ok(src.includes(`ctx64[${String(osIdIndex)}] = 1ULL;`), "OS id at +112");
+  // The scalar host-abi fields the template does not use stay zero rather than carrying
+  // a pointer or a length.
+  for (const index of [3, 4, 7]) {
+    assert.ok(src.includes(`ctx64[${String(index)}] = 0ULL;`), `ctx64[${String(index)}] must stay zero`);
   }
 });
