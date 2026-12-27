@@ -177,9 +177,10 @@ function lineNumberAt(text: string, offset: number): number {
   return line;
 }
 
-const PROCESS_ENV_RE = /\bprocess\s*\.\s*env\b/g;
-const LITERAL_BRACKET_RE = /^\s*\[\s*["']([^"']+)["']\s*\]/;
-const LITERAL_DOT_RE = /^\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)/;
+const PROCESS_ENV_RE =
+  /\bprocess(?:\s*\??\.\s*env\b|\s*(?:\?\.)?\s*\[\s*["'`]env["'`]\s*\])/g;
+const LITERAL_BRACKET_RE = /^\s*(?:\?\.)?\s*\[\s*["'`]([^"'`]+)["'`]\s*\]/;
+const LITERAL_DOT_RE = /^\s*\??\.\s*([A-Za-z_$][A-Za-z0-9_$]*)/;
 
 export function checkEnvLedger(root: string = DEFAULT_ROOT): EnvLedgerReport {
   const srcDir = resolve(root, "src");

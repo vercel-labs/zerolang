@@ -76,6 +76,27 @@ test("check-env-ledger negative controls fail closed on unlisted and unallowlist
     assert.equal(r4.ok, false);
     assert.ok(r4.violations.some((v) => v.rule === "unallowlisted-dynamic-env"));
 
+    // 4b. Computed `process["env"]` and optional-chain `process?.env` accesses MUST fail closed.
+    const r4bDir = join(work, "computed-and-optional-chain");
+    mkdirSync(join(r4bDir, "src", "cli"), { recursive: true });
+    writeFileSync(
+      join(r4bDir, "src", "cli", "rogue-chain.ts"),
+      [
+        'export const a = process["env"].ZERO_UNLISTED_A;',
+        'export const b = process?.env.ZERO_UNLISTED_B;',
+        'export const c = process?.["env"]?.["ZERO_UNLISTED_C"];',
+        'export function d(k: string) { return process["env"][k]; }',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const r4b = checkEnvLedger(r4bDir);
+    assert.equal(r4b.ok, false);
+    assert.ok(r4b.violations.some((v) => v.rule === "unlisted-env-var" && v.message.includes("ZERO_UNLISTED_A")));
+    assert.ok(r4b.violations.some((v) => v.rule === "unlisted-env-var" && v.message.includes("ZERO_UNLISTED_B")));
+    assert.ok(r4b.violations.some((v) => v.rule === "unlisted-env-var" && v.message.includes("ZERO_UNLISTED_C")));
+    assert.ok(r4b.violations.some((v) => v.rule === "unallowlisted-dynamic-env"));
+
     // 5. CLI exits 1 on violation.
     const cliBad = spawnSync(process.execPath, [join(ROOT, "scripts", "check-env-ledger.ts"), "--root", r1Dir], {
       encoding: "utf8",
