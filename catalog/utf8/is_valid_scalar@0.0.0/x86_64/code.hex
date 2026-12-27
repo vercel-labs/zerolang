@@ -1,0 +1,14 @@
+; utf8/is_valid_scalar (linux-x86_64, zerolang-leaf-v1)
+; rdi = cp (u32) -> rax = 1 if valid Unicode scalar (<= 0x10ffff and not 0xd800..0xdfff), else 0
+0000: 89 f8          ; mov eax, edi
+0002: c1 e8 10       ; shr eax, 0x10
+0005: 83 f8 10       ; cmp eax, 0x10
+0008: 77 10          ; ja 0x1a
+000a: 89 f8          ; mov eax, edi
+000c: c1 e8 0b       ; shr eax, 0xb
+000f: 83 f8 1b       ; cmp eax, 0x1b
+0012: 74 06          ; je 0x1a
+0014: b8 01 00 00 00 ; mov eax, 1
+0019: c3             ; ret
+001a: 31 c0          ; xor eax, eax
+001c: c3             ; ret
