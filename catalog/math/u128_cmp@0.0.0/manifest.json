@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/u128_cmp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:090e0629fe8ec064120d7b4eab2121b73ef62a2f360e51f0f4c6e7a333eab47f",
+    "intent.md": "sha256:a357ee865576edb1b5a01499271af6a89c4689a5bd4d2f44d7c18afacc6e3fd6",
+    "tests/public.json": "sha256:cc876c345d706580cbc9358daaa4a89509f6aef1d20659e0fa06d85cded50fea",
+    "x86_64/code.hex": "sha256:2c2c4ab0cf899ac70f199755d20f4890339aab24203fea8990eb128be7680d8a",
+    "x86_64/convention.md": "sha256:b3c35b77a84730d5813be6de28842f6de714b6dab63bfd080b119d0ff62ce2a8",
+    "x86_64/proof-card.md": "sha256:5b92554c5e36f7a2fcc9a29f881672302434c5d45557da488f92fabff891986e"
+  },
+  "bundle_digest": "sha256:9bf91d4de5c6461cbeee6bceb164ff9cce62c31fc72e89646a888a1628662f1e",
+  "tests_digest": "sha256:297df97d1a67c3ae07f432786c36cd8a2d6f1201f72130d2bf11e9ea0aac3b6e"
+}

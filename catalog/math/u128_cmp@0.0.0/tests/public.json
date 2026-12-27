@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "equal_zero",
+      "buffers": {
+        "a": "00000000000000000000000000000000",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": 0
+      }
+    },
+    {
+      "name": "equal_max",
+      "buffers": {
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": 0
+      }
+    },
+    {
+      "name": "hi_lt",
+      "buffers": {
+        "a": "ffffffffffffffff0100000000000000",
+        "b": "00000000000000000200000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": -1
+      }
+    },
+    {
+      "name": "hi_gt_unsigned_sign_bit",
+      "buffers": {
+        "a": "00000000000000000000000000000080",
+        "b": "ffffffffffffffffffffffffffffff7f"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": 1
+      }
+    },
+    {
+      "name": "same_hi_lo_lt",
+      "buffers": {
+        "a": "0a000000000000000500000000000000",
+        "b": "0b000000000000000500000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": -1
+      }
+    },
+    {
+      "name": "same_hi_lo_gt",
+      "buffers": {
+        "a": "00000000000000800500000000000000",
+        "b": "ffffffffffffff7f0500000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ord": 1
+      }
+    }
+  ]
+}
