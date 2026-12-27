@@ -1137,6 +1137,11 @@ catalog/<group>/<name>@<version>/
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
+A command that needs the catalog and has no catalog root it may use prints
+`{"ok":false,"code":"catalog-unavailable","message":<text>}` on stdout and exits 1. That covers
+a refused `ZERO_CATALOG_DIR`, discovery that finds only untrusted directories, and Windows
+without `--catalog-dir` or `ZERO_CATALOG_DIR`, where automatic discovery is disabled.
+
 `zero catalog search` and `zero catalog show` read a bundle's metadata without trusting it:
 every bundle a search returns, and the bundle a show reports, is revalidated against its
 sealed digests first, so a tampered bundle is `catalog-digest-mismatch` rather than a match.
@@ -1221,7 +1226,7 @@ apply:
 `label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
-`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`catalog-digest-mismatch`, `catalog-unavailable`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`,

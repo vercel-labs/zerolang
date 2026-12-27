@@ -133,6 +133,7 @@ caller runs with a contract attached.
 | `store-unavailable` | <Num>1</Num> | The revision store cannot be opened or written |
 | `range-occupied` | <Num>1</Num> | `catalog place` names a range that already holds bytes, or a byte in its unused part is not `0xCC` |
 | `bundle-unknown` | <Num>1</Num> | A range places a bundle the catalog in this checkout does not hold |
+| `catalog-unavailable` | <Num>1</Num> | The command needs the catalog and no catalog root may be used: `ZERO_CATALOG_DIR` is refused, discovery finds only untrusted directories, or neither `--catalog-dir` nor `ZERO_CATALOG_DIR` is set on Windows |
 | `suite-invalid` | <Num>1</Num> | `tests/public.json` is not valid JSON or breaks the case schema |
 | `case-invalid` | <Num>1</Num> | One case has a bad `stdin_hex`, `stdout`, `exit`, or limit |
 | `host-unavailable` | <Num>1</Num> | The host cannot build the helper, give the guest its namespaces, or deny it the host file system, so the case never ran |

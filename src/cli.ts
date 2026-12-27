@@ -7,6 +7,7 @@
  * the registry does not hold, and checks the experimental commands before the evaluator
  * and the project tool.
  */
+import { CatalogRootError } from "./catalog/root-error.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { maybeRunCommandHelp } from "./cli/command-help.ts";
 import {
@@ -218,7 +219,13 @@ async function main(): Promise<void> {
     process.stderr.write(prepared.error + "\n");
     process.exitCode = EXPERIMENTAL_USAGE_STATUS;
   } else {
-    process.exitCode = await dispatch(prepared.argv, prepared.features);
+    try {
+      process.exitCode = await dispatch(prepared.argv, prepared.features);
+    } catch (err) {
+      if (!(err instanceof CatalogRootError)) throw err;
+      process.stdout.write(JSON.stringify({ ok: false, code: "catalog-unavailable", message: err.message }) + "\n");
+      process.exitCode = 1;
+    }
   }
 }
 

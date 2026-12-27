@@ -37,6 +37,7 @@ import {
   validateDepsManifest,
   type CatalogDepEntry,
 } from "./deps.ts";
+import { CatalogRootError } from "./root-error.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 import { verifyContractBytes } from "./verify.ts";
@@ -532,7 +533,7 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
           absReal === wsReal ||
           absReal.startsWith(wsReal + sep)
         ) {
-          throw new Error(
+          throw new CatalogRootError(
             `refusing untrusted ZERO_CATALOG_DIR inside workspace directory: ${abs}`,
           );
         }
@@ -541,25 +542,25 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
     try {
       const lst = lstatSync(abs);
       if (lst.isSymbolicLink()) {
-        throw new Error(`refusing symlinked ZERO_CATALOG_DIR: ${abs}`);
+        throw new CatalogRootError(`refusing symlinked ZERO_CATALOG_DIR: ${abs}`);
       }
       const effPlatform =
         opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
       if (effPlatform !== "win32" && typeof process.getuid === "function") {
         const myUid = process.getuid();
         if (lst.uid !== myUid && lst.uid !== 0) {
-          throw new Error(
+          throw new CatalogRootError(
             `refusing untrusted ZERO_CATALOG_DIR owned by uid ${String(lst.uid)}: ${abs}`,
           );
         }
         if ((lst.mode & 0o022) !== 0) {
-          throw new Error(
+          throw new CatalogRootError(
             `refusing group- or world-writable ZERO_CATALOG_DIR (mode 0${(lst.mode & 0o7777).toString(8)}): ${abs}`,
           );
         }
       }
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith("refusing ")) {
+      if (err instanceof CatalogRootError) {
         throw err;
       }
       // Non-existent ZERO_CATALOG_DIR still returns `abs` so callers fail closed downstream with empty/missing catalog.
@@ -597,7 +598,7 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
 
   const platform = opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
   if (platform === "win32") {
-    throw new Error(
+    throw new CatalogRootError(
       "automatic catalog discovery is disabled on Windows because POSIX ownership/permission checks are unavailable; pass --catalog-dir or set ZERO_CATALOG_DIR to select a catalog explicitly",
     );
   }
@@ -642,7 +643,7 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
   }
 
   if (rejectedKeys.size > 0) {
-    throw new Error(
+    throw new CatalogRootError(
       "no trusted routine catalog found: all discovered catalog directories were rejected as untrusted on POSIX (" +
         rejectedSummaries.join("; ") +
         "); pass --catalog-dir or ZERO_CATALOG_DIR to select a catalog explicitly",

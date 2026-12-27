@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { resolveCatalogRoot } from "../src/catalog/place.ts";
+import { cli, ROOT } from "./harness.ts";
 
 test("resolveCatalogRoot refuses symlinked, group/world-writable, or MCP-workspace ZERO_CATALOG_DIR overrides", () => {
   const work = mkdtempSync(join(tmpdir(), "zerolang-cat-guard-"));
@@ -67,6 +69,66 @@ test("resolveCatalogRoot refuses symlinked, group/world-writable, or MCP-workspa
   } finally {
     if (prevMcpWs === undefined) delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
     else process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = prevMcpWs;
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("commands that need the catalog report an unusable catalog root as a catalog-unavailable refusal", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-cat-refusal-"));
+  try {
+    const zero = cli();
+    const project = join(work, "project");
+    const planted = join(work, "catalog");
+    mkdirSync(planted, { mode: 0o700 });
+    const elf = join(work, "app");
+    writeFileSync(elf, "not an elf", "utf8");
+
+    const run = (args: readonly string[], env: Record<string, string>): { status: number | null; stdout: string; stderr: string } => {
+      const childEnv: Record<string, string | undefined> = { ...process.env, ...env };
+      if (env["ZERO_CATALOG_DIR"] === undefined) delete childEnv["ZERO_CATALOG_DIR"];
+      const res = spawnSync(zero.file, [...zero.prefix, ...args], { cwd: ROOT, encoding: "utf8", env: childEnv });
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+    };
+    assert.equal(run(["new", project], {}).status, 0);
+
+    const commands: readonly (readonly string[])[] = [
+      ["verify", "--project", project],
+      ["verify-elf", "--elf", elf, "--project", project],
+      ["catalog", "search", "--q", "crc"],
+      ["catalog", "show", "--id", "core/crc32"],
+    ];
+    const refusals: { env: Record<string, string>; message: RegExp }[] = [
+      {
+        env: { ZERO_CATALOG_DIR: planted, ZERO_MCP_WORKSPACE_DIR: work },
+        message: /^refusing untrusted ZERO_CATALOG_DIR inside workspace directory/,
+      },
+    ];
+    // Windows has no automatic discovery, so an unset ZERO_CATALOG_DIR is refused there.
+    if (process.platform === "win32") {
+      refusals.push({ env: {}, message: /^automatic catalog discovery is disabled on Windows/ });
+    }
+    for (const refusal of refusals) {
+      for (const args of commands) {
+        const res = run(args, refusal.env);
+        const label = args.slice(0, 2).join(" ");
+        assert.equal(res.stderr, "", label);
+        assert.equal(res.status, 1, label);
+        const report = JSON.parse(res.stdout) as Record<string, unknown>;
+        assert.equal(report["ok"], false, label);
+        assert.equal(report["code"], "catalog-unavailable", label);
+        assert.match(String(report["message"]), refusal.message, label);
+      }
+    }
+
+    // Positive control: a catalog root the commands may use is searched as before.
+    const searched = run(["catalog", "search", "--q", "crc"], {
+      ZERO_CATALOG_DIR: planted,
+      ZERO_MCP_WORKSPACE_DIR: "",
+      ZEROLANG_MCP_WORKSPACE_DIR: "",
+    });
+    assert.equal(searched.status, 0, searched.stderr);
+    assert.equal((JSON.parse(searched.stdout) as Record<string, unknown>)["ok"], true);
+  } finally {
     rmSync(work, { recursive: true, force: true });
   }
 });
