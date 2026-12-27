@@ -1,0 +1,34 @@
+; sql/ident_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if non-empty unquoted SQL identifier ([A-Za-z_][A-Za-z0-9_$]*), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 4d          ; jz fail
+0005: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
+0008: 89 ca          ; mov edx, ecx
+000a: 83 ca 20       ; or edx, 0x20
+000d: 83 ea 61       ; sub edx, 0x61
+0010: 83 fa 19       ; cmp edx, 25
+0013: 76 05          ; jbe start_ok
+0015: 83 f9 5f       ; cmp ecx, 0x5f
+0018: 75 38          ; jne fail
+001a: b8 01 00 00 00 ; start_ok: mov eax, 1
+001f: 48 39 f0       ; loop: cmp rax, rsi
+0022: 73 28          ; jae ok
+0024: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+0028: 89 ca          ; mov edx, ecx
+002a: 83 ca 20       ; or edx, 0x20
+002d: 83 ea 61       ; sub edx, 0x61
+0030: 83 fa 19       ; cmp edx, 25
+0033: 76 12          ; jbe next
+0035: 8d 51 d0       ; lea edx, [rcx - 0x30]
+0038: 83 fa 09       ; cmp edx, 9
+003b: 76 0a          ; jbe next
+003d: 83 f9 5f       ; cmp ecx, 0x5f
+0040: 74 05          ; je next
+0042: 83 f9 24       ; cmp ecx, 0x24
+0045: 75 0b          ; jne fail
+0047: 48 ff c0       ; next: inc rax
+004a: eb d3          ; jmp loop
+004c: b8 01 00 00 00 ; ok: mov eax, 1
+0051: c3             ; ret
+0052: 31 c0          ; fail: xor eax, eax
+0054: c3             ; ret

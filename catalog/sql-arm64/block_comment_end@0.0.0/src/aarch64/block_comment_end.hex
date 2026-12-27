@@ -1,0 +1,27 @@
+; sql-arm64/block_comment_end (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = total byte length of SQL "/*...*/" block comment including "*/" (4..len), or -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: c3 02 00 54  ; b.lo fail
+0008: 03 00 40 79  ; ldrh w3, [x0, #0]
+000c: e4 45 85 52  ; movz w4, #0x2a2f
+0010: 7f 00 04 6b  ; cmp w3, w4
+0014: 41 02 00 54  ; b.ne fail
+0018: 42 00 80 d2  ; movz x2, #2
+001c: 04 00 80 d2  ; movz x4, #0
+0020: 5f 00 01 eb  ; loop: cmp x2, x1
+0024: c2 01 00 54  ; b.hs fail
+0028: 03 68 62 38  ; ldrb w3, [x0, x2]
+002c: 7f a8 00 71  ; cmp w3, #0x2a
+0030: 61 00 00 54  ; b.ne not_star
+0034: 24 00 80 d2  ; movz x4, #1
+0038: 07 00 00 14  ; b next
+003c: 7f bc 00 71  ; not_star: cmp w3, #0x2f
+0040: 81 00 00 54  ; b.ne clear
+0044: 64 00 00 b4  ; cbz x4, clear
+0048: 40 04 00 91  ; add x0, x2, #1
+004c: c0 03 5f d6  ; ret
+0050: 04 00 80 d2  ; clear: movz x4, #0
+0054: 42 04 00 91  ; next: add x2, x2, #1
+0058: f2 ff ff 17  ; b loop
+005c: 00 00 80 92  ; fail: movn x0, #0
+0060: c0 03 5f d6  ; ret

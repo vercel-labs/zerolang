@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "comment_len": 0
+      }
+    },
+    {
+      "name": "single_dash",
+      "buffers": {
+        "buf": "2d31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "comment_len": 0
+      }
+    },
+    {
+      "name": "just_dashes",
+      "buffers": {
+        "buf": "2d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "comment_len": 2
+      }
+    },
+    {
+      "name": "before_lf",
+      "buffers": {
+        "buf": "2d2d20636f6d6d656e740a53454c4543542031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "comment_len": 10
+      }
+    },
+    {
+      "name": "before_crlf",
+      "buffers": {
+        "buf": "2d2d20636f6d6d656e740d0a53454c4543542031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "comment_len": 10
+      }
+    },
+    {
+      "name": "to_eof",
+      "buffers": {
+        "buf": "2d2d20656e64206f662066696c65"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "comment_len": 14
+      }
+    },
+    {
+      "name": "not_comment",
+      "buffers": {
+        "buf": "53454c4543542031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "comment_len": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sql-arm64/double_quote_end",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:6377ed1c2ad43e5ffa489c584504027c7680063f0ff2d0fe33a8043583256919",
+    "aarch64/proof-card.md": "sha256:e119822914565df4da15dc88cc5f91f8e17a2200a80e2e889d2cd13c4e2376f6",
+    "contract.json": "sha256:441024dd9c4f15b22a9dbb992ae835d5a350675ccfcfe00eeabff9a39d5dbe36",
+    "intent.md": "sha256:35cc4fe387a4ca44e1396d52da5f4dc00d3cd151f95186f1b6d150be6b93a78d",
+    "src/aarch64/double_quote_end.hex": "sha256:0d3870b180e7a980b86a3e958c0b38b0e28fceb214fffc1e8ff46ad2f3b500ed",
+    "tests/public.json": "sha256:4db636cbc6ed1becfdf9ac8764e5ddd5066b0c3e7a354ac0c1e2f517f4cb8631"
+  },
+  "bundle_digest": "sha256:982ea7e90f90c1f14680534d8c768ccec73b382e88f363295bc5899d516b05b9",
+  "tests_digest": "sha256:4f456a53d90fe1c979308c868aca9f76d02d4b7765b71590dd77b6c6e2a20740"
+}

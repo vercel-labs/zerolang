@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "buf": "53454c454354203f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 7
+      }
+    },
+    {
+      "name": "skip_quoted_qmark",
+      "buffers": {
+        "buf": "574845524520613d273f2720414e4420623d3f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "off": 18
+      }
+    },
+    {
+      "name": "skip_escaped_quote_qmark",
+      "buffers": {
+        "buf": "574845524520613d2769742727733f2720414e4420623d3f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "off": 23
+      }
+    },
+    {
+      "name": "only_quoted_qmark",
+      "buffers": {
+        "buf": "53454c4543542027776861743f27"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "first_byte_qmark",
+      "buffers": {
+        "buf": "3f202b2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_qmark",
+      "buffers": {
+        "buf": "53454c4543542031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": -1
+      }
+    }
+  ]
+}
