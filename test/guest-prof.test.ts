@@ -276,3 +276,99 @@ test("P3.4 Linux native guest-prof smoke and security isolation parity (clone, o
     `net-enabled small budget must fail closed, got: ${netSmallRes.error}`,
   );
 });
+
+test("security review: native guest-prof counts anonymous socketpairs in socket-memory reservation", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    t.skip("native Linux x86-64 guest-prof test runs on linux/x64");
+    return;
+  }
+  const profBin = guestProfBinaryPath();
+  if (profBin === "") {
+    t.skip("dist/guest-prof not built in this environment");
+    return;
+  }
+  const x64Exit0 = [0x31, 0xff, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05];
+  const elf = buildMinimalElf64(62, x64Exit0);
+  const spSmallRes = runGuestProf({
+    elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "socketpair,exit_group",
+    limits: { rssBytes: 6 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+  });
+  assert.equal(spSmallRes.ok, false);
+  assert.equal(
+    spSmallRes.error,
+    "memory-limit-exceeded",
+    `socketpair native profiler guest with 6 MiB rssBytes must fail closed with memory-limit-exceeded, got: ${spSmallRes.error} (${spSmallRes.detail})`,
+  );
+});
+
+test("security review: AArch64 emulator profiling enforces configured cpuMs ceiling like x86-64", () => {
+  // Finite AArch64 loop: movz x0, #0x1e, lsl #16 (~1.97M iters, ~3.93M insns < MAX_INSNS);
+  // subs x0, x0, #1; b.ne -4; movz x8, #94 (exit_group); svc #0
+  const arm64Spin = [
+    0xc0, 0x03, 0xa0, 0xd2, // movz x0, #0x1e, lsl #16
+    0x00, 0x04, 0x00, 0xf1, // subs x0, x0, #1
+    0xe1, 0xff, 0xff, 0x54, // b.ne -4
+    0xc8, 0x0b, 0x80, 0xd2, // movz x8, #94 (exit_group)
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ];
+  const elf = buildMinimalElf64(183, arm64Spin);
+
+  // Tight CPU budget (5 ms) with generous wall timeout (30 s): must stop with outcome "timeout" and SIGXCPU (24).
+  const cpuHit = runGuestProf({
+    elf,
+    targetArch: "linux-aarch64",
+    allowSyscalls: "exit_group",
+    limits: { timeoutMs: 30_000, cpuMs: 5 },
+    sampleEvery: 64,
+  });
+  assert.equal(cpuHit.ok, false, "AArch64 profiling must enforce cpuMs ceiling");
+  assert.equal(cpuHit.outcome, "timeout");
+  assert.equal(cpuHit.signal, 24, "AArch64 CPU-time expiry should report SIGXCPU (24) matching x86-64");
+
+  // Positive control: generous cpuMs allows the same loop to complete normally.
+  const cpuOk = runGuestProf({
+    elf,
+    targetArch: "linux-aarch64",
+    allowSyscalls: "exit_group",
+    limits: { timeoutMs: 30_000, cpuMs: 10_000 },
+    sampleEvery: 1024,
+  });
+  assert.equal(cpuOk.ok, true, `expected finite loop to finish within generous cpuMs: ${cpuOk.error} ${cpuOk.detail}`);
+  assert.equal(cpuOk.outcome, "returned");
+
+  // Regression (PR #1110 review): wall time exceeding cpuMs while CPU usage stays below cpuMs and
+  // wall time stays below timeoutMs must NOT trigger a premature memory-limit failure in EmuMemory.
+  const exit0Elf = buildMinimalElf64(183, [
+    0xc8, 0x0b, 0x80, 0xd2, // movz x8, #94 (exit_group)
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ]);
+  const realDateNow = Date.now;
+  let nowCalls = 0;
+  const baseNow = realDateNow();
+  Date.now = () => {
+    nowCalls += 1;
+    // First call captures startMs; subsequent calls simulate 50 ms of wall preemption (> cpuMs=20, < timeoutMs=5000).
+    return nowCalls === 1 ? baseNow : baseNow + 50;
+  };
+  let wallPastCpuRes;
+  try {
+    wallPastCpuRes = runGuestProf({
+      elf: exit0Elf,
+      targetArch: "linux-aarch64",
+      allowSyscalls: "exit_group",
+      limits: { timeoutMs: 5000, cpuMs: 20 },
+    });
+  } finally {
+    Date.now = realDateNow;
+  }
+  assert.equal(
+    wallPastCpuRes.ok,
+    true,
+    `wall time past cpuMs with low CPU usage must not fail before timeoutMs: ${wallPastCpuRes.error} (${wallPastCpuRes.detail})`,
+  );
+  assert.equal(wallPastCpuRes.outcome, "returned");
+  assert.equal(wallPastCpuRes.exitCode, 0);
+});

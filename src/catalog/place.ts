@@ -25,13 +25,20 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
+import { profileByIdForArch } from "../arch/dispatch.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import { resolveProjectRangeVa, type CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
+import {
+  MAX_BUNDLE_DEPS,
+  MAX_BUNDLE_DEP_DEPTH,
+  validateDepsManifest,
+  type CatalogDepEntry,
+} from "./deps.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
-import { readContainedRegularFile, resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 import { verifyContractBytes } from "./verify.ts";
 
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
@@ -1443,6 +1450,8 @@ export function placementTargets(
   }
   const reg = registry ?? createCatalogSnapshotRegistry();
   const targets: CallTarget[] = [];
+  const resolvedByRangeId = new Map<string, CatalogBundle>();
+  const placedRangeByKey = new Map<string, { readonly rangeId: string; readonly digest: string }>();
   for (const range of ranges) {
     if (range.catalog === undefined) {
       continue;
@@ -1463,6 +1472,11 @@ export function placementTargets(
     if (vaRes.ok === false) {
       return { ok: false, code: vaRes.code, message: `${range.range_id}: ${vaRes.message}` };
     }
+    resolvedByRangeId.set(range.range_id, resolved);
+    placedRangeByKey.set(resolved.id + "@" + resolved.version, {
+      rangeId: range.range_id,
+      digest: resolved.bundle_digest,
+    });
     targets.push({
       rangeId: range.range_id,
       entryVa: vaRes.vaddr,
@@ -1470,6 +1484,46 @@ export function placementTargets(
       contract: resolved.contract,
       callees: [],
     });
+  }
+  // Enforce declared bundle dependencies (`deps.json`) and populate inter-range `callees` for DAG verification.
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    const resolved = resolvedByRangeId.get(t.rangeId)!;
+    const depsRes = readBundleDeps(resolved.dir, resolved.id, resolved.version);
+    if (depsRes.ok === false) {
+      return depsRes;
+    }
+    if (depsRes.deps.length === 0) continue;
+    const callees: string[] = [];
+    for (let di = 0; di < depsRes.deps.length; di++) {
+      const dep = depsRes.deps[di]!;
+      const depKey = dep.id + "@" + dep.version;
+      const placedDep = placedRangeByKey.get(depKey);
+      if (placedDep === undefined) {
+        return {
+          ok: false,
+          code: "catalog-dep-missing",
+          message: `range ${t.rangeId} (${resolved.id}@${resolved.version}) requires dependency ${depKey} (${dep.bundle_digest}), which is not placed in this project`,
+        };
+      }
+      if (placedDep.digest !== dep.bundle_digest) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          message: `range ${t.rangeId} (${resolved.id}@${resolved.version}) pins ${depKey} to ${dep.bundle_digest}, but range ${placedDep.rangeId} holds ${placedDep.digest}`,
+        };
+      }
+      if (callees.indexOf(placedDep.rangeId) < 0) {
+        callees.push(placedDep.rangeId);
+      }
+    }
+    targets[i] = {
+      rangeId: t.rangeId,
+      entryVa: t.entryVa,
+      allowedOffsets: t.allowedOffsets,
+      contract: t.contract,
+      callees,
+    };
   }
   const overlap = findOverlappingCallTargets(targets);
   if (overlap.firstOverlap !== null) {
@@ -1559,7 +1613,13 @@ export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile):
       if (param.min !== 0) {
         return `it requires at least ${String(param.min)} input bytes, and the leaf ABI may hand it none`;
       }
-      const declaredMax = limitValue(param.max, profile);
+      const contractArch = archById(contract.target);
+      const contractProfile =
+        contractArch !== null ? profileByIdForArch(contractArch, contract.isa_profile) : null;
+      if (contractProfile === null) {
+        return `it declares unknown ISA profile ${contract.isa_profile} for ${contract.target}`;
+      }
+      const declaredMax = limitValue(param.max, contractProfile);
       if (declaredMax < profile.maxInputBytes) {
         return `it accepts at most ${String(declaredMax)} input bytes, and the leaf ABI may hand it up to ${String(profile.maxInputBytes)}`;
       }
@@ -1669,4 +1729,347 @@ export function placeInto(
     catalog: recordOf(bundle),
   };
   return { ok: true, app: nextApp, range: placed };
+}
+
+/**
+ * Reads and validates optional `deps.json` (`zerolang-deps-v1`) from a confined bundle directory.
+ * Returns an empty dependency list when `deps.json` is absent.
+ */
+export function readBundleDeps(
+  bundleDir: string,
+  selfId?: string,
+  selfVersion?: string,
+): { ok: true; deps: readonly CatalogDepEntry[] } | PlacementProblem {
+  const absDir = resolve(bundleDir);
+  let realDir = absDir;
+  try {
+    realDir = realpathSync(absDir);
+  } catch {
+    return { ok: false, code: "bundle-invalid", message: `cannot resolve bundle directory ${absDir}` };
+  }
+  const depsPath = join(absDir, "deps.json");
+  let exists = false;
+  try {
+    lstatSync(depsPath);
+    exists = true;
+  } catch {
+    exists = false;
+  }
+  if (!exists) {
+    return { ok: true, deps: [] };
+  }
+  const loaded = readContainedRegularFile(realDir, depsPath);
+  if (loaded.ok === false) {
+    return { ok: false, code: "bundle-invalid", message: `deps.json: ${loaded.message}` };
+  }
+  // Verify `deps.json` is sealed in `manifest.json` with a matching SHA-256 digest.
+  const manifestLoaded = readContainedRegularFile(realDir, join(absDir, "manifest.json"));
+  if (manifestLoaded.ok === false) {
+    return { ok: false, code: "bundle-invalid", message: `manifest.json: ${manifestLoaded.message}` };
+  }
+  const manifestParsed = parseJson(manifestLoaded.data.toString("utf8"));
+  const manifestObj = manifestParsed.ok ? asObj(manifestParsed.value) : null;
+  const manifestFiles = manifestObj !== null ? asObj(objGet(manifestObj, "files")) : null;
+  const expectedDepsSha = manifestFiles !== null ? asString(objGet(manifestFiles, "deps.json")) : null;
+  if (expectedDepsSha === null) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: "deps.json exists on disk but is not sealed in manifest.json",
+    };
+  }
+  const actualDepsSha = sha256Buffer(loaded.data);
+  if (actualDepsSha !== expectedDepsSha) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `deps.json digest (${actualDepsSha}) disagrees with manifest.json (${expectedDepsSha})`,
+    };
+  }
+  const parsed = parseJson(loaded.data.toString("utf8"));
+  if (parsed.ok === false) {
+    return { ok: false, code: "bundle-invalid", message: `deps.json: invalid JSON: ${parsed.message}` };
+  }
+  const checked = validateDepsManifest(parsed.value, selfId, selfVersion);
+  if (checked.ok === false) {
+    const first = checked.errors[0]!;
+    return {
+      ok: false,
+      code: "bundle-invalid",
+      message: `deps.json${first.path.length > 0 ? "." + first.path : ""}: ${first.message}`,
+    };
+  }
+  return { ok: true, deps: checked.value.deps };
+}
+
+export type ResolvedDepGraph = {
+  readonly ok: true;
+  /** Dependencies first in deterministic topological order, ending with `rootBundle`. */
+  readonly order: readonly CatalogBundle[];
+  /** Direct dependencies declared by `rootBundle`. */
+  readonly directDeps: readonly CatalogDepEntry[];
+};
+
+/**
+ * Resolves the full transitive dependency DAG of `rootBundle` in deterministic topological
+ * order (leaves first, `rootBundle` last). Fails closed on cycles, depth/count overflow,
+ * missing bundles, pinned digest mismatches, target mismatches, or conflicting digests.
+ */
+export function resolveBundleDepGraph(
+  rootBundle: CatalogBundle,
+  opts?: { readonly catalogDir?: string | null; readonly registry?: CatalogSnapshotRegistry },
+): ResolvedDepGraph | PlacementProblem {
+  const reg =
+    opts?.registry ??
+    (opts?.catalogDir !== undefined && opts.catalogDir !== null && opts.catalogDir.length > 0
+      ? createCatalogSnapshotRegistry(resolve(opts.catalogDir))
+      : createCatalogSnapshotRegistry());
+
+  const rootDepsRes = readBundleDeps(rootBundle.dir, rootBundle.id, rootBundle.version);
+  if (rootDepsRes.ok === false) return rootDepsRes;
+
+  const color = new Map<string, number>();
+  const pinnedDigestByKey = new Map<string, string>();
+  const order: CatalogBundle[] = [];
+
+  const rootKey = rootBundle.id + "@" + rootBundle.version;
+  pinnedDigestByKey.set(rootKey, rootBundle.bundle_digest);
+
+  const visit = (bundle: CatalogBundle, depth: number): PlacementProblem | null => {
+    if (depth > MAX_BUNDLE_DEP_DEPTH) {
+      return {
+        ok: false,
+        code: "catalog-dep-limit",
+        message: `dependency graph exceeds maximum depth of ${String(MAX_BUNDLE_DEP_DEPTH)} at ${bundle.id}@${bundle.version}`,
+      };
+    }
+    const key = bundle.id + "@" + bundle.version;
+    const state = color.get(key) ?? 0;
+    if (state === 1) {
+      return {
+        ok: false,
+        code: "catalog-dep-cycle",
+        message: `cyclic catalog dependency involving ${key}`,
+      };
+    }
+    if (state === 2) {
+      return null;
+    }
+    color.set(key, 1);
+
+    const depsRes =
+      depth === 0 ? rootDepsRes : readBundleDeps(bundle.dir, bundle.id, bundle.version);
+    if (depsRes.ok === false) return depsRes;
+
+    for (let i = 0; i < depsRes.deps.length; i++) {
+      const dep = depsRes.deps[i]!;
+      const depKey = dep.id + "@" + dep.version;
+      const prevDigest = pinnedDigestByKey.get(depKey);
+      if (prevDigest !== undefined && prevDigest !== dep.bundle_digest) {
+        return {
+          ok: false,
+          code: "catalog-dep-conflict",
+          message: `dependency ${depKey} pinned to conflicting digests (${prevDigest} vs ${dep.bundle_digest})`,
+        };
+      }
+      if ((color.get(depKey) ?? 0) === 1) {
+        return {
+          ok: false,
+          code: "catalog-dep-cycle",
+          message: `cyclic catalog dependency: ${key} -> ${depKey}`,
+        };
+      }
+      pinnedDigestByKey.set(depKey, dep.bundle_digest);
+      const resolved = resolveBundle(
+        { id: dep.id, version: dep.version, bundle_digest: dep.bundle_digest },
+        reg,
+      );
+      if (resolved.ok === false) return resolved;
+      if (resolved.bundle_digest !== dep.bundle_digest) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          message: `dependency ${depKey} pinned to ${dep.bundle_digest}, but catalog bundle digests to ${resolved.bundle_digest}`,
+        };
+      }
+      if (resolved.contract.target !== rootBundle.contract.target) {
+        return {
+          ok: false,
+          code: "catalog-dep-target-mismatch",
+          message: `dependency ${depKey} targets ${resolved.contract.target}, expected ${rootBundle.contract.target}`,
+        };
+      }
+      const err = visit(resolved, depth + 1);
+      if (err !== null) return err;
+    }
+
+    color.set(key, 2);
+    order.push(bundle);
+    if (order.length > MAX_BUNDLE_DEPS + 1) {
+      return {
+        ok: false,
+        code: "catalog-dep-limit",
+        message: `transitive dependency graph exceeds maximum of ${String(MAX_BUNDLE_DEPS)} dependencies`,
+      };
+    }
+    return null;
+  };
+
+  const err = visit(rootBundle, 0);
+  if (err !== null) return err;
+  return { ok: true, order, directDeps: rootDepsRes.deps };
+}
+
+export type PlannedDepPlacement = {
+  readonly bundle: CatalogBundle;
+  readonly range: RangeSpec;
+  readonly reused: boolean;
+};
+
+/**
+ * Plans range assignments for every transitive dependency (all entries in `depsOrder` except
+ * the trailing `rootBundle`). Reuses ranges that already hold the exact pinned bundle, honors
+ * explicit `--dep-range <id>=<range_id>` mappings, and assigns remaining empty non-data ranges
+ * with sufficient capacity. Fails closed without mutating any project state.
+ */
+export function planDepPlacements(
+  projectRanges: readonly RangeSpec[],
+  rootRangeId: string,
+  depsOrder: readonly CatalogBundle[],
+  explicitDepRanges: ReadonlyMap<string, string>,
+): { ok: true; plan: readonly PlannedDepPlacement[] } | PlacementProblem {
+  const depsOnly: CatalogBundle[] = [];
+  for (let i = 0; i + 1 < depsOrder.length; i++) {
+    depsOnly.push(depsOrder[i]!);
+  }
+  const depIds = new Set<string>();
+  for (let i = 0; i < depsOnly.length; i++) {
+    depIds.add(depsOnly[i]!.id);
+  }
+  const reservedExplicitRanges = new Set<string>();
+  for (const [depId, targetRangeId] of explicitDepRanges) {
+    if (!depIds.has(depId)) {
+      return {
+        ok: false,
+        code: "bundle-unknown",
+        message: `--dep-range names ${depId}, which is not in the transitive dependency graph`,
+      };
+    }
+    if (targetRangeId === rootRangeId) {
+      return {
+        ok: false,
+        code: "range-occupied",
+        message: `--dep-range cannot map ${depId} onto root placement range ${rootRangeId}`,
+      };
+    }
+    if (reservedExplicitRanges.has(targetRangeId)) {
+      return {
+        ok: false,
+        code: "range-occupied",
+        message: `multiple --dep-range flags map onto the same range ${targetRangeId}`,
+      };
+    }
+    reservedExplicitRanges.add(targetRangeId);
+  }
+
+  const claimedRangeIds = new Set<string>([rootRangeId]);
+  const plan: PlannedDepPlacement[] = [];
+
+  for (let i = 0; i < depsOnly.length; i++) {
+    const dep = depsOnly[i]!;
+    let existingMatch: RangeSpec | null = null;
+    for (let ri = 0; ri < projectRanges.length; ri++) {
+      const r = projectRanges[ri]!;
+      if (r.catalog === undefined) continue;
+      if (r.catalog.id === dep.id && r.catalog.version === dep.version) {
+        if (r.catalog.bundle_digest !== dep.bundle_digest) {
+          return {
+            ok: false,
+            code: "catalog-dep-conflict",
+            message:
+              `range ${r.range_id} already places ${dep.id}@${dep.version} with digest ` +
+              `${r.catalog.bundle_digest}, conflicting with required ${dep.bundle_digest}`,
+          };
+        }
+        existingMatch = r;
+        break;
+      }
+    }
+    if (existingMatch !== null) {
+      plan.push({ bundle: dep, range: existingMatch, reused: true });
+      continue;
+    }
+
+    const explicitId = explicitDepRanges.get(dep.id);
+    if (explicitId !== undefined) {
+      let chosen: RangeSpec | null = null;
+      for (let ri = 0; ri < projectRanges.length; ri++) {
+        if (projectRanges[ri]!.range_id === explicitId) {
+          chosen = projectRanges[ri]!;
+          break;
+        }
+      }
+      if (chosen === null) {
+        return {
+          ok: false,
+          code: "range-unknown",
+          message: `--dep-range for ${dep.id} names unknown range ${explicitId}`,
+        };
+      }
+      if (chosen.kind === "data") {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `cannot place dependency ${dep.id}@${dep.version} into data range ${chosen.range_id}`,
+        };
+      }
+      if (claimedRangeIds.has(chosen.range_id) || chosen.used_length !== 0 || chosen.catalog !== undefined) {
+        return {
+          ok: false,
+          code: "range-occupied",
+          message: `range ${chosen.range_id} is already occupied or claimed by another placement`,
+        };
+      }
+      if (dep.bytes.length > chosen.capacity) {
+        return {
+          ok: false,
+          code: "capacity-overflow",
+          message: `dependency ${dep.id}@${dep.version} (${String(dep.bytes.length)} B) exceeds range ${chosen.range_id} capacity (${String(chosen.capacity)} B)`,
+        };
+      }
+      claimedRangeIds.add(chosen.range_id);
+      plan.push({ bundle: dep, range: chosen, reused: false });
+      continue;
+    }
+
+    let autoChosen: RangeSpec | null = null;
+    for (let ri = 0; ri < projectRanges.length; ri++) {
+      const r = projectRanges[ri]!;
+      if (
+        claimedRangeIds.has(r.range_id) ||
+        reservedExplicitRanges.has(r.range_id) ||
+        r.kind === "data" ||
+        r.catalog !== undefined ||
+        r.used_length !== 0 ||
+        r.capacity < dep.bytes.length
+      ) {
+        continue;
+      }
+      autoChosen = r;
+      break;
+    }
+    if (autoChosen === null) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message:
+          `no empty code range with capacity >= ${String(dep.bytes.length)} B is available for dependency ` +
+          `${dep.id}@${dep.version}; add a range with 'zero project-range' or map one with --dep-range`,
+      };
+    }
+    claimedRangeIds.add(autoChosen.range_id);
+    plan.push({ bundle: dep, range: autoChosen, reused: false });
+  }
+
+  return { ok: true, plan };
 }

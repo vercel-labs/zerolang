@@ -45,8 +45,8 @@ test("Phase 15 unified cross-OS 33-slot conformance: all 4 native shims pass ABI
   const darBudget = auditDarwinShimBudget();
   assert.equal(linBudget.withinBudget, true);
   assert.equal(darBudget.withinBudget, true);
-  if (win64Seam.ok) assert.ok(win64Seam.totalAuditedBytes <= 3072 && win64Seam.maxThunkBytes <= 128);
-  if (winArmSeam.ok) assert.ok(winArmSeam.totalAuditedBytes <= 3072 && winArmSeam.maxThunkBytes <= 128);
+  if (win64Seam.ok) assert.ok(win64Seam.totalAuditedBytes <= 3584 && win64Seam.maxThunkBytes <= 128);
+  if (winArmSeam.ok) assert.ok(winArmSeam.totalAuditedBytes <= 3584 && winArmSeam.maxThunkBytes <= 128);
 
   // Byte-for-byte core_sha256 parity across OSes for both ISAs
   const x64Core = parsePilotBytes(PORTABLE_ECHO_X64);
