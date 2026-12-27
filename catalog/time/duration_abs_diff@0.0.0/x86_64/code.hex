@@ -1,0 +1,6 @@
+0000: 48 89 f8             ; mov rax, rdi
+0003: 48 29 f0             ; sub rax, rsi
+0006: 73 06                ; jae done
+0008: 48 89 f0             ; mov rax, rsi
+000b: 48 29 f8             ; sub rax, rdi
+000e: c3                   ; done: ret
