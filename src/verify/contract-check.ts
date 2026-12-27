@@ -925,6 +925,7 @@ export function checkReturnValue(
     const declared = limitValue(ret.max, profile);
     const hi = declared < clamp ? declared : clamp;
     let outOfRange = false;
+    let effectiveHi = value.hi;
     if (ret.signed && ret.min < 0 && ret.width < 64) {
       // Narrow signed returns (8/16/32-bit) can carry negative values as two's-complement
       // unsigned bit patterns inside [2^(W-1), 2^W - 1] in the non-negative domain.
@@ -936,10 +937,12 @@ export function checkReturnValue(
         const signedLo = value.lo - mod;
         const signedHi = value.hi - mod;
         outOfRange = signedLo < ret.min || signedHi > hi;
+        effectiveHi = signedHi;
       } else if (value.hi >= signBit) {
         // Interval straddles the sign bit: non-negative half [value.lo, signBit - 1]
         // and negative half [-signBit, value.hi - mod].
         outOfRange = signBit - 1 > hi || -signBit < ret.min;
+        effectiveHi = signBit - 1;
       } else {
         outOfRange = value.lo < ret.min || value.hi > hi;
       }
@@ -959,12 +962,12 @@ export function checkReturnValue(
       const paramMin = intParamEntryMin(contract, paramReg);
       const lengthVar = contractLengthVar(contract);
       const isLenParam = lengthVar !== null && lengthVar === paramReg;
-      const provenByMin = paramMin !== null && paramMin >= 0 && value.hi <= paramMin;
-      const provenByLenRel = isLenParam && value.maxMinusLen !== null && value.maxMinusLen <= 0;
-      const provenByLenLo = isLenParam && value.hi <= state.lenLo;
+      const provenByMin = paramMin !== null && paramMin >= 0 && effectiveHi <= paramMin;
+      const provenByLenRel = isLenParam && (effectiveHi <= 0 || (value.maxMinusLen !== null && value.maxMinusLen <= 0));
+      const provenByLenLo = isLenParam && effectiveHi <= state.lenLo;
       const paramPreserved = contract.abi.preserves.indexOf(paramReg) >= 0;
       const liveParam = paramPreserved ? returnValue(state, paramReg, arch) : topVal();
-      const provenByLiveMin = isInt(liveParam) && value.hi <= liveParam.lo;
+      const provenByLiveMin = isInt(liveParam) && effectiveHi <= liveParam.lo;
       if (!provenByMin && !provenByLenRel && !provenByLenLo && !provenByLiveMin) {
         return refuse(
           "return-range-violation",
