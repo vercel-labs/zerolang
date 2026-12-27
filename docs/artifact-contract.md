@@ -1473,5 +1473,16 @@ refused as `cov-empty-target`.
     and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
     duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
     `verify-core` failures fail closed.
+- Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
+  dependent-closure inspection (`zero catalog dependents`):
+  - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
+    (at most 4096 entries, unique `bundle_digest`s). A symlinked, group/world-writable, or
+    malformed `yanked.json` always fails closed with `catalog-yanked-invalid`.
+  - Both `zero catalog place` (via `--id` or `--bundle`) and whole-project verification
+    (`resolveBundle` / `placementTargets`) refuse any yanked `bundle_digest` by default with
+    `catalog-bundle-yanked`, reporting `advisory_id`, `reason`, and optional `replaced_by`.
+  - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
+    scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
+    `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
 
 

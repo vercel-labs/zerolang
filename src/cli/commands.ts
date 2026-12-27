@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -145,9 +145,10 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  catalogRoot,
+  checkBundleNotYanked,
   createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
-  catalogRoot,
   leafAbiProblem,
   placeInto,
   placementTargets,
@@ -155,6 +156,7 @@ import {
   resolveBundle,
   type PlacementProblem,
 } from "../catalog/place.ts";
+import { findCatalogDependents } from "../catalog/yanked.ts";
 import { showCatalogRoutine } from "../catalog/search.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import {
@@ -4373,6 +4375,19 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (bundle.ok === false) {
     return refuse(bundle.code, bundle.message);
   }
+  const activeCatalogRoot =
+    catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+  const yankedActive = checkBundleNotYanked(activeCatalogRoot, bundle.bundle_digest);
+  if (yankedActive !== null) {
+    return refuse(yankedActive.code, yankedActive.message);
+  }
+  const bundleParentCatalog = dirname(dirname(resolve(resolvedBundleDir)));
+  if (bundleParentCatalog !== activeCatalogRoot) {
+    const yankedBundleCat = checkBundleNotYanked(bundleParentCatalog, bundle.bundle_digest);
+    if (yankedBundleCat !== null) {
+      return refuse(yankedBundleCat.code, yankedBundleCat.message);
+    }
+  }
   const key = readEvaluatorKey();
   if (key === null) {
     return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
@@ -4497,6 +4512,52 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     returns: abiReturns,
     clobbers: bundle.contract.abi.clobbers,
   }, null, 2));
+  return EXIT_OK;
+}
+
+export function catalogDependentsCommand(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") {
+      process.stdout.write(
+        "Usage: zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
+      );
+      return EXIT_OK;
+    }
+  }
+  const unknownFlag = unknownFlagMessage("catalog dependents", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
+  const parsed = parseArgs(args);
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const digestArg = flagValue(parsed, "digest");
+  const idArg = flagValue(parsed, "id");
+  const catalogDirArg = flagValue(parsed, "catalog-dir");
+  if ((digestArg === null && idArg === null) || (digestArg !== null && idArg !== null)) {
+    return usageError("catalog dependents requires exactly one of --digest <sha256:...> or --id <domain/name[@ver]>");
+  }
+  if (digestArg !== null && !/^sha256:[0-9a-f]{64}$/.test(digestArg)) {
+    return usageError("invalid --digest value; expected sha256:<64 lowercase hex>");
+  }
+  const catBase =
+    catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+  const report = findCatalogDependents(catBase, { digest: digestArg, id: idArg });
+  if (report.ok === false) {
+    return refuse(report.code, report.message);
+  }
+  if (mode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      query_kind: report.query_kind,
+      query: report.query,
+      yanked: report.yanked !== null ? report.yanked.advisory_id : null,
+      direct: report.direct_dependents.map((d) => `${d.id}@${d.version}`),
+      transitive: report.transitive_dependents.map((d) => `${d.id}@${d.version}`),
+    }));
+    return EXIT_OK;
+  }
+  emit(JSON.stringify(report, null, 2));
   return EXIT_OK;
 }
 

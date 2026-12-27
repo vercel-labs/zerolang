@@ -33,6 +33,7 @@ import { digestBytes } from "../receipt/receipt.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyContractBytes } from "./verify.ts";
+import { formatYankedRefusal, loadYankedRegistry } from "./yanked.ts";
 
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
 const LEAF_INPUT_REGION = "buf";
@@ -1261,6 +1262,26 @@ export function resolveBundleAtDir(
   return resolved;
 }
 
+/**
+ * Checks `<catalogDir>/yanked.json` and returns a fail-closed refusal if the registry is
+ * malformed/untrusted (`catalog-yanked-invalid`) or if `bundleDigest` is yanked
+ * (`catalog-bundle-yanked`). Returns `null` when allowed.
+ */
+export function checkBundleNotYanked(
+  catalogDir: string,
+  bundleDigest: string,
+): PlacementProblem | null {
+  const reg = loadYankedRegistry(catalogDir);
+  if (reg.ok === false) {
+    return reg;
+  }
+  const hit = reg.byDigest.get(bundleDigest);
+  if (hit !== undefined) {
+    return formatYankedRefusal(hit);
+  }
+  return null;
+}
+
 /** The bundle a placement record names, re-digested and statically verified, or a refusal. */
 export function resolveBundle(
   record: CatalogRecord,
@@ -1306,7 +1327,11 @@ export function resolveBundle(
     process.stderr.write(msg + "\n");
     return { ok: false, code: "untrusted-catalog-entry", message: msg };
   }
-  return resolveBundleAtDir(dir, record, registry);
+  const resolved = resolveBundleAtDir(dir, record, registry);
+  if (resolved.ok === false) return resolved;
+  const yankedProblem = checkBundleNotYanked(realRoot, resolved.bundle_digest);
+  if (yankedProblem !== null) return yankedProblem;
+  return resolved;
 }
 
 /** The record a project range keeps for the bundle placed into it. */
