@@ -1,0 +1,26 @@
+0000: 8b 07                ; mov eax, dword ptr [rdi]
+0002: 3b 06                ; cmp eax, dword ptr [rsi]
+0004: 75 2c                ; jne ret_0
+0006: 8b 4f 04             ; mov ecx, dword ptr [rdi+4]
+0009: 8b 56 04             ; mov edx, dword ptr [rsi+4]
+000c: 85 c0                ; test eax, eax
+000e: 74 08                ; je major_zero
+0010: 39 ca                ; cmp edx, ecx
+0012: 72 1e                ; jb ret_0
+0014: 77 1f                ; ja ret_1
+0016: eb 08                ; jmp chk_patch
+0018: 39 ca                ; major_zero: cmp edx, ecx
+001a: 75 16                ; jne ret_0
+001c: 85 c9                ; test ecx, ecx
+001e: 74 0a                ; je exact_patch
+0020: 8b 47 08             ; chk_patch: mov eax, dword ptr [rdi+8]
+0023: 3b 46 08             ; cmp eax, dword ptr [rsi+8]
+0026: 76 0d                ; jbe ret_1
+0028: eb 08                ; jmp ret_0
+002a: 8b 47 08             ; exact_patch: mov eax, dword ptr [rdi+8]
+002d: 3b 46 08             ; cmp eax, dword ptr [rsi+8]
+0030: 74 03                ; je ret_1
+0032: 31 c0                ; ret_0: xor eax, eax
+0034: c3                   ; ret
+0035: b8 01 00 00 00       ; ret_1: mov eax, 1
+003a: c3                   ; ret
