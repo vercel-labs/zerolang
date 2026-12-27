@@ -120,6 +120,22 @@ function collectDirectCallTargetVas(
         seen.add(targetVa);
         vas.push(targetVa);
       }
+    } else if (insn.opClass === "jmp" && insn.branchTarget !== null) {
+      const targetVa = callerVa + insn.branchTarget;
+      // Cross-symbol tail jump (outside the caller's own byte span) targets another callee symbol.
+      if (targetVa < callerVa || targetVa >= callerVa + codeBytes.length) {
+        if (!seen.has(targetVa)) {
+          if (vas.length >= maxTargets) {
+            return {
+              ok: false,
+              code: "elf-call-target-limit",
+              message: `direct call target count exceeds ${String(maxTargets)}-symbol limit`,
+            };
+          }
+          seen.add(targetVa);
+          vas.push(targetVa);
+        }
+      }
     }
   }
   return { ok: true, vas };
