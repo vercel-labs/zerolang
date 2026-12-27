@@ -1,0 +1,46 @@
+; email-arm64/local_part_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = local, x1 = len -> x0 = 1 if valid RFC 5322 unquoted dot-atom local-part (1..64, atext + internal single dots), else 0
+0000: 41 05 00 b4  ; cbz x1, fail
+0004: 3f 00 01 f1  ; cmp x1, #64
+0008: 08 05 00 54  ; b.hi fail
+000c: 02 00 80 d2  ; movz x2, #0
+0010: 24 00 80 52  ; movz w4, #1
+0014: 5f 00 01 eb  ; loop: cmp x2, x1
+0018: 22 04 00 54  ; b.hs end
+001c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0020: 7f b8 00 71  ; cmp w3, #0x2e
+0024: 81 00 00 54  ; b.ne not_dot
+0028: 04 04 00 35  ; cbnz w4, fail
+002c: 24 00 80 52  ; movz w4, #1
+0030: 19 00 00 14  ; b next
+0034: 04 00 80 52  ; not_dot: movz w4, #0
+0038: 7f 84 00 71  ; cmp w3, #0x21
+003c: c0 02 00 54  ; b.eq next
+0040: 7f b4 00 71  ; cmp w3, #0x2d
+0044: 80 02 00 54  ; b.eq next
+0048: 7f f4 00 71  ; cmp w3, #0x3d
+004c: 40 02 00 54  ; b.eq next
+0050: 7f fc 00 71  ; cmp w3, #0x3f
+0054: 00 02 00 54  ; b.eq next
+0058: 65 8c 00 51  ; sub w5, w3, #0x23
+005c: bf 10 00 71  ; cmp w5, #4
+0060: a9 01 00 54  ; b.ls next
+0064: 65 a8 00 51  ; sub w5, w3, #0x2a
+0068: bf 04 00 71  ; cmp w5, #1
+006c: 49 01 00 54  ; b.ls next
+0070: 65 bc 00 51  ; sub w5, w3, #0x2f
+0074: bf 28 00 71  ; cmp w5, #10
+0078: e9 00 00 54  ; b.ls next
+007c: 65 04 01 51  ; sub w5, w3, #0x41
+0080: bf 64 00 71  ; cmp w5, #25
+0084: 89 00 00 54  ; b.ls next
+0088: 65 78 01 51  ; sub w5, w3, #0x5e
+008c: bf 80 00 71  ; cmp w5, #32
+0090: c8 00 00 54  ; b.hi fail
+0094: 42 04 00 91  ; next: add x2, x2, #1
+0098: df ff ff 17  ; b loop
+009c: 64 00 00 35  ; end: cbnz w4, fail
+00a0: 20 00 80 d2  ; movz x0, #1
+00a4: c0 03 5f d6  ; ret
+00a8: 00 00 80 d2  ; fail: movz x0, #0
+00ac: c0 03 5f d6  ; ret

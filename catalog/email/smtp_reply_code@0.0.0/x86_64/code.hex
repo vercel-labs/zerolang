@@ -1,0 +1,34 @@
+; email/smtp_reply_code (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = RFC 5321 3-digit SMTP reply code (200..599) followed by SP/'-'/CR/LF/end, or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 4b                ; jb fail
+0006: 74 18                ; je digits
+0008: 0f b6 47 03          ; movzx eax, byte ptr [rdi + 3]
+000c: 83 f8 20             ; cmp eax, 0x20
+000f: 74 0f                ; je digits
+0011: 83 f8 2d             ; cmp eax, 0x2d
+0014: 74 0a                ; je digits
+0016: 83 f8 0d             ; cmp eax, 0x0d
+0019: 74 05                ; je digits
+001b: 83 f8 0a             ; cmp eax, 0x0a
+001e: 75 31                ; jne fail
+0020: 0f b6 07             ; digits: movzx eax, byte ptr [rdi]
+0023: 83 e8 30             ; sub eax, 0x30
+0026: 8d 48 fe             ; lea ecx, [rax - 2]
+0029: 83 f9 03             ; cmp ecx, 3
+002c: 77 23                ; ja fail
+002e: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+0032: 83 e9 30             ; sub ecx, 0x30
+0035: 83 f9 09             ; cmp ecx, 9
+0038: 77 17                ; ja fail
+003a: 0f b6 57 02          ; movzx edx, byte ptr [rdi + 2]
+003e: 83 ea 30             ; sub edx, 0x30
+0041: 83 fa 09             ; cmp edx, 9
+0044: 77 0b                ; ja fail
+0046: 6b c0 0a             ; imul eax, eax, 10
+0049: 01 c8                ; add eax, ecx
+004b: 6b c0 0a             ; imul eax, eax, 10
+004e: 01 d0                ; add eax, edx
+0050: c3                   ; ret
+0051: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0058: c3                   ; ret

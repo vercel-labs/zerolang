@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "hdr": ""
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "addr_off": -1
+      }
+    },
+    {
+      "name": "bare_angle",
+      "buffers": {
+        "hdr": "3c6140622e636f6d3e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "addr_off": 1
+      }
+    },
+    {
+      "name": "display_name",
+      "buffers": {
+        "hdr": "416c696365203c616c696365406578616d706c652e636f6d3e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "addr_off": 7
+      }
+    },
+    {
+      "name": "empty_angle_rejected",
+      "buffers": {
+        "hdr": "3c3e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "addr_off": -1
+      }
+    },
+    {
+      "name": "unclosed_rejected",
+      "buffers": {
+        "hdr": "416c696365203c6140622e636f6d"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "addr_off": -1
+      }
+    },
+    {
+      "name": "nested_lt_rejected",
+      "buffers": {
+        "hdr": "3c613c6240633e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "addr_off": -1
+      }
+    },
+    {
+      "name": "no_angle_rejected",
+      "buffers": {
+        "hdr": "616c696365406578616d706c652e636f6d"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "addr_off": -1
+      }
+    },
+    {
+      "name": "gt_before_lt",
+      "buffers": {
+        "hdr": "783e203c6140623e"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "addr_off": 4
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+; email/at_split_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = addr, rsi = len -> rax = offset of single '@' (3..254 total, 1..64 local, non-empty domain), or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 46                ; jb fail
+0006: 48 81 fe fe 00 00 00 ; cmp rsi, 254
+000d: 77 3d                ; ja fail
+000f: 31 c9                ; xor ecx, ecx
+0011: 45 31 c0             ; xor r8d, r8d
+0014: 48 39 f1             ; loop: cmp rcx, rsi
+0017: 73 21                ; jae end
+0019: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+001d: 83 f8 40             ; cmp eax, 0x40
+0020: 75 13                ; jne next
+0022: 48 85 c9             ; test rcx, rcx
+0025: 74 25                ; jz fail
+0027: 48 83 f9 40          ; cmp rcx, 64
+002b: 77 1f                ; ja fail
+002d: 4d 85 c0             ; test r8, r8
+0030: 75 1a                ; jnz fail
+0032: 49 89 c8             ; mov r8, rcx
+0035: 48 ff c1             ; next: inc rcx
+0038: eb da                ; jmp loop
+003a: 4d 85 c0             ; end: test r8, r8
+003d: 74 0d                ; jz fail
+003f: 49 8d 40 01          ; lea rax, [r8 + 1]
+0043: 48 39 f0             ; cmp rax, rsi
+0046: 73 04                ; jae fail
+0048: 4c 89 c0             ; mov rax, r8
+004b: c3                   ; ret
+004c: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0053: c3                   ; ret

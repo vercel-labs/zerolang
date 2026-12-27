@@ -1,0 +1,25 @@
+; email/angle_addr_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = hdr, rsi = len -> rax = start offset immediately after '<' in non-empty <...> angle-addr (no nested '<'), or -1
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 48 39 f1             ; loop: cmp rcx, rsi
+0008: 73 2c                ; jae fail
+000a: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+000e: 4d 85 c0             ; test r8, r8
+0011: 75 0b                ; jnz in_angle
+0013: 83 f8 3c             ; cmp eax, 0x3c
+0016: 75 19                ; jne next
+0018: 4c 8d 41 01          ; lea r8, [rcx + 1]
+001c: eb 13                ; jmp next
+001e: 83 f8 3c             ; in_angle: cmp eax, 0x3c
+0021: 74 13                ; je fail
+0023: 83 f8 3e             ; cmp eax, 0x3e
+0026: 75 09                ; jne next
+0028: 4c 39 c1             ; cmp rcx, r8
+002b: 74 09                ; je fail
+002d: 4c 89 c0             ; mov rax, r8
+0030: c3                   ; ret
+0031: 48 ff c1             ; next: inc rcx
+0034: eb cf                ; jmp loop
+0036: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+003d: c3                   ; ret
