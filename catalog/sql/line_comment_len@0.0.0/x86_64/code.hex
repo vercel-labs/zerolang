@@ -1,0 +1,20 @@
+; sql/line_comment_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of SQL "--..." line comment before CR/LF (or len), or 0 if not "--"
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 72 29             ; jb ret_zero
+0006: 0f b7 0f          ; movzx ecx, word ptr [rdi]
+0009: 81 f9 2d 2d 00 00 ; cmp ecx, 0x2d2d
+000f: 75 1e             ; jne ret_zero
+0011: b8 02 00 00 00    ; mov eax, 2
+0016: 48 39 f0          ; loop: cmp rax, rsi
+0019: 73 13             ; jae done
+001b: 0f b6 0c 07       ; movzx ecx, byte ptr [rdi + rax]
+001f: 83 f9 0a          ; cmp ecx, 0x0a
+0022: 74 0a             ; je done
+0024: 83 f9 0d          ; cmp ecx, 0x0d
+0027: 74 05             ; je done
+0029: 48 ff c0          ; inc rax
+002c: eb e8             ; jmp loop
+002e: c3                ; done: ret
+002f: 31 c0             ; ret_zero: xor eax, eax
+0031: c3                ; ret

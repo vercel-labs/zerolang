@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "comment_len": -1
+      }
+    },
+    {
+      "name": "overlap_unclosed",
+      "buffers": {
+        "buf": "2f2a2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "comment_len": -1
+      }
+    },
+    {
+      "name": "empty_comment",
+      "buffers": {
+        "buf": "2f2a2a2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "comment_len": 4
+      }
+    },
+    {
+      "name": "double_star_close",
+      "buffers": {
+        "buf": "2f2a2a2a2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "comment_len": 5
+      }
+    },
+    {
+      "name": "with_tail",
+      "buffers": {
+        "buf": "2f2a2068696e74202a2f2053454c4543542031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "comment_len": 10
+      }
+    },
+    {
+      "name": "multiline_with_stars",
+      "buffers": {
+        "buf": "2f2a2061202a20620a2063202a2a2f78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "comment_len": 15
+      }
+    },
+    {
+      "name": "unclosed",
+      "buffers": {
+        "buf": "2f2a20756e636c6f736564202a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "comment_len": -1
+      }
+    },
+    {
+      "name": "not_comment",
+      "buffers": {
+        "buf": "53454c454354202f2a2078202a2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "comment_len": -1
+      }
+    }
+  ]
+}
