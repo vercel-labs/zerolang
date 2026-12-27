@@ -1,0 +1,50 @@
+; dns/name_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = name, rsi = len -> rax = 1 if valid RFC 1035/1123 dotted hostname (optional single trailing '.', <=253 without dot, labels 1..63), else 0
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 77                ; jz invalid
+0005: 48 81 fe fe 00 00 00 ; cmp rsi, 254
+000c: 77 6e                ; ja invalid
+000e: 31 c9                ; xor ecx, ecx
+0010: 31 d2                ; xor edx, edx
+0012: 45 31 c9             ; xor r9d, r9d
+0015: 48 39 f1             ; loop: cmp rcx, rsi
+0018: 73 49                ; jae end
+001a: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+001e: 83 f8 2e             ; cmp eax, 0x2e
+0021: 75 11                ; jne not_dot
+0023: 85 d2                ; test edx, edx
+0025: 74 55                ; jz invalid
+0027: 41 83 f9 2d          ; cmp r9d, 0x2d
+002b: 74 4f                ; je invalid
+002d: 31 d2                ; xor edx, edx
+002f: 41 89 c1             ; mov r9d, eax
+0032: eb 2a                ; jmp next
+0034: 41 89 c1             ; not_dot: mov r9d, eax
+0037: 83 f8 2d             ; cmp eax, 0x2d
+003a: 75 06                ; jne chk_alnum
+003c: 85 d2                ; test edx, edx
+003e: 74 3c                ; jz invalid
+0040: eb 15                ; jmp accept_char
+0042: 44 8d 40 d0          ; chk_alnum: lea r8d, [rax - 0x30]
+0046: 41 83 f8 09          ; cmp r8d, 9
+004a: 76 0b                ; jbe accept_char
+004c: 83 c8 20             ; or eax, 0x20
+004f: 83 e8 61             ; sub eax, 0x61
+0052: 83 f8 19             ; cmp eax, 25
+0055: 77 25                ; ja invalid
+0057: ff c2                ; accept_char: inc edx
+0059: 83 fa 3f             ; cmp edx, 63
+005c: 77 1e                ; ja invalid
+005e: 48 ff c1             ; next: inc rcx
+0061: eb b2                ; jmp loop
+0063: 41 83 f9 2d          ; end: cmp r9d, 0x2d
+0067: 74 13                ; je invalid
+0069: 41 83 f9 2e          ; cmp r9d, 0x2e
+006d: 74 08                ; je valid
+006f: 81 fe fd 00 00 00    ; cmp esi, 253
+0075: 77 05                ; ja invalid
+0077: 31 c0                ; valid: xor eax, eax
+0079: ff c0                ; inc eax
+007b: c3                   ; ret
+007c: 31 c0                ; invalid: xor eax, eax
+007e: c3                   ; ret

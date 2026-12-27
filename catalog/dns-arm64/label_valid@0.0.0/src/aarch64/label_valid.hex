@@ -1,0 +1,31 @@
+; dns-arm64/label_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = label, x1 = len -> x0 = 1 if RFC 1035/1123 hostname label (1..63, [A-Za-z0-9-], no leading/trailing '-'), else 0
+0000: 61 03 00 b4  ; cbz x1, fail
+0004: 3f fc 00 f1  ; cmp x1, #63
+0008: 28 03 00 54  ; b.hi fail
+000c: 03 00 40 39  ; ldrb w3, [x0, #0]
+0010: 7f b4 00 71  ; cmp w3, #0x2d
+0014: c0 02 00 54  ; b.eq fail
+0018: 22 04 00 d1  ; sub x2, x1, #1
+001c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0020: 7f b4 00 71  ; cmp w3, #0x2d
+0024: 40 02 00 54  ; b.eq fail
+0028: 02 00 80 d2  ; movz x2, #0
+002c: 5f 00 01 eb  ; loop: cmp x2, x1
+0030: a2 01 00 54  ; b.hs ok
+0034: 03 68 62 38  ; ldrb w3, [x0, x2]
+0038: 7f b4 00 71  ; cmp w3, #0x2d
+003c: 00 01 00 54  ; b.eq next
+0040: 64 c0 00 51  ; sub w4, w3, #0x30
+0044: 9f 24 00 71  ; cmp w4, #9
+0048: a9 00 00 54  ; b.ls next
+004c: 64 00 1b 32  ; orr w4, w3, #0x20
+0050: 84 84 01 51  ; sub w4, w4, #0x61
+0054: 9f 64 00 71  ; cmp w4, #25
+0058: a8 00 00 54  ; b.hi fail
+005c: 42 04 00 91  ; next: add x2, x2, #1
+0060: f3 ff ff 17  ; b loop
+0064: 20 00 80 d2  ; ok: movz x0, #1
+0068: c0 03 5f d6  ; ret
+006c: 00 00 80 d2  ; fail: movz x0, #0
+0070: c0 03 5f d6  ; ret
