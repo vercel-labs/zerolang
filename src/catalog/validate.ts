@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { CLOSURE_FILENAME, MAX_CLOSURE_BYTES, validateClosureManifest, type ClosureManifest } from "./closure-schema.ts";
 import { DATA_PACK_FILENAME, validateDataPack, type DataPackManifest } from "./data-pack.ts";
 import { validateDepsManifest } from "./deps.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
@@ -423,6 +424,8 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   let loadedCodeBin: Buffer | null = null;
   let decodedRodataHex: Buffer | null = null;
   let loadedRodataBin: Buffer | null = null;
+  let validatedClosure: ClosureManifest | null = null;
+  const sealedPathSet = new Set<string>();
   let validatedDataPack: DataPackManifest | null = null;
   const sealedFileSizes = new Map<string, number>();
   const sealedFileDigests = new Map<string, string>();
@@ -438,6 +441,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     }
     const data = loaded.data;
     checkedFiles += 1;
+    sealedPathSet.add(entry.path);
     const actual = sha256Buffer(data);
     sealedFileSizes.set(entry.path, data.length);
     sealedFileDigests.set(entry.path, actual);
@@ -446,6 +450,48 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         path: "files." + entry.path,
         message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
       });
+    }
+    if (entry.path === CLOSURE_FILENAME) {
+      if (!isV2 || manifest.kind !== "set") {
+        issues.push({
+          path: "files.closure.json",
+          message: 'closure.json is only valid inside a zerolang-manifest-v2 bundle with kind "set"',
+        });
+      } else if (data.length > MAX_CLOSURE_BYTES) {
+        issues.push({
+          path: "files.closure.json",
+          message: `closure.json (${String(data.length)} B) exceeds ${String(MAX_CLOSURE_BYTES)} B cap`,
+        });
+      } else {
+        const clParsed = parseJson(data.toString("utf8"));
+        if (!clParsed.ok) {
+          issues.push({ path: "files.closure.json", message: `invalid JSON: ${clParsed.message}` });
+        } else {
+          const clCheck = validateClosureManifest(clParsed.value);
+          if (!clCheck.ok) {
+            for (const err of clCheck.errors) {
+              issues.push({
+                path: "files.closure.json" + (err.path.length > 0 ? "." + err.path : ""),
+                message: err.message,
+              });
+            }
+          } else {
+            validatedClosure = clCheck.value;
+            if (clCheck.value.id !== manifest.id) {
+              issues.push({
+                path: "files.closure.json.id",
+                message: `closure id (${clCheck.value.id}) disagrees with manifest id (${manifest.id})`,
+              });
+            }
+            if (clCheck.value.version !== manifest.version) {
+              issues.push({
+                path: "files.closure.json.version",
+                message: `closure version (${clCheck.value.version}) disagrees with manifest version (${manifest.version})`,
+              });
+            }
+          }
+        }
+      }
     }
     if (entry.path === DATA_PACK_FILENAME) {
       if (!isV2 || manifest.kind !== "data") {
@@ -651,6 +697,37 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       } else {
         loadedCodeBin = loaded.data;
       }
+    }
+  }
+  if (validatedClosure !== null) {
+    for (let si = 0; si < validatedClosure.slots.length; si++) {
+      const slot = validatedClosure.slots[si]!;
+      if (!sealedPathSet.has(slot.code_hex)) {
+        issues.push({
+          path: `files.closure.json.slots[${String(si)}].code_hex`,
+          message: `slot ${slot.slot_id} code_hex (${slot.code_hex}) is not sealed in manifest.json`,
+        });
+      }
+      if (!sealedPathSet.has(slot.contract)) {
+        issues.push({
+          path: `files.closure.json.slots[${String(si)}].contract`,
+          message: `slot ${slot.slot_id} contract (${slot.contract}) is not sealed in manifest.json`,
+        });
+      }
+    }
+  } else if (!sealedPathSet.has(CLOSURE_FILENAME)) {
+    let unsealedClosure = false;
+    try {
+      lstatSync(join(dirPath, CLOSURE_FILENAME));
+      unsealedClosure = true;
+    } catch {
+      unsealedClosure = false;
+    }
+    if (unsealedClosure) {
+      issues.push({
+        path: "files.closure.json",
+        message: "closure.json exists on disk but is not sealed in manifest.json",
+      });
     }
   }
   if (validatedDataPack !== null) {
