@@ -4163,7 +4163,12 @@ export function verifyElfHardening(
     }
     let bindNow = false;
     let pltGotVa: number | null = null;
-    let hasJmpRel = false;
+    let jmpRelVa: number | null = null;
+    let pltRelSz: number | null = null;
+    let pltRelType: number | null = null;
+    let relaVa: number | null = null;
+    let relaSz: number | null = null;
+    let relaEnt: number | null = null;
     if (dynamicHeader !== null && dynInLoad) {
       const entryCount = Math.min(Math.floor(dynamicHeader.fileSize / 16), MAX_HARDENING_DYNAMIC_ENTRIES);
       for (let i = 0; i < entryCount; i++) {
@@ -4172,12 +4177,27 @@ export function verifyElfHardening(
         const val = u64LeSafe(image, off + 8);
         if (tag === null) continue;
         if (tag === DT_NULL) break;
-        if (tag === 3 && val !== null) {
+        if (tag === 2 && val !== null) {
+          // DT_PLTRELSZ
+          pltRelSz = val;
+        } else if (tag === 3 && val !== null) {
           // DT_PLTGOT
           pltGotVa = val;
-        } else if (tag === 23) {
+        } else if (tag === 7 && val !== null) {
+          // DT_RELA
+          relaVa = val;
+        } else if (tag === 8 && val !== null) {
+          // DT_RELASZ
+          relaSz = val;
+        } else if (tag === 9 && val !== null) {
+          // DT_RELAENT
+          relaEnt = val;
+        } else if (tag === 20 && val !== null) {
+          // DT_PLTREL
+          pltRelType = val;
+        } else if (tag === 23 && val !== null) {
           // DT_JMPREL
-          hasJmpRel = true;
+          jmpRelVa = val;
         } else if (tag === DT_BIND_NOW) {
           bindNow = true;
         } else if (tag === DT_FLAGS && val !== null && (val & DF_BIND_NOW) !== 0) {
@@ -4198,10 +4218,96 @@ export function verifyElfHardening(
       (dynInLoad &&
         dynamicHeader.vaddr >= relroStart &&
         dynamicHeader.vaddr + dynamicHeader.memorySize <= effRelroEnd);
-    const gotCovered =
-      pltGotVa !== null
-        ? pltGotVa >= relroStart && pltGotVa <= Number.MAX_SAFE_INTEGER - 8 && pltGotVa + 8 <= effRelroEnd
-        : !hasJmpRel;
+
+    const resolveRelocTableOffset = (tableVa: number, tableSz: number): number | null => {
+      if (tableSz <= 0 || tableVa > Number.MAX_SAFE_INTEGER - tableSz) return null;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i]!;
+        if ((load.flags & PF_R) === 0 || load.vaddr > Number.MAX_SAFE_INTEGER - load.fileSize) continue;
+        if (tableVa >= load.vaddr && tableVa + tableSz <= load.vaddr + load.fileSize) {
+          const fOff = load.fileOffset + (tableVa - load.vaddr);
+          if (fOff <= image.length && tableSz <= image.length - fOff) {
+            return fOff;
+          }
+        }
+      }
+      return null;
+    };
+
+    const slotInRelro = (slotVa: number): boolean =>
+      slotVa >= relroStart && slotVa <= Number.MAX_SAFE_INTEGER - 8 && slotVa + 8 <= effRelroEnd;
+
+    let gotCovered = true;
+    const hasJmpRel = jmpRelVa !== null || (pltRelSz !== null && pltRelSz > 0);
+    if (pltGotVa !== null) {
+      const headerBytes = hasJmpRel ? 24 : 8;
+      if (
+        pltGotVa < relroStart ||
+        pltGotVa > Number.MAX_SAFE_INTEGER - headerBytes ||
+        pltGotVa + headerBytes > effRelroEnd
+      ) {
+        gotCovered = false;
+      }
+    } else if (hasJmpRel) {
+      gotCovered = false;
+    }
+
+    // Verify EVERY PLT function slot targeted by DT_JMPREL (R_*_JUMP_SLOT) lies inside [relroStart, effRelroEnd).
+    if (gotCovered && hasJmpRel) {
+      const entSize = pltRelType === 17 ? 16 : 24; // DT_REL (17) = 16 B, DT_RELA (7) = 24 B
+      if (
+        jmpRelVa === null ||
+        pltRelSz === null ||
+        pltRelSz <= 0 ||
+        (pltRelType !== null && pltRelType !== 7 && pltRelType !== 17) ||
+        pltRelSz % entSize !== 0
+      ) {
+        gotCovered = false;
+      } else {
+        const count = pltRelSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(jmpRelVa, pltRelSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          for (let i = 0; i < count; i++) {
+            const slotVa = u64LeSafe(image, tableOff + i * entSize);
+            if (slotVa === null || !slotInRelro(slotVa)) {
+              gotCovered = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Verify every GLOB_DAT / JUMP_SLOT entry in DT_RELA also lies inside [relroStart, effRelroEnd).
+    if (gotCovered && relaVa !== null && relaSz !== null && relaSz > 0) {
+      const entSize = relaEnt ?? 24;
+      if (entSize < 24 || relaSz % entSize !== 0) {
+        gotCovered = false;
+      } else {
+        const count = relaSz / entSize;
+        const tableOff = count <= MAX_HARDENING_DYNAMIC_ENTRIES ? resolveRelocTableOffset(relaVa, relaSz) : null;
+        if (tableOff === null) {
+          gotCovered = false;
+        } else {
+          const globDatType = arch.id === X86_64_ARCH.id ? 6 : 1025;
+          const jumpSlotType = arch.id === X86_64_ARCH.id ? 7 : 1026;
+          for (let i = 0; i < count; i++) {
+            const recOff = tableOff + i * entSize;
+            const slotVa = u64LeSafe(image, recOff);
+            const rType = u32Le(image, recOff + 8);
+            if (rType === globDatType || rType === jumpSlotType) {
+              if (slotVa === null || !slotInRelro(slotVa)) {
+                gotCovered = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
     if (containedInWritableLoad && hasEffectiveRelro && dynCovered && gotCovered) {
       base.elf.hardening.relro = bindNow ? "full" : "partial";
     } else if (containedInWritableLoad && hasEffectiveRelro) {

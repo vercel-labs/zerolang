@@ -43,6 +43,7 @@ function buildDynamicPieElf(opts: {
   execMemszExtra?: number;
   pageOverlapExec?: boolean;
   subPageRelro?: boolean;
+  pltSlotOutsideRelro?: boolean;
   guardGap?: boolean;
   includeCet?: boolean;
   entryEndbr64?: boolean;
@@ -55,6 +56,7 @@ function buildDynamicPieElf(opts: {
   const execMemszExtra = opts.execMemszExtra ?? 0;
   const pageOverlapExec = opts.pageOverlapExec ?? false;
   const subPageRelro = opts.subPageRelro ?? false;
+  const pltSlotOutsideRelro = opts.pltSlotOutsideRelro ?? false;
   const guardGap = opts.guardGap ?? true;
   const includeCet = opts.includeCet ?? true;
   const entryEndbr64 = opts.entryEndbr64 ?? true;
@@ -99,7 +101,23 @@ function buildDynamicPieElf(opts: {
   buf[cpos++] = 0xc3;
 
   // Write PT_DYNAMIC entries at dataOff.
-  if (bindNow) {
+  let dynSize = 32;
+  if (pltSlotOutsideRelro) {
+    // Write a 24-byte DT_JMPREL Elf64_Rela entry at rodata offset 0x500 pointing to a writable PLT slot OUTSIDE RELRO (dataVa + 0x1008).
+    const jmprelOff = 0x500;
+    w64(buf, jmprelOff + 0, dataVa + 0x1008); // r_offset past effRelroEnd (dataVa + 0x1000)
+    w64(buf, jmprelOff + 8, 7); // R_X86_64_JUMP_SLOT
+    w64(buf, jmprelOff + 16, 0);
+    // DT_PLTGOT sits INSIDE RELRO (dataVa + 0x100), BIND_NOW is set, yet PLT slot at dataVa + 0x1008 remains writable!
+    let dp = dataOff;
+    w64(buf, dp, 3); w64(buf, dp + 8, dataVa + 0x100); dp += 16; // DT_PLTGOT
+    w64(buf, dp, 23); w64(buf, dp + 8, jmprelOff); dp += 16; // DT_JMPREL
+    w64(buf, dp, 2); w64(buf, dp + 8, 24); dp += 16; // DT_PLTRELSZ
+    w64(buf, dp, 20); w64(buf, dp + 8, 7); dp += 16; // DT_PLTREL = DT_RELA
+    w64(buf, dp, 24); w64(buf, dp + 8, 0); dp += 16; // DT_BIND_NOW
+    w64(buf, dp, 0); w64(buf, dp + 8, 0); dp += 16; // DT_NULL
+    dynSize = dp - dataOff;
+  } else if (bindNow) {
     w64(buf, dataOff, 24); // DT_BIND_NOW
     w64(buf, dataOff + 8, 0);
     w64(buf, dataOff + 16, 0); // DT_NULL
@@ -131,7 +149,7 @@ function buildDynamicPieElf(opts: {
     // PT_INTERP
     { type: 3, flags: 4, off: interpOff, va: interpOff, filesz: interp.length, memsz: interp.length, align: 1 },
     // PT_DYNAMIC
-    { type: 2, flags: 6, off: dataOff, va: dataVa, filesz: 32, memsz: 32, align: 8 },
+    { type: 2, flags: 6, off: dataOff, va: dataVa, filesz: dynSize, memsz: dynSize, align: 8 },
     // PT_TLS
     { type: 7, flags: 4, off: dataOff, va: dataVa, filesz: 0, memsz: 16, align: 8 },
     // PT_GNU_RELRO
@@ -252,6 +270,12 @@ test("verifyElfHardening audits dynamic PIE > 1 MiB and enforces nx_stack, wx, g
   const subRelro = verifyElfHardening(buildDynamicPieElf({ subPageRelro: true }));
   assert.equal(subRelro.ok, true);
   assert.equal(subRelro.elf.hardening.relro, "none");
+
+  // Negative 9 (Agent Review r5065432544): BIND_NOW + protected DT_PLTGOT base with a writable PLT function slot
+  // (DT_JMPREL r_offset outside effective RELRO) MUST NOT be reported as full RELRO!
+  const writablePlt = verifyElfHardening(buildDynamicPieElf({ pltSlotOutsideRelro: true }));
+  assert.equal(writablePlt.ok, true);
+  assert.equal(writablePlt.elf.hardening.relro, "partial");
 });
 
 test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while default layout stays fail-closed", () => {
