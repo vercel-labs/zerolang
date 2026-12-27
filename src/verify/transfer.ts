@@ -3122,7 +3122,7 @@ export function applyInsn(
  * one instruction step. Any untracked write to a register clears all relations mentioning it
  * fail-closed.
  */
-function syncRegRelations(
+export function syncRegRelations(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn,
