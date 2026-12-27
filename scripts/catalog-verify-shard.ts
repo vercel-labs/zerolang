@@ -1,0 +1,558 @@
+/**
+ * Bundle-ID sharded in-process catalog verifier with verifier-fingerprint + bundle-digest
+ * disk cache.
+ *
+ * Discovers every sealed catalog bundle (`<domain>/<name>@<ver>/manifest.json`) deterministically
+ * sorted by canonical bundle ID, partitions bundles disjointly across shards, re-validates every
+ * bundle's manifest seal on every run (`validateBundleDir`) before consulting the cache, and
+ * verifies uncached bundles in-process via `verifyCatalogBundle`.
+ *
+ * Usage:
+ *   node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile]
+ *     [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]
+ */
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import { validateBundleDir } from "../src/catalog/validate.ts";
+import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { parseWasmFeaturesFlags, type WasmFeatureSet } from "../src/wasm/types.ts";
+import { ROOT } from "../test/harness.ts";
+
+export const CATALOG_VERIFY_SHARD_SCHEMA = "zerolang-catalog-verify-shard-v1";
+export const CATALOG_VERIFY_CACHE_SCHEMA = "zerolang-catalog-verify-cache-v1";
+const CACHE_FILENAME = "catalog-verify-shard-cache-v1.json";
+
+const VERIFIER_FINGERPRINT_DIRS: readonly string[] = [
+  "src/arch",
+  "src/arm64/emu",
+  "src/catalog",
+  "src/host",
+  "src/verify",
+  "src/wasm",
+  "src/xplat",
+  "native",
+];
+
+export type CatalogVerifyTarget = {
+  readonly bundleId: string;
+  readonly id: string;
+  readonly version: string;
+  readonly bundleDir: string;
+};
+
+export type CatalogVerifyOutcome = {
+  readonly bundleId: string;
+  readonly ok: boolean;
+  readonly cached: boolean;
+  readonly bundleDigest: string | null;
+  readonly elapsedMs: number;
+  readonly code: string | null;
+  readonly message: string | null;
+};
+
+export type CatalogVerifyShardReport = {
+  readonly schema: typeof CATALOG_VERIFY_SHARD_SCHEMA;
+  readonly ok: boolean;
+  readonly shard: number;
+  readonly shards: number;
+  readonly totalBundles: number;
+  readonly shardBundles: number;
+  readonly verified: number;
+  readonly cached: number;
+  readonly failed: number;
+  readonly runCases: boolean;
+  readonly verifierFingerprint: string;
+  readonly elapsedMs: number;
+  readonly results: readonly CatalogVerifyOutcome[];
+};
+
+export type CatalogVerifyReconcileReport = {
+  readonly schema: typeof CATALOG_VERIFY_SHARD_SCHEMA;
+  readonly ok: boolean;
+  readonly shards: number;
+  readonly totalBundles: number;
+  readonly shardCounts: readonly number[];
+  readonly duplicateIds: readonly string[];
+  readonly missingIds: readonly string[];
+  readonly emptyShards: readonly number[];
+};
+
+function collectSourceFiles(dir: string, out: string[]): void {
+  if (!existsSync(dir)) return;
+  const entries = readdirSync(dir).sort();
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i]!;
+    if (name.startsWith(".")) continue;
+    const full = join(dir, name);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) {
+      collectSourceFiles(full, out);
+    } else if (st.isFile() && (name.endsWith(".ts") || name.endsWith(".c") || name.endsWith(".h"))) {
+      out.push(full);
+    }
+  }
+}
+
+/**
+ * Computes a deterministic SHA-256 fingerprint over the verifier, host runner, emulator,
+ * and native guest-exec source trees so any edit invalidates cached verdicts.
+ */
+export function computeVerifierTreeFingerprint(repoRoot: string = ROOT): string {
+  const files: string[] = [];
+  for (let i = 0; i < VERIFIER_FINGERPRINT_DIRS.length; i++) {
+    collectSourceFiles(join(repoRoot, VERIFIER_FINGERPRINT_DIRS[i]!), files);
+  }
+  files.sort();
+  const h = createHash("sha256");
+  for (let i = 0; i < files.length; i++) {
+    const full = files[i]!;
+    const rel = relative(repoRoot, full).split(sep).join("/");
+    h.update(rel);
+    h.update("\0");
+    h.update(readFileSync(full));
+    h.update("\0");
+  }
+  return "sha256:" + h.digest("hex");
+}
+
+/** Discovers all sealed catalog bundles sorted deterministically by canonical `<domain>/<name>@<ver>`. */
+export function discoverCatalogBundles(catalogDir: string): CatalogVerifyTarget[] {
+  const absCat = resolve(catalogDir);
+  if (!existsSync(absCat)) return [];
+  const targets: CatalogVerifyTarget[] = [];
+  const domains = readdirSync(absCat).sort();
+  for (let di = 0; di < domains.length; di++) {
+    const dom = domains[di]!;
+    if (dom.startsWith(".")) continue;
+    const domPath = join(absCat, dom);
+    let domStat: ReturnType<typeof statSync>;
+    try {
+      domStat = statSync(domPath);
+    } catch {
+      continue;
+    }
+    if (!domStat.isDirectory()) continue;
+    const entries = readdirSync(domPath).sort();
+    for (let ei = 0; ei < entries.length; ei++) {
+      const entry = entries[ei]!;
+      const at = entry.indexOf("@");
+      if (at <= 0 || at === entry.length - 1) continue;
+      const bdir = join(domPath, entry);
+      if (!existsSync(join(bdir, "manifest.json"))) continue;
+      const name = entry.slice(0, at);
+      const version = entry.slice(at + 1);
+      const id = `${dom}/${name}`;
+      targets.push({
+        bundleId: `${id}@${version}`,
+        id,
+        version,
+        bundleDir: bdir,
+      });
+    }
+  }
+  targets.sort((a, b) => (a.bundleId < b.bundleId ? -1 : a.bundleId > b.bundleId ? 1 : 0));
+  return targets;
+}
+
+/** Deterministically selects the 1-based `shard` out of `shards` via round-robin over sorted bundle IDs. */
+export function selectBundleShard(
+  all: readonly CatalogVerifyTarget[],
+  shard: number,
+  shards: number,
+): CatalogVerifyTarget[] {
+  const out: CatalogVerifyTarget[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if ((i % shards) + 1 === shard) {
+      out.push(all[i]!);
+    }
+  }
+  return out;
+}
+
+/** Verifies disjoint full coverage across all shards with zero omissions, duplicates, or empty shards. */
+export function reconcileBundleShards(
+  all: readonly CatalogVerifyTarget[],
+  shards: number,
+): CatalogVerifyReconcileReport {
+  const seen = new Set<string>();
+  const duplicateIds: string[] = [];
+  const shardCounts: number[] = [];
+  const emptyShards: number[] = [];
+  for (let s = 1; s <= shards; s++) {
+    const items = selectBundleShard(all, s, shards);
+    shardCounts.push(items.length);
+    if (items.length === 0) emptyShards.push(s);
+    for (let i = 0; i < items.length; i++) {
+      const id = items[i]!.bundleId;
+      if (seen.has(id)) duplicateIds.push(id);
+      else seen.add(id);
+    }
+  }
+  const missingIds: string[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const id = all[i]!.bundleId;
+    if (!seen.has(id)) missingIds.push(id);
+  }
+  const ok =
+    all.length > 0 &&
+    duplicateIds.length === 0 &&
+    missingIds.length === 0 &&
+    emptyShards.length === 0;
+  return {
+    schema: CATALOG_VERIFY_SHARD_SCHEMA,
+    ok,
+    shards,
+    totalBundles: all.length,
+    shardCounts,
+    duplicateIds,
+    missingIds,
+    emptyShards,
+  };
+}
+
+function cacheEntryKey(
+  verifierFingerprint: string,
+  runCases: boolean,
+  bundleId: string,
+  bundleDigest: string,
+  testsDigest: string | null,
+): string {
+  return createHash("sha256")
+    .update(verifierFingerprint)
+    .update("\0")
+    .update(runCases ? "cases:1" : "cases:0")
+    .update("\0")
+    .update(bundleId)
+    .update("\0")
+    .update(bundleDigest)
+    .update("\0")
+    .update(testsDigest ?? "")
+    .digest("hex");
+}
+
+function loadDigestCache(cacheFile: string, expectedFingerprint: string): Set<string> {
+  const keys = new Set<string>();
+  if (!existsSync(cacheFile)) return keys;
+  try {
+    const parsed = parseJson(readFileSync(cacheFile, "utf8"));
+    if (!parsed.ok) return keys;
+    const root = asObj(parsed.value);
+    if (root === null) return keys;
+    if (asString(objGet(root, "schema")) !== CATALOG_VERIFY_CACHE_SCHEMA) return keys;
+    if (asString(objGet(root, "verifier_fingerprint")) !== expectedFingerprint) return keys;
+    const rawEntries = asArr(objGet(root, "verified_keys"));
+    if (rawEntries === null) return keys;
+    for (let i = 0; i < rawEntries.length; i++) {
+      const k = asString(rawEntries[i]!);
+      if (k !== null && /^[0-9a-f]{64}$/.test(k)) {
+        keys.add(k);
+      }
+    }
+  } catch {
+    return new Set<string>();
+  }
+  return keys;
+}
+
+function saveDigestCache(cacheFile: string, verifierFingerprint: string, keys: ReadonlySet<string>): void {
+  const dir = dirname(cacheFile);
+  mkdirSync(dir, { recursive: true });
+  const sorted = Array.from(keys).sort();
+  const body = JSON.stringify(
+    {
+      schema: CATALOG_VERIFY_CACHE_SCHEMA,
+      verifier_fingerprint: verifierFingerprint,
+      verified_keys: sorted,
+    },
+    null,
+    2,
+  ) + "\n";
+  const tmpFile = `${cacheFile}.${String(process.pid)}.tmp`;
+  writeFileSync(tmpFile, body, "utf8");
+  renameSync(tmpFile, cacheFile);
+}
+
+export type RunCatalogVerifyShardOptions = {
+  readonly shard: number;
+  readonly shards: number;
+  readonly catalogDir?: string;
+  readonly repoRoot?: string;
+  readonly cacheDir?: string | null;
+  readonly noCache?: boolean;
+  readonly runCases?: boolean;
+  readonly verifierFingerprintOverride?: string;
+};
+
+/** Executes one shard of catalog verification in-process with fail-closed seal re-validation. */
+export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): CatalogVerifyShardReport {
+  const started = Date.now();
+  const repoRoot = opts.repoRoot ?? ROOT;
+  const catalogDir = opts.catalogDir ?? join(repoRoot, "catalog");
+  const runCases = opts.runCases ?? true;
+  const verifierFingerprint =
+    opts.verifierFingerprintOverride ?? computeVerifierTreeFingerprint(repoRoot);
+
+  const all = discoverCatalogBundles(catalogDir);
+  const items = selectBundleShard(all, opts.shard, opts.shards);
+
+  const useCache = opts.noCache !== true && opts.cacheDir !== undefined && opts.cacheDir !== null && opts.cacheDir.length > 0;
+  const cacheFile = useCache ? join(resolve(opts.cacheDir!), CACHE_FILENAME) : null;
+  const cacheKeys = cacheFile !== null ? loadDigestCache(cacheFile, verifierFingerprint) : new Set<string>();
+  let cacheDirty = false;
+
+  const results: CatalogVerifyOutcome[] = [];
+  let verified = 0;
+  let cached = 0;
+  let failed = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const itemStart = Date.now();
+    // Always re-validate the bundle seal before consulting the digest cache!
+    const sealed = validateBundleDir(item.bundleDir);
+    if (!sealed.ok) {
+      const firstErr = sealed.errors[0];
+      failed += 1;
+      results.push({
+        bundleId: item.bundleId,
+        ok: false,
+        cached: false,
+        bundleDigest: null,
+        elapsedMs: Date.now() - itemStart,
+        code: "bundle-invalid",
+        message: firstErr !== undefined ? `${firstErr.path}: ${firstErr.message}` : "bundle validation failed",
+      });
+      continue;
+    }
+
+    const bundleDigest = sealed.bundleDigest;
+    let testsDigest: string | null = null;
+    const rawMan = parseJson(readFileSync(join(item.bundleDir, "manifest.json"), "utf8"));
+    if (rawMan.ok) {
+      const mObj = asObj(rawMan.value);
+      if (mObj !== null) testsDigest = asString(objGet(mObj, "tests_digest"));
+    }
+    if (bundleDigest === null) {
+      failed += 1;
+      results.push({
+        bundleId: item.bundleId,
+        ok: false,
+        cached: false,
+        bundleDigest: null,
+        elapsedMs: Date.now() - itemStart,
+        code: "bundle-invalid",
+        message: "validated bundle missing bundle_digest",
+      });
+      continue;
+    }
+    const key = cacheEntryKey(verifierFingerprint, runCases, item.bundleId, bundleDigest, testsDigest);
+
+    if (useCache && cacheKeys.has(key)) {
+      verified += 1;
+      cached += 1;
+      results.push({
+        bundleId: item.bundleId,
+        ok: true,
+        cached: true,
+        bundleDigest,
+        elapsedMs: Date.now() - itemStart,
+        code: null,
+        message: null,
+      });
+      continue;
+    }
+
+    let declaredWasmFeatures: WasmFeatureSet | undefined = undefined;
+    const contractPath = join(item.bundleDir, "contract.json");
+    if (existsSync(contractPath)) {
+      const rawContract = parseJson(readFileSync(contractPath, "utf8"));
+      const cObj = rawContract.ok ? asObj(rawContract.value) : null;
+      const wfArr = cObj !== null ? asArr(objGet(cObj, "wasm_features")) : null;
+      if (wfArr !== null && wfArr.length > 0) {
+        const names: string[] = [];
+        for (let wi = 0; wi < wfArr.length; wi++) {
+          const s = asString(wfArr[wi]!);
+          if (s !== null) names.push(s);
+        }
+        const parsedWf = parseWasmFeaturesFlags(names);
+        if (parsedWf.ok) declaredWasmFeatures = parsedWf.features;
+      }
+    }
+
+    const report = verifyCatalogBundle(item.bundleDir, runCases, declaredWasmFeatures);
+    if (report.ok) {
+      verified += 1;
+      if (useCache && !cacheKeys.has(key)) {
+        cacheKeys.add(key);
+        cacheDirty = true;
+      }
+      results.push({
+        bundleId: item.bundleId,
+        ok: true,
+        cached: false,
+        bundleDigest,
+        elapsedMs: Date.now() - itemStart,
+        code: null,
+        message: null,
+      });
+    } else {
+      failed += 1;
+      results.push({
+        bundleId: item.bundleId,
+        ok: false,
+        cached: false,
+        bundleDigest,
+        elapsedMs: Date.now() - itemStart,
+        code: report.code,
+        message: report.message,
+      });
+    }
+  }
+
+  if (cacheFile !== null && cacheDirty) {
+    saveDigestCache(cacheFile, verifierFingerprint, cacheKeys);
+  }
+
+  return {
+    schema: CATALOG_VERIFY_SHARD_SCHEMA,
+    ok: items.length > 0 && failed === 0,
+    shard: opts.shard,
+    shards: opts.shards,
+    totalBundles: all.length,
+    shardBundles: items.length,
+    verified,
+    cached,
+    failed,
+    runCases,
+    verifierFingerprint,
+    elapsedMs: Date.now() - started,
+    results,
+  };
+}
+
+function parseWholePositive(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined || raw.length === 0) return fallback;
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new Error(`${name} must be a positive integer (got "${raw}")`);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error(`${name} must be >= 1 (got "${raw}")`);
+  }
+  return n;
+}
+
+function runCli(argv: readonly string[]): number {
+  const flag = (name: string): string | undefined => {
+    const idx = argv.indexOf(name);
+    if (idx < 0 || idx + 1 >= argv.length) return undefined;
+    return argv[idx + 1];
+  };
+  const has = (name: string): boolean => argv.indexOf(name) >= 0;
+
+  if (has("--help") || has("-h")) {
+    process.stdout.write(
+      "Usage: node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile] [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]\n",
+    );
+    return 0;
+  }
+
+  let shard: number;
+  let shards: number;
+  try {
+    shard = parseWholePositive(flag("--shard") ?? process.env["CATALOG_VERIFY_SHARD"], 1, "shard");
+    shards = parseWholePositive(flag("--shards") ?? process.env["CATALOG_VERIFY_SHARDS"], 1, "shards");
+  } catch (err) {
+    process.stderr.write((err instanceof Error ? err.message : String(err)) + "\n");
+    return 2;
+  }
+  if (shard > shards) {
+    process.stderr.write(`shard (${String(shard)}) must be <= shards (${String(shards)})\n`);
+    return 2;
+  }
+
+  const catalogDir = flag("--catalog-dir") ?? join(ROOT, "catalog");
+  const jsonOut = has("--json");
+
+  if (has("--reconcile")) {
+    const all = discoverCatalogBundles(catalogDir);
+    const rec = reconcileBundleShards(all, shards);
+    if (jsonOut) {
+      process.stdout.write(JSON.stringify(rec) + "\n");
+    } else {
+      process.stdout.write(
+        `catalog-verify-shard reconcile: ok=${String(rec.ok)} total=${String(rec.totalBundles)} shards=${String(rec.shards)} counts=[${rec.shardCounts.join(",")}]\n`,
+      );
+    }
+    return rec.ok ? 0 : 1;
+  }
+
+  if (has("--list")) {
+    const all = discoverCatalogBundles(catalogDir);
+    const items = selectBundleShard(all, shard, shards);
+    if (jsonOut) {
+      process.stdout.write(
+        JSON.stringify({
+          schema: CATALOG_VERIFY_SHARD_SCHEMA,
+          shard,
+          shards,
+          totalBundles: all.length,
+          shardBundles: items.length,
+          bundles: items.map((x) => x.bundleId),
+        }) + "\n",
+      );
+    } else {
+      for (const x of items) process.stdout.write(x.bundleId + "\n");
+    }
+    return items.length > 0 ? 0 : 1;
+  }
+
+  const report = runCatalogVerifyShard({
+    shard,
+    shards,
+    catalogDir,
+    cacheDir: flag("--cache-dir") ?? null,
+    noCache: has("--no-cache"),
+    runCases: !has("--static-only"),
+  });
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(report) + "\n");
+  } else {
+    process.stdout.write(
+      `catalog-verify-shard ${String(report.shard)}/${String(report.shards)}: ` +
+        `verified=${String(report.verified)} cached=${String(report.cached)} failed=${String(report.failed)} ` +
+        `total=${String(report.totalBundles)} (${String(report.elapsedMs)} ms)\n`,
+    );
+    for (const r of report.results) {
+      if (!r.ok) {
+        process.stderr.write(`FAIL ${r.bundleId}: ${r.code ?? "error"} — ${r.message ?? ""}\n`);
+      }
+    }
+  }
+  return report.ok ? 0 : 1;
+}
+
+const THIS_FILE = fileURLToPath(import.meta.url);
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(THIS_FILE)) {
+  process.exit(runCli(process.argv.slice(2)));
+}

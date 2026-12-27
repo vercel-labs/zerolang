@@ -2642,6 +2642,14 @@ function stepIrInsn(
           sFp.of = bindBool(sFp, of);
         },
         freshBv: (bits, constraint) => {
+          if (!sFp.overApproximated) {
+            sFp.exactSnapshot = {
+              declCount: sFp.decls.length,
+              defCount: sFp.defs.length,
+              pathLen: sFp.path.length,
+            };
+            sFp.overApproximated = true;
+          }
           const sym = "x64_fpnan_" + String(sFp.nextSym.n);
           sFp.nextSym.n += 1;
           const decl = "(declare-const " + sym + " (_ BitVec " + String(bits) + "))";
@@ -3415,7 +3423,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
-  return 1;
+  throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
 function smtSortOf(s: SpecSort): string {
@@ -10294,6 +10302,7 @@ export function emitX64ProofVcs(
 
   // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
   // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, safety, entry, AND cutpoint) inherits them.
+  const preHasFpNanApprox = entry.st.decls.length > 0;
   for (let i = 0; i < entry.st.decls.length; i++) baseHeader.push(entry.st.decls[i] as string);
   for (let i = 0; i < entry.st.path.length; i++) preAsserts.push(entry.st.path[i] as string);
   entry.st.decls.length = 0;
@@ -11162,15 +11171,17 @@ export function emitX64ProofVcs(
       }
     }
   }
-  const pathCoveragePlan: EntryWitnessPlan = {
-    offsetsAreAbsolute: false,
-    unconditionalInsns: entryRun.unconditionalInsns,
-    entryPaths,
-    selectArmQueries: [],
-    armPrefixQueries,
-    allBranchArms,
-    mayReachViaCutpointOrApprox,
-  };
+  const pathCoveragePlan: EntryWitnessPlan | null = preHasFpNanApprox
+    ? null
+    : {
+        offsetsAreAbsolute: false,
+        unconditionalInsns: entryRun.unconditionalInsns,
+        entryPaths,
+        selectArmQueries: [],
+        armPrefixQueries,
+        allBranchArms,
+        mayReachViaCutpointOrApprox,
+      };
 
   // Deterministic vc_set_sha256 binding every VC name and exact SMT-LIB2 body
   const setHash = createHash("sha256");

@@ -144,6 +144,7 @@ function x64ProfileRank(profileId: string): number {
 function isKnownX64Base(profileId: string): boolean {
   return (
     profileId === "zerolang-func-v3" ||
+    profileId === "zerolang-stream-v1" ||
     profileId === "zerolang-kernel-avx512-v1" ||
     x64ProfileRank(profileId) > 0
   );
@@ -151,13 +152,25 @@ function isKnownX64Base(profileId: string): boolean {
 
 /**
  * Base-profile lattice order on x86-64. `zerolang-func-v3` branches above `zerolang-func-v2`
- * (adding `bswap`) without altering any frozen v1/v2 profile (`simd-v1`, `sse4-v1`, `avx2-v1`,
- * `avx512-v1` do NOT admit `zerolang-func-v3`, and `zerolang-func-v3` does NOT admit vector profiles).
- * `zerolang-kernel-avx512-v1` is a strict kernel subset of `zerolang-avx512-v1` that denies
- * trapping integer division (`div`/`idiv`) and legacy SSE floating-point forms via per-profile
- * `deniedForms`.
+ * (adding `bswap`), and `zerolang-stream-v1` branches above `zerolang-func-v3` (expanding
+ * verified streaming spans to 64 KiB without opening vector opcodes), without altering any
+ * frozen v1/v2/v3 profile. `zerolang-kernel-avx512-v1` is a strict kernel subset of
+ * `zerolang-avx512-v1` that denies trapping integer division (`div`/`idiv`) and legacy SSE
+ * floating-point forms via per-profile `deniedForms`.
  */
 function x64BaseDominates(callerBase: string, calleeBase: string): boolean {
+  if (callerBase === "zerolang-stream-v1") {
+    return (
+      calleeBase === "zerolang-stream-v1" ||
+      calleeBase === "zerolang-func-v3" ||
+      calleeBase === "zerolang-func-v2" ||
+      calleeBase === "zerolang-leaf-v1" ||
+      calleeBase === "zerolang-catalog-v1"
+    );
+  }
+  if (calleeBase === "zerolang-stream-v1") {
+    return false;
+  }
   if (callerBase === "zerolang-func-v3") {
     return (
       calleeBase === "zerolang-func-v3" ||
@@ -190,16 +203,30 @@ function arm64ProfileRank(profileId: string): number {
 }
 
 function isKnownArm64Base(profileId: string): boolean {
-  return profileId === "zerolang-func-arm64-v2" || arm64ProfileRank(profileId) > 0;
+  return (
+    profileId === "zerolang-func-arm64-v2" ||
+    profileId === "zerolang-stream-arm64-v1" ||
+    arm64ProfileRank(profileId) > 0
+  );
 }
 
 /**
  * Base-profile lattice order on AArch64. `zerolang-func-arm64-v2` branches above
- * `zerolang-leaf-arm64-v1` (adding carry arithmetic `adc`/`adcs`/`sbc`/`sbcs`/`ngc`/`ngcs`)
- * without altering any frozen v1 profile (`zerolang-leaf-arm64-v1` and `zerolang-neon-arm64-v1`
- * do NOT admit `zerolang-func-arm64-v2`, and `zerolang-func-arm64-v2` does NOT admit NEON).
+ * `zerolang-leaf-arm64-v1` (adding carry arithmetic `adc`/`adcs`/`sbc`/`sbcs`/`ngc`/`ngcs`),
+ * and `zerolang-stream-arm64-v1` branches above `zerolang-func-arm64-v2` (expanding verified
+ * streaming spans to 64 KiB without opening NEON), without altering any frozen v1/v2 profile.
  */
 function arm64BaseDominates(callerBase: string, calleeBase: string): boolean {
+  if (callerBase === "zerolang-stream-arm64-v1") {
+    return (
+      calleeBase === "zerolang-stream-arm64-v1" ||
+      calleeBase === "zerolang-func-arm64-v2" ||
+      calleeBase === "zerolang-leaf-arm64-v1"
+    );
+  }
+  if (calleeBase === "zerolang-stream-arm64-v1") {
+    return false;
+  }
   if (callerBase === "zerolang-func-arm64-v2") {
     return calleeBase === "zerolang-func-arm64-v2" || calleeBase === "zerolang-leaf-arm64-v1";
   }
@@ -1169,6 +1196,7 @@ export function minCpuLevelForProfile(profileId: string): CpuLevel {
   if (
     base === "zerolang-leaf-arm64-v1" ||
     base === "zerolang-func-arm64-v2" ||
+    base === "zerolang-stream-arm64-v1" ||
     base === "zerolang-neon-arm64-v1"
   ) {
     return "armv8-a";

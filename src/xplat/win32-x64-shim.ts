@@ -24,7 +24,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 
 /** Plan v3 §5 hard audited byte ceilings. */
 export const WIN32_X64_MAX_AUDITED_THUNK_BYTES = 128;
-export const WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES = 3072;
+export const WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES = 3584;
 
 export const WIN32_X64_LAYOUT = {
   imageBase: 0x140000000,
@@ -102,6 +102,9 @@ export const WIN32_X64_KERNEL32_IMPORTS: readonly string[] = [
   "SetFileTime",                    // 33: 0x1C108
   "GetCurrentDirectoryW",           // 34: 0x1C110
   "SetFileAttributesW",             // 35: 0x1C118
+  "CreateWaitableTimerExW",         // 36: 0x1C120
+  "SetWaitableTimer",               // 37: 0x1C128
+  "WaitForSingleObject",            // 38: 0x1C130
 ];
 
 /** Fixed `bcrypt.dll` IAT import at `0x1C180` (after KERNEL32 NULL terminator at `0x1C120`). */
@@ -752,26 +755,99 @@ c3                             ; 1a63: ret
 `,
   },
 
-  // === 16. slot_8_sleep_ns at 0x1A80 (35 B <= 128 B) ===
+  // === 16a. ns_to_due100 at 0x2600 (25 B, self_verified, zero OS IAT calls) ===
+  // Converts rdi=ns (>= 1) -> rax=-ceil(ns / 100) (negative 100-ns relative FILETIME ticks).
+  {
+    name: "ns_to_due100",
+    rva: 0x2600,
+    slotIndex: -1,
+    unwind: "leaf",
+    kind: "self_verified",
+    hex: `
+48 89 f8                       ; 2600: mov rax, rdi
+31 d2                          ; 2603: xor edx, edx
+b9 64 00 00 00                 ; 2605: mov ecx, 100
+48 f7 f1                       ; 260a: div rcx
+48 85 d2                       ; 260d: test rdx, rdx
+74 03                          ; 2610: jz +3                           -> 0x2615
+48 ff c0                       ; 2612: inc rax
+48 f7 d8                       ; 2615: neg rax
+c3                             ; 2618: ret
+`,
+  },
+
+  // === 16b. timer_arm_wait at 0x2620 (85 B <= 128 B) ===
+  // Arms high-res waitable timer (rcx=hTimer, rdx=dueTime), waits INFINITE, and closes handle.
+  {
+    name: "timer_arm_wait",
+    rva: 0x2620,
+    slotIndex: -1,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 2620: push rbp
+48 89 e5                       ; 2621: mov rbp, rsp
+48 83 e4 f0                    ; 2624: and rsp, -16
+48 83 ec 40                    ; 2628: sub rsp, 0x40
+48 89 4c 24 38                 ; 262c: mov [rsp + 0x38], rcx           ; hTimer
+48 89 54 24 30                 ; 2631: mov [rsp + 0x30], rdx           ; dueTime
+48 8d 54 24 30                 ; 2636: lea rdx, [rsp + 0x30]           ; &dueTime
+45 31 c0                       ; 263b: xor r8d, r8d                    ; lPeriod = 0
+45 31 c9                       ; 263e: xor r9d, r9d                    ; pfnCompletion = NULL
+4c 89 44 24 20                 ; 2641: mov [rsp + 0x20], r8            ; lpArg = NULL
+4c 89 44 24 28                 ; 2646: mov [rsp + 0x28], r8            ; fResume = FALSE
+ff 15 d7 9a 01 00              ; 264b: call [rip + 0x19ad7]            -> IAT[37] SetWaitableTimer (0x1C128)
+85 c0                          ; 2651: test eax, eax
+74 10                          ; 2653: jz +16                          -> 0x2665 (.close)
+48 8b 4c 24 38                 ; 2655: mov rcx, [rsp + 0x38]           ; hTimer
+ba ff ff ff ff                 ; 265a: mov edx, 0xffffffff             ; INFINITE
+ff 15 cb 9a 01 00              ; 265f: call [rip + 0x19acb]            -> IAT[38] WaitForSingleObject (0x1C130)
+; .close (0x2665):
+48 8b 4c 24 38                 ; 2665: mov rcx, [rsp + 0x38]           ; hTimer
+ff 15 f0 99 01 00              ; 266a: call [rip + 0x199f0]            -> IAT[12] CloseHandle (0x1C060)
+48 89 ec                       ; 2670: mov rsp, rbp
+5d                             ; 2673: pop rbp
+c3                             ; 2674: ret
+`,
+  },
+
+  // === 16c. slot_8_sleep_ns at 0x2680 (102 B <= 128 B) ===
+  // Uses CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (sub-ms accuracy), falling back to Sleep if unavailable.
   {
     name: "slot_8_sleep_ns",
-    rva: 0x1a80,
+    rva: 0x2680,
     slotIndex: 8,
     unwind: "frame-rbp-ehandler",
     hex: `
-55                             ; 1a80: push rbp
-48 89 e5                       ; 1a81: mov rbp, rsp
-48 83 e4 f0                    ; 1a84: and rsp, -16
-48 83 ec 20                    ; 1a88: sub rsp, 0x20
-48 85 ff                       ; 1a8c: test rdi, rdi
-74 0b                          ; 1a8f: jz +11                          -> 0x1a9c (.done)
-e8 fa 14 00 00                 ; 1a91: call +0x14fa                    -> 0x2f90 (ns_to_ms -> ecx)
-ff 15 f4 a5 01 00              ; 1a96: call [rip + 0x1a5f4]            -> IAT[18] Sleep (0x1C090)
-; .done (0x1a9c):
-31 c0                          ; 1a9c: xor eax, eax
-48 89 ec                       ; 1a9e: mov rsp, rbp
-5d                             ; 1aa1: pop rbp
-c3                             ; 1aa2: ret
+55                             ; 2680: push rbp
+48 89 e5                       ; 2681: mov rbp, rsp
+48 83 e4 f0                    ; 2684: and rsp, -16
+48 83 ec 30                    ; 2688: sub rsp, 0x30
+48 85 ff                       ; 268c: test rdi, rdi
+74 4e                          ; 268f: jz +0x4e                        -> 0x26df (.done)
+48 89 7c 24 28                 ; 2691: mov [rsp + 0x28], rdi           ; save ns
+31 c9                          ; 2696: xor ecx, ecx                    ; lpTimerAttributes = NULL
+31 d2                          ; 2698: xor edx, edx                    ; lpTimerName = NULL
+41 b8 02 00 00 00              ; 269a: mov r8d, 2                      ; CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+41 b9 03 00 1f 00              ; 26a0: mov r9d, 0x1f0003               ; TIMER_ALL_ACCESS
+ff 15 74 9a 01 00              ; 26a6: call [rip + 0x19a74]            -> IAT[36] CreateWaitableTimerExW (0x1C120)
+48 85 c0                       ; 26ac: test rax, rax
+74 1e                          ; 26af: jz +0x1e                        -> 0x26cf (.fallback)
+48 89 44 24 20                 ; 26b1: mov [rsp + 0x20], rax           ; save hTimer
+48 8b 7c 24 28                 ; 26b6: mov rdi, [rsp + 0x28]           ; ns
+e8 40 ff ff ff                 ; 26bb: call -0xc0                      -> 0x2600 (ns_to_due100)
+48 8b 4c 24 20                 ; 26c0: mov rcx, [rsp + 0x20]           ; hTimer
+48 89 c2                       ; 26c5: mov rdx, rax                    ; dueTime
+e8 53 ff ff ff                 ; 26c8: call -0xad                      -> 0x2620 (timer_arm_wait)
+eb 10                          ; 26cd: jmp +0x10                       -> 0x26df (.done)
+; .fallback (0x26cf):
+48 8b 7c 24 28                 ; 26cf: mov rdi, [rsp + 0x28]           ; ns
+e8 b7 08 00 00                 ; 26d4: call +0x8b7                     -> 0x2f90 (ns_to_ms -> ecx)
+ff 15 b1 99 01 00              ; 26d9: call [rip + 0x199b1]            -> IAT[18] Sleep (0x1C090)
+; .done (0x26df):
+31 c0                          ; 26df: xor eax, eax
+48 89 ec                       ; 26e1: mov rsp, rbp
+5d                             ; 26e4: pop rbp
+c3                             ; 26e5: ret
 `,
   },
 
