@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_nul",
+      "params": {
+        "byte": 0
+      },
+      "returns": {
+        "is_cont": 0
+      }
+    },
+    {
+      "name": "ascii_max",
+      "params": {
+        "byte": 127
+      },
+      "returns": {
+        "is_cont": 0
+      }
+    },
+    {
+      "name": "cont_min",
+      "params": {
+        "byte": 128
+      },
+      "returns": {
+        "is_cont": 1
+      }
+    },
+    {
+      "name": "cont_mid",
+      "params": {
+        "byte": 160
+      },
+      "returns": {
+        "is_cont": 1
+      }
+    },
+    {
+      "name": "cont_max",
+      "params": {
+        "byte": 191
+      },
+      "returns": {
+        "is_cont": 1
+      }
+    },
+    {
+      "name": "lead_c0",
+      "params": {
+        "byte": 192
+      },
+      "returns": {
+        "is_cont": 0
+      }
+    },
+    {
+      "name": "lead_e2",
+      "params": {
+        "byte": 226
+      },
+      "returns": {
+        "is_cont": 0
+      }
+    },
+    {
+      "name": "invalid_ff",
+      "params": {
+        "byte": 255
+      },
+      "returns": {
+        "is_cont": 0
+      }
+    }
+  ]
+}

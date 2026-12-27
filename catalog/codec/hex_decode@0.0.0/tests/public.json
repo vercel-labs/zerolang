@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "out_len": 0
+      },
+      "returns": {
+        "decoded_or_err": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "lowercase_deadbeef",
+      "buffers": {
+        "dst": "00000000",
+        "src": "6465616462656566"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "decoded_or_err": 4
+      },
+      "post": {
+        "dst": "deadbeef"
+      }
+    },
+    {
+      "name": "uppercase_CAFEBABE",
+      "buffers": {
+        "dst": "00000000",
+        "src": "4341464542414245"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "decoded_or_err": 4
+      },
+      "post": {
+        "dst": "cafebabe"
+      }
+    },
+    {
+      "name": "mixed_digits_09aF",
+      "buffers": {
+        "dst": "000000",
+        "src": "303961463563"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "out_len": 3
+      },
+      "returns": {
+        "decoded_or_err": 3
+      },
+      "post": {
+        "dst": "09af5c"
+      }
+    },
+    {
+      "name": "invalid_hi_nibble_g",
+      "buffers": {
+        "dst": "00",
+        "src": "6730"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "out_len": 1
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "00"
+      }
+    },
+    {
+      "name": "invalid_lo_nibble_slash",
+      "buffers": {
+        "dst": "00",
+        "src": "302f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "out_len": 1
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "00"
+      }
+    }
+  ]
+}

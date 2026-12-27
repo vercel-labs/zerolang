@@ -2853,11 +2853,17 @@ typedef struct {
   capture out, err, pipe_out;
 } run_state;
 
-/* Verifies that every executable REG_TEXT mapping in the guest still matches the original
- * ELF/leaf bytes before tearing down the process at PTRACE_EVENT_EXIT. Returns 1 if intact,
- * 0 if any byte was modified, zeroed (e.g. via madvise/MADV_DONTNEED), or unmapped. */
-static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t code_file_len) {
+/* Hard byte ceiling on exit-time executable text verification (bounds memory/CPU work). */
+#define MAX_COV_VERIFY_BYTES ((uint64_t)16 * 1024 * 1024)
+
+/* Verifies that every executable REG_TEXT/REG_CODE mapping in the guest still matches the original
+ * ELF/leaf bytes before tearing down the process at PTRACE_EVENT_EXIT, strictly bounded by both
+ * MAX_COV_VERIFY_BYTES and the native watchdog deadline. Returns 1 if intact, 0 if modified,
+ * unmapped, past the byte cap, or past the watchdog deadline. */
+static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t code_file_len,
+                                    uint64_t deadline, int *timed_out) {
   if (code == NULL || g_share == NULL) return 1;
+  uint64_t total_checked = 0;
   for (int r = 0; r < g_share->region_count; r++) {
     const volatile region_rec *reg = &g_share->region[r];
     if (reg->name != REG_TEXT && reg->name != REG_CODE) continue;
@@ -2869,7 +2875,12 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
     if (check_base < reg->base || check_base > reg->base + reg->len) return 0;
     uint64_t max_len = (reg->base + reg->len) - check_base;
     if (want > max_len) want = max_len;
+    if (total_checked + want > MAX_COV_VERIFY_BYTES) return 0;
     for (uint64_t off = 0; off < want; off += sizeof(unsigned long)) {
+      if ((off & 4095u) == 0 && deadline != 0 && now_us() >= deadline) {
+        if (timed_out != NULL) *timed_out = 1;
+        return 0;
+      }
       errno = 0;
       long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(check_base + off), NULL);
       if (word == -1L && errno != 0) return 0;
@@ -2877,6 +2888,7 @@ static int verify_guest_text_intact(pid_t tid, const uint8_t *code, uint64_t cod
       size_t cmp_n = rem < sizeof(unsigned long) ? (size_t)rem : sizeof(unsigned long);
       if (memcmp(&word, code + reg->file_off + off, cmp_n) != 0) return 0;
     }
+    total_checked += want;
   }
   return 1;
 }
@@ -3801,7 +3813,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     /* Verify executable text bytes remain intact before the exiting thread tears down its mm. */
     if (sig == SIGTRAP && ptrace_ev == PTRACE_EVENT_EXIT) {
       if (st->cov_insns != NULL && !st->cov_code_modified) {
-        if (!verify_guest_text_intact(tid, code, code_file_len)) {
+        int verify_timed_out = 0;
+        if (!verify_guest_text_intact(tid, code, code_file_len, deadline, &verify_timed_out)) {
+          if (verify_timed_out) {
+            st->timed_out = 1;
+            st->outcome = OUT_TIMEOUT;
+            kill_and_reap_threads(&threads, st);
+            return;
+          }
           st->cov_code_modified = 1;
         }
       }

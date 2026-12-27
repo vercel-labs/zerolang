@@ -1,0 +1,31 @@
+; compress-arm64/bit_width_u64 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = x (u64) -> x0 = bit width in [0, 64]
+0000: 60 03 00 b4 ; cbz x0, 0x6c
+0004: 22 00 80 d2 ; movz x2, #1
+0008: 03 fc 60 d3 ; lsr x3, x0, #32
+000c: 63 00 00 b4 ; cbz x3, 0x18
+0010: e0 03 03 aa ; mov x0, x3
+0014: 42 80 00 91 ; add x2, x2, #32
+0018: 03 fc 50 d3 ; lsr x3, x0, #16
+001c: 63 00 00 b4 ; cbz x3, 0x28
+0020: e0 03 03 aa ; mov x0, x3
+0024: 42 40 00 91 ; add x2, x2, #16
+0028: 03 fc 48 d3 ; lsr x3, x0, #8
+002c: 63 00 00 b4 ; cbz x3, 0x38
+0030: e0 03 03 aa ; mov x0, x3
+0034: 42 20 00 91 ; add x2, x2, #8
+0038: 03 fc 44 d3 ; lsr x3, x0, #4
+003c: 63 00 00 b4 ; cbz x3, 0x48
+0040: e0 03 03 aa ; mov x0, x3
+0044: 42 10 00 91 ; add x2, x2, #4
+0048: 03 fc 42 d3 ; lsr x3, x0, #2
+004c: 63 00 00 b4 ; cbz x3, 0x58
+0050: e0 03 03 aa ; mov x0, x3
+0054: 42 08 00 91 ; add x2, x2, #2
+0058: 03 fc 41 d3 ; lsr x3, x0, #1
+005c: 43 00 00 b4 ; cbz x3, 0x64
+0060: 42 04 00 91 ; add x2, x2, #1
+0064: e0 03 02 aa ; mov x0, x2
+0068: c0 03 5f d6 ; ret
+006c: 00 00 80 d2 ; movz x0, #0
+0070: c0 03 5f d6 ; ret

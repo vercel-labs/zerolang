@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "colon_0x3a", "buffers": {}, "params": { "byte": 58 }, "returns": { "is_key_sep": 1 } },
+    { "name": "digit_9_0x39", "buffers": {}, "params": { "byte": 57 }, "returns": { "is_key_sep": 0 } },
+    { "name": "semicolon_0x3b", "buffers": {}, "params": { "byte": 59 }, "returns": { "is_key_sep": 0 } },
+    { "name": "comma_0x2c", "buffers": {}, "params": { "byte": 44 }, "returns": { "is_key_sep": 0 } },
+    { "name": "equals_0x3d", "buffers": {}, "params": { "byte": 61 }, "returns": { "is_key_sep": 0 } },
+    { "name": "space_0x20", "buffers": {}, "params": { "byte": 32 }, "returns": { "is_key_sep": 0 } },
+    { "name": "nul_0x00", "buffers": {}, "params": { "byte": 0 }, "returns": { "is_key_sep": 0 } },
+    { "name": "lbrace_0x7b", "buffers": {}, "params": { "byte": 123 }, "returns": { "is_key_sep": 0 } },
+    { "name": "quote_0x22", "buffers": {}, "params": { "byte": 34 }, "returns": { "is_key_sep": 0 } },
+    { "name": "max_0xff", "buffers": {}, "params": { "byte": 255 }, "returns": { "is_key_sep": 0 } }
+  ]
+}

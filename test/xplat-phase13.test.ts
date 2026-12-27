@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -133,6 +134,61 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(symRes.reason_code, "catalog-symlink-forbidden");
     assert.equal(symRes.verified_subject_digest, null);
     assert.equal((symRes.reason_message ?? "").includes("TOP_SECRET_TOKEN_XYZ_999"), false);
+
+    // Negative fixture 4 (Security Review Finding 7): writable pointer parameter with an out-of-bounds
+    // forward store (`mov dword ptr [rbx + 0x1000], 1` past a 4-byte buffer) MUST NOT be assumed
+    // disjoint from saved stack slots — caller buffers at lower addresses can overlap saved slots!
+    const oobBundle = join(tmp, "oob-ptr-writer@0.0.0");
+    mkdirSync(join(oobBundle, "x86_64"), { recursive: true });
+    const oobBytes = new Uint8Array([
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xc7, 0x83, 0x00, 0x10, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // mov dword ptr [rbx + 0x1000], 1
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ]);
+    const oobSha = "sha256:" + createHash("sha256").update(oobBytes).digest("hex");
+    writeFileSync(
+      join(oobBundle, "x86_64", "code.hex"),
+      Array.from(oobBytes, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(oobBundle, "contract.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-contract-v1",
+          id: "test/oob_ptr_writer",
+          version: "0.0.0",
+          target: "linux-x86_64",
+          verification_mode: "self_verified",
+          code_sha256: oobSha,
+          abi: {
+            params: [
+              { name: "dst", reg: "rdi", kind: "ptr", access: "write", regions: ["scratch"], span: 4, nullable: false },
+            ],
+            returns: [],
+            clobbers: ["rax", "flags"],
+            preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+            stack_bytes: 8,
+            stack_align: 8,
+          },
+          memory: {
+            side_effect_class: "mem_write",
+            disjoint_pairs: [],
+            writes_only_declared_params: true,
+          },
+          termination: { bounded: true, loop_bound: "none" },
+          capabilities: { syscalls: [] },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    const oobRes = qualifyCatalogBundle(oobBundle, tmp);
+    assert.equal(oobRes.status, "unqualified", "out-of-bounds store through writable pointer param must fail qualification");
+    assert.equal(oobRes.reason_code, "core-callee-saved-clobbered");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

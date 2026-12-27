@@ -50,6 +50,10 @@ import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  MAX_DECODE_MODULE_BYTES as MAX_WASM_SYMBOLS_BYTES,
+} from "./wasm/decode.ts";
+import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
   WASM_HARD_MAX_MEMORY_BYTES,
@@ -121,6 +125,7 @@ import {
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "./foreign/abi.ts";
+import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
@@ -671,6 +676,7 @@ export function writeExtractedHexAtomically(
 
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const extractArg = flagValue(args, "--extract");
   const symbolVaArg = flagValue(args, "--symbol-va");
@@ -682,8 +688,199 @@ function symbolsCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
+  if (elfArg !== null && wasmArg !== null) {
+    return usageError("symbols: pass either --elf or --wasm, not both");
+  }
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
+      return usageError("symbols needs --wasm <path>");
+    }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
+    }
+    if (extractArg !== null || symbolVaArg !== null || outArg !== null || raw) {
+      return usageError("symbols --wasm does not accept --extract, --symbol-va, --out, or --raw");
+    }
+    const parsedFeatures = parseWasmFeaturesFromArgv(args);
+    if (parsedFeatures.ok === false) {
+      return usageError(parsedFeatures.message);
+    }
+    try {
+      if (lstatSync(wasmArg).isSymbolicLink()) {
+        return usageError(`${wasmArg} must not be a symbolic link`);
+      }
+    } catch {
+      // let readWasmFileBounded report unreadable
+    }
+    const read = readWasmFileBounded(wasmArg, MAX_WASM_SYMBOLS_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_WASM_SYMBOLS_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const decoded = decodePrimaryWasmModule(read.bytes, { simd: true, features: parsedFeatures.features });
+    if (decoded.ok === false) {
+      const obj = {
+        ok: false,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const mod = decoded.module;
+    const wasmSha256 = "sha256:" + createHash("sha256").update(read.bytes).digest("hex");
+    const exportsByFunc = new Map<number, string[]>();
+    for (let i = 0; i < mod.exports.length; i++) {
+      const exp = mod.exports[i]!;
+      if (exp.kind !== "func") continue;
+      const list = exportsByFunc.get(exp.index);
+      if (list === undefined) {
+        exportsByFunc.set(exp.index, [exp.name]);
+      } else {
+        list.push(exp.name);
+      }
+    }
+
+    const MAX_WASM_SYMBOLS_LISTED = 65536;
+    const MAX_WASM_TYPE_VALS = 131072;
+    const MAX_WASM_NAME_CHARS = 256;
+    const MAX_EXPORTS_PER_FUNC = 16;
+
+    const clipName = (rawName: string): string =>
+      rawName.length > MAX_WASM_NAME_CHARS ? rawName.slice(0, MAX_WASM_NAME_CHARS) : rawName;
+
+    const typesOut: { type_index: number; params: string[]; results: string[] }[] = [];
+    let totalTypeVals = 0;
+    let typesTruncated = false;
+    for (let ti = 0; ti < mod.types.length; ti++) {
+      const ft = mod.types[ti]!;
+      const count = ft.params.length + ft.results.length;
+      if (totalTypeVals + count > MAX_WASM_TYPE_VALS) {
+        typesTruncated = true;
+        break;
+      }
+      totalTypeVals += count;
+      typesOut.push({
+        type_index: ti,
+        params: ft.params.slice(),
+        results: ft.results.slice(),
+      });
+    }
+
+    const listed: {
+      func_index: number;
+      name: string;
+      export_names: string[];
+      import_module: string | null;
+      import_name: string | null;
+      kind: "import" | "defined";
+      type_index: number | null;
+      body_offset: number | null;
+      body_size: number | null;
+      exported: boolean;
+    }[] = [];
+
+    let listedTruncated = typesTruncated;
+
+    let importedFuncCount = 0;
+    for (let i = 0; i < mod.imports.length; i++) {
+      const imp = mod.imports[i]!;
+      if (imp.desc.kind !== "func") continue;
+      const funcIndex = importedFuncCount;
+      importedFuncCount += 1;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `${imp.module}.${imp.name}`;
+      if (
+        matchArg !== null &&
+        matchArg.length > 0 &&
+        primaryName.indexOf(matchArg) < 0 &&
+        `${imp.module}.${imp.name}`.indexOf(matchArg) < 0
+      ) {
+        continue;
+      }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
+        continue;
+      }
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
+      listed.push({
+        func_index: funcIndex,
+        name: clipName(primaryName),
+        export_names: expNames,
+        import_module: clipName(imp.module),
+        import_name: clipName(imp.name),
+        kind: "import",
+        type_index: imp.desc.typeIndex,
+        body_offset: null,
+        body_size: null,
+        exported: expNamesRaw.length > 0,
+      });
+    }
+
+    for (let ci = 0; ci < mod.codes.length; ci++) {
+      const body = mod.codes[ci]!;
+      const funcIndex = body.funcIndex;
+      const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
+      const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `func_${String(funcIndex)}`;
+      if (matchArg !== null && matchArg.length > 0) {
+        let matched = primaryName.indexOf(matchArg) >= 0;
+        for (let k = 0; !matched && k < expNamesRaw.length; k++) {
+          if ((expNamesRaw[k] as string).indexOf(matchArg) >= 0) matched = true;
+        }
+        if (!matched) continue;
+      }
+      if (listed.length >= MAX_WASM_SYMBOLS_LISTED) {
+        listedTruncated = true;
+        continue;
+      }
+      const expNames: string[] = [];
+      const expCap = expNamesRaw.length < MAX_EXPORTS_PER_FUNC ? expNamesRaw.length : MAX_EXPORTS_PER_FUNC;
+      for (let k = 0; k < expCap; k++) expNames.push(clipName(expNamesRaw[k] as string));
+      const typeIdx = mod.functions[ci];
+      listed.push({
+        func_index: funcIndex,
+        name: clipName(primaryName),
+        export_names: expNames,
+        import_module: null,
+        import_name: null,
+        kind: "defined",
+        type_index: typeIdx !== undefined ? typeIdx : null,
+        body_offset: body.bodyOffset,
+        body_size: body.bodySize,
+        exported: expNamesRaw.length > 0,
+      });
+    }
+
+    const payload = {
+      ok: true,
+      code: "ok",
+      format: "wasm",
+      wasm_sha256: wasmSha256,
+      byte_length: mod.byteLength,
+      imported_func_count: importedFuncCount,
+      defined_func_count: mod.codes.length,
+      export_count: mod.exports.length,
+      truncated: listedTruncated,
+      types: typesOut,
+      symbols: listed,
+    };
+    process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+    return EXIT_OK;
+  }
+
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("symbols needs --elf <path>");
+    return usageError("symbols needs --elf <path> or --wasm <path>");
   }
   if (extractArg === null) {
     if (symbolVaArg !== null || outArg !== null || raw) {
@@ -840,6 +1037,42 @@ function symbolsCommand(args: readonly string[]): number {
       2,
     ) + "\n",
   );
+  return EXIT_OK;
+}
+
+function syscallsInventoryCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const matchArg = flagValue(args, "--match");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("syscalls-inventory needs --elf <path>");
+  }
+
+  const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+
+  const report = buildForeignSyscallInventory(read.bytes, matchArg);
+  if (report.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
   return EXIT_OK;
 }
 
@@ -3329,6 +3562,9 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "symbols") {
     return symbolsCommand(args.slice(1));
+  }
+  if (command === "syscalls-inventory") {
+    return syscallsInventoryCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {

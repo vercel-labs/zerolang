@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_nul",
+      "buffers": {},
+      "params": {
+        "byte": 0
+      },
+      "returns": {
+        "seq_len": 1
+      }
+    },
+    {
+      "name": "ascii_max",
+      "buffers": {},
+      "params": {
+        "byte": 127
+      },
+      "returns": {
+        "seq_len": 1
+      }
+    },
+    {
+      "name": "continuation_80",
+      "buffers": {},
+      "params": {
+        "byte": 128
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    },
+    {
+      "name": "overlong_c1",
+      "buffers": {},
+      "params": {
+        "byte": 193
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    },
+    {
+      "name": "two_byte_c2",
+      "buffers": {},
+      "params": {
+        "byte": 194
+      },
+      "returns": {
+        "seq_len": 2
+      }
+    },
+    {
+      "name": "three_byte_e2",
+      "buffers": {},
+      "params": {
+        "byte": 226
+      },
+      "returns": {
+        "seq_len": 3
+      }
+    },
+    {
+      "name": "four_byte_f4",
+      "buffers": {},
+      "params": {
+        "byte": 244
+      },
+      "returns": {
+        "seq_len": 4
+      }
+    },
+    {
+      "name": "invalid_f5",
+      "buffers": {},
+      "params": {
+        "byte": 245
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    }
+  ]
+}

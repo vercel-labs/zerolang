@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bit_0_set",
+      "buffers": {
+        "bits": "0100"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "bit_or_err": 1
+      }
+    },
+    {
+      "name": "bit_0_clear",
+      "buffers": {
+        "bits": "fe00"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "bit_or_err": 0
+      }
+    },
+    {
+      "name": "bit_7_set",
+      "buffers": {
+        "bits": "8000"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x7"
+        }
+      },
+      "returns": {
+        "bit_or_err": 1
+      }
+    },
+    {
+      "name": "bit_11_set",
+      "buffers": {
+        "bits": "0008"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0xb"
+        }
+      },
+      "returns": {
+        "bit_or_err": 1
+      }
+    },
+    {
+      "name": "oob_exact",
+      "buffers": {
+        "bits": "ffff"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": {
+          "u64": "0x10"
+        }
+      },
+      "returns": {
+        "bit_or_err": -22
+      }
+    },
+    {
+      "name": "oob_empty",
+      "buffers": {
+        "bits": ""
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "bit_idx": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "bit_or_err": -22
+      }
+    }
+  ]
+}

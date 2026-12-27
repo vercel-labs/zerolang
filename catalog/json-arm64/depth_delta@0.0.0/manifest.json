@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "json-arm64/depth_delta",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:033875a3c2fbe29a19567dca44faf4a2b19885f6641433b7e94757f0e2b95699",
+    "aarch64/proof-card.md": "sha256:0e552c8c69f5180e6fe85cd1598f4a94c6af9760af6d6b9e83c18bae71d9f495",
+    "contract.json": "sha256:dc62655792317dd148b844bdf5a132c3e5a54ba12da10e5fb67edc0c1282c3a0",
+    "intent.md": "sha256:4b4cf1d5957a241743266d4b395588959c4e6ca1cd00b8b7d9dd2cf2bce6a34b",
+    "src/aarch64/depth_delta.hex": "sha256:58dad4bbaabdde2218e66e2517305a9bee619e1f1e2bf539a16047d9429267a8",
+    "tests/public.json": "sha256:6863870c6766c723146240d12cc7acb26ab84cf4e0da4123a03f9ad182654bcc"
+  },
+  "bundle_digest": "sha256:327a98a5aba90d2970495d41b4fcbe88ae803e1e2e6d5892a1e9897b083a493c",
+  "tests_digest": "sha256:5ece0bab3778dc1554837b1f0476e8dd3216d3f5299aa72cec9b277a15880f62"
+}

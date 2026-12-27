@@ -1,0 +1,14 @@
+; mem/count_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi, align 1), rsi = len, rdx = needle (u8) -> rax = count
+0000: 31 c0          ; xor eax, eax
+0002: 0f b6 d2       ; movzx edx, dl
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; cmp rcx, rsi
+000a: 73 12          ; jae 0x1e
+000c: 44 0f b6 04 0f ; movzx r8d, byte ptr [rdi + rcx]
+0011: 41 39 d0       ; cmp r8d, edx
+0014: 75 03          ; jne 0x19
+0016: 48 ff c0       ; inc rax
+0019: 48 ff c1       ; inc rcx
+001c: eb e9          ; jmp 0x07
+001e: c3             ; ret

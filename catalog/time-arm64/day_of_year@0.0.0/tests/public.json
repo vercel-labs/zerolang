@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "invalid_month_0",
+      "buffers": {},
+      "params": { "year": 2024, "month": 0, "day": 1 },
+      "returns": { "doy": 0 }
+    },
+    {
+      "name": "invalid_month_13",
+      "buffers": {},
+      "params": { "year": 2024, "month": 13, "day": 1 },
+      "returns": { "doy": 0 }
+    },
+    {
+      "name": "invalid_day_0",
+      "buffers": {},
+      "params": { "year": 2024, "month": 1, "day": 0 },
+      "returns": { "doy": 0 }
+    },
+    {
+      "name": "invalid_feb29_1900",
+      "buffers": {},
+      "params": { "year": 1900, "month": 2, "day": 29 },
+      "returns": { "doy": 0 }
+    },
+    {
+      "name": "invalid_apr31",
+      "buffers": {},
+      "params": { "year": 2024, "month": 4, "day": 31 },
+      "returns": { "doy": 0 }
+    },
+    {
+      "name": "jan_1",
+      "buffers": {},
+      "params": { "year": 2023, "month": 1, "day": 1 },
+      "returns": { "doy": 1 }
+    },
+    {
+      "name": "jan_31",
+      "buffers": {},
+      "params": { "year": 2023, "month": 1, "day": 31 },
+      "returns": { "doy": 31 }
+    },
+    {
+      "name": "feb_1",
+      "buffers": {},
+      "params": { "year": 2023, "month": 2, "day": 1 },
+      "returns": { "doy": 32 }
+    },
+    {
+      "name": "feb_28_common",
+      "buffers": {},
+      "params": { "year": 2023, "month": 2, "day": 28 },
+      "returns": { "doy": 59 }
+    },
+    {
+      "name": "feb_29_leap",
+      "buffers": {},
+      "params": { "year": 2024, "month": 2, "day": 29 },
+      "returns": { "doy": 60 }
+    },
+    {
+      "name": "mar_1_common",
+      "buffers": {},
+      "params": { "year": 2023, "month": 3, "day": 1 },
+      "returns": { "doy": 60 }
+    },
+    {
+      "name": "mar_1_leap",
+      "buffers": {},
+      "params": { "year": 2024, "month": 3, "day": 1 },
+      "returns": { "doy": 61 }
+    },
+    {
+      "name": "mar_1_1900_nonleap",
+      "buffers": {},
+      "params": { "year": 1900, "month": 3, "day": 1 },
+      "returns": { "doy": 60 }
+    },
+    {
+      "name": "mar_1_2000_leap",
+      "buffers": {},
+      "params": { "year": 2000, "month": 3, "day": 1 },
+      "returns": { "doy": 61 }
+    },
+    {
+      "name": "dec_31_common",
+      "buffers": {},
+      "params": { "year": 2023, "month": 12, "day": 31 },
+      "returns": { "doy": 365 }
+    },
+    {
+      "name": "dec_31_leap",
+      "buffers": {},
+      "params": { "year": 2024, "month": 12, "day": 31 },
+      "returns": { "doy": 366 }
+    }
+  ]
+}

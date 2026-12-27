@@ -3682,8 +3682,48 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo), lhs.hi) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi)) && pruneDead) return null;
+    if (lhsReg >= 0 && rhsReg >= 0) {
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        if (lhsValue.maxMinusLen !== null) {
+          setRegIdx(
+            next,
+            rhsReg,
+            intVal(
+              rhsValue.lo,
+              rhsValue.hi,
+              rhsValue.minMinusLen,
+              tightenUpperRel(rhsValue.maxMinusLen, lhsValue.maxMinusLen),
+              rhsValue.align,
+              rhsValue.nonZeroWidth,
+            ),
+          );
+        }
+        if (rhsValue.minMinusLen !== null) {
+          setRegIdx(
+            next,
+            lhsReg,
+            intVal(
+              lhsValue.lo,
+              lhsValue.hi,
+              tightenLowerRel(lhsValue.minMinusLen, rhsValue.minMinusLen),
+              lhsValue.maxMinusLen,
+              lhsValue.align,
+              lhsValue.nonZeroWidth,
+            ),
+          );
+        }
+      }
+    }
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo);
+      if (rhsReg >= 0) {
+        const value = getRegIdx(next, rhsReg);
+        if (isInt(value)) {
+          setRegIdx(next, rhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, 0), value.align));
+        }
+      }
     }
     if (rhsIsLen && lhsReg >= 0) {
       const value = getRegIdx(next, lhsReg);
@@ -3700,8 +3740,56 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsReg >= 0 && !tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo + 1), lhs.hi) && pruneDead) return null;
     if (rhsReg >= 0 && !tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - 1)) && pruneDead) return null;
+    if (lhsReg >= 0 && rhsReg >= 0) {
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        const align = lhsValue.align < rhsValue.align ? lhsValue.align : rhsValue.align;
+        if (align > 1) {
+          if (!tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - align)) && pruneDead) return null;
+        }
+        if (lhsValue.maxMinusLen !== null) {
+          const value = getRegIdx(next, rhsReg);
+          if (isInt(value)) {
+            setRegIdx(
+              next,
+              rhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                value.minMinusLen,
+                tightenUpperRel(value.maxMinusLen, lhsValue.maxMinusLen - align),
+                value.align,
+              ),
+            );
+          }
+        }
+        if (rhsValue.minMinusLen !== null) {
+          const value = getRegIdx(next, lhsReg);
+          if (isInt(value)) {
+            setRegIdx(
+              next,
+              lhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                tightenLowerRel(value.minMinusLen, rhsValue.minMinusLen + align),
+                value.maxMinusLen,
+                value.align,
+              ),
+            );
+          }
+        }
+      }
+    }
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo + 1);
+      if (rhsReg >= 0) {
+        const value = getRegIdx(next, rhsReg);
+        if (isInt(value)) {
+          setRegIdx(next, rhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1), value.align));
+        }
+      }
     }
     return next.lenLo > next.lenHi ? null : next;
   }

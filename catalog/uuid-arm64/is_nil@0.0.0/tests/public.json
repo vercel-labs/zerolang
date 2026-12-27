@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nil_all_zero",
+      "buffers": { "buf": "00000000000000000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 1 }
+    },
+    {
+      "name": "max_uuid",
+      "buffers": { "buf": "ffffffffffffffffffffffffffffffff" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "rfc9562_v4",
+      "buffers": { "buf": "919108f752d143209bacf847db4148a8" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "nonzero_byte_0",
+      "buffers": { "buf": "01000000000000000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "nonzero_byte_7",
+      "buffers": { "buf": "00000000000000800000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "nonzero_byte_8",
+      "buffers": { "buf": "00000000000000000100000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "nonzero_byte_15",
+      "buffers": { "buf": "00000000000000000000000000000001" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    },
+    {
+      "name": "unaligned_nil_with_nonzero_canaries",
+      "buffers": { "buf": "ff00000000000000000000000000000000ff" },
+      "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 } },
+      "returns": { "is_nil": 1 }
+    },
+    {
+      "name": "unaligned_non_nil_offset_3",
+      "buffers": { "buf": "0000000000000000000000000000000000000100" },
+      "params": { "buf": { "buffer": "buf", "offset": 3, "len": 16 } },
+      "returns": { "is_nil": 0 }
+    }
+  ]
+}

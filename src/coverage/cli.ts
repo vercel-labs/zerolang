@@ -1349,6 +1349,7 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   let minBranchesBp: number | null = null;
   let minRoutinesBp: number | null = null;
   let minLinesBp: number | null = null;
+  let funcSelector: string | null = null;
   const wasmFeatureArgs: string[] = [];
 
   let i = 0;
@@ -1376,6 +1377,13 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       i += 1;
     } else if (tok.startsWith("--target=")) {
       targetId = tok.slice("--target=".length);
+    } else if (tok === "--func") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--func needs a function export name or index");
+      funcSelector = val;
+      i += 1;
+    } else if (tok.startsWith("--func=")) {
+      funcSelector = tok.slice("--func=".length);
     } else if (tok === "--coverage-dir") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--coverage-dir needs a directory path");
@@ -1475,7 +1483,7 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   if (parsedFeatures.ok === false) return usageErr(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
 
-  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures);
+  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector);
   if (built.ok === false) return refuse(built.code, built.message);
   const map = built.map;
 
@@ -1509,6 +1517,10 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   if (mergedRes.ok === false) return refuse(mergedRes.code, mergedRes.message);
 
   const summaryReport = summarizeCoverage(map, mergedRes.merged, { scope: "authored" });
+  if (funcSelector !== null && funcSelector.length > 0) {
+    summaryReport.whole_run_complete = false;
+    summaryReport.whole_image_verified = false;
+  }
   if (wasmGateActive) {
     const verdict = evaluateCoverageGate(summaryReport, thresholds, false);
     summaryReport.gate = verdict;

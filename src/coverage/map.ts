@@ -47,7 +47,11 @@ import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { discoverJumpTables, type JumpTableContext } from "../verify/jump-tables.ts";
 import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
-import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
+import {
+  decodeWasmModule as decodePrimaryWasmModule,
+  resolveWasmDefinedFuncSelector,
+  type WasmInsn as PrimaryWasmInsn,
+} from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
@@ -797,6 +801,7 @@ export function buildWasmCoverageMap(
   name: string,
   sourceMap: ByteSourceMap | null = null,
   features: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  funcSelector: string | null = null,
 ): CoverageMapResult {
   const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
@@ -823,8 +828,39 @@ export function buildWasmCoverageMap(
     byteList.push(wasmBytes[i] as number);
   }
 
-  // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
-  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile, features: normFeatures });
+  const isMem64 = isWasm64Target(target);
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
+  if (primary.ok === false) {
+    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
+  }
+
+  // Resolve optional `--func` selector ONCE via the shared resolver before verifying, so
+  // verifier and coverage map are guaranteed to target the exact same function index.
+  let selectedFuncIndex: number | null = null;
+  if (funcSelector !== null && funcSelector.length > 0) {
+    const resolvedSel = resolveWasmDefinedFuncSelector(primary.module, funcSelector);
+    if (resolvedSel.ok === false) {
+      return {
+        ok: false,
+        code: resolvedSel.code,
+        message: resolvedSel.message,
+        offset: null,
+      };
+    }
+    selectedFuncIndex = resolvedSel.funcIndex;
+  }
+
+  const verified =
+    selectedFuncIndex !== null
+      ? verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+          funcSelector: selectedFuncIndex,
+        })
+      : verifyWasmModuleLeaf(byteList, {
+          profile: wasmAbi.profile,
+          features: normFeatures,
+        });
   if (verified.ok === false) {
     return {
       ok: false,
@@ -834,11 +870,6 @@ export function buildWasmCoverageMap(
     };
   }
 
-  const isMem64 = isWasm64Target(target);
-  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
-  if (primary.ok === false) {
-    return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
-  }
   const interp = decodeInterpWasmModule(wasmBytes, { features: normFeatures });
   if (interp.ok === false) {
     return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
@@ -892,6 +923,9 @@ export function buildWasmCoverageMap(
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
     const pBody = primary.module.codes[ci]!;
+    if (selectedFuncIndex !== null && pBody.funcIndex !== selectedFuncIndex) {
+      continue;
+    }
     const iBody = interp.module.codes[ci]!;
     if (pBody.insns.length !== iBody.insns.length) {
       return {

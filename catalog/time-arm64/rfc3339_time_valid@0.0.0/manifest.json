@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/rfc3339_time_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c2fc35e01c9242420d1ff461b49e3c06245721d9c7b74b55d0c2f3758f7aa3a6",
+    "aarch64/proof-card.md": "sha256:cfe5adc147bef5a698fa9bfe9e1fb180785c4d43368c6dfaaae4579bf2dc8511",
+    "contract.json": "sha256:9650d7653a3cace725b6e36946e76cc1b8400e0a86b575aac60f0744e8429644",
+    "intent.md": "sha256:c5cd1922f62363c1ab4acd9c3cc7c497767e3e7ded730e8c144f21dab7dc6664",
+    "src/aarch64/rfc3339_time_valid.hex": "sha256:6cef555f6fa34968672ea675c73fdf85fb9c70dfe0e47a7e6169dcec67f01286",
+    "tests/public.json": "sha256:13fb88ed0d1212f875b5718999cebbf42c2ec2e7fb9265f4493d15c1c3d8f567"
+  },
+  "bundle_digest": "sha256:52982aa6b0ffbc72cea677204b05b23e1eab0b23f0e6f5653a778bcc20bbb553",
+  "tests_digest": "sha256:49b3b3a1f3c2361eab2c91bdab0dfe9c7613fdbc0e020f2ab008819e424d0fad"
+}
