@@ -48,6 +48,8 @@ test("check-ci-pins negative controls fail closed on piped curl|sh, unchecksumme
     [
       "steps:",
       "  - uses: actions/checkout@v4",
+      "  - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943",
+      "  - uses: ./.github/workflows/release-build.yml",
       "  - run: |",
       '      curl -fsSL "https://example.com/tool.tar.gz" -o /tmp/tool.tar.gz',
       `      echo "${"a".repeat(64)}  /tmp/tool.tar.gz" | sha256sum -c -`,
@@ -55,4 +57,95 @@ test("check-ci-pins negative controls fail closed on piped curl|sh, unchecksumme
   );
   assert.equal(ok.violations.length, 0);
   assert.equal(ok.downloadsVerified, 1);
+});
+
+test("check-ci-pins fails closed on bypasses (multiline pipe, var URL, commented/mismatched/delayed/swallowed checksum, unpinned refs)", () => {
+  const sha = "a".repeat(64);
+
+  const rMultilinePipe = auditWorkflowText(
+    "multiline-pipe.yml",
+    "steps:\n  - run: |\n      curl -fsSL https://example.com/x.sh \\\n        | /bin/bash\n",
+  );
+  assert.equal(rMultilinePipe.violations.length, 1);
+  assert.equal(rMultilinePipe.violations[0]!.rule, "piped-remote-exec");
+
+  const rSubstExec = auditWorkflowText(
+    "subst-exec.yml",
+    'steps:\n  - run: bash <(curl -fsSL https://example.com/x.sh)\n',
+  );
+  assert.equal(rSubstExec.violations.length, 1);
+  assert.equal(rSubstExec.violations[0]!.rule, "piped-remote-exec");
+
+  const rVarUrl = auditWorkflowText(
+    "var-url.yml",
+    'steps:\n  - run: |\n      URL=https://example.com/tool.tar.gz\n      curl -fsSL "$URL" -o /tmp/tool.tar.gz\n      tar -xzf /tmp/tool.tar.gz\n',
+  );
+  assert.equal(rVarUrl.violations.length, 1);
+  assert.equal(rVarUrl.violations[0]!.rule, "unchecksummed-download");
+
+  const rCommentedSha = auditWorkflowText(
+    "commented-sha.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL "https://example.com/tool.tar.gz" -o /tmp/tool.tar.gz',
+      `      # echo "${sha}  /tmp/tool.tar.gz" | sha256sum -c -`,
+      "      tar -xzf /tmp/tool.tar.gz",
+    ].join("\n"),
+  );
+  assert.equal(rCommentedSha.violations.length, 1);
+  assert.equal(rCommentedSha.violations[0]!.rule, "unchecksummed-download");
+
+  const rWrongTarget = auditWorkflowText(
+    "wrong-target.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL "https://example.com/tool.tar.gz" -o /tmp/tool.tar.gz',
+      `      echo "${sha}  /tmp/other.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rWrongTarget.violations.length, 1);
+  assert.equal(rWrongTarget.violations[0]!.rule, "unchecksummed-download");
+
+  const rUseBeforeVerify = auditWorkflowText(
+    "use-before-verify.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL "https://example.com/tool.tar.gz" -o /tmp/tool.tar.gz',
+      "      tar -xzf /tmp/tool.tar.gz",
+      `      echo "${sha}  /tmp/tool.tar.gz" | sha256sum -c -`,
+    ].join("\n"),
+  );
+  assert.equal(rUseBeforeVerify.violations.length, 1);
+  assert.equal(rUseBeforeVerify.violations[0]!.rule, "unchecksummed-download");
+
+  const rSwallowedFail = auditWorkflowText(
+    "swallowed-fail.yml",
+    [
+      "steps:",
+      "  - run: |",
+      '      curl -fsSL "https://example.com/tool.tar.gz" -o /tmp/tool.tar.gz',
+      `      echo "${sha}  /tmp/tool.tar.gz" | sha256sum -c - || true`,
+    ].join("\n"),
+  );
+  assert.equal(rSwallowedFail.violations.length, 1);
+  assert.equal(rSwallowedFail.violations[0]!.rule, "unchecksummed-download");
+
+  const rUnpinnedRefs = auditWorkflowText(
+    "unpinned-refs.yml",
+    [
+      "steps:",
+      "  - uses: org/action@develop",
+      "  - uses: org/action",
+      "  - uses: docker://alpine:latest",
+      "  - uses: ./../escape",
+      "  - { uses: org/action@next }",
+    ].join("\n"),
+  );
+  assert.equal(rUnpinnedRefs.violations.length, 5);
+  for (const v of rUnpinnedRefs.violations) {
+    assert.equal(v.rule, "floating-action-ref");
+  }
 });
