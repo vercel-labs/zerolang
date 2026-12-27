@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "buf/heap_u64_sift_down",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:682dd884cbfffc8a034f17da612a3d5b6acd9a3236ab4f578de0c4e853f160f3",
+  "code_bytes": 113,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "arr",
+        "kind": "ptr",
+        "access": "readwrite",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "rsi"
+          },
+          "b": {
+            "op": "const",
+            "value": 8
+          }
+        },
+        "align": 8,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "count",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 512
+      },
+      {
+        "reg": "rdx",
+        "name": "idx",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "final_idx",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -22,
+        "max": 511
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rdx",
+      "rsi",
+      "rdi",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 10
+    }
+  }
+}
