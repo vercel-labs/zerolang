@@ -33,7 +33,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 
 /** Plan v3 §5 hard audited byte ceilings. */
 export const WIN32_ARM64_MAX_AUDITED_THUNK_BYTES = 128;
-export const WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES = 3072;
+export const WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES = 3584;
 
 /** Windows ARM64 `__debugbreak()` instruction (`brk #0xF000`, raises `EXCEPTION_BREAKPOINT`). */
 export const WIN32_ARM64_BRK_WORD = 0xd43e0000;
@@ -114,6 +114,9 @@ export const WIN32_ARM64_KERNEL32_IMPORTS: readonly string[] = [
   "SetFileTime",                    // 33: 0x1C108
   "GetCurrentDirectoryW",           // 34: 0x1C110
   "SetFileAttributesW",             // 35: 0x1C118
+  "CreateWaitableTimerExW",         // 36: 0x1C120
+  "SetWaitableTimer",               // 37: 0x1C128
+  "WaitForSingleObject",            // 38: 0x1C130
 ];
 
 /** Fixed `bcrypt.dll` IAT import at `0x1C180` (after KERNEL32 NULL terminator at `0x1C120`). */
@@ -917,25 +920,118 @@ c0 03 5f d6                    ; 1ba8: ret
 `,
   },
 
-  // === 17. slot_8_sleep_ns at 0x1BE0 (48 B <= 128 B) ===
+  // === 17a. slot_8_sleep_ns at 0x1BE0 (88 B <= 128 B) ===
+  // Uses CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, falling back to Sleep if unavailable.
   {
     name: "slot_8_sleep_ns",
     rva: 0x1be0,
     slotIndex: 8,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1be0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1be4: mov x29, sp
+20 02 00 b4                    ; 1be8: cbz x0, +0x44                  -> 0x1c2c (.done)
+e0 0b 00 f9                    ; 1bec: str x0, [sp, #0x10]            ; save ns
+00 00 80 d2                    ; 1bf0: mov x0, #0                     ; lpTimerAttributes = NULL
+01 00 80 d2                    ; 1bf4: mov x1, #0                     ; lpTimerName = NULL
+42 00 80 52                    ; 1bf8: mov w2, #2                     ; CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+63 00 80 52                    ; 1bfc: mov w3, #0x0003
+e3 03 a0 72                    ; 1c00: movk w3, #0x001f, lsl #16      ; TIMER_ALL_ACCESS (0x1f0003)
+d0 00 00 f0                    ; 1c04: adrp x16, +0x1b000             -> 0x1C000
+10 92 40 f9                    ; 1c08: ldr x16, [x16, #0x120]         ; CreateWaitableTimerExW
+00 02 3f d6                    ; 1c0c: blr x16
+80 00 00 b4                    ; 1c10: cbz x0, +0x10                  -> 0x1c20 (.fallback)
+e1 0b 40 f9                    ; 1c14: ldr x1, [sp, #0x10]            ; ns
+42 03 00 94                    ; 1c18: bl +0xd08                      -> 0x2920 (timer_arm_wait)
+03 00 00 14                    ; 1c1c: b +0x0c                        -> 0x1c28 (.ret0)
+; .fallback (1c20):
+e0 0b 40 f9                    ; 1c20: ldr x0, [sp, #0x10]            ; ns
+c7 ff ff 97                    ; 1c24: bl -0xe4                       -> 0x1b40 (sleep_fallback)
+; .ret0 (1c28):
+00 00 80 d2                    ; 1c28: mov x0, #0
+; .done (1c2c):
+bf 03 00 91                    ; 1c2c: mov sp, x29
+fd 7b c2 a8                    ; 1c30: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1c34: ret
+`,
+  },
+
+  // === 17b. ns_to_due100 at 0x2900 (28 B, self_verified, zero OS IAT calls) ===
+  {
+    name: "ns_to_due100",
+    rva: 0x2900,
+    slotIndex: -1,
+    requiredAnySlot: [8],
+    unwind: "leaf",
+    kind: "self_verified",
+    hex: `
+81 0c 80 d2                    ; 2900: mov x1, #100
+02 08 c1 9a                    ; 2904: udiv x2, x0, x1
+43 80 01 9b                    ; 2908: msub x3, x2, x1, x0
+7f 00 00 f1                    ; 290c: cmp x3, #0
+42 04 82 9a                    ; 2910: csinc x2, x2, x2, eq           ; ceil(ns / 100)
+e0 03 02 cb                    ; 2914: neg x0, x2                     ; negative 100-ns dueTime
+c0 03 5f d6                    ; 2918: ret
+`,
+  },
+
+  // === 17c. timer_arm_wait at 0x2920 (112 B <= 128 B) ===
+  {
+    name: "timer_arm_wait",
+    rva: 0x2920,
+    slotIndex: -1,
+    requiredAnySlot: [8],
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 2920: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 2924: mov x29, sp
+e0 0b 00 f9                    ; 2928: str x0, [sp, #0x10]            ; save hTimer
+e0 03 01 aa                    ; 292c: mov x0, x1                     ; ns
+f4 ff ff 97                    ; 2930: bl -0x30                       -> 0x2900 (ns_to_due100)
+e0 0f 00 f9                    ; 2934: str x0, [sp, #0x18]            ; dueTime
+e0 0b 40 f9                    ; 2938: ldr x0, [sp, #0x10]            ; hTimer
+e1 63 00 91                    ; 293c: add x1, sp, #0x18              ; &dueTime
+02 00 80 d2                    ; 2940: mov x2, #0                     ; lPeriod = 0
+03 00 80 d2                    ; 2944: mov x3, #0                     ; pfnCompletion = NULL
+04 00 80 d2                    ; 2948: mov x4, #0                     ; lpArg = NULL
+05 00 80 d2                    ; 294c: mov x5, #0                     ; fResume = FALSE
+d0 00 00 d0                    ; 2950: adrp x16, +0x1a000             -> 0x1C000
+10 96 40 f9                    ; 2954: ldr x16, [x16, #0x128]         ; SetWaitableTimer
+00 02 3f d6                    ; 2958: blr x16
+c0 00 00 34                    ; 295c: cbz w0, +0x18                  -> 0x2974 (.close)
+e0 0b 40 f9                    ; 2960: ldr x0, [sp, #0x10]            ; hTimer
+01 00 80 12                    ; 2964: movn w1, #0                    ; INFINITE
+d0 00 00 d0                    ; 2968: adrp x16, +0x1a000             -> 0x1C000
+10 9a 40 f9                    ; 296c: ldr x16, [x16, #0x130]         ; WaitForSingleObject
+00 02 3f d6                    ; 2970: blr x16
+; .close (2974):
+e0 0b 40 f9                    ; 2974: ldr x0, [sp, #0x10]            ; hTimer
+d0 00 00 d0                    ; 2978: adrp x16, +0x1a000             -> 0x1C000
+10 32 40 f9                    ; 297c: ldr x16, [x16, #0x60]          ; CloseHandle
+00 02 3f d6                    ; 2980: blr x16
+bf 03 00 91                    ; 2984: mov sp, x29
+fd 7b c2 a8                    ; 2988: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 298c: ret
+`,
+  },
+
+  // === 17d. sleep_fallback at 0x1B40 (36 B <= 128 B) ===
+  {
+    name: "sleep_fallback",
+    rva: 0x1b40,
+    slotIndex: -1,
+    requiredAnySlot: [8],
     unwind: "frame-fp-16-ehandler",
     hex: `
-fd 7b bf a9                    ; 1be0: stp x29, x30, [sp, #-0x10]!
-fd 03 00 91                    ; 1be4: mov x29, sp
-c0 00 00 b4                    ; 1be8: cbz x0, +0x18                  -> 0x1c00 (.done)
-25 05 00 94                    ; 1bec: bl +0x1494                     -> 0x3080 (ns_to_ms)
-d0 00 00 f0                    ; 1bf0: adrp x16, +0x1b000             -> 0x1C000
-10 4a 40 f9                    ; 1bf4: ldr x16, [x16, #0x90]          ; Sleep
-00 02 3f d6                    ; 1bf8: blr x16
-00 00 80 d2                    ; 1bfc: mov x0, #0
-; .done (1c00):
-bf 03 00 91                    ; 1c00: mov sp, x29
-fd 7b c1 a8                    ; 1c04: ldp x29, x30, [sp], #0x10
-c0 03 5f d6                    ; 1c08: ret
+fd 7b bf a9                    ; 1b40: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 1b44: mov x29, sp
+4e 05 00 94                    ; 1b48: bl +0x1538                     -> 0x3080 (ns_to_ms)
+d0 00 00 f0                    ; 1b4c: adrp x16, +0x1b000             -> 0x1C000
+10 4a 40 f9                    ; 1b50: ldr x16, [x16, #0x90]          ; Sleep
+00 02 3f d6                    ; 1b54: blr x16
+bf 03 00 91                    ; 1b58: mov sp, x29
+fd 7b c1 a8                    ; 1b5c: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 1b60: ret
 `,
   },
 

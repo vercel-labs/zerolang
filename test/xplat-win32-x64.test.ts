@@ -79,6 +79,15 @@ test("verifyWin32X64AbiSeam proves all 9 audited Win64 shim chunks under hard by
     assert.equal(derived.imports.includes("WriteFile"), true);
     assert.equal(derived.imports.includes("ReadFile"), false);
     assert.equal(derived.imports.includes("WSAPoll"), false);
+    assert.equal(derived.imports.includes("CreateWaitableTimerExW"), false);
+  }
+
+  const sleepDerived = deriveWin32X64ImportAllowlist(["host_exit", "host_sleep_ns"]);
+  assert.equal(sleepDerived.ok, true);
+  if (sleepDerived.ok) {
+    for (const api of ["CreateWaitableTimerExW", "SetWaitableTimer", "WaitForSingleObject", "CloseHandle", "Sleep"]) {
+      assert.equal(sleepDerived.imports.includes(api), true, `missing ${api} for host_sleep_ns`);
+    }
   }
 
   // All 33 active host-abi-v1 slots (Core 0..11 + FS 12..25 + Net 26..32) derive cleanly.
