@@ -85,4 +85,22 @@ test("classifySmtVc negative controls block cache hits and flag rewriter-closed 
   assert.equal(census.certified_eligible_count, 1);
   assert.equal(census.fp_capped_count, 1);
   assert.equal(census.cache_blocked_count, 1);
+
+  // `(set-logic ALL)` on a pure BV VC MUST NOT be misclassified as floating_point.
+  const logicAll = classifySmtVc({
+    vc_name: "vc_logic_all_bv",
+    smt2: "(set-logic ALL)\n(declare-const x (_ BitVec 64))\n(assert (= x x))\n",
+  });
+  assert.equal(logicAll.uses_fp, false);
+  assert.deepEqual(logicAll.classes, ["pure_qf_bv"]);
+  assert.equal(logicAll.max_assurance_cap, "mechanized_certified");
+
+  // Semicolon inside a quoted SMT-LIB symbol `|a;b|` MUST NOT truncate subsequent `forall` or `Int` tokens.
+  const quotedSemi = classifySmtVc({
+    vc_name: "vc_quoted_semicolon",
+    smt2: "(declare-const |sym;comment| (_ BitVec 64)) (assert (forall ((i Int)) (> i 0)))\n",
+  });
+  assert.equal(quotedSemi.uses_quantifiers, true);
+  assert.equal(quotedSemi.uses_lia, true);
+  assert.equal(quotedSemi.max_assurance_cap, "solver_crosschecked");
 });

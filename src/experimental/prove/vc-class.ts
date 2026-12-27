@@ -61,6 +61,19 @@ function stripSmtCommentsAndStrings(smt2: string): string {
       while (i < smt2.length && smt2[i] !== "\n") i += 1;
       continue;
     }
+    if (ch === "|") {
+      // Quoted SMT-LIB symbol `|...|` may contain `;`, parens, or spaces; preserve a placeholder space
+      // without letting an internal `;` discard the rest of the line.
+      i += 1;
+      while (i < smt2.length && smt2[i] !== "|") {
+        i += 1;
+      }
+      if (i < smt2.length && smt2[i] === "|") {
+        i += 1;
+      }
+      out.push(" ");
+      continue;
+    }
     if (ch === '"') {
       i += 1;
       while (i < smt2.length) {
@@ -110,7 +123,6 @@ const FP_ATOMS = new Set([
   "QF_FP",
   "QF_BVFP",
   "QF_ABVFP",
-  "ALL",
 ]);
 
 const ARRAY_ATOMS = new Set([
