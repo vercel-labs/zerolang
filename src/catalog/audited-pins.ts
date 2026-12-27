@@ -49,10 +49,14 @@ function sha256Data(data: Uint8Array | string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function computeCatalogRootSha256(bundles: readonly AuditedBundlePin[]): string {
   const canonical = bundles
     .slice()
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => compareCodeUnits(a.id, b.id))
     .map((b) => `${b.id}:${b.arch}:${String(b.exec_bytes)}:${b.exec_sha256}`)
     .join("\n");
   return sha256Data(canonical + "\n");
@@ -94,7 +98,7 @@ function scanAuditedCatalogDir(
       });
     }
   }
-  bundles.sort((a, b) => a.id.localeCompare(b.id));
+  bundles.sort((a, b) => compareCodeUnits(a.id, b.id));
   return { ok: true, bundles };
 }
 

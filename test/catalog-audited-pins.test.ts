@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +22,28 @@ test("buildAuditedCatalogPins and verifyAuditedCatalogPins verify all 37 audited
   const okRes = verifyAuditedCatalogPins(CATALOG_DIR, m1);
   assert.equal(okRes.ok, true);
   if (okRes.ok) assert.equal(okRes.verified_bundles, 37);
+
+  // Canonical root digest MUST be invariant across process locales (e.g. en_US.UTF-8 vs th_TH.UTF-8).
+  const runInLocale = (locale: string): string => {
+    const out = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        'import("./src/catalog/audited-pins.ts").then(m => process.stdout.write(m.buildAuditedCatalogPins("./catalog").catalog_root_sha256))',
+      ],
+      {
+        cwd: join(import.meta.dirname, ".."),
+        env: { ...process.env, LC_ALL: locale, LANG: locale },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout.trim();
+  };
+  const enRoot = runInLocale("en_US.UTF-8");
+  const thRoot = runInLocale("th_TH.UTF-8");
+  assert.equal(enRoot, m1.catalog_root_sha256);
+  assert.equal(thRoot, m1.catalog_root_sha256);
 });
 
 test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing bundle, and self-declared custom syscall primitive", () => {
