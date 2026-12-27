@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "yaml-arm64/block_seq_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3af55468ec4766513b56d78d98fc5e12c46e01cd2f4539e7c50d27d359ed91b8",
+    "aarch64/proof-card.md": "sha256:61d14bbd4b8e29308bbf1c6adf4b773a3ce94bdb47d09b162ceecce11fadbe64",
+    "contract.json": "sha256:d7527cc40968391edd4f6e2d809333c521e4cd39166f0d762e0cdcfaa9fbbb48",
+    "intent.md": "sha256:fd5e47a868cba786473062e4f5dc991b1677537540a84ea949c1b7308eb6734f",
+    "src/aarch64/block_seq_off.hex": "sha256:bc75d200da49aaeffda3d193ddf4a626ac92a622e8f1994a42c06818de6d5ca4",
+    "tests/public.json": "sha256:2580f6a7ce28863836f6cd7a16b2bdcecea93631f0d6491cd8d54928d9c4419e"
+  },
+  "bundle_digest": "sha256:4dea967326d35eb32ed1b82be6287958f00f748a6889302631289a8bf927be29",
+  "tests_digest": "sha256:680c0ead21ada726822216f306c591f37934b23f2262a25d1a438f997f51f92b"
+}

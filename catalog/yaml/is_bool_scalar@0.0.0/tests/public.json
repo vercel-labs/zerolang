@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "val": ""
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "bool_val": -1
+      }
+    },
+    {
+      "name": "true_lower",
+      "buffers": {
+        "val": "74727565"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bool_val": 1
+      }
+    },
+    {
+      "name": "True_title",
+      "buffers": {
+        "val": "54727565"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bool_val": 1
+      }
+    },
+    {
+      "name": "TRUE_upper",
+      "buffers": {
+        "val": "54525545"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bool_val": 1
+      }
+    },
+    {
+      "name": "false_lower",
+      "buffers": {
+        "val": "66616c7365"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "bool_val": 0
+      }
+    },
+    {
+      "name": "False_title",
+      "buffers": {
+        "val": "46616c7365"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "bool_val": 0
+      }
+    },
+    {
+      "name": "FALSE_upper",
+      "buffers": {
+        "val": "46414c5345"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "bool_val": 0
+      }
+    },
+    {
+      "name": "mixed_tRuE_no",
+      "buffers": {
+        "val": "74527545"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "bool_val": -1
+      }
+    },
+    {
+      "name": "mixed_FALSe_no",
+      "buffers": {
+        "val": "46414c5365"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "bool_val": -1
+      }
+    },
+    {
+      "name": "yaml11_yes_no",
+      "buffers": {
+        "val": "796573"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "bool_val": -1
+      }
+    },
+    {
+      "name": "yaml11_no_no",
+      "buffers": {
+        "val": "6e6f"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "bool_val": -1
+      }
+    }
+  ]
+}

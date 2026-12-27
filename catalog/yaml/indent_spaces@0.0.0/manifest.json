@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "yaml/indent_spaces",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:88f7f2366d7598edb1f371ecf60c59f06fa8b604c8be336b73ebaa7a72f5ab05",
+    "intent.md": "sha256:7afa0b94fa4f5b08b567051d19c86ed92b86cd618b9ed37f0db2e585ea3833c6",
+    "tests/public.json": "sha256:26d10fbe6db2f6d9fd3fecde053a9fcdd0ba564c02db5326208f4d4facb6b140",
+    "x86_64/code.hex": "sha256:2acf813746333af349186cf927c071084dc97b63a5c722b75c4e079ae041195b",
+    "x86_64/convention.md": "sha256:c28ce1111b805631eeed860383632567e025b4b4448266b7a1d8a0aec401ca33",
+    "x86_64/proof-card.md": "sha256:a5b8921fde5be0bd9060eddc4e647b89b9c1735775312e94de61e6bba90c6674"
+  },
+  "bundle_digest": "sha256:ffe5b6c06be73bce20f2caa118726b29a1cb080b200058a1b913354b9cb465ea",
+  "tests_digest": "sha256:79c80219880ebdec872e132d6cdac26ca066fc6dbab47d55d6c1d9abc60ac884"
+}

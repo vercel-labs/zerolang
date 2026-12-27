@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "yaml-arm64/mapping_colon_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:dbc2e85370a8ee9293c723646dcf5ebbb4817cf90a621897f6004eee22d4577e",
+    "aarch64/proof-card.md": "sha256:63e6ff09e3f37237b0db31e9a16b12ea81f3d1c35f0a80d0930c34ea54e373ea",
+    "contract.json": "sha256:92f683948febbc4eddf47a4d27a3a7888f4700a8f4c4c296ede7f0ea737dc33b",
+    "intent.md": "sha256:f3aaba4de2e2ac89e6e58e7c9e1d2cf2a43de6b44bbf3a639b558c6992a432ce",
+    "src/aarch64/mapping_colon_off.hex": "sha256:070c88c765e3b6813fa9cf15652a982f9a0717c0adaee7fe557af0767a636f0c",
+    "tests/public.json": "sha256:18db0f836d8c62a81295de32f6dcf59bd31a971f16db840c83586d7bfe500826"
+  },
+  "bundle_digest": "sha256:318af9a3e9f56afc87ca20e9e7cfa6a9a9c98b2a9001c0c276df9e54105fc001",
+  "tests_digest": "sha256:689e3c1c58627240c83fc63f308e58fee8d6eef3c02ec7855d5c776a2c594794"
+}

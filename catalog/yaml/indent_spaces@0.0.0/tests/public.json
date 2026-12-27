@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "indent": 0
+      }
+    },
+    {
+      "name": "no_indent",
+      "buffers": {
+        "line": "6b65793a2076616c7565"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "indent": 0
+      }
+    },
+    {
+      "name": "two_spaces",
+      "buffers": {
+        "line": "20202d206974656d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "indent": 2
+      }
+    },
+    {
+      "name": "all_spaces",
+      "buffers": {
+        "line": "20202020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "indent": 4
+      }
+    },
+    {
+      "name": "leading_tab_rejected",
+      "buffers": {
+        "line": "096b65793a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "indent": -1
+      }
+    },
+    {
+      "name": "space_then_tab_rejected",
+      "buffers": {
+        "line": "2020096b65793a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "indent": -1
+      }
+    },
+    {
+      "name": "tab_after_content_ok",
+      "buffers": {
+        "line": "20206b65793a0976616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "indent": 2
+      }
+    }
+  ]
+}

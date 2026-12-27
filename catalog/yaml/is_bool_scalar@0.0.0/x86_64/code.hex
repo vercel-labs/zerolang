@@ -1,0 +1,33 @@
+; yaml/is_bool_scalar (linux-x86_64, zerolang-leaf-v1)
+; rdi = val, rsi = len -> rax = 1 for true/True/TRUE, 0 for false/False/FALSE (YAML 1.2 Core Schema), or -1
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 75 19                ; jne try5
+0006: 8b 07                ; mov eax, dword ptr [rdi]
+0008: 3d 74 72 75 65       ; cmp eax, 0x65757274
+000d: 74 40                ; je ret_one
+000f: 3d 54 72 75 65       ; cmp eax, 0x65757254
+0014: 74 39                ; je ret_one
+0016: 3d 54 52 55 45       ; cmp eax, 0x45555254
+001b: 74 32                ; je ret_one
+001d: eb 36                ; jmp fail
+001f: 48 83 fe 05          ; try5: cmp rsi, 5
+0023: 75 30                ; jne fail
+0025: 8b 07                ; mov eax, dword ptr [rdi]
+0027: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+002b: 3d 66 61 6c 73       ; cmp eax, 0x736c6166
+0030: 74 15                ; je chk_e
+0032: 3d 46 61 6c 73       ; cmp eax, 0x736c6146
+0037: 74 0e                ; je chk_e
+0039: 3d 46 41 4c 53       ; cmp eax, 0x534c4146
+003e: 75 15                ; jne fail
+0040: 83 f9 45             ; cmp ecx, 0x45
+0043: 74 07                ; je ret_zero
+0045: eb 0e                ; jmp fail
+0047: 83 f9 65             ; chk_e: cmp ecx, 0x65
+004a: 75 09                ; jne fail
+004c: 31 c0                ; ret_zero: xor eax, eax
+004e: c3                   ; ret
+004f: b8 01 00 00 00       ; ret_one: mov eax, 1
+0054: c3                   ; ret
+0055: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+005c: c3                   ; ret

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "yaml-arm64/indent_spaces",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d913cdcd89d0bf2f920c8d27f7eada7ec1042dc724290eb0a2656439024605bf",
+    "aarch64/proof-card.md": "sha256:3b962be38f3d60d477be322a2aea65f26b9be5bc83b71c8a20daf363af989f51",
+    "contract.json": "sha256:2d7e4fbfec1636e6e5ba627e983f2b591049f2ecd6dbf383423f8d31454ff04c",
+    "intent.md": "sha256:92735d3d01b0391d84cbab14844dacfeabf68a6b2cb49d4a271e391b90bff4df",
+    "src/aarch64/indent_spaces.hex": "sha256:35a6675e376cfcee9f01f18d6b0575dd0b118950d4b9a13b92f31423315d1d0d",
+    "tests/public.json": "sha256:26d10fbe6db2f6d9fd3fecde053a9fcdd0ba564c02db5326208f4d4facb6b140"
+  },
+  "bundle_digest": "sha256:f1f2cf0ed612d6d3c0e6b9a0f03ec550fa56670184500104794f902607d3acf4",
+  "tests_digest": "sha256:79c80219880ebdec872e132d6cdac26ca066fc6dbab47d55d6c1d9abc60ac884"
+}
