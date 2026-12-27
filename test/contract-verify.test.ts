@@ -316,6 +316,30 @@ test("a signed return inside its declared max verifies", () => {
   assert.equal(result.ok, true, result.message);
 });
 
+test("narrow signed 8- and 16-bit negative bit patterns verify within declared min and refuse below min", () => {
+  const i8Contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 8, signed: true, min: -1, max: 100 },
+  ]);
+  // mov eax, 0xff (-1 in i8); ret -> verifies
+  const okI8 = run("b8 ff 00 00 00 c3", i8Contract);
+  assert.equal(okI8.ok, true, okI8.message);
+  // mov eax, 0xfe (-2 in i8, below min -1); ret -> refused
+  const badI8 = run("b8 fe 00 00 00 c3", i8Contract);
+  assert.equal(badI8.ok, false);
+  assert.equal(badI8.code, "return-range-violation");
+
+  const i16Contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 16, signed: true, min: -2, max: 1000 },
+  ]);
+  // mov eax, 0xffff (-1 in i16); ret -> verifies
+  const okI16 = run("b8 ff ff 00 00 c3", i16Contract);
+  assert.equal(okI16.ok, true, okI16.message);
+  // mov eax, 0x0500 (1280 > max 1000); ret -> refused
+  const badI16 = run("b8 00 05 00 00 c3", i16Contract);
+  assert.equal(badI16.ok, false);
+  assert.equal(badI16.code, "return-range-violation");
+});
+
 // Register discipline.
 test("writing a preserved register is refused", () => {
   const contract = contractOf([], [], {
