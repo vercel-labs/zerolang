@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "letter_A",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "letter_z",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "digit_0",
+      "params": {
+        "ch": 48
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "params": {
+        "ch": 57
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dot",
+      "params": {
+        "ch": 46
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "colon",
+      "params": {
+        "ch": 58
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscore",
+      "params": {
+        "ch": 95
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "space_no",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "slash_no",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "gt_no",
+      "params": {
+        "ch": 62
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

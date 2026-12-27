@@ -1,0 +1,22 @@
+; xml/needs_escape (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if buf contains any of '<', '>', '&', '"', or '\'', else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 22          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 83 f8 3c       ; cmp eax, 0x3c
+000e: 74 1c          ; je ret_one
+0010: 83 f8 3e       ; cmp eax, 0x3e
+0013: 74 17          ; je ret_one
+0015: 83 f8 26       ; cmp eax, 0x26
+0018: 74 12          ; je ret_one
+001a: 83 f8 22       ; cmp eax, 0x22
+001d: 74 0d          ; je ret_one
+001f: 83 f8 27       ; cmp eax, 0x27
+0022: 74 08          ; je ret_one
+0024: 48 ff c1       ; inc rcx
+0027: eb d9          ; jmp loop
+0029: 31 c0          ; ret_zero: xor eax, eax
+002b: c3             ; ret
+002c: b8 01 00 00 00 ; ret_one: mov eax, 1
+0031: c3             ; ret

@@ -1,0 +1,22 @@
+; xml-arm64/cdata_end_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of first "]]>" CDATA closing delimiter in buf, or -1 if absent
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: e2 01 00 54  ; b.hs fail
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f 74 01 71  ; cmp w3, #0x5d
+0018: 61 00 00 54  ; b.ne not_rb
+001c: 84 04 00 91  ; add x4, x4, #1
+0020: 08 00 00 14  ; b next
+0024: 7f f8 00 71  ; not_rb: cmp w3, #0x3e
+0028: a1 00 00 54  ; b.ne reset
+002c: 9f 08 00 f1  ; cmp x4, #2
+0030: 63 00 00 54  ; b.lo reset
+0034: 40 08 00 d1  ; sub x0, x2, #2
+0038: c0 03 5f d6  ; ret
+003c: 04 00 80 d2  ; reset: movz x4, #0
+0040: 42 04 00 91  ; next: add x2, x2, #1
+0044: f1 ff ff 17  ; b loop
+0048: 00 00 80 92  ; fail: movn x0, #0
+004c: c0 03 5f d6  ; ret
