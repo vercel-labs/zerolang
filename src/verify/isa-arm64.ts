@@ -254,6 +254,33 @@ export const FUNC_ARM64_V2_PROFILE: Arm64LeafProfile = {
   callerSaved: ARM64_CALLER_SAVED,
 };
 
+export const STREAM_ARM64_PROFILE: Arm64LeafProfile = {
+  id: "zerolang-stream-arm64-v1",
+  target: "linux-aarch64",
+  abi: "zerolang-stream-arm64-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 65536,
+  maxStackBytes: 1024,
+  maxFrameBytes: 1024,
+  maxLocalBytes: 1024,
+  redZoneBytes: 0,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
+  trapWord: ARM64_TRAP_WORD,
+  trapBytes: ARM64_TRAP_BYTES,
+  stackReg: "sp",
+  linkReg: "x30",
+  frameReg: "x29",
+  inputPointerReg: "x0",
+  inputLengthReg: "x1",
+  resultReg: "x0",
+  forbiddenRegs: ARM64_FORBIDDEN_REGS,
+  calleeSaved: ARM64_CALLEE_SAVED,
+  calleeSavedSimd: ARM64_CALLEE_SAVED_SIMD,
+  callerSaved: ARM64_CALLER_SAVED,
+};
+
 export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
   id: "zerolang-neon-arm64-v1",
   target: "linux-aarch64",
@@ -351,6 +378,7 @@ function touchesForbiddenReg(insn: PolicyInsn, forbidden: readonly string[]): st
 function baseArm64ProfileById(baseId: string): Arm64LeafProfile | null {
   if (baseId === LEAF_ARM64_PROFILE.id) return LEAF_ARM64_PROFILE;
   if (baseId === FUNC_ARM64_V2_PROFILE.id) return FUNC_ARM64_V2_PROFILE;
+  if (baseId === STREAM_ARM64_PROFILE.id) return STREAM_ARM64_PROFILE;
   if (baseId === NEON_ARM64_PROFILE.id) return NEON_ARM64_PROFILE;
   return null;
 }
@@ -430,6 +458,14 @@ export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  */
 export function arm64FuncV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return arm64FormTableVerdict("zerolang-func-arm64-v2", insn);
+}
+
+/**
+ * The `zerolang-stream-arm64-v1` allowlist policy: `zerolang-func-arm64-v2` scalar A64
+ * functions with 64 KiB verified streaming spans and 1 KiB local stack frames.
+ */
+export function arm64StreamProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return arm64FormTableVerdict("zerolang-stream-arm64-v1", insn);
 }
 
 /**

@@ -112,6 +112,7 @@ test("step2 catalog corpus: all x86-64 catalog bundles lift and match decodeLeaf
   assert.ok(totalInsns >= 7755, `expected >= 7755 total insns, got ${String(totalInsns)}`);
   assert.ok(exactInsns >= 4722, `expected >= 4722 exact insns, got ${String(exactInsns)}`);
   assert.equal(exactInsns + havocInsns, totalInsns);
+  assert.ok(havocInsns >= 3033, `expected >= 3033 havoc insns, got ${String(havocInsns)}`);
   assert.ok(havocBundles.size >= 65, `expected >= 65 havoc bundles, got ${String(havocBundles.size)}`);
   assert.ok(havocOps.size >= 38, `expected >= 38 havoc ops, got ${String(havocOps.size)}`);
 });

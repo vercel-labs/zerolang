@@ -322,6 +322,9 @@ export function runArm64ProfileEmu(
   });
   const startMs = Date.now();
   const deadline = startMs + limits.timeoutMs;
+  const cpuBudgetUs = limits.cpuMs * 1000;
+  const cpuStart = process.cpuUsage();
+  const SIGXCPU = 24;
   const mem = new EmuMemory(limits.rssBytes);
   mem.deadlineMs = deadline;
 
@@ -384,6 +387,9 @@ export function runArm64ProfileEmu(
     const pageOff = seg.pVaddr - seg.start;
     const perm = ((seg.pFlags & 4) !== 0 ? PERM_R : 0) | ((seg.pFlags & 2) !== 0 ? PERM_W : 0) | ((seg.pFlags & 1) !== 0 ? PERM_X : 0);
     if (!mem.mapPages(seg.start, mapSize, perm, true)) {
+      if (mem.timedOut) {
+        return { ...emptyProfReply(AARCH64_ARCH.id, "arm64-emu", "timeout", "deadline exceeded while loading ELF"), outcome: "timeout" };
+      }
       return emptyProfReply(AARCH64_ARCH.id, "arm64-emu", "rss-limit-exceeded", "ELF segments exceed --rss-bytes");
     }
     if (seg.pFilesz > 0) mem.loadBytes(seg.pVaddr, elf, seg.pOffset, seg.pFilesz);
@@ -399,6 +405,9 @@ export function runArm64ProfileEmu(
   }
 
   if (!mem.mapPages(stackBase, stackSize, PERM_R | PERM_W, true)) {
+    if (mem.timedOut) {
+      return { ...emptyProfReply(AARCH64_ARCH.id, "arm64-emu", "timeout", "deadline exceeded while mapping stack"), outcome: "timeout" };
+    }
     return emptyProfReply(AARCH64_ARCH.id, "arm64-emu", "rss-limit-exceeded", "stack exceeds --rss-bytes");
   }
   regions.push({ name: "stack", base: formatHexAddr(stackBase), size: stackSize, fileOffset: 0, read: true, write: true, exec: false });
@@ -428,9 +437,19 @@ export function runArm64ProfileEmu(
   const MAX_INSNS = 5_000_000;
 
   for (let iter = 0; iter < MAX_INSNS; iter++) {
-    if ((iter & 0x3ff) === 0 && Date.now() >= deadline) {
-      outcome = "timeout";
-      break;
+    if ((iter & 0x3ff) === 0) {
+      if (Date.now() >= deadline) {
+        outcome = "timeout";
+        break;
+      }
+      if (cpuBudgetUs > 0) {
+        const spent = process.cpuUsage(cpuStart);
+        if (spent.user + spent.system >= cpuBudgetUs) {
+          outcome = "timeout";
+          signal = SIGXCPU;
+          break;
+        }
+      }
     }
     const curPc = cpu.getPc();
     if (instructions % sampleEvery === 0 && samples.length < maxSamples) {

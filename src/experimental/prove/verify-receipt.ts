@@ -28,6 +28,7 @@ import {
   checkCompleteVcs,
   extractPathCoverage,
   extractProofSubject,
+  parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
@@ -362,6 +363,12 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const solverVersion = asString(objGet(root, "solver_version"));
 
+  const parsedLedger = parseAssumptionLedgerFromReceipt(root);
+  if (!parsedLedger.ok) {
+    return fail("verify-receipt-invalid-assumptions", parsedLedger.message);
+  }
+  const assumptionLedger = parsedLedger.ledger;
+
   const sealPayload: ProofSealPayload = {
     schema,
     lowering,
@@ -389,6 +396,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     path_coverage: pathCoverage,
     threads: threadsSeal,
     assumed_callees: assumedCallees,
+    assumption_ledger: assumptionLedger,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
