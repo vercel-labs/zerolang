@@ -37,6 +37,7 @@
 #define ZL_ALLOC_BUDGET     (64ULL * 1024ULL * 1024ULL)
 #define ZL_HANDLE_CAP       64
 #define ZL_PAYLOAD_HDR_SIZE 72ULL
+#define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
 #define ZL_PAYLOAD_FLAG_FTZ 1U
 
 #define ZL_TIMER_WAKE_INPUT 1U
@@ -98,7 +99,7 @@ __declspec(allocate(".zlpin")) static volatile uint8_t g_pinned_payload_sha256[3
 #pragma section(".zlmeta", read, write)
 __declspec(allocate(".zlmeta")) static volatile uint64_t g_embedded_payload_len = 0xffffffffffffffffULL;
 #pragma section(".zlpay", read, write)
-__declspec(allocate(".zlpay")) static volatile uint8_t g_embedded_payload[262144] = { 0x5a };
+__declspec(allocate(".zlpay")) static volatile uint8_t g_embedded_payload[ZL_PAYLOAD_MAX_BYTES] = { 0x5a };
 #else
 __attribute__((section(".zlpin"), used, aligned(8)))
 static volatile uint8_t g_pinned_payload_sha256[32] = {
@@ -108,7 +109,7 @@ static volatile uint8_t g_pinned_payload_sha256[32] = {
 __attribute__((section(".zlmeta"), used, aligned(8)))
 static volatile uint64_t g_embedded_payload_len = 0xffffffffffffffffULL;
 __attribute__((section(".zlpay"), used, aligned(16)))
-static volatile uint8_t g_embedded_payload[262144] = { 0x5a };
+static volatile uint8_t g_embedded_payload[ZL_PAYLOAD_MAX_BYTES] = { 0x5a };
 #endif
 
 /* ---- Audited FIPS 180-4 SHA-256 ---- */
@@ -323,7 +324,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     }
     case 6: /* host_clock_ns() */
         return (int64_t)mono_ns();
-    case 41: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
+    case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
         uint64_t now = mono_ns();
         if ((a2 & ZL_TIMER_WAKE_INPUT) && g_input_queued) return ZL_WAKE_INPUT;
         if ((a2 & ZL_TIMER_WAKE_AUDIO) && any_audio_ready(now)) return ZL_WAKE_AUDIO;
@@ -384,7 +385,8 @@ __asm__(
     "  ret\n"
     "\n"
     ".globl zl_enter_guest_x64\n"
-    /* Win64 args: rcx=core_entry, rdx=ctx, r8=guest_sp, r9d=ftz */
+    /* Win64 args: rcx=core_entry, rdx=ctx, r8=guest_sp, r9d=ftz.
+     * Saves Win64 non-volatile GPRs, xmm6..xmm15, and original MXCSR; restores all on normal return. */
     "zl_enter_guest_x64:\n"
     "  pushq %rbx\n"
     "  pushq %rbp\n"
@@ -394,23 +396,44 @@ __asm__(
     "  pushq %r13\n"
     "  pushq %r14\n"
     "  pushq %r15\n"
-    "  movq %rsp, g_saved_host_rsp(%rip)\n"
-    "  subq $8, %rsp\n"
-    "  stmxcsr (%rsp)\n"
-    "  movl (%rsp), %eax\n"
+    "  subq $168, %rsp\n"           /* 160 B (xmm6..xmm15) + 8 B (saved host MXCSR + guest MXCSR) */
+    "  movups %xmm6,   0(%rsp)\n"
+    "  movups %xmm7,  16(%rsp)\n"
+    "  movups %xmm8,  32(%rsp)\n"
+    "  movups %xmm9,  48(%rsp)\n"
+    "  movups %xmm10, 64(%rsp)\n"
+    "  movups %xmm11, 80(%rsp)\n"
+    "  movups %xmm12, 96(%rsp)\n"
+    "  movups %xmm13,112(%rsp)\n"
+    "  movups %xmm14,128(%rsp)\n"
+    "  movups %xmm15,144(%rsp)\n"
+    "  stmxcsr 160(%rsp)\n"         /* save caller MXCSR at [rsp+160] */
+    "  movl 160(%rsp), %eax\n"
     "  andl $~0x8040, %eax\n"
     "  testl %r9d, %r9d\n"
     "  jz 1f\n"
     "  orl $0x8040, %eax\n"
     "1:\n"
-    "  movl %eax, (%rsp)\n"
-    "  ldmxcsr (%rsp)\n"
-    "  addq $8, %rsp\n"
+    "  movl %eax, 164(%rsp)\n"
+    "  ldmxcsr 164(%rsp)\n"
+    "  movq %rsp, g_saved_host_rsp(%rip)\n"
     "  movq %rcx, %rax\n"           /* core_entry */
     "  movq %rdx, %rdi\n"           /* SysV guest arg0 = HostContext* */
     "  movq %r8, %rsp\n"            /* 192 KiB isolated guest stack */
     "  call *%rax\n"                /* safe normal return lands directly below */
     "  movq g_saved_host_rsp(%rip), %rsp\n"
+    "  ldmxcsr 160(%rsp)\n"         /* restore caller MXCSR */
+    "  movups   0(%rsp), %xmm6\n"
+    "  movups  16(%rsp), %xmm7\n"
+    "  movups  32(%rsp), %xmm8\n"
+    "  movups  48(%rsp), %xmm9\n"
+    "  movups  64(%rsp), %xmm10\n"
+    "  movups  80(%rsp), %xmm11\n"
+    "  movups  96(%rsp), %xmm12\n"
+    "  movups 112(%rsp), %xmm13\n"
+    "  movups 128(%rsp), %xmm14\n"
+    "  movups 144(%rsp), %xmm15\n"
+    "  addq $168, %rsp\n"
     "  popq %r15\n"
     "  popq %r14\n"
     "  popq %r13\n"
@@ -532,13 +555,20 @@ int main(void) {
         return 3;
     }
 
+    /* Exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`):
+     * +0 abi_version (u32), +4 flags (u32), +8 argc, +16 argv, +24 envc, +32 envp,
+     * +40 scratch_ptr, +48 scratch_len, +56 reserved (0), +128 HostAppInfo. */
+    uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
-    ctx64[0] = 1ULL;
-    ctx64[3] = (uint64_t)(uintptr_t)scratch_va;
-    ctx64[4] = ZL_SCRATCH_BYTES;
-    ctx64[5] = g_slot_mask;
-    ctx64[6] = 3ULL; /* os_id = Windows */
-    ctx64[7] = (uint64_t)(uintptr_t)rodata_va;
+    ctx32[0] = 1U;                            /* +0: abi_version */
+    ctx32[1] = 0U;                            /* +4: flags */
+    ctx64[1] = 0ULL;                          /* +8: argc */
+    ctx64[2] = 0ULL;                          /* +16: argv_ptr */
+    ctx64[3] = 0ULL;                          /* +24: envc */
+    ctx64[4] = 0ULL;                          /* +32: envp_ptr */
+    ctx64[5] = (uint64_t)(uintptr_t)scratch_va; /* +40: scratch_ptr */
+    ctx64[6] = ZL_SCRATCH_BYTES;              /* +48: scratch_len */
+    ctx64[7] = 0ULL;                          /* +56: reserved */
     uint32_t *app32 = (uint32_t *)(ctx_page + 128);
     app32[0] = 1U;
     app32[1] = 1000U;

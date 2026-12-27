@@ -24,7 +24,13 @@ test("native/app-template-win32.c enforces pinned embedded PE payload, W^X Virtu
   assert.ok(src.includes("zl_enter_guest_x64"), "must include SysV-guest <-> Win64-host stack trampoline");
   assert.ok(src.includes("g_saved_host_rsp"), "must restore host stack cleanly on normal guest return");
 
-  // Hardened timer, save, and alloc invariants!
+  // Hardened timer, save, alloc, full payload capacity, XMM/MXCSR restore, HostContext offsets, and slot 44 invariants!
+  assert.ok(src.includes("ZL_PAYLOAD_MAX_BYTES"), "must size .zlpay for full 72 + 256 KiB core + 1 MiB rodata");
+  assert.ok(src.includes("movups %xmm15"), "must save and restore Win64 non-volatile xmm6..xmm15");
+  assert.ok(src.includes("ldmxcsr 160(%rsp)"), "must restore caller MXCSR on normal guest return");
+  assert.ok(src.includes("ctx64[5] = (uint64_t)(uintptr_t)scratch_va"), "must place scratch_ptr at shared HostContext +40");
+  assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES"), "must place scratch_len at shared HostContext +48");
+  assert.ok(src.includes("case 44:"), "must dispatch host_timer_wait_until at slot 44");
   assert.ok(src.includes("CREATE_WAITABLE_TIMER_HIGH_RESOLUTION"), "must use high-resolution Win32 waitable timers");
   assert.ok(src.includes("any_audio_ready"), "must check audio_ready before timer wait");
   assert.ok(src.includes("FlushFileBuffers"), "must flush save temp file before atomic replace");
