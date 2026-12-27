@@ -49,11 +49,35 @@ test("evaluateWasmLifecycleGate accepts pure stateless Wasm leaf modules and exp
   const witnessedGlobal = evaluateWasmLifecycleGate(MODULE_WITH_MUTABLE_GLOBAL, { store_invariant_witnessed: true });
   assert.equal(witnessedGlobal.ok, true, JSON.stringify(witnessedGlobal.violations));
 
-  const declaredImport = evaluateWasmLifecycleGate(MODULE_WITH_HOST_IMPORT, { non_reentrant_imports: ["env.cb"] });
+  const declaredImport = evaluateWasmLifecycleGate(MODULE_WITH_HOST_IMPORT, {
+    non_reentrant_imports: [{ module: "env", name: "cb" }],
+  });
   assert.equal(declaredImport.ok, true, JSON.stringify(declaredImport.violations));
 });
 
-test("evaluateWasmLifecycleGate negative controls refuse unverified start, unwitnessed mutable globals, and undeclared host imports", () => {
+// Wasm module importing host callback `("a.b", "c")` () -> ().
+const MODULE_WITH_DOTTED_IMPORT: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x02, 0x09, 0x01, 0x03, 0x61, 0x2e, 0x62, 0x01, 0x63, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+];
+
+// Wasm module with an immutable funcref global initialized by `ref.func 0` (no table/elem/code ref.func).
+const MODULE_WITH_GLOBAL_REFFUNC: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  // Global section (6): 1 immutable funcref (0x70, 0x00) = ref.func 0 (0xd2 0x00) end (0x0b)
+  0x06, 0x06, 0x01, 0x70, 0x00, 0xd2, 0x00, 0x0b,
+  // Export "f" -> func 0 (declares func 0 for ref.func per Wasm 2.0)
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+];
+
+test("evaluateWasmLifecycleGate negative controls refuse unverified start, unwitnessed mutable globals, global ref.func, and import tuple collisions", () => {
   const badStart = evaluateWasmLifecycleGate(MODULE_WITH_START);
   assert.equal(badStart.ok, false);
   assert.ok(badStart.violations.some((v) => v.code === "wasm-unverified-start-function"));
@@ -65,4 +89,16 @@ test("evaluateWasmLifecycleGate negative controls refuse unverified start, unwit
   const badImport = evaluateWasmLifecycleGate(MODULE_WITH_HOST_IMPORT);
   assert.equal(badImport.ok, false);
   assert.ok(badImport.violations.some((v) => v.code === "wasm-reentrant-or-undeclared-import"));
+
+  // Immutable global `ref.func 0` MUST be caught even without tables/elements or code-body `ref.func`.
+  const globalRefFunc = evaluateWasmLifecycleGate(MODULE_WITH_GLOBAL_REFFUNC);
+  assert.equal(globalRefFunc.ok, false);
+  assert.ok(globalRefFunc.violations.some((v) => v.code === "wasm-dynamic-table-or-funcref"));
+
+  // Tuple `("a.b", "c")` MUST NOT match allowlist entry `("a", "b.c")`.
+  const dotCollision = evaluateWasmLifecycleGate(MODULE_WITH_DOTTED_IMPORT, {
+    non_reentrant_imports: [{ module: "a", name: "b.c" }],
+  });
+  assert.equal(dotCollision.ok, false);
+  assert.ok(dotCollision.violations.some((v) => v.code === "wasm-reentrant-or-undeclared-import"));
 });

@@ -14,12 +14,17 @@
 import { decodeWasmModule } from "./decode.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
 
+export type WasmImportId = {
+  readonly module: string;
+  readonly name: string;
+};
+
 export type WasmLifecyclePolicy = {
   readonly verified_start_func_index?: number | null;
   readonly allow_tables_and_elements?: boolean;
   readonly multi_call_required?: boolean;
   readonly store_invariant_witnessed?: boolean;
-  readonly non_reentrant_imports?: readonly string[];
+  readonly non_reentrant_imports?: readonly WasmImportId[];
 };
 
 export type WasmLifecycleViolation = {
@@ -107,9 +112,32 @@ export function evaluateWasmLifecycleGate(
         }
       }
     }
+    for (let gi = 0; gi < m.globals.length; gi++) {
+      const g = m.globals[gi]!;
+      const hasRefFuncInit = g.init.some((ins) => ins.mnemonic === "ref.func");
+      if (g.globalType.valType === "funcref" || hasRefFuncInit) {
+        violations.push({
+          code: "wasm-dynamic-table-or-funcref",
+          message: `global #${String(gi)} uses funcref type or ref.func initializer`,
+        });
+      }
+    }
+    for (let ii = 0; ii < m.imports.length; ii++) {
+      const imp = m.imports[ii]!;
+      if (imp.desc.kind === "global" && imp.desc.globalType.valType === "funcref") {
+        violations.push({
+          code: "wasm-dynamic-table-or-funcref",
+          message: `imported global (${JSON.stringify(imp.module)}, ${JSON.stringify(imp.name)}) has funcref type`,
+        });
+      }
+    }
   }
 
-  const allowedImports = new Set<string>(policy.non_reentrant_imports ?? []);
+  const allowedImports = new Set<string>();
+  const rawAllowed = policy.non_reentrant_imports ?? [];
+  for (let i = 0; i < rawAllowed.length; i++) {
+    allowedImports.add(JSON.stringify([rawAllowed[i]!.module, rawAllowed[i]!.name]));
+  }
   let importedFuncs = 0;
   let importedMems = 0;
   let mutableGlobals = 0;
@@ -117,11 +145,11 @@ export function evaluateWasmLifecycleGate(
     const imp = m.imports[i]!;
     if (imp.desc.kind === "func") {
       importedFuncs += 1;
-      const key = `${imp.module}.${imp.name}`;
+      const key = JSON.stringify([imp.module, imp.name]);
       if (!allowedImports.has(key)) {
         violations.push({
           code: "wasm-reentrant-or-undeclared-import",
-          message: `imported host function '${key}' is not declared non-reentrant`,
+          message: `imported host function (${JSON.stringify(imp.module)}, ${JSON.stringify(imp.name)}) is not declared non-reentrant`,
         });
       }
     } else if (imp.desc.kind === "memory") {
