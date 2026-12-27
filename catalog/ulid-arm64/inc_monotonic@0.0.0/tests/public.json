@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "inc_zero", "buffers": { "buf": "017f22e279b000000000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "017f22e279b000000000000000000001" } },
+    { "name": "carry_single_byte", "buffers": { "buf": "017f22e279b0000000000000000000ff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "017f22e279b000000000000000000100" } },
+    { "name": "carry_across_8_bytes", "buffers": { "buf": "017f22e279b000feffffffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "017f22e279b000ff0000000000000000" } },
+    { "name": "carry_to_byte_6", "buffers": { "buf": "017f22e279b0feffffffffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "017f22e279b0ff000000000000000000" } },
+    { "name": "overflow_80bit_untouched", "buffers": { "buf": "017f22e279b0ffffffffffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 1 }, "post": { "buf": "017f22e279b0ffffffffffffffffffff" } },
+    { "name": "unaligned_canary", "buffers": { "buf": "aa1122334455660000000000000000ffffbb" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "aa11223344556600000000000000010000bb" } }
+  ]
+}
