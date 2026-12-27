@@ -1,0 +1,5 @@
+0000: 48 89 f8             ; mov rax, rdi
+0003: 89 f1                ; mov ecx, esi
+0005: 48 d3 e8             ; shr rax, cl
+0008: 83 e0 01             ; and eax, 1
+000b: c3                   ; ret

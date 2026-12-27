@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_lo_gt_hi", "buffers": {}, "params": { "lo": 10, "hi": 5, "step": 1 }, "returns": { "mask": { "u64": "0x0" } } },
+    { "name": "every_15_minutes", "buffers": {}, "params": { "lo": 0, "hi": 59, "step": 15 }, "returns": { "mask": { "u64": "0x200040008001" } } },
+    { "name": "weekdays_1_to_5", "buffers": {}, "params": { "lo": 1, "hi": 5, "step": 1 }, "returns": { "mask": { "u64": "0x3e" } } },
+    { "name": "all_hours_0_to_23", "buffers": {}, "params": { "lo": 0, "hi": 23, "step": 1 }, "returns": { "mask": { "u64": "0xffffff" } } },
+    { "name": "all_64_bits", "buffers": {}, "params": { "lo": 0, "hi": 63, "step": 1 }, "returns": { "mask": { "u64": "0xffffffffffffffff" } } },
+    { "name": "even_0_to_10_step_2", "buffers": {}, "params": { "lo": 0, "hi": 10, "step": 2 }, "returns": { "mask": { "u64": "0x555" } } },
+    { "name": "single_bit_63", "buffers": {}, "params": { "lo": 63, "hi": 63, "step": 1 }, "returns": { "mask": { "u64": "0x8000000000000000" } } }
+  ]
+}

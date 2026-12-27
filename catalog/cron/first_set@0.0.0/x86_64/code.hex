@@ -1,0 +1,13 @@
+0000: 31 c9                ; xor ecx, ecx
+0002: 48 83 f9 40          ; loop: cmp rcx, 64
+0006: 73 10                ; jae not_found
+0008: 48 89 fa             ; mov rdx, rdi
+000b: 48 d3 ea             ; shr rdx, cl
+000e: f6 c2 01             ; test dl, 1
+0011: 75 0b                ; jnz found
+0013: 48 ff c1             ; inc rcx
+0016: eb ea                ; jmp loop
+0018: b8 40 00 00 00       ; not_found: mov eax, 64
+001d: c3                   ; ret
+001e: 48 89 c8             ; found: mov rax, rcx
+0021: c3                   ; ret

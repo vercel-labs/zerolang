@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "matches_mon_09_15", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 15, "hour": 9, "dom": 15, "month": 6, "dow": 1 }, "returns": { "matches": 1 } },
+    { "name": "matches_fri_17_45", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 45, "hour": 17, "dom": 31, "month": 12, "dow": 5 }, "returns": { "matches": 1 } },
+    { "name": "reject_wrong_minute_16", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 16, "hour": 9, "dom": 15, "month": 6, "dow": 1 }, "returns": { "matches": 0 } },
+    { "name": "reject_wrong_hour_18", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 0, "hour": 18, "dom": 15, "month": 6, "dow": 1 }, "returns": { "matches": 0 } },
+    { "name": "reject_sunday_dow_0", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 0, "hour": 12, "dom": 15, "month": 6, "dow": 0 }, "returns": { "matches": 0 } },
+    { "name": "reject_saturday_dow_6", "buffers": { "sched": "018000400020000000fe030000000000feffffff00000000fe1f0000000000003e00000000000000" }, "params": { "sched": { "buffer": "sched", "offset": 0, "len": 40 }, "minute": 0, "hour": 12, "dom": 15, "month": 6, "dow": 6 }, "returns": { "matches": 0 } }
+  ]
+}

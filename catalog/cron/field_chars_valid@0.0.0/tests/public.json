@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "valid": 0 } },
+    { "name": "star", "buffers": { "buf": "2a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "valid": 1 } },
+    { "name": "star_slash_15", "buffers": { "buf": "2a2f3135" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "valid": 1 } },
+    { "name": "range_step_list", "buffers": { "buf": "302d33302f352c3435" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "valid": 1 } },
+    { "name": "list_1_2_3", "buffers": { "buf": "312c322c33" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "valid": 1 } },
+    { "name": "leading_comma", "buffers": { "buf": "2c31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "trailing_comma", "buffers": { "buf": "312c" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "double_comma", "buffers": { "buf": "312c2c32" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "valid": 0 } },
+    { "name": "dash_slash", "buffers": { "buf": "312d2f32" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "valid": 0 } },
+    { "name": "star_digit", "buffers": { "buf": "2a35" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "digit_star", "buffers": { "buf": "352a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "double_star", "buffers": { "buf": "2a2a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "valid": 0 } },
+    { "name": "alpha_rejected", "buffers": { "buf": "61" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "valid": 0 } }
+  ]
+}
