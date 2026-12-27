@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/duration_abs_diff",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c415c98ebba68300d6175524f45d5a6e9cc8e6559b7e4274f72e1dfe96715175",
+    "aarch64/proof-card.md": "sha256:8ddf76d0011164f5952bc7c2b93681ccfa282475fcdcf983089780fbb7a8158c",
+    "contract.json": "sha256:29dc7ed4fc51a5ba3848dac5b59a3a445a53fc994a2c20141afe9c798fe457b6",
+    "intent.md": "sha256:db551bfbe516c9da60680dfbee5d097781d8bc287ad7a9e3efe646ddf3918340",
+    "src/aarch64/duration_abs_diff.hex": "sha256:11f774d393a88e5eb3a53bb6282025633de09c811c241afebdd0d390dbd41c9d",
+    "tests/public.json": "sha256:00e140ffb85dc8a6e5069a0a0b7efb6ebe069652d70f089b9ae519c7d9482b41"
+  },
+  "bundle_digest": "sha256:3544fc5ec8220f65519191fd58503995d0078495114bc87c91c3fa7c69c99c11",
+  "tests_digest": "sha256:d3fca79c32f086244f1b50232df050c1a0dbffbbf4baa6542478a2a6a955e783"
+}

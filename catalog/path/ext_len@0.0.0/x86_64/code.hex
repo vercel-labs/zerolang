@@ -1,0 +1,24 @@
+; path/ext_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = path, rsi = len -> rax = byte length of final component extension (incl. '.'), or 0
+0000: 48 89 f0       ; mov rax, rsi
+0003: 31 d2          ; xor edx, edx
+0005: 45 31 c0       ; xor r8d, r8d
+0008: 48 39 f2       ; loop: cmp rdx, rsi
+000b: 73 24          ; jae done
+000d: 0f b6 0c 17    ; movzx ecx, byte ptr [rdi + rdx]
+0011: 83 f9 2f       ; cmp ecx, 0x2f
+0014: 75 09          ; jne not_slash
+0016: 48 89 f0       ; mov rax, rsi
+0019: 4c 8d 42 01    ; lea r8, [rdx + 1]
+001d: eb 0d          ; jmp next
+001f: 83 f9 2e       ; not_slash: cmp ecx, 0x2e
+0022: 75 08          ; jne next
+0024: 4c 39 c2       ; cmp rdx, r8
+0027: 76 03          ; jbe next
+0029: 48 89 d0       ; mov rax, rdx
+002c: 48 ff c2       ; next: inc rdx
+002f: eb d7          ; jmp loop
+0031: 49 89 f1       ; done: mov r9, rsi
+0034: 49 29 c1       ; sub r9, rax
+0037: 4c 89 c8       ; mov rax, r9
+003a: c3             ; ret

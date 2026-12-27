@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "x": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "bit_width": 0
+      }
+    },
+    {
+      "name": "one",
+      "params": {
+        "x": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "bit_width": 1
+      }
+    },
+    {
+      "name": "two",
+      "params": {
+        "x": {
+          "u64": "0x2"
+        }
+      },
+      "returns": {
+        "bit_width": 2
+      }
+    },
+    {
+      "name": "three",
+      "params": {
+        "x": {
+          "u64": "0x3"
+        }
+      },
+      "returns": {
+        "bit_width": 2
+      }
+    },
+    {
+      "name": "four",
+      "params": {
+        "x": {
+          "u64": "0x4"
+        }
+      },
+      "returns": {
+        "bit_width": 3
+      }
+    },
+    {
+      "name": "max_u8",
+      "params": {
+        "x": {
+          "u64": "0xff"
+        }
+      },
+      "returns": {
+        "bit_width": 8
+      }
+    },
+    {
+      "name": "pow2_8",
+      "params": {
+        "x": {
+          "u64": "0x100"
+        }
+      },
+      "returns": {
+        "bit_width": 9
+      }
+    },
+    {
+      "name": "max_u32",
+      "params": {
+        "x": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "bit_width": 32
+      }
+    },
+    {
+      "name": "pow2_32",
+      "params": {
+        "x": {
+          "u64": "0x100000000"
+        }
+      },
+      "returns": {
+        "bit_width": 33
+      }
+    },
+    {
+      "name": "high_bit",
+      "params": {
+        "x": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "bit_width": 64
+      }
+    },
+    {
+      "name": "max_u64",
+      "params": {
+        "x": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "bit_width": 64
+      }
+    }
+  ]
+}

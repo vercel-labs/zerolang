@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "states": ""
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 0
+        },
+        "cap": 0
+      },
+      "returns": {
+        "cleared": 0
+      },
+      "post": {
+        "states": ""
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "states": "02"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 1
+        },
+        "cap": 1
+      },
+      "returns": {
+        "cleared": 1
+      },
+      "post": {
+        "states": "00"
+      }
+    },
+    {
+      "name": "four_dirty",
+      "buffers": {
+        "states": "01020102"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4
+      },
+      "returns": {
+        "cleared": 4
+      },
+      "post": {
+        "states": "00000000"
+      }
+    },
+    {
+      "name": "eight_dirty",
+      "buffers": {
+        "states": "0101020001020201"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 8
+        },
+        "cap": 8
+      },
+      "returns": {
+        "cleared": 8
+      },
+      "post": {
+        "states": "0000000000000000"
+      }
+    }
+  ]
+}

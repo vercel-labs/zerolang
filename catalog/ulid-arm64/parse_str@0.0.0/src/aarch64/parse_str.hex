@@ -1,0 +1,48 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 04 00 80 d2 ; movz x4, #0
+000c: 5f 68 00 f1 ; dec_loop: cmp x2, #26
+0010: 82 04 00 54 ; b.hs store_out
+0014: 05 68 62 38 ; ldrb w5, [x0, x2]
+0018: a6 c0 00 51 ; sub w6, w5, #0x30
+001c: df 24 00 71 ; cmp w6, #9
+0020: c9 02 00 54 ; b.ls chk_first
+0024: a5 00 1b 32 ; orr w5, w5, #0x20
+0028: a6 84 01 51 ; sub w6, w5, #0x61
+002c: df 64 00 71 ; cmp w6, #25
+0030: 48 04 00 54 ; b.hi bad
+0034: df 20 00 71 ; cmp w6, #8
+0038: 00 04 00 54 ; b.eq bad
+003c: c3 01 00 54 ; b.lo add10
+0040: c6 04 00 51 ; sub w6, w6, #1
+0044: df 28 00 71 ; cmp w6, #10
+0048: 80 03 00 54 ; b.eq bad
+004c: 43 01 00 54 ; b.lo add10
+0050: c6 04 00 51 ; sub w6, w6, #1
+0054: df 30 00 71 ; cmp w6, #12
+0058: 00 03 00 54 ; b.eq bad
+005c: c3 00 00 54 ; b.lo add10
+0060: c6 04 00 51 ; sub w6, w6, #1
+0064: df 44 00 71 ; cmp w6, #17
+0068: 80 02 00 54 ; b.eq bad
+006c: 43 00 00 54 ; b.lo add10
+0070: c6 04 00 51 ; sub w6, w6, #1
+0074: c6 28 00 11 ; add10: add w6, w6, #10
+0078: 62 00 00 b5 ; chk_first: cbnz x2, shift_in
+007c: df 1c 00 71 ; cmp w6, #7
+0080: c8 01 00 54 ; b.hi bad
+0084: 63 e8 7b d3 ; shift_in: lsl x3, x3, #5
+0088: 85 fc 7b d3 ; lsr x5, x4, #59
+008c: 63 00 05 aa ; orr x3, x3, x5
+0090: 84 e8 7b d3 ; lsl x4, x4, #5
+0094: 84 00 06 aa ; orr x4, x4, x6
+0098: 42 04 00 91 ; add x2, x2, #1
+009c: dc ff ff 17 ; b dec_loop
+00a0: 63 0c c0 da ; store_out: rev x3, x3
+00a4: 23 00 00 f9 ; str x3, [x1]
+00a8: 84 0c c0 da ; rev x4, x4
+00ac: 24 04 00 f9 ; str x4, [x1, #8]
+00b0: 20 00 80 d2 ; movz x0, #1
+00b4: c0 03 5f d6 ; ret
+00b8: 00 00 80 d2 ; bad: movz x0, #0
+00bc: c0 03 5f d6 ; ret

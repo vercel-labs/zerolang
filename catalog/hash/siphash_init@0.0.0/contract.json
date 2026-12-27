@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "hash/siphash_init",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:6dbc53b2dedad6a1dc09cc4040e320b1749e356aef186c8f203a45ef64e99f1c",
+  "code_bytes": 70,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "state",
+        "kind": "struct_ptr",
+        "struct_type": "sip_state_v1",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 32
+        },
+        "align": 8,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "k0",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rdx",
+        "name": "k1",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "status",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

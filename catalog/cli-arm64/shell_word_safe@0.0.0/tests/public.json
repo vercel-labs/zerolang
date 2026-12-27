@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "arg": ""
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "path_word",
+      "buffers": {
+        "arg": "2f7573722f6c6f63616c2f62696e2f7a65726f"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "safe": 1
+      }
+    },
+    {
+      "name": "flag_kv",
+      "buffers": {
+        "arg": "2d2d6f75743d612b623a315f322e747874"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "safe": 1
+      }
+    },
+    {
+      "name": "hyphen_word",
+      "buffers": {
+        "arg": "2d4f32"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 1
+      }
+    },
+    {
+      "name": "space_unsafe",
+      "buffers": {
+        "arg": "68656c6c6f20776f726c64"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "dollar_unsafe",
+      "buffers": {
+        "arg": "24484f4d45"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "semicolon_unsafe",
+      "buffers": {
+        "arg": "613b726d"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "pipe_unsafe",
+      "buffers": {
+        "arg": "617c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "glob_star_unsafe",
+      "buffers": {
+        "arg": "2a2e7273"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "single_quote_unsafe",
+      "buffers": {
+        "arg": "612762"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "backslash_unsafe",
+      "buffers": {
+        "arg": "615c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "newline_unsafe",
+      "buffers": {
+        "arg": "610a62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 0
+      }
+    },
+    {
+      "name": "comma_unsafe",
+      "buffers": {
+        "arg": "612c62"
+      },
+      "params": {
+        "arg": {
+          "buffer": "arg",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "safe": 0
+      }
+    }
+  ]
+}

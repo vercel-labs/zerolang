@@ -1,0 +1,21 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "colon", "buffers": {}, "params": { "byte": 58 }, "returns": { "is_reserved": 1 } },
+    { "name": "slash", "buffers": {}, "params": { "byte": 47 }, "returns": { "is_reserved": 1 } },
+    { "name": "question", "buffers": {}, "params": { "byte": 63 }, "returns": { "is_reserved": 1 } },
+    { "name": "hash", "buffers": {}, "params": { "byte": 35 }, "returns": { "is_reserved": 1 } },
+    { "name": "lbracket", "buffers": {}, "params": { "byte": 91 }, "returns": { "is_reserved": 1 } },
+    { "name": "rbracket", "buffers": {}, "params": { "byte": 93 }, "returns": { "is_reserved": 1 } },
+    { "name": "at_sign", "buffers": {}, "params": { "byte": 64 }, "returns": { "is_reserved": 1 } },
+    { "name": "bang", "buffers": {}, "params": { "byte": 33 }, "returns": { "is_reserved": 1 } },
+    { "name": "amp", "buffers": {}, "params": { "byte": 38 }, "returns": { "is_reserved": 1 } },
+    { "name": "equals", "buffers": {}, "params": { "byte": 61 }, "returns": { "is_reserved": 1 } },
+    { "name": "percent_not_reserved", "buffers": {}, "params": { "byte": 37 }, "returns": { "is_reserved": 0 } },
+    { "name": "hyphen_not_reserved", "buffers": {}, "params": { "byte": 45 }, "returns": { "is_reserved": 0 } },
+    { "name": "dot_not_reserved", "buffers": {}, "params": { "byte": 46 }, "returns": { "is_reserved": 0 } },
+    { "name": "letter_A_not_reserved", "buffers": {}, "params": { "byte": 65 }, "returns": { "is_reserved": 0 } },
+    { "name": "tilde_not_reserved", "buffers": {}, "params": { "byte": 126 }, "returns": { "is_reserved": 0 } },
+    { "name": "space_not_reserved", "buffers": {}, "params": { "byte": 32 }, "returns": { "is_reserved": 0 } }
+  ]
+}

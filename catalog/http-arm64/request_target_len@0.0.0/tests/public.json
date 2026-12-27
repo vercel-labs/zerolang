@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "root_slash", "buffers": { "buf": "2f20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "target_len": 1 } },
+    { "name": "path_with_query", "buffers": { "buf": "2f6170692f76312f6974656d733f613d3126623d3220" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 22 }, "len": 22 }, "returns": { "target_len": 21 } },
+    { "name": "asterisk_form", "buffers": { "buf": "2a20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "target_len": 1 } },
+    { "name": "vchar_bounds", "buffers": { "buf": "217e20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "target_len": 2 } },
+    { "name": "leading_space_rejected", "buffers": { "buf": "202f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "target_len": -1 } },
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "target_len": -1 } },
+    { "name": "missing_space", "buffers": { "buf": "2f6e6f2d7370616365" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "target_len": -1 } },
+    { "name": "tab_rejected", "buffers": { "buf": "2f61096220" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "target_len": -1 } },
+    { "name": "crlf_rejected", "buffers": { "buf": "2f610d0a20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "target_len": -1 } },
+    { "name": "del_rejected", "buffers": { "buf": "2f617f6220" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "target_len": -1 } },
+    { "name": "non_ascii_rejected", "buffers": { "buf": "2f61806220" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "target_len": -1 } },
+    { "name": "subslice_after_method", "buffers": { "buf": "474554202f6f6b2048545450" }, "params": { "buf": { "buffer": "buf", "offset": 4, "len": 8 }, "len": 8 }, "returns": { "target_len": 3 } }
+  ]
+}

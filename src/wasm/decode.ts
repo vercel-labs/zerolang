@@ -195,6 +195,74 @@ export type WasmDecodedModule = {
   data: WasmDecodedDataSegment[];
 };
 
+export type ResolveWasmFuncResult =
+  | { ok: true; funcIndex: number; codeIndex: number }
+  | { ok: false; code: "wasm-unknown-func" | "wasm-ambiguous-func"; message: string };
+
+/**
+ * Resolves a defined WebAssembly function selector (export name or numeric function index)
+ * identically across verification, coverage mapping, and disassembly.
+ *
+ * Fails closed (`wasm-ambiguous-func`) whenever a numeric selector matches an export whose
+ * target function index differs from the numeric index.
+ */
+export function resolveWasmDefinedFuncSelector(
+  mod: WasmDecodedModule,
+  selector: string | number,
+): ResolveWasmFuncResult {
+  let importedFuncs = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") importedFuncs += 1;
+  }
+  const definedStart = importedFuncs;
+  const definedEnd = importedFuncs + mod.codes.length;
+
+  if (typeof selector === "number") {
+    if (!Number.isSafeInteger(selector) || selector < definedStart || selector >= definedEnd) {
+      return {
+        ok: false,
+        code: "wasm-unknown-func",
+        message: `function "${String(selector)}" is not a defined function in this module`,
+      };
+    }
+    return { ok: true, funcIndex: selector, codeIndex: selector - importedFuncs };
+  }
+
+  const isNumeric = /^[0-9]+$/.test(selector);
+  const numericIdx = isNumeric ? Number(selector) : -1;
+  const numericValid =
+    isNumeric && Number.isSafeInteger(numericIdx) && numericIdx >= definedStart && numericIdx < definedEnd;
+
+  let exportIdx = -1;
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind === "func" && exp.name === selector) {
+      exportIdx = exp.index;
+      break;
+    }
+  }
+  const exportValid = exportIdx >= definedStart && exportIdx < definedEnd;
+
+  if (isNumeric && exportIdx >= 0 && exportIdx !== numericIdx) {
+    return {
+      ok: false,
+      code: "wasm-ambiguous-func",
+      message: `numeric function selector "${selector}" is ambiguous: matches both function index ${String(numericIdx)} and export "${selector}" (function ${String(exportIdx)})`,
+    };
+  }
+  if (numericValid) {
+    return { ok: true, funcIndex: numericIdx, codeIndex: numericIdx - importedFuncs };
+  }
+  if (exportValid) {
+    return { ok: true, funcIndex: exportIdx, codeIndex: exportIdx - importedFuncs };
+  }
+  return {
+    ok: false,
+    code: "wasm-unknown-func",
+    message: `function "${selector}" is not a defined function in this module`,
+  };
+}
+
 export const MAX_DECODE_MODULE_BYTES: number = 16 * 1024 * 1024;
 export const MAX_FUNC_LOCALS: number = 50_000;
 export const MAX_MODULE_LOCALS: number = 262_144;

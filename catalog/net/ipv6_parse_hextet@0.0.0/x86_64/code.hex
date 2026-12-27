@@ -1,0 +1,33 @@
+; net/ipv6_parse_hextet (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = (digits << 16) | value for 1..4 hex digits before EOF/':', or -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 49 39 f0             ; loop: cmp r8, rsi
+0008: 73 39                ; jae finish
+000a: 42 0f b6 0c 07       ; movzx ecx, byte ptr [rdi + r8]
+000f: 83 f9 3a             ; cmp ecx, 0x3a
+0012: 74 2f                ; je finish
+0014: 49 83 f8 04          ; cmp r8, 4
+0018: 73 36                ; jae err
+001a: 89 ca                ; mov edx, ecx
+001c: 83 ea 30             ; sub edx, 0x30
+001f: 83 fa 0a             ; cmp edx, 10
+0022: 72 10                ; jb got_nib
+0024: 83 c9 20             ; or ecx, 0x20
+0027: 83 e9 61             ; sub ecx, 0x61
+002a: 83 f9 06             ; cmp ecx, 6
+002d: 73 21                ; jae err
+002f: 89 ca                ; mov edx, ecx
+0031: 83 c2 0a             ; add edx, 10
+0034: c1 e0 04             ; got_nib: shl eax, 4
+0037: 01 d0                ; add eax, edx
+0039: 25 ff ff 00 00       ; and eax, 0xffff
+003e: 49 ff c0             ; inc r8
+0041: eb c2                ; jmp loop
+0043: 4d 85 c0             ; finish: test r8, r8
+0046: 74 08                ; je err
+0048: 41 c1 e0 10          ; shl r8d, 16
+004c: 44 01 c0             ; add eax, r8d
+004f: c3                   ; ret
+0050: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0057: c3                   ; ret

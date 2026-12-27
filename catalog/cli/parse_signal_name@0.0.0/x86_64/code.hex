@@ -1,0 +1,46 @@
+; cli/parse_signal_name (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = POSIX signal number (HUP=1, INT=2, KILL=9, TERM=15; optional SIG prefix), or -1
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 83 fe 03    ; cmp rsi, 3
+0006: 72 5a          ; jb invalid
+0008: 48 83 fe 04    ; cmp rsi, 4
+000c: 76 20          ; jbe pack
+000e: 48 83 fe 06    ; cmp rsi, 6
+0012: 72 4e          ; jb invalid
+0014: 48 83 fe 07    ; cmp rsi, 7
+0018: 77 48          ; ja invalid
+001a: 8b 07          ; mov eax, dword ptr [rdi]
+001c: c1 e0 08       ; shl eax, 8
+001f: 0d 00 20 20 20 ; or eax, 0x20202000
+0024: 3d 00 73 69 67 ; cmp eax, 0x67697300
+0029: 75 37          ; jne invalid
+002b: 83 c1 03       ; add ecx, 3
+002e: 31 c0          ; pack: xor eax, eax
+0030: 48 39 f1       ; loop: cmp rcx, rsi
+0033: 73 11          ; jae check
+0035: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+0039: 83 ca 20       ; or edx, 0x20
+003c: c1 e0 08       ; shl eax, 8
+003f: 09 d0          ; or eax, edx
+0041: 48 ff c1       ; inc rcx
+0044: eb ea          ; jmp loop
+0046: 3d 70 75 68 00 ; check: cmp eax, 0x00687570
+004b: 74 1b          ; je ret_hup
+004d: 3d 74 6e 69 00 ; cmp eax, 0x00696e74
+0052: 74 19          ; je ret_int
+0054: 3d 6c 6c 69 6b ; cmp eax, 0x6b696c6c
+0059: 74 18          ; je ret_kill
+005b: 3d 6d 72 65 74 ; cmp eax, 0x7465726d
+0060: 74 17          ; je ret_term
+0062: 31 c0          ; invalid: xor eax, eax
+0064: 48 ff c8       ; dec rax
+0067: c3             ; ret
+0068: 31 c0          ; ret_hup: xor eax, eax
+006a: ff c0          ; inc eax
+006c: c3             ; ret
+006d: b8 02 00 00 00 ; ret_int: mov eax, 2
+0072: c3             ; ret
+0073: b8 09 00 00 00 ; ret_kill: mov eax, 9
+0078: c3             ; ret
+0079: b8 0f 00 00 00 ; ret_term: mov eax, 15
+007e: c3             ; ret

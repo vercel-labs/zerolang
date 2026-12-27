@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "all_zeros",
+      "buffers": { "buf": "00000000000000000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "ts_ms": { "u64": "0x0" } },
+      "returns": { "status": 0 },
+      "post": { "buf": "00000000000070008000000000000000" }
+    },
+    {
+      "name": "rfc9562_v7_from_rand",
+      "buffers": { "buf": "ffffffffffffacc318c4dc0c0c07398f" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "ts_ms": { "u64": "0x017f22e279b0" } },
+      "returns": { "status": 0 },
+      "post": { "buf": "017f22e279b07cc398c4dc0c0c07398f" }
+    },
+    {
+      "name": "max_ts_all_ones_rand",
+      "buffers": { "buf": "000000000000ffffffffffffffffffff" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "ts_ms": { "u64": "0xffffffffffff" } },
+      "returns": { "status": 0 },
+      "post": { "buf": "ffffffffffff7fffbfffffffffffffff" }
+    },
+    {
+      "name": "unaligned_canary_offset_1",
+      "buffers": { "buf": "aa112233445566f9773e8899aabbccddeeffbb" },
+      "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 }, "ts_ms": { "u64": "0x010203040506" } },
+      "returns": { "status": 0 },
+      "post": { "buf": "aa0102030405067977be8899aabbccddeeffbb" }
+    }
+  ]
+}

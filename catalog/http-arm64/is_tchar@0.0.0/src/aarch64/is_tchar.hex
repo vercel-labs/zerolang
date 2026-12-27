@@ -1,0 +1,18 @@
+; http-arm64/is_tchar (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = byte (0..255) -> x0 = 1 if RFC 9110 §5.6.2 tchar, else 0
+0000: 1f fc 01 71 ; cmp w0, #0x7f
+0004: a2 01 00 54 ; b.hs ret_zero
+0008: 1f 00 01 71 ; cmp w0, #0x40
+000c: 82 00 00 54 ; b.hs high_half
+0010: 41 9f cd d2 ; movz x1, #0x6cfa, lsl #32
+0014: e1 7f e0 f2 ; movk x1, #0x03ff, lsl #48
+0018: 05 00 00 14 ; b shift
+001c: c1 ff 9f d2 ; high_half: movz x1, #0xfffe
+0020: e1 ff b8 f2 ; movk x1, #0xc7ff, lsl #16
+0024: e1 ff df f2 ; movk x1, #0xffff, lsl #32
+0028: e1 ff ea f2 ; movk x1, #0x57ff, lsl #48
+002c: 20 24 c0 9a ; shift: lsr x0, x1, x0
+0030: 00 00 40 92 ; and x0, x0, #1
+0034: c0 03 5f d6 ; ret
+0038: 00 00 80 d2 ; ret_zero: movz x0, #0
+003c: c0 03 5f d6 ; ret

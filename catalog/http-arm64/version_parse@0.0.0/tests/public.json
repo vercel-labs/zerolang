@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "http_1_1", "buffers": { "buf": "485454502f312e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": 257 } },
+    { "name": "http_1_0", "buffers": { "buf": "485454502f312e30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": 256 } },
+    { "name": "http_2_0", "buffers": { "buf": "485454502f322e30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": 512 } },
+    { "name": "http_0_9", "buffers": { "buf": "485454502f302e39" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": 9 } },
+    { "name": "http_9_9", "buffers": { "buf": "485454502f392e39" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": 2313 } },
+    { "name": "http_1_1_with_crlf", "buffers": { "buf": "485454502f312e310d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "version": 257 } },
+    { "name": "lowercase_http_rejected", "buffers": { "buf": "687474702f312e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": -1 } },
+    { "name": "bad_slash", "buffers": { "buf": "485454502d312e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": -1 } },
+    { "name": "bad_dot", "buffers": { "buf": "485454502f315f31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": -1 } },
+    { "name": "bad_major", "buffers": { "buf": "485454502f612e31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": -1 } },
+    { "name": "bad_minor", "buffers": { "buf": "485454502f312e61" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "version": -1 } },
+    { "name": "truncated_7_bytes", "buffers": { "buf": "485454502f312e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "version": -1 } }
+  ]
+}

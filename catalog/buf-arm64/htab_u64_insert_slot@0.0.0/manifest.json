@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-arm64/htab_u64_insert_slot",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:2f04592d19c68eb688f4bc8b0e4330ccc11f40666d6bfa77a62ca612a8c1ec07",
+    "aarch64/proof-card.md": "sha256:46c580abfa4afcb5448785df7704310bb79aebae09ba6efddf8efcd58f462ef2",
+    "contract.json": "sha256:e8141db1fedef1daaefcd0d73ad43a56cd4622dec68c90381e0eaf542b28504c",
+    "intent.md": "sha256:1250ec0f6e6583a8e828faff502a80ba283c51889e69f0c2c7fe1b6889914d78",
+    "src/aarch64/htab_u64_insert_slot.hex": "sha256:dfbdb88b096124148a066e2f5fb98710a5786b42551789954b16d202e3b02dcf",
+    "tests/public.json": "sha256:7578eadea21ac5ed2efcd008ea203208d8338274d0975a0877934ec747082caa"
+  },
+  "bundle_digest": "sha256:7cb78c5137e8df383fe939a3e72caeb5ee620eaa961571e063792b2ddab11673",
+  "tests_digest": "sha256:8e4a9f83dd20f2cd335db278c000d5ed41bbc3bc8a4853a57108f2a6fc98cbc7"
+}

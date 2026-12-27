@@ -1,0 +1,48 @@
+; url/query_decode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (writable >= len), rsi = src (readable >= len), rdx = len -> rax = decoded len or -1
+0000: 31 c0          ; xor eax, eax
+0002: 45 31 c0       ; xor r8d, r8d
+0005: 49 39 d0       ; loop: cmp r8, rdx
+0008: 73 74          ; jae done
+000a: 42 0f b6 0c 06 ; movzx ecx, byte ptr [rsi + r8]
+000f: 83 f9 2b       ; cmp ecx, 0x2b
+0012: 75 02          ; jne chk_pct
+0014: b1 20          ; mov cl, 0x20
+0016: 83 f9 25       ; chk_pct: cmp ecx, 0x25
+0019: 75 4f          ; jne emit
+001b: 49 ff c0       ; inc r8
+001e: 49 39 d0       ; cmp r8, rdx
+0021: 73 56          ; jae err
+0023: 42 0f b6 0c 06 ; movzx ecx, byte ptr [rsi + r8]
+0028: 83 e9 30       ; sub ecx, 0x30
+002b: 83 f9 0a       ; cmp ecx, 10
+002e: 72 0e          ; jb got_hi
+0030: 83 c9 20       ; or ecx, 0x20
+0033: 83 e9 31       ; sub ecx, 0x31
+0036: 83 f9 06       ; cmp ecx, 6
+0039: 73 3e          ; jae err
+003b: 83 c1 0a       ; add ecx, 10
+003e: c1 e1 04       ; got_hi: shl ecx, 4
+0041: 41 89 c9       ; mov r9d, ecx
+0044: 49 ff c0       ; inc r8
+0047: 49 39 d0       ; cmp r8, rdx
+004a: 73 2d          ; jae err
+004c: 42 0f b6 0c 06 ; movzx ecx, byte ptr [rsi + r8]
+0051: 83 e9 30       ; sub ecx, 0x30
+0054: 83 f9 0a       ; cmp ecx, 10
+0057: 72 0e          ; jb got_lo
+0059: 83 c9 20       ; or ecx, 0x20
+005c: 83 e9 31       ; sub ecx, 0x31
+005f: 83 f9 06       ; cmp ecx, 6
+0062: 73 15          ; jae err
+0064: 83 c1 0a       ; add ecx, 10
+0067: 44 09 c9       ; got_lo: or ecx, r9d
+006a: 48 39 d0       ; emit: cmp rax, rdx
+006d: 73 0a          ; jae err
+006f: 88 0c 07       ; mov byte ptr [rdi + rax], cl
+0072: ff c0          ; inc eax
+0074: 49 ff c0       ; inc r8
+0077: eb 8c          ; jmp loop
+0079: 31 c0          ; err: xor eax, eax
+007b: 48 ff c8       ; dec rax
+007e: c3             ; done: ret

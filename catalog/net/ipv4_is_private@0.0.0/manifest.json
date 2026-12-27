@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "net/ipv4_is_private",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:beacda1103f844795e176941cd661eef0ac519925f1fe88dc54cc757c7d4bbae",
+    "intent.md": "sha256:6591e823d21a63cbc0689b820d39fcc9be4dd5937623a04aebebf8e9d04aad6f",
+    "tests/public.json": "sha256:45813c45f80da78c2ea6c3747972e119237356a93a20e147404461b633ecbcce",
+    "x86_64/code.hex": "sha256:0257c90445e1d1169e7fa2e81a78e08dd4c6460a0c917c25688486a0838ef4ab",
+    "x86_64/convention.md": "sha256:ad1eab13fd66904308e2df094929eb6e02005be57f04f4f3e7b91170ff8d4699",
+    "x86_64/proof-card.md": "sha256:e3116815fadbebf06d560b97d6760b4661c0ecc4bdca330eedcfb18cdeb7a7b7"
+  },
+  "bundle_digest": "sha256:c591169e4f87eb2ee30cec0ec68062f049d36a8056104fb16a7d70bab048ca7a",
+  "tests_digest": "sha256:4d8d07e9a848372a5953038c938c1456bdbe29b7b2ee13afc4cf5d9ba477a629"
+}

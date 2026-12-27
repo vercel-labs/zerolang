@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "time/duration_sub_sat",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:688fa800356231116f1f53eaa1090f408553449cf2bf5a52c1f9949a6a95c2bd",
+    "intent.md": "sha256:6799478f9506770e1575e8ea1471c70f7fae116ecaae5eb7d07ca29174bcaea5",
+    "tests/public.json": "sha256:d43c82e97709cd410c63a16321735e8cc2a45bd41f9a31c8d18236923cc3bf1d",
+    "x86_64/code.hex": "sha256:512b3320315e8f503acdd3839ad64c8d9f7716321f2544146f0a23427bcd01c3",
+    "x86_64/convention.md": "sha256:3dad96a5c350833722286b3b6d3b085a30b99fc97e9235c7d7ac2f1af62889df",
+    "x86_64/proof-card.md": "sha256:7a5e505aea22b7cfe9823e7c99b220d4d1e053939e3fcbbd8a28d444fd77904c"
+  },
+  "bundle_digest": "sha256:1a7d282779a39ca432fd53b785d3ac7a52f166b1b05dae418a6026a94535fe50",
+  "tests_digest": "sha256:0c5970e1604273aded8b7eb57510e36b4957ebb2f769186ef2c8528f0e30ce60"
+}

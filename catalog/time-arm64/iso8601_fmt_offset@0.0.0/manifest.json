@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/iso8601_fmt_offset",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9deda1d40267d2e6dc58dac21d0b87a4efd1aefec41179b83a881398bc8470cd",
+    "aarch64/proof-card.md": "sha256:3e13424fdf43c4b01b3df404fc9f2c613067ef5710ac624da238b44a7b71e71f",
+    "contract.json": "sha256:a457e5a317f2abb3278c238da8f33aa932e484ee0c491c70e8e7324dee8c13c5",
+    "intent.md": "sha256:3964f31bc32e04c971679ffeae520559ddb9ccc64c01c1c0cf377ba4d42ea0ed",
+    "src/aarch64/iso8601_fmt_offset.hex": "sha256:5ae55753c77b3881db2294b0aa3a10e39828ff5340d4f6d52454a72c2cd73e1e",
+    "tests/public.json": "sha256:ba2c248e09e52340ee9532d3ca61f8f8288d47f38d6900cfdc99ab4f3f5179b4"
+  },
+  "bundle_digest": "sha256:4661ce89913044d7e9970f2e9ff812be21aa81b2cd0fa04448afcadd61beb2b2",
+  "tests_digest": "sha256:56bcf0a8d7f384a687166dcefb3bd4e259c05384f88c0a76aac59cd8252383d9"
+}

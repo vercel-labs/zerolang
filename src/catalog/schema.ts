@@ -1585,6 +1585,7 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     path === "contract.json" ||
     path === "project.json" ||
     path === "closure.json" ||
+    path === "data-pack.json" ||
     path === "tests/public.json"
   ) {
     return true;

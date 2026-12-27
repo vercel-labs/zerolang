@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vec_0",
+      "buffers": {
+        "state": "9bea8f74e6493c85db5bb994cb393eda"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x152ca78d"
+        }
+      },
+      "post": {
+        "state": "1a7e9f07ca1530c8db5bb994cb393eda"
+      }
+    },
+    {
+      "name": "vec_1",
+      "buffers": {
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "01000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "vec_2",
+      "buffers": {
+        "state": "01000000000000003600000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "647f954c2df451583600000000000000"
+      }
+    },
+    {
+      "name": "vec_3",
+      "buffers": {
+        "state": "1032547698badcfef0debc9a78563412"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xb7214bd7"
+        }
+      },
+      "post": {
+        "state": "c19baf0fa7b004a1f0debc9a78563412"
+      }
+    },
+    {
+      "name": "vec_4",
+      "buffers": {
+        "state": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xfff00001"
+        }
+      },
+      "post": {
+        "state": "d2806ab3d20baea7ffffffffffffffff"
+      }
+    }
+  ]
+}

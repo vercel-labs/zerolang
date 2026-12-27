@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/next_pow2_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f35e22cd805ee46f2eff008e9fa5213e5447f601d9c0b7993e592e1fbeb031bc",
+    "intent.md": "sha256:72541312dee5dcfe996b963875959604dfd4ad7b3a15595cb885fd3ad89cff51",
+    "tests/public.json": "sha256:810e1f174b23270e39eb83b1cac3f3ef00c0be4c099b49327e1f814c5d7c8c91",
+    "x86_64/code.hex": "sha256:31acb9880bc6079623bd3c8be98b3c71032bd7da575d302b3d9b3fe22f403d89",
+    "x86_64/convention.md": "sha256:0708b6348cfc64a94a2b685e2bae017730112040e8b830adb0fe34b5bef51317",
+    "x86_64/proof-card.md": "sha256:827b3009ee7b0feb8119db47e659a59f120220180ac242702e3f5f593b6a6b60"
+  },
+  "bundle_digest": "sha256:44da0c008e69021d83364ab0f9b46f53d0bbfa18a8756f25cce0b92f33868496",
+  "tests_digest": "sha256:71c2fa055ff9c7387a1235f479dd400db0e325b7b140741be2b4e1258807c6e2"
+}

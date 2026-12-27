@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math-arm64/mat4_mul",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:af9393f84695c52e18bc6fc9263b4c772ade2309c109e2d67e9f2a5889faf7a3",
+    "aarch64/convention.md": "sha256:95d31606990ffb60ca0b3095cb48a5cb6944635fdeb93bbfc32e0147d6822ff4",
+    "aarch64/proof-card.md": "sha256:c739b39a8c0ef178af3e5dca624a1036987c92cfd515f8311ee9eb7940bab731",
+    "contract.json": "sha256:cb0553fd5b5b4d4cd9a84d40c0f5f3b57e4e1603f326519fc28ca8d439a7858c",
+    "intent.md": "sha256:85521b1384a39752b68ed5bda35c2c340fe070b0cb23a41c8de9cc058fada92d",
+    "tests/public.json": "sha256:02e19a1f65a127bc7f77b0781d91de4c82e60c9b35677d6888f7e36e500eaa58"
+  },
+  "bundle_digest": "sha256:e864d763ee3685704ca872c9ab851b794434f4640b9ffbe261168878e163c618",
+  "tests_digest": "sha256:f29bfe5d75ec941c424713776c1ec099ebc79cc9e03e07e7641de790b367b0bc"
+}

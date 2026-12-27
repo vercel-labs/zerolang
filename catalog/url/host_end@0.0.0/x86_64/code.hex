@@ -1,0 +1,50 @@
+; url/host_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = end offset of RFC 3986 host (IP-literal or reg-name), or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 85 f6             ; test rsi, rsi
+0005: 74 77                ; je done
+0007: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+000a: 83 f9 5b             ; cmp ecx, 0x5b
+000d: 75 3e                ; jne reg_loop
+000f: ff c0                ; inc eax
+0011: 48 39 f0             ; lit_loop: cmp rax, rsi
+0014: 73 61                ; jae err
+0016: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+001a: 83 f9 5d             ; cmp ecx, 0x5d
+001d: 75 0a                ; jne lit_chk
+001f: 48 83 f8 01          ; cmp rax, 1
+0023: 76 52                ; jbe err
+0025: 48 ff c0             ; inc rax
+0028: c3                   ; ret
+0029: 83 f9 3a             ; lit_chk: cmp ecx, 0x3a
+002c: 74 1a                ; je lit_next
+002e: 83 f9 2e             ; cmp ecx, 0x2e
+0031: 74 15                ; je lit_next
+0033: 89 ca                ; mov edx, ecx
+0035: 83 ea 30             ; sub edx, 0x30
+0038: 83 fa 0a             ; cmp edx, 10
+003b: 72 0b                ; jb lit_next
+003d: 83 c9 20             ; or ecx, 0x20
+0040: 83 e9 61             ; sub ecx, 0x61
+0043: 83 f9 06             ; cmp ecx, 6
+0046: 73 2f                ; jae err
+0048: 48 ff c0             ; lit_next: inc rax
+004b: eb c4                ; jmp lit_loop
+004d: 48 39 f0             ; reg_loop: cmp rax, rsi
+0050: 73 2c                ; jae done
+0052: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0056: 83 f9 3a             ; cmp ecx, 0x3a
+0059: 74 23                ; je done
+005b: 83 f9 2f             ; cmp ecx, 0x2f
+005e: 74 1e                ; je done
+0060: 83 f9 3f             ; cmp ecx, 0x3f
+0063: 74 19                ; je done
+0065: 83 f9 23             ; cmp ecx, 0x23
+0068: 74 14                ; je done
+006a: 83 e9 21             ; sub ecx, 0x21
+006d: 83 f9 5e             ; cmp ecx, 0x5e
+0070: 73 05                ; jae err
+0072: 48 ff c0             ; inc rax
+0075: eb d6                ; jmp reg_loop
+0077: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+007e: c3                   ; done: ret

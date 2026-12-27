@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "bump_patch", "buffers": { "ver": "010000000200000003000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 0 }, "returns": { "status": 0 }, "post": { "ver": "010000000200000004000000" } },
+    { "name": "bump_minor", "buffers": { "ver": "010000000200000003000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 1 }, "returns": { "status": 0 }, "post": { "ver": "010000000300000000000000" } },
+    { "name": "bump_major", "buffers": { "ver": "010000000200000003000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 2 }, "returns": { "status": 0 }, "post": { "ver": "020000000000000000000000" } },
+    { "name": "overflow_patch_unchanged", "buffers": { "ver": "0100000002000000ffffffff" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 0 }, "returns": { "status": 1 }, "post": { "ver": "0100000002000000ffffffff" } },
+    { "name": "overflow_minor_unchanged", "buffers": { "ver": "01000000ffffffff03000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 1 }, "returns": { "status": 1 }, "post": { "ver": "01000000ffffffff03000000" } },
+    { "name": "overflow_major_unchanged", "buffers": { "ver": "ffffffff0200000003000000" }, "params": { "ver": { "buffer": "ver", "offset": 0, "len": 12 }, "level": 2 }, "returns": { "status": 1 }, "post": { "ver": "ffffffff0200000003000000" } },
+    { "name": "unaligned_canary_bump_major", "buffers": { "ver": "aa000000000900000005000000bb" }, "params": { "ver": { "buffer": "ver", "offset": 1, "len": 12 }, "level": 2 }, "returns": { "status": 0 }, "post": { "ver": "aa010000000000000000000000bb" } }
+  ]
+}

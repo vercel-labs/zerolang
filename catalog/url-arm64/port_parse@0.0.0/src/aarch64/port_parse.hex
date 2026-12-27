@@ -1,0 +1,28 @@
+; url-arm64/port_parse (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = decimal TCP/UDP port (0..65535), or -1
+0000: 01 03 00 b4 ; cbz x1, err
+0004: 3f 14 00 f1 ; cmp x1, #5
+0008: c8 02 00 54 ; b.hi err
+000c: 02 00 80 d2 ; movz x2, #0
+0010: 04 00 80 d2 ; movz x4, #0
+0014: 45 01 80 52 ; movz w5, #10
+0018: e6 ff 9f 52 ; movz w6, #0xffff
+001c: 5f 00 01 eb ; loop: cmp x2, x1
+0020: 62 01 00 54 ; b.hs done
+0024: 03 68 62 38 ; ldrb w3, [x0, x2]
+0028: 63 c0 00 51 ; sub w3, w3, #0x30
+002c: 7f 28 00 71 ; cmp w3, #10
+0030: 82 01 00 54 ; b.hs err
+0034: 84 7c 05 1b ; mul w4, w4, w5
+0038: 84 00 03 0b ; add w4, w4, w3
+003c: 9f 00 06 6b ; cmp w4, w6
+0040: 08 01 00 54 ; b.hi err
+0044: 42 04 00 91 ; add x2, x2, #1
+0048: f5 ff ff 17 ; b loop
+004c: 9f 00 06 6b ; done: cmp w4, w6
+0050: 88 00 00 54 ; b.hi err
+0054: 84 3c 00 12 ; and w4, w4, #0xffff
+0058: e0 03 04 aa ; mov x0, x4
+005c: c0 03 5f d6 ; ret
+0060: 00 00 80 92 ; err: movn x0, #0
+0064: c0 03 5f d6 ; ret

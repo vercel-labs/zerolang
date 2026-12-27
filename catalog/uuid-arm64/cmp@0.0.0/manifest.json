@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "uuid-arm64/cmp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fd132ab6b26d044f1e6a97e0e27e30a93ba643f8e19b5930453e53d45fff9627",
+    "aarch64/proof-card.md": "sha256:f30831c952f6bdb6f0215316b0f76c8587855879ac64ca11530648aad01524bf",
+    "contract.json": "sha256:0050bcb2837816d5dc892bbf890e21b0222708ae7c868bf71baa79f66a1a42ff",
+    "intent.md": "sha256:33a0e08169414b98ba121d1d1a883a1f9c7635638103369118b005218177e835",
+    "src/aarch64/cmp.hex": "sha256:2e24b4b99b3334589ef7a6d88be25a74021f2cf46e1e9e704cecc7894cd44235",
+    "tests/public.json": "sha256:55703d7be70834b35ed62886b45e12685d97268863a978a1214a6d3ee656db61"
+  },
+  "bundle_digest": "sha256:9f12402df12845d4efe57435211256010a715947c28ad99ce27b9aeb490a8754",
+  "tests_digest": "sha256:c341704cb6cd25817265205d36d4529597ecaa99db34a357435a59b39f3adcea"
+}
