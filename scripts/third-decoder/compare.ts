@@ -132,6 +132,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
         }
       }
     }
+    if (insn.opName === "mulx" && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+      out.push(registerOperand(insn.ctrlReg, insn.opWidth));
+    }
     if (insn.srcReg !== null) {
       const src1Width =
         insn.srcReg.startsWith("zmm")
@@ -481,7 +484,12 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const expectedClass =
+      mine.opClass === "jmp_indirect"
+        ? "jmp"
+        : mine.opClass === "call_indirect"
+          ? "call"
+          : mine.opClass;
     const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
     if (theirClass !== expectedClass) {
       out.push({

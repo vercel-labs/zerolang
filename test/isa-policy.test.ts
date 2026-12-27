@@ -157,12 +157,17 @@ test("formKey mismatch between primary and oracle decoders fails closed on both 
 });
 
 test("unimplemented opcodes fail with non-overridable undecodable while decoded out-of-profile ops report requiredProfile", () => {
-  // Unimplemented VEX instruction vaddps xmm0, xmm0, xmm0; ret
-  const unimpl = verifyLeaf(hexBytes("c5 f8 58 c0 c3"), AVX2_PROFILE);
+  // Unimplemented VEX instruction vtestps xmm0, xmm0; ret
+  const unimpl = verifyLeaf(hexBytes("c4 e2 79 0e c0 c3"), AVX2_PROFILE);
   assert.equal(unimpl.ok, false);
   assert.equal(unimpl.code, "undecodable");
   assert.equal(unimpl.reason, "unimplemented-opcode");
   assert.equal(NON_OVERRIDABLE_CODES.indexOf(unimpl.code) >= 0, true);
+
+  // Decoded VEX FP vaddps xmm0, xmm0, xmm0; ret under zerolang-avx2-v1 -> opcode-not-allowed
+  const vaddpsUnderAvx2 = verifyLeaf(hexBytes("c5 f8 58 c0 c3"), AVX2_PROFILE);
+  assert.equal(vaddpsUnderAvx2.ok, false);
+  assert.equal(vaddpsUnderAvx2.code, "opcode-not-allowed");
 
   // Decoded SSE2 movaps xmm0, xmm1; ret under zerolang-leaf-v1 -> opcode-not-allowed + requiredProfile
   const outOfProfile = verifyLeaf(hexBytes("0f 28 c1 c3"), LEAF_PROFILE);

@@ -94,6 +94,8 @@ export type DecodedInsn = {
   bitfieldWidth?: number;
   /** True when an x86-64 instruction carries a 0x67 32-bit address-size override prefix. */
   addr32?: boolean;
+  /** Segment override prefix (`fs` for 0x64, `gs` for 0x65) when present on x86-64. */
+  segPrefix?: "fs" | "gs";
   /** Canonical per-form key `(encoding:opName:operandShape)` derived by the decoder. */
   formKey?: string;
   /** Count operand form for x86-64 shift and rotate instructions ("imm", "one", or "reg"). */
