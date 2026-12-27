@@ -30,7 +30,8 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { STREAM_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts";
 import { profileAdmits } from "../src/verify/isa-policy.ts";
 import { STREAM_PROFILE, profileById } from "../src/verify/isa-profile.ts";
-import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyLeaf, type CallContext } from "../src/verify/index.ts";
+import { leafAbiProblem } from "../src/catalog/place.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ZERO_BIN = process.env["ZERO_BIN"] ?? "";
@@ -415,4 +416,222 @@ test("zerolang-contract-v2 validates status_abi and step_contract and fails clos
     }),
   );
   assert.equal(verZeroBad.ok, false);
+});
+
+test("stream caller calling legacy callee enforces callee's own 4096-byte max_input_bytes on x86-64 and AArch64", () => {
+  // Legacy x86-64 callee verified under zerolang-leaf-v1 (maxInputBytes = 4096).
+  const legacyX64CalleeRes = validateRawContract({
+    schema: "zerolang-contract-v1",
+    id: "core/legacy_scan",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "b".repeat(64),
+    code_bytes: 3,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "rsi",
+          name: "len",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_input_bytes",
+        },
+      ],
+      returns: [
+        {
+          reg: "rax",
+          name: "count",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_input_bytes",
+        },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rsp", "rbp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: {
+      side_effect_class: "pure",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: {
+      kind: "straight_line",
+      max_iterations: null,
+    },
+  });
+  assert.equal(legacyX64CalleeRes.ok, true, legacyX64CalleeRes.ok ? "" : JSON.stringify(legacyX64CalleeRes.errors));
+  if (!legacyX64CalleeRes.ok) return;
+
+  const x64CallCtx: CallContext = {
+    callerRangeId: "stream_caller",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: "legacy_callee",
+        entryVa: 0x401100,
+        allowedOffsets: [0],
+        contract: legacyX64CalleeRes.value,
+        callees: [],
+      },
+    ],
+  };
+
+  // Negative x86-64: stream caller passes unguarded rsi in [0, 65536] to legacy 4096-byte callee -> MUST refuse!
+  const x64Unguarded = verifyLeaf([0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3], STREAM_PROFILE, x64CallCtx);
+  assert.equal(x64Unguarded.ok, false, "stream caller passing >4096 length to legacy x86-64 callee must be refused");
+  if (!x64Unguarded.ok) assert.equal(x64Unguarded.code, "contract-precondition-failed");
+
+  // Positive x86-64: stream caller guards `cmp rsi, 4096; ja done` before calling legacy callee -> MUST pass!
+  const x64Guarded = verifyLeaf(
+    [
+      0x48, 0x81, 0xfe, 0x00, 0x10, 0x00, 0x00, // 0x00: cmp rsi, 4096
+      0x77, 0x06,                               // 0x07: ja +6 (0x0f)
+      0xe8, 0xf2, 0x00, 0x00, 0x00,             // 0x09: call 0x401100
+      0xc3,                                     // 0x0e: ret
+      0x31, 0xc0,                               // 0x0f: xor eax, eax
+      0xc3,                                     // 0x11: ret
+    ],
+    STREAM_PROFILE,
+    x64CallCtx,
+  );
+  assert.equal(x64Guarded.ok, true, x64Guarded.ok ? "" : x64Guarded.message);
+
+  // Also check leafAbiProblem: legacy 4096-byte callee cannot stand directly at a 64 KiB stream leaf entry.
+  assert.notEqual(leafAbiProblem(legacyX64CalleeRes.value, STREAM_PROFILE), null);
+
+  // Legacy AArch64 callee verified under zerolang-leaf-arm64-v1 (maxInputBytes = 4096).
+  const legacyArmCalleeRes = validateRawContract({
+    schema: "zerolang-contract-v1",
+    id: "core-arm64/legacy_scan",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "c".repeat(64),
+    code_bytes: 8,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "x1" },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "len",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_input_bytes",
+        },
+      ],
+      returns: [
+        {
+          reg: "x0",
+          name: "count",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_input_bytes",
+        },
+      ],
+      clobbers: [
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+        "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+        "x16", "x17", "flags",
+      ],
+      preserves: [
+        "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25",
+        "x26", "x27", "x28", "x29", "x30", "sp",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: {
+      side_effect_class: "pure",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: {
+      kind: "straight_line",
+      max_iterations: null,
+    },
+  });
+  assert.equal(legacyArmCalleeRes.ok, true, legacyArmCalleeRes.ok ? "" : JSON.stringify(legacyArmCalleeRes.errors));
+  if (!legacyArmCalleeRes.ok) return;
+
+  const armCallCtx: CallContext = {
+    callerRangeId: "stream_caller_arm64",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: "legacy_callee_arm64",
+        entryVa: 0x401100,
+        allowedOffsets: [0],
+        contract: legacyArmCalleeRes.value,
+        callees: [],
+      },
+    ],
+  };
+
+  // Negative AArch64: stream caller passes unguarded x1 in [0, 65536] to legacy 4096-byte callee -> MUST refuse!
+  const armUnguarded = verifyLeaf(
+    [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      0x3f, 0x00, 0x00, 0x94, // 0x04: bl 0x401100
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+    ],
+    STREAM_ARM64_PROFILE,
+    armCallCtx,
+  );
+  assert.equal(armUnguarded.ok, false, "stream caller passing >4096 length to legacy AArch64 callee must be refused");
+  if (!armUnguarded.ok) assert.equal(armUnguarded.code, "contract-precondition-failed");
+
+  // Positive AArch64: stream caller guards `cmp x1, #4096; b.hi done` before calling legacy callee -> MUST pass!
+  const armGuarded = verifyLeaf(
+    [
+      0x3f, 0x04, 0x40, 0xf1, // 0x00: cmp x1, #4096
+      0xa8, 0x00, 0x00, 0x54, // 0x04: b.hi +20 (0x18)
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x08: stp x29, x30, [sp, #-16]!
+      0x3d, 0x00, 0x00, 0x94, // 0x0c: bl 0x401100
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x10: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x14: ret
+      0x00, 0x00, 0x80, 0xd2, // 0x18: mov x0, #0
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1c: ret
+    ],
+    STREAM_ARM64_PROFILE,
+    armCallCtx,
+  );
+  assert.equal(armGuarded.ok, true, armGuarded.ok ? "" : armGuarded.message);
+  assert.notEqual(leafAbiProblem(legacyArmCalleeRes.value, STREAM_ARM64_PROFILE), null);
 });

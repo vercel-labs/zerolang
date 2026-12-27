@@ -25,6 +25,7 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
+import { profileByIdForArch } from "../arch/dispatch.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import { resolveProjectRangeVa, type CatalogRange } from "../verify/elf.ts";
@@ -1559,7 +1560,13 @@ export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile):
       if (param.min !== 0) {
         return `it requires at least ${String(param.min)} input bytes, and the leaf ABI may hand it none`;
       }
-      const declaredMax = limitValue(param.max, profile);
+      const contractArch = archById(contract.target);
+      const contractProfile =
+        contractArch !== null ? profileByIdForArch(contractArch, contract.isa_profile) : null;
+      if (contractProfile === null) {
+        return `it declares unknown ISA profile ${contract.isa_profile} for ${contract.target}`;
+      }
+      const declaredMax = limitValue(param.max, contractProfile);
       if (declaredMax < profile.maxInputBytes) {
         return `it accepts at most ${String(declaredMax)} input bytes, and the leaf ABI may hand it up to ${String(profile.maxInputBytes)}`;
       }
