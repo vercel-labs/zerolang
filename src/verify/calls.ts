@@ -26,7 +26,7 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { CallDiagnostic, Violation } from "./cfg.ts";
-import { checkTailCallContractCompat } from "./contract-check.ts";
+import { checkTailCallContractCompat, intParamClampedMax } from "./contract-check.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
@@ -894,8 +894,12 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
-      const calleeMax = evalIntLimit(param.max, calleeProfile);
-      const callerMax = evalIntLimit(param.max, profile);
+      // Call-site range must fit the exact width-clamped range under which the callee was proved
+      // in `contractEntryState` (never allowing e.g. 300 into a u8-proved [0, 255] callee).
+      const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile);
+      const callerClamped = intParamClampedMax(param.width, param.max, profile);
+      const calleeMax = calleeClamped === null ? UNTRACKABLE_LIMIT : calleeClamped;
+      const callerMax = callerClamped === null ? UNTRACKABLE_LIMIT : callerClamped;
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
       if (!isInt(val)) {

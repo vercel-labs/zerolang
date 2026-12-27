@@ -891,3 +891,171 @@ test("closure validation caps closure.json/slot files in both validateBundleDir 
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("closure verifier enforces width-clamped integer param bounds at call sites (rejects passing 300 to u8-proved callee)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-closure-narrow-int-"));
+  const writeBundle = (
+    dir: string,
+    id: string,
+    callerBytes: readonly number[],
+    calleeBytes: readonly number[],
+    callerContract: Record<string, unknown>,
+    calleeContract: Record<string, unknown>,
+  ): void => {
+    mkdirSync(join(dir, "src", "x86_64"), { recursive: true });
+    mkdirSync(join(dir, "contracts"), { recursive: true });
+    const files: Record<string, string> = {
+      "intent.md": "# narrow-int regression\n",
+      "closure.json": JSON.stringify({
+        schema: CLOSURE_SCHEMA,
+        id,
+        version: "0.0.0",
+        target: "linux-x86_64",
+        base_va: 0x401000,
+        total_bytes: 0x200,
+        slots: [
+          { slot_id: "caller", offset: 0x000, capacity: 0x100, code_hex: "src/x86_64/caller.hex", contract: "contracts/caller.json", entry_offsets: [0] },
+          { slot_id: "callee", offset: 0x100, capacity: 0x100, code_hex: "src/x86_64/callee.hex", contract: "contracts/callee.json", entry_offsets: [0] },
+        ],
+        edges: [{ from: "caller", to: "callee" }],
+      }),
+      "src/x86_64/caller.hex": toHexLines(callerBytes),
+      "src/x86_64/callee.hex": toHexLines(calleeBytes),
+      "contracts/caller.json": JSON.stringify(callerContract),
+      "contracts/callee.json": JSON.stringify(calleeContract),
+    };
+    const filesMap: Record<string, string> = {};
+    for (const [rel, text] of Object.entries(files)) {
+      const buf = Buffer.from(text, "utf8");
+      writeFileSync(join(dir, rel), buf);
+      filesMap[rel] = sha256Buffer(buf);
+    }
+    const entries = Object.entries(filesMap).map(([path, sha256]) => ({ path, sha256 }));
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify({
+        schema: "zerolang-manifest-v2",
+        kind: "set",
+        id,
+        version: "0.0.0",
+        files: filesMap,
+        bundle_digest: computeBundleDigest(entries, "set"),
+      }),
+    );
+  };
+
+  const makeNarrowContract = (
+    id: string,
+    bytes: readonly number[],
+    spanBytes: number,
+    idxWidth: 8 | 16 | 32 | 64,
+    idxMin: number,
+    idxMax: number,
+    stackBytes: number,
+  ): Record<string, unknown> => ({
+    schema: "zerolang-contract-v1",
+    id,
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: sha256Buffer(Buffer.from(bytes)),
+    code_bytes: bytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["rodata", "scratch"], span_bytes: { op: "const", value: spanBytes }, align: 1, nullable: false },
+        { reg: "rsi", name: "idx", kind: "int", width: idxWidth, signed: false, min: idxMin, max: idxMax },
+      ],
+      returns: [{ reg: "rax", name: "val", kind: "int", width: 64, signed: false, min: 0, max: 255 }],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: stackBytes,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  // movzx eax, byte ptr [rdi + rsi]; ret
+  const calleeBytes = [0x0f, 0xb6, 0x04, 0x37, 0xc3];
+  const movEsiCallCallee = (imm32: number): number[] => [
+    0xbe,
+    imm32 & 0xff,
+    (imm32 >>> 8) & 0xff,
+    (imm32 >>> 16) & 0xff,
+    (imm32 >>> 24) & 0xff,
+    0xe8, 0xf6, 0x00, 0x00, 0x00,
+    0xc3,
+  ];
+
+  try {
+    // 1. Negative: u8 callee declares max: 500 (proved under clamped [0, 255] on a 256 B buffer),
+    //    caller passes 300 -> MUST fail closed with contract-precondition-failed!
+    const caller300 = movEsiCallCallee(300);
+    const badU8Dir = join(tmp, "bad-u8-300");
+    writeBundle(
+      badU8Dir,
+      "demo/bad_u8",
+      caller300,
+      calleeBytes,
+      makeNarrowContract("demo/caller", caller300, 256, 64, 0, 500, 16),
+      makeNarrowContract("demo/callee", calleeBytes, 256, 8, 0, 500, 0),
+    );
+    const badU8Res = verifyClosureBundle(badU8Dir);
+    assert.equal(badU8Res.ok, false, "passing 300 to u8-proved callee must be rejected");
+    if (!badU8Res.ok) {
+      assert.equal(badU8Res.code, "contract-precondition-failed");
+      assert.equal(badU8Res.slot_id, "caller");
+    }
+
+    // 2. Positive: same u8 callee called with 255 (fits exact clamped [0, 255]) -> PASSES.
+    const caller255 = movEsiCallCallee(255);
+    const okU8Dir = join(tmp, "ok-u8-255");
+    writeBundle(
+      okU8Dir,
+      "demo/ok_u8",
+      caller255,
+      calleeBytes,
+      makeNarrowContract("demo/caller", caller255, 256, 64, 0, 500, 16),
+      makeNarrowContract("demo/callee", calleeBytes, 256, 8, 0, 500, 0),
+    );
+    const okU8Res = verifyClosureBundle(okU8Dir);
+    assert.equal(okU8Res.ok, true, JSON.stringify(okU8Res));
+
+    // 3. Negative: u16 callee declares max: 100000 (proved under clamped [0, 65535] on a 65536 B buffer),
+    //    caller passes 70000 -> MUST fail closed!
+    const caller70k = movEsiCallCallee(70000);
+    const badU16Dir = join(tmp, "bad-u16-70k");
+    writeBundle(
+      badU16Dir,
+      "demo/bad_u16",
+      caller70k,
+      calleeBytes,
+      makeNarrowContract("demo/caller", caller70k, 65536, 64, 0, 100000, 16),
+      makeNarrowContract("demo/callee", calleeBytes, 65536, 16, 0, 100000, 0),
+    );
+    const badU16Res = verifyClosureBundle(badU16Dir);
+    assert.equal(badU16Res.ok, false, "passing 70000 to u16-proved callee must be rejected");
+    if (!badU16Res.ok) {
+      assert.equal(badU16Res.code, "contract-precondition-failed");
+      assert.equal(badU16Res.slot_id, "caller");
+    }
+
+    // 4. Negative: inverted narrow entry range (width: 8, min: 300, max: 500) -> MUST fail closed.
+    const invDir = join(tmp, "inv-u8");
+    writeBundle(
+      invDir,
+      "demo/inv_u8",
+      caller300,
+      calleeBytes,
+      makeNarrowContract("demo/caller", caller300, 256, 64, 0, 500, 16),
+      makeNarrowContract("demo/callee", calleeBytes, 256, 8, 300, 500, 0),
+    );
+    const invRes = verifyClosureBundle(invDir);
+    assert.equal(invRes.ok, false, "inverted narrow param range must fail closed");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
