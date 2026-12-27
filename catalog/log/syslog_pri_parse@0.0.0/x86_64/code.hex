@@ -1,0 +1,41 @@
+; log/syslog_pri_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 5424 <PRI> value (0..191, no leading zeros on multi-digit), or -1
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 72 63                ; jb fail
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 f8 3c             ; cmp eax, 0x3c
+000c: 75 5b                ; jne fail
+000e: 0f b6 47 01          ; movzx eax, byte ptr [rdi + 1]
+0012: 83 e8 30             ; sub eax, 0x30
+0015: 83 f8 09             ; cmp eax, 9
+0018: 77 4f                ; ja fail
+001a: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
+001e: 83 f9 3e             ; cmp ecx, 0x3e
+0021: 74 45                ; je ret_ok
+0023: 85 c0                ; test eax, eax
+0025: 74 42                ; jz fail
+0027: 83 e9 30             ; sub ecx, 0x30
+002a: 83 f9 09             ; cmp ecx, 9
+002d: 77 3a                ; ja fail
+002f: 8d 04 80             ; lea eax, [rax + rax*4]
+0032: 8d 04 41             ; lea eax, [rcx + rax*2]
+0035: 48 83 fe 04          ; cmp rsi, 4
+0039: 72 2e                ; jb fail
+003b: 0f b6 4f 03          ; movzx ecx, byte ptr [rdi + 3]
+003f: 83 f9 3e             ; cmp ecx, 0x3e
+0042: 74 24                ; je ret_ok
+0044: 83 e9 30             ; sub ecx, 0x30
+0047: 83 f9 09             ; cmp ecx, 9
+004a: 77 1d                ; ja fail
+004c: 8d 04 80             ; lea eax, [rax + rax*4]
+004f: 8d 04 41             ; lea eax, [rcx + rax*2]
+0052: 48 83 fe 05          ; cmp rsi, 5
+0056: 72 11                ; jb fail
+0058: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+005c: 83 f9 3e             ; cmp ecx, 0x3e
+005f: 75 08                ; jne fail
+0061: 3d bf 00 00 00       ; cmp eax, 191
+0066: 77 01                ; ja fail
+0068: c3                   ; ret_ok: ret
+0069: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0070: c3                   ; ret

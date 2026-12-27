@@ -1,0 +1,27 @@
+; jwt-arm64/b64url_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if non-empty unpadded RFC 7515 Base64URL segment (len % 4 != 1, [A-Za-z0-9_-]+), else 0
+0000: e1 02 00 b4  ; cbz x1, fail
+0004: 22 04 40 92  ; and x2, x1, #3
+0008: 5f 04 00 f1  ; cmp x2, #1
+000c: 80 02 00 54  ; b.eq fail
+0010: 02 00 80 d2  ; movz x2, #0
+0014: 5f 00 01 eb  ; loop: cmp x2, x1
+0018: e2 01 00 54  ; b.hs ok
+001c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0020: 7f b4 00 71  ; cmp w3, #0x2d
+0024: 40 01 00 54  ; b.eq next
+0028: 7f 7c 01 71  ; cmp w3, #0x5f
+002c: 00 01 00 54  ; b.eq next
+0030: 64 c0 00 51  ; sub w4, w3, #0x30
+0034: 9f 24 00 71  ; cmp w4, #9
+0038: a9 00 00 54  ; b.ls next
+003c: 64 00 1b 32  ; orr w4, w3, #0x20
+0040: 84 84 01 51  ; sub w4, w4, #0x61
+0044: 9f 64 00 71  ; cmp w4, #25
+0048: a8 00 00 54  ; b.hi fail
+004c: 42 04 00 91  ; next: add x2, x2, #1
+0050: f1 ff ff 17  ; b loop
+0054: 20 00 80 d2  ; ok: movz x0, #1
+0058: c0 03 5f d6  ; ret
+005c: 00 00 80 d2  ; fail: movz x0, #0
+0060: c0 03 5f d6  ; ret

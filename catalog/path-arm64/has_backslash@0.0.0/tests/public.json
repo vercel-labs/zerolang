@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "has_bslash": 0
+      }
+    },
+    {
+      "name": "posix_path",
+      "buffers": {
+        "path": "2f7573722f6c6f63616c2f62696e"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "has_bslash": 0
+      }
+    },
+    {
+      "name": "single_bslash",
+      "buffers": {
+        "path": "5c"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "has_bslash": 1
+      }
+    },
+    {
+      "name": "win_path",
+      "buffers": {
+        "path": "433a5c55736572735c616c696365"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "has_bslash": 1
+      }
+    },
+    {
+      "name": "trailing_bslash",
+      "buffers": {
+        "path": "6469725c"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_bslash": 1
+      }
+    },
+    {
+      "name": "leading_bslash",
+      "buffers": {
+        "path": "5c7372765c7368"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "has_bslash": 1
+      }
+    },
+    {
+      "name": "plain_name",
+      "buffers": {
+        "path": "726561646d652e6d64"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "has_bslash": 0
+      }
+    }
+  ]
+}

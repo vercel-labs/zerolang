@@ -1,0 +1,25 @@
+; dns/name_eq_ci (linux-x86_64, zerolang-leaf-v1)
+; rdi = a, rsi = b, rdx = len -> rax = 1 if ASCII case-insensitively equal (RFC 4343), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 d1       ; loop: cmp rcx, rdx
+0005: 73 33          ; jae eq
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 44 0f b6 04 0e ; movzx r8d, byte ptr [rsi + rcx]
+0010: 44 39 c0       ; cmp eax, r8d
+0013: 74 20          ; je next
+0015: 44 8d 48 bf    ; lea r9d, [rax - 0x41]
+0019: 41 83 f9 19    ; cmp r9d, 25
+001d: 77 03          ; ja skip_a
+001f: 83 c8 20       ; or eax, 0x20
+0022: 45 8d 48 bf    ; skip_a: lea r9d, [r8 - 0x41]
+0026: 41 83 f9 19    ; cmp r9d, 25
+002a: 77 04          ; ja skip_b
+002c: 41 83 c8 20    ; or r8d, 0x20
+0030: 44 39 c0       ; skip_b: cmp eax, r8d
+0033: 75 0b          ; jne neq
+0035: 48 ff c1       ; next: inc rcx
+0038: eb c8          ; jmp loop
+003a: b8 01 00 00 00 ; eq: mov eax, 1
+003f: c3             ; ret
+0040: 31 c0          ; neq: xor eax, eax
+0042: c3             ; ret

@@ -1,0 +1,4 @@
+; log-arm64/syslog_pri_severity (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pri (0..191) -> x0 = RFC 5424 severity (pri & 7, 0..7)
+0000: 00 08 40 92  ; and x0, x0, #7
+0004: c0 03 5f d6  ; ret

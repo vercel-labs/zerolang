@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "000000"
+      }
+    },
+    {
+      "name": "max_u24",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0xffffff"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "ffffff"
+      }
+    },
+    {
+      "name": "seq",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0x123456"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "123456"
+      }
+    },
+    {
+      "name": "http2_16384",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0x4000"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "004000"
+      }
+    },
+    {
+      "name": "truncates_upper",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0xdead123456"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "123456"
+      }
+    },
+    {
+      "name": "lsb_only",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "val": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "000001"
+      }
+    }
+  ]
+}

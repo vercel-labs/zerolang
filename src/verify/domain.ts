@@ -1869,11 +1869,15 @@ export function addRegSumLen(
   for (let i = 0; i < list.length; i++) {
     const e = list[i]!;
     if (e.a === ca && e.b === cb) {
-      if (slack < e.slack || (slack === e.slack && exact)) {
+      if (slack < e.slack) {
         e.slack = slack;
+        e.exact = exact;
+        if (md > 1) e.modDiff = md;
+        else delete e.modDiff;
+      } else if (slack === e.slack) {
         e.exact = e.exact || exact;
+        if (md > (e.modDiff ?? 1)) e.modDiff = md;
       }
-      if (md > (e.modDiff ?? 1)) e.modDiff = md;
       return;
     }
   }
@@ -1981,7 +1985,7 @@ function joinRegSumLen(a: readonly RegSumLen[] | undefined, b: readonly RegSumLe
       if (ea.a === eb.a && ea.b === eb.b) {
         const slack = ea.slack > eb.slack ? ea.slack : eb.slack;
         const exact = ea.exact && eb.exact && ea.slack === eb.slack;
-        const md = Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1);
+        const md = ea.slack === eb.slack ? Math.min(ea.modDiff ?? 1, eb.modDiff ?? 1) : 1;
         out.push(md > 1 ? { a: ea.a, b: ea.b, slack, exact, modDiff: md } : { a: ea.a, b: ea.b, slack, exact });
         break;
       }
@@ -1998,7 +2002,7 @@ function widenRegSumLen(oldList: readonly RegSumLen[] | undefined, incList: read
     for (let j = 0; j < incList.length; j++) {
       const ei = incList[j]!;
       if (eo.a === ei.a && eo.b === ei.b && ei.slack <= eo.slack) {
-        const md = Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1);
+        const md = eo.slack === ei.slack ? Math.min(eo.modDiff ?? 1, ei.modDiff ?? 1) : 1;
         const exact = eo.exact && ei.exact && eo.slack === ei.slack;
         out.push(md > 1 ? { a: eo.a, b: eo.b, slack: eo.slack, exact, modDiff: md } : { a: eo.a, b: eo.b, slack: eo.slack, exact });
         break;
@@ -2122,7 +2126,7 @@ function regSumLenLeq(a: readonly RegSumLen[] | undefined, b: readonly RegSumLen
         ea.b === eb.b &&
         ea.slack <= eb.slack &&
         (!eb.exact || (ea.exact && ea.slack === eb.slack)) &&
-        (ea.modDiff ?? 1) >= bMd
+        (bMd <= 1 || (ea.slack === eb.slack && (ea.modDiff ?? 1) >= bMd))
       ) {
         ok = true;
         break;

@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "idx_0_A", "buffers": {}, "params": { "idx": 0 }, "returns": { "ch": 65 } },
+    { "name": "idx_25_Z", "buffers": {}, "params": { "idx": 25 }, "returns": { "ch": 90 } },
+    { "name": "idx_26_a", "buffers": {}, "params": { "idx": 26 }, "returns": { "ch": 97 } },
+    { "name": "idx_51_z", "buffers": {}, "params": { "idx": 51 }, "returns": { "ch": 122 } },
+    { "name": "idx_52_0", "buffers": {}, "params": { "idx": 52 }, "returns": { "ch": 48 } },
+    { "name": "idx_61_9", "buffers": {}, "params": { "idx": 61 }, "returns": { "ch": 57 } },
+    { "name": "idx_62_hyphen", "buffers": {}, "params": { "idx": 62 }, "returns": { "ch": 45 } },
+    { "name": "idx_63_underscore", "buffers": {}, "params": { "idx": 63 }, "returns": { "ch": 95 } }
+  ]
+}

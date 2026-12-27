@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/quarter_from_month",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:0bff8f8be57e242b61270d44b3d3e9bdfa4a6930e061e71d7e1e284e68fbccdd",
+    "aarch64/proof-card.md": "sha256:a03c9d83e82776e6e6c44d0bb4dbf7c64b684c51a202240a52f6dfddd8cc7d22",
+    "contract.json": "sha256:a18593cec3de62105364d30c7f53fffc9691bfa28d6c9a6aeda285370777ffa3",
+    "intent.md": "sha256:89e10d3267ae2bb5a329c406ea7bf7e995536be74619eb01c4932626e04f6e0a",
+    "src/aarch64/quarter_from_month.hex": "sha256:99edf614c45df3d52c3577bcfae770acfe475c248b0392480230887c6fdb72b5",
+    "tests/public.json": "sha256:cd3a93e98bdf51f351a7b7c75b5697ebdf18297eb6c8eaee56cd237a7173dae0"
+  },
+  "bundle_digest": "sha256:aca2a22582cf2eeef8388953fb9f96f900b44a249d7c6a782c456ad226d77ecb",
+  "tests_digest": "sha256:5f0ca371e56ca60fb13e243f72dc5b6b691b61643ae3662c227fbc3e10679298"
+}

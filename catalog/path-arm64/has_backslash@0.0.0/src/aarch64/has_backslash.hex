@@ -1,0 +1,14 @@
+; path-arm64/has_backslash (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len -> x0 = 1 if path contains '\\' (0x5c), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: c2 00 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 70 01 71  ; cmp w3, #0x5c
+0014: a0 00 00 54  ; b.eq ret_one
+0018: 42 04 00 91  ; add x2, x2, #1
+001c: fa ff ff 17  ; b loop
+0020: 00 00 80 d2  ; ret_zero: movz x0, #0
+0024: c0 03 5f d6  ; ret
+0028: 20 00 80 d2  ; ret_one: movz x0, #1
+002c: c0 03 5f d6  ; ret

@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "space",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "tab",
+      "params": {
+        "ch": 9
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "lf",
+      "params": {
+        "ch": 10
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "vt",
+      "params": {
+        "ch": 11
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "ff",
+      "params": {
+        "ch": 12
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "cr",
+      "params": {
+        "ch": 13
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "bs",
+      "params": {
+        "ch": 8
+      },
+      "returns": {
+        "flag": 0
+      }
+    },
+    {
+      "name": "letter_a",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "flag": 0
+      }
+    }
+  ]
+}

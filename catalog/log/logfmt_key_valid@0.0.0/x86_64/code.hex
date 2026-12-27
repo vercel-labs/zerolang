@@ -1,0 +1,21 @@
+; log/logfmt_key_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = key, rsi = len -> rax = 1 if non-empty logfmt key (all bytes in 0x21..0x7e excluding '=' and '"'), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 28          ; jz fail
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 1b          ; jae ok
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 83 f8 3d       ; cmp eax, 0x3d
+0013: 74 18          ; je fail
+0015: 83 f8 22       ; cmp eax, 0x22
+0018: 74 13          ; je fail
+001a: 83 e8 21       ; sub eax, 0x21
+001d: 83 f8 5d       ; cmp eax, 0x5d
+0020: 77 0b          ; ja fail
+0022: 48 ff c1       ; inc rcx
+0025: eb e0          ; jmp loop
+0027: b8 01 00 00 00 ; ok: mov eax, 1
+002c: c3             ; ret
+002d: 31 c0          ; fail: xor eax, eax
+002f: c3             ; ret

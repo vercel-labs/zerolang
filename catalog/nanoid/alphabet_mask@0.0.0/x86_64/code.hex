@@ -1,0 +1,15 @@
+0000: 8d 47 ff             ; lea eax, [rdi-1]
+0003: 89 c1                ; mov ecx, eax
+0005: d1 e9                ; shr ecx, 1
+0007: 09 c8                ; or eax, ecx
+0009: 89 c1                ; mov ecx, eax
+000b: c1 e9 02             ; shr ecx, 2
+000e: 09 c8                ; or eax, ecx
+0010: 89 c1                ; mov ecx, eax
+0012: c1 e9 04             ; shr ecx, 4
+0015: 09 c8                ; or eax, ecx
+0017: 25 ff 00 00 00       ; and eax, 0xff
+001c: 83 f8 01             ; cmp eax, 1
+001f: 73 05                ; jae ok
+0021: b8 01 00 00 00       ; mov eax, 1
+0026: c3                   ; ok: ret

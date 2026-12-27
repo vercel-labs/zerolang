@@ -1,0 +1,31 @@
+0000: 89 f8                ; mov eax, edi
+0002: b9 1f 85 eb 51       ; mov ecx, 0x51eb851f
+0007: 48 0f af c8          ; imul rcx, rax
+000b: 48 c1 e9 25          ; shr rcx, 37
+000f: 89 c2                ; mov edx, eax
+0011: c1 ea 02             ; shr edx, 2
+0014: 01 c2                ; add edx, eax
+0016: 29 ca                ; sub edx, ecx
+0018: 41 89 c8             ; mov r8d, ecx
+001b: 41 c1 e8 02          ; shr r8d, 2
+001f: 44 01 c2             ; add edx, r8d
+0022: 41 b8 93 24 49 92    ; mov r8d, 0x92492493
+0028: 4c 0f af c2          ; imul r8, rdx
+002c: 49 c1 e8 22          ; shr r8, 34
+0030: 45 6b c0 07          ; imul r8d, r8d, 7
+0034: 44 29 c2             ; sub edx, r8d
+0037: 83 fa 04             ; cmp edx, 4
+003a: 74 15                ; je ret_53
+003c: 83 fa 05             ; cmp edx, 5
+003f: 75 16                ; jne ret_52
+0041: a8 03                ; test al, 3
+0043: 75 12                ; jnz ret_52
+0045: 6b d1 64             ; imul edx, ecx, 100
+0048: 39 c2                ; cmp edx, eax
+004a: 75 05                ; jne ret_53
+004c: f6 c1 03             ; test cl, 3
+004f: 75 06                ; jnz ret_52
+0051: b8 35 00 00 00       ; ret_53: mov eax, 53
+0056: c3                   ; ret
+0057: b8 34 00 00 00       ; ret_52: mov eax, 52
+005c: c3                   ; ret

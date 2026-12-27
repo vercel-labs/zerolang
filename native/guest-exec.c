@@ -98,6 +98,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/personality.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -5873,6 +5874,686 @@ static int open_isolated_stdin_fd(const uint8_t *input, uint64_t input_len) {
   return -1;
 }
 
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+#ifndef PTRACE_O_TRACESECCOMP
+#define PTRACE_O_TRACESECCOMP 0x00000080
+#endif
+#ifndef PTRACE_EVENT_SECCOMP
+#define PTRACE_EVENT_SECCOMP 7
+#endif
+#ifndef SECCOMP_RET_TRACE
+#define SECCOMP_RET_TRACE 0x7ff00000U
+#endif
+#include <limits.h>
+
+static int is_allowed_dynamic_interp(const char *interp) {
+#if GUEST_ELF_MACHINE == 62
+  return strcmp(interp, "/lib64/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") == 0 ||
+         strcmp(interp, "/lib/ld-musl-x86_64.so.1") == 0;
+#elif GUEST_ELF_MACHINE == 183
+  return strcmp(interp, "/lib/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1") == 0 ||
+         strcmp(interp, "/lib/ld-musl-aarch64.so.1") == 0;
+#else
+  (void)interp;
+  return 0;
+#endif
+}
+
+static int install_dyn_pie_arch_seccomp(void) {
+  /* Kernel-enforced architecture lock + SECCOMP_RET_TRACE installed AFTER parent attaches
+   * PTRACE_O_TRACESECCOMP and BEFORE execveat: traps any 32-bit compat (int 0x80) or x32 ABI
+   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), and traps EVERY native
+   * syscall entry in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
+  struct sock_filter filter[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+#ifdef __x86_64__
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+#endif
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
+  };
+  struct sock_fprog prog = {
+      .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+      .filter = filter,
+  };
+  return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+}
+
+static int64_t read_child_ns_pid(pid_t pid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+  FILE *f = fopen(path, "r");
+  if (f == NULL) return (int64_t)pid;
+  char line[256];
+  int64_t ns_pid = (int64_t)pid;
+  while (fgets(line, sizeof line, f) != NULL) {
+    if (strncmp(line, "NSpid:", 6) == 0) {
+      char *p = line + 6;
+      int64_t last = -1;
+      while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') break;
+        char *end = NULL;
+        long long v = strtoll(p, &end, 10);
+        if (end == p) break;
+        last = (int64_t)v;
+        p = end;
+      }
+      if (last > 0) ns_pid = last;
+      break;
+    }
+  }
+  fclose(f);
+  return ns_pid;
+}
+
+static int read_tracee_cstr(pid_t pid, uint64_t addr, char *out, size_t max_len) {
+  if (addr == 0 || max_len < 2) return -1;
+  size_t pos = 0;
+  while (pos + 1 < max_len) {
+    if (pos > UINT64_MAX - addr) return -1;
+    uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
+    size_t skip = (size_t)((addr + pos) - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1L && errno != 0) return -1;
+    const uint8_t *bytes = (const uint8_t *)&word;
+    for (size_t k = skip; k < sizeof(unsigned long) && pos + 1 < max_len; k++) {
+      uint8_t c = bytes[k];
+      out[pos++] = (char)c;
+      if (c == '\0') return 0;
+    }
+  }
+  out[max_len - 1] = '\0';
+  return -1;
+}
+
+static int is_allowed_canonical_ro_path(const char *path) {
+  if (path == NULL || path[0] != '/') return 0;
+  if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
+  return strncmp(path, "/lib/", 5) == 0 ||
+         strncmp(path, "/lib64/", 7) == 0 ||
+         strncmp(path, "/usr/lib/", 9) == 0 ||
+         strncmp(path, "/usr/lib64/", 11) == 0 ||
+         strcmp(path, "/etc/ld.so.cache") == 0 ||
+         strcmp(path, "/etc/ld.so.preload") == 0 ||
+         strcmp(path, "/dev/null") == 0 ||
+         strcmp(path, "/dev/urandom") == 0;
+}
+
+static int is_allowed_dyn_pie_ro_path(const char *path) {
+  if (path == NULL || path[0] != '/') return 0;
+  if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
+  if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
+    return 1;
+  }
+  if (!is_allowed_canonical_ro_path(path)) return 0;
+  /* Resolve all symlinks via realpath() so a symlink inside /lib* pointing outside the allowlist
+   * (e.g. to /etc/passwd) is rejected fail-closed. If the leaf does not exist (ENOENT, e.g. glibc
+   * probing /etc/ld.so.preload or hwcap subdirs), resolve the deepest existing ancestor directory. */
+  char resolved[PATH_MAX];
+  if (realpath(path, resolved) != NULL) {
+    return is_allowed_canonical_ro_path(resolved);
+  }
+  if (errno != ENOENT && errno != ENOTDIR) return 0;
+  char parent[PATH_MAX];
+  if (strlen(path) >= sizeof parent) return 0;
+  snprintf(parent, sizeof parent, "%s", path);
+  for (;;) {
+    char *slash = strrchr(parent, '/');
+    if (slash == NULL || slash == parent) return 0;
+    *slash = '\0';
+    if (realpath(parent, resolved) != NULL) {
+      /* Ancestor directory must itself stay within /lib, /lib64, /usr/lib, /usr/lib64, or /etc (for ld.so.*). */
+      if (strcmp(resolved, "/lib") == 0 || strncmp(resolved, "/lib/", 5) == 0 ||
+          strcmp(resolved, "/lib64") == 0 || strncmp(resolved, "/lib64/", 7) == 0 ||
+          strcmp(resolved, "/usr/lib") == 0 || strncmp(resolved, "/usr/lib/", 9) == 0 ||
+          strcmp(resolved, "/usr/lib64") == 0 || strncmp(resolved, "/usr/lib64/", 11) == 0 ||
+          (strcmp(resolved, "/etc") == 0 &&
+           (strcmp(path, "/etc/ld.so.cache") == 0 || strcmp(path, "/etc/ld.so.preload") == 0))) {
+        return 1;
+      }
+      return 0;
+    }
+    if (errno != ENOENT && errno != ENOTDIR) return 0;
+  }
+}
+
+static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char **error) {
+  if (len < 64) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  if (p[0] != 0x7f || p[1] != 'E' || p[2] != 'L' || p[3] != 'F' || p[4] != 2 || p[5] != 1 || p[6] != 1) {
+    *error = "elf-magic";
+    return -1;
+  }
+  uint16_t type = rd16(p + 16);
+  uint16_t machine = rd16(p + 18);
+  if (machine != GUEST_ELF_MACHINE) {
+    *error = "elf-machine";
+    return -1;
+  }
+  if (type != ET_DYN && type != ET_EXEC) {
+    *error = "elf-type";
+    return -1;
+  }
+  uint64_t phoff = rd64(p + 32);
+  uint16_t phentsize = rd16(p + 54);
+  uint16_t phnum = rd16(p + 56);
+  uint64_t ph_bytes = 0, ph_end = 0;
+  if (phentsize != 56 || phnum == 0 || phnum > 64 || mul_u64(phnum, phentsize, &ph_bytes) != 0 ||
+      add_u64(phoff, ph_bytes, &ph_end) != 0 || ph_end > len) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  int have_load = 0, have_interp = 0;
+  for (uint16_t i = 0; i < phnum; i++) {
+    const uint8_t *ph = p + phoff + (uint64_t)i * 56u;
+    uint32_t ptype = rd32(ph);
+    uint32_t pflags = rd32(ph + 4);
+    uint64_t poff = rd64(ph + 8);
+    uint64_t pfilesz = rd64(ph + 32);
+    uint64_t pmemsz = rd64(ph + 40);
+    if (ptype == 3) {
+      /* PT_INTERP must be a NUL-terminated absolute path inside the ELF. */
+      uint64_t iend = 0;
+      if (pfilesz < 2 || pfilesz > 256 || add_u64(poff, pfilesz, &iend) != 0 || iend > len) {
+        *error = "elf-interpreter";
+        return -1;
+      }
+      if (p[poff] != '/' || p[poff + pfilesz - 1] != '\0') {
+        *error = "elf-interpreter";
+        return -1;
+      }
+      if (!is_allowed_dynamic_interp((const char *)(p + poff))) {
+        *error = "elf-interpreter";
+        return -1;
+      }
+      have_interp = 1;
+    } else if (ptype == PT_LOAD && pmemsz > 0) {
+      if ((pflags & (PF_W | PF_X)) == (PF_W | PF_X)) {
+        *error = "elf-wx-segment";
+        return -1;
+      }
+      uint64_t fend = 0;
+      if (pfilesz > pmemsz || add_u64(poff, pfilesz, &fend) != 0 || fend > len) {
+        *error = "elf-segment";
+        return -1;
+      }
+      have_load = 1;
+    }
+  }
+  if (!have_load) {
+    *error = "elf-segment";
+    return -1;
+  }
+  if (!have_interp) {
+    *error = "elf-no-interpreter";
+    return -1;
+  }
+  return 0;
+}
+
+static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const guest_regs_t *regs, int nr) {
+  /* Unconditionally forbid process/thread creation, network, kernel-escape, and fs-mutation syscalls. */
+  if (nr == SYS_execve
+#ifdef SYS_execveat
+      || nr == SYS_execveat
+#endif
+#ifdef SYS_fork
+      || nr == SYS_fork
+#endif
+#ifdef SYS_vfork
+      || nr == SYS_vfork
+#endif
+      || nr == SYS_clone
+#ifdef SYS_clone3
+      || nr == SYS_clone3
+#endif
+      || nr == SYS_ptrace
+#ifdef SYS_io_uring_setup
+      || nr == SYS_io_uring_setup
+#endif
+#ifdef SYS_userfaultfd
+      || nr == SYS_userfaultfd
+#endif
+#ifdef SYS_memfd_create
+      || nr == SYS_memfd_create
+#endif
+#ifdef SYS_process_vm_readv
+      || nr == SYS_process_vm_readv || nr == SYS_process_vm_writev
+#endif
+      || nr == SYS_kill
+#ifdef SYS_tkill
+      || nr == SYS_tkill
+#endif
+#ifdef SYS_openat2
+      || nr == SYS_openat2
+#endif
+#ifdef SYS_creat
+      || nr == SYS_creat
+#endif
+#ifdef SYS_unlink
+      || nr == SYS_unlink
+#endif
+      || nr == SYS_unlinkat
+#ifdef SYS_rename
+      || nr == SYS_rename
+#endif
+#ifdef SYS_renameat
+      || nr == SYS_renameat
+#endif
+#ifdef SYS_renameat2
+      || nr == SYS_renameat2
+#endif
+#ifdef SYS_mkdir
+      || nr == SYS_mkdir
+#endif
+      || nr == SYS_mkdirat
+#ifdef SYS_rmdir
+      || nr == SYS_rmdir
+#endif
+#ifdef SYS_chmod
+      || nr == SYS_chmod
+#endif
+      || nr == SYS_fchmod || nr == SYS_fchmodat
+#ifdef SYS_chown
+      || nr == SYS_chown
+#endif
+      || nr == SYS_fchown || nr == SYS_fchownat
+#ifdef SYS_symlink
+      || nr == SYS_symlink
+#endif
+      || nr == SYS_symlinkat
+#ifdef SYS_link
+      || nr == SYS_link
+#endif
+      || nr == SYS_linkat || nr == SYS_truncate || nr == SYS_ftruncate
+#ifdef SYS_socket
+      || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
+      nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
+#endif
+      || nr == SYS_mount || nr == SYS_umount2 || nr == SYS_pivot_root || nr == SYS_chroot
+#ifdef SYS_bpf
+      || nr == SYS_bpf
+#endif
+#ifdef SYS_ioctl
+      || nr == SYS_ioctl
+#endif
+#ifdef SYS_prctl
+      || nr == SYS_prctl
+#endif
+#ifdef SYS_getdents64
+      || nr == SYS_getdents64
+#endif
+#ifdef SYS_getdents
+      || nr == SYS_getdents
+#endif
+#ifdef SYS_chdir
+      || nr == SYS_chdir
+#endif
+#ifdef SYS_fchdir
+      || nr == SYS_fchdir
+#endif
+#ifdef SYS_utimensat
+      || nr == SYS_utimensat
+#endif
+#ifdef SYS_utimensat_time64
+      || nr == SYS_utimensat_time64
+#endif
+#ifdef SYS_futimesat
+      || nr == SYS_futimesat
+#endif
+#ifdef SYS_utime
+      || nr == SYS_utime
+#endif
+#ifdef SYS_utimes
+      || nr == SYS_utimes
+#endif
+      || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
+    return 0;
+  }
+  /* Closed per-command fcntl allowlist (denies F_SETOWN*, F_SETSIG, and setting O_ASYNC/FASYNC). */
+  if (nr == SYS_fcntl) {
+    uint64_t cmd = 0, arg = 0;
+#if defined(__x86_64__)
+    cmd = regs->rsi;
+    arg = regs->rdx;
+#elif defined(__aarch64__)
+    cmd = regs->regs[1];
+    arg = regs->regs[2];
+#endif
+    int cmd_ok = (cmd == (uint64_t)F_DUPFD || cmd == (uint64_t)F_DUPFD_CLOEXEC ||
+                  cmd == (uint64_t)F_GETFD || cmd == (uint64_t)F_SETFD ||
+                  cmd == (uint64_t)F_GETFL || cmd == (uint64_t)F_SETFL);
+    if (!cmd_ok) return 0;
+    if (cmd == (uint64_t)F_SETFL) {
+      uint64_t async_mask = (uint64_t)O_ASYNC;
+#ifdef FASYNC
+      async_mask |= (uint64_t)FASYNC;
+#endif
+      if ((arg & async_mask) != 0) return 0;
+    }
+  }
+  /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
+  if (nr == SYS_mmap || nr == SYS_mprotect) {
+    uint64_t prot = 0;
+#if defined(__x86_64__)
+    prot = regs->rdx;
+#elif defined(__aarch64__)
+    prot = regs->regs[2];
+#endif
+    if ((prot & (uint64_t)(PROT_WRITE | PROT_EXEC)) == (uint64_t)(PROT_WRITE | PROT_EXEC)) {
+      return 0;
+    }
+  }
+  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx. */
+  if (nr == SYS_openat
+#ifdef SYS_open
+      || nr == SYS_open
+#endif
+  ) {
+    uint64_t path_ptr = 0, flags = 0;
+#if defined(__x86_64__)
+    if (nr == SYS_openat) {
+      path_ptr = regs->rsi;
+      flags = regs->rdx;
+    } else {
+      path_ptr = regs->rdi;
+      flags = regs->rsi;
+    }
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    flags = regs->regs[2];
+#endif
+    if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) {
+      return 0;
+    }
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+  }
+  if (nr == SYS_newfstatat
+#ifdef SYS_statx
+      || nr == SYS_statx
+#endif
+#ifdef SYS_faccessat
+      || nr == SYS_faccessat
+#endif
+#ifdef SYS_faccessat2
+      || nr == SYS_faccessat2
+#endif
+#ifdef SYS_readlinkat
+      || nr == SYS_readlinkat
+#endif
+  ) {
+    uint64_t path_ptr = 0, at_flags = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rsi;
+    at_flags = nr == SYS_newfstatat ? regs->r10 : (nr == SYS_statx ? regs->rdx : regs->r10);
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[1];
+    at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
+#endif
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (path_buf[0] == '\0') {
+      /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
+      if ((nr != SYS_newfstatat
+#ifdef SYS_statx
+           && nr != SYS_statx
+#endif
+           ) || (at_flags & (uint64_t)AT_EMPTY_PATH) == 0) {
+        return 0;
+      }
+    } else if (!is_allowed_dyn_pie_ro_path(path_buf)) {
+      return 0;
+    }
+  }
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+  if (0
+#ifdef SYS_stat
+      || nr == SYS_stat
+#endif
+#ifdef SYS_lstat
+      || nr == SYS_lstat
+#endif
+#ifdef SYS_readlink
+      || nr == SYS_readlink
+#endif
+#ifdef SYS_access
+      || nr == SYS_access
+#endif
+  ) {
+    uint64_t path_ptr = 0;
+#if defined(__x86_64__)
+    path_ptr = regs->rdi;
+#elif defined(__aarch64__)
+    path_ptr = regs->regs[0];
+#endif
+    char path_buf[256];
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+  }
+#endif
+  /* Restrict tgkill strictly to the guest's own namespace PID/TID (never another process). */
+  if (nr == SYS_tgkill) {
+    int64_t tgid = 0, tid = 0;
+#if defined(__x86_64__)
+    tgid = (int64_t)regs->rdi;
+    tid = (int64_t)regs->rsi;
+#elif defined(__aarch64__)
+    tgid = (int64_t)regs->regs[0];
+    tid = (int64_t)regs->regs[1];
+#endif
+    if (tgid != child_ns_pid || tid != child_ns_pid) return 0;
+  }
+  /* Restrict prlimit64 strictly to read-only queries (new_limit == NULL) on self (pid 0 or child_ns_pid). */
+  if (nr == SYS_prlimit64) {
+    int64_t target_pid = 0;
+    uint64_t new_limit_ptr = 0;
+#if defined(__x86_64__)
+    target_pid = (int64_t)regs->rdi;
+    new_limit_ptr = regs->rdx;
+#elif defined(__aarch64__)
+    target_pid = (int64_t)regs->regs[0];
+    new_limit_ptr = regs->regs[2];
+#endif
+    if ((target_pid != 0 && target_pid != child_ns_pid) || new_limit_ptr != 0) return 0;
+  }
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == nr) return 1;
+  }
+  if (g_is_runtime_profile >= 1) {
+    /* Allow glibc dynamic-linker startup stat/access/readlink checks (path already verified above). */
+#ifdef SYS_access
+    if (nr == SYS_access) return 1;
+#endif
+#ifdef SYS_stat
+    if (nr == SYS_stat) return 1;
+#endif
+#ifdef SYS_lstat
+    if (nr == SYS_lstat) return 1;
+#endif
+#ifdef SYS_readlink
+    if (nr == SYS_readlink) return 1;
+#endif
+#ifdef SYS_newfstatat
+    if (nr == SYS_newfstatat) return 1;
+#endif
+  }
+  return 0;
+}
+
+static int write_all_fd(int fd, const uint8_t *buf, uint64_t len) {
+  uint64_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, buf + off, (size_t)(len - off));
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (n == 0) return -1;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+
+static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0 || !WIFSTOPPED(status)) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+  unsigned long opts = PTRACE_O_EXITKILL | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACEEXEC |
+                       PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  if (ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)opts) != 0) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+  if (ptrace(PTRACE_CONT, pid, NULL, NULL) != 0) {
+    st->outcome = OUT_SETUP;
+    return;
+  }
+
+  int seen_exec = 0;
+  int64_t child_ns_pid = (int64_t)pid;
+  for (;;) {
+    drain(st->out_fd, &st->out);
+    drain(st->err_fd, &st->err);
+    if (now_us() >= deadline) {
+      st->timed_out = 1;
+      st->outcome = OUT_TIMEOUT;
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      return;
+    }
+    pid_t w = waitpid(pid, &status, WNOHANG);
+    if (w == 0) {
+      struct timespec nap = {.tv_sec = 0, .tv_nsec = 500000L};
+      nanosleep(&nap, NULL);
+      continue;
+    }
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      st->reaped = 1;
+      return;
+    }
+    drain(st->out_fd, &st->out);
+    drain(st->err_fd, &st->err);
+
+    if (WIFEXITED(status)) {
+      st->reaped = 1;
+      st->status = status;
+      st->exit_code = WEXITSTATUS(status);
+      st->outcome = OUT_EXITED;
+      return;
+    }
+    if (WIFSIGNALED(status)) {
+      st->reaped = 1;
+      st->status = status;
+      int s = WTERMSIG(status);
+      st->sig = s;
+      st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
+      return;
+    }
+    if (!WIFSTOPPED(status)) continue;
+
+    int sig = WSTOPSIG(status);
+    unsigned int ev = (unsigned int)(status >> 16);
+    if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC) {
+      seen_exec = 1;
+      child_ns_pid = read_child_ns_pid(pid);
+      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK || ev == PTRACE_EVENT_CLONE)) {
+      st->outcome = OUT_SECCOMP;
+      st->sig = SIGSYS;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if (sig == SIGTRAP && ev == PTRACE_EVENT_SECCOMP) {
+      guest_regs_t regs;
+      if (guest_get_regs(pid, &regs) != 0) {
+        st->outcome = OUT_SECCOMP;
+        st->sig = SIGSYS;
+        kill(pid, SIGKILL);
+        return;
+      }
+      int nr = (int)guest_reg_syscall_nr(&regs);
+      if (!seen_exec) {
+        /* Before exec completes, permit ONLY the single bootstrap execveat() call. */
+        if (
+#ifdef SYS_execveat
+            nr != SYS_execveat
+#else
+            1
+#endif
+        ) {
+          st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+          st->sig = SIGSYS;
+          st->outcome = OUT_SECCOMP;
+          kill(pid, SIGKILL);
+          return;
+        }
+      } else if (!dynamic_pie_syscall_allowed(pid, child_ns_pid, &regs, nr)) {
+        st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+        st->sig = SIGSYS;
+        st->outcome = OUT_SECCOMP;
+        kill(pid, SIGKILL);
+        return;
+      }
+      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGSTOP && !seen_exec) {
+      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGTRAP && ev != 0) {
+      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      continue;
+    }
+    if (sig == SIGXCPU) {
+      st->sig = SIGXCPU;
+      st->outcome = OUT_CPU_LIMIT;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if (sig == SIGSYS) {
+      st->sig = SIGSYS;
+      st->outcome = OUT_SECCOMP;
+      kill(pid, SIGKILL);
+      return;
+    }
+    if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+        (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+      ptrace(PTRACE_CONT, pid, NULL, (void *)(uintptr_t)sig);
+      continue;
+    }
+    /* Fatal signal (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, etc.) — record exact fault info. */
+    fault_from_stop(pid, sig, &st->fault);
+    st->have_fault = 1;
+    st->offset_known = 0;
+    st->sig = sig;
+    st->outcome = OUT_FAULT;
+    kill(pid, SIGKILL);
+    return;
+  }
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
@@ -5912,7 +6593,7 @@ int main(int argc, char **argv) {
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
-  int elf_mode_static_pie = 0, elf_mode_given = 0;
+  int elf_mode_static_pie = 0, elf_mode_dynamic_pie = 0, elf_mode_given = 0;
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
@@ -5982,8 +6663,9 @@ int main(int argc, char **argv) {
     if (strcmp(a, "--elf") == 0) elf_path = v;
     else if (strcmp(a, "--elf-mode") == 0) {
       elf_mode_given = 1;
-      if (strcmp(v, "strict") == 0) elf_mode_static_pie = 0;
-      else if (strcmp(v, "static-pie") == 0) elf_mode_static_pie = 1;
+      if (strcmp(v, "strict") == 0) { elf_mode_static_pie = 0; elf_mode_dynamic_pie = 0; }
+      else if (strcmp(v, "static-pie") == 0) { elf_mode_static_pie = 1; elf_mode_dynamic_pie = 0; }
+      else if (strcmp(v, "dynamic-pie") == 0) { elf_mode_static_pie = 0; elf_mode_dynamic_pie = 1; }
       else return fail(2, "usage", v);
     }
     else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
@@ -6264,6 +6946,9 @@ int main(int argc, char **argv) {
   if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
   if (round_up_page(stack_bytes, &stack_bytes) != 0) return fail(2, "usage", "--stack-bytes");
   char bad_syscall[128] = {0};
+  if (elf_mode_dynamic_pie && syscall_spec == NULL) {
+    syscall_spec = "runtime-libc";
+  }
   if (syscall_spec != NULL && elf_path == NULL) {
     if (check_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
       return fail(2, "leaf-syscall", bad_syscall);
@@ -6354,50 +7039,64 @@ int main(int argc, char **argv) {
     }
   }
   uint64_t eff_mem_span = max_virtual_bytes > rss_bytes ? max_virtual_bytes : rss_bytes;
+  if (elf_mode_dynamic_pie && coverage) {
+    return fail(2, "usage", "--coverage is not supported with --elf-mode dynamic-pie");
+  }
+  if (elf_mode_dynamic_pie && syscall_spec == NULL) {
+    syscall_spec = "runtime-libc";
+  }
   if (elf_path != NULL) {
     const char *error = NULL;
-    if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
-    if (coverage) {
-      /* Under --coverage, refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill
-       * executable tail) or overlapping executable file ranges so unrelated VAs can never alias
-       * a verified symbol's file offset. */
-      for (int i = 0; i < image.count; i++) {
-        const elf_segment *seg = &image.segment[i];
-        if ((seg->flags & PF_X) == 0) continue;
-        if (seg->mem_size > seg->file_size) {
-          return fail(1, "cov-exec-bss-disallowed",
-                      "executable PT_LOAD segment has p_memsz > p_filesz (zero-fill executable tail), which is refused during --coverage");
-        }
-        uint64_t i_end = 0;
-        if (add_u64(seg->file_off, seg->file_size, &i_end) != 0) {
-          return fail(1, "cov-exec-bss-disallowed", "executable PT_LOAD file range overflow");
-        }
-        for (int j = i + 1; j < image.count; j++) {
-          const elf_segment *other = &image.segment[j];
-          if ((other->flags & PF_X) == 0) continue;
-          uint64_t j_end = 0;
-          if (add_u64(other->file_off, other->file_size, &j_end) != 0) {
+    if (elf_mode_dynamic_pie) {
+      if (coverage) {
+        return fail(2, "usage", "--coverage is not supported with --elf-mode dynamic-pie");
+      }
+      memset(&image, 0, sizeof image);
+      if (validate_dynamic_pie_elf(code, code_len, &error) != 0) return fail(2, error, NULL);
+    } else {
+      if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
+      if (coverage) {
+        /* Under --coverage, refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill
+         * executable tail) or overlapping executable file ranges so unrelated VAs can never alias
+         * a verified symbol's file offset. */
+        for (int i = 0; i < image.count; i++) {
+          const elf_segment *seg = &image.segment[i];
+          if ((seg->flags & PF_X) == 0) continue;
+          if (seg->mem_size > seg->file_size) {
+            return fail(1, "cov-exec-bss-disallowed",
+                        "executable PT_LOAD segment has p_memsz > p_filesz (zero-fill executable tail), which is refused during --coverage");
+          }
+          uint64_t i_end = 0;
+          if (add_u64(seg->file_off, seg->file_size, &i_end) != 0) {
             return fail(1, "cov-exec-bss-disallowed", "executable PT_LOAD file range overflow");
           }
-          if (seg->file_off < j_end && other->file_off < i_end) {
-            return fail(1, "cov-exec-bss-disallowed",
-                        "overlapping executable PT_LOAD file ranges are refused during --coverage");
+          for (int j = i + 1; j < image.count; j++) {
+            const elf_segment *other = &image.segment[j];
+            if ((other->flags & PF_X) == 0) continue;
+            uint64_t j_end = 0;
+            if (add_u64(other->file_off, other->file_size, &j_end) != 0) {
+              return fail(1, "cov-exec-bss-disallowed", "executable PT_LOAD file range overflow");
+            }
+            if (seg->file_off < j_end && other->file_off < i_end) {
+              return fail(1, "cov-exec-bss-disallowed",
+                          "overlapping executable PT_LOAD file ranges are refused during --coverage");
+            }
           }
         }
       }
-    }
-    uint64_t needed = stack_bytes;
-    for (int i = 0; i < image.count; i++) {
-      if (add_u64(needed, image.segment[i].len, &needed) != 0) {
-        return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
+      uint64_t needed = stack_bytes;
+      for (int i = 0; i < image.count; i++) {
+        if (add_u64(needed, image.segment[i].len, &needed) != 0) {
+          return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
+        }
       }
-    }
-    if (needed > eff_mem_span) {
-      char detail[192];
-      snprintf(detail, sizeof detail,
-               "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
-               (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
-      return fail(2, "rss-limit-exceeded", detail);
+      if (needed > eff_mem_span) {
+        char detail[192];
+        snprintf(detail, sizeof detail,
+                 "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
+                 (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
+        return fail(2, "rss-limit-exceeded", detail);
+      }
     }
   }
   /* Enforce host CPU ISA + optional feature capability gate. */
@@ -6748,6 +7447,31 @@ int main(int argc, char **argv) {
     }
   }
 
+  int dyn_mfd = -1, dyn_stdin_mfd = -1;
+  if (elf_mode_dynamic_pie) {
+    dyn_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-pie", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (dyn_mfd < 0 || write_all_fd(dyn_mfd, code, code_len) != 0 || lseek(dyn_mfd, 0, SEEK_SET) < 0 ||
+        fcntl(dyn_mfd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0) {
+      if (dyn_mfd >= 0) close(dyn_mfd);
+      return fail(2, "setup", "memfd_create elf failed");
+    }
+    int rw_stdin_mfd = (int)syscall(SYS_memfd_create, "zero-dyn-stdin", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (rw_stdin_mfd < 0 || (input_len > 0 && write_all_fd(rw_stdin_mfd, input, input_len) != 0) ||
+        lseek(rw_stdin_mfd, 0, SEEK_SET) < 0 ||
+        fcntl(rw_stdin_mfd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0) {
+      close(dyn_mfd);
+      if (rw_stdin_mfd >= 0) close(rw_stdin_mfd);
+      return fail(2, "setup", "memfd_create stdin failed");
+    }
+    char ro_proc_path[64];
+    snprintf(ro_proc_path, sizeof ro_proc_path, "/proc/self/fd/%d", rw_stdin_mfd);
+    dyn_stdin_mfd = open(ro_proc_path, O_RDONLY | O_CLOEXEC);
+    close(rw_stdin_mfd);
+    if (dyn_stdin_mfd < 0) {
+      close(dyn_mfd);
+      return fail(2, "setup", "reopen read-only stdin memfd failed");
+    }
+  }
   pid_t pid = fork();
   if (pid < 0) {
     if (cg_sync[0] >= 0) close(cg_sync[0]);
@@ -6788,6 +7512,53 @@ int main(int argc, char **argv) {
     if (ready_fd >= 0) {
       close(ready_fd);
       ready_fd = -1;
+    }
+    if (elf_mode_dynamic_pie) {
+      dup2(dyn_stdin_mfd, 0);
+      dup2(out_pipe[1], 1);
+      dup2(err_pipe[1], 2);
+      if (dyn_mfd != 3) {
+        if (dup2(dyn_mfd, 3) < 0) _exit(125);
+        close(dyn_mfd);
+        dyn_mfd = 3;
+      }
+      (void)fcntl(dyn_mfd, F_SETFD, FD_CLOEXEC);
+      close_fds_from(4);
+      (void)personality(ADDR_NO_RANDOMIZE);
+      struct rlimit rl;
+      uint64_t cpu_s = (cpu_ms + 999u) / 1000u;
+      if (cpu_s < 1u) cpu_s = 1u;
+      rl.rlim_cur = rl.rlim_max = cpu_s;
+      (void)setrlimit(RLIMIT_CPU, &rl);
+      /* Strictly honor the caller's requested memory budget (--max-virtual-bytes or --rss-bytes);
+       * never inflate RLIMIT_AS past what the caller asked for. */
+      uint64_t dyn_as = max_virtual_bytes_given ? max_virtual_bytes : effective_rss_bytes;
+      rl.rlim_cur = rl.rlim_max = dyn_as;
+      (void)setrlimit(RLIMIT_AS, &rl);
+      rl.rlim_cur = rl.rlim_max = 0;
+      (void)setrlimit(RLIMIT_CORE, &rl);
+      uint64_t dyn_stack = stack_bytes < dyn_as ? stack_bytes : dyn_as;
+      rl.rlim_cur = rl.rlim_max = dyn_stack;
+      (void)setrlimit(RLIMIT_STACK, &rl);
+      rl.rlim_cur = rl.rlim_max = max_fds < 64u ? 64u : max_fds;
+      (void)setrlimit(RLIMIT_NOFILE, &rl);
+      if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(125);
+      raise(SIGSTOP);
+      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + seccomp-trace before execveat. */
+      if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(125);
+      if (install_dyn_pie_arch_seccomp() != 0) _exit(125);
+      char *dyn_argv[MAX_ARGV + 2];
+      dyn_argv[0] = (char *)"guest";
+      int max_a = extra_argc < MAX_ARGV ? extra_argc : MAX_ARGV;
+      for (int ai = 0; ai < max_a; ai++) {
+        dyn_argv[ai + 1] = (char *)extra_argv[ai];
+      }
+      dyn_argv[1 + max_a] = NULL;
+      char *dyn_envp[1] = {NULL};
+#ifdef SYS_execveat
+      syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
+#endif
+      _exit(125);
     }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
@@ -6917,7 +7688,13 @@ int main(int argc, char **argv) {
   uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
   uint64_t deadline = start + eff_timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
+  if (dyn_mfd >= 0) close(dyn_mfd);
+  if (dyn_stdin_mfd >= 0) close(dyn_stdin_mfd);
+  if (elf_mode_dynamic_pie) {
+    run_dynamic_pie_guest(pid, deadline, &st);
+  } else {
+    run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
+  }
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   kill(-pid, SIGKILL);

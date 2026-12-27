@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "all_zeros", "buffers": { "buf": "00000000000000000000000000000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "00000000000080008000000000000000" } },
+    { "name": "all_ff", "buffers": { "buf": "ffffffffffffffffffffffffffffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "ffffffffffff8fffbfffffffffffffff" } },
+    { "name": "preserves_custom_bits_canary", "buffers": { "buf": "aa112233445566778899aabbccddeeff0011bb" }, "params": { "buf": { "buffer": "buf", "offset": 1, "len": 16 } }, "returns": { "status": 0 }, "post": { "buf": "aa112233445566878899aabbccddeeff0011bb" } }
+  ]
+}

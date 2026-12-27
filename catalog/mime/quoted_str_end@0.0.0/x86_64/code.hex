@@ -1,0 +1,33 @@
+; mime/quoted_str_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '"' in RFC 9110 quoted-string (allowing HTAB, 0x20..0x7e, and obs-text 0x80..0xff), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 44                ; jb fail
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 83 f8 22             ; cmp eax, 0x22
+000c: 75 3c                ; jne fail
+000e: b9 01 00 00 00       ; mov ecx, 1
+0013: 31 d2                ; xor edx, edx
+0015: 48 39 f1             ; loop: cmp rcx, rsi
+0018: 73 30                ; jae fail
+001a: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+001e: 83 f8 7f             ; cmp eax, 0x7f
+0021: 74 27                ; je fail
+0023: 83 f8 20             ; cmp eax, 0x20
+0026: 73 05                ; jae byte_ok
+0028: 83 f8 09             ; cmp eax, 0x09
+002b: 75 1d                ; jne fail
+002d: 85 d2                ; byte_ok: test edx, edx
+002f: 74 04                ; jz not_esc
+0031: 31 d2                ; xor edx, edx
+0033: eb 0c                ; jmp next
+0035: 83 f8 22             ; not_esc: cmp eax, 0x22
+0038: 74 0c                ; je found
+003a: 83 f8 5c             ; cmp eax, 0x5c
+003d: 75 02                ; jne next
+003f: ff c2                ; inc edx
+0041: 48 ff c1             ; next: inc rcx
+0044: eb cf                ; jmp loop
+0046: 48 89 c8             ; found: mov rax, rcx
+0049: c3                   ; ret
+004a: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0051: c3                   ; ret

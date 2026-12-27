@@ -170,6 +170,18 @@ export type VirtualHostRunOptions = {
   readonly sysInfo?: string;
   /** Virtual `host_user_name` text (default `"user"`). */
   readonly userName?: string;
+  /**
+   * Guest memory regions to copy out when the run ends, so a caller can inspect what the
+   * guest rendered rather than only what it wrote to stdout. Read-only observation: the
+   * regions never affect the run, the transcript, or the replay digest.
+   */
+  readonly snapshotRegions?: readonly VirtualMemorySnapshotRegion[];
+};
+
+/** A guest memory range to copy out after a run, in the same order the result reports them. */
+export type VirtualMemorySnapshotRegion = {
+  readonly va: number;
+  readonly length: number;
 };
 
 export type VirtualHostRunResult =
@@ -184,6 +196,8 @@ export type VirtualHostRunResult =
       readonly stderr: Uint8Array;
       readonly transcript: HostCallTranscript;
       readonly detail: string;
+      /** One entry per `snapshotRegions` entry, in that order; empty when a region is unreadable. */
+      readonly snapshots?: readonly Uint8Array[];
     }
   | {
       readonly ok: false;
@@ -912,6 +926,9 @@ function executeVirtualHostCore(
       stderr,
       transcript,
       detail,
+      ...(opts.snapshotRegions === undefined
+        ? {}
+        : { snapshots: opts.snapshotRegions.map((r) => mem.readGuestBytes(r.va, r.length) ?? new Uint8Array(0)) }),
     };
   };
 

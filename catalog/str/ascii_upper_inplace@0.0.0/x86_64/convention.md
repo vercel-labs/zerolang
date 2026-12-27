@@ -1,0 +1,5 @@
+# str/ascii_upper_inplace x86-64 convention
+
+- Parameters: `rdi` = `buf`, `rsi` = `len`.
+- Return: `rax` = `len_out`.
+- Clobbers: rax, rcx, r8, flags. Preserves: rdx, rsi, rdi, r9, r10, r11, rbx, rbp, rsp, r12, r13, r14, r15.

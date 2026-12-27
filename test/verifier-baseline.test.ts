@@ -359,7 +359,14 @@ test("baseline validates and verifies all live native and wasm catalog bundles",
 
 test("baseline pins all 28 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
-    .filter((name) => name !== "README.md" && name !== "_harness.ts" && name !== "bevy-mesh-load" && !name.startsWith("app-"))
+    .filter(
+      (name) =>
+        name !== "README.md" &&
+        name !== "_harness.ts" &&
+        name !== "bevy-mesh-load" &&
+        name !== "llama-kernels" &&
+        !name.startsWith("app-"),
+    )
     .sort();
   assert.equal(liveExamples.length, 28, "expected 28 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);

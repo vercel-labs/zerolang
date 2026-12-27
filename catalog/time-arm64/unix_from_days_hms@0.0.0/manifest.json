@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/unix_from_days_hms",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:46a210fd2a37511588c45e7538de5b239a19efea6cac1cb0ed71654c0ce8d34f",
+    "aarch64/proof-card.md": "sha256:b4dc0582e5a867487e70e7ef033872dd20d4e589a04d9186a4ea7b44d71f3c04",
+    "contract.json": "sha256:6c59f1caf39cd4b339a31fe37cda797fa9aab49427ea64d7aab7e42add015ab3",
+    "intent.md": "sha256:439fbec971d7c9e684befe7f577c4b5dfc37bdd07d48f7ddc2e8a44b5bb4a87f",
+    "src/aarch64/unix_from_days_hms.hex": "sha256:98e8963b44e755f45e9865891d257f1158564d9260fff507de8591196ba8bcbf",
+    "tests/public.json": "sha256:a4a84a3b36e0186053b056997f6ab545b85c1ebaecb4f0dc226e82ed2e5737ac"
+  },
+  "bundle_digest": "sha256:f0c147b01c7bec3c0441c512ea7c89507b0ad305a26d23fbf05ae07600c51146",
+  "tests_digest": "sha256:3d233cb96321fa85d006fc702d91e1aa90e02d530d7f2284948715f9ce0502b5"
+}

@@ -1,0 +1,12 @@
+; path-arm64/search_list_next_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = list, x1 = len -> x0 = byte offset immediately after first ':', or len if none
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: c2 00 00 54  ; b.hs done
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 42 04 00 91  ; add x2, x2, #1
+0014: 7f e8 00 71  ; cmp w3, #0x3a
+0018: 40 00 00 54  ; b.eq done
+001c: fa ff ff 17  ; b loop
+0020: e0 03 02 aa  ; done: mov x0, x2
+0024: c0 03 5f d6  ; ret

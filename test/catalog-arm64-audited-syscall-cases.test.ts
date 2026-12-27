@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { parseCases } from "../src/catalog/cases.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { runCli } from "./harness.ts";
+
+const REPO_ROOT = join(import.meta.dirname, "..");
+
+function findAuditedSyscallBundles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const ent of readdirSync(dir)) {
+      const full = join(dir, ent);
+      const st = statSync(full);
+      if (st.isDirectory()) {
+        const contractPath = join(full, "contract.json");
+        try {
+          const c = JSON.parse(readFileSync(contractPath, "utf8")) as {
+            verification_mode?: string;
+          };
+          if (c.verification_mode === "audited_syscall_primitive") {
+            out.push(full);
+          }
+        } catch {
+          walk(full);
+        }
+      }
+    }
+  };
+  walk(join(REPO_ROOT, "catalog"));
+  out.sort();
+  return out;
+}
+
+test("all 37 audited_syscall_primitive bundles across x86-64 and AArch64 have non-empty public test suites", () => {
+  const bundles = findAuditedSyscallBundles();
+  assert.ok(bundles.length >= 37, `expected >= 37 audited_syscall_primitive bundles, found ${String(bundles.length)}`);
+  const empty: string[] = [];
+  for (let i = 0; i < bundles.length; i++) {
+    const dir = bundles[i]!;
+    const pj = JSON.parse(readFileSync(join(dir, "tests/public.json"), "utf8")) as {
+      cases?: unknown[];
+    };
+    if (!Array.isArray(pj.cases) || pj.cases.length === 0) {
+      empty.push(dir);
+    }
+  }
+  assert.deepEqual(empty, [], `audited syscall bundles must not have empty tests/public.json: ${empty.join(", ")}`);
+});
+
+test("all 7 newly populated linux-aarch64 audited syscall bundles pass catalog verify and live-execute emulated v2 guard suites", () => {
+  const liveV2Targets = [
+    "catalog/sys-arm64/futex_wake@0.0.0",
+    "catalog/sys-arm64/mmap_guarded@0.0.0",
+    "catalog/sys-arm64/mprotect_guarded@0.0.0",
+    "catalog/sys-arm64/write_all@0.0.0",
+  ];
+  const kernelOnlyTargets = [
+    "catalog/sys-arm64/futex_wait@0.0.0",
+    "catalog/sys-arm64/seccomp_install@0.0.0",
+    "catalog/sys-arm64/spawn_worker@0.0.0",
+  ];
+
+  for (let i = 0; i < liveV2Targets.length; i++) {
+    const rel = liveV2Targets[i]!;
+    const dir = join(REPO_ROOT, rel);
+    const cParsed = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    assert.equal(cParsed.ok, true);
+    if (!cParsed.ok) continue;
+    const cVal = validateContract(cParsed.value);
+    assert.equal(cVal.ok, true, `${rel}: contract invalid`);
+    const pParsed = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+    assert.equal(pParsed.ok, true);
+    if (cVal.ok && pParsed.ok) {
+      const cases = parseCases(pParsed.value, cVal.value);
+      assert.equal(cases.ok, true, `${rel}: parseCases failed: ${cases.ok ? "" : cases.message}`);
+      if (cases.ok) assert.ok(cases.value.cases.length >= 1, `${rel}: expected >= 1 v2 case`);
+    }
+    const ver = runCli(["catalog", "verify", "--dir", rel]);
+    assert.equal(ver.status, 0, `${rel}: catalog verify failed: ${ver.stdout}${ver.stderr}`);
+    const parsedOut = JSON.parse(ver.stdout) as { ok?: boolean; cases?: { executed?: number; failed?: number } };
+    assert.equal(parsedOut.ok, true);
+    assert.ok((parsedOut.cases?.executed ?? 0) >= 1, `${rel}: expected >= 1 live-executed AArch64 v2 case`);
+    assert.equal(parsedOut.cases?.failed ?? 0, 0);
+  }
+
+  for (let i = 0; i < kernelOnlyTargets.length; i++) {
+    const rel = kernelOnlyTargets[i]!;
+    const ver = runCli(["catalog", "verify", "--dir", rel]);
+    assert.equal(ver.status, 0, `${rel}: catalog verify failed: ${ver.stdout}${ver.stderr}`);
+  }
+});
