@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "time/duration_clamp",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:6d1ee950e4c21d6136dd8e070605dfd37b1c23fda942a6ada247ccb04ba6cea7",
+  "code_bytes": 20,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "val",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rsi",
+        "name": "lo",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rdx",
+        "name": "hi",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "clamped",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

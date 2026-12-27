@@ -22,8 +22,8 @@ import {
   type ClosureSlotSpec,
 } from "./closure-schema.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type RoutineContract } from "./schema.ts";
-import { readContainedRegularFile, sha256Buffer, validateBundleDir } from "./validate.ts";
+import { validateContract, validateManifest, type RoutineContract } from "./schema.ts";
+import { computeBundleDigest, readContainedRegularFile, sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export {
   CLOSURE_FILENAME,
@@ -55,13 +55,37 @@ export type ClosureVerifyReport =
       readonly message: string;
     };
 
+function readSealedFile(
+  absDir: string,
+  relPath: string,
+  sealedDigests: ReadonlyMap<string, string>,
+): { ok: true; data: Buffer } | { ok: false; code: string; message: string } {
+  const expected = sealedDigests.get(relPath);
+  if (expected === undefined) {
+    return { ok: false, code: "bundle-invalid", message: `${relPath} is not sealed in manifest.json` };
+  }
+  const loaded = readContainedRegularFile(absDir, join(absDir, relPath));
+  if (loaded.ok === false) {
+    return { ok: false, code: "bundle-invalid", message: loaded.message };
+  }
+  const actual = sha256Buffer(loaded.data);
+  if (actual !== expected) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `${relPath} digest (${actual}) disagrees with sealed manifest (${expected})`,
+    };
+  }
+  return { ok: true, data: loaded.data };
+}
+
 /**
  * Verifies a sealed `kind: "set"` catalog bundle carrying `closure.json` (`zerolang-closure-v1`).
  */
 export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
   const absDir = resolve(bundleDir);
   const val = validateBundleDir(absDir);
-  if (!val.ok) {
+  if (!val.ok || val.bundleDigest === null) {
     const first = val.errors[0];
     return {
       ok: false,
@@ -71,9 +95,46 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     };
   }
 
-  const closureLoaded = readContainedRegularFile(absDir, join(absDir, CLOSURE_FILENAME));
+  const manifestLoaded = readContainedRegularFile(absDir, join(absDir, "manifest.json"));
+  if (manifestLoaded.ok === false) {
+    return { ok: false, code: "bundle-invalid", slot_id: null, message: manifestLoaded.message };
+  }
+  const manifestParsed = parseJson(manifestLoaded.data.toString("utf8"));
+  if (!manifestParsed.ok) {
+    return { ok: false, code: "bundle-invalid", slot_id: null, message: manifestParsed.message };
+  }
+  const manifestCheck = validateManifest(manifestParsed.value);
+  if (!manifestCheck.ok) {
+    const first = manifestCheck.errors[0]!;
+    return { ok: false, code: "bundle-invalid", slot_id: null, message: `${first.path}: ${first.message}` };
+  }
+  const manifest = manifestCheck.value;
+  const manifestDigest =
+    manifest.schema === "zerolang-manifest-v2"
+      ? computeBundleDigest(manifest.files, manifest.kind)
+      : computeBundleDigest(manifest.files);
+  if (manifestDigest !== val.bundleDigest) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      slot_id: null,
+      message: "manifest.json changed after bundle validation",
+    };
+  }
+  const sealedDigests = new Map<string, string>();
+  for (let i = 0; i < manifest.files.length; i++) {
+    const entry = manifest.files[i]!;
+    sealedDigests.set(entry.path, entry.sha256);
+  }
+
+  const closureLoaded = readSealedFile(absDir, CLOSURE_FILENAME, sealedDigests);
   if (closureLoaded.ok === false) {
-    return { ok: false, code: "closure-missing", slot_id: null, message: closureLoaded.message };
+    return {
+      ok: false,
+      code: closureLoaded.code === "catalog-digest-mismatch" ? "catalog-digest-mismatch" : "closure-missing",
+      slot_id: null,
+      message: closureLoaded.message,
+    };
   }
   const closureParsed = parseJson(closureLoaded.data.toString("utf8"));
   if (!closureParsed.ok) {
@@ -86,6 +147,14 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     return { ok: false, code, slot_id: null, message: `${first.path}: ${first.message}` };
   }
   const closure = closureCheck.value;
+  if (closure.id !== manifest.id || closure.version !== manifest.version) {
+    return {
+      ok: false,
+      code: "closure-invalid",
+      slot_id: null,
+      message: `closure identity (${closure.id}@${closure.version}) disagrees with manifest (${manifest.id}@${manifest.version})`,
+    };
+  }
   const arch = archById(closure.target)!;
 
   const declaredOuts = new Map<string, Set<string>>();
@@ -108,9 +177,9 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
 
   for (let i = 0; i < closure.slots.length; i++) {
     const slot = closure.slots[i]!;
-    const cLoaded = readContainedRegularFile(absDir, join(absDir, slot.contract));
+    const cLoaded = readSealedFile(absDir, slot.contract, sealedDigests);
     if (cLoaded.ok === false) {
-      return { ok: false, code: "bundle-invalid", slot_id: slot.slot_id, message: cLoaded.message };
+      return { ok: false, code: cLoaded.code, slot_id: slot.slot_id, message: cLoaded.message };
     }
     const cParsed = parseJson(cLoaded.data.toString("utf8"));
     if (!cParsed.ok) {
@@ -152,9 +221,9 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       };
     }
 
-    const hLoaded = readContainedRegularFile(absDir, join(absDir, slot.code_hex));
+    const hLoaded = readSealedFile(absDir, slot.code_hex, sealedDigests);
     if (hLoaded.ok === false) {
-      return { ok: false, code: "bundle-invalid", slot_id: slot.slot_id, message: hLoaded.message };
+      return { ok: false, code: hLoaded.code, slot_id: slot.slot_id, message: hLoaded.message };
     }
     const parsedHex = parseHexInput(hLoaded.data.toString("utf8"));
     if (parsedHex.ok === false) {

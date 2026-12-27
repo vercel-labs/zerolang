@@ -19,6 +19,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["catalog place", ["project", "bundle", "id", "catalog-dir", "range", "with-deps", "dep-range", "compact", "no-compact", "help"]],
   ["catalog search", ["catalog-dir", "target", "profile", "domain", "q", "limit", "compact", "no-compact", "help"]],
   ["catalog show", ["catalog-dir", "id", "target", "hex", "out", "compact", "no-compact", "help"]],
+  ["catalog dependents", ["catalog-dir", "digest", "id", "compact", "no-compact", "help"]],
   ["create", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
   ["init", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
   ["new", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],

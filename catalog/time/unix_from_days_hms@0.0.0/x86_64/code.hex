@@ -1,0 +1,8 @@
+0000: 48 69 c7 80 51 01 00 ; imul rax, rdi, 86400
+0007: 69 f6 10 0e 00 00    ; imul esi, esi, 3600
+000d: 6b d2 3c             ; imul edx, edx, 60
+0010: 48 01 f0             ; add rax, rsi
+0013: 48 01 d0             ; add rax, rdx
+0016: 89 c9                ; mov ecx, ecx
+0018: 48 01 c8             ; add rax, rcx
+001b: c3                   ; ret

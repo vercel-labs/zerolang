@@ -1537,6 +1537,17 @@ refused as `cov-empty-target`.
     every function body (refusing scalar/SIMD/atomic stores, `memory.grow`, `memory.fill`,
     `memory.init`, and `memory.copy` with destination `memidx === 1` while permitting loads
     and `memory.copy` with source `memidx === 1`).
+- Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
+  dependent-closure inspection (`zero catalog dependents`):
+  - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
+    (at most 4096 entries, unique `bundle_digest`s). A symlinked, group/world-writable, or
+    malformed `yanked.json` always fails closed with `catalog-yanked-invalid`.
+  - Both `zero catalog place` (via `--id` or `--bundle`) and whole-project verification
+    (`resolveBundle` / `placementTargets`) refuse any yanked `bundle_digest` by default with
+    `catalog-bundle-yanked`, reporting `advisory_id`, `reason`, and optional `replaced_by`.
+  - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
+    scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
+    `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
 - Fixed-slot callee closures (`closure.json`, schema `zerolang-closure-v1`):
   - `zerolang-manifest-v2` bundles with `kind: "set"` may seal `closure.json`
     (`schema: "zerolang-closure-v1"`) declaring `id`, `version`, `target` (`"linux-x86_64"` or

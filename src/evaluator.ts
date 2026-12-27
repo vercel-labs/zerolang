@@ -49,7 +49,7 @@ import {
 import { createVerifyCacheCapability } from "./verify/cache.ts";
 import { catalogRoot, createCatalogSnapshotRegistry } from "./catalog/place.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
-import { catalogPlaceCommand } from "./cli/commands.ts";
+import { catalogDependentsCommand, catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
 import {
   decodeWasmModule as decodePrimaryWasmModule,
@@ -3774,6 +3774,9 @@ export function runEvaluator(argv: readonly string[]): number {
   const flagOwner: string = command === "catalog" && args.length > 1 ? "catalog " + (args[1] as string) : command;
   if (flagOwner === "catalog place") {
     return catalogPlaceCommand(args.slice(2));
+  }
+  if (flagOwner === "catalog dependents") {
+    return catalogDependentsCommand(args.slice(2));
   }
   const unknownFlag: string | null = unknownFlagMessage(flagOwner, args.slice(1));
   if (unknownFlag !== null) {
