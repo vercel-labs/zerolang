@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.18.3
+
+<!-- release:start -->
+
+### Features
+
+- `catalog/` adds verified fixed-size pool allocator, signed i16/i32 and u24 little-endian, 5-field cron schedule, bswap and unaligned u24 big-endian, epoch assembly, duration scaling, year-length, power-of-two alignment, bitfield extract, ilog2_u64, 32-bit ZigZag, LEB128 length, hex nibble codec, SemVer prerelease, build metadata and identifier, Fletcher-16/32, SDBM-64, FNV-1-64 and Murmur3 fmix32, 20-byte KSUID core, u64 sort predicates, upper_bound_u64, in-place u8 reverse/dedup, 64-bit Snowflake ID, SemVer core, calendar/offset format and duration, PCG32/xoroshiro128+/xoshiro256++/xorshift32/MMIX LCG, RFC 4648 Base32 and uppercase hex, signed i64 saturating/clamp/midpoint_u64, SemVer parsing/compatibility/suffix inspection, ULID Crockford Base32 codec and field inspection, URL query string and reserved-delimiter, ULID core, CLI env value/subcommand/list argument, and path safety/depth catalog bundles for x86-64 and AArch64 (#1103, #1163, #1178, #1181, #1182, #1183, #1185, #1190, #1192, #1193, #1194, #1195, #1197, #1199, #1200, #1201, #1203, #1205, #1206, #1208, #1209, #1210, #1213, #1214)
+- `zero catalog` adds a yanked registry and dependents command (#1103)
+- Added sealed catalog data packs and a read-only wasm memory proof (#1102)
+- `zero verify` supports opt-in for wasm modules without a memory maximum (#1154)
+- The verifier audits dynamically linked and large binaries in `verify-elf` (#1152)
+- `verify-leaf` supports larger functions and pinned direct call targets (#1155)
+- `fuzz --wasm` adds sandboxed WASI preview1 imports (#1150)
+- Added paired arcade demo cores for x86-64 and arm64 (#1140)
+- Added paired 3D ocean demo cores for x86-64 and arm64 (#1141)
+- Added paired pixel-editor demo cores for x86-64 and arm64 (#1136)
+- Added synth visualizer demo app cores (#1134)
+- Added 3D voxel carving demo (#1158)
+- Added zerolang-apps skill and apps acceptance gate (#1123)
+- Added Ed25519 CI attestation signer and verifier (#1124)
+- Added reproducible TCB import graph and trusted blob manifest (#1097)
+- Documented the assurance model (#1118)
+- `symbols`, `disassemble`, and func-scoped wasm coverage add `--wasm` support (#1115)
+
+### Fixes
+
+- None
+
+### Experimental
+
+- `zero verify` verifies unrolled loops from compiled code (#1156)
+- `syscalls-inventory` adds decode-first filtering and libc calls through the PLT (#1149)
+- `zero trace` traces compiler-emitted code (#1153)
+
+### Builds and releases
+
+- CI hex latency gate tolerance raised to 1.15x (#1188)
+- Run scriptc --strict tests in a parallel CI job and raise verify timeout to 60m (#1207)
+
+### Contributors
+
+- @ctate
+- @monstercameron
+
+<!-- release:end -->
+
 ## 0.18.2
 
 <!-- release:start -->
