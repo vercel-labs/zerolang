@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mem-arm64/xor_copy",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:ccfad14407de2d72ab0f34c4509964f2232c6d989875615dfc3a1b9f3e893918",
+    "aarch64/proof-card.md": "sha256:dd2180c138622e6639bbfb51458224c2c5d7ab1da61421b1f2381a46228a37a8",
+    "contract.json": "sha256:51e3715ae6427cc7de0972af74ba008691e60f152b01a287e28966cd46f5ef53",
+    "intent.md": "sha256:40887792f6b6061eead4c8389cb367d88b58cd010268803f75898dd908a2db27",
+    "src/aarch64/xor_copy.hex": "sha256:625327c3cf2eb193a72a338c4ca62567f9e6824f35122d996b7fc539dbb9239a",
+    "tests/public.json": "sha256:994a737df0e0fa47933dcc4d5e8a61efe0fa9212c565936796838a83a8ad3ca0"
+  },
+  "bundle_digest": "sha256:d43ea4afde199f50f506bd2db10c56f56621a00c113d2516ef1cc879d54f4315",
+  "tests_digest": "sha256:cf336a2364b5bdc3c051c7277db788db388c8852f47ff5a7e1d197f765632fcc"
+}
