@@ -1,0 +1,25 @@
+; toml/bare_key_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = key, rsi = len -> rax = 1 if non-empty TOML v1.0.0 bare key ([A-Za-z0-9_-]+), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 33          ; jz fail
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 26          ; jae ok
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 83 f8 2d       ; cmp eax, 0x2d
+0013: 74 18          ; je next
+0015: 83 f8 5f       ; cmp eax, 0x5f
+0018: 74 13          ; je next
+001a: 8d 50 d0       ; lea edx, [rax - 0x30]
+001d: 83 fa 09       ; cmp edx, 9
+0020: 76 0b          ; jbe next
+0022: 83 c8 20       ; or eax, 0x20
+0025: 83 e8 61       ; sub eax, 0x61
+0028: 83 f8 19       ; cmp eax, 25
+002b: 77 0b          ; ja fail
+002d: 48 ff c1       ; next: inc rcx
+0030: eb d5          ; jmp loop
+0032: b8 01 00 00 00 ; ok: mov eax, 1
+0037: c3             ; ret
+0038: 31 c0          ; fail: xor eax, eax
+003a: c3             ; ret

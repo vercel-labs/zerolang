@@ -1,0 +1,25 @@
+; toml-arm64/literal_str_end (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of closing '\'' in TOML v1.0.0 literal string (HTAB, 0x20..0x7e, and non-ASCII 0x80..0xff), or -1
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 83 02 00 54  ; b.lo fail
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f 9c 00 71  ; cmp w3, #0x27
+0010: 21 02 00 54  ; b.ne fail
+0014: 22 00 80 d2  ; movz x2, #1
+0018: 5f 00 01 eb  ; loop: cmp x2, x1
+001c: c2 01 00 54  ; b.hs fail
+0020: 03 68 62 38  ; ldrb w3, [x0, x2]
+0024: 7f 9c 00 71  ; cmp w3, #0x27
+0028: 20 01 00 54  ; b.eq found
+002c: 7f fc 01 71  ; cmp w3, #0x7f
+0030: 20 01 00 54  ; b.eq fail
+0034: 7f 80 00 71  ; cmp w3, #0x20
+0038: 62 00 00 54  ; b.hs next
+003c: 7f 24 00 71  ; cmp w3, #0x09
+0040: a1 00 00 54  ; b.ne fail
+0044: 42 04 00 91  ; next: add x2, x2, #1
+0048: f4 ff ff 17  ; b loop
+004c: e0 03 02 aa  ; found: mov x0, x2
+0050: c0 03 5f d6  ; ret
+0054: 00 00 80 92  ; fail: movn x0, #0
+0058: c0 03 5f d6  ; ret
