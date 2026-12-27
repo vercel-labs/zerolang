@@ -97,10 +97,11 @@ export function evaluateArm64ThreePartGate(
 
   let armAslStatus: "verified" | "pending" = "pending";
   if (report.arm_asl_reference !== null) {
+    const aslBefore = violations.length;
     checkLayerArithmetic("arm_asl_reference", report.arm_asl_reference, violations);
     if (report.arm_asl_reference.checked_words === 0) {
       violations.push("arm_asl_reference: checked_words must be > 0 when present");
-    } else if (report.arm_asl_reference.disagreements === 0) {
+    } else if (violations.length === aslBefore && report.arm_asl_reference.disagreements === 0) {
       armAslStatus = "verified";
     }
   } else if (baseline.require_arm_asl) {

@@ -93,4 +93,18 @@ test("evaluateArm64ThreePartGate negative controls catch acceptance drift, disag
   const missingAsl = evaluateArm64ThreePartGate(GOOD_REPORT, { ...BASELINE, require_arm_asl: true });
   assert.equal(missingAsl.ok, false);
   assert.ok(missingAsl.violations.some((v) => v.includes("arm_asl_reference")));
+
+  // 5. Inconsistent, negative, or fractional ASL counts with zero disagreements MUST NOT mark arm_asl_status verified.
+  for (const badAsl of [
+    { checked_words: 100, accepted_words: 50, refused_words: 10, disagreements: 0 },
+    { checked_words: 100, accepted_words: 110, refused_words: -10, disagreements: 0 },
+    { checked_words: 100.5, accepted_words: 100.5, refused_words: 0, disagreements: 0 },
+  ]) {
+    const res = evaluateArm64ThreePartGate(
+      { ...GOOD_REPORT, arm_asl_reference: badAsl },
+      { ...BASELINE, require_arm_asl: true },
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.arm_asl_status, "pending");
+  }
 });
