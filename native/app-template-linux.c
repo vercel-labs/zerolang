@@ -32,7 +32,7 @@
 #define ZL_THUNKS_BYTES      4096ULL
 #define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
 #define ZL_RODATA_MAX_BYTES  0x100000ULL  /* 1 MiB */
-#define ZL_SCRATCH_BYTES     0x40000ULL   /* 256 KiB */
+#define ZL_SCRATCH_BYTES     0x10000ULL   /* 64 KiB, the length the verifier substitutes for HostContext+48 */
 #define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
 #define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
 #define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)

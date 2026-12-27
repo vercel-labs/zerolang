@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import {
   APP_PAYLOAD_MAX_CORE_BYTES,
   HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
+  XPLAT_112K_LAYOUT,
   HOST_CONTEXT_LAYOUT,
   packAppPayloadV1,
   verifyAppPayloadV1,
@@ -407,4 +408,22 @@ test("the Linux app template writes the shared HostContext layout, with the capa
   for (const index of [3, 4, 7]) {
     assert.ok(src.includes(`ctx64[${String(index)}] = 0ULL;`), `ctx64[${String(index)}] must stay zero`);
   }
+});
+
+test("the Linux app template advertises exactly the scratch length the verifier substitutes", () => {
+  // A load of HostContext+48 is replaced with XPLAT_112K_LAYOUT.scratchBytes during verification, so
+  // a guest proves its destination buffer against that length. If the host advertises more at run
+  // time, the same guest passes verification and then has more written past its buffer than it
+  // reserved; the two numbers must be the same one.
+  const src = readFileSync(resolve(ROOT, "native/app-template-linux.c"), "utf8");
+  const match = /#define ZL_SCRATCH_BYTES\s+(0x[0-9a-fA-F]+|\d+)ULL/.exec(src);
+  assert.ok(match !== null, "the template defines ZL_SCRATCH_BYTES");
+  if (match === null) return;
+  assert.equal(
+    Number(match[1]),
+    XPLAT_112K_LAYOUT.scratchBytes,
+    "the host's advertised scratch length must equal the length the verifier substitutes",
+  );
+  assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES;"), "the template writes that length to HostContext+48");
+  assert.ok(src.includes("scratch_va, ZL_SCRATCH_BYTES, PROT_READ | PROT_WRITE"), "and maps exactly that region RW");
 });
