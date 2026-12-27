@@ -37,6 +37,8 @@ function buildStrippedGoElf(opts: {
   nonRetTrailingCc?: boolean;
   reachableTrap?: boolean;
   immEndingC3Cc?: boolean;
+  forwardCallBeforeRet?: boolean;
+  dynsymIfunc?: boolean;
 } = {}): Uint8Array {
   const arch = opts.arch ?? "x86_64";
   const isArm64 = arch === "aarch64";
@@ -65,6 +67,15 @@ function buildStrippedGoElf(opts: {
     buf[textOff + 3] = 0x01;
     buf[textOff + 4] = 0xc3;
     for (let k = 5; k < rawSpan; k++) buf[textOff + k] = 0xcc;
+  } else if (opts.forwardCallBeforeRet) {
+    // `call +0x100` (`e8 00 01 00 00`) + `ret` (`c3`) + 10 bytes `0xcc` -> forward external call MUST still trim trailing padding!
+    buf[textOff + 0] = 0xe8;
+    buf[textOff + 1] = 0x00;
+    buf[textOff + 2] = 0x01;
+    buf[textOff + 3] = 0x00;
+    buf[textOff + 4] = 0x00;
+    buf[textOff + 5] = 0xc3;
+    for (let k = 6; k < rawSpan; k++) buf[textOff + k] = 0xcc;
   } else if (opts.immEndingC3Cc) {
     // 11 NOPs + `mov eax, 0xccc30000` (`b8 00 00 c3 cc`) -> last two bytes are inside an immediate, NOT `ret; int3`!
     for (let k = 0; k < 11; k++) buf[textOff + k] = 0x90;
@@ -128,12 +139,29 @@ function buildStrippedGoElf(opts: {
     w32(buf, roOff + 0x80 + 20, 0);
   }
 
-  // .shstrtab at shstrOff: "\0.text\0.gopclntab\0.shstrtab\0"
-  const shstr = "\0.text\0.gopclntab\0.shstrtab\0";
+  // .shstrtab at shstrOff: "\0.text\0.gopclntab\0.shstrtab\0.dynsym\0.dynstr\0"
+  const shstr = "\0.text\0.gopclntab\0.shstrtab\0.dynsym\0.dynstr\0";
   for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
   const offTextName = 1;
   const offPclnName = 7;
   const offShstrName = 18;
+  const offDynsymName = 28;
+  const offDynstrName = 36;
+  const dynsymOff = 0x3500;
+  const dynstrOff = 0x3600;
+  if (opts.dynsymIfunc) {
+    // .dynstr: "\0main.SumBytes\0"
+    const ds = "\0main.SumBytes\0";
+    for (let i = 0; i < ds.length; i++) buf[dynstrOff + i] = ds.charCodeAt(i);
+    // .dynsym entry 1 (24 bytes): st_name=1, st_info=(STB_GLOBAL<<4)|STT_GNU_IFUNC(10)=0x1a, st_shndx=1, st_value=textVa, st_size=16
+    const e1 = dynsymOff + 24;
+    w32(buf, e1 + 0, 1);
+    buf[e1 + 4] = (1 << 4) | 10;
+    buf[e1 + 5] = 0;
+    w16(buf, e1 + 6, 1);
+    w64(buf, e1 + 8, textVa);
+    w64(buf, e1 + 16, rawSpan);
+  }
 
   // ELF64 header
   buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
@@ -148,7 +176,7 @@ function buildStrippedGoElf(opts: {
   w16(buf, 54, 56);
   w16(buf, 56, 2); // 2 PT_LOAD segments (RX text + RO rodata)
   w16(buf, 58, 64);
-  w16(buf, 60, 4); // 4 section headers: null, .text, .gopclntab, .shstrtab
+  w16(buf, 60, opts.dynsymIfunc ? 6 : 4);
   w16(buf, 62, 3); // e_shstrndx = 3
 
   // PT_LOAD 0: RX .text
@@ -177,6 +205,18 @@ function buildStrippedGoElf(opts: {
   const s3 = shoff + 192;
   w32(buf, s3 + 0, offShstrName); w32(buf, s3 + 4, 3); w64(buf, s3 + 8, 0);
   w64(buf, s3 + 16, 0); w64(buf, s3 + 24, shstrOff); w64(buf, s3 + 32, shstr.length);
+
+  if (opts.dynsymIfunc) {
+    // Section 4: .dynsym (SHT_DYNSYM = 11, sh_link = 5, sh_entsize = 24)
+    const s4 = shoff + 256;
+    w32(buf, s4 + 0, offDynsymName); w32(buf, s4 + 4, 11); w64(buf, s4 + 8, 0);
+    w64(buf, s4 + 16, 0); w64(buf, s4 + 24, dynsymOff); w64(buf, s4 + 32, 48);
+    w32(buf, s4 + 40, 5); w64(buf, s4 + 56, 24);
+    // Section 5: .dynstr (SHT_STRTAB = 3)
+    const s5 = shoff + 320;
+    w32(buf, s5 + 0, offDynstrName); w32(buf, s5 + 4, 3); w64(buf, s5 + 8, 0);
+    w64(buf, s5 + 16, 0); w64(buf, s5 + 24, dynstrOff); w64(buf, s5 + 32, 32);
+  }
 
   return buf;
 }
@@ -248,6 +288,27 @@ test("parseForeignElf recovers Go .gopclntab symbols on stripped x86-64 and AArc
     const s = resolveElfSymbol(immC3Cc, pImm.elf, "main.SumBytes");
     assert.equal(s.ok, true);
     if (s.ok) assert.equal(s.resolved.size, 16);
+  }
+
+  // 6. Security regression: STT_GNU_IFUNC in .dynsym MUST stay sticky when merged with .gopclntab.
+  const ifuncElf = buildStrippedGoElf({ arch: "x86_64", dynsymIfunc: true });
+  const pIfunc = parseForeignElf(ifuncElf);
+  assert.equal(pIfunc.ok, true);
+  if (pIfunc.ok) {
+    assert.equal(pIfunc.elf.sourceTable, "gopclntab");
+    const s = resolveElfSymbol(ifuncElf, pIfunc.elf, "main.SumBytes");
+    assert.equal(s.ok, false);
+    if (!s.ok) assert.equal(s.code, "elf-symbol-ifunc");
+  }
+
+  // 7. Agent Review regression (r5066359627): forward external `call +0x100; ret` MUST still trim trailing `0xcc` padding.
+  const fwdCall = buildStrippedGoElf({ arch: "x86_64", forwardCallBeforeRet: true });
+  const pFwd = parseForeignElf(fwdCall);
+  assert.equal(pFwd.ok, true);
+  if (pFwd.ok) {
+    const s = resolveElfSymbol(fwdCall, pFwd.elf, "main.SumBytes");
+    assert.equal(s.ok, true);
+    if (s.ok) assert.equal(s.resolved.size, 6);
   }
 });
 
