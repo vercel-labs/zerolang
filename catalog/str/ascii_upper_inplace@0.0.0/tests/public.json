@@ -1,0 +1,165 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": "aa55"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "len_out": 0
+      },
+      "post": {
+        "buf": "aa55"
+      }
+    },
+    {
+      "name": "all_lower",
+      "buffers": {
+        "buf": "6162636465666768696a6b6c6d6e6f707172737475767778797a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "len_out": 26
+      },
+      "post": {
+        "buf": "4142434445464748494a4b4c4d4e4f505152535455565758595a"
+      }
+    },
+    {
+      "name": "all_upper_unchanged",
+      "buffers": {
+        "buf": "4142434445464748494a4b4c4d4e4f505152535455565758595a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "len_out": 26
+      },
+      "post": {
+        "buf": "4142434445464748494a4b4c4d4e4f505152535455565758595a"
+      }
+    },
+    {
+      "name": "boundary_backtick_brace",
+      "buffers": {
+        "buf": "40415a5b60617a7b303921"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "len_out": 11
+      },
+      "post": {
+        "buf": "40415a5b60415a7b303921"
+      }
+    },
+    {
+      "name": "mixed_method",
+      "buffers": {
+        "buf": "706f7374202f4170692f7631"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "len_out": 12
+      },
+      "post": {
+        "buf": "504f5354202f4150492f5631"
+      }
+    },
+    {
+      "name": "utf8_preserved",
+      "buffers": {
+        "buf": "61c3a97ac3b6"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "len_out": 6
+      },
+      "post": {
+        "buf": "41c3a95ac3b6"
+      }
+    },
+    {
+      "name": "nul_ff_preserved",
+      "buffers": {
+        "buf": "006162ff7a00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "len_out": 6
+      },
+      "post": {
+        "buf": "004142ff5a00"
+      }
+    },
+    {
+      "name": "canary_guards",
+      "buffers": {
+        "buf": "dd48654c4c6fee"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "len_out": 5
+      },
+      "post": {
+        "buf": "dd48454c4c4fee"
+      }
+    }
+  ]
+}

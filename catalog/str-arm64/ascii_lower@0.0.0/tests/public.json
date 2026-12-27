@@ -1,0 +1,213 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "aa55",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aa55"
+      }
+    },
+    {
+      "name": "all_upper",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "4142434445464748494a4b4c4d4e4f505152535455565758595a"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "written": 26
+      },
+      "post": {
+        "dst": "6162636465666768696a6b6c6d6e6f707172737475767778797a"
+      }
+    },
+    {
+      "name": "all_lower_unchanged",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "6162636465666768696a6b6c6d6e6f707172737475767778797a"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "written": 26
+      },
+      "post": {
+        "dst": "6162636465666768696a6b6c6d6e6f707172737475767778797a"
+      }
+    },
+    {
+      "name": "boundary_at_bracket",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "40415a5b60617a7b303921"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 11
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "written": 11
+      },
+      "post": {
+        "dst": "40617a5b60617a7b303921"
+      }
+    },
+    {
+      "name": "mixed_http_header",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "436f6e74656e742d547970653a20544558542f48544d4c"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 23
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "written": 23
+      },
+      "post": {
+        "dst": "636f6e74656e742d747970653a20746578742f68746d6c"
+      }
+    },
+    {
+      "name": "utf8_non_ascii_preserved",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5",
+        "src": "41c3895ac396f09f9880"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "written": 10
+      },
+      "post": {
+        "dst": "61c3897ac396f09f9880"
+      }
+    },
+    {
+      "name": "nul_and_ff_preserved",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5",
+        "src": "004142ff5a00"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "written": 6
+      },
+      "post": {
+        "dst": "006162ff7a00"
+      }
+    },
+    {
+      "name": "unaligned_canary",
+      "buffers": {
+        "dst": "dd0000000000ee",
+        "src": "48654c4c6f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 1,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "dd68656c6c6fee"
+      }
+    }
+  ]
+}
