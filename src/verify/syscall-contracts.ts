@@ -25,20 +25,21 @@ export type SyscallRelationalSpec = {
   readonly may_block: boolean;
   readonly mutates_mappings: boolean;
   readonly spawns_thread: boolean;
+  readonly terminates_thread: boolean;
   readonly terminates_process: boolean;
 };
 
 export const SYSCALL_RELATIONAL_SPECS: Readonly<Record<string, SyscallRelationalSpec>> = {
-  read: { name: "read", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_process: false },
-  write: { name: "write", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_process: false },
-  mmap: { name: "mmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_process: false },
-  munmap: { name: "munmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_process: false },
-  mprotect: { name: "mprotect", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_process: false },
-  clone: { name: "clone", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: true, terminates_process: false },
-  futex: { name: "futex", short_io_possible: false, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_process: false },
-  seccomp: { name: "seccomp", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_process: false },
-  exit: { name: "exit", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_process: true },
-  exit_group: { name: "exit_group", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_process: true },
+  read: { name: "read", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  write: { name: "write", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  mmap: { name: "mmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  munmap: { name: "munmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  mprotect: { name: "mprotect", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  clone: { name: "clone", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: true, terminates_thread: false, terminates_process: false },
+  futex: { name: "futex", short_io_possible: false, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  seccomp: { name: "seccomp", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
+  exit: { name: "exit", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: true, terminates_process: false },
+  exit_group: { name: "exit_group", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: true, terminates_process: true },
 };
 
 export type SyscallSiteCheck = {

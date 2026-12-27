@@ -6,9 +6,13 @@ import {
   MAP_FIXED,
   MAP_FIXED_NOREPLACE,
   PROT_EXEC,
+  SYSCALL_RELATIONAL_SPECS,
 } from "../src/verify/syscall-contracts.ts";
 
 test("evaluateSyscallSites accepts safe RW mmap, read-only mprotect, and bounded read/write with short-IO premises", () => {
+  // Raw Linux `exit` terminates only the calling thread (NOT whole process), unlike `exit_group`.
+  assert.equal(SYSCALL_RELATIONAL_SPECS["exit"]!.terminates_process, false);
+  assert.equal(SYSCALL_RELATIONAL_SPECS["exit_group"]!.terminates_process, true);
   const res = evaluateSyscallSites([
     { site_id: "s0", syscall: "mmap", prot_flags: 0x3, map_flags: 0x22 },
     { site_id: "s1", syscall: "mprotect", prot_flags: 0x1 },
