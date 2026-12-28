@@ -1182,6 +1182,70 @@ function evalArm64VecExpr(state: Arm64ConcreteState, tmps: Map<number, U64Word>,
       }
       return out;
     }
+    case "vecWidenShift": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const srcElemBytes = 1 << expr.srcSize;
+      const nLanes = 8 / srcElemBytes;
+      const baseLane = expr.q === 1 ? nLanes : 0;
+      const sh = expr.shift;
+      if (expr.srcSize === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          const av = vecReadLaneU32(a, baseLane + i, 2);
+          if (expr.op === "shll") {
+            vecWriteLaneU64(out, i, { lo: 0, hi: av });
+          } else {
+            const hi = expr.op === "sshll" && (av & 0x80000000) !== 0 ? 0xffffffff : 0;
+            vecWriteLaneU64(out, i, u64Shl({ lo: av, hi }, sh));
+          }
+        }
+        return out;
+      }
+      const dstSize = (expr.srcSize + 1) as 1 | 2;
+      for (let i = 0; i < nLanes; i++) {
+        const raw = vecReadLaneU32(a, baseLane + i, expr.srcSize);
+        const ext = expr.op === "sshll" ? signExtLane32(raw, expr.srcSize) : raw;
+        vecWriteLaneU32(out, i, dstSize, (ext << sh) >>> 0);
+      }
+      return out;
+    }
+    case "vecWidenAdd": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = evalArm64VecExpr(state, tmps, expr.b);
+      if (a === null || b === null) return null;
+      const signed = expr.op === "saddl" || expr.op === "saddw";
+      const wideA = expr.op === "saddw" || expr.op === "uaddw";
+      const srcElemBytes = 1 << expr.srcSize;
+      const nLanes = 8 / srcElemBytes;
+      const baseLane = expr.q === 1 ? nLanes : 0;
+      if (expr.srcSize === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          let a64: U64Word;
+          if (wideA) {
+            a64 = vecReadLaneU64(a, i);
+          } else {
+            const al = vecReadLaneU32(a, baseLane + i, 2);
+            a64 = { lo: al, hi: signed && (al & 0x80000000) !== 0 ? 0xffffffff : 0 };
+          }
+          const bl = vecReadLaneU32(b, baseLane + i, 2);
+          const b64: U64Word = { lo: bl, hi: signed && (bl & 0x80000000) !== 0 ? 0xffffffff : 0 };
+          vecWriteLaneU64(out, i, addU64(a64, b64));
+        }
+        return out;
+      }
+      const dstSize = (expr.srcSize + 1) as 1 | 2;
+      for (let i = 0; i < nLanes; i++) {
+        const va = wideA
+          ? vecReadLaneU32(a, i, dstSize)
+          : signed
+            ? signExtLane32(vecReadLaneU32(a, baseLane + i, expr.srcSize), expr.srcSize)
+            : vecReadLaneU32(a, baseLane + i, expr.srcSize);
+        const rawB = vecReadLaneU32(b, baseLane + i, expr.srcSize);
+        const vb = signed ? signExtLane32(rawB, expr.srcSize) : rawB;
+        vecWriteLaneU32(out, i, dstSize, (va + vb) >>> 0);
+      }
+      return out;
+    }
   }
 }
 

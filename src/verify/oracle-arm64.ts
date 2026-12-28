@@ -214,6 +214,7 @@ type PatternKind =
   | "fcmp"
   | "fp_imm"
   | "neon_3same"
+  | "neon_3diff"
   | "neon_copy"
   | "neon_perm"
   | "neon_ext"
@@ -308,6 +309,7 @@ const PATTERNS: readonly PatternEntry[] = [
 
   // Advanced SIMD (NEON)
   { mask: 0x9f200400, match: 0x0e200400, kind: "neon_3same" },
+  { mask: 0x9f200c00, match: 0x0e200000, kind: "neon_3diff" },
   { mask: 0x9fe08400, match: 0x0e000400, kind: "neon_copy" },
   { mask: 0xbf208c00, match: 0x0e000800, kind: "neon_perm" },
   { mask: 0xbfe08400, match: 0x2e000000, kind: "neon_ext" },
@@ -1057,6 +1059,21 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     return failAt(bytes, offset, "unallocated neon_3same");
   }
 
+  if (kind === "neon_3diff") {
+    const opcode = (word >>> 12) & 15;
+    if (size <= 2 && (opcode === 0 || opcode === 1)) {
+      const dstArr = arrName(size + 1, 1);
+      const narrowArr = arrName(size, q);
+      if (opcode === 0) {
+        const mnem = u === 0 ? (q === 1 ? "saddl2" : "saddl") : (q === 1 ? "uaddl2" : "uaddl");
+        return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
+      }
+      const mnem = u === 0 ? (q === 1 ? "saddw2" : "saddw") : (q === 1 ? "uaddw2" : "uaddw");
+      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, dstArr) + ", " + vecArr(rm, narrowArr));
+    }
+    return failAt(bytes, offset, "unallocated neon_3diff");
+  }
+
   if (kind === "neon_copy") {
     const imm5 = (word >>> 16) & 31;
     const imm4 = (word >>> 11) & 15;
@@ -1152,6 +1169,16 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       const dstArr = arrName(size, q);
       const srcArr = arrName(size + 1, 1);
       return okInsn(bytes, offset, q === 1 ? "xtn2" : "xtn", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+    }
+    if (u === 1 && opcode === 19 && size <= 2) {
+      const dstArr = arrName(size + 1, 1);
+      const srcArr = arrName(size, q);
+      return okInsn(
+        bytes,
+        offset,
+        q === 1 ? "shll2" : "shll",
+        vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", #" + String(8 << size),
+      );
     }
     if (!(size === 3 && q === 0)) {
       const arr = arrName(size, q);
@@ -1272,6 +1299,19 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
         q === 1 ? "shrn2" : "shrn",
         vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", #" + String(2 * esize - immhb),
       );
+    }
+    if (opcode === 20 && (immh & 8) === 0) {
+      const szIdx = (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
+      const esize = 8 << szIdx;
+      const shift = immhb - esize;
+      const dstArr = arrName(szIdx + 1, 1);
+      const srcArr = arrName(szIdx, q);
+      if (shift === 0) {
+        const mnem = u === 0 ? (q === 1 ? "sxtl2" : "sxtl") : (q === 1 ? "uxtl2" : "uxtl");
+        return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+      }
+      const mnem = u === 0 ? (q === 1 ? "sshll2" : "sshll") : (q === 1 ? "ushll2" : "ushll");
+      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", #" + String(shift));
     }
     if ((immh & 8) !== 0 && q === 0) return failAt(bytes, offset, "64-bit neon_shimm requires Q=1");
     const szIdx = (immh & 8) !== 0 ? 3 : (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
