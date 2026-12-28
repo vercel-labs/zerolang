@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "bgp-arm64/socks5_is_greeting",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:8c02a2cf246dbfc844395d959d5cbb2b704d1e705fda7a0941127e63733ead59",
+    "contract.json": "sha256:de015fc6ebcdc5b0c8d439d929c274f92a6d324a5f080b69e30513eeaac5505a",
+    "intent.md": "sha256:c56697a3f659faf82c0732f428450259e185f9ff8521a9df0128196cbf33ab21",
+    "src/aarch64/socks5_is_greeting.hex": "sha256:7cbd94d08f2dc0ca48384563c5cdc3024c7bf4ad37e1a19d043666f8af5f4090",
+    "tests/public.json": "sha256:5deb202ff89d36c3ff02fedf0b2598b80a6c9bb4e10f3202a2188c18c2e93c89"
+  },
+  "bundle_digest": "sha256:3b02cf5d3435dc833dc33bc8e39a2fd7beb2020fe21e683e2368189b810511ee",
+  "tests_digest": "sha256:c3695c7142e3ab8f4bad8b63a0283466ae6e595f38cfda028f3a5f6bac33d472"
+}

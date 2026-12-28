@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ipv4_1",
+      "params": {
+        "atyp": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "domain_3",
+      "params": {
+        "atyp": 3
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "ipv6_4",
+      "params": {
+        "atyp": 4
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "invalid_0",
+      "params": {
+        "atyp": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_2",
+      "params": {
+        "atyp": 2
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_5",
+      "params": {
+        "atyp": 5
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_255",
+      "params": {
+        "atyp": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

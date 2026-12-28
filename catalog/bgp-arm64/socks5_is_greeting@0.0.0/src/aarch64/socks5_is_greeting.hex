@@ -1,0 +1,16 @@
+; bgp-arm64/socks5_is_greeting (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 3, buf[0] == 5, buf[1] >= 1, and len >= 2 + buf[1] (RFC 1928 §3 SOCKS5 greeting), else 0
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: 63 01 00 54  ; b.lo ret0
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f 14 00 71  ; cmp w2, #5
+0010: 01 01 00 54  ; b.ne ret0
+0014: 02 04 40 39  ; ldrb w2, [x0, #1]
+0018: c2 00 00 34  ; cbz w2, ret0
+001c: 42 08 00 11  ; add w2, w2, #2
+0020: 3f 00 02 eb  ; cmp x1, x2
+0024: 63 00 00 54  ; b.lo ret0
+0028: 20 00 80 d2  ; movz x0, #1
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret

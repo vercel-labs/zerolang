@@ -1,0 +1,17 @@
+; bgp/has_marker (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 19 and buf[0..16] are all 0xff (RFC 4271 §4.1 BGP-4 marker), else 0
+0000: 48 83 fe 13    ; cmp rsi, 19
+0004: 72 1c          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 8b 57 04       ; mov edx, dword ptr [rdi + 4]
+000b: 21 d0          ; and eax, edx
+000d: 8b 57 08       ; mov edx, dword ptr [rdi + 8]
+0010: 21 d0          ; and eax, edx
+0012: 8b 57 0c       ; mov edx, dword ptr [rdi + 12]
+0015: 21 d0          ; and eax, edx
+0017: 83 f8 ff       ; cmp eax, -1
+001a: 75 06          ; jne ret0
+001c: b8 01 00 00 00 ; mov eax, 1
+0021: c3             ; ret
+0022: 31 c0          ; ret0: xor eax, eax
+0024: c3             ; ret
