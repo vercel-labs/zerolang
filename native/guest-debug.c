@@ -42,6 +42,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -1206,9 +1207,12 @@ static int is_allowed_dbg_dyn_ro_path(const char *path) {
   if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
     return 1;
   }
-  if (g_dbg_guard_heap_path[0] != '\0' && strcmp(path, g_dbg_guard_heap_path) == 0) {
-    char resolved_gh[PATH_MAX];
-    return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_dbg_guard_heap_path) == 0;
+  if (g_dbg_guard_heap_path[0] != '\0') {
+    if (strcmp(path, "/libguest-guard-alloc.so") == 0) return 1;
+    if (strcmp(path, g_dbg_guard_heap_path) == 0) {
+      char resolved_gh[PATH_MAX];
+      return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_dbg_guard_heap_path) == 0;
+    }
   }
   if (!is_allowed_dbg_canonical_ro_path(path)) return 0;
   char resolved[PATH_MAX];
@@ -1376,6 +1380,25 @@ static int is_dbg_dyn_madvise_allowed(uint64_t advice) {
   }
 }
 
+static int read_dbg_tracee_bytes(pid_t pid, uint64_t addr, void *out, size_t len) {
+  if (addr == 0 || len == 0) return -1;
+  uint8_t *dst = (uint8_t *)out;
+  size_t pos = 0;
+  while (pos < len) {
+    if (pos > UINT64_MAX - addr) return -1;
+    uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
+    size_t skip = (size_t)((addr + pos) - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1L && errno != 0) return -1;
+    const uint8_t *bytes = (const uint8_t *)&word;
+    for (size_t k = skip; k < sizeof(unsigned long) && pos < len; k++) {
+      dst[pos++] = bytes[k];
+    }
+  }
+  return 0;
+}
+
 static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
                                          const int64_t *ns_tids, int ns_tid_count,
                                          int total_clones,
@@ -1453,6 +1476,16 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
       nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
 #endif
+#ifdef SYS_setsockopt
+      || nr == SYS_setsockopt || nr == SYS_getsockopt || nr == SYS_getsockname ||
+      nr == SYS_getpeername || nr == SYS_shutdown
+#endif
+#ifdef SYS_sendmmsg
+      || nr == SYS_sendmmsg
+#endif
+#ifdef SYS_recvmmsg
+      || nr == SYS_recvmmsg
+#endif
       || nr == SYS_mount || nr == SYS_umount2 || nr == SYS_pivot_root || nr == SYS_chroot
 #ifdef SYS_bpf
       || nr == SYS_bpf
@@ -1515,8 +1548,12 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       if ((arg & async_mask) != 0) return 0;
     }
   }
-  /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
-  if (nr == SYS_mmap || nr == SYS_mprotect) {
+  /* Enforce W^X on mmap, mprotect, and pkey_mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
+  if (nr == SYS_mmap || nr == SYS_mprotect
+#ifdef SYS_pkey_mprotect
+      || nr == SYS_pkey_mprotect
+#endif
+  ) {
     uint64_t prot = 0;
 #if defined(__x86_64__)
     prot = regs->rdx;
@@ -1527,6 +1564,56 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 0;
     }
   }
+#ifdef SYS_socketpair
+  if (nr == SYS_socketpair) {
+    uint64_t domain = 0, stype = 0, proto = 0;
+#if defined(__x86_64__)
+    domain = regs->rdi;
+    stype = regs->rsi;
+    proto = regs->rdx;
+#elif defined(__aarch64__)
+    domain = regs->regs[0];
+    stype = regs->regs[1];
+    proto = regs->regs[2];
+#endif
+    if (domain != (uint64_t)AF_UNIX) return 0;
+    if ((stype >> 32) != 0) return 0;
+    if (((uint32_t)stype & ~(uint32_t)(SOCK_NONBLOCK | SOCK_CLOEXEC)) != (uint32_t)SOCK_STREAM) return 0;
+    if (proto != 0) return 0;
+  }
+#endif
+#ifdef SYS_sendmsg
+  if (nr == SYS_sendmsg) {
+    if (ns_tid_count > 1) return 0;
+    uint64_t msg_ptr = 0;
+#if defined(__x86_64__)
+    msg_ptr = regs->rsi;
+#elif defined(__aarch64__)
+    msg_ptr = regs->regs[1];
+#endif
+    struct msghdr mh;
+    if (read_dbg_tracee_bytes(pid, msg_ptr, &mh, sizeof mh) != 0) return 0;
+    if (mh.msg_name != NULL || mh.msg_namelen != 0 || mh.msg_control != NULL || mh.msg_controllen != 0) {
+      return 0;
+    }
+  }
+#endif
+#ifdef SYS_arch_prctl
+  if (nr == SYS_arch_prctl) {
+    uint64_t code = 0;
+#if defined(__x86_64__)
+    code = regs->rdi;
+#endif
+    int code_ok = 0;
+    for (size_t ci = 0; ci < ALLOWED_ARCH_PRCTL_COUNT; ci++) {
+      if (code == (uint64_t)ALLOWED_ARCH_PRCTL_CODES[ci]) {
+        code_ok = 1;
+        break;
+      }
+    }
+    if (!code_ok) return 0;
+  }
+#endif
   /* Once >1 thread exists in the address space, forbid all path-pointer syscalls fail-closed
    * to prevent multi-thread path-buffer TOCTOU between PTRACE_PEEKDATA and kernel getname(). */
   if (nr == SYS_openat
@@ -1911,8 +1998,21 @@ int main(int argc, char **argv) {
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
-  int namespaces = (!allow_no_namespaces || needs_net) ? (syscall(SYS_unshare, ns_flags) == 0) : 0;
+  int namespaces = (syscall(SYS_unshare, ns_flags) == 0);
   int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
+  if (!namespaces && !allow_no_namespaces) {
+    return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
+  }
+  char dbg_root_buf[2048];
+  dbg_root_buf[0] = '\0';
+  const char *dbg_root_dir = NULL;
+  if (dynamic_pie_mode && namespaces && id_map_ok) {
+    snprintf(dbg_root_buf, sizeof dbg_root_buf, "/tmp/zerolang-dbg-root-XXXXXX");
+    if (mkdtemp(dbg_root_buf) != NULL) {
+      chmod(dbg_root_buf, 0755);
+      dbg_root_dir = dbg_root_buf;
+    }
+  }
   if (needs_net) {
     if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {
       return fail(2, "net-loopback-unavailable", "net syscalls require isolated CLONE_NEWNET loopback namespace");
@@ -2004,17 +2104,31 @@ int main(int argc, char **argv) {
       (void)setrlimit(RLIMIT_CPU, &rl);
       uint64_t dyn_as = effective_rss_bytes;
       rl.rlim_cur = rl.rlim_max = dyn_as;
-      (void)setrlimit(RLIMIT_AS, &rl);
+      if (setrlimit(RLIMIT_AS, &rl) != 0) _exit(125);
       if (stack_size > 0) {
         rl.rlim_cur = rl.rlim_max = (rlim_t)stack_size;
         (void)setrlimit(RLIMIT_STACK, &rl);
       }
       rl.rlim_cur = rl.rlim_max = nofile_limit < 64u ? 64u : nofile_limit;
       (void)setrlimit(RLIMIT_NOFILE, &rl);
+      char effective_dbg_guard_path[PATH_MAX];
+      effective_dbg_guard_path[0] = '\0';
+      if (g_dbg_guard_heap_path[0] != '\0') {
+        snprintf(effective_dbg_guard_path, sizeof effective_dbg_guard_path, "%s", g_dbg_guard_heap_path);
+      }
+      int dbg_root_ok = 0;
+      if (dbg_root_dir != NULL) {
+        if (guest_dyn_pie_enter_ro_chroot(
+                dbg_root_dir, g_dbg_guard_heap_path, effective_dbg_guard_path, sizeof effective_dbg_guard_path) == 0) {
+          dbg_root_ok = 1;
+        }
+      }
       if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(124);
       raise(SIGSTOP);
-      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + seccomp-trace before execveat. */
+      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + Landlock + seccomp-trace before execveat. */
       if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(122);
+      int dbg_fs_ok = (guest_landlock_dyn_pie_ro_libs(effective_dbg_guard_path) == 0);
+      if (!dbg_root_ok && !dbg_fs_ok) _exit(123);
       if (install_dbg_dyn_pie_arch_seccomp() != 0) _exit(125);
       char *dyn_argv[MAX_ARGV + 2];
       dyn_argv[0] = (char *)"guest";
@@ -2024,8 +2138,8 @@ int main(int argc, char **argv) {
       dyn_argv[1 + (guest_argc < MAX_ARGV ? guest_argc : MAX_ARGV)] = NULL;
       char preload_env[PATH_MAX + 16];
       char *dyn_envp[2] = {NULL, NULL};
-      if (g_dbg_guard_heap_path[0] != '\0') {
-        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", g_dbg_guard_heap_path);
+      if (effective_dbg_guard_path[0] != '\0') {
+        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", effective_dbg_guard_path);
         if (pn <= 0 || (size_t)pn >= sizeof preload_env) _exit(125);
         dyn_envp[0] = preload_env;
       }
@@ -2774,6 +2888,7 @@ int main(int argc, char **argv) {
 
   if (strcmp(outcome, "setup") == 0 && priv_meta.setup_error[0] != '\0') {
     int rc = fail(2, priv_meta.setup_error, "guest setup failed");
+    if (dbg_root_dir != NULL) rmdir(dbg_root_dir);
     free(events); free(steps); free(out_buf); free(err_buf); free(elf_buf); free(stdin_buf);
     return rc;
   }
@@ -2863,6 +2978,9 @@ int main(int argc, char **argv) {
   }
   fputs("]}\n", stdout);
 
+  if (dbg_root_dir != NULL) {
+    rmdir(dbg_root_dir);
+  }
   free(events);
   free(steps);
   free(out_buf);
