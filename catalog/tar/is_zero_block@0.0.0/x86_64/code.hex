@@ -1,0 +1,16 @@
+; tar/is_zero_block (linux-x86_64, zerolang-leaf-v1)
+; rdi = blk, rsi = len -> rax = 1 if len == 512 and all 512 bytes of blk are 0x00, else 0
+0000: 31 c9                ; xor ecx, ecx
+0002: 48 39 f1             ; loop: cmp rcx, rsi
+0005: 73 0d                ; jae ok_chk
+0007: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+000b: 85 c0                ; test eax, eax
+000d: 75 14                ; jnz fail
+000f: 48 ff c1             ; inc rcx
+0012: eb ee                ; jmp loop
+0014: 48 81 fe 00 02 00 00 ; ok_chk: cmp rsi, 512
+001b: 75 06                ; jne fail
+001d: b8 01 00 00 00       ; mov eax, 1
+0022: c3                   ; ret
+0023: 31 c0                ; fail: xor eax, eax
+0025: c3                   ; ret

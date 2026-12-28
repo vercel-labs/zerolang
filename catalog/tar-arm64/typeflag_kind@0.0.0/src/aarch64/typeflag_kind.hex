@@ -1,0 +1,23 @@
+; tar-arm64/typeflag_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tf (0..255) -> x0 = tar typeflag class: 0=unknown, 1=file ('0'/'\0'), 2=hardlink ('1'), 3=symlink ('2'), 4=char ('3'), 5=block ('4'), 6=dir ('5'), 7=fifo ('6'), 8=PAX/GNU ext ('x','g','L','K')
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: 00 02 00 54  ; b.eq ret1
+0008: 01 c0 00 51  ; sub w1, w0, #0x30
+000c: 3f 18 00 71  ; cmp w1, #6
+0010: 68 00 00 54  ; b.hi chk_ext
+0014: 20 04 00 91  ; add x0, x1, #1
+0018: c0 03 5f d6  ; ret
+001c: 1f e0 01 71  ; chk_ext: cmp w0, #0x78
+0020: 60 01 00 54  ; b.eq ret8
+0024: 1f 9c 01 71  ; cmp w0, #0x67
+0028: 20 01 00 54  ; b.eq ret8
+002c: 1f 30 01 71  ; cmp w0, #0x4c
+0030: e0 00 00 54  ; b.eq ret8
+0034: 1f 2c 01 71  ; cmp w0, #0x4b
+0038: a0 00 00 54  ; b.eq ret8
+003c: 00 00 80 d2  ; movz x0, #0
+0040: c0 03 5f d6  ; ret
+0044: 20 00 80 d2  ; ret1: movz x0, #1
+0048: c0 03 5f d6  ; ret
+004c: 00 01 80 d2  ; ret8: movz x0, #8
+0050: c0 03 5f d6  ; ret

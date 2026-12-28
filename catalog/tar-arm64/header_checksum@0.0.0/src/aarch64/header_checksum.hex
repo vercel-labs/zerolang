@@ -1,0 +1,21 @@
+; tar-arm64/header_checksum (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hdr, x1 = len -> x0 = unsigned POSIX tar 512-byte header checksum (len == 512, treating hdr[148..156) as SP 0x20), or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 42 01 00 54  ; b.hs done
+0010: 45 50 02 d1  ; sub x5, x2, #148
+0014: bf 1c 00 f1  ; cmp x5, #7
+0018: 68 00 00 54  ; b.hi load_b
+001c: 84 80 00 11  ; add w4, w4, #0x20
+0020: 03 00 00 14  ; b next
+0024: 03 68 62 38  ; load_b: ldrb w3, [x0, x2]
+0028: 84 00 03 0b  ; add w4, w4, w3
+002c: 42 04 00 91  ; next: add x2, x2, #1
+0030: f6 ff ff 17  ; b loop
+0034: 3f 00 08 f1  ; done: cmp x1, #512
+0038: 61 00 00 54  ; b.ne fail
+003c: e0 03 04 aa  ; mov x0, x4
+0040: c0 03 5f d6  ; ret
+0044: 00 00 80 92  ; fail: movn x0, #0
+0048: c0 03 5f d6  ; ret

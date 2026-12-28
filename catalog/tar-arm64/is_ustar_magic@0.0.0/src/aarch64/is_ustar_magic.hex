@@ -1,0 +1,28 @@
+; tar-arm64/is_ustar_magic (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hdr, x1 = len -> x0 = 1 if len >= 512 and hdr[257..263] is POSIX "ustar\0" or GNU "ustar ", else 0
+0000: 3f 00 08 f1  ; cmp x1, #512
+0004: e3 02 00 54  ; b.lo ret0
+0008: 02 04 44 39  ; ldrb w2, [x0, #257]
+000c: 5f d4 01 71  ; cmp w2, #0x75
+0010: 81 02 00 54  ; b.ne ret0
+0014: 02 08 44 39  ; ldrb w2, [x0, #258]
+0018: 5f cc 01 71  ; cmp w2, #0x73
+001c: 21 02 00 54  ; b.ne ret0
+0020: 02 0c 44 39  ; ldrb w2, [x0, #259]
+0024: 5f d0 01 71  ; cmp w2, #0x74
+0028: c1 01 00 54  ; b.ne ret0
+002c: 02 10 44 39  ; ldrb w2, [x0, #260]
+0030: 5f 84 01 71  ; cmp w2, #0x61
+0034: 61 01 00 54  ; b.ne ret0
+0038: 02 14 44 39  ; ldrb w2, [x0, #261]
+003c: 5f c8 01 71  ; cmp w2, #0x72
+0040: 01 01 00 54  ; b.ne ret0
+0044: 02 18 44 39  ; ldrb w2, [x0, #262]
+0048: 5f 00 00 71  ; cmp w2, #0
+004c: 60 00 00 54  ; b.eq ret1
+0050: 5f 80 00 71  ; cmp w2, #0x20
+0054: 61 00 00 54  ; b.ne ret0
+0058: 20 00 80 d2  ; ret1: movz x0, #1
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 d2  ; ret0: movz x0, #0
+0064: c0 03 5f d6  ; ret

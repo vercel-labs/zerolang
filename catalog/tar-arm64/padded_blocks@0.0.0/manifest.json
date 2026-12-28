@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tar-arm64/padded_blocks",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fedb3ac5830351dbc7f592b8d45409a07b3d45d97c46e5891fc8592a0b653801",
+    "aarch64/proof-card.md": "sha256:c2dea8d1ccee74e6b484bc413e67e27d24762a30fe8569e03dbd1cf2c1e51163",
+    "contract.json": "sha256:1321430ab7196e4deb8be020c67bc9b57f15c42651f24c11b8e465073115df77",
+    "intent.md": "sha256:49f590aecd6bbd574305c3dee28d2a416d197c8fd6fff00cb2b9dd2fc551ded0",
+    "src/aarch64/padded_blocks.hex": "sha256:2ec48a478e79513814d1b006529cee15809a24bd80a4917bc843dfac9930b26f",
+    "tests/public.json": "sha256:1b6c9994894ccbaaf592877358f338c7e0552dc0f684ffc61a93fd7e68fa5b48"
+  },
+  "bundle_digest": "sha256:f9fce8ee5492ae339ba14f927e03d5ccf126ec35ec76dddb25c4110b331dc674",
+  "tests_digest": "sha256:c89f2c61de1e5d8f558a76bb222961de14b5c6967f7f5e9c458a0f74539f1b5e"
+}

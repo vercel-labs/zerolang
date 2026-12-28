@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tar-arm64/is_ustar_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:dbe2e9e0f62b4d4e65a229493c6a171d4d4e7815f6acebfdc2e89bde3cc95445",
+    "aarch64/proof-card.md": "sha256:01b680f96dc384061c52228878ab95ac8c817a39dfbdca1d91c19139d60b59f1",
+    "contract.json": "sha256:cbdce7fa87b1dc845cd762153b24df943e421c4a2c766b74dbe194694d241fc8",
+    "intent.md": "sha256:fec475492f2e118c6cb48ef0b43f44991eebd38e2d0aed0689eb9fd936fc69b0",
+    "src/aarch64/is_ustar_magic.hex": "sha256:a7d58cc2f3839d66374c6cc6a39fc4b0eea69539e43c9100ac1ed6d8410d5368",
+    "tests/public.json": "sha256:b3351a18e18bd7c449558eea846cfbf53bd0a4fb01160e723b1ff1cd08aaf907"
+  },
+  "bundle_digest": "sha256:a941059bd255ac1fb91b62a8c6c07fff049b8cfd6f4e3b56fe1a8c4e224809b9",
+  "tests_digest": "sha256:2aa55e4b9f0b070fdc940f3f77015e65ddd040ff0ce5374c933de92950815906"
+}
