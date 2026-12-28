@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "params": {
+        "n": 0,
+        "d": 0
+      },
+      "returns": {
+        "proper": 0
+      }
+    },
+    {
+      "name": "zero_fifth",
+      "params": {
+        "n": 0,
+        "d": 5
+      },
+      "returns": {
+        "proper": 1
+      }
+    },
+    {
+      "name": "three_fifths",
+      "params": {
+        "n": 3,
+        "d": 5
+      },
+      "returns": {
+        "proper": 1
+      }
+    },
+    {
+      "name": "equal_improper",
+      "params": {
+        "n": 5,
+        "d": 5
+      },
+      "returns": {
+        "proper": 0
+      }
+    },
+    {
+      "name": "gt_improper",
+      "params": {
+        "n": 7,
+        "d": 5
+      },
+      "returns": {
+        "proper": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+; rat-arm64/is_unit_frac (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = n (u64), x1 = d (u64) -> x0 = 1 if d > 0 and n == 1 (unit fraction 1/d), else 0
+0000: a1 00 00 b4  ; cbz x1, ret0
+0004: 1f 04 00 f1  ; cmp x0, #1
+0008: 61 00 00 54  ; b.ne ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

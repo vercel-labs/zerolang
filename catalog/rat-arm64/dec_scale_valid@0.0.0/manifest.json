@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rat-arm64/dec_scale_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3dc1a2447bc3b2665cef441ffc2c4b0d8fd3e92fde7081fb69fdc07e07de1494",
+    "aarch64/proof-card.md": "sha256:78baf43a33883533c3d14df9ad01d4745088fb69a65e91d68e804da827ed2f9f",
+    "contract.json": "sha256:3919ef8f1f57a562c882acbc935f3b66e07297033e60e9dd70bab351ca8fbc8d",
+    "intent.md": "sha256:4cacc745a33c371a0bbb4ce4e8925d6a79a664c9a021e6bb13100d103e73def8",
+    "src/aarch64/dec_scale_valid.hex": "sha256:d93b1d2ecabe6956f0006bbb0601b305a2c46cc0b4d505760a54cbaff9d923c5",
+    "tests/public.json": "sha256:79b2edcdf9a1b33c3e5f7b059d521e10ba9702e6f360fe5adaea7a7efac88a69"
+  },
+  "bundle_digest": "sha256:9c249f73258a07b14a527ccfa1cec50e5ccb1f72aac60338bae1bc8b4db11d82",
+  "tests_digest": "sha256:d559807269e0e77e59964ca2d0d69ed6bb417e24ea3220614eb5968157ddc201"
+}

@@ -1,0 +1,23 @@
+; rat/cmp_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = n1, rsi = d1, rdx = n2, rcx = d2 (all u32) -> rax = 0 if d1==0 or d2==0, else 1 if n1/d1 < n2/d2, 2 if ==, 3 if >
+0000: 85 f6          ; test esi, esi
+0002: 74 21          ; je ret0
+0004: 85 c9          ; test ecx, ecx
+0006: 74 1d          ; je ret0
+0008: 89 f8          ; mov eax, edi
+000a: 89 c9          ; mov ecx, ecx
+000c: 48 0f af c1    ; imul rax, rcx
+0010: 89 d2          ; mov edx, edx
+0012: 89 f6          ; mov esi, esi
+0014: 48 0f af d6    ; imul rdx, rsi
+0018: 48 39 d0       ; cmp rax, rdx
+001b: 72 0b          ; jb ret1
+001d: 74 0f          ; je ret2
+001f: b8 03 00 00 00 ; mov eax, 3
+0024: c3             ; ret
+0025: 31 c0          ; ret0: xor eax, eax
+0027: c3             ; ret
+0028: b8 01 00 00 00 ; ret1: mov eax, 1
+002d: c3             ; ret
+002e: b8 02 00 00 00 ; ret2: mov eax, 2
+0033: c3             ; ret

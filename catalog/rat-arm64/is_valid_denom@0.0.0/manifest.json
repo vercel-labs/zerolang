@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rat-arm64/is_valid_denom",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:76ee3df5e3a97604a232a557a895dd0dbd31831202859b79f3506193db522bfb",
+    "aarch64/proof-card.md": "sha256:06c33c0592ef13ed4113a8a4069591c9650d670b95fce9f19d6a6cf24c5fd81a",
+    "contract.json": "sha256:9e19cb4ea3c7b608b5062c791ba47e5a9091c99445aab92c37ab55137d2f1e7c",
+    "intent.md": "sha256:07e36f07035b4a0fc3d60de74bc0468034923c5d11d9c22a62f097bd79fabf62",
+    "src/aarch64/is_valid_denom.hex": "sha256:adfdd198628e31c28373382959d621449d783d9b83199a1cdd9e808ac7f6b655",
+    "tests/public.json": "sha256:e52b57d193c898e2cadc7af0deb9f4245f0c7b0edbe28efcb9068c054dc59800"
+  },
+  "bundle_digest": "sha256:203ed7f573ce2be42858eec0582b92be0083d412e5799277132f206caefb23d1",
+  "tests_digest": "sha256:aceb23ded4a462f1132cc9e9966848642e0c9ed4fbf575a951aa61d5cfe21382"
+}

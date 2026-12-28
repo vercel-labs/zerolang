@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_d1",
+      "params": {
+        "n1": 1,
+        "d1": 0,
+        "n2": 1,
+        "d2": 2
+      },
+      "returns": {
+        "ord": 0
+      }
+    },
+    {
+      "name": "zero_d2",
+      "params": {
+        "n1": 1,
+        "d1": 2,
+        "n2": 1,
+        "d2": 0
+      },
+      "returns": {
+        "ord": 0
+      }
+    },
+    {
+      "name": "lt_third_half",
+      "params": {
+        "n1": 1,
+        "d1": 3,
+        "n2": 1,
+        "d2": 2
+      },
+      "returns": {
+        "ord": 1
+      }
+    },
+    {
+      "name": "eq_half",
+      "params": {
+        "n1": 1,
+        "d1": 2,
+        "n2": 2,
+        "d2": 4
+      },
+      "returns": {
+        "ord": 2
+      }
+    },
+    {
+      "name": "gt_two_thirds",
+      "params": {
+        "n1": 2,
+        "d1": 3,
+        "n2": 3,
+        "d2": 5
+      },
+      "returns": {
+        "ord": 3
+      }
+    },
+    {
+      "name": "large_u32_no_ovf",
+      "params": {
+        "n1": 4294967295,
+        "d1": 4294967294,
+        "n2": 4294967294,
+        "d2": 4294967293
+      },
+      "returns": {
+        "ord": 1
+      }
+    }
+  ]
+}

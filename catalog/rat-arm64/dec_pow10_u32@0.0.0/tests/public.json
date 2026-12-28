@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exp_0",
+      "params": {
+        "exp": 0
+      },
+      "returns": {
+        "pow10": 1
+      }
+    },
+    {
+      "name": "exp_1",
+      "params": {
+        "exp": 1
+      },
+      "returns": {
+        "pow10": 10
+      }
+    },
+    {
+      "name": "exp_3",
+      "params": {
+        "exp": 3
+      },
+      "returns": {
+        "pow10": 1000
+      }
+    },
+    {
+      "name": "exp_5",
+      "params": {
+        "exp": 5
+      },
+      "returns": {
+        "pow10": 100000
+      }
+    },
+    {
+      "name": "exp_6",
+      "params": {
+        "exp": 6
+      },
+      "returns": {
+        "pow10": 1000000
+      }
+    },
+    {
+      "name": "exp_9",
+      "params": {
+        "exp": 9
+      },
+      "returns": {
+        "pow10": 1000000000
+      }
+    },
+    {
+      "name": "exp_10_ovf",
+      "params": {
+        "exp": 10
+      },
+      "returns": {
+        "pow10": 0
+      }
+    }
+  ]
+}

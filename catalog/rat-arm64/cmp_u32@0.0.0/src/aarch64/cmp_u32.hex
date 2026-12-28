@@ -1,0 +1,21 @@
+; rat-arm64/cmp_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = n1, x1 = d1, x2 = n2, x3 = d2 (all u32) -> x0 = 0 if d1==0 or d2==0, else 1 if n1/d1 < n2/d2, 2 if ==, 3 if >
+0000: a1 01 00 34  ; cbz w1, ret0
+0004: 83 01 00 34  ; cbz w3, ret0
+0008: e0 03 00 2a  ; mov w0, w0
+000c: e3 03 03 2a  ; mov w3, w3
+0010: 04 7c 03 9b  ; mul x4, x0, x3
+0014: e2 03 02 2a  ; mov w2, w2
+0018: e1 03 01 2a  ; mov w1, w1
+001c: 45 7c 01 9b  ; mul x5, x2, x1
+0020: 9f 00 05 eb  ; cmp x4, x5
+0024: c3 00 00 54  ; b.lo ret1
+0028: e0 00 00 54  ; b.eq ret2
+002c: 60 00 80 d2  ; movz x0, #3
+0030: c0 03 5f d6  ; ret
+0034: 00 00 80 d2  ; ret0: movz x0, #0
+0038: c0 03 5f d6  ; ret
+003c: 20 00 80 d2  ; ret1: movz x0, #1
+0040: c0 03 5f d6  ; ret
+0044: 40 00 80 d2  ; ret2: movz x0, #2
+0048: c0 03 5f d6  ; ret
