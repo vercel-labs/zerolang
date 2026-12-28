@@ -1,0 +1,9 @@
+; sip/is_provisional (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if RFC 3261 §21.1 1xx provisional response code (100..199), else 0
+0000: 8d 47 9c       ; lea eax, [rdi - 100]
+0003: 83 f8 63       ; cmp eax, 99
+0006: 77 06          ; ja ret0
+0008: b8 01 00 00 00 ; mov eax, 1
+000d: c3             ; ret
+000e: 31 c0          ; ret0: xor eax, eax
+0010: c3             ; ret

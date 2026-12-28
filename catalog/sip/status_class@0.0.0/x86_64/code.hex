@@ -1,0 +1,31 @@
+; sip/status_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = RFC 3261 §21 SIP/RTSP status class (1..6 for 100..699), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 83 ff 64          ; cmp edi, 100
+0005: 72 30             ; jb ret0
+0007: 81 ff c7 00 00 00 ; cmp edi, 199
+000d: 76 2b             ; jbe ret1
+000f: 81 ff 2b 01 00 00 ; cmp edi, 299
+0015: 76 27             ; jbe ret2
+0017: 81 ff 8f 01 00 00 ; cmp edi, 399
+001d: 76 23             ; jbe ret3
+001f: 81 ff f3 01 00 00 ; cmp edi, 499
+0025: 76 1f             ; jbe ret4
+0027: 81 ff 57 02 00 00 ; cmp edi, 599
+002d: 76 1b             ; jbe ret5
+002f: 81 ff bb 02 00 00 ; cmp edi, 699
+0035: 76 17             ; jbe ret6
+0037: 31 c0             ; ret0: xor eax, eax
+0039: c3                ; ret
+003a: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+003d: c3                ; ret
+003e: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+0041: c3                ; ret
+0042: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0045: c3                ; ret
+0046: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0049: c3                ; ret
+004a: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+004d: c3                ; ret
+004e: 8d 42 06          ; ret6: lea eax, [rdx + 6]
+0051: c3                ; ret

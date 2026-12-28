@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sip/is_provisional",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e1b9838239fcb9f44b31dbba7e751d9118c94ae14b270cb52ac6bb068480600a",
+    "intent.md": "sha256:83f4ef58f5466fdb61cbcbc42dbea197762843c7181c83147494336b7c361458",
+    "tests/public.json": "sha256:a358ec83dfbbd7a10a7442a9e551f893a11ddc1800b8da5385f0e35d43d779ca",
+    "x86_64/code.hex": "sha256:22a5067980771901364e21ffde1595e2bd2ecc8a917fe35f8edf1147b58acd89",
+    "x86_64/convention.md": "sha256:04acdd3ad94788aa908483e26ec6577698b8a58096ace2d0793c562d468037c2",
+    "x86_64/proof-card.md": "sha256:12e644fcf802faf75437eca983748c05809f6c88b6dde18f55744897c6acf27b"
+  },
+  "bundle_digest": "sha256:e27d8fb9917a2b32379983a1df17a5f2d3211cea094425268e3acbcbe3ada01f",
+  "tests_digest": "sha256:bc23ab01f40b6cdcf1edd747e7157d27a898bc2eede76dc76c74d1ef8e3f93ce"
+}

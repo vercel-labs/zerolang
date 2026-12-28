@@ -1,0 +1,43 @@
+; sip/method_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 3261 SIP request method prefix (+ SP): 1="INVITE ", 2="ACK ", 3="BYE ", 4="CANCEL ", 5="OPTIONS ", else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 55          ; jb ret0
+0006: 31 d2          ; xor edx, edx
+0008: 8b 07          ; mov eax, dword ptr [rdi]
+000a: 3d 41 43 4b 20 ; cmp eax, 0x204b4341
+000f: 74 51          ; je ret2
+0011: 3d 42 59 45 20 ; cmp eax, 0x20455942
+0016: 74 4e          ; je ret3
+0018: 48 83 fe 07    ; cmp rsi, 7
+001c: 72 3d          ; jb ret0
+001e: 3d 49 4e 56 49 ; cmp eax, 0x49564e49
+0023: 75 0c          ; jne chk_can
+0025: 8b 47 03       ; mov eax, dword ptr [rdi + 3]
+0028: 3d 49 54 45 20 ; cmp eax, 0x20455449
+002d: 74 2f          ; je ret1
+002f: eb 2a          ; jmp ret0
+0031: 3d 43 41 4e 43 ; chk_can: cmp eax, 0x434e4143
+0036: 75 0c          ; jne chk_opt
+0038: 8b 47 03       ; mov eax, dword ptr [rdi + 3]
+003b: 3d 43 45 4c 20 ; cmp eax, 0x204c4543
+0040: 74 28          ; je ret4
+0042: eb 17          ; jmp ret0
+0044: 3d 4f 50 54 49 ; chk_opt: cmp eax, 0x4954504f
+0049: 75 10          ; jne ret0
+004b: 48 83 fe 08    ; cmp rsi, 8
+004f: 72 0a          ; jb ret0
+0051: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0054: 3d 4f 4e 53 20 ; cmp eax, 0x20534e4f
+0059: 74 13          ; je ret5
+005b: 31 c0          ; ret0: xor eax, eax
+005d: c3             ; ret
+005e: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+0061: c3             ; ret
+0062: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+0065: c3             ; ret
+0066: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+0069: c3             ; ret
+006a: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+006d: c3             ; ret
+006e: 8d 42 05       ; ret5: lea eax, [rdx + 5]
+0071: c3             ; ret

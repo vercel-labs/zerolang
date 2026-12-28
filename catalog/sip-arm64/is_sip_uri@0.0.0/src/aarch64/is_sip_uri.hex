@@ -1,0 +1,31 @@
+; sip-arm64/is_sip_uri (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if buf starts with ASCII case-insensitive "sip:" or "sips:" (RFC 3261 §19.1), else 0
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: 43 03 00 54  ; b.lo ret0
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 42 00 1b 32  ; orr w2, w2, #0x20
+0010: 5f cc 01 71  ; cmp w2, #0x73
+0014: c1 02 00 54  ; b.ne ret0
+0018: 02 04 40 39  ; ldrb w2, [x0, #1]
+001c: 42 00 1b 32  ; orr w2, w2, #0x20
+0020: 5f a4 01 71  ; cmp w2, #0x69
+0024: 41 02 00 54  ; b.ne ret0
+0028: 02 08 40 39  ; ldrb w2, [x0, #2]
+002c: 42 00 1b 32  ; orr w2, w2, #0x20
+0030: 5f c0 01 71  ; cmp w2, #0x70
+0034: c1 01 00 54  ; b.ne ret0
+0038: 02 0c 40 39  ; ldrb w2, [x0, #3]
+003c: 5f e8 00 71  ; cmp w2, #0x3a
+0040: 20 01 00 54  ; b.eq ret1
+0044: 42 00 1b 32  ; orr w2, w2, #0x20
+0048: 5f cc 01 71  ; cmp w2, #0x73
+004c: 01 01 00 54  ; b.ne ret0
+0050: 3f 14 00 f1  ; cmp x1, #5
+0054: c3 00 00 54  ; b.lo ret0
+0058: 02 10 40 39  ; ldrb w2, [x0, #4]
+005c: 5f e8 00 71  ; cmp w2, #0x3a
+0060: 61 00 00 54  ; b.ne ret0
+0064: 20 00 80 d2  ; ret1: movz x0, #1
+0068: c0 03 5f d6  ; ret
+006c: 00 00 80 d2  ; ret0: movz x0, #0
+0070: c0 03 5f d6  ; ret

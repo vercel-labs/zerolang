@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_7",
+      "buffers": {
+        "buf": "525453502f312e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "rtsp_1_0",
+      "buffers": {
+        "buf": "525453502f312e3020323030204f4b0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "rtsp_2_0",
+      "buffers": {
+        "buf": "525453502f322e3020323030204f4b0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "rtsp_1_1_rejected",
+      "buffers": {
+        "buf": "525453502f312e31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "sip_rejected",
+      "buffers": {
+        "buf": "5349502f322e3020323030204f4b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

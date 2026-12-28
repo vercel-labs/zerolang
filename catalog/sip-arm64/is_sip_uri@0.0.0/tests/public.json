@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "736970"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "lower_sip",
+      "buffers": {
+        "buf": "7369703a616c6963654061746c616e74612e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "upper_sips",
+      "buffers": {
+        "buf": "534950533a626f624062696c6f78692e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "mixed_sip",
+      "buffers": {
+        "buf": "5369503a754068"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "sips_no_colon",
+      "buffers": {
+        "buf": "73697073"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "http_rejected",
+      "buffers": {
+        "buf": "687474703a2f2f6578616d706c652e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

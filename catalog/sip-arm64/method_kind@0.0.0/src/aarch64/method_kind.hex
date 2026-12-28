@@ -1,0 +1,62 @@
+; sip-arm64/method_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RFC 3261 SIP request method prefix (+ SP): 1="INVITE ", 2="ACK ", 3="BYE ", 4="CANCEL ", 5="OPTIONS ", else 0
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: e3 05 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 23 68 88 52  ; movz w3, #0x4341
+0010: 63 09 a4 72  ; movk w3, #0x204b, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: c0 05 00 54  ; b.eq ret2
+001c: 43 28 8b 52  ; movz w3, #0x5942
+0020: a3 08 a4 72  ; movk w3, #0x2045, lsl #16
+0024: 5f 00 03 6b  ; cmp w2, w3
+0028: 80 05 00 54  ; b.eq ret3
+002c: 3f 1c 00 f1  ; cmp x1, #7
+0030: 83 04 00 54  ; b.lo ret0
+0034: 23 c9 89 52  ; movz w3, #0x4e49
+0038: c3 2a a9 72  ; movk w3, #0x4956, lsl #16
+003c: 5f 00 03 6b  ; cmp w2, w3
+0040: 21 01 00 54  ; b.ne chk_can
+0044: 02 08 40 79  ; ldrh w2, [x0, #4]
+0048: 83 aa 88 52  ; movz w3, #0x4554
+004c: 5f 00 03 6b  ; cmp w2, w3
+0050: 81 03 00 54  ; b.ne ret0
+0054: 02 18 40 39  ; ldrb w2, [x0, #6]
+0058: 5f 80 00 71  ; cmp w2, #0x20
+005c: 60 03 00 54  ; b.eq ret1
+0060: 18 00 00 14  ; b ret0
+0064: 63 28 88 52  ; chk_can: movz w3, #0x4143
+0068: c3 69 a8 72  ; movk w3, #0x434e, lsl #16
+006c: 5f 00 03 6b  ; cmp w2, w3
+0070: 21 01 00 54  ; b.ne chk_opt
+0074: 02 08 40 79  ; ldrh w2, [x0, #4]
+0078: a3 88 89 52  ; movz w3, #0x4c45
+007c: 5f 00 03 6b  ; cmp w2, w3
+0080: 01 02 00 54  ; b.ne ret0
+0084: 02 18 40 39  ; ldrb w2, [x0, #6]
+0088: 5f 80 00 71  ; cmp w2, #0x20
+008c: a0 02 00 54  ; b.eq ret4
+0090: 0c 00 00 14  ; b ret0
+0094: e3 09 8a 52  ; chk_opt: movz w3, #0x504f
+0098: 83 2a a9 72  ; movk w3, #0x4954, lsl #16
+009c: 5f 00 03 6b  ; cmp w2, w3
+00a0: 01 01 00 54  ; b.ne ret0
+00a4: 3f 20 00 f1  ; cmp x1, #8
+00a8: c3 00 00 54  ; b.lo ret0
+00ac: 02 04 40 b9  ; ldr w2, [x0, #4]
+00b0: e3 c9 89 52  ; movz w3, #0x4e4f
+00b4: 63 0a a4 72  ; movk w3, #0x2053, lsl #16
+00b8: 5f 00 03 6b  ; cmp w2, w3
+00bc: 60 01 00 54  ; b.eq ret5
+00c0: 00 00 80 d2  ; ret0: movz x0, #0
+00c4: c0 03 5f d6  ; ret
+00c8: 20 00 80 d2  ; ret1: movz x0, #1
+00cc: c0 03 5f d6  ; ret
+00d0: 40 00 80 d2  ; ret2: movz x0, #2
+00d4: c0 03 5f d6  ; ret
+00d8: 60 00 80 d2  ; ret3: movz x0, #3
+00dc: c0 03 5f d6  ; ret
+00e0: 80 00 80 d2  ; ret4: movz x0, #4
+00e4: c0 03 5f d6  ; ret
+00e8: a0 00 80 d2  ; ret5: movz x0, #5
+00ec: c0 03 5f d6  ; ret
