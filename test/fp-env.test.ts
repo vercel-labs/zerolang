@@ -81,6 +81,13 @@ test("checkDecodedFpEnvNoWrite catches fldenv, ldmxcsr, msr, and explicit FP con
   assert.equal(rFldenv.ok, false, "fldenv restores x87 FCW and MUST fail closed");
   if (!rFldenv.ok) assert.equal(rFldenv.code, "fp-env-control-write");
 
+  // `fnstenv`/`fstenv` masks all x87 exceptions in FCW and `fnsave`/`fsave` resets x87 FCW (`#discussion_r5069601252`).
+  for (const op of ["fnstenv", "fstenv", "fnsave", "fsave"]) {
+    const r = checkDecodedFpEnvNoWrite("linux-x86_64", [mkStub(op, []), mkStub("ret", [], "ret")]);
+    assert.equal(r.ok, false, `${op} implicitly modifies x87 FCW and MUST fail closed`);
+    if (!r.ok) assert.equal(r.code, "fp-env-control-write");
+  }
+
   const r2 = checkDecodedFpEnvNoWrite("linux-aarch64", [mkStub("msr", []), mkStub("ret", [], "ret")]);
   assert.equal(r2.ok, false);
   if (!r2.ok) assert.equal(r2.code, "fp-env-control-write");
