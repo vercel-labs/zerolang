@@ -1,0 +1,6 @@
+# utf16/is_low_surrogate@0.0.0
+
+Return `1` if `u` (`0..65535`) is an RFC 2781 UTF-16 low (trailing) surrogate code unit (`0xdc00..0xdfff`), else `0`.
+
+- ABI: `rdi = u` (`0..65535`) -> `rax = valid` (`0 | 1`).
+- Edge cases: `0xdbff`->`0`; `0xdc00`, `0xdfff` -> `1`; `0xe000` -> `0`.

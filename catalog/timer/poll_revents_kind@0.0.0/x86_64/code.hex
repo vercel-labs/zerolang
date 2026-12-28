@@ -1,0 +1,26 @@
+; timer/poll_revents_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = revents (0..65535) -> rax = highest-priority poll/epoll class: 5=POLLNVAL(0x20), 4=POLLERR(0x08), 3=POLLHUP(0x10), 1=POLLIN(0x01), 2=POLLOUT(0x04), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 89 f8    ; mov eax, edi
+0004: a8 20    ; test al, 0x20
+0006: 75 23    ; jne ret5
+0008: a8 08    ; test al, 0x08
+000a: 75 1b    ; jne ret4
+000c: a8 10    ; test al, 0x10
+000e: 75 13    ; jne ret3
+0010: a8 01    ; test al, 0x01
+0012: 75 07    ; jne ret1
+0014: a8 04    ; test al, 0x04
+0016: 75 07    ; jne ret2
+0018: 31 c0    ; ret0: xor eax, eax
+001a: c3       ; ret
+001b: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+001e: c3       ; ret
+001f: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+0022: c3       ; ret
+0023: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0026: c3       ; ret
+0027: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+002a: c3       ; ret
+002b: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+002e: c3       ; ret

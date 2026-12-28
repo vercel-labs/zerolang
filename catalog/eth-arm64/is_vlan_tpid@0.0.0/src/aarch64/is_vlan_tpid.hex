@@ -1,0 +1,12 @@
+; eth-arm64/is_vlan_tpid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = et (0..65535) -> x0 = 1 if IEEE 802.1Q (0x8100) or 802.1ad (0x88a8) VLAN TPID, else 0
+0000: 01 20 90 52  ; movz w1, #0x8100
+0004: 1f 00 01 6b  ; cmp w0, w1
+0008: 80 00 00 54  ; b.eq ret1
+000c: 01 15 91 52  ; movz w1, #0x88a8
+0010: 1f 00 01 6b  ; cmp w0, w1
+0014: 61 00 00 54  ; b.ne ret0
+0018: 20 00 80 d2  ; ret1: movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

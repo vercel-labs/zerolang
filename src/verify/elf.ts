@@ -1786,7 +1786,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   if ((image[6] as number) !== 1) {
     return refuse("elf-malformed", "the image's ELF version is not EV_CURRENT", 6, "ELF header");
   }
-  if ((image[7] as number) !== 0) {
+  if ((image[7] as number) !== 0 && (image[7] as number) !== 3) {
     return refuse("elf-malformed", "the image names an OS ABI that this profile does not define", 7, "ELF header");
   }
   if (image.length > MAX_IMAGE_BYTES) {
@@ -1873,6 +1873,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const loads: LoadSegment[] = [];
   const segments: SegmentFacts[] = [];
   let stackHeader: { at: number; flags: number } | null = null;
+  let ehFrameHeaderCount = 0;
   let propertyHeader: {
     at: number;
     flags: number;
@@ -1948,6 +1949,26 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         memorySize: pMemsz,
         align: pAlign,
       };
+      continue;
+    }
+    if (pType === PT_GNU_EH_FRAME) {
+      ehFrameHeaderCount += 1;
+      if (ehFrameHeaderCount > 1) {
+        return refuse("elf-program-header", "the image has more than one PT_GNU_EH_FRAME header", at, "program headers");
+      }
+      if (
+        (pFlags & (PF_W | PF_X)) !== 0 ||
+        pFilesz !== pMemsz ||
+        pOffset > image.length ||
+        pFilesz > image.length - pOffset
+      ) {
+        return refuse(
+          "elf-program-header",
+          "PT_GNU_EH_FRAME must be read-only, file-backed, and inside the image",
+          at,
+          "program headers",
+        );
+      }
       continue;
     }
     if (

@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "v": 0
+      },
+      "returns": {
+        "digits": 1
+      }
+    },
+    {
+      "name": "max_1",
+      "params": {
+        "v": 15
+      },
+      "returns": {
+        "digits": 1
+      }
+    },
+    {
+      "name": "min_2",
+      "params": {
+        "v": 16
+      },
+      "returns": {
+        "digits": 2
+      }
+    },
+    {
+      "name": "u32_max",
+      "params": {
+        "v": 4294967295
+      },
+      "returns": {
+        "digits": 8
+      }
+    },
+    {
+      "name": "pow2_32",
+      "params": {
+        "v": 4294967296
+      },
+      "returns": {
+        "digits": 9
+      }
+    },
+    {
+      "name": "u64_max",
+      "params": {
+        "v": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "digits": 16
+      }
+    }
+  ]
+}

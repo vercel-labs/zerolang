@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "before",
+      "params": {
+        "now": 100,
+        "deadline": 101
+      },
+      "returns": {
+        "expired": 0
+      }
+    },
+    {
+      "name": "exact",
+      "params": {
+        "now": 100,
+        "deadline": 100
+      },
+      "returns": {
+        "expired": 1
+      }
+    },
+    {
+      "name": "after",
+      "params": {
+        "now": 102,
+        "deadline": 100
+      },
+      "returns": {
+        "expired": 1
+      }
+    },
+    {
+      "name": "u64_max_gt_0",
+      "params": {
+        "now": {
+          "u64": "18446744073709551615"
+        },
+        "deadline": 0
+      },
+      "returns": {
+        "expired": 1
+      }
+    }
+  ]
+}

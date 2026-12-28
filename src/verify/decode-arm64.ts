@@ -864,12 +864,16 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
         });
       }
       if (opc === 1 && op2 === 31 && op3 === 0 && op4 === 0) {
-        return fail(
-          "opcode-not-allowed",
-          offset,
-          bytes,
-          "blr: indirect branches and calls are not allowed",
-        );
+        const reg = arm64GprName(rn, true, false);
+        return makeInsn(offset, bytes, "call_indirect", "blr", {
+          srcReg: reg,
+          readsRegs: [reg],
+          writesRegs: ["x30"],
+          opWidth: 64,
+          srcSubReg: "full64",
+          branchKind: "call",
+          branchTarget: null,
+        });
       }
       if (opc === 4 || opc === 5) {
         return fail("opcode-not-allowed", offset, bytes, "privileged return instructions are not allowed");
@@ -2929,6 +2933,64 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       writesRegs: [dst],
       opWidth: 64,
       srcWidth: 128,
+    });
+  }
+
+  // Advanced SIMD scalar two-register miscellaneous SCVTF / UCVTF (Sd, Sn / Dd, Dn):
+  // 0 1 U 11110 0 sz 10000 11101 10 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 23) === 0 &&
+    bits(word, 21, 17) === 0x10 &&
+    bits(word, 16, 12) === 29 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const sz = bit(word, 22);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src = arm64VecName(rn, prefix);
+    return makeInsn(offset, bytes, "neon_cvt", uBit === 0 ? "scvtf" : "ucvtf", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
+
+  // Advanced SIMD scalar two-register miscellaneous FCVTZS / FCVTZU (Sd, Sn / Dd, Dn):
+  // 0 1 U 11110 1 sz 10000 11011 10 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 23) === 1 &&
+    bits(word, 21, 17) === 0x10 &&
+    bits(word, 16, 12) === 27 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const sz = bit(word, 22);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src = arm64VecName(rn, prefix);
+    return makeInsn(offset, bytes, "neon_cvt", uBit === 0 ? "fcvtzs" : "fcvtzu", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
     });
   }
 

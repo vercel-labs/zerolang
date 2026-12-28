@@ -198,6 +198,7 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     entryMode: opts.entryMode ?? "core-program",
     maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
     cpuLevel: requestedCpuLevel,
+    deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 
   const coreRes = verifyCore(verifyOpts);
@@ -275,7 +276,7 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     rodata_sha256: rodataSha,
     write_safety: "proved-in-bounds",
     load_safety: "proved-in-bounds",
-    memory_spatial: "full",
+    memory_spatial: "reads-and-stores",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: computeLinuxX64TemplateDigest(),

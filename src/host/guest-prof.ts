@@ -10,6 +10,7 @@
  * - Pure statically typed TypeScript (`src/catalog/json.ts`, zero `JSON.parse`, zero `BigInt`).
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -686,8 +687,10 @@ export function runGuestProf(req: GuestProfRequest): GuestProfReply {
       stdoutCap: req.limits?.stdoutCap ?? DEFAULT_LIMITS.stdoutCap,
       stderrCap: req.limits?.stderrCap ?? DEFAULT_LIMITS.stderrCap,
     });
+    const elfSha256 = createHash("sha256").update(req.elf).digest("hex");
     const args: string[] = [
       "--elf", elfPath,
+      "--expected-code-sha256", elfSha256,
       "--stdin", stdinPath,
       "--allow-syscalls", effectiveSyscalls,
       "--timeout-ms", String(mergedLimits.timeoutMs),

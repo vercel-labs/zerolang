@@ -163,6 +163,7 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (m === "bl") return "call";
   if (m === "ret" || m === "retaa" || m === "retab") return "ret";
   if (m === "br") return "jmp_indirect";
+  if (m === "blr") return "call_indirect";
   if (m === "nop") return "nop";
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";
@@ -343,8 +344,8 @@ function decodedArm64OperandRegisters(insn: DecodedInsn): string[] {
   }
   for (let i = 0; i < insn.writesRegs.length; i++) {
     const reg = insn.writesRegs[i] as string;
-    // `bl` writes `x30` implicitly, which the oracle does not list in operands.
-    if (insn.opClass === "call" && reg === "x30") continue;
+    // `bl` / `blr` write `x30` implicitly, which the oracle does not list in operands.
+    if ((insn.opClass === "call" || insn.opClass === "call_indirect") && reg === "x30") continue;
     if (canonicalSeen.indexOf(arm64NormalizeReg(reg)) < 0) {
       names.push(reg);
       canonicalSeen.push(arm64NormalizeReg(reg));

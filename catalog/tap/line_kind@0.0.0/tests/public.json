@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "ok_line",
+      "buffers": {
+        "buf": "6f6b2031202d2061726974686d65746963"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "not_ok_line",
+      "buffers": {
+        "buf": "6e6f74206f6b2032202d206f766572666c6f77"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "plan_line",
+      "buffers": {
+        "buf": "312e2e3432"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "diag_line",
+      "buffers": {
+        "buf": "2320737562746573743a20706172736572"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "bail_line",
+      "buffers": {
+        "buf": "4261696c206f757421206469736b2066756c6c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "okay_word_rejected",
+      "buffers": {
+        "buf": "6f6b6179"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "bail_short_rejected",
+      "buffers": {
+        "buf": "4261696c206f7574"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

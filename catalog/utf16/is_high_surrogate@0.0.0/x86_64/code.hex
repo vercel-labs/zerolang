@@ -1,0 +1,9 @@
+; utf16/is_high_surrogate (linux-x86_64, zerolang-leaf-v1)
+; rdi = u (0..65535) -> rax = 1 if RFC 2781 UTF-16 high/leading surrogate (0xd800..0xdbff), else 0
+0000: 8d 87 00 28 ff ff ; lea eax, [rdi - 0xd800]
+0006: 3d ff 03 00 00    ; cmp eax, 0x03ff
+000b: 77 06             ; ja ret0
+000d: b8 01 00 00 00    ; mov eax, 1
+0012: c3                ; ret
+0013: 31 c0             ; ret0: xor eax, eax
+0015: c3                ; ret

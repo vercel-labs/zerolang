@@ -922,6 +922,7 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     allowedHostSlots: slotRes.canonicalNames,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
   if (!coreRes.ok) {
@@ -1060,7 +1061,7 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
     load_safety: "proved-in-bounds",
-    memory_spatial: "full",
+    memory_spatial: "reads-and-stores",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: templateDigest,

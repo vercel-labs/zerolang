@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "eth/is_arp_ipv4_eth",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:41b6aa11a67340340fdf69229a4e1ea445ef56afbbdbfa1f1bc3febe1bf35277",
+    "intent.md": "sha256:bfc72090f3602e6c60473ec8e597e37ce53a6d959b8d8bc11c91e33dcea6ba34",
+    "tests/public.json": "sha256:4f6322d0ea6a34c49e372bdb8460075fbb23fa36f51e0bef3cf1fddceeb089c2",
+    "x86_64/code.hex": "sha256:c88cce92e3b2920b4de8a38fb5f01f41a5410a370989876bbfa590ca6c4a4db0",
+    "x86_64/convention.md": "sha256:3c83c3621ca0a5f6489cc80796c1cd4dd59cb4c503d5fecbe425f694b67aba0b",
+    "x86_64/proof-card.md": "sha256:f049fb9e88252cafc36ef2228fa3dd8b22cdc1367ba1bc7258ff6c3fcd35877c"
+  },
+  "bundle_digest": "sha256:b0a609eea63ed28b4a4104d8e79bd158dce05d45a3314074d30e29ebf18ebd09",
+  "tests_digest": "sha256:a123e30a5ec4e856b7199e4fb592753ef908adfc423a5de370d0a16043da80e7"
+}

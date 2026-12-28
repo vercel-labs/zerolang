@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rat/is_unit_frac",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:125da1dc856672c4cb6fe9b90e55e4a573c9a7756f254c5077021a6f453cf5e0",
+    "intent.md": "sha256:94311412a568277595d35b727ab63b3bb582228c88cee4ef1c4587359d0fbfc1",
+    "tests/public.json": "sha256:bec7c011f8806a71141c2b96032ab691a4eb69c35323afaf28fd40d5330d192f",
+    "x86_64/code.hex": "sha256:79d4fce9e12d7a6df77a652a1c073629d3316bf525f4d6bc7e144d556be8279d",
+    "x86_64/convention.md": "sha256:256e840ba965c52e315d91df2960cb1eede4c913e76a7448d52cfe8192be78f9",
+    "x86_64/proof-card.md": "sha256:ed7e08647134313c935ec529b5229199f5f25044f4b5420b2f2a01619bf2c38d"
+  },
+  "bundle_digest": "sha256:e5a446ea424c6d530cb947709471b901977d5fa2909d356aff94946e06803b1c",
+  "tests_digest": "sha256:cc044d911710fbd9b70bb7fc820c0e01f7da816650e2c3941670a0e8f2d9c49d"
+}

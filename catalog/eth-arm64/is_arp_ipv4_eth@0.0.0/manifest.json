@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "eth-arm64/is_arp_ipv4_eth",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:cc2a6c9646f3cea78284f2ce086b9ea1c1b4fe9650f8a96c53a489a43147c02b",
+    "aarch64/proof-card.md": "sha256:54ffdda47077f22ebcf2cc829ce63afa97185e11a32d3ce12107b2b66df6cba9",
+    "contract.json": "sha256:1f195fd65e884b0545f445afce76bfbea82cde281ac1dd2085e143a1840bb79c",
+    "intent.md": "sha256:4181b5e4e55948e13f2a0ed9bdba755fd5a1215f22d6d55eed953d227c21089c",
+    "src/aarch64/is_arp_ipv4_eth.hex": "sha256:0a9fbeaca8e7449d4030a75c15cec0d377f5dc419d5cc8eaaaf19099d9b9d814",
+    "tests/public.json": "sha256:4f6322d0ea6a34c49e372bdb8460075fbb23fa36f51e0bef3cf1fddceeb089c2"
+  },
+  "bundle_digest": "sha256:784502646e4ad770404c5b748882185819ec4585c5ae9ebfe5e4a94a8f746331",
+  "tests_digest": "sha256:a123e30a5ec4e856b7199e4fb592753ef908adfc423a5de370d0a16043da80e7"
+}

@@ -207,3 +207,206 @@ test("CLI: verify-wasm-leaf --max-func-bytes raises cap cleanly without poisonin
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI: --max-module-bytes raises 1 MiB module cap across validate-wasm, verify-wasm-leaf, and coverage --wasm (plus --allow-unbounded-memory)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-maxmod-"));
+  const cacheDir = join(dir, "cache");
+  try {
+    // Build a valid ~1.15 MiB WASM module with unbounded memory + a trailing custom section.
+    const baseMod = Uint8Array.from(buildNoMaxMemoryModule({ minPages: 1 }));
+    const customPayload = new Uint8Array(1_150_000);
+    customPayload[0] = 3; // name len = 3 ("pad")
+    customPayload[1] = 0x70;
+    customPayload[2] = 0x61;
+    customPayload[3] = 0x64;
+    const header = [0, ...uleb(customPayload.length)];
+    const bigMod = new Uint8Array(baseMod.length + header.length + customPayload.length);
+    bigMod.set(baseMod, 0);
+    bigMod.set(header, baseMod.length);
+    bigMod.set(customPayload, baseMod.length + header.length);
+
+    const bigPath = join(dir, "big_unbounded.wasm");
+    writeFileSync(bigPath, bigMod);
+    const casesPath = join(dir, "cases.json");
+    writeFileSync(
+      casesPath,
+      JSON.stringify({ cases: [{ name: "c0", invoke: "add_u32", args: ["i32:2", "i32:3"], expect: ["i32:5"] }] }),
+    );
+
+    // 1. Default 1 MiB cap refuses across validate-wasm, verify-wasm-leaf, and coverage --wasm.
+    const defVal = runCli(["validate-wasm", "--wasm", bigPath, "--target", "wasm32-wasi", "--allow-unbounded-memory"]);
+    assert.equal(defVal.status, 1);
+    assert.equal((JSON.parse(defVal.stdout) as { code: string }).code, "module-too-large");
+
+    const defVer = runCli(["verify-wasm-leaf", "--wasm", bigPath, "--target", "wasm32-wasi", "--allow-unbounded-memory"]);
+    assert.equal(defVer.status, 1);
+    assert.equal((JSON.parse(defVer.stdout) as { code: string }).code, "module-too-large");
+
+    const defCov = runCli(["coverage", "--wasm", bigPath, "--target", "wasm32-wasi", "--cases", casesPath]);
+    assert.equal(defCov.status, 1);
+
+    // 2. Opt-in --max-module-bytes passes across validate-wasm, verify-wasm-leaf (without poisoning cache), and coverage --wasm.
+    const okVal = runCli([
+      "validate-wasm",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+    ]);
+    assert.equal(okVal.status, 0, okVal.stderr + okVal.stdout);
+    assert.equal((JSON.parse(okVal.stdout) as { ok: boolean }).ok, true);
+
+    const okVer = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+      "--cache-dir", cacheDir,
+    ]);
+    assert.equal(okVer.status, 0, okVer.stderr + okVer.stdout);
+    assert.equal((JSON.parse(okVer.stdout) as { ok: boolean }).ok, true);
+
+    const strictAfter = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--cache-dir", cacheDir,
+    ]);
+    assert.equal(strictAfter.status, 1);
+    assert.equal((JSON.parse(strictAfter.stdout) as { code: string }).code, "module-too-large");
+
+    // coverage --wasm without --allow-unbounded-memory still fails closed with memory-unbounded.
+    const covNoUnb = runCli([
+      "coverage",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--cases", casesPath,
+      "--max-module-bytes", "2097152",
+    ]);
+    assert.equal(covNoUnb.status, 1);
+    assert.equal((JSON.parse(covNoUnb.stdout) as { code: string }).code, "memory-unbounded");
+
+    // coverage --wasm with --allow-unbounded-memory + --max-module-bytes succeeds cleanly!
+    const okCov = runCli([
+      "coverage",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--cases", casesPath,
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+    ]);
+    assert.equal(okCov.status, 0, okCov.stderr + okCov.stdout);
+    assert.equal((JSON.parse(okCov.stdout) as { ok: boolean }).ok, true);
+
+    // 2b. --scope paths on both validate-wasm and verify-wasm-leaf must honor raised AND lowered --max-module-bytes!
+    const scopedValOk = runCli([
+      "validate-wasm",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedValOk.status, 0, scopedValOk.stderr + scopedValOk.stdout);
+    assert.equal((JSON.parse(scopedValOk.stdout) as { ok: boolean }).ok, true);
+
+    const scopedValSmall = runCli([
+      "validate-wasm",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "64",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedValSmall.status, 1, scopedValSmall.stderr + scopedValSmall.stdout);
+    assert.equal((JSON.parse(scopedValSmall.stdout) as { code: string }).code, "module-too-large");
+
+    const scopedVerOk = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedVerOk.status, 0, scopedVerOk.stderr + scopedVerOk.stdout);
+    assert.equal((JSON.parse(scopedVerOk.stdout) as { ok: boolean }).ok, true);
+
+    const scopedVerSmall = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "64",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedVerSmall.status, 1, scopedVerSmall.stderr + scopedVerSmall.stdout);
+    assert.equal((JSON.parse(scopedVerSmall.stdout) as { code: string }).code, "module-too-large");
+
+    // 3. Invalid --max-module-bytes bounds fail closed with usage exit 2.
+    assert.equal(runCli(["validate-wasm", "--wasm", bigPath, "--max-module-bytes", "0"]).status, 2);
+    assert.equal(runCli(["validate-wasm", "--wasm", bigPath, "--max-module-bytes", "20000000"]).status, 2);
+    assert.equal(runCli(["verify-wasm-leaf", "--wasm", bigPath, "--max-module-bytes", "0"]).status, 2);
+    assert.equal(runCli(["verify-wasm-leaf", "--wasm", bigPath, "--max-module-bytes", "20000000"]).status, 2);
+    assert.equal(runCli(["coverage", "--wasm", bigPath, "--cases", casesPath, "--max-module-bytes", "0"]).status, 2);
+    assert.equal(runCli(["coverage", "--wasm", bigPath, "--cases", casesPath, "--max-module-bytes", "20000000"]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI: coverage --wasm supports --profile (e.g. zerolang-wasm32-simd-v1 for 16-page compiler modules) and rejects unknown/mismatched profiles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-cov-prof-"));
+  try {
+    // Unbounded 16-page wasm32 module (matches default rustc/zig freestanding output; exceeds 1-page leaf-v1)
+    const mod16 = Uint8Array.from(buildNoMaxMemoryModule({ minPages: 16 }));
+    const wasmPath = join(dir, "m16.wasm");
+    const casesPath = join(dir, "cases.json");
+    writeFileSync(wasmPath, mod16);
+    writeFileSync(
+      casesPath,
+      JSON.stringify({
+        cases: [{ name: "c1", invoke: "add_u32", args: ["i32:19", "i32:23"], expect: ["i32:42"] }],
+      }),
+    );
+
+    // Default leaf-v1 profile rejects 16-page memory even with --allow-unbounded-memory
+    const defRes = runCli([
+      "coverage", "--wasm", wasmPath, "--cases", casesPath, "--target", "wasm32-core", "--allow-unbounded-memory",
+    ]);
+    assert.equal(defRes.status, 1, defRes.stderr + defRes.stdout);
+
+    // Explicit --profile zerolang-wasm32-simd-v1 (16-page ceiling) passes with 100% instruction coverage
+    const simdRes = runCli([
+      "coverage", "--wasm", wasmPath, "--cases", casesPath,
+      "--profile", "zerolang-wasm32-simd-v1", "--allow-unbounded-memory", "--format", "json",
+    ]);
+    assert.equal(simdRes.status, 0, simdRes.stderr + simdRes.stdout);
+    const report = JSON.parse(simdRes.stdout) as {
+      ok: boolean;
+      target: string;
+      summary: { instructions: { covered: number; total: number }; routines: { covered: number; total: number } };
+    };
+    assert.equal(report.ok, true);
+    assert.equal(report.target, "wasm32-core");
+    assert.equal(report.summary.routines.covered, 1);
+    assert.equal(report.summary.instructions.covered, report.summary.instructions.total);
+
+    // Negative: unknown profile and mismatched --target/--profile fail closed (exit 1)
+    assert.equal(
+      runCli(["coverage", "--wasm", wasmPath, "--cases", casesPath, "--profile", "not-a-profile"]).status,
+      1,
+    );
+    assert.equal(
+      runCli([
+        "coverage", "--wasm", wasmPath, "--cases", casesPath,
+        "--target", "wasm64-core", "--profile", "zerolang-wasm32-simd-v1", "--allow-unbounded-memory",
+      ]).status,
+      1,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

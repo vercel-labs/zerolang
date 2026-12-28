@@ -1,0 +1,4 @@
+; eth-arm64/vlan_vid_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tci (0..65535) -> x0 = 12-bit IEEE 802.1Q VLAN Identifier (tci & 0x0fff)
+0000: 00 2c 00 12  ; and w0, w0, #0x0fff
+0004: c0 03 5f d6  ; ret

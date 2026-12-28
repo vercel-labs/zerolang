@@ -72,6 +72,7 @@ import {
   buildWasmCoverageMap,
 } from "./map.ts";
 import { parseWasmFeaturesFlags } from "../wasm/types.ts";
+import { wasmProfileById } from "../wasm/targets.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
@@ -1298,6 +1299,7 @@ function runExportSubcommand(args: readonly string[]): number {
 
 function readBoundedBinaryFile(
   path: string,
+  maxBytes: number = MAX_JSON_CHARS,
 ): { ok: true; bytes: Uint8Array } | { ok: false; code: string; message: string } {
   let fd = -1;
   try {
@@ -1311,7 +1313,7 @@ function readBoundedBinaryFile(
       return { ok: false, code: "cov-raw-unreadable", message: path + " is not a regular file" };
     }
     const size = Number(st.size);
-    if (size > MAX_JSON_CHARS) {
+    if (size > maxBytes) {
       return { ok: false, code: "cov-raw-unreadable", message: path + " exceeds size limit" };
     }
     const buf = Buffer.alloc(size);
@@ -1350,7 +1352,11 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   let minRoutinesBp: number | null = null;
   let minLinesBp: number | null = null;
   let funcSelector: string | null = null;
+  let profileId: string | null = null;
+  let targetExplicit = false;
   const wasmFeatureArgs: string[] = [];
+  let allowUnboundedMemory = false;
+  let maxModuleBytes: number | null = null;
 
   let i = 0;
   while (i < args.length) {
@@ -1374,9 +1380,18 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--target needs a wasm target id");
       targetId = val;
+      targetExplicit = true;
       i += 1;
     } else if (tok.startsWith("--target=")) {
       targetId = tok.slice("--target=".length);
+      targetExplicit = true;
+    } else if (tok === "--profile") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--profile needs a wasm profile id");
+      profileId = val;
+      i += 1;
+    } else if (tok.startsWith("--profile=")) {
+      profileId = tok.slice("--profile=".length);
     } else if (tok === "--func") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--func needs a function export name or index");
@@ -1452,6 +1467,22 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       if (bp === null) return usageErr("--min-lines must be a percentage in 0..100");
       minLinesBp = bp;
       i += 1;
+    } else if (tok === "--allow-unbounded-memory") {
+      allowUnboundedMemory = true;
+    } else if (tok === "--max-module-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const n = val !== null ? parseNonNegIntFlag(val, "--max-module-bytes") : null;
+      if (n === null || n < 1 || n > 16 * 1024 * 1024) {
+        return usageErr("--max-module-bytes must be an integer between 1 and 16777216");
+      }
+      maxModuleBytes = n;
+      i += 1;
+    } else if (tok.startsWith("--max-module-bytes=")) {
+      const n = parseNonNegIntFlag(tok.slice("--max-module-bytes=".length), "--max-module-bytes");
+      if (n === null || n < 1 || n > 16 * 1024 * 1024) {
+        return usageErr("--max-module-bytes must be an integer between 1 and 16777216");
+      }
+      maxModuleBytes = n;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else if (tok === "--wasm-features") {
@@ -1474,7 +1505,7 @@ function runWasmCoverageCommand(args: readonly string[]): number {
     return usageErr("--format " + format + " requires -o <path>");
   }
 
-  const rawWasm = readBoundedBinaryFile(wasmPath);
+  const rawWasm = readBoundedBinaryFile(wasmPath, maxModuleBytes ?? MAX_JSON_CHARS);
   if (rawWasm.ok === false) return refuse(rawWasm.code, rawWasm.message);
   const rawCases = readBoundedRegularFile(casesPath);
   if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
@@ -1483,7 +1514,18 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   if (parsedFeatures.ok === false) return usageErr(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
 
-  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector);
+  if (profileId !== null && !targetExplicit) {
+    const resolvedProfile = wasmProfileById(profileId);
+    if (resolvedProfile !== null) {
+      targetId = resolvedProfile.target;
+    }
+  }
+
+  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector, {
+    allowUnboundedMemory,
+    maxModuleBytes,
+    profileId,
+  });
   if (built.ok === false) return refuse(built.code, built.message);
   const map = built.map;
 

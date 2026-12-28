@@ -1,0 +1,9 @@
+; timer/remaining_ns (linux-x86_64, zerolang-leaf-v1)
+; rdi = now (u64), rsi = deadline (u64) -> rax = saturating remaining nanoseconds (deadline - now if deadline > now, else 0)
+0000: 48 39 f7 ; cmp rdi, rsi
+0003: 73 07    ; jae ret0
+0005: 48 89 f0 ; mov rax, rsi
+0008: 48 29 f8 ; sub rax, rdi
+000b: c3       ; ret
+000c: 31 c0    ; ret0: xor eax, eax
+000e: c3       ; ret

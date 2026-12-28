@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "min_10000",
+      "params": {
+        "hi": 55296,
+        "lo": 56320
+      },
+      "returns": {
+        "cp": 65536
+      }
+    },
+    {
+      "name": "emoji_1f600",
+      "params": {
+        "hi": 55357,
+        "lo": 56832
+      },
+      "returns": {
+        "cp": 128512
+      }
+    },
+    {
+      "name": "max_10ffff",
+      "params": {
+        "hi": 56319,
+        "lo": 57343
+      },
+      "returns": {
+        "cp": 1114111
+      }
+    },
+    {
+      "name": "bad_hi",
+      "params": {
+        "hi": 55295,
+        "lo": 56320
+      },
+      "returns": {
+        "cp": -1
+      }
+    },
+    {
+      "name": "bad_lo",
+      "params": {
+        "hi": 55296,
+        "lo": 56319
+      },
+      "returns": {
+        "cp": -1
+      }
+    },
+    {
+      "name": "swapped",
+      "params": {
+        "hi": 56320,
+        "lo": 55296
+      },
+      "returns": {
+        "cp": -1
+      }
+    }
+  ]
+}

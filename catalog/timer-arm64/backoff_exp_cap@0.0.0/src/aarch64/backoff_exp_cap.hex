@@ -1,0 +1,16 @@
+; timer-arm64/backoff_exp_cap (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = base (u32), x1 = attempt (u32), x2 = cap (u32) -> x0 = overflow-safe min(base * 2^attempt, cap) (u32)
+0000: e0 03 00 2a  ; mov w0, w0
+0004: 80 01 00 34  ; cbz w0, done
+0008: e2 03 02 2a  ; mov w2, w2
+000c: 1f 00 02 6b  ; cmp w0, w2
+0010: 02 01 00 54  ; b.hs ret_cap
+0014: 3f 80 00 71  ; cmp w1, #32
+0018: c2 00 00 54  ; b.hs ret_cap
+001c: 00 20 c1 9a  ; lsl x0, x0, x1
+0020: 1f 00 02 eb  ; cmp x0, x2
+0024: 68 00 00 54  ; b.hi ret_cap
+0028: e0 03 00 2a  ; mov w0, w0
+002c: c0 03 5f d6  ; ret
+0030: e0 03 02 2a  ; ret_cap: mov w0, w2
+0034: c0 03 5f d6  ; done: ret

@@ -1,0 +1,10 @@
+; rat/is_unit_frac (linux-x86_64, zerolang-leaf-v1)
+; rdi = n (u64), rsi = d (u64) -> rax = 1 if d > 0 and n == 1 (unit fraction 1/d), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 0c          ; je ret0
+0005: 48 83 ff 01    ; cmp rdi, 1
+0009: 75 06          ; jne ret0
+000b: b8 01 00 00 00 ; mov eax, 1
+0010: c3             ; ret
+0011: 31 c0          ; ret0: xor eax, eax
+0013: c3             ; ret

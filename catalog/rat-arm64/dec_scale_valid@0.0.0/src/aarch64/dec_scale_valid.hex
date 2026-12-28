@@ -1,0 +1,8 @@
+; rat-arm64/dec_scale_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = scale (u32) -> x0 = 1 if decimal scale is in 0..38 (Decimal128 precision cap), else 0
+0000: 1f 98 00 71  ; cmp w0, #38
+0004: 68 00 00 54  ; b.hi ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret

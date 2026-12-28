@@ -1022,6 +1022,7 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 #include "guest-seccomp-guards.h"
 #include "guest-landlock.h"
 #include "guest-net.h"
+#include "guest-sha256.h"
 
 static pid_t g_relay_pid = -1;
 
@@ -7012,6 +7013,7 @@ int main(int argc, char **argv) {
   const char *safe_flush_stage = NULL, *safe_flush_dest = NULL;
   const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
   const char *dump_input_path = NULL;
+  const char *expected_code_sha256 = NULL;
   int rw_input = 0;
   guest_net_cfg net_cfg;
   memset(&net_cfg, 0, sizeof net_cfg);
@@ -7114,6 +7116,12 @@ int main(int argc, char **argv) {
     }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--expected-code-sha256") == 0) {
+      if (expected_code_sha256 != NULL || !guest_is_valid_sha256_hex(v)) {
+        return fail(2, "usage", "--expected-code-sha256 must be a single 64-char lowercase hex SHA-256");
+      }
+      expected_code_sha256 = v;
+    }
     else if (strcmp(a, "--elf-mode") == 0) {
       elf_mode_given = 1;
       if (strcmp(v, "strict") == 0) { elf_mode_static_pie = 0; elf_mode_dynamic_pie = 0; }
@@ -7485,6 +7493,12 @@ int main(int argc, char **argv) {
   if (code == NULL) return fail(2, elf_path != NULL ? "elf-unreadable" : "code-unreadable", code_label);
   if (too_large) return fail(2, elf_path != NULL ? "elf-too-large" : "code-too-large", NULL);
   if (code_len == 0) return fail(2, elf_path != NULL ? "elf-empty" : "code-empty", NULL);
+  if (expected_code_sha256 != NULL &&
+      !guest_sha256_matches_hex(code, (size_t)code_len, expected_code_sha256)) {
+    free(code);
+    return fail(1, "code-sha256-mismatch",
+                "helper private buffer SHA-256 does not match --expected-code-sha256");
+  }
   elf_image image;
   if (max_virtual_bytes_given) {
     if (max_virtual_bytes == 0 || max_virtual_bytes > MAX_VIRTUAL_BYTES) {

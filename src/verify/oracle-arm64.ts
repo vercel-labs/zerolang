@@ -224,11 +224,14 @@ type PatternKind =
   | "neon_modimm"
   | "neon_shimm"
   | "neon_scalar_addp"
+  | "neon_scalar_cvtf"
+  | "neon_scalar_fcvtz"
   | "neon_scalar_frecpe"
   | "neon_scalar_frecps"
   | "neon_ldst_multi"
   | "neon_ld1r"
-  | "br";
+  | "br"
+  | "blr";
 
 type PatternEntry = {
   mask: number;
@@ -261,6 +264,7 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0xfffff01f, match: 0xd503301f, kind: "barrier" },
   { mask: 0xfff00000, match: 0xd5300000, kind: "mrs" },
   { mask: 0xfffffc1f, match: 0xd61f0000, kind: "br" },
+  { mask: 0xfffffc1f, match: 0xd63f0000, kind: "blr" },
   { mask: 0xfffffc1f, match: 0xd65f0000, kind: "ret" },
   { mask: 0xffe0001f, match: 0xd4000001, kind: "svc" },
 
@@ -319,6 +323,8 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0x9ff80c00, match: 0x0f000400, kind: "neon_modimm" },
   { mask: 0x9f800400, match: 0x0f000400, kind: "neon_shimm" },
   { mask: 0xfffffc00, match: 0x5ef1b800, kind: "neon_scalar_addp" },
+  { mask: 0xdfbffc00, match: 0x5e21d800, kind: "neon_scalar_cvtf" },
+  { mask: 0xdfbffc00, match: 0x5ea1b800, kind: "neon_scalar_fcvtz" },
   { mask: 0xdfbffc00, match: 0x5ea1d800, kind: "neon_scalar_frecpe" },
   { mask: 0xff20fc00, match: 0x5e20fc00, kind: "neon_scalar_frecps" },
 ];
@@ -419,6 +425,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     return okInsn(bytes, offset, "mrs", gpr(rd, true, false) + ", " + formatSysreg(op0, op1, crn, crm, op2));
   }
   if (kind === "br") return okInsn(bytes, offset, "br", gpr(rn, true, false));
+  if (kind === "blr") return okInsn(bytes, offset, "blr", gpr(rn, true, false));
   if (kind === "ret") return okInsn(bytes, offset, "ret", rn === 30 ? "" : gpr(rn, true, false));
   if (kind === "svc") return okInsn(bytes, offset, "svc", "#" + hexSigned((word >>> 5) & 0xffff));
 
@@ -1267,6 +1274,18 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "neon_scalar_addp") {
     return okInsn(bytes, offset, "addp", fpReg(rd, "d") + ", " + vecArr(rn, "2d"));
+  }
+
+  if (kind === "neon_scalar_cvtf") {
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = u === 0 ? "scvtf" : "ucvtf";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
+  }
+
+  if (kind === "neon_scalar_fcvtz") {
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = u === 0 ? "fcvtzs" : "fcvtzu";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
   }
 
   if (kind === "neon_scalar_frecpe") {

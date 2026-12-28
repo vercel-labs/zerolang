@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rat/cmp_u32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:637edb3218cf122ddcd2fba72a716fcfdfd466b06c017565ed0ba7407be469ed",
+    "intent.md": "sha256:b089820825c9f54142222fdd89e38c8e6716dd9e3906a517ee205354c0f678f7",
+    "tests/public.json": "sha256:63b815e25d5a493d99ace45322e27310b9afac56754bd8c40b6b1f926a3026da",
+    "x86_64/code.hex": "sha256:f0a977bd0ea506f5124aec64f83dc56e1742ede205f97a2306f0613bd68e25b4",
+    "x86_64/convention.md": "sha256:9945864fc8916f9ca60d3ce7c4412a3e767ff695f716186a361322e91ea9d88f",
+    "x86_64/proof-card.md": "sha256:ee920ef4b081870ea5d05e908182c9654eb790714dd892cafdc57595f42f2b15"
+  },
+  "bundle_digest": "sha256:d1252d28d2378682370c1f7e28027c229478f30f3d65338a212ce04bd0ced948",
+  "tests_digest": "sha256:12558397c1bf07ec9771fc8cb2fff6ee8151019804750644079ad8f8e6087121"
+}

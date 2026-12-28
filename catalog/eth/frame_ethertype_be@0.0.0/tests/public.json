@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_13",
+      "buffers": {
+        "buf": "ffffffffffff00112233445508"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "et": -1
+      }
+    },
+    {
+      "name": "ipv4_0800",
+      "buffers": {
+        "buf": "ffffffffffff0011223344550800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "et": 2048
+      }
+    },
+    {
+      "name": "ipv6_86dd",
+      "buffers": {
+        "buf": "33330000000100112233445586dd"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "et": 34525
+      }
+    },
+    {
+      "name": "min_0600",
+      "buffers": {
+        "buf": "0000000000000000000000000600"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "et": 1536
+      }
+    },
+    {
+      "name": "below_05ff",
+      "buffers": {
+        "buf": "00000000000000000000000005ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "et": -1
+      }
+    },
+    {
+      "name": "len_1500",
+      "buffers": {
+        "buf": "00000000000000000000000005dc"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "et": -1
+      }
+    }
+  ]
+}

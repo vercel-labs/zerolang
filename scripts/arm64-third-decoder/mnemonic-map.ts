@@ -119,6 +119,7 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "bl") return "call";
   if (m === "ret" || m === "retaa" || m === "retab") return "ret";
   if (m === "br") return "jmp_indirect";
+  if (m === "blr") return "call_indirect";
   if (m === "nop") return "nop";
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";

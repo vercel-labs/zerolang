@@ -22,8 +22,8 @@ export const PORTABLE_RECEIPT_SCHEMA = "zerolang-portable-receipt-v1";
 export type CoreEntryMode = "leaf" | "core-program";
 
 export type WriteSafetyStatus = "proved-in-bounds" | "not-checked";
-export type LoadSafetyStatus = "proved-in-bounds" | "unchecked";
-export type MemorySpatialScope = "full" | "stores-only" | "none";
+export type LoadSafetyStatus = "proved-in-bounds" | "strict-all-reads" | "unchecked";
+export type MemorySpatialScope = "reads-and-stores" | "stores-only" | "none";
 
 export type LauncherPolicyKind =
   | "not-run"
@@ -421,6 +421,7 @@ export function validatePortableReceipt(
   if (
     receipt.load_safety !== undefined &&
     receipt.load_safety !== "proved-in-bounds" &&
+    receipt.load_safety !== "strict-all-reads" &&
     receipt.load_safety !== "unchecked"
   ) {
     return {
@@ -429,19 +430,21 @@ export function validatePortableReceipt(
       message: `unsupported load_safety claim: ${String(receipt.load_safety)}`,
     };
   }
-  if (receipt.load_safety === "proved-in-bounds" && receipt.write_safety !== "proved-in-bounds") {
+  const hasProvedLoads =
+    receipt.load_safety === "proved-in-bounds" || receipt.load_safety === "strict-all-reads";
+  if (hasProvedLoads && receipt.write_safety !== "proved-in-bounds") {
     return {
       ok: false,
       code: "receipt-invalid-load-safety",
-      message: "load_safety 'proved-in-bounds' requires write_safety 'proved-in-bounds'",
+      message: `load_safety '${String(receipt.load_safety)}' requires write_safety 'proved-in-bounds'`,
     };
   }
   if (receipt.memory_spatial !== undefined) {
     const expectedSpatial: MemorySpatialScope =
       receipt.write_safety !== "proved-in-bounds"
         ? "none"
-        : receipt.load_safety === "proved-in-bounds"
-          ? "full"
+        : hasProvedLoads
+          ? "reads-and-stores"
           : "stores-only";
     if (receipt.memory_spatial !== expectedSpatial) {
       return {

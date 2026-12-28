@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_lo",
+      "params": {
+        "val": 9,
+        "lo": 10,
+        "hi": 20
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "at_lo",
+      "params": {
+        "val": 10,
+        "lo": 10,
+        "hi": 20
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "at_hi",
+      "params": {
+        "val": 20,
+        "lo": 10,
+        "hi": 20
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "above_hi",
+      "params": {
+        "val": 21,
+        "lo": 10,
+        "hi": 20
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "inverted_bounds",
+      "params": {
+        "val": 15,
+        "lo": 20,
+        "hi": 10
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

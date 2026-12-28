@@ -1,0 +1,9 @@
+; tcp-arm64/is_syn_ack (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = flags (0..255) -> x0 = 1 if (flags & 0x3f) == 0x12 (SYN+ACK only, no FIN/RST/PSH/URG), else 0
+0000: 01 14 00 12  ; and w1, w0, #0x3f
+0004: 3f 48 00 71  ; cmp w1, #0x12
+0008: 61 00 00 54  ; b.ne ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "chan/ring_free",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:c00c38db75b4db6b1f5365083ac7693395711b9dfa4fd4317df1cc261cc7cdd4",
+  "code_bytes": 32,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "head",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      },
+      {
+        "reg": "rsi",
+        "name": "tail",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      },
+      {
+        "reg": "rdx",
+        "name": "cap",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "free",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -1,
+        "max": 2147483647
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "flags"
+    ],
+    "preserves": [
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

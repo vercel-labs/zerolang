@@ -1,0 +1,20 @@
+; fmt-arm64/radix_digit_val (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255), x1 = radix (0..255) -> x0 = digit value (0..35, < radix) for radix in 2..36, else -1
+0000: 3f 08 00 71  ; cmp w1, #2
+0004: e3 01 00 54  ; b.lo fail
+0008: 3f 90 00 71  ; cmp w1, #36
+000c: a8 01 00 54  ; b.hi fail
+0010: 02 c0 00 51  ; sub w2, w0, #0x30
+0014: 5f 24 00 71  ; cmp w2, #9
+0018: c9 00 00 54  ; b.ls chk_rad
+001c: 02 00 1b 32  ; orr w2, w0, #0x20
+0020: 42 84 01 51  ; sub w2, w2, #0x61
+0024: 5f 64 00 71  ; cmp w2, #25
+0028: c8 00 00 54  ; b.hi fail
+002c: 42 28 00 11  ; add w2, w2, #10
+0030: 5f 00 01 6b  ; chk_rad: cmp w2, w1
+0034: 62 00 00 54  ; b.hs fail
+0038: e0 03 02 aa  ; mov x0, x2
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 92  ; fail: movn x0, #0
+0044: c0 03 5f d6  ; ret

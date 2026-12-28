@@ -1,0 +1,66 @@
+; fmt-arm64/is_float_special (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = IEEE 754 ASCII special float class (optional '+'/'-', case-insensitive): 1=inf/infinity, 2=nan, else 0
+0000: c1 07 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 5f ac 00 71  ; cmp w2, #0x2b
+000c: 60 00 00 54  ; b.eq strip
+0010: 5f b4 00 71  ; cmp w2, #0x2d
+0014: 61 00 00 54  ; b.ne body
+0018: 00 04 00 91  ; strip: add x0, x0, #1
+001c: 21 04 00 d1  ; sub x1, x1, #1
+0020: 3f 0c 00 f1  ; body: cmp x1, #3
+0024: a3 06 00 54  ; b.lo ret0
+0028: 02 00 40 39  ; ldrb w2, [x0, #0]
+002c: 42 00 1b 32  ; orr w2, w2, #0x20
+0030: 5f a4 01 71  ; cmp w2, #0x69
+0034: 61 04 00 54  ; b.ne chk_nan
+0038: 02 04 40 39  ; ldrb w2, [x0, #1]
+003c: 42 00 1b 32  ; orr w2, w2, #0x20
+0040: 5f b8 01 71  ; cmp w2, #0x6e
+0044: a1 05 00 54  ; b.ne ret0
+0048: 02 08 40 39  ; ldrb w2, [x0, #2]
+004c: 42 00 1b 32  ; orr w2, w2, #0x20
+0050: 5f 98 01 71  ; cmp w2, #0x66
+0054: 21 05 00 54  ; b.ne ret0
+0058: 3f 0c 00 f1  ; cmp x1, #3
+005c: e0 02 00 54  ; b.eq ret1
+0060: 3f 20 00 f1  ; cmp x1, #8
+0064: a1 04 00 54  ; b.ne ret0
+0068: 02 0c 40 39  ; ldrb w2, [x0, #3]
+006c: 42 00 1b 32  ; orr w2, w2, #0x20
+0070: 5f a4 01 71  ; cmp w2, #0x69
+0074: 21 04 00 54  ; b.ne ret0
+0078: 02 10 40 39  ; ldrb w2, [x0, #4]
+007c: 42 00 1b 32  ; orr w2, w2, #0x20
+0080: 5f b8 01 71  ; cmp w2, #0x6e
+0084: a1 03 00 54  ; b.ne ret0
+0088: 02 14 40 39  ; ldrb w2, [x0, #5]
+008c: 42 00 1b 32  ; orr w2, w2, #0x20
+0090: 5f a4 01 71  ; cmp w2, #0x69
+0094: 21 03 00 54  ; b.ne ret0
+0098: 02 18 40 39  ; ldrb w2, [x0, #6]
+009c: 42 00 1b 32  ; orr w2, w2, #0x20
+00a0: 5f d0 01 71  ; cmp w2, #0x74
+00a4: a1 02 00 54  ; b.ne ret0
+00a8: 02 1c 40 39  ; ldrb w2, [x0, #7]
+00ac: 42 00 1b 32  ; orr w2, w2, #0x20
+00b0: 5f e4 01 71  ; cmp w2, #0x79
+00b4: 21 02 00 54  ; b.ne ret0
+00b8: 20 00 80 d2  ; ret1: movz x0, #1
+00bc: c0 03 5f d6  ; ret
+00c0: 5f b8 01 71  ; chk_nan: cmp w2, #0x6e
+00c4: a1 01 00 54  ; b.ne ret0
+00c8: 3f 0c 00 f1  ; cmp x1, #3
+00cc: 61 01 00 54  ; b.ne ret0
+00d0: 02 04 40 39  ; ldrb w2, [x0, #1]
+00d4: 42 00 1b 32  ; orr w2, w2, #0x20
+00d8: 5f 84 01 71  ; cmp w2, #0x61
+00dc: e1 00 00 54  ; b.ne ret0
+00e0: 02 08 40 39  ; ldrb w2, [x0, #2]
+00e4: 42 00 1b 32  ; orr w2, w2, #0x20
+00e8: 5f b8 01 71  ; cmp w2, #0x6e
+00ec: 61 00 00 54  ; b.ne ret0
+00f0: 40 00 80 d2  ; movz x0, #2
+00f4: c0 03 5f d6  ; ret
+00f8: 00 00 80 d2  ; ret0: movz x0, #0
+00fc: c0 03 5f d6  ; ret

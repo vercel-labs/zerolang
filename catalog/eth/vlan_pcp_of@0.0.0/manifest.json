@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "eth/vlan_pcp_of",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7727b5063613ff810e07be2daf420d2f612ca3427ef80aa4611fdced33bd816b",
+    "intent.md": "sha256:e9c7aca186caddf1b16d90a69463e9cc669496524512312434a2ec3e479bf703",
+    "tests/public.json": "sha256:526d3504e1f2460baa05dc301c062f8b59ed021f3f945e6837ed5df10fc3fcfd",
+    "x86_64/code.hex": "sha256:f8c46b9851e22d4e4706467893ec614abb86140056f5ab0ce987f209266083aa",
+    "x86_64/convention.md": "sha256:8d366a982a3041b81d1c955e9beef962cc0ddb4b4d7fc6a507279713cddf7080",
+    "x86_64/proof-card.md": "sha256:a3929a6449339e7ad5743a494fe024e2be99ca52a922822389f5bca4b40b981b"
+  },
+  "bundle_digest": "sha256:8da9b484306821eb0ba0851adfd298ae9ee8eed3f07044f96318952a83d81a15",
+  "tests_digest": "sha256:810a4568570968a9d676ef212b852326f252bf11485c0763dcbca79359f233a9"
+}

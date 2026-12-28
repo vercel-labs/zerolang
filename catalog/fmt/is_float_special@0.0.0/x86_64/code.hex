@@ -1,0 +1,48 @@
+; fmt/is_float_special (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = IEEE 754 ASCII special float class (optional '+'/'-', case-insensitive): 1=inf/infinity, 2=nan, else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 76          ; jb ret0
+0006: 31 d2          ; xor edx, edx
+0008: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000b: 3c 2b          ; cmp al, 0x2b
+000d: 74 04          ; je strip
+000f: 3c 2d          ; cmp al, 0x2d
+0011: 75 0c          ; jne body
+0013: 48 ff c7       ; strip: inc rdi
+0016: 48 ff ce       ; dec rsi
+0019: 48 83 fe 03    ; cmp rsi, 3
+001d: 72 5d          ; jb ret0
+001f: 0f b7 07       ; body: movzx eax, word ptr [rdi]
+0022: 0d 20 20 00 00 ; or eax, 0x2020
+0027: 3d 69 6e 00 00 ; cmp eax, 0x6e69
+002c: 75 33          ; jne chk_nan
+002e: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0032: 0c 20          ; or al, 0x20
+0034: 3c 66          ; cmp al, 0x66
+0036: 75 44          ; jne ret0
+0038: 48 83 fe 03    ; cmp rsi, 3
+003c: 74 1f          ; je ret1
+003e: 48 83 fe 08    ; cmp rsi, 8
+0042: 75 38          ; jne ret0
+0044: 8b 47 03       ; mov eax, dword ptr [rdi + 3]
+0047: 0d 20 20 20 20 ; or eax, 0x20202020
+004c: 3d 69 6e 69 74 ; cmp eax, 0x74696e69
+0051: 75 29          ; jne ret0
+0053: 0f b6 47 07    ; movzx eax, byte ptr [rdi + 7]
+0057: 0c 20          ; or al, 0x20
+0059: 3c 79          ; cmp al, 0x79
+005b: 75 1f          ; jne ret0
+005d: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+0060: c3             ; ret
+0061: 3d 6e 61 00 00 ; chk_nan: cmp eax, 0x616e
+0066: 75 14          ; jne ret0
+0068: 48 83 fe 03    ; cmp rsi, 3
+006c: 75 0e          ; jne ret0
+006e: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0072: 0c 20          ; or al, 0x20
+0074: 3c 6e          ; cmp al, 0x6e
+0076: 75 04          ; jne ret0
+0078: 8d 42 02       ; lea eax, [rdx + 2]
+007b: c3             ; ret
+007c: 31 c0          ; ret0: xor eax, eax
+007e: c3             ; ret

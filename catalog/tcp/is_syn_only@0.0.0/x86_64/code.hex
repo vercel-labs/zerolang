@@ -1,0 +1,10 @@
+; tcp/is_syn_only (linux-x86_64, zerolang-leaf-v1)
+; rdi = flags (0..255) -> rax = 1 if (flags & 0x3f) == 0x02 (SYN only, no FIN/RST/PSH/ACK/URG), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 e0 3f       ; and eax, 0x3f
+0005: 83 f8 02       ; cmp eax, 2
+0008: 75 06          ; jne ret0
+000a: b8 01 00 00 00 ; mov eax, 1
+000f: c3             ; ret
+0010: 31 c0          ; ret0: xor eax, eax
+0012: c3             ; ret

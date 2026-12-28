@@ -1,0 +1,10 @@
+; utf16-arm64/is_high_surrogate (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = u (0..65535) -> x0 = 1 if RFC 2781 UTF-16 high/leading surrogate (0xd800..0xdbff), else 0
+0000: 01 00 9b 52  ; movz w1, #0xd800
+0004: 01 00 01 4b  ; sub w1, w0, w1
+0008: 3f fc 0f 71  ; cmp w1, #0x3ff
+000c: 68 00 00 54  ; b.hi ret0
+0010: 20 00 80 d2  ; movz x0, #1
+0014: c0 03 5f d6  ; ret
+0018: 00 00 80 d2  ; ret0: movz x0, #0
+001c: c0 03 5f d6  ; ret

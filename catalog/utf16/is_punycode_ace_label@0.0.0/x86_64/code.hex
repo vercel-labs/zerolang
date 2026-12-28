@@ -1,0 +1,21 @@
+; utf16/is_punycode_ace_label (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if 4 <= len <= 63 and ASCII case-insensitive buf[0..4] == "xn--" (RFC 5890 IDNA ACE label), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 2a          ; jb ret0
+0006: 48 83 fe 3f    ; cmp rsi, 63
+000a: 77 24          ; ja ret0
+000c: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000f: 0c 20          ; or al, 0x20
+0011: 3c 78          ; cmp al, 0x78
+0013: 75 1b          ; jne ret0
+0015: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0019: 0c 20          ; or al, 0x20
+001b: 3c 6e          ; cmp al, 0x6e
+001d: 75 11          ; jne ret0
+001f: 0f b7 47 02    ; movzx eax, word ptr [rdi + 2]
+0023: 3d 2d 2d 00 00 ; cmp eax, 0x2d2d
+0028: 75 06          ; jne ret0
+002a: b8 01 00 00 00 ; mov eax, 1
+002f: c3             ; ret
+0030: 31 c0          ; ret0: xor eax, eax
+0032: c3             ; ret

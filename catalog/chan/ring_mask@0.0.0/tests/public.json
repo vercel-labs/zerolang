@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_invalid",
+      "params": {
+        "cap": 0
+      },
+      "returns": {
+        "mask": -1
+      }
+    },
+    {
+      "name": "cap_1",
+      "params": {
+        "cap": 1
+      },
+      "returns": {
+        "mask": 0
+      }
+    },
+    {
+      "name": "cap_64",
+      "params": {
+        "cap": 64
+      },
+      "returns": {
+        "mask": 63
+      }
+    },
+    {
+      "name": "non_pow2_3",
+      "params": {
+        "cap": 3
+      },
+      "returns": {
+        "mask": -1
+      }
+    },
+    {
+      "name": "max_pow2",
+      "params": {
+        "cap": 2147483648
+      },
+      "returns": {
+        "mask": 2147483647
+      }
+    },
+    {
+      "name": "above_max",
+      "params": {
+        "cap": 2147483649
+      },
+      "returns": {
+        "mask": -1
+      }
+    }
+  ]
+}

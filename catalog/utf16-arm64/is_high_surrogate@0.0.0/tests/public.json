@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_d7ff",
+      "params": {
+        "u": 55295
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "min_d800",
+      "params": {
+        "u": 55296
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "max_dbff",
+      "params": {
+        "u": 56319
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "low_dc00",
+      "params": {
+        "u": 56320
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

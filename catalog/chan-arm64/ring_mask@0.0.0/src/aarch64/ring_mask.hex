@@ -1,0 +1,12 @@
+; chan-arm64/ring_mask (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cap (u32) -> x0 = cap - 1 (0..0x7fffffff) if cap is a power of two in 1..0x80000000, else -1
+0000: 00 01 00 34  ; cbz w0, fail
+0004: 01 04 00 51  ; sub w1, w0, #1
+0008: 3f 00 01 72  ; tst w1, #0x80000000
+000c: a1 00 00 54  ; b.ne fail
+0010: 1f 00 01 6a  ; tst w0, w1
+0014: 61 00 00 54  ; b.ne fail
+0018: 20 78 00 12  ; and w0, w1, #0x7fffffff
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 92  ; fail: movn x0, #0
+0024: c0 03 5f d6  ; ret

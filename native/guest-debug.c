@@ -419,6 +419,7 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 #include "guest-seccomp-guards.h"
 #include "guest-landlock.h"
 #include "guest-net.h"
+#include "guest-sha256.h"
 
 /* T5 networking syscalls (exact match to guest-exec.c). */
 static int is_net_syscall(int nr) {
@@ -1851,6 +1852,7 @@ int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
 
   const char *elf_path = NULL;
+  const char *expected_code_sha256 = NULL;
   const char *stdin_path = NULL;
   const char *syscalls_spec = "elf-static";
   const char *guest_argv[MAX_ARGV];
@@ -1896,6 +1898,12 @@ int main(int argc, char **argv) {
     if (i + 1 >= argc) return fail(2, "usage", a);
     const char *v = argv[++i];
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--expected-code-sha256") == 0) {
+      if (expected_code_sha256 != NULL || !guest_is_valid_sha256_hex(v)) {
+        return fail(2, "usage", "--expected-code-sha256 must be a single 64-char lowercase hex SHA-256");
+      }
+      expected_code_sha256 = v;
+    }
     else if (strcmp(a, "--elf-mode") == 0) {
       if (strcmp(v, "strict") == 0 || strcmp(v, "static-pie") == 0) dynamic_pie_mode = 0;
       else if (strcmp(v, "dynamic-pie") == 0) dynamic_pie_mode = 1;
@@ -2062,6 +2070,12 @@ int main(int argc, char **argv) {
   size_t elf_len = 0;
   if (read_regular_file_bounded(elf_path, MAX_ELF_BYTES, &elf_buf, &elf_len) != 0) {
     return fail(2, "elf-unreadable", elf_path);
+  }
+  if (expected_code_sha256 != NULL &&
+      !guest_sha256_matches_hex(elf_buf, elf_len, expected_code_sha256)) {
+    free(elf_buf);
+    return fail(1, "code-sha256-mismatch",
+                "helper private buffer SHA-256 does not match --expected-code-sha256");
   }
 
   uint8_t *stdin_buf = NULL;

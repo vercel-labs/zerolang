@@ -24,6 +24,7 @@ import {
   decodeArm64Leaf,
   type DecodedInsn,
 } from "../src/verify/decode-arm64.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
 import {
   ARM64_FORBIDDEN_REGS,
   ARM64_TRAP_BYTES,
@@ -403,7 +404,7 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
 
   // Group 2: Branches, Exception Generation, System
   { group: "branch:cond", label: "bc.cond (bit 4 = 1)", word: 0x54000010, code: "opcode-not-allowed" },
-  { group: "branch:reg", label: "blr x0 (indirect call)", word: 0xd63f0000, code: "opcode-not-allowed" },
+  { group: "branch:reg", label: "blraa x0, x1 (authenticated indirect call)", word: 0xd73f0801, code: "undecodable" },
   { group: "branch:reg", label: "eret (privileged)", word: 0xd69f03e0, code: "opcode-not-allowed" },
   { group: "branch:exc", label: "brk #0 trap padding", word: ARM64_TRAP_WORD, code: "opcode-not-allowed" },
   { group: "branch:exc", label: "brk #1 trap", word: 0xd4200020, code: "opcode-not-allowed" },
@@ -482,7 +483,7 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:shimm", label: "64-bit shl 1d (immh=8, Q=0)", word: 0x0f475420, code: "undecodable" },
   { group: "neon:shimm", label: "shimm unallocated opcode=15", word: 0x4f0b7c20, code: "undecodable" },
   { group: "neon:scalar", label: "scalar frecps with U=1 (unallocated)", word: 0x7e21fc02, code: "undecodable" },
-  { group: "neon:scalar", label: "scalar frecpe with hiSize=0 (unallocated)", word: 0x5e21d820, code: "undecodable" },
+  { group: "neon:scalar", label: "scalar two-reg misc hiSize=0 opcode=31 (unallocated)", word: 0x5e21f820, code: "undecodable" },
   { group: "neon:widen", label: "sshll immh=8 (64-bit unallocated)", word: 0x0f40a420, code: "undecodable" },
   { group: "neon:widen", label: "ushll2 immh=8 (64-bit unallocated)", word: 0x6f40a420, code: "undecodable" },
   { group: "neon:widen", label: "shll reserved size=3, Q=0", word: 0x2ee13820, code: "undecodable" },
@@ -1032,3 +1033,74 @@ test(
     }
   },
 );
+
+test("AArch64 blr decodes cleanly with primary+oracle parity while strict verifier profiles keep refusing it fail-closed", () => {
+  // blr x0 (0xd63f0000), blr x16 (0xd63f0200), ret (0xd65f03c0)
+  const seq = wordsToBytes([0xd63f0000, 0xd63f0200, 0xd65f03c0]);
+  const dec = decodeArm64Leaf(seq);
+  assert.equal(dec.ok, true, dec.ok ? "" : dec.message);
+  if (dec.ok) {
+    assert.deepEqual(
+      dec.insns.map((i) => `${i.opClass}:${i.opName}:${i.srcReg ?? ""}`),
+      ["call_indirect:blr:x0", "call_indirect:blr:x16", "ret:ret:x30"],
+    );
+    assert.deepEqual(dec.insns[0]!.writesRegs, ["x30"]);
+    assert.equal(dec.insns[0]!.branchKind, "call");
+    assert.equal(dec.insns[0]!.branchTarget, null);
+    const cc = crossCheckArm64(seq, dec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : JSON.stringify(cc.disagreements));
+  }
+  const v = verifyLeaf(seq, LEAF_ARM64_PROFILE);
+  assert.equal(v.ok, false, "strict AArch64 leaf profile must continue refusing blr fail-closed");
+  if (!v.ok) {
+    assert.equal(v.code, "opcode-not-allowed");
+  }
+  const vn = verifyLeaf(seq, NEON_ARM64_PROFILE);
+  assert.equal(vn.ok, false, "AArch64 NEON profile must continue refusing blr fail-closed");
+  if (!vn.ok) {
+    assert.equal(vn.code, "opcode-not-allowed");
+  }
+});
+
+test("AArch64 scalar Advanced SIMD scvtf/ucvtf/fcvtzs/fcvtzu decode with dual-decoder parity while leaf profile refuses them", () => {
+  // scvtf s0, s1 (0x5e21d820), scvtf d0, d0 (0x5e61d800),
+  // ucvtf s2, s3 (0x7e21d862), ucvtf d4, d5 (0x7e61d8a4),
+  // fcvtzs s6, s7 (0x5ea1b8e6), fcvtzs d8, d9 (0x5ee1b928),
+  // fcvtzu s10, s11 (0x7ea1b96a), fcvtzu d12, d13 (0x7ee1b9ac), ret (0xd65f03c0)
+  const seq = wordsToBytes([
+    0x5e21d820,
+    0x5e61d800,
+    0x7e21d862,
+    0x7e61d8a4,
+    0x5ea1b8e6,
+    0x5ee1b928,
+    0x7ea1b96a,
+    0x7ee1b9ac,
+    0xd65f03c0,
+  ]);
+  const dec = decodeArm64Leaf(seq);
+  assert.equal(dec.ok, true, dec.ok ? "" : dec.message);
+  if (dec.ok) {
+    assert.deepEqual(
+      dec.insns.map((i) => `${i.opClass}:${i.opName}:${i.dstReg ?? ""}:${i.srcReg ?? ""}`),
+      [
+        "neon_cvt:scvtf:s0:s1",
+        "neon_cvt:scvtf:d0:d0",
+        "neon_cvt:ucvtf:s2:s3",
+        "neon_cvt:ucvtf:d4:d5",
+        "neon_cvt:fcvtzs:s6:s7",
+        "neon_cvt:fcvtzs:d8:d9",
+        "neon_cvt:fcvtzu:s10:s11",
+        "neon_cvt:fcvtzu:d12:d13",
+        "ret:ret::x30",
+      ],
+    );
+    const cc = crossCheckArm64(seq, dec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : JSON.stringify(cc.disagreements));
+  }
+  const v = verifyLeaf(seq, LEAF_ARM64_PROFILE);
+  assert.equal(v.ok, false, "strict AArch64 leaf profile must refuse scalar neon_cvt fail-closed");
+  if (!v.ok) {
+    assert.equal(v.code, "opcode-not-allowed");
+  }
+});

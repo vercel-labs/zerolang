@@ -1,0 +1,7 @@
+; rat-arm64/is_valid_denom (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = d (u64) -> x0 = 1 if rational denominator d != 0, else 0
+0000: 60 00 00 b4  ; cbz x0, ret0
+0004: 20 00 80 d2  ; movz x0, #1
+0008: c0 03 5f d6  ; ret
+000c: 00 00 80 d2  ; ret0: movz x0, #0
+0010: c0 03 5f d6  ; ret

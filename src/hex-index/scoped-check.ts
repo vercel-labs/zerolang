@@ -64,6 +64,7 @@ import {
   wasmProfileById,
 } from "../wasm/targets.ts";
 import {
+  WASM_HARD_MAX_MODULE_BYTES,
   WASM_MAX_MODULE_BYTES,
   hasAnyWasmFeature,
   parseWasmFeaturesFromArgv,
@@ -1045,6 +1046,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const workerOnly = hasFlagToken(args, "--worker-only");
   const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
   const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
+  const maxModuleBytesArg = findFlagValue(args, "--max-module-bytes");
   const hostImportsFile = findFlagValue(args, "--host-imports-file");
   const ptrAlignArg = findFlagValue(args, "--ptr-align");
   const patchMode = hasFlagToken(args, "--patch-mode");
@@ -1070,6 +1072,15 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     const resolved = wasmProfileById(profileArg);
     if (resolved === null) return usageResult(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
+  }
+  if (maxModuleBytesArg !== null) {
+    const parsedMaxMod = /^\d+$/.test(maxModuleBytesArg) ? Number(maxModuleBytesArg) : NaN;
+    if (!Number.isSafeInteger(parsedMaxMod) || parsedMaxMod < 1 || parsedMaxMod > WASM_HARD_MAX_MODULE_BYTES) {
+      return usageResult(
+        `--max-module-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_MODULE_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxModuleBytes: parsedMaxMod };
   }
   if (isWasmThreadsProfile(profile)) {
     return jsonResult(
@@ -1182,7 +1193,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
 
   let text = hexArg ?? "";
   if (fileArg !== null) {
-    const read = readHexFileBounded(fileArg, WASM_MAX_MODULE_BYTES);
+    const read = readHexFileBounded(fileArg, profile.maxModuleBytes);
     if (read.ok === false) return usageResult(read.message);
     text = read.text;
   }
@@ -1239,6 +1250,7 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   const noSimd = hasFlagToken(args, "--no-simd");
   const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
   const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
+  const maxModuleBytesArg = findFlagValue(args, "--max-module-bytes");
   const hostImportsFile = findFlagValue(args, "--host-imports-file");
 
   let sources = 0;
@@ -1262,7 +1274,16 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
 
   const isWasm64 = profile !== null && isWasm64Profile(profile);
   const isThreads = profile !== null && isWasmThreadsProfile(profile);
-  const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  let maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  if (maxModuleBytesArg !== null) {
+    const parsedMaxMod = /^\d+$/.test(maxModuleBytesArg) ? Number(maxModuleBytesArg) : NaN;
+    if (!Number.isSafeInteger(parsedMaxMod) || parsedMaxMod < 1 || parsedMaxMod > WASM_HARD_MAX_MODULE_BYTES) {
+      return usageResult(
+        `--max-module-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_MODULE_BYTES)}`,
+      );
+    }
+    maxModuleBytes = parsedMaxMod;
+  }
   let hexText: string | null = null;
   let rawBytes: number[];
   if (wasmArg !== null) {

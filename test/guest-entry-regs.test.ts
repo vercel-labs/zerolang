@@ -160,14 +160,56 @@ test("the built-in AArch64 emulator honors entry regs and rwInput/dumpInput and 
   });
   assert.equal(badReg.error, "bad-entry-reg");
 
+  // Declared leafSyscalls run in the built-in AArch64 emulator while undeclared syscalls trap with seccomp.
+  const armClose = [0x28, 0x07, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6]; // movz x8, #57 (close); svc #0; ret
   const withSyscall = runGuest({
-    ...leaf(armRet),
+    ...leaf(armClose),
     targetArch: "linux-aarch64",
     unverified: true,
-    regs: { x0: "1" },
+    regs: { x0: "9999" },
     leafSyscalls: ["close"],
   });
-  assert.equal(withSyscall.error, "case-mode-unsupported");
+  assert.equal(withSyscall.error, "");
+  assert.equal(withSyscall.run.outcome, "returned");
+  assert.equal(withSyscall.run.resultDec, "-9");
+
+  const withoutSyscall = runGuest({
+    ...leaf(armClose),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "9999" },
+    leafSyscalls: ["getcwd"],
+  });
+  assert.equal(withoutSyscall.run.outcome, "seccomp");
+
+  // Baseline leaf syscalls (`write`, `read`, `exit_group`, `rt_sigreturn`) stay permitted when extra leafSyscalls are declared.
+  const armWriteZero = [0x08, 0x08, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6]; // movz x8, #64 (write); svc #0; ret
+  const baselineKept = runGuest({
+    ...leaf(armWriteZero),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "1", x1: "input+0", x2: "0" },
+    leafSyscalls: ["close"],
+  });
+  assert.equal(baselineKept.error, "");
+  assert.equal(baselineKept.run.outcome, "returned");
+  assert.equal(baselineKept.run.resultDec, "0");
+
+  // Post-syscall timeout check: a leaf whose final nanosleep exceeds timeoutMs must report timeout, not returned.
+  // movz x8, #101 (nanosleep); svc #0; ret
+  const armNanosleep = [0xa8, 0x0c, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6];
+  const ts200ms = new Uint8Array(16);
+  new DataView(ts200ms.buffer).setBigUint64(8, 200_000_000n, true); // 200ms
+  const sleepTimeout = runGuest({
+    ...leaf(armNanosleep),
+    stdin: ts200ms,
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 25, cpuMs: 25 },
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "input+0", x1: "0" },
+    leafSyscalls: ["nanosleep"],
+  });
+  assert.equal(sleepTimeout.run.outcome, "timeout");
 
   // Routing check: on native Linux arm64 with guest-exec installed, v2 case options still
   // route to the built-in AArch64 emulator because the native arm64 C helper refuses --regs.

@@ -1,0 +1,6 @@
+; timer/wheel_slot (linux-x86_64, zerolang-leaf-v1)
+; rdi = tick (u64), rsi = mask (0..65535) -> rax = timer-wheel bucket index (tick & mask & 0xffff, 0..65535)
+0000: 89 f8          ; mov eax, edi
+0002: 21 f0          ; and eax, esi
+0004: 25 ff ff 00 00 ; and eax, 0xffff
+0009: c3             ; ret

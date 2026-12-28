@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rat/is_valid_denom",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d5ef713e8a07f4a4e6d020f478fb7bf209ba1dd3a6b9da29ba0ae8fec4fb1553",
+    "intent.md": "sha256:135c82f9ccd02337a74cd0e072c3ceab8e40df156d823b2211f0a7446b37810f",
+    "tests/public.json": "sha256:e52b57d193c898e2cadc7af0deb9f4245f0c7b0edbe28efcb9068c054dc59800",
+    "x86_64/code.hex": "sha256:2ac7fd75f1cd7142768e1e32f5fd612ff66b822605bdf90f7380b337620ed0da",
+    "x86_64/convention.md": "sha256:532cf9ceea827ad930530e543a3d0a09a70b13bfe7708025cda4523e7ec52f4c",
+    "x86_64/proof-card.md": "sha256:c96ae1c9c05e6cc4c81a2df39ba9a67fd32f8b7666d440b93440096a1baef326"
+  },
+  "bundle_digest": "sha256:42cbba736f1907970cb0eb872d5752fb2dce3fa76113f8ad19e324dda4c72162",
+  "tests_digest": "sha256:aceb23ded4a462f1132cc9e9966848642e0c9ed4fbf575a951aa61d5cfe21382"
+}

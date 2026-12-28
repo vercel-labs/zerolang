@@ -1,0 +1,27 @@
+; fmt/u64_hex_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u64) -> rax = exact number of hexadecimal digits (1..16) required to format v
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: 48 89 f9       ; mov rcx, rdi
+0008: 48 89 ca       ; mov rdx, rcx
+000b: 48 c1 ea 20    ; shr rdx, 32
+000f: 48 85 d2       ; test rdx, rdx
+0012: 74 06          ; je s16
+0014: 48 89 d1       ; mov rcx, rdx
+0017: 83 c0 08       ; add eax, 8
+001a: 48 89 ca       ; s16: mov rdx, rcx
+001d: 48 c1 ea 10    ; shr rdx, 16
+0021: 48 85 d2       ; test rdx, rdx
+0024: 74 06          ; je s8
+0026: 48 89 d1       ; mov rcx, rdx
+0029: 83 c0 04       ; add eax, 4
+002c: 48 89 ca       ; s8: mov rdx, rcx
+002f: 48 c1 ea 08    ; shr rdx, 8
+0033: 48 85 d2       ; test rdx, rdx
+0036: 74 06          ; je s4
+0038: 48 89 d1       ; mov rcx, rdx
+003b: 83 c0 02       ; add eax, 2
+003e: 48 c1 e9 04    ; s4: shr rcx, 4
+0042: 48 85 c9       ; test rcx, rcx
+0045: 74 03          ; je done
+0047: 83 c0 01       ; add eax, 1
+004a: c3             ; done: ret

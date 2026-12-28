@@ -1,0 +1,10 @@
+; tap/assert_in_range_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = val (u64), rsi = lo (u64), rdx = hi (u64) -> rax = 1 if lo <= val && val <= hi, else 0
+0000: 48 39 f7       ; cmp rdi, rsi
+0003: 72 0b          ; jb ret0
+0005: 48 39 d7       ; cmp rdi, rdx
+0008: 77 06          ; ja ret0
+000a: b8 01 00 00 00 ; mov eax, 1
+000f: c3             ; ret
+0010: 31 c0          ; ret0: xor eax, eax
+0012: c3             ; ret

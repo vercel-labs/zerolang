@@ -582,6 +582,7 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
   if (!coreRes.ok) {
@@ -675,7 +676,7 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
     load_safety: "proved-in-bounds",
-    memory_spatial: "full",
+    memory_spatial: "reads-and-stores",
     os_boundary: "host-table-only",
     launcher_policy: "macos-non-admin",
     template_digest: templateDigest,

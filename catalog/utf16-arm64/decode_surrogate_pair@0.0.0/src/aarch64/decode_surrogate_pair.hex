@@ -1,0 +1,15 @@
+; utf16-arm64/decode_surrogate_pair (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hi (0..65535), x1 = lo (0..65535) -> x0 = decoded Unicode scalar value (0x10000..0x10ffff) if valid surrogate pair, else -1
+0000: 02 00 9b 52  ; movz w2, #0xd800
+0004: 02 00 02 4b  ; sub w2, w0, w2
+0008: 5f fc 0f 71  ; cmp w2, #0x3ff
+000c: 08 01 00 54  ; b.hi fail
+0010: 03 80 9b 52  ; movz w3, #0xdc00
+0014: 23 00 03 4b  ; sub w3, w1, w3
+0018: 7f fc 0f 71  ; cmp w3, #0x3ff
+001c: 88 00 00 54  ; b.hi fail
+0020: 60 28 02 0b  ; add w0, w3, w2, lsl #10
+0024: 00 40 40 11  ; add w0, w0, #0x10, lsl #12
+0028: c0 03 5f d6  ; ret
+002c: 00 00 80 92  ; fail: movn x0, #0
+0030: c0 03 5f d6  ; ret

@@ -71,6 +71,7 @@ const WASI_ENOENT: number = 44;
 const WASI_ENOSPC: number = 51;
 const WASI_ENOTDIR: number = 54;
 const WASI_ENOTEMPTY: number = 55;
+const WASI_ENOTSUP: number = 58;
 const WASI_EROFS: number = 69;
 const WASI_ESPIPE: number = 70;
 const WASI_EXDEV: number = 75;
@@ -197,6 +198,12 @@ export type WasiHostOptions = {
    * Kept false by default so strict WASI hosts and verifier checks remain unchanged.
    */
   readonly allowTraceRuntimeImports?: boolean;
+  /**
+   * Enables fail-closed fuzz-only WASI runtime stubs (`fd_fdstat_set_flags` returning
+   * `EBADF`/`EINVAL`/`ENOTSUP` without mutating host fds) in `zero fuzz --wasm`.
+   * Kept false in `zero trace` and strict WASI hosts.
+   */
+  readonly allowFuzzRuntimeImports?: boolean;
   readonly stdoutCap?: number;
   readonly stderrCap?: number;
   /**
@@ -784,6 +791,7 @@ export class WasiPreview1Host {
   private outputDirIno: number = -1;
   private readonly grants: readonly WasiCapabilityGrant[];
   private readonly allowTraceRuntimeImports: boolean;
+  private readonly allowFuzzRuntimeImports: boolean;
   private outputNextIno: number = 100_000;
   private outputTotalBytes: number = 0;
   private outputInodes: number = 0;
@@ -826,6 +834,7 @@ export class WasiPreview1Host {
     }
     this.grants = dedupGrants;
     this.allowTraceRuntimeImports = opts.allowTraceRuntimeImports === true;
+    this.allowFuzzRuntimeImports = opts.allowFuzzRuntimeImports === true;
 
     this.fds.set(0, { kind: "stdin" });
     this.fds.set(1, { kind: "stdout" });
@@ -2013,6 +2022,23 @@ export class WasiPreview1Host {
       };
     }
 
+    if (name === "fd_fdstat_set_flags" && this.allowFuzzRuntimeImports) {
+      return {
+        params: [VAL_I32, VAL_I32],
+        results: [VAL_I32],
+        call: (args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 1, "fd_fdstat_set_flags");
+          if (stop !== null) return stop;
+          const fd = args[0]!.a | 0;
+          const fdflags = args[1]!.a >>> 0;
+          if (this.fds.get(fd) === undefined) return okErrno(WASI_EBADF);
+          if ((fdflags & ~0x1f) !== 0) return okErrno(WASI_EINVAL);
+          // Fail closed without mutating host file descriptor flags.
+          return okErrno(WASI_ENOTSUP);
+        },
+      };
+    }
+
     if (name === "poll_oneoff" && (this.hasGrant("poll") || this.allowTraceRuntimeImports)) {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32],
@@ -2173,10 +2199,27 @@ function checkTraceRuntimeWasiImport(
   moduleName: string,
   fieldName: string,
   funcType: WasmFuncType,
+  allowFuzzRuntimeImports: boolean,
 ): { ok: true } | { ok: false; code: string; message: string } | null {
   if (moduleName !== WASI_PREVIEW1_MODULE) return null;
   if (fieldName === "sched_yield") {
     if (funcType.params.length === 0 && funcType.results.length === 1 && funcType.results[0] === "i32") {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      code: "import-signature-mismatch",
+      message: `${moduleName}.${fieldName} signature does not match WASI preview1`,
+    };
+  }
+  if (fieldName === "fd_fdstat_set_flags" && allowFuzzRuntimeImports) {
+    if (
+      funcType.params.length === 2 &&
+      funcType.params[0] === "i32" &&
+      funcType.params[1] === "i32" &&
+      funcType.results.length === 1 &&
+      funcType.results[0] === "i32"
+    ) {
       return { ok: true };
     }
     return {
@@ -2273,7 +2316,7 @@ export function buildWasiPreview1Imports(
     }
     const traceRuntimeCheck =
       opts.allowTraceRuntimeImports === true
-        ? checkTraceRuntimeWasiImport(imp.module, imp.name, funcType)
+        ? checkTraceRuntimeWasiImport(imp.module, imp.name, funcType, opts.allowFuzzRuntimeImports === true)
         : null;
     if (traceRuntimeCheck !== null) {
       if (traceRuntimeCheck.ok === false) {

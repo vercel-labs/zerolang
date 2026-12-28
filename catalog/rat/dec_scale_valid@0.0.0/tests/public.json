@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "scale_0",
+      "params": {
+        "scale": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "scale_18",
+      "params": {
+        "scale": 18
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "scale_38",
+      "params": {
+        "scale": 38
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "scale_39_invalid",
+      "params": {
+        "scale": 39
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

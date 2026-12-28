@@ -1,0 +1,49 @@
+; tap/line_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = TAP v13/v14 line class: 1="ok ", 2="not ok ", 3="1..", 4="#", 5="Bail out!", else 0
+0000: 48 85 f6          ; test rsi, rsi
+0003: 74 77             ; je ret0
+0005: 31 d2             ; xor edx, edx
+0007: 0f b6 07          ; movzx eax, byte ptr [rdi]
+000a: 3c 23             ; cmp al, 0x23
+000c: 75 04             ; jne chk3
+000e: 8d 42 04          ; lea eax, [rdx + 4]
+0011: c3                ; ret
+0012: 48 83 fe 03       ; chk3: cmp rsi, 3
+0016: 72 64             ; jb ret0
+0018: 0f b7 4f 01       ; movzx ecx, word ptr [rdi + 1]
+001c: 3c 6f             ; cmp al, 0x6f
+001e: 75 0c             ; jne chk_plan
+0020: 81 f9 6b 20 00 00 ; cmp ecx, 0x206b
+0026: 75 54             ; jne ret0
+0028: 8d 42 01          ; lea eax, [rdx + 1]
+002b: c3                ; ret
+002c: 3c 31             ; chk_plan: cmp al, 0x31
+002e: 75 0c             ; jne chk_not
+0030: 81 f9 2e 2e 00 00 ; cmp ecx, 0x2e2e
+0036: 75 44             ; jne ret0
+0038: 8d 42 03          ; lea eax, [rdx + 3]
+003b: c3                ; ret
+003c: 48 83 fe 07       ; chk_not: cmp rsi, 7
+0040: 72 3a             ; jb ret0
+0042: 8b 07             ; mov eax, dword ptr [rdi]
+0044: 3d 6e 6f 74 20    ; cmp eax, 0x20746f6e
+0049: 75 0e             ; jne chk_bail
+004b: 8b 47 03          ; mov eax, dword ptr [rdi + 3]
+004e: 3d 20 6f 6b 20    ; cmp eax, 0x206b6f20
+0053: 75 27             ; jne ret0
+0055: 8d 42 02          ; lea eax, [rdx + 2]
+0058: c3                ; ret
+0059: 3d 42 61 69 6c    ; chk_bail: cmp eax, 0x6c696142
+005e: 75 1c             ; jne ret0
+0060: 48 83 fe 09       ; cmp rsi, 9
+0064: 72 16             ; jb ret0
+0066: 8b 47 04          ; mov eax, dword ptr [rdi + 4]
+0069: 3d 20 6f 75 74    ; cmp eax, 0x74756f20
+006e: 75 0c             ; jne ret0
+0070: 0f b6 47 08       ; movzx eax, byte ptr [rdi + 8]
+0074: 3c 21             ; cmp al, 0x21
+0076: 75 04             ; jne ret0
+0078: 8d 42 05          ; lea eax, [rdx + 5]
+007b: c3                ; ret
+007c: 31 c0             ; ret0: xor eax, eax
+007e: c3                ; ret

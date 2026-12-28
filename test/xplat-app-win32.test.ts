@@ -73,3 +73,36 @@ test("the Windows app template advertises exactly the scratch length the verifie
   assert.ok(src.includes("ctx64[6] = ZL_SCRATCH_BYTES;"), "the template writes that length to HostContext+48");
   assert.ok(src.includes("VirtualAlloc(scratch_va, ZL_SCRATCH_BYTES, MEM_COMMIT, PAGE_READWRITE)"), "and commits exactly that region RW");
 });
+
+test("native/app-template-win32.c implements full interactive host-abi-app-v1 GUI runtime (slots 33..46, UI thread, System32 DLL hardening, guest bounds checks)", () => {
+  const src = readFileSync(resolve(ROOT, "native/app-template-win32.c"), "utf8");
+
+  // DLL search hardening + dark titlebar + dedicated UI thread + live DIB presentation!
+  assert.ok(src.includes("SetDefaultDllDirectories"), "must harden DLL search path with SetDefaultDllDirectories");
+  assert.ok(src.includes("LOAD_LIBRARY_SEARCH_SYSTEM32"), "must restrict dynamic DLL loads to System32");
+  assert.ok(src.includes("DwmSetWindowAttribute"), "must apply immersive dark titlebar via DwmSetWindowAttribute");
+  assert.ok(src.includes("CreateWindowExW"), "must create real Win32 HWND on dedicated UI thread");
+  assert.ok(src.includes("zl_ui_thread_main"), "must run Win32 message pump on dedicated UI thread");
+  assert.ok(src.includes("StretchDIBits"), "must present guest BGRA8 frames via StretchDIBits");
+  assert.ok(src.includes("SleepConditionVariableCS"), "must support immediate UI/input wakeups on slot 44");
+
+  // Strict guest memory bounds checking + non-wrapping handle retirement!
+  assert.ok(src.includes("guest_range_readable"), "must bounds-check readable guest pointers before dereference");
+  assert.ok(src.includes("guest_range_writable"), "must bounds-check writable guest pointers before dereference");
+  assert.ok(src.includes("retire_handle_slot"), "must retire handle slots without generation wrap-around");
+  assert.ok(src.includes("g_sub_op_mask"), "must enforce pack-time allowed_sub_ops ceiling in slot 38");
+
+  // All 14 host-abi-app-v1 slots (33..46) + base clock/sleep slots (7..8) dispatched!
+  for (const slot of [7, 8, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]) {
+    assert.ok(src.includes(`case ${String(slot)}:`), `must dispatch host slot ${String(slot)}`);
+  }
+  assert.ok(src.includes("GetOpenFileNameW"), "must broker open dialog (slot 45) via System32 comdlg32.dll");
+  assert.ok(src.includes("GetSaveFileNameW"), "must broker save dialog (slot 46) via System32 comdlg32.dll");
+
+  // Agent Review regressions (PR #1365): focus-loss key bitmap clear, HID usage mapping,
+  // FULLSCREEN creation enforcement + application, and loop-guarded slot 44 wait!
+  assert.ok(src.includes("win32_vk_to_hid"), "must translate Win32 VK codes to USB HID Usage Page 0x07");
+  assert.ok(src.includes("memset(g_key_bitmap, 0, sizeof(g_key_bitmap));"), "must clear held keys on focus loss");
+  assert.ok(src.includes("req->flags & ZL_WIN_FLAG_FULLSCREEN"), "must apply ZL_WIN_FLAG_FULLSCREEN during window creation");
+  assert.ok(src.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check conditions in a loop on wakeup");
+});

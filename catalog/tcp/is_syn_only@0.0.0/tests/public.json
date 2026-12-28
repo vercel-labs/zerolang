@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "syn",
+      "params": {
+        "flags": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "syn_with_ecn",
+      "params": {
+        "flags": 194
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "syn_ack",
+      "params": {
+        "flags": 18
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "syn_fin",
+      "params": {
+        "flags": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ack_only",
+      "params": {
+        "flags": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

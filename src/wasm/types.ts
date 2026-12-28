@@ -86,6 +86,9 @@ export const WASM_PADDED_U32_LEB_BYTES = 5;
 /** Maximum byte size of a wasm32 project image (1 MiB, matching `MAX_IMAGE_BYTES`). */
 export const WASM_MAX_MODULE_BYTES = 1048576;
 
+/** Hard upper ceiling for opt-in `--max-module-bytes` overrides on foreign `.wasm` modules (16 MiB). */
+export const WASM_HARD_MAX_MODULE_BYTES = 16 * 1024 * 1024;
+
 /** Maximum byte size of a `wasm32-core` scalar leaf function slot. */
 export const WASM_CORE_LEAF_MAX_BYTES = 256;
 

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tap/assert_eq_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5f3f6ded3d15ade33ab784f7e1a49ff742c677859629cbc295b5d6d70c912c75",
+    "intent.md": "sha256:5dc4bdb83781674022eb5ed1db09fa6d99caa968caea227205e92d5283a70fc9",
+    "tests/public.json": "sha256:169b443f6aa5ba80ee3764843c9e894b169058cae292dbf8f97979a33af6f5c4",
+    "x86_64/code.hex": "sha256:6bd2074057e30a57e77fdd4d519e25b3f25b982654bd894e822e612a4bede577",
+    "x86_64/convention.md": "sha256:af8546839e0e7ac2c09ddc9d3b523b10658ae66e48ef37a19126ff52c9d30401",
+    "x86_64/proof-card.md": "sha256:7b4b5be73ffe8c84cda0b6ff367a853e5643c78076e1ca07f9286c1c24f91a82"
+  },
+  "bundle_digest": "sha256:f49c0a06f0185ef97cb2917fb334efa2294aa797316fbf2eeccdfd7f3af5d8db",
+  "tests_digest": "sha256:f53cf0ff51c24432ce04093d370e823645e9aebf23a62cb7e8c4482658997cf5"
+}

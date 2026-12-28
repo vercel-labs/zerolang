@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "dot1q",
+      "params": {
+        "et": 33024
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dot1ad",
+      "params": {
+        "et": 34984
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ipv4",
+      "params": {
+        "et": 2048
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ipv6",
+      "params": {
+        "et": 34525
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

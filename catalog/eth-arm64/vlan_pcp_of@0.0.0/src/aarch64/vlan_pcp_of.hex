@@ -1,0 +1,5 @@
+; eth-arm64/vlan_pcp_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tci (0..65535) -> x0 = 3-bit IEEE 802.1Q Priority Code Point ((tci >> 13) & 7)
+0000: 00 7c 0d 53  ; lsr w0, w0, #13
+0004: 00 08 00 12  ; and w0, w0, #7
+0008: c0 03 5f d6  ; ret

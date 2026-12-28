@@ -140,6 +140,13 @@ const TEXT_VALUE_FLAGS: ReadonlySet<string> = new Set<string>([
 /** Focused usage lines for commands not printed in top-level `USAGE`. */
 const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
   [
+    "inspect-elf",
+    [
+      "  zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--compact | --no-compact] [--json]",
+      "                                          honest four-tier read-only inspection of a foreign ELF64 binary (hardening, symbols, syscalls/PLT, leaf audit)",
+    ],
+  ],
+  [
     "wasm-patch-check",
     [
       "  zero wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]",

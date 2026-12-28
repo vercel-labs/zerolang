@@ -12,6 +12,7 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -567,9 +568,12 @@ function effectiveLeafArch(req: GuestRequest): string {
  */
 export function guestArguments(req: GuestRequest, codePath: string, stdinPath: string): string[] {
   const limits: GuestLimits = clampLimits(req.limits);
+  const codeSha256: string = createHash("sha256").update(req.code).digest("hex");
   const args: string[] = [
     "--code",
     guestPath(codePath),
+    "--expected-code-sha256",
+    codeSha256,
     "--stdin",
     guestPath(stdinPath),
     "--timeout-ms",
@@ -906,7 +910,6 @@ export function runGuest(req: GuestRequest): RunReply {
      * refused fail-closed instead of being silently dropped. */
     if (
       (req.calls !== undefined && req.calls.length > 0) ||
-      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) ||
       (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
       req.readVecs === true ||
       req.pipeIn !== undefined ||
@@ -916,7 +919,7 @@ export function runGuest(req: GuestRequest): RunReply {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no multi-call, syscall, pipe, vector, or fixed-address mode",
+        detail: "the built-in AArch64 emulator has no multi-call, pipe, vector, or fixed-address mode",
         verified: false,
         verification: null,
       };
@@ -954,6 +957,8 @@ export function runGuest(req: GuestRequest): RunReply {
       rwInput: req.rwInput,
       dumpInput: req.dumpInput,
       maxInput: req.maxInput,
+      leafSyscalls: req.leafSyscalls,
+      fixtureDir: req.fixtureDir ?? null,
     });
     return {
       run: emu.run,
@@ -1268,9 +1273,12 @@ export const DEFAULT_SYSCALLS: string = "elf-static";
 /** The argument vector for one whole-program run, without a shell in between. */
 export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string): string[] {
   const limits: GuestLimits = clampLimits(req.limits);
+  const elfSha256: string = createHash("sha256").update(req.elf).digest("hex");
   const args: string[] = [
     "--elf",
     guestPath(elfPath),
+    "--expected-code-sha256",
+    elfSha256,
     "--stdin",
     guestPath(stdinPath),
     "--timeout-ms",

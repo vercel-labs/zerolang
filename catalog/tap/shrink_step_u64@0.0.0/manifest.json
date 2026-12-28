@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tap/shrink_step_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:280d1c72fbd7319f10c6631f39da63a13ea6f7c590afbeb3be36d935b8f9bb7a",
+    "intent.md": "sha256:66f6c14c1766f92cc964e0af3312f0f819daeaf7f114b94e0baf2f6c5725b571",
+    "tests/public.json": "sha256:c770cdebefbbacd447629a0adb0045802398074748603583bb32f94e7f6044f7",
+    "x86_64/code.hex": "sha256:ce0dbba38a06d69d2df8c30e2b0a2a17127c31807183b3c12c5beb6516ffbf08",
+    "x86_64/convention.md": "sha256:c093bc22b56f39d7daca9ef871897f30f3869fdd7bffb53272c1ce4bcfd12470",
+    "x86_64/proof-card.md": "sha256:4f1540214479788b02bffee0f969e0a2c5ac5d295e22132e4a84859ab925d03b"
+  },
+  "bundle_digest": "sha256:816aba3ce62af60ba135ec2ac615cea00cfde5262e67cd3e97f53bb95939ac4b",
+  "tests_digest": "sha256:aae703abe1cf5413f183e0756da6c00e2c8294a9350b6df89d3662d55b41025a"
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ipv4",
+      "params": {
+        "et": 2048
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "arp",
+      "params": {
+        "et": 2054
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "vlan_8021q",
+      "params": {
+        "et": 33024
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "ipv6",
+      "params": {
+        "et": 34525
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "qinq_8021ad",
+      "params": {
+        "et": 34984
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "mpls_ucast",
+      "params": {
+        "et": 34887
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "len_1500_other",
+      "params": {
+        "et": 1500
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

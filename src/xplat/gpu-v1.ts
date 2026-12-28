@@ -641,6 +641,7 @@ export class GpuNullBackend {
   private readonly opts: GpuValidationOptions;
   private liveMemBytes = 0;
   private totalShaderBytes = 0;
+  private totalReadbackBytesCopied = 0;
   private framesPresented = 0;
   private deviceLost = false;
 
@@ -674,7 +675,16 @@ export class GpuNullBackend {
     return this.totalShaderBytes;
   }
 
+  public getTotalReadbackBytesCopied(): number {
+    return this.totalReadbackBytesCopied;
+  }
+
+  public getSwapchainByteLength(): number {
+    return this.swapchainPixels.length;
+  }
+
   public getSwapchainPixels(): Uint8Array {
+    this.totalReadbackBytesCopied += this.swapchainPixels.length;
     return this.swapchainPixels.slice();
   }
 
@@ -683,7 +693,35 @@ export class GpuNullBackend {
     const r = this.resources.get(resId);
     if (r === undefined) return null;
     if (r.kind === "buffer" && (r.usage & GPU_BUF_USAGE.READBACK) === 0) return null;
+    this.totalReadbackBytesCopied += r.data.length;
     return r.data.slice();
+  }
+
+  /**
+   * Bounded ranged readback: validates `resId`, `offset`, and `maxBytes` against the backing
+   * buffer without cloning the whole resource, copying strictly `min(maxBytes, available)` bytes
+   * (zero bytes copied when `maxBytes === 0`).
+   */
+  public readbackRange(resId: number, maxBytes: number, offset: number = 0): Uint8Array | null {
+    if (this.deviceLost) return null;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || !Number.isSafeInteger(offset) || offset < 0) {
+      return null;
+    }
+    let src: Uint8Array;
+    if (resId === 0) {
+      src = this.swapchainPixels;
+    } else {
+      const r = this.resources.get(resId);
+      if (r === undefined) return null;
+      if (r.kind === "buffer" && (r.usage & GPU_BUF_USAGE.READBACK) === 0) return null;
+      src = r.data;
+    }
+    if (offset > src.length) return null;
+    if (maxBytes === 0) return new Uint8Array(0);
+    const take = Math.min(maxBytes, src.length - offset);
+    if (take === 0) return new Uint8Array(0);
+    this.totalReadbackBytesCopied += take;
+    return src.slice(offset, offset + take);
   }
 
   public submit(stream: Uint8Array): GpuSubmitOutcome {

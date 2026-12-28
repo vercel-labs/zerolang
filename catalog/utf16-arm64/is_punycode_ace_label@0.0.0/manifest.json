@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf16-arm64/is_punycode_ace_label",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:419642b812fc3f7a6ea5599032d12f3e721c5f8529f333831dd00fadcfc3dc45",
+    "aarch64/proof-card.md": "sha256:721af0c63022ef7ca24ae792060651906a2f993816c4a1cf6ab54530b78ed4ef",
+    "contract.json": "sha256:e2a13596abb7566137c2d6b36b12587a79be85fb29bdc6aa64e8c6c804cf46d5",
+    "intent.md": "sha256:f8ddb137da34a60e6297eadafb37fc170fb6c09c40842b3aeec7d3980d435588",
+    "src/aarch64/is_punycode_ace_label.hex": "sha256:2b63e037f8492c974019eba9a14524275544607dff28b953c85a787a69a6015a",
+    "tests/public.json": "sha256:c5034da22e7560446f1ed8dc983c9e389eb96378c4093a93191b7b304c9d440e"
+  },
+  "bundle_digest": "sha256:259a32441e7bb3894b469e76668e58631de3fc7843752402bd0afcd13c77523b",
+  "tests_digest": "sha256:fda17699db1e33470c5f9564e0e23e43608d81ecbd5c93a48df66965c1e9f837"
+}

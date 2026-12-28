@@ -387,6 +387,7 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 #include "guest-seccomp-guards.h"
 #include "guest-landlock.h"
 #include "guest-net.h"
+#include "guest-sha256.h"
 
 static int is_net_syscall(int nr) {
   switch (nr) {
@@ -796,12 +797,19 @@ int main(int argc, char **argv) {
   size_t stack_size = DEFAULT_STACK_SIZE;
   uint64_t sample_hz = 1000;
   uint64_t max_samples = 16384;
+  const char *expected_code_sha256 = NULL;
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (i + 1 >= argc) return fail(2, "usage", a);
     const char *v = argv[++i];
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--expected-code-sha256") == 0) {
+      if (expected_code_sha256 != NULL || !guest_is_valid_sha256_hex(v)) {
+        return fail(2, "usage", "--expected-code-sha256 must be a single 64-char lowercase hex SHA-256");
+      }
+      expected_code_sha256 = v;
+    }
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscalls_spec = v;
     else if (strcmp(a, "--arg") == 0) {
@@ -873,6 +881,12 @@ int main(int argc, char **argv) {
   size_t elf_len = 0;
   if (read_regular_file_bounded(elf_path, MAX_ELF_BYTES, &elf_buf, &elf_len) != 0) {
     return fail(2, "elf-unreadable", elf_path);
+  }
+  if (expected_code_sha256 != NULL &&
+      !guest_sha256_matches_hex(elf_buf, elf_len, expected_code_sha256)) {
+    free(elf_buf);
+    return fail(1, "code-sha256-mismatch",
+                "helper private buffer SHA-256 does not match --expected-code-sha256");
   }
 
   uint8_t *stdin_buf = NULL;

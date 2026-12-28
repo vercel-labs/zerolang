@@ -1,0 +1,19 @@
+; eth/is_arp_ipv4_eth (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 28 and RFC 826 Ethernet/IPv4 ARP request or reply (htype=1, ptype=0x0800, hlen=6, plen=4, oper in 1..2), else 0
+0000: 48 83 fe 1c    ; cmp rsi, 28
+0004: 72 2c          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 00 01 08 00 ; cmp eax, 0x00080100
+000d: 75 23          ; jne ret0
+000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+0013: 3d 06 04 00 00 ; cmp eax, 0x0406
+0018: 75 18          ; jne ret0
+001a: 0f b7 47 06    ; movzx eax, word ptr [rdi + 6]
+001e: 3d 00 01 00 00 ; cmp eax, 0x0100
+0023: 74 07          ; je ret1
+0025: 3d 00 02 00 00 ; cmp eax, 0x0200
+002a: 75 06          ; jne ret0
+002c: b8 01 00 00 00 ; ret1: mov eax, 1
+0031: c3             ; ret
+0032: 31 c0          ; ret0: xor eax, eax
+0034: c3             ; ret

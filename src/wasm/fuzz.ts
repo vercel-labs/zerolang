@@ -446,6 +446,8 @@ function runOneFuzzCase(
     testSeed: wasiCfg.testSeed ?? null,
     stdoutCap: 65536,
     stderrCap: 65536,
+    allowTraceRuntimeImports: true,
+    allowFuzzRuntimeImports: true,
   });
   if (!wasiRes.ok) {
     return { kind: "refusal", code: wasiRes.code, detail: wasiRes.detail };
@@ -655,6 +657,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     testSeed: wasiCfg.testSeed ?? null,
     stdoutCap: 65536,
     stderrCap: 65536,
+    allowTraceRuntimeImports: true,
+    allowFuzzRuntimeImports: true,
   });
   if (!probeWasi.ok) {
     return { kind: "refusal", code: probeWasi.code, detail: probeWasi.detail, status: 1 };

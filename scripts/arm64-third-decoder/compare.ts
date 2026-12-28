@@ -152,7 +152,7 @@ function registersCompatibleWithLlvm(mine: DecodedInsn, outside: Arm64OutsideIns
   for (let i = 0; i < mine.readsRegs.length; i++) ourNames.push(mine.readsRegs[i] as string);
   for (let i = 0; i < mine.writesRegs.length; i++) {
     const w = mine.writesRegs[i] as string;
-    if (mine.opClass === "call" && w === "x30") continue;
+    if ((mine.opClass === "call" || mine.opClass === "call_indirect") && w === "x30") continue;
     ourNames.push(w);
   }
 

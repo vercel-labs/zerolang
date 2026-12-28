@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "fmt/printf_spec_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:06e06bf0cfb80c4fc0b0b3a52eba86ccae73d73a5867fb40ef0d395f2b606050",
+    "intent.md": "sha256:3f11b32bd509b6d0864a9ed76be7fa18722c8181014867c8594238fe8cf56997",
+    "tests/public.json": "sha256:84c44bd86f09422606c4b2ab99a1d84429acc83625db1df2362721ec3c5318d2",
+    "x86_64/code.hex": "sha256:2e67f2740d452d734078437ceb09940ec6c760a4e2349c17894649bb2a105374",
+    "x86_64/convention.md": "sha256:07c4f469c58ad4ac1c339a8e66f97a48356cb742f561d7b62b191c6b99dd82df",
+    "x86_64/proof-card.md": "sha256:1fa7c2b4de7d7f1fe8f1b942a50dc1ec5004bddb064454ec87a65ff7982f6e0c"
+  },
+  "bundle_digest": "sha256:13ee1ca10ed6cfc5ed1d120eee4d556cdb0d4fc5f22fab81c425be00c3e359cf",
+  "tests_digest": "sha256:f658724585f96c11aed454583efa7d3d39d914b9b542cbf6329e2eb5aa323639"
+}

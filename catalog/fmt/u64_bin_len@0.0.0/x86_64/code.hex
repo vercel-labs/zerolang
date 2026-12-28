@@ -1,0 +1,39 @@
+; fmt/u64_bin_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u64) -> rax = exact number of binary digits (1..64) required to format v
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: 48 89 f9       ; mov rcx, rdi
+0008: 48 89 ca       ; mov rdx, rcx
+000b: 48 c1 ea 20    ; shr rdx, 32
+000f: 48 85 d2       ; test rdx, rdx
+0012: 74 06          ; je s16
+0014: 48 89 d1       ; mov rcx, rdx
+0017: 83 c0 20       ; add eax, 32
+001a: 48 89 ca       ; s16: mov rdx, rcx
+001d: 48 c1 ea 10    ; shr rdx, 16
+0021: 48 85 d2       ; test rdx, rdx
+0024: 74 06          ; je s8
+0026: 48 89 d1       ; mov rcx, rdx
+0029: 83 c0 10       ; add eax, 16
+002c: 48 89 ca       ; s8: mov rdx, rcx
+002f: 48 c1 ea 08    ; shr rdx, 8
+0033: 48 85 d2       ; test rdx, rdx
+0036: 74 06          ; je s4
+0038: 48 89 d1       ; mov rcx, rdx
+003b: 83 c0 08       ; add eax, 8
+003e: 48 89 ca       ; s4: mov rdx, rcx
+0041: 48 c1 ea 04    ; shr rdx, 4
+0045: 48 85 d2       ; test rdx, rdx
+0048: 74 06          ; je s2
+004a: 48 89 d1       ; mov rcx, rdx
+004d: 83 c0 04       ; add eax, 4
+0050: 48 89 ca       ; s2: mov rdx, rcx
+0053: 48 c1 ea 02    ; shr rdx, 2
+0057: 48 85 d2       ; test rdx, rdx
+005a: 74 06          ; je s1
+005c: 48 89 d1       ; mov rcx, rdx
+005f: 83 c0 02       ; add eax, 2
+0062: 48 d1 e9       ; s1: shr rcx, 1
+0065: 48 85 c9       ; test rcx, rcx
+0068: 74 03          ; je done
+006a: 83 c0 01       ; add eax, 1
+006d: c3             ; done: ret

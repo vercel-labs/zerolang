@@ -659,3 +659,81 @@ test(
     }
   },
 );
+
+test("CLI: trace --wasm --allow-runtime-wasi enables fail-closed fd_fdstat_set_flags while keeping default trace strict", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-trace-rt-wasi-"));
+  try {
+    // Module importing wasi_snapshot_preview1.fd_fdstat_set_flags(i32, i32) -> i32
+    // and exporting probe(fd, flags) -> i32.
+    const validMod = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [1, ...funcType([0x7f, 0x7f], [0x7f])]),
+      ...sec(2, [1, ...str("wasi_snapshot_preview1"), ...str("fd_fdstat_set_flags"), 0x00, 0]),
+      ...sec(3, [1, 0]),
+      ...sec(5, [1, 0x01, 1, 1]),
+      ...sec(7, [2, ...str("memory"), 0x02, 0, ...str("probe"), 0x00, 1]),
+      ...sec(10, [1, ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x10, 0x00])]),
+    ]);
+    const validPath = join(dir, "setflags.wasm");
+    writeFileSync(validPath, validMod);
+
+    // 1. Default trace without --allow-runtime-wasi fails closed with import-not-allowed.
+    const strictCli = runCli(["trace", "--wasm", validPath, "--invoke", "probe", "--arg", "i32:1", "--arg", "i32:0", "--json"]);
+    assert.equal(strictCli.status, 1, strictCli.stdout + strictCli.stderr);
+    const strictRep = JSON.parse(strictCli.stdout) as { ok: boolean; code: string };
+    assert.equal(strictRep.ok, false);
+    assert.equal(strictRep.code, "import-not-allowed");
+
+    // 2. Opt-in --allow-runtime-wasi returns ENOTSUP (58) on valid fd=1, EBADF (8) on invalid fd=99, EINVAL (28) on bad flags=0xff.
+    const cases: readonly [number, number, string][] = [
+      [1, 0, "58"],
+      [99, 0, "8"],
+      [1, 0xff, "28"],
+    ];
+    for (const [fd, flags, expectedErrno] of cases) {
+      const okCli = runCli([
+        "trace", "--wasm", validPath, "--allow-runtime-wasi",
+        "--invoke", "probe", "--arg", `i32:${String(fd)}`, "--arg", `i32:${String(flags)}`, "--json",
+      ]);
+      assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+      const rep = JSON.parse(okCli.stdout) as { ok: boolean; status: string; values: { dec: string }[] };
+      assert.equal(rep.ok, true);
+      assert.equal(rep.status, "returned");
+      assert.equal(rep.values[0]?.dec, expectedErrno);
+    }
+
+    // 3. Negative: bad signature for fd_fdstat_set_flags fails closed even with --allow-runtime-wasi.
+    const badSigMod = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [2, ...funcType([0x7f], [0x7f]), ...funcType([], [])]),
+      ...sec(2, [1, ...str("wasi_snapshot_preview1"), ...str("fd_fdstat_set_flags"), 0x00, 0]),
+      ...sec(3, [1, 1]),
+      ...sec(5, [1, 0x01, 1, 1]),
+      ...sec(7, [2, ...str("memory"), 0x02, 0, ...str("_start"), 0x00, 1]),
+      ...sec(10, [1, ...codeBody([], [])]),
+    ]);
+    const badSigPath = join(dir, "badsig.wasm");
+    writeFileSync(badSigPath, badSigMod);
+    const badSigCli = runCli(["trace", "--wasm", badSigPath, "--allow-runtime-wasi", "--json"]);
+    assert.equal(badSigCli.status, 1, badSigCli.stdout + badSigCli.stderr);
+    assert.equal((JSON.parse(badSigCli.stdout) as { code: string }).code, "import-signature-mismatch");
+
+    // 4. Negative: unlisted WASI import (path_unlink_file) still fails closed with --allow-runtime-wasi.
+    const unlistedMod = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [2, ...funcType([0x7f, 0x7f, 0x7f], [0x7f]), ...funcType([], [])]),
+      ...sec(2, [1, ...str("wasi_snapshot_preview1"), ...str("path_unlink_file"), 0x00, 0]),
+      ...sec(3, [1, 1]),
+      ...sec(5, [1, 0x01, 1, 1]),
+      ...sec(7, [2, ...str("memory"), 0x02, 0, ...str("_start"), 0x00, 1]),
+      ...sec(10, [1, ...codeBody([], [])]),
+    ]);
+    const unlistedPath = join(dir, "unlisted.wasm");
+    writeFileSync(unlistedPath, unlistedMod);
+    const unlistedCli = runCli(["trace", "--wasm", unlistedPath, "--allow-runtime-wasi", "--json"]);
+    assert.equal(unlistedCli.status, 1, unlistedCli.stdout + unlistedCli.stderr);
+    assert.equal((JSON.parse(unlistedCli.stdout) as { code: string }).code, "import-not-allowed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

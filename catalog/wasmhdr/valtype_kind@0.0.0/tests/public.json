@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "i32",
+      "params": {
+        "b": 127
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "i64",
+      "params": {
+        "b": 126
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "f32",
+      "params": {
+        "b": 125
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "f64",
+      "params": {
+        "b": 124
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "v128",
+      "params": {
+        "b": 123
+      },
+      "returns": {
+        "result": 5
+      }
+    },
+    {
+      "name": "funcref",
+      "params": {
+        "b": 112
+      },
+      "returns": {
+        "result": 6
+      }
+    },
+    {
+      "name": "externref",
+      "params": {
+        "b": 111
+      },
+      "returns": {
+        "result": 6
+      }
+    },
+    {
+      "name": "void_0x40",
+      "params": {
+        "b": 64
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "func_0x60",
+      "params": {
+        "b": 96
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_0x7a",
+      "params": {
+        "b": 122
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_0x80",
+      "params": {
+        "b": 128
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "zero",
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "eth-arm64/is_vlan_tpid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8a866308df0b6852f6f0534f1e3ec4d1391e2cf22114c717776deaf27d20e17c",
+    "aarch64/proof-card.md": "sha256:c719a15105d406bcc6c408640e9c192d085e7ceae530d4c81c8852810e1f7a42",
+    "contract.json": "sha256:aac8e40eba488b8229445c6dce8849e12b60a5264516ea31842d05b60133385d",
+    "intent.md": "sha256:51c81788efb654c21fb32603c37ca49489cac8cb11b7aa1a9a48cb6f056e1723",
+    "src/aarch64/is_vlan_tpid.hex": "sha256:750397e7d9d8fd43887114f9ea7e90a27584b2e8190e7624d42ee3c3368fa6fc",
+    "tests/public.json": "sha256:7cebebeb1a164d38a36aa4a006cc9f1749a5d2d86a2c9a8eefc5b7a896f88c35"
+  },
+  "bundle_digest": "sha256:5302ad58c00cfab72a0f21140f0feada0f225062be0bb7fb5240dd814dc84976",
+  "tests_digest": "sha256:e6a0923169d471cd354da88551284a69483a375310ee656f69a6557b470064c7"
+}

@@ -1,0 +1,6 @@
+; eth/vlan_pcp_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = tci (0..65535) -> rax = 3-bit IEEE 802.1Q Priority Code Point ((tci >> 13) & 7)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 0d ; shr eax, 13
+0005: 83 e0 07 ; and eax, 7
+0008: c3       ; ret

@@ -19,7 +19,7 @@ function slotOffset(index: number): number {
   return -(index + 1) * 16;
 }
 
-test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and reports full memory_spatial on verified cores", () => {
+test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-read and reports full memory_spatial on verified cores", () => {
   const work = mkdtempSync(join(tmpdir(), "zerolang-xplat-load-"));
   try {
     // 1. Negative (xplat-verify CLI): NULL-pointer load (`xor rax, rax; mov eax, [rax]`) MUST be refused!
@@ -33,9 +33,9 @@ test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and report
     assert.equal(badRes.status, 1, "NULL-pointer load must fail closed with exit 1");
     const badJson = JSON.parse(badRes.stdout) as { ok: boolean; code: string };
     assert.equal(badJson.ok, false);
-    assert.equal(badJson.code, "core-unproved-load");
+    assert.equal(badJson.code, "core-unproved-read");
 
-    // 2. Positive (xplat-verify CLI): valid portable core reports load_safety=proved-in-bounds and memory_spatial=full.
+    // 2. Positive (xplat-verify CLI): valid portable core reports load_safety=proved-in-bounds and memory_spatial=reads-and-stores.
     const echoHex = join(work, "echo.hex");
     writeFileSync(echoHex, PORTABLE_ECHO_X64.hex, "utf8");
     const goodRes = runCli([
@@ -45,7 +45,7 @@ test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and report
     const j = JSON.parse(goodRes.stdout) as Record<string, unknown>;
     assert.equal(j["write_safety"], "proved-in-bounds");
     assert.equal(j["load_safety"], "proved-in-bounds");
-    assert.equal(j["memory_spatial"], "full");
+    assert.equal(j["memory_spatial"], "reads-and-stores");
 
     const compactRes = runCli([
       "xplat-verify", "--isa", "x86_64", "--file", echoHex, "--entry", "core-program", "--slots", "host_exit,host_write", "--compact",
@@ -53,9 +53,9 @@ test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and report
     assert.equal(compactRes.status, 0, compactRes.stdout + compactRes.stderr);
     const jc = JSON.parse(compactRes.stdout) as Record<string, unknown>;
     assert.equal(jc["load_safety"], "proved-in-bounds");
-    assert.equal(jc["memory_spatial"], "full");
+    assert.equal(jc["memory_spatial"], "reads-and-stores");
 
-    // 3. Packed Linux portable receipt carries load_safety=proved-in-bounds and memory_spatial=full.
+    // 3. Packed Linux portable receipt carries load_safety=proved-in-bounds and memory_spatial=reads-and-stores.
     const packed = packLinuxPortableElf({
       coreBytes: parsePilotBytes(PORTABLE_WC_X64),
       rodataBytes: [],
@@ -65,14 +65,14 @@ test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and report
     if (!packed.ok) return;
     assert.equal(packed.receipt.write_safety, "proved-in-bounds");
     assert.equal(packed.receipt.load_safety, "proved-in-bounds");
-    assert.equal(packed.receipt.memory_spatial, "full");
+    assert.equal(packed.receipt.memory_spatial, "reads-and-stores");
     assert.equal(validatePortableReceipt(packed.receipt).ok, true);
 
     // 4. Negative: validatePortableReceipt rejects inconsistent load_safety / memory_spatial claims.
     const inconsistentSpatial = {
       ...packed.receipt,
       load_safety: "unchecked",
-      memory_spatial: "full",
+      memory_spatial: "reads-and-stores",
     } as unknown as PortableReceipt;
     assert.equal(validatePortableReceipt(inconsistentSpatial).ok, false);
 
@@ -80,7 +80,7 @@ test("xplat-verify refuses NULL/OOB/UAF loads with core-unproved-load and report
       ...packed.receipt,
       write_safety: "not-checked",
       load_safety: "proved-in-bounds",
-      memory_spatial: "full",
+      memory_spatial: "reads-and-stores",
     } as unknown as PortableReceipt;
     assert.equal(validatePortableReceipt(forgedUncheckedWrite).ok, false);
   } finally {
@@ -98,7 +98,7 @@ test("verifyWriteSafety refuses OOB scratch reads, UAF alloc reads, unchecked al
   scratchOob.push(...x64Call(scratchOob.length, slotOffset(0)));
   const rScratch = verifyWriteSafety({ isa: "x86_64", bytes: scratchOob, allowedHostSlots: ["host_exit"] });
   assert.equal(rScratch.ok, false);
-  if (!rScratch.ok) assert.equal(rScratch.code, "core-unproved-load");
+  if (!rScratch.ok) assert.equal(rScratch.code, "core-unproved-read");
 
   // 2. x86-64 use-after-free read after `host_mem_free`
   const uafRead: number[] = [
@@ -124,7 +124,7 @@ test("verifyWriteSafety refuses OOB scratch reads, UAF alloc reads, unchecked al
     allowedHostSlots: ["host_exit", "host_mem_alloc", "host_mem_free"],
   });
   assert.equal(rUaf.ok, false);
-  if (!rUaf.ok) assert.equal(rUaf.code, "core-unproved-load");
+  if (!rUaf.ok) assert.equal(rUaf.code, "core-unproved-read");
 
   // 3. x86-64 unchecked `host_mem_alloc` read (no `test rax, rax; js`)
   const uncheckedAlloc: number[] = [0xbf, 0x00, 0x10, 0x00, 0x00];
@@ -137,14 +137,14 @@ test("verifyWriteSafety refuses OOB scratch reads, UAF alloc reads, unchecked al
     allowedHostSlots: ["host_exit", "host_mem_alloc"],
   });
   assert.equal(rUnchk.ok, false);
-  if (!rUnchk.ok) assert.equal(rUnchk.code, "core-unproved-load");
+  if (!rUnchk.ok) assert.equal(rUnchk.code, "core-unproved-read");
 
   // 4. x86-64 stack read into saved return address `[rsp]` when frame depth is 0
   const stackOob: number[] = [0x48, 0x8b, 0x04, 0x24, 0x31, 0xff]; // mov rax, [rsp]; xor edi, edi
   stackOob.push(...x64Call(stackOob.length, slotOffset(0)));
   const rStack = verifyWriteSafety({ isa: "x86_64", bytes: stackOob, allowedHostSlots: ["host_exit"] });
   assert.equal(rStack.ok, false);
-  if (!rStack.ok) assert.equal(rStack.code, "core-unproved-load");
+  if (!rStack.ok) assert.equal(rStack.code, "core-unproved-read");
 
   // 5. AArch64 NULL-pointer load: `movz x1, #0; ldr w2, [x1]; movz x0, #0; bl -0x10`
   const armNull = [
@@ -155,5 +155,5 @@ test("verifyWriteSafety refuses OOB scratch reads, UAF alloc reads, unchecked al
   ];
   const rArmNull = verifyWriteSafety({ isa: "aarch64", bytes: armNull, allowedHostSlots: ["host_exit"] });
   assert.equal(rArmNull.ok, false);
-  if (!rArmNull.ok) assert.equal(rArmNull.code, "core-unproved-load");
+  if (!rArmNull.ok) assert.equal(rArmNull.code, "core-unproved-read");
 });

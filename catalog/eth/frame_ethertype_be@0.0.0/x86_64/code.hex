@@ -1,0 +1,14 @@
+; eth/frame_ethertype_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian u16 Ethernet II EtherType (>= 0x0600) at buf[12..14] if len >= 14, else -1
+0000: 48 83 fe 0e    ; cmp rsi, 14
+0004: 72 15          ; jb fail
+0006: 0f b6 47 0c    ; movzx eax, byte ptr [rdi + 12]
+000a: c1 e0 08       ; shl eax, 8
+000d: 0f b6 57 0d    ; movzx edx, byte ptr [rdi + 13]
+0011: 01 d0          ; add eax, edx
+0013: 3d 00 06 00 00 ; cmp eax, 0x0600
+0018: 72 01          ; jb fail
+001a: c3             ; ret
+001b: 31 c0          ; fail: xor eax, eax
+001d: 48 ff c8       ; dec rax
+0020: c3             ; ret

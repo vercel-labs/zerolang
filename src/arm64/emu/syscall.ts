@@ -53,6 +53,7 @@ const EFBIG: number = 27;
 const ENOSPC: number = 28;
 const EROFS: number = 30;
 const EPIPE: number = 32;
+const ERANGE: number = 34;
 const ENOSYS: number = 38;
 const ETIMEDOUT: number = 110;
 const ESPIPE: number = 29;
@@ -1290,7 +1291,7 @@ export class Arm64SyscallEnv {
       const cwd = new Uint8Array(2);
       cwd[0] = 47;
       cwd[1] = 0;
-      if (a1 < 2) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      if (a1 < 2) { this.setRet(cpu, -ERANGE); return SYS_RESULT_CONTINUE; }
       if (!mem.writeGuestBytes(a0, cwd, 2)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       this.setRet(cpu, 2);
       return SYS_RESULT_CONTINUE;
@@ -1329,7 +1330,11 @@ export class Arm64SyscallEnv {
       if ((prot & PROT_EXEC) !== 0) {
         return SYS_RESULT_SECCOMP;
       }
-      if (length <= 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const offsetLo: number = cpu.getRegLo(5, false);
+      if (length <= 0 || (offsetLo & (EMU_PAGE_SIZE - 1)) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
       if (length > mem.maxBytes) { this.setRet(cpu, -ENOMEM); return SYS_RESULT_CONTINUE; }
       let perms: number = PERM_NONE;
       if ((prot & PROT_READ) !== 0) perms |= PERM_R;

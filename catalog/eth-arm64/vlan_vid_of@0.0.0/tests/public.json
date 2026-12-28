@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "tci": 0
+      },
+      "returns": {
+        "vid": 0
+      }
+    },
+    {
+      "name": "pcp7_vid100",
+      "params": {
+        "tci": 57444
+      },
+      "returns": {
+        "vid": 100
+      }
+    },
+    {
+      "name": "dei_vid4094",
+      "params": {
+        "tci": 8190
+      },
+      "returns": {
+        "vid": 4094
+      }
+    },
+    {
+      "name": "max_4095",
+      "params": {
+        "tci": 65535
+      },
+      "returns": {
+        "vid": 4095
+      }
+    }
+  ]
+}
