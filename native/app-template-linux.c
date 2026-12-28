@@ -1965,7 +1965,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 g_stage_w = g_gpu_ctx.swapchain_w;
                 g_stage_h = g_gpu_ctx.swapchain_h;
                 g_stage_stride = g_gpu_ctx.swapchain_w * 4U;
-                g_stage_flags = 0U;
+                g_stage_flags = ZL_PRESENT_SCALE_NEAREST;
                 uint32_t sid = ++g_win_submitted_id;
                 x11_blit_staged();
                 g_win_presented_id = sid;

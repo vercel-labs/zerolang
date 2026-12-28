@@ -953,6 +953,11 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
     assert.ok(src.includes("ZL_PAYLOAD_FLAG_GPU_V1"), `${rel} must gate slots 47..50 behind ZL_PAYLOAD_FLAG_GPU_V1`);
     assert.ok(src.includes("ZL_PAYLOAD_FLAG_GPU_SHADER"), `${rel} must gate custom shaders behind ZL_PAYLOAD_FLAG_GPU_SHADER`);
   }
+  const macSrc = readFileSync(join(ROOT, "native/app-template-macos.m"), "utf8");
+  assert.ok(
+    macSrc.includes("zl_metal_present_staged(present_sid, ZL_PRESENT_SCALE_NEAREST)"),
+    "macOS GPU presentation must scale logical-sized swapchain frames onto Retina drawables",
+  );
 
   // 2. On Linux x86-64 with clang, compile & live-test both `native/zl-gpu-v1.h` directly and a full
   //    `xplat-app-pack --gpu --strict-reads --verify-image` + `xplat-app-verify-image` + native `xplat-app-run`!
@@ -1109,6 +1114,14 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
       .createShaderPipeline(2, 1, new TextEncoder().encode("shader"))
       .build();
     const shaderArr = Array.from(badShaderStream).join(",");
+    // Create/destroy-heavy stream: logical live memory never exceeds 512 KiB,
+    // but 16 repeated 512 KiB allocations would preallocate 8 MiB against a 1 MiB budget -> MUST fail closed!
+    const churnBuilder = new GpuCommandStreamBuilder();
+    for (let ci = 0; ci < 16; ci++) {
+      churnBuilder.createBuffer(1, 512 * 1024, GPU_BUF_USAGE.VERTEX);
+      churnBuilder.destroyResource(1);
+    }
+    const churnArr = Array.from(churnBuilder.build()).join(",");
     writeFileSync(
       harnessC,
       [
@@ -1119,9 +1132,14 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
         "  ZLGpuContext ctx;",
         "  assert(zl_gpu_init(&ctx, 64, 64, 1024 * 1024, 0) == ZL_GPU_ERR_OK);",
         `  static const uint8_t bad_shader[] = { ${shaderArr} };`,
+        `  static const uint8_t churn_stream[] = { ${churnArr} };`,
         "  ZLGpuSubmitResult res;",
         "  /* Custom shader without opt-in MUST fail atomically with -EPERM and ZERO live memory mutation! */",
         "  assert(zl_gpu_submit(&ctx, bad_shader, sizeof(bad_shader), &res) == ZL_GPU_ERR_EPERM);",
+        "  assert(ctx.live_mem_bytes == 0);",
+        "  assert(ctx.res_count == 0);",
+        "  /* Repeated create/destroy stream whose cumulative preallocations exceed max_mem_bytes MUST fail closed! */",
+        "  assert(zl_gpu_submit(&ctx, churn_stream, sizeof(churn_stream), &res) == ZL_GPU_ERR_ENOMEM);",
         "  assert(ctx.live_mem_bytes == 0);",
         "  assert(ctx.res_count == 0);",
         "  /* Zero-length readback of swapchain succeeds with 0 bytes; unknown resource fails closed! */",

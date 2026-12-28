@@ -1688,7 +1688,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             pthread_mutex_unlock(&g_lock);
             if (present_sid > 0) {
-                zl_metal_present_staged(present_sid, 0u);
+                /* Scale logical-sized GPU swapchain frames to fill Retina/HiDPI Metal drawables. */
+                zl_metal_present_staged(present_sid, ZL_PRESENT_SCALE_NEAREST);
             }
             memcpy((void *)(uintptr_t)a3, &res, sizeof(res));
             return 0;

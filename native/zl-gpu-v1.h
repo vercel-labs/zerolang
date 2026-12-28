@@ -248,6 +248,9 @@ static int zl_gpu_validate_stream(
     }
 
     uint64_t cur_mem = ctx->live_mem_bytes;
+    uint64_t avail_prealloc = (ctx->live_mem_bytes <= ctx->max_mem_bytes)
+        ? (ctx->max_mem_bytes - ctx->live_mem_bytes) : 0ULL;
+    uint64_t submit_alloc_bytes = 0;
     uint64_t pixel_work = 0;
     int in_pass = 0;
     uint32_t pass_w = 0, pass_h = 0;
@@ -283,14 +286,15 @@ static int zl_gpu_validate_stream(
             if (len == 0 || usage == 0 || (usage & ~ZL_GPU_BUF_ALL_MASK) != 0U) {
                 rc = ZL_GPU_ERR_EINVAL; break;
             }
-            if (cur_mem > ctx->max_mem_bytes || (uint64_t)len > ctx->max_mem_bytes - cur_mem) {
+            if (cur_mem > ctx->max_mem_bytes || (uint64_t)len > ctx->max_mem_bytes - cur_mem ||
+                (uint64_t)len > avail_prealloc - submit_alloc_bytes) {
                 rc = ZL_GPU_ERR_ENOMEM; break;
             }
             ZLGpuShadowRes *s = zl_gpu_shadow_alloc(shadow, ZL_GPU_MAX_RESOURCES);
             if (!s) { rc = ZL_GPU_ERR_ENOMEM; break; }
             s->id = id; s->kind = ZL_GPU_RES_BUF; s->byte_size = len; s->usage = usage;
             s->width = 0; s->height = 0; s->fmt = 0; s->alive = 1;
-            live_count++; cur_mem += (uint64_t)len; new_allocs++;
+            live_count++; cur_mem += (uint64_t)len; submit_alloc_bytes += (uint64_t)len; new_allocs++;
         } else if (op == ZL_GPU_CMD_UPLOAD_BUF) {
             if (in_pass || payload_bytes < 16U) { rc = ZL_GPU_ERR_EINVAL; break; }
             uint32_t id = zl_gpu_u32le(stream + pos + 8U);
@@ -328,14 +332,15 @@ static int zl_gpu_validate_stream(
                 rc = ZL_GPU_ERR_EINVAL; break;
             }
             uint64_t len64 = (uint64_t)w * (uint64_t)h * 4ULL;
-            if (cur_mem > ctx->max_mem_bytes || len64 > ctx->max_mem_bytes - cur_mem) {
+            if (cur_mem > ctx->max_mem_bytes || len64 > ctx->max_mem_bytes - cur_mem ||
+                len64 > avail_prealloc - submit_alloc_bytes) {
                 rc = ZL_GPU_ERR_ENOMEM; break;
             }
             ZLGpuShadowRes *s = zl_gpu_shadow_alloc(shadow, ZL_GPU_MAX_RESOURCES);
             if (!s) { rc = ZL_GPU_ERR_ENOMEM; break; }
             s->id = id; s->kind = ZL_GPU_RES_TEX2D; s->byte_size = (uint32_t)len64; s->usage = 0;
             s->width = w; s->height = h; s->fmt = fmt; s->alive = 1;
-            live_count++; cur_mem += len64; new_allocs++;
+            live_count++; cur_mem += len64; submit_alloc_bytes += len64; new_allocs++;
         } else if (op == ZL_GPU_CMD_CREATE_SHADER) {
             if (in_pass) { rc = ZL_GPU_ERR_EINVAL; break; }
             if (!ctx->allow_unverified_shaders) { rc = ZL_GPU_ERR_EPERM; break; }
@@ -352,14 +357,15 @@ static int zl_gpu_validate_stream(
                 rc = ZL_GPU_ERR_EINVAL; break;
             }
             if (live_count >= ZL_GPU_MAX_RESOURCES) { rc = ZL_GPU_ERR_ENOMEM; break; }
-            if (cur_mem > ctx->max_mem_bytes || (uint64_t)slen > ctx->max_mem_bytes - cur_mem) {
+            if (cur_mem > ctx->max_mem_bytes || (uint64_t)slen > ctx->max_mem_bytes - cur_mem ||
+                (uint64_t)slen > avail_prealloc - submit_alloc_bytes) {
                 rc = ZL_GPU_ERR_ENOMEM; break;
             }
             ZLGpuShadowRes *s = zl_gpu_shadow_alloc(shadow, ZL_GPU_MAX_RESOURCES);
             if (!s) { rc = ZL_GPU_ERR_ENOMEM; break; }
             s->id = id; s->kind = ZL_GPU_RES_PIPE; s->byte_size = slen; s->usage = stage;
             s->width = 0; s->height = 0; s->fmt = 0; s->alive = 1;
-            live_count++; cur_mem += (uint64_t)slen; new_allocs++;
+            live_count++; cur_mem += (uint64_t)slen; submit_alloc_bytes += (uint64_t)slen; new_allocs++;
         } else if (op == ZL_GPU_CMD_BEGIN_PASS) {
             if (in_pass || payload_bytes != 12U) { rc = ZL_GPU_ERR_EINVAL; break; }
             uint32_t tid = zl_gpu_u32le(stream + pos + 8U);
@@ -474,12 +480,16 @@ static int zl_gpu_submit(
     int vrc = zl_gpu_validate_stream(ctx, stream, stream_len, &cmds, &draws, &passes, &presents, &new_allocs);
     if (vrc != ZL_GPU_ERR_OK) return vrc;
 
-    /* Pre-allocate all new buffers so OOM cannot cause partial state mutation. */
+    /* Pre-allocate all new buffers so OOM cannot cause partial state mutation;
+     * enforce cumulative peak preallocation <= ctx->max_mem_bytes as defense-in-depth. */
     uint8_t **pre_bufs = NULL;
     if (new_allocs > 0) {
         pre_bufs = (uint8_t **)calloc(new_allocs, sizeof(uint8_t *));
         if (!pre_bufs) return ZL_GPU_ERR_ENOMEM;
         uint32_t ai = 0;
+        uint64_t pre_cap = (ctx->live_mem_bytes <= ctx->max_mem_bytes)
+            ? (ctx->max_mem_bytes - ctx->live_mem_bytes) : 0ULL;
+        uint64_t pre_total = 0;
         size_t pos = ZL_GPU_HDR_BYTES;
         while (pos < stream_len) {
             uint32_t op = zl_gpu_u32le(stream + pos);
@@ -493,12 +503,18 @@ static int zl_gpu_submit(
                 need = (size_t)zl_gpu_u32le(stream + pos + 16U);
             }
             if (need > 0) {
+                if ((uint64_t)need > pre_cap - pre_total) {
+                    for (uint32_t k = 0; k < ai; k++) free(pre_bufs[k]);
+                    free(pre_bufs);
+                    return ZL_GPU_ERR_ENOMEM;
+                }
                 pre_bufs[ai] = (uint8_t *)calloc(1U, need);
                 if (!pre_bufs[ai]) {
                     for (uint32_t k = 0; k < ai; k++) free(pre_bufs[k]);
                     free(pre_bufs);
                     return ZL_GPU_ERR_ENOMEM;
                 }
+                pre_total += (uint64_t)need;
                 ai++;
             }
             pos += 4U + (size_t)pbytes;
