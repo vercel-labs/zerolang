@@ -1,0 +1,7 @@
+; color-arm64/rgba_pack_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = r (0..255), x1 = g (0..255), x2 = b (0..255), x3 = a (0..255) -> x0 = 0xAARRGGBB u32
+0000: 64 1c 08 53  ; lsl w4, w3, #24
+0004: 84 40 00 2a  ; orr w4, w4, w0, lsl #16
+0008: 84 20 01 2a  ; orr w4, w4, w1, lsl #8
+000c: 80 00 02 2a  ; orr w0, w4, w2
+0010: c0 03 5f d6  ; ret

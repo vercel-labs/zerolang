@@ -1,0 +1,14 @@
+; color-arm64/rgb_luma_bt709 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = r (0..255), x1 = g (0..255), x2 = b (0..255) -> x0 = integer BT.709 luminance (54*r + 183*g + 19*b) >> 8 (0..255)
+0000: c3 06 80 52  ; movz w3, #54
+0004: 03 7c 03 1b  ; mul w3, w0, w3
+0008: e4 16 80 52  ; movz w4, #183
+000c: 24 7c 04 1b  ; mul w4, w1, w4
+0010: 63 00 04 0b  ; add w3, w3, w4
+0014: 64 02 80 52  ; movz w4, #19
+0018: 44 7c 04 1b  ; mul w4, w2, w4
+001c: 63 00 04 0b  ; add w3, w3, w4
+0020: 04 00 80 d2  ; movz x4, #0
+0024: 80 20 43 8b  ; add x0, x4, x3, lsr #8
+0028: 00 1c 40 92  ; and x0, x0, #0xff
+002c: c0 03 5f d6  ; ret
