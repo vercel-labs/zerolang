@@ -1,0 +1,33 @@
+; pem-arm64/is_pem_body_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if every byte in [buf, buf + len) is valid RFC 7468 PEM body ([A-Za-z0-9+/=] or SP/HT/LF/CR), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: 62 03 00 54  ; b.hs ret1
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 64 00 1b 32  ; orr w4, w3, #0x20
+0014: 84 84 01 51  ; sub w4, w4, #0x61
+0018: 9f 64 00 71  ; cmp w4, #25
+001c: 89 02 00 54  ; b.ls next
+0020: 64 c0 00 51  ; sub w4, w3, #0x30
+0024: 9f 24 00 71  ; cmp w4, #9
+0028: 29 02 00 54  ; b.ls next
+002c: 7f ac 00 71  ; cmp w3, #0x2b
+0030: e0 01 00 54  ; b.eq next
+0034: 7f bc 00 71  ; cmp w3, #0x2f
+0038: a0 01 00 54  ; b.eq next
+003c: 7f f4 00 71  ; cmp w3, #0x3d
+0040: 60 01 00 54  ; b.eq next
+0044: 7f 80 00 71  ; cmp w3, #0x20
+0048: 20 01 00 54  ; b.eq next
+004c: 7f 28 00 71  ; cmp w3, #0x0a
+0050: e0 00 00 54  ; b.eq next
+0054: 7f 34 00 71  ; cmp w3, #0x0d
+0058: a0 00 00 54  ; b.eq next
+005c: 7f 24 00 71  ; cmp w3, #0x09
+0060: 60 00 00 54  ; b.eq next
+0064: 00 00 80 d2  ; movz x0, #0
+0068: c0 03 5f d6  ; ret
+006c: 42 04 00 91  ; next: add x2, x2, #1
+0070: e5 ff ff 17  ; b loop
+0074: 20 00 80 d2  ; ret1: movz x0, #1
+0078: c0 03 5f d6  ; ret
