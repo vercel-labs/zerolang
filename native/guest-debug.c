@@ -1604,14 +1604,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #if defined(__x86_64__)
     code = regs->rdi;
 #endif
-    int code_ok = 0;
-    for (size_t ci = 0; ci < ALLOWED_ARCH_PRCTL_COUNT; ci++) {
-      if (code == (uint64_t)ALLOWED_ARCH_PRCTL_CODES[ci]) {
-        code_ok = 1;
-        break;
-      }
-    }
-    if (!code_ok) return 0;
+    if (!is_dyn_pie_arch_prctl_allowed(code)) return 0;
   }
 #endif
   /* Once >1 thread exists in the address space, forbid all path-pointer syscalls fail-closed

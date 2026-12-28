@@ -81,6 +81,32 @@ static const uint32_t ALLOWED_ARCH_PRCTL_CODES[] = {
     (uint32_t)ARCH_GET_FS,
 };
 #define ALLOWED_ARCH_PRCTL_COUNT ((sizeof ALLOWED_ARCH_PRCTL_CODES) / sizeof ALLOWED_ARCH_PRCTL_CODES[0])
+
+/* Dynamic-PIE binaries run the host glibc dynamic linker (ld-linux-x86-64.so.2) before main(),
+ * which probes/configures Intel CET / shadow-stack and XSAVE feature state via arch_prctl on
+ * newer kernels/CPUs (e.g. Ubuntu 26.04 / Linux 6.14+). Allow only TLS (FS), read-only feature
+ * queries, and glibc CET/SHSTK startup codes; deny ARCH_SET_GS, ARCH_SET_CPUID, ARCH_MAP_VDSO_*,
+ * ARCH_SHSTK_UNLOCK, and any unknown code fail-closed. */
+static __attribute__((unused)) int is_dyn_pie_arch_prctl_allowed(uint64_t code) {
+  switch (code) {
+    case (uint64_t)ARCH_SET_FS:
+    case (uint64_t)ARCH_GET_FS:
+    case 0x1021ULL: /* ARCH_GET_XCOMP_SUPP */
+    case 0x1022ULL: /* ARCH_GET_XCOMP_PERM */
+    case 0x3001ULL: /* ARCH_CET_STATUS */
+    case 0x3002ULL: /* ARCH_CET_DISABLE */
+    case 0x3003ULL: /* ARCH_CET_LOCK */
+    case 0x4001ULL: /* ARCH_GET_UNTAG_MASK */
+    case 0x4003ULL: /* ARCH_GET_MAX_TAG_BITS */
+    case 0x5001ULL: /* ARCH_SHSTK_ENABLE */
+    case 0x5002ULL: /* ARCH_SHSTK_DISABLE */
+    case 0x5003ULL: /* ARCH_SHSTK_LOCK */
+    case 0x5005ULL: /* ARCH_SHSTK_STATUS */
+      return 1;
+    default:
+      return 0;
+  }
+}
 #endif
 
 static void bpf_emit(size_t *kp, struct sock_filter insn) {
