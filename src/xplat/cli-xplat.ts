@@ -2444,7 +2444,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     }
     const stdoutBuf = Buffer.from(hRun.stdout);
     const stderrBuf = Buffer.from(hRun.stderr);
-    const succeeded = hRun.outcome === "exited";
+    const succeeded = hRun.outcome === "exited" && hRun.exitCode === 0;
     const status = succeeded ? XPLAT_CLI_EXIT_OK : XPLAT_CLI_EXIT_REFUSED;
     if (wantsCompact(p.parsed)) {
       return jsonOutcome(status, JSON.stringify({
@@ -2526,6 +2526,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     const ext = spec.os === "win32" ? ".exe" : "";
     const binPath = join(runDir, `app${ext}`);
     writeAtomicFile(binPath, patched.image, true);
+    let executedImageSha256 = patched.imageSha256;
     if (spec.os === "darwin") {
       const sign = spawnSync("codesign", ["-s", "-", "--force", binPath], { encoding: "utf8", timeout: 10_000 });
       if (sign.status !== 0) {
@@ -2537,9 +2538,17 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
           message: `ad-hoc codesign failed for patched macOS app: ${(sign.stderr ?? "").trim()}`,
         }));
       }
+      // `codesign` mutates the Mach-O binary in-place; report the exact executed binary digest.
+      executedImageSha256 = sha256Prefixed(new Uint8Array(readFileSync(binPath)));
     }
     const stdinLatin1 = Buffer.from(stdinRes.bytes).toString("latin1");
+    const childEnv: Record<string, string> =
+      spec.os === "win32"
+        ? { SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows" }
+        : {};
     const execRes = spawnSync(binPath, [], {
+      cwd: runDir,
+      env: childEnv,
       input: stdinLatin1,
       timeout: timeoutMs,
       maxBuffer: 1024 * 1024,
@@ -2561,7 +2570,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
         stdout_hex: outBuf.toString("hex"),
         payload_sha256: patched.payloadSha256,
         template_sha256: patched.templateSha256,
-        image_sha256: patched.imageSha256,
+        image_sha256: executedImageSha256,
       }));
     }
     return jsonOutcome(status, JSON.stringify({
@@ -2576,7 +2585,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       stderr: errBuf.toString("utf8"),
       payload_sha256: patched.payloadSha256,
       template_sha256: patched.templateSha256,
-      image_sha256: patched.imageSha256,
+      image_sha256: executedImageSha256,
     }));
   } finally {
     rmSync(runDir, { recursive: true, force: true });

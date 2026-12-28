@@ -342,6 +342,30 @@ test("xplat-app-pack and xplat-app-run fail closed on symlinks, bad slots/target
     const jHelpVal = JSON.parse(rHelpVal.stdout) as { ok: boolean; mode: string };
     assert.equal(jHelpVal.ok, true);
     assert.equal(jHelpVal.mode, "headless");
+
+    // 9. Regression (PR #1325 discussion_r5070265808):
+    // Headless guest calling host_exit(7) MUST return `ok: false`, CLI status 1, `outcome: "exited"`, `exit: 7`,
+    // matching native execution semantics!
+    //   00: mov x0, #7       ; d28000e0
+    //   04: bl slotOffset(0) ; 97fffffb (host_exit at slot 0 = -16)
+    const exit7Arm = join(dir, "exit7-arm64.hex");
+    writeFileSync(exit7Arm, "e0 00 80 d2 fb ff ff 97\n", "utf8");
+    const rExit7 = runCli([
+      "xplat-app-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "headless",
+      "--slots",
+      "host_exit",
+      "--file",
+      exit7Arm,
+    ]);
+    assert.equal(rExit7.status, 1, `nonzero headless host_exit(7) must return CLI exit 1: ${rExit7.stdout}`);
+    const jExit7 = JSON.parse(rExit7.stdout) as { ok: boolean; outcome: string; exit: number };
+    assert.equal(jExit7.ok, false);
+    assert.equal(jExit7.outcome, "exited");
+    assert.equal(jExit7.exit, 7);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
