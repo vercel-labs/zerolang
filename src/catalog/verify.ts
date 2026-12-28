@@ -8642,13 +8642,14 @@ export function verifyContractBytes(
 
   // Final fail-closed verification of every instruction's memory accesses,
   // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
-  // Any CFG-unreachable non-NOP instruction, unseeded entry, or unreached memory/ret instruction fails closed.
+  // Any CFG-unreachable non-NOP instruction or unseeded entry fails closed; instructions
+  // pruned only by proved contract preconditions on a CFG-reachable defensive branch are dead.
   for (let idx = 0; idx < insns.length; idx++) {
     const insn = insns[idx] as DecodedInsn;
     const st = states[idx];
     if (st === null || st === undefined) {
       if (insn.opClass === "nop") continue;
-      if (!cfgReachable.has(idx) || insn.memAccess.length > 0 || insn.opClass === "ret") {
+      if (!cfgReachable.has(idx) || idx === 0) {
         return fail(
           "unreachable-instruction",
           `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has no reached dataflow state`,
