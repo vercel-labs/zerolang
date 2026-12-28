@@ -1085,4 +1085,49 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
   });
   assert.equal(rClobberComp.ok, false, "verifyComposedCore must reject placed contracts that do not preserve platform callee-saved regs");
   if (!rClobberComp.ok) assert.equal(rClobberComp.code, "composed-unsupported-contract");
+
+  // (m) Security regression (PR #1105 pullrequestreview-6525753959):
+  // An aliased non-SP store overwriting a spilled AArch64 callee-saved vector `d8` (`v8_lo`)
+  // MUST fail closed in verifyWriteSafety (verifyCore must NEVER defer vector d8..d15 invalidation)!
+  //   00: sub sp, sp, #16           ; d10043ff
+  //   04: str d8, [sp, #0]          ; fd0003e8
+  //   08: fmov d8, xzr              ; 9e6703e8 (clobber d8)
+  //   0c: add x1, sp, #0            ; 910003e1 (alias x1 = sp)
+  //   10: str xzr, [x1, #0]         ; f900003f (aliased store overwrites saved d8 at [sp]!)
+  //   14: ldr d8, [sp, #0]          ; fd4003e8 (reloads clobbered d8!)
+  //   18: add sp, sp, #16           ; 910043ff
+  //   1c: ret                       ; d65f03c0
+  const clobberD8Aliased: number[] = [
+    0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+    0xe8, 0x03, 0x00, 0xfd, // str d8, [sp, #0]
+    0xe8, 0x03, 0x67, 0x9e, // fmov d8, xzr
+    0xe1, 0x03, 0x00, 0x91, // add x1, sp, #0
+    0x3f, 0x00, 0x00, 0xf9, // str xzr, [x1, #0]
+    0xe8, 0x03, 0x40, 0xfd, // ldr d8, [sp, #0]
+    0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const rD8Alias = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: clobberD8Aliased,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rD8Alias.ok, false, "aliased non-SP store overwriting saved AArch64 d8 must fail closed");
+
+  // (n) Regression (PR #1105 discussion_r5070186540):
+  // Mixed AArch64 save/restore pair (`stp x19, xzr, [sp, #-16]!` / `ldp x19, xzr, [sp], #16`)
+  // with one callee-saved register (`x19`) and one caller-saved/zero register (`xzr`) MUST verify cleanly!
+  const mixedPairArm64: number[] = [
+    0xf3, 0x7f, 0xbf, 0xa9, // stp x19, xzr, [sp, #-16]!
+    0x33, 0x00, 0x80, 0xd2, // mov x19, #1
+    0xf3, 0x7f, 0xc1, 0xa8, // ldp x19, xzr, [sp], #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const rMixedPair = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: mixedPairArm64,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rMixedPair.ok, true, rMixedPair.ok ? "" : `mixed stp/ldp x19, xzr should pass: ${rMixedPair.message}`);
 });

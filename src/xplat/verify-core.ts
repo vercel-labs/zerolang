@@ -2125,8 +2125,17 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         // Any host call or callee that writes through a caller-supplied buffer may overwrite
         // saved callee-saved / return-address stack slots; invalidate saved-slot provenance
         // unless Phase 3 (`verifyWriteSafety`) is verifying per-store/call disjointness.
-        if (mayWriteCallerMemory && !deferCalleeSpill) {
-          nextSlots.clear();
+        // Never defer AArch64 vector `v8_lo..v15_lo` (`d8..d15`) slots, which Phase 3 does not track.
+        if (mayWriteCallerMemory) {
+          if (!deferCalleeSpill) {
+            nextSlots.clear();
+          } else if (isa === "aarch64") {
+            for (const [slotOff, regKey] of Array.from(nextSlots.entries())) {
+              if (regKey.startsWith("v")) {
+                nextSlots.delete(slotOff);
+              }
+            }
+          }
         }
         return {
           next: {
@@ -2287,8 +2296,17 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
                 ((opts.provedNonStackStoreOffsets !== undefined &&
                   opts.provedNonStackStoreOffsets.has(insn.offset)) ||
                   (ma.indexSigned32 !== true && totalHi !== null));
-              if (!provablyNonStack && !deferCalleeSpill) {
-                nextSlots.clear();
+              if (!provablyNonStack) {
+                if (!deferCalleeSpill) {
+                  nextSlots.clear();
+                } else if (isa === "aarch64") {
+                  // Phase 3 (`write-safety.ts`) checks GPR callee-saved spills; never defer AArch64 vector `v8_lo..v15_lo` spills!
+                  for (const [slotOff, regKey] of Array.from(nextSlots.entries())) {
+                    if (regKey.startsWith("v")) {
+                      nextSlots.delete(slotOff);
+                    }
+                  }
+                }
               }
             }
           }

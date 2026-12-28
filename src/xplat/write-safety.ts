@@ -2337,7 +2337,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         if (strictlyInFrame && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
           const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
           const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
-          if (isCalleeSaved("aarch64", r0) && isCalleeSaved("aarch64", r1) && state.restorableSlots.get(off0) === r0 && state.restorableSlots.get(off0 - ma.width) === r1) {
+          const restores0 = isCalleeSaved("aarch64", r0) && state.restorableSlots.get(off0) === r0;
+          const restores1 = isCalleeSaved("aarch64", r1) && state.restorableSlots.get(off0 - ma.width) === r1;
+          if (restores0 || restores1) {
             if (strictReadSafety && enforceChecks) {
               totalReadsChecked += 2;
               for (let off = -off0; off < -off0 + readBytes; off++) {
@@ -2349,13 +2351,55 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   );
                 }
               }
+              if (!restores0) {
+                const chk0 = checkReadableRange(
+                  { kind: "ptr", region: "stack", lo: -off0, hi: -off0, allocId: -1 },
+                  ma.width,
+                  null,
+                  activeDepth,
+                  state.savedSlots,
+                  state.liveAllocs,
+                  makeReadCtx(false, true),
+                );
+                if (!chk0.ok) {
+                  return fail(
+                    chk0.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
+                    insn.offset,
+                    `ldp at 0x${insn.offset.toString(16)} lane 0 failed strict read safety: ${chk0.reason}`,
+                  );
+                }
+              }
+              if (!restores1) {
+                const chk1 = checkReadableRange(
+                  { kind: "ptr", region: "stack", lo: -(off0 - ma.width), hi: -(off0 - ma.width), allocId: -1 },
+                  ma.width,
+                  null,
+                  activeDepth,
+                  state.savedSlots,
+                  state.liveAllocs,
+                  makeReadCtx(false, true),
+                );
+                if (!chk1.ok) {
+                  return fail(
+                    chk1.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
+                    insn.offset,
+                    `ldp at 0x${insn.offset.toString(16)} lane 1 failed strict read safety: ${chk1.reason}`,
+                  );
+                }
+              }
             }
-            next.preservedRegs.add(r0);
-            next.preservedRegs.add(r1);
-            next.regs.set(r0, VAL_TOP);
-            next.regs.set(r1, VAL_TOP);
-            invalidateCstrBytesForIdx(next, r0);
-            invalidateCstrBytesForIdx(next, r1);
+            if (restores0) next.preservedRegs.add(r0);
+            else if (isCalleeSaved("aarch64", r0)) next.preservedRegs.delete(r0);
+            if (restores1) next.preservedRegs.add(r1);
+            else if (isCalleeSaved("aarch64", r1)) next.preservedRegs.delete(r1);
+            if (r0 !== "xzr") {
+              next.regs.set(r0, VAL_TOP);
+              invalidateCstrBytesForIdx(next, r0);
+            }
+            if (r1 !== "xzr") {
+              next.regs.set(r1, VAL_TOP);
+              invalidateCstrBytesForIdx(next, r1);
+            }
             if (next.cmpFact !== null && (next.cmpFact.reg === r0 || next.cmpFact.reg === r1)) next.cmpFact = null;
             return finalizeStep(next);
           }
@@ -2395,14 +2439,54 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         if (strictlyInFrame && insn.opName === "stp" && insn.readsRegs.length >= 2) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
-          if (isCalleeSaved("aarch64", r0) && isCalleeSaved("aarch64", r1)) {
+          const cs0 = isCalleeSaved("aarch64", r0);
+          const cs1 = isCalleeSaved("aarch64", r1);
+          if (cs0 || cs1) {
+            if (enforceChecks) {
+              if (!cs0) {
+                const wChk0 = checkWritableRange(
+                  { kind: "ptr", region: "stack", lo: -off0, hi: -off0, allocId: -1 },
+                  ma.width,
+                  activeDepth,
+                  state.savedSlots,
+                  state.liveAllocs,
+                  state.callerStackSlices,
+                );
+                if (!wChk0.ok) {
+                  return fail(
+                    "core-unproved-store",
+                    insn.offset,
+                    `stp at 0x${insn.offset.toString(16)} lane 0 failed write safety: ${wChk0.reason}`,
+                  );
+                }
+              }
+              if (!cs1) {
+                const wChk1 = checkWritableRange(
+                  { kind: "ptr", region: "stack", lo: -(off0 - ma.width), hi: -(off0 - ma.width), allocId: -1 },
+                  ma.width,
+                  activeDepth,
+                  state.savedSlots,
+                  state.liveAllocs,
+                  state.callerStackSlices,
+                );
+                if (!wChk1.ok) {
+                  return fail(
+                    "core-unproved-store",
+                    insn.offset,
+                    `stp at 0x${insn.offset.toString(16)} lane 1 failed write safety: ${wChk1.reason}`,
+                  );
+                }
+              }
+            }
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
+            invalidateOverlappingSavedSlots(next.savedSlots, -off0, -off0 + storeBytes);
+            invalidateOverlappingSavedSlots(next.restorableSlots, -off0, -off0 + storeBytes);
             markInitializedStackBytes(next.initStackBytes, -off0, storeBytes);
-            if (state.preservedRegs.has(r0)) {
+            if (cs0 && state.preservedRegs.has(r0)) {
               next.savedSlots.set(off0, r0);
               next.restorableSlots.set(off0, r0);
             }
-            if (state.preservedRegs.has(r1)) {
+            if (cs1 && state.preservedRegs.has(r1)) {
               next.savedSlots.set(off0 - ma.width, r1);
               next.restorableSlots.set(off0 - ma.width, r1);
             }
@@ -2412,6 +2496,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           if (isCalleeSaved("aarch64", r0)) {
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
+            invalidateOverlappingSavedSlots(next.savedSlots, -off0, -off0 + storeBytes);
+            invalidateOverlappingSavedSlots(next.restorableSlots, -off0, -off0 + storeBytes);
             markInitializedStackBytes(next.initStackBytes, -off0, storeBytes);
             if (state.preservedRegs.has(r0)) {
               next.savedSlots.set(off0, r0);
