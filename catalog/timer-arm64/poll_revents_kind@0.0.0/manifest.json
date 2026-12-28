@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "timer-arm64/poll_revents_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1da5583a98671df550a7fad206e708de03fa43d692cc5b39832107372c32fa22",
+    "aarch64/proof-card.md": "sha256:a57fab63df4d393bf70da5d090fdd3438a0cca0e549a95e69e77ebada48d7d14",
+    "contract.json": "sha256:0d1ff416f40b7872cb6d8ba08d7b89951d9be8406644dd8c01d48bcd100300cc",
+    "intent.md": "sha256:4f6eeb398d0099119baebd3a639861a9af9eaaeb47c7d30f24ffbf290c554c5c",
+    "src/aarch64/poll_revents_kind.hex": "sha256:1b363d1989127ec45236f7747bb69e113bbda4e90add0f77b0e11be7a5afb017",
+    "tests/public.json": "sha256:5fd6355f2e206b83ca9d6587e5a5c4f310b6ccbe4c486bbe46539dce83684273"
+  },
+  "bundle_digest": "sha256:ae7d8ef2d463b712740c803cc8eb347c5d0f466e8d11d5024cbca1583c3273a7",
+  "tests_digest": "sha256:32a279deec580ce3814256c9ed9177d99ea9321c4ff80e8c8ed01cad2d10c150"
+}

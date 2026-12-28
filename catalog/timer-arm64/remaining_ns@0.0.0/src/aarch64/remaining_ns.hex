@@ -1,0 +1,8 @@
+; timer-arm64/remaining_ns (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = now (u64), x1 = deadline (u64) -> x0 = saturating remaining nanoseconds (deadline - now if deadline > now, else 0)
+0000: 1f 00 01 eb  ; cmp x0, x1
+0004: 62 00 00 54  ; b.hs ret0
+0008: 20 00 00 cb  ; sub x0, x1, x0
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret
