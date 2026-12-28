@@ -171,7 +171,13 @@ static const syscall_entry SYSCALL_NAMES[] = {
     {"epoll_create1", SYS_epoll_create1},
     {"epoll_ctl", SYS_epoll_ctl},
     {"epoll_pwait", SYS_epoll_pwait},
+#ifdef SYS_poll
+    {"poll", SYS_poll},
+#endif
     {"ppoll", SYS_ppoll},
+#ifdef SYS_fadvise64
+    {"fadvise64", SYS_fadvise64},
+#endif
     {"getrandom", SYS_getrandom},
     {"socket", SYS_socket},
     {"socketpair", SYS_socketpair},
@@ -608,7 +614,11 @@ static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {
 #ifdef SYS_faccessat2
     "faccessat2",
 #endif
-    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise", "brk",
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
 #ifdef SYS_arch_prctl
     "arch_prctl",
 #endif
@@ -617,8 +627,23 @@ static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {
     "rseq",
 #endif
     "prlimit64", "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
-    "sigaltstack", "clock_gettime", "nanosleep", "sched_yield", "getpid", "gettid",
-    "getuid", "geteuid", "getgid", "getegid", "tgkill", "uname", "sysinfo", "ioctl",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid",
+    "getuid", "geteuid", "getgid", "getegid", "tgkill",
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
 #ifdef SYS_prctl
     "prctl",
 #endif

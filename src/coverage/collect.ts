@@ -235,6 +235,107 @@ export class CoverageAccumulator {
   }
 
   /**
+   * Ingests instruction PC steps captured by `runGuestDebug` (hardware-breakpoint `--step-from`
+   * followed by `PTRACE_SINGLESTEP` or AArch64 emulation) for an opt-in `--unverified` foreign
+   * ELF run. Maps each runtime PC (`pc - loadBias` for PIE `ET_DYN`) through executable `PT_LOAD`
+   * segments to exact ELF file offsets and credits instruction hits, branch arms, and routine
+   * entries for every mapped routine.
+   */
+  public recordForeignDebugStepsCoverage(
+    stepPcs: readonly string[],
+    loadBiasHex: string,
+    elfType: "ET_EXEC" | "ET_DYN",
+    loadSegments: readonly { flags: number; fileOffset: number; vaddr: number; fileSize: number }[],
+  ): number {
+    const parseHexAddr = (raw: string): number | null => {
+      const s = raw.startsWith("0x") || raw.startsWith("0X") ? raw.slice(2) : raw;
+      if (s.length === 0 || s.length > 16) return null;
+      let val = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        let d = -1;
+        if (c >= 48 && c <= 57) d = c - 48;
+        else if (c >= 65 && c <= 70) d = c - 55;
+        else if (c >= 97 && c <= 102) d = c - 87;
+        else return null;
+        if (val > 562949953421311) return null; // > (2^53 - 1) / 16
+        val = val * 16 + d;
+      }
+      return Number.isSafeInteger(val) ? val : null;
+    };
+
+    const loadBias = parseHexAddr(loadBiasHex) ?? 0;
+    const execSegs: { fileOffset: number; vaddr: number; fileSize: number }[] = [];
+    for (let i = 0; i < loadSegments.length; i++) {
+      const seg = loadSegments[i]!;
+      if ((seg.flags & 1) !== 0 && seg.fileSize > 0) {
+        execSegs.push({ fileOffset: seg.fileOffset, vaddr: seg.vaddr, fileSize: seg.fileSize });
+      }
+    }
+
+    const vaToFileOffset = (pc: number): number | null => {
+      const va = elfType === "ET_DYN" && loadBias > 0 && pc >= loadBias ? pc - loadBias : pc;
+      for (let i = 0; i < execSegs.length; i++) {
+        const seg = execSegs[i]!;
+        if (va >= seg.vaddr && va < seg.vaddr + seg.fileSize) {
+          return seg.fileOffset + (va - seg.vaddr);
+        }
+      }
+      return null;
+    };
+
+    const routineByEntry = new Map<number, { range_id: string; start: number; end: number }>();
+    for (let i = 0; i < this.map.routines.length; i++) {
+      const r = this.map.routines[i]!;
+      routineByEntry.set(r.entry_image_offset, {
+        range_id: r.range_id,
+        start: r.file_offset,
+        end: r.file_offset + r.used_length,
+      });
+    }
+
+    let prevOff: number | null = null;
+    let mappedSteps = 0;
+    for (let i = 0; i < stepPcs.length; i++) {
+      const pc = parseHexAddr(stepPcs[i] as string);
+      if (pc === null) {
+        prevOff = null;
+        continue;
+      }
+      const curOff = vaToFileOffset(pc);
+      if (curOff === null) {
+        prevOff = null;
+        continue;
+      }
+      if (this.map.insn_by_offset.has(curOff)) {
+        mappedSteps += 1;
+        this.recordInsn(curOff);
+        const targetRoutine = routineByEntry.get(curOff);
+        if (
+          targetRoutine !== undefined &&
+          (prevOff === null || prevOff < targetRoutine.start || prevOff >= targetRoutine.end)
+        ) {
+          this.recordEntry(curOff);
+        }
+      }
+      if (prevOff !== null) {
+        const br = this.map.branch_by_offset.get(prevOff);
+        if (br !== undefined) {
+          for (let k = 0; k < br.arms.length; k++) {
+            const armSpec = br.arms[k]!;
+            if (armSpec.target_offset === curOff) {
+              this.recordBranchHits(prevOff, armSpec.arm, 1);
+              break;
+            }
+          }
+        }
+      }
+      prevOff = curOff;
+    }
+    return mappedSteps;
+  }
+
+  /**
    * Entry-gated ingestion of native leaf counters for a verified foreign ELF symbol anchored at
    * `rangeFileOffset`. Credits instruction and branch hits ONLY when the symbol's entry
    * (`offset 0`) was actually executed during the run.

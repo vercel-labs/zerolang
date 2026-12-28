@@ -315,6 +315,8 @@ export type CoverageSummaryReport = {
   complete: boolean;
   whole_run_complete?: boolean;
   whole_image_verified?: boolean;
+  unverified?: boolean;
+  skipped_symbols?: number;
   verification_subject_digest?: string | null;
   elf_symbol?: ForeignCoverageProvenance;
   truncated: boolean;
