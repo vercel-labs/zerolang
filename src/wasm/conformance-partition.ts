@@ -25,6 +25,8 @@ export type WasmPartitionBucket =
   | "soundness_violation_invalid_accepted";
 
 const VALIDATOR_INCONCLUSIVE_CODES = new Set([
+  "module-too-large",
+  "capacity-overflow",
   "wasm-validation-budget",
   "wasm-decode-limit",
   "wasm-locals-limit",
@@ -39,7 +41,8 @@ export function isValidatorInconclusiveCode(code: string | null): boolean {
   return (
     VALIDATOR_INCONCLUSIVE_CODES.has(code) ||
     code.endsWith("-limit") ||
-    code.endsWith("-budget")
+    code.endsWith("-budget") ||
+    code.endsWith("-too-large")
   );
 }
 

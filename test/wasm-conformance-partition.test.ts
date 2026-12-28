@@ -106,4 +106,23 @@ test("runWasmConformancePartition negative control flags misclassified bucket ex
   assert.equal(deepReport.ok, false);
   assert.equal(deepReport.counts.spec_invalid_refused, 0);
   assert.equal(deepReport.counts.validator_limit_inconclusive, 1);
+
+  // Valid Wasm 2.0 module exceeding 1 MiB (`module-too-large`) MUST enter `validator_limit_inconclusive`
+  // and fail `ok` (NEVER `spec_invalid_refused` — `#discussion_r5067012746`).
+  const bigPayloadLen = 1024 * 1024 + 16;
+  // Custom section id=0, name="pad" (len 3), followed by zero bytes
+  const customSectionLen = 1 + 3 + bigPayloadLen;
+  const bigModule: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x00, ...encodeUleb(customSectionLen), 0x03, 0x70, 0x61, 0x64,
+    ...new Array<number>(bigPayloadLen).fill(0),
+  ];
+  const bigEntry = classifyWasmConformanceVector({ id: "valid-over-1mib", bytes: bigModule });
+  assert.equal(bigEntry.spec_code, "module-too-large");
+  assert.equal(bigEntry.bucket, "validator_limit_inconclusive");
+
+  const bigReport = runWasmConformancePartition([{ id: "valid-over-1mib", bytes: bigModule }]);
+  assert.equal(bigReport.ok, false);
+  assert.equal(bigReport.counts.spec_invalid_refused, 0);
+  assert.equal(bigReport.counts.validator_limit_inconclusive, 1);
 });
