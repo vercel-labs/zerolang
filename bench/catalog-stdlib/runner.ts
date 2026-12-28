@@ -266,14 +266,16 @@ export type ParsedFxUsage = {
   outputTokens: number;
   discoveryTokens: number;
   attempts: number;
+  turns: number;
 };
 
 export function parseFxSessionUsage(exitCode: number, stdout: string): ParsedFxUsage {
   if (exitCode !== 0) {
-    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1 };
+    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1, turns: 1 };
   }
   try {
     const parsed = JSON.parse(stdout) as {
+      turns?: unknown;
       usage?: { input_tokens?: unknown; output_tokens?: unknown };
       tool_calls?: { name?: string; arguments?: Record<string, unknown>; result?: { bytes?: number } }[];
     };
@@ -306,15 +308,21 @@ export function parseFxSessionUsage(exitCode: number, stdout: string): ParsedFxU
         verifyCalls += 1;
       }
     }
+    const rawTurns = parsed?.turns;
+    const turns =
+      typeof rawTurns === "number" && Number.isFinite(rawTurns) && rawTurns >= 1
+        ? Math.floor(rawTurns)
+        : Math.max(1, calls.length);
     return {
       valid: validNums,
       inputTokens: validNums ? (inTok as number) : 0,
       outputTokens: validNums ? (outTok as number) : 0,
       discoveryTokens,
       attempts: Math.max(1, verifyCalls),
+      turns,
     };
   } catch {
-    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1 };
+    return { valid: false, inputTokens: 0, outputTokens: 0, discoveryTokens: 0, attempts: 1, turns: 1 };
   }
 }
 
@@ -324,10 +332,13 @@ export function isCapExceeded(
   usage: ParsedFxUsage,
   caps: EvalCaps,
 ): boolean {
+  const turnsExceeded =
+    typeof caps.max_turns === "number" && caps.max_turns > 0 && usage.turns > caps.max_turns;
   return (
     timedOut ||
     wallMs > caps.max_wall_ms ||
     usage.attempts > caps.max_attempts ||
+    turnsExceeded ||
     (usage.valid && usage.inputTokens + usage.outputTokens > caps.max_total_tokens)
   );
 }
@@ -485,27 +496,197 @@ function buildEphemeralCatalogIndex(includePilotDomains: boolean): EphemeralInde
   return { digest, text, entries };
 }
 
-function bytesEqual(a: readonly number[], b: readonly number[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+export type LinkedCatalogSpan = {
+  offset: number;
+  length: number;
+  bundleId: string;
+  bundleDigest?: string;
+};
+
+/**
+ * Re-reads and hashes the actual isolated catalog index file on disk so `stale_index`
+ * detection reflects observed disk state rather than echoing the expected digest.
+ */
+export function computeObservedIndexDigest(indexPath: string | null, noCatalogDigest: string): string {
+  if (indexPath === null) {
+    return noCatalogDigest;
   }
-  return true;
+  if (!existsSync(indexPath)) {
+    return "sha256:missing";
+  }
+  const text = readFileSync(indexPath, "utf8");
+  return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function bytesContainSubslice(haystack: readonly number[], needle: readonly number[]): boolean {
-  if (needle.length === 0 || needle.length > haystack.length) return false;
-  for (let i = 0; i <= haystack.length - needle.length; i++) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) {
-        ok = false;
-        break;
+/**
+ * Locates exact non-overlapping `[offset, length)` byte spans in `haystack` that match
+ * sealed catalog entries for `target`.
+ */
+export function findLinkedCatalogSpans(
+  haystack: readonly number[],
+  entries: readonly { id: string; version: string; target: string; bytes: readonly number[] }[],
+  target: string,
+): LinkedCatalogSpan[] {
+  const spans: LinkedCatalogSpan[] = [];
+  const used = new Uint8Array(haystack.length);
+  for (let ei = 0; ei < entries.length; ei++) {
+    const entry = entries[ei]!;
+    if (entry.target !== target || entry.bytes.length < 16) continue;
+    const needle = entry.bytes;
+    if (needle.length > haystack.length) continue;
+    for (let i = 0; i <= haystack.length - needle.length; i++) {
+      let overlap = false;
+      for (let j = 0; j < needle.length; j++) {
+        if (used[i + j] !== 0) {
+          overlap = true;
+          break;
+        }
+      }
+      if (overlap) continue;
+      let match = true;
+      for (let j = 0; j < needle.length; j++) {
+        if (haystack[i + j] !== needle[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        for (let j = 0; j < needle.length; j++) {
+          used[i + j] = 1;
+        }
+        spans.push({
+          offset: i,
+          length: needle.length,
+          bundleId: `${entry.id}@${entry.version}`,
+        });
+        i += needle.length - 1;
       }
     }
-    if (ok) return true;
   }
-  return false;
+  return spans;
+}
+
+/**
+ * Reads placed catalog ranges from a `project.json` created via `zero catalog place`
+ * and verifies each range's pinned `bundle_digest` against the arm's actual catalog tree.
+ */
+export function attributePlacedProjectCatalogSpans(
+  projectDir: string,
+  armCatalogDir: string,
+): { spans: LinkedCatalogSpan[]; verified: boolean } {
+  const projectPath = join(projectDir, "project.json");
+  if (!existsSync(projectPath)) {
+    return { spans: [], verified: false };
+  }
+  try {
+    const project = JSON.parse(readFileSync(projectPath, "utf8")) as {
+      ranges?: Record<
+        string,
+        {
+          offset?: number;
+          capacity?: number;
+          catalog?: { id?: string; version?: string; bundle_digest?: string; code_bytes?: number };
+        }
+      >;
+    };
+    const ranges = project.ranges ?? {};
+    const spans: LinkedCatalogSpan[] = [];
+    let allValid = true;
+    for (const key of Object.keys(ranges).sort()) {
+      const r = ranges[key];
+      const cat = r?.catalog;
+      if (!cat || typeof cat.id !== "string" || typeof cat.version !== "string") continue;
+      const manifestPath = join(armCatalogDir, `${cat.id}@${cat.version}`, "manifest.json");
+      if (!existsSync(manifestPath)) {
+        allValid = false;
+        continue;
+      }
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bundle_digest?: string };
+      if (manifest.bundle_digest !== cat.bundle_digest) {
+        allValid = false;
+        continue;
+      }
+      const offset = typeof r.offset === "number" ? r.offset : 0;
+      const length = typeof cat.code_bytes === "number" ? cat.code_bytes : typeof r.capacity === "number" ? r.capacity : 0;
+      if (length > 0) {
+        spans.push({
+          offset,
+          length,
+          bundleId: `${cat.id}@${cat.version}`,
+          bundleDigest: cat.bundle_digest,
+        });
+      }
+    }
+    return { spans, verified: allValid && spans.length > 0 };
+  } catch {
+    return { spans: [], verified: false };
+  }
+}
+
+/**
+ * Traces execution of `codeBytes` across one or more `stdinHexes` via `runGuest(trace: true)`
+ * and counts ONLY linked catalog spans whose offsets were actually executed on at least one
+ * vector (`step.offset in [offset, offset+length)`). Stops early once all spans have been hit.
+ * Dead-linked catalog bytes (e.g. placed after `ret` or in an untaken branch) return `0`.
+ */
+export function measureExecutedCatalogBytes(
+  target: "linux-x86_64" | "linux-aarch64",
+  profile: string,
+  codeBytes: readonly number[],
+  stdinHexes: string | readonly string[],
+  spans: readonly LinkedCatalogSpan[],
+): { executedBytes: number; executedSpanCount: number; hostUnavailable: boolean } {
+  const inputs: readonly string[] = typeof stdinHexes === "string" ? [stdinHexes] : stdinHexes;
+  if (spans.length === 0 || codeBytes.length === 0 || inputs.length === 0) {
+    return { executedBytes: 0, executedSpanCount: 0, hostUnavailable: false };
+  }
+  const code = Uint8Array.from(codeBytes);
+  const hitSpans = new Uint8Array(spans.length);
+  let hitCount = 0;
+
+  for (let vi = 0; vi < inputs.length && hitCount < spans.length; vi++) {
+    const reply = runGuest({
+      code,
+      stdin: Buffer.from(inputs[vi]!, "hex"),
+      limits: DEFAULT_LIMITS,
+      trace: true,
+      maxSteps: 16384,
+      unverified: false,
+      requireNamespaces: false,
+      targetArch: target,
+      profileId: profile,
+    });
+    if (reply.error !== "") {
+      if (isHostUnavailableError(reply.error)) {
+        return { executedBytes: 0, executedSpanCount: 0, hostUnavailable: true };
+      }
+      continue;
+    }
+    if (!reply.run.ok || reply.run.outcome !== "returned") {
+      continue;
+    }
+    for (let i = 0; i < reply.run.trace.length; i++) {
+      const step = reply.run.trace[i];
+      if (step === undefined || typeof step.offset !== "number") continue;
+      const off = step.offset;
+      for (let si = 0; si < spans.length; si++) {
+        if (hitSpans[si] !== 0) continue;
+        const s = spans[si]!;
+        if (off >= s.offset && off < s.offset + s.length) {
+          hitSpans[si] = 1;
+          hitCount += 1;
+        }
+      }
+    }
+  }
+
+  let executedBytes = 0;
+  for (let si = 0; si < spans.length; si++) {
+    if (hitSpans[si] !== 0) {
+      executedBytes += spans[si]!.length;
+    }
+  }
+  return { executedBytes, executedSpanCount: hitCount, hostUnavailable: false };
 }
 
 function isPathInsideRepo(candidate: string): boolean {
@@ -722,6 +903,9 @@ async function runSingleLiveSession(
   let authoredBytes = 0;
   let linkedCatalogBytes = 0;
   let executedCatalogBytes = 0;
+  const armIndexPath =
+    arm === "no_catalog" ? null : arm === "stock_catalog" ? assets.stockIndexPath : assets.candIndexPath;
+  const observedIndexDigest = computeObservedIndexDigest(armIndexPath, index.digest);
 
   if (!fxRes.timedOut && existsSync(leafPath)) {
     const parsedLeaf = parseHexInput(readFileSync(leafPath, "utf8"));
@@ -730,15 +914,10 @@ async function runSingleLiveSession(
       const verOk = ver.status === 0 && (JSON.parse(ver.stdout) as { ok: boolean }).ok === true;
 
       // Attribute unmodified catalog bytes strictly from the arm's own sealed catalog entries.
-      if (arm !== "no_catalog") {
-        for (let i = 0; i < index.entries.length; i++) {
-          const entry = index.entries[i] as CatalogIndexEntry;
-          if (entry.target !== task.target || entry.bytes.length < 16) continue;
-          if (bytesEqual(parsedLeaf.bytes, entry.bytes) || bytesContainSubslice(parsedLeaf.bytes, entry.bytes)) {
-            linkedCatalogBytes = Math.min(parsedLeaf.bytes.length, linkedCatalogBytes + entry.bytes.length);
-            if (bytesEqual(parsedLeaf.bytes, entry.bytes)) break;
-          }
-        }
+      const linkedSpans =
+        arm === "no_catalog" ? [] : findLinkedCatalogSpans(parsedLeaf.bytes, index.entries, task.target);
+      for (let i = 0; i < linkedSpans.length; i++) {
+        linkedCatalogBytes += linkedSpans[i]!.length;
       }
       authoredBytes = Math.max(0, parsedLeaf.bytes.length - linkedCatalogBytes);
 
@@ -753,7 +932,21 @@ async function runSingleLiveSession(
             status = "failed";
           } else {
             status = "green";
-            executedCatalogBytes = linkedCatalogBytes;
+            const vectors = hiddenOracleVectors(task.id);
+            if (linkedSpans.length > 0 && vectors.length > 0) {
+              const traced = measureExecutedCatalogBytes(
+                task.target,
+                task.profile,
+                parsedLeaf.bytes,
+                vectors.map((v) => v.stdinHex),
+                linkedSpans,
+              );
+              if (traced.hostUnavailable) {
+                status = "host_unavailable";
+              } else {
+                executedCatalogBytes = traced.executedBytes;
+              }
+            }
           }
         } else {
           status = capHit ? "cap_hit" : "failed";
@@ -772,6 +965,7 @@ async function runSingleLiveSession(
     provider: model,
     status,
     attempts,
+    turns: usage.turns,
     input_tokens: inputTokens,
     output_tokens: outputTokens,
     discovery_tokens: discoveryTokens,
@@ -781,7 +975,7 @@ async function runSingleLiveSession(
     linked_catalog_bytes: linkedCatalogBytes,
     executed_catalog_bytes: executedCatalogBytes,
     expected_index_digest: index.digest,
-    observed_index_digest: index.digest,
+    observed_index_digest: observedIndexDigest,
   };
 }
 
