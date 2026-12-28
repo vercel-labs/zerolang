@@ -1,0 +1,13 @@
+; sqlite/page_size_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = ps (u32) -> rax = 1 if valid SQLite 3 page size (power of 2 in 512..65536), else 0
+0000: 81 ff 00 02 00 00 ; cmp edi, 512
+0006: 72 15             ; jb ret0
+0008: 81 ff 00 00 01 00 ; cmp edi, 65536
+000e: 77 0d             ; ja ret0
+0010: 8d 47 ff          ; lea eax, [rdi - 1]
+0013: 85 f8             ; test eax, edi
+0015: 75 06             ; jnz ret0
+0017: b8 01 00 00 00    ; mov eax, 1
+001c: c3                ; ret
+001d: 31 c0             ; ret0: xor eax, eax
+001f: c3                ; ret

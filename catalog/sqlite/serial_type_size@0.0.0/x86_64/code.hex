@@ -1,0 +1,27 @@
+; sqlite/serial_type_size (linux-x86_64, zerolang-leaf-v1)
+; rdi = st (0..65535) -> rax = SQLite 3 §2.1 record value byte length (0..32761), or -1 for reserved serial types 10 and 11
+0000: 83 ff 04       ; cmp edi, 4
+0003: 77 03          ; ja gt4
+0005: 89 f8          ; mov eax, edi
+0007: c3             ; ret
+0008: 83 ff 05       ; gt4: cmp edi, 5
+000b: 74 1a          ; je ret6
+000d: 83 ff 07       ; cmp edi, 7
+0010: 76 1b          ; jbe ret8
+0012: 83 ff 09       ; cmp edi, 9
+0015: 76 1c          ; jbe ret0
+0017: 83 ff 0b       ; cmp edi, 11
+001a: 76 1a          ; jbe fail
+001c: 8d 47 f4       ; lea eax, [rdi - 12]
+001f: d1 e8          ; shr eax, 1
+0021: 25 ff 7f 00 00 ; and eax, 0x7fff
+0026: c3             ; ret
+0027: b8 06 00 00 00 ; ret6: mov eax, 6
+002c: c3             ; ret
+002d: b8 08 00 00 00 ; ret8: mov eax, 8
+0032: c3             ; ret
+0033: 31 c0          ; ret0: xor eax, eax
+0035: c3             ; ret
+0036: 31 c0          ; fail: xor eax, eax
+0038: 48 ff c8       ; dec rax
+003b: c3             ; ret

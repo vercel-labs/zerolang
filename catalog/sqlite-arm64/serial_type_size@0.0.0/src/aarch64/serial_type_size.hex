@@ -1,0 +1,26 @@
+; sqlite-arm64/serial_type_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = st (0..65535) -> x0 = SQLite 3 §2.1 record value byte length (0..32761), or -1 for reserved serial types 10 and 11
+0000: 1f 10 00 71  ; cmp w0, #4
+0004: 48 00 00 54  ; b.hi gt4
+0008: c0 03 5f d6  ; ret
+000c: 1f 14 00 71  ; gt4: cmp w0, #5
+0010: 80 01 00 54  ; b.eq ret6
+0014: 1f 1c 00 71  ; cmp w0, #7
+0018: 89 01 00 54  ; b.ls ret8
+001c: 1f 24 00 71  ; cmp w0, #9
+0020: 89 01 00 54  ; b.ls ret0
+0024: 1f 2c 00 71  ; cmp w0, #11
+0028: 89 01 00 54  ; b.ls fail
+002c: 02 30 00 51  ; sub w2, w0, #12
+0030: 01 00 80 d2  ; movz x1, #0
+0034: 20 04 42 0b  ; add w0, w1, w2, lsr #1
+0038: 00 38 00 12  ; and w0, w0, #0x7fff
+003c: c0 03 5f d6  ; ret
+0040: c0 00 80 d2  ; ret6: movz x0, #6
+0044: c0 03 5f d6  ; ret
+0048: 00 01 80 d2  ; ret8: movz x0, #8
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 d2  ; ret0: movz x0, #0
+0054: c0 03 5f d6  ; ret
+0058: 00 00 80 92  ; fail: movn x0, #0
+005c: c0 03 5f d6  ; ret

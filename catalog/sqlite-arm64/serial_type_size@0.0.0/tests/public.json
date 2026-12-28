@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "null_0",
+      "params": {
+        "st": 0
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "i32_4",
+      "params": {
+        "st": 4
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    },
+    {
+      "name": "i48_5",
+      "params": {
+        "st": 5
+      },
+      "returns": {
+        "nbytes": 6
+      }
+    },
+    {
+      "name": "i64_6",
+      "params": {
+        "st": 6
+      },
+      "returns": {
+        "nbytes": 8
+      }
+    },
+    {
+      "name": "f64_7",
+      "params": {
+        "st": 7
+      },
+      "returns": {
+        "nbytes": 8
+      }
+    },
+    {
+      "name": "const_0_st8",
+      "params": {
+        "st": 8
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "const_1_st9",
+      "params": {
+        "st": 9
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "reserved_10",
+      "params": {
+        "st": 10
+      },
+      "returns": {
+        "nbytes": -1
+      }
+    },
+    {
+      "name": "reserved_11",
+      "params": {
+        "st": 11
+      },
+      "returns": {
+        "nbytes": -1
+      }
+    },
+    {
+      "name": "empty_blob_12",
+      "params": {
+        "st": 12
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "blob_4b_20",
+      "params": {
+        "st": 20
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    },
+    {
+      "name": "text_4b_21",
+      "params": {
+        "st": 21
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    }
+  ]
+}

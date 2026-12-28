@@ -1,0 +1,7 @@
+; sqlite-arm64/encoding_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = enc (u32) -> x0 = SQLite 3 §1.3.18 text encoding class (1=UTF-8, 2=UTF-16le, 3=UTF-16be), else 0
+0000: 1f 0c 00 71  ; cmp w0, #3
+0004: 48 00 00 54  ; b.hi ret0
+0008: c0 03 5f d6  ; ret
+000c: 00 00 80 d2  ; ret0: movz x0, #0
+0010: c0 03 5f d6  ; ret

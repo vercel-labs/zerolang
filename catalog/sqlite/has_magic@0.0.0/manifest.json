@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sqlite/has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:42d3e07e6796799a15bc42d5d804caed00534692a597fa700487393f92c956e4",
+    "intent.md": "sha256:52807a24601188e764fb9abf13969979e44850f2511a4795364dec6dcb43f16d",
+    "tests/public.json": "sha256:5b30a9d85d7e999e84a3b913bad336eee4718423319c8db48297c0490c3dccde",
+    "x86_64/code.hex": "sha256:67bf22c14884a6d472eb2c3ad893ea0eade7043985d512e04de103032ad21de5",
+    "x86_64/convention.md": "sha256:aefdc151a5fceb08d43a311e40e3ffbfaab27eee8034256f92e63a98e5edfca0",
+    "x86_64/proof-card.md": "sha256:d986ad2de0e5078150747d5879900b1b8376cdcf5a4e0fe661a0c24355ece3db"
+  },
+  "bundle_digest": "sha256:cd07a50e4d999c4094d8aaf837874421a481b01e29df2e893066cc9f9733febb",
+  "tests_digest": "sha256:f2f341e62c5ea1be827b9155f2514446d71ad0a7d32db8b76f8efe97af3624e0"
+}

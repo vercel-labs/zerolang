@@ -1,0 +1,15 @@
+; sqlite-arm64/page_size_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ps (u32) -> x0 = 1 if valid SQLite 3 page size (power of 2 in 512..65536), else 0
+0000: 1f 00 08 71  ; cmp w0, #512
+0004: 43 01 00 54  ; b.lo ret0
+0008: 21 00 a0 52  ; movz w1, #1, lsl #16
+000c: 1f 00 01 6b  ; cmp w0, w1
+0010: e8 00 00 54  ; b.hi ret0
+0014: 01 04 00 51  ; sub w1, w0, #1
+0018: 01 00 01 0a  ; and w1, w0, w1
+001c: 3f 00 00 71  ; cmp w1, #0
+0020: 61 00 00 54  ; b.ne ret0
+0024: 20 00 80 d2  ; movz x0, #1
+0028: c0 03 5f d6  ; ret
+002c: 00 00 80 d2  ; ret0: movz x0, #0
+0030: c0 03 5f d6  ; ret
