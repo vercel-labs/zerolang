@@ -324,9 +324,30 @@ function writeFixtureDir(files: Record<string, string>): string {
   return dir;
 }
 
-/** True when the run could not give the guest a root, which a case with files needs. */
-function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean {
-  if (one.files === undefined) return false;
+const PATH_METADATA_SYSCALLS: ReadonlySet<string> = new Set([
+  "stat",
+  "lstat",
+  "access",
+  "statfs",
+  "newfstatat",
+  "statx",
+  "readlink",
+  "readlinkat",
+  "faccessat",
+  "faccessat2",
+  "getcwd",
+]);
+
+/**
+ * True when the run could not give the guest an empty chroot root (`isolation.root !== true`),
+ * which both `/fixture` file cases and Landlock-blocked path-metadata syscalls (`getcwd`,
+ * `newfstatat`, `readlinkat`, etc. — blocked by `guest-exec.c` when `allow_path_meta == 0`) require.
+ */
+export function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean {
+  const needsRoot =
+    one.files !== undefined ||
+    (one.syscalls !== undefined && one.syscalls.some((s) => PATH_METADATA_SYSCALLS.has(s)));
+  if (!needsRoot) return false;
   return reply.run.isolation === null || reply.run.isolation === undefined || reply.run.isolation.root !== true;
 }
 

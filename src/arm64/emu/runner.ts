@@ -539,7 +539,10 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   let sysEnv: Arm64SyscallEnv | null = null;
   let declaredSyscallNames: string[] = ["read", "write", "exit_group", "rt_sigreturn"];
   if (opts.leafSyscalls !== undefined && opts.leafSyscalls.length > 0) {
-    const parsedSys = parseDeclaredArm64Syscalls(opts.leafSyscalls.join(","));
+    // Match native/guest-exec.c (`declare_leaf_case_syscalls`): keep the baseline leaf set
+    // (`read`, `write`, `exit_group`, `rt_sigreturn`) and add the case's declared syscalls.
+    const combined = [...declaredSyscallNames, ...opts.leafSyscalls];
+    const parsedSys = parseDeclaredArm64Syscalls(combined.join(","));
     if (!parsedSys.ok) {
       return errorReply(parsedSys.error, parsedSys.detail);
     }
@@ -697,6 +700,23 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
           sig = SIGKILL;
           sigName = signalName(SIGKILL);
           exit = 128 + SIGKILL;
+          break;
+        }
+        const postSysNow: number = Date.now();
+        if (mem.timedOut || postSysNow + sysEnv.blockedMs >= wallDeadlineMs || postSysNow >= deadlineMs) {
+          if (hasCpuLimit && postSysNow + sysEnv.blockedMs < wallDeadlineMs) {
+            outcome = "cpu-limit";
+            ok = false;
+            sig = SIGXCPU;
+            sigName = signalName(SIGXCPU);
+            exit = 128 + SIGXCPU;
+          } else {
+            outcome = "timeout";
+            ok = false;
+            sig = SIGKILL;
+            sigName = signalName(SIGKILL);
+            exit = 128 + SIGKILL;
+          }
           break;
         }
         if (sysRes === SYS_RESULT_EXIT) {

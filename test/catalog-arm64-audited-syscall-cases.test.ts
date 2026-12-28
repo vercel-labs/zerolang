@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseCases } from "../src/catalog/cases.ts";
+import { needsRootAndHasNone } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { runCli } from "./harness.ts";
@@ -78,8 +79,7 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
   assert.ok(v2Count >= 33, `expected >= 33 audited syscall bundles on zerolang-catalog-cases-v2, got ${String(v2Count)}`);
   assert.deepEqual(unexpectedLegacy, [], `return-bearing audited syscall bundles still on legacy schema: ${unexpectedLegacy.join(", ")}`);
 
-  const newlyMigratedV2 = [
-    "catalog/sys/getcwd@0.0.0",
+  const newlyMigratedArm64V2 = [
     "catalog/sys-arm64/close@0.0.0",
     "catalog/sys-arm64/read@0.0.0",
     "catalog/sys-arm64/write@0.0.0",
@@ -93,8 +93,8 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
     "catalog/sys-arm64/futex_wait@0.0.0",
     "catalog/sys-arm64/seccomp_install@0.0.0",
   ];
-  for (let i = 0; i < newlyMigratedV2.length; i++) {
-    const rel = newlyMigratedV2[i]!;
+  for (let i = 0; i < newlyMigratedArm64V2.length; i++) {
+    const rel = newlyMigratedArm64V2[i]!;
     const ver = runCli(["catalog", "verify", "--dir", rel]);
     assert.equal(ver.status, 0, `${rel}: catalog verify failed: ${ver.stdout}${ver.stderr}`);
     const parsedOut = JSON.parse(ver.stdout) as {
@@ -106,6 +106,28 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
     assert.equal(parsedOut.cases?.failed ?? 0, 0, `${rel}: expected 0 failed v2 cases`);
     assert.equal(parsedOut.cases?.skipped ?? 0, 0, `${rel}: expected 0 skipped v2 cases`);
   }
+
+  // Native x86-64 sys/getcwd executes live on userns hosts (root=true) and skips cleanly on Landlock-only hosts.
+  const x64Getcwd = runCli(["catalog", "verify", "--dir", "catalog/sys/getcwd@0.0.0"]);
+  assert.equal(x64Getcwd.status, 0, `catalog/sys/getcwd@0.0.0 failed: ${x64Getcwd.stdout}${x64Getcwd.stderr}`);
+  const x64GetcwdOut = JSON.parse(x64Getcwd.stdout) as {
+    ok?: boolean;
+    cases?: { executed?: number; failed?: number; skipped?: number };
+  };
+  assert.equal(x64GetcwdOut.ok, true);
+  assert.equal(x64GetcwdOut.cases?.failed ?? 0, 0);
+  assert.ok(((x64GetcwdOut.cases?.executed ?? 0) + (x64GetcwdOut.cases?.skipped ?? 0)) >= 3);
+
+  // Regression guard: path-metadata syscall cases (e.g. getcwd) require root=true on Landlock-only hosts.
+  const fakeCase = { name: "getcwd_check", syscalls: ["getcwd"] } as unknown as Parameters<typeof needsRootAndHasNone>[0];
+  assert.equal(
+    needsRootAndHasNone(fakeCase, { run: { isolation: { root: false, fs: true } } } as unknown as Parameters<typeof needsRootAndHasNone>[1]),
+    true,
+  );
+  assert.equal(
+    needsRootAndHasNone(fakeCase, { run: { isolation: { root: true, fs: false } } } as unknown as Parameters<typeof needsRootAndHasNone>[1]),
+    false,
+  );
 });
 
 test("all 7 newly populated linux-aarch64 audited syscall bundles pass catalog verify and live-execute emulated v2 guard suites", () => {
