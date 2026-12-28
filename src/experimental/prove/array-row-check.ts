@@ -9,13 +9,14 @@
  *   identical or equal concrete BV/numeral literals.
  * - `row_neq`: `(select (store A i v) j)` -> `(select A j)` ONLY when `i` and `j` are
  *   distinct concrete same-width BV literals or distinct decimal integer numerals.
- * - `ackermann`: `(select A i)` -> fresh scalar `freshSymbol` (where `A` is a base array
- *   symbol atom) emitting ONLY valid functional-congruence axioms
- *   `(=> (= i_p i_q) (= sym_p sym_q))` for every pair of eliminated reads on `A`.
+ * - `ackermann`: `(select A i)` -> fresh uninterpreted scalar `freshSymbol` (never an
+ *   SMT-LIB interpreted constant/operator/keyword, and not previously used) emitting ONLY
+ *   valid functional-congruence axioms `(=> (= i_p i_q) (= sym_p sym_q))`.
  *
  * Fails closed on binders (including quoted aliases), malformed S-expressions, unsound
- * symbolic `row_eq`/`row_neq`, non-fresh Ackermann symbols, missing congruence axioms,
- * residual `select`/`store`/`const`, or budget/depth overflow.
+ * symbolic `row_eq`/`row_neq`, reserved/interpreted or non-fresh Ackermann symbols,
+ * missing congruence axioms, residual `select`/`store`/`const`, or AST node/depth/step
+ * budget overflow (preventing exponential `row_ite` duplication blowup).
  *
  * Plain erasable TypeScript for `scriptc --strict`.
  */
@@ -26,6 +27,7 @@ import { formatSExpr, parseStrictSExpr, type SExpr } from "./ground-instances.ts
 const MAX_FORMULA_BYTES = 1024 * 1024;
 const MAX_STEPS = 512;
 const MAX_AST_DEPTH = 256;
+const MAX_AST_NODES = 16_384;
 const MAX_OBLIGATIONS = 4096;
 
 export type ArrayReductionStep =
@@ -84,6 +86,148 @@ const ARRAY_OP_ATOMS: ReadonlySet<string> = new Set([
   "const",
 ]);
 
+const RESERVED_OR_INTERPRETED_SYMBOLS: ReadonlySet<string> = new Set([
+  // SMT-LIB reserved words & core theory constants/operators
+  "true",
+  "false",
+  "not",
+  "and",
+  "or",
+  "xor",
+  "ite",
+  "distinct",
+  "=",
+  "=>",
+  "as",
+  "let",
+  "forall",
+  "exists",
+  "match",
+  "lambda",
+  "par",
+  "_",
+  "!",
+  "BINARY",
+  "DECIMAL",
+  "HEXADECIMAL",
+  "NUMERAL",
+  "STRING",
+  // Standard sorts & rounding modes
+  "Bool",
+  "Int",
+  "Real",
+  "String",
+  "RegLan",
+  "Array",
+  "BitVec",
+  "RoundingMode",
+  "FloatingPoint",
+  "Float16",
+  "Float32",
+  "Float64",
+  "Float128",
+  "RNE",
+  "RNA",
+  "RTP",
+  "RTN",
+  "RTZ",
+  "roundNearestTiesToEven",
+  "roundNearestTiesToAway",
+  "roundTowardPositive",
+  "roundTowardNegative",
+  "roundTowardZero",
+  // Array theory
+  "select",
+  "store",
+  "const",
+  // Fixed-size bit-vector theory
+  "concat",
+  "extract",
+  "bvnot",
+  "bvand",
+  "bvor",
+  "bvxor",
+  "bvneg",
+  "bvadd",
+  "bvsub",
+  "bvmul",
+  "bvudiv",
+  "bvurem",
+  "bvsdiv",
+  "bvsrem",
+  "bvsmod",
+  "bvshl",
+  "bvlshr",
+  "bvashr",
+  "bvult",
+  "bvule",
+  "bvugt",
+  "bvuge",
+  "bvslt",
+  "bvsle",
+  "bvsgt",
+  "bvsge",
+  "bvcomp",
+  "bvnand",
+  "bvnor",
+  "bvxnor",
+  "sign_extend",
+  "zero_extend",
+  "repeat",
+  "rotate_left",
+  "rotate_right",
+  "int2bv",
+  "bv2nat",
+  "ubv_to_int",
+  "sbv_to_int",
+  // Int / Real arithmetic
+  "div",
+  "mod",
+  "abs",
+  "to_real",
+  "to_int",
+  "is_int",
+  "+",
+  "-",
+  "*",
+  "/",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  // SMT-LIB commands
+  "assert",
+  "check-sat",
+  "check-sat-assuming",
+  "declare-const",
+  "declare-datatype",
+  "declare-datatypes",
+  "declare-fun",
+  "declare-sort",
+  "define-fun",
+  "define-fun-rec",
+  "define-funs-rec",
+  "define-sort",
+  "echo",
+  "exit",
+  "get-assertions",
+  "get-assignment",
+  "get-info",
+  "get-model",
+  "get-option",
+  "get-proof",
+  "get-unsat-assumptions",
+  "get-unsat-core",
+  "get-value",
+  "pop",
+  "push",
+  "reset",
+  "reset-assertions",
+  "set-info",
+  "set-logic",
+  "set-option",
+]);
+
 const SIMPLE_SYMBOL_RE = /^[A-Za-z~!@$%^&*_+=<>.?/-][A-Za-z0-9~!@$%^&*_+=<>.?/-]*$/;
 
 function unquoteSymbol(atom: string): string {
@@ -93,13 +237,35 @@ function unquoteSymbol(atom: string): string {
   return atom;
 }
 
-function astDepthExceeds(expr: SExpr, maxDepth: number, depth: number = 0): boolean {
-  if (depth > maxDepth) return true;
-  if (expr.kind === "atom") return false;
-  for (let i = 0; i < expr.items.length; i++) {
-    if (astDepthExceeds(expr.items[i]!, maxDepth, depth + 1)) return true;
+function isReservedOrInterpretedSymbol(sym: string): boolean {
+  const u = unquoteSymbol(sym);
+  if (RESERVED_OR_INTERPRETED_SYMBOLS.has(sym) || RESERVED_OR_INTERPRETED_SYMBOLS.has(u)) {
+    return true;
+  }
+  if (/^bv[0-9]+$/.test(u) || /^fp\./.test(u) || /^#/.test(u) || /^[0-9]/.test(u)) {
+    return true;
   }
   return false;
+}
+
+function checkAstLimits(
+  expr: SExpr,
+  maxDepth: number,
+  budget: { remainingNodes: number },
+  depth: number = 0,
+): boolean {
+  if (depth > maxDepth) return false;
+  budget.remainingNodes -= 1;
+  if (budget.remainingNodes < 0) return false;
+  if (expr.kind === "atom") return true;
+  for (let i = 0; i < expr.items.length; i++) {
+    if (!checkAstLimits(expr.items[i]!, maxDepth, budget, depth + 1)) return false;
+  }
+  return true;
+}
+
+function astWithinLimits(expr: SExpr): boolean {
+  return checkAstLimits(expr, MAX_AST_DEPTH, { remainingNodes: MAX_AST_NODES }, 0);
 }
 
 function containsBinder(expr: SExpr): boolean {
@@ -188,13 +354,30 @@ function areProvablyDistinctIndices(a: SExpr, b: SExpr): boolean {
   return la.value !== lb.value;
 }
 
-function replaceExpr(
+function replaceExprBounded(
   root: SExpr,
   target: SExpr,
   replacement: SExpr,
+  replacementNodes: number,
+  budget: { remainingNodes: number; exceeded: boolean },
+  depth: number = 0,
 ): { readonly expr: SExpr; readonly replacedCount: number } {
+  if (budget.exceeded || depth > MAX_AST_DEPTH) {
+    budget.exceeded = true;
+    return { expr: root, replacedCount: 0 };
+  }
   if (exprEqual(root, target)) {
+    budget.remainingNodes -= replacementNodes;
+    if (budget.remainingNodes < 0) {
+      budget.exceeded = true;
+      return { expr: root, replacedCount: 0 };
+    }
     return { expr: replacement, replacedCount: 1 };
+  }
+  budget.remainingNodes -= 1;
+  if (budget.remainingNodes < 0) {
+    budget.exceeded = true;
+    return { expr: root, replacedCount: 0 };
   }
   if (root.kind === "atom") {
     return { expr: root, replacedCount: 0 };
@@ -202,11 +385,18 @@ function replaceExpr(
   let total = 0;
   const items: SExpr[] = [];
   for (let i = 0; i < root.items.length; i++) {
-    const r = replaceExpr(root.items[i]!, target, replacement);
+    const r = replaceExprBounded(root.items[i]!, target, replacement, replacementNodes, budget, depth + 1);
+    if (budget.exceeded) return { expr: root, replacedCount: 0 };
     items.push(r.expr);
     total += r.replacedCount;
   }
   return { expr: { kind: "list", items }, replacedCount: total };
+}
+
+function countNodesExact(expr: SExpr): number {
+  const b = { remainingNodes: MAX_AST_NODES };
+  if (!checkAstLimits(expr, MAX_AST_DEPTH, b, 0)) return MAX_AST_NODES + 1;
+  return MAX_AST_NODES - b.remainingNodes;
 }
 
 function parseSelectOfStore(
@@ -258,11 +448,11 @@ export function verifyArrayReductionCertificate(
   if (claimedReducedAst === null) {
     return { ok: false, code: "array-parse-error", message: "failed to parse reducedSmt2" };
   }
-  if (astDepthExceeds(origAst, MAX_AST_DEPTH) || astDepthExceeds(claimedReducedAst, MAX_AST_DEPTH)) {
+  if (!astWithinLimits(origAst) || !astWithinLimits(claimedReducedAst)) {
     return {
       ok: false,
       code: "array-budget-exceeded",
-      message: `formula AST depth exceeds ${String(MAX_AST_DEPTH)}`,
+      message: `formula AST exceeds depth (${String(MAX_AST_DEPTH)}) or node (${String(MAX_AST_NODES)}) cap`,
     };
   }
   if (containsBinder(origAst) || containsBinder(claimedReducedAst)) {
@@ -283,6 +473,16 @@ export function verifyArrayReductionCertificate(
   for (let i = 0; i < cert.steps.length; i++) {
     const step = cert.steps[i]!;
     if (step.kind === "row_ite" || step.kind === "row_eq" || step.kind === "row_neq") {
+      if (
+        Buffer.byteLength(step.target, "utf8") > MAX_FORMULA_BYTES ||
+        Buffer.byteLength(step.result, "utf8") > MAX_FORMULA_BYTES
+      ) {
+        return {
+          ok: false,
+          code: "array-budget-exceeded",
+          message: `step[${String(i)}] exceeds formula byte cap`,
+        };
+      }
       const targetAst = parseStrictSExpr(step.target);
       const resultAst = parseStrictSExpr(step.result);
       if (targetAst === null || resultAst === null) {
@@ -292,11 +492,11 @@ export function verifyArrayReductionCertificate(
           message: `failed to parse step[${String(i)}] target/result`,
         };
       }
-      if (astDepthExceeds(targetAst, MAX_AST_DEPTH) || astDepthExceeds(resultAst, MAX_AST_DEPTH)) {
+      if (!astWithinLimits(targetAst) || !astWithinLimits(resultAst)) {
         return {
           ok: false,
           code: "array-budget-exceeded",
-          message: `step[${String(i)}] exceeds max AST depth`,
+          message: `step[${String(i)}] exceeds AST depth or node cap`,
         };
       }
       if (containsBinder(targetAst) || containsBinder(resultAst)) {
@@ -349,6 +549,14 @@ export function verifyArrayReductionCertificate(
         };
       }
 
+      const repNodes = countNodesExact(expectedResult);
+      if (repNodes > MAX_AST_NODES) {
+        return {
+          ok: false,
+          code: "array-budget-exceeded",
+          message: `step[${String(i)}] expansion exceeds AST node cap ${String(MAX_AST_NODES)}`,
+        };
+      }
       if (!exprEqual(resultAst, expectedResult)) {
         return {
           ok: false,
@@ -356,7 +564,15 @@ export function verifyArrayReductionCertificate(
           message: `step[${String(i)}] (${step.kind}) result does not match McCarthy array axiom`,
         };
       }
-      const rep = replaceExpr(current, targetAst, expectedResult);
+      const budget = { remainingNodes: MAX_AST_NODES, exceeded: false };
+      const rep = replaceExprBounded(current, targetAst, expectedResult, repNodes, budget, 0);
+      if (budget.exceeded) {
+        return {
+          ok: false,
+          code: "array-budget-exceeded",
+          message: `step[${String(i)}] rewrite exceeded AST node cap ${String(MAX_AST_NODES)}`,
+        };
+      }
       if (rep.replacedCount === 0) {
         return {
           ok: false,
@@ -364,11 +580,11 @@ export function verifyArrayReductionCertificate(
           message: `step[${String(i)}] target did not match any subexpression`,
         };
       }
-      if (astDepthExceeds(rep.expr, MAX_AST_DEPTH)) {
+      if (!astWithinLimits(rep.expr)) {
         return {
           ok: false,
           code: "array-budget-exceeded",
-          message: `step[${String(i)}] caused AST depth overflow`,
+          message: `step[${String(i)}] caused AST depth or node overflow`,
         };
       }
       current = rep.expr;
@@ -379,32 +595,30 @@ export function verifyArrayReductionCertificate(
         arrAst === null ||
         arrAst.kind !== "atom" ||
         !SIMPLE_SYMBOL_RE.test(arrAst.value) ||
-        ARRAY_OP_ATOMS.has(arrAst.value) ||
-        FORBIDDEN_BINDERS.has(arrAst.value)
+        isReservedOrInterpretedSymbol(arrAst.value)
       ) {
         return {
           ok: false,
           code: "array-invalid-step",
-          message: `step[${String(i)}] baseArray must be a base array symbol atom`,
+          message: `step[${String(i)}] baseArray must be an uninterpreted base array symbol atom`,
         };
       }
-      if (idxAst === null || containsBinder(idxAst) || containsArrayOp(idxAst)) {
+      if (idxAst === null || !astWithinLimits(idxAst) || containsBinder(idxAst) || containsArrayOp(idxAst)) {
         return {
           ok: false,
           code: "array-invalid-step",
-          message: `step[${String(i)}] ackermann index must be a ground array-free term`,
+          message: `step[${String(i)}] ackermann index must be a bounded ground array-free term`,
         };
       }
       if (
         !SIMPLE_SYMBOL_RE.test(step.freshSymbol) ||
-        ARRAY_OP_ATOMS.has(step.freshSymbol) ||
-        FORBIDDEN_BINDERS.has(step.freshSymbol) ||
+        isReservedOrInterpretedSymbol(step.freshSymbol) ||
         usedAtoms.has(step.freshSymbol)
       ) {
         return {
           ok: false,
           code: "array-symbol-not-fresh",
-          message: `step[${String(i)}] freshSymbol '${step.freshSymbol}' is invalid or already used`,
+          message: `step[${String(i)}] freshSymbol '${step.freshSymbol}' is reserved, interpreted, invalid, or already used`,
         };
       }
       const targetAst: SExpr = {
@@ -412,7 +626,15 @@ export function verifyArrayReductionCertificate(
         items: [{ kind: "atom", value: "select" }, arrAst, idxAst],
       };
       const freshAst: SExpr = { kind: "atom", value: step.freshSymbol };
-      const rep = replaceExpr(current, targetAst, freshAst);
+      const budget = { remainingNodes: MAX_AST_NODES, exceeded: false };
+      const rep = replaceExprBounded(current, targetAst, freshAst, 1, budget, 0);
+      if (budget.exceeded) {
+        return {
+          ok: false,
+          code: "array-budget-exceeded",
+          message: `step[${String(i)}] rewrite exceeded AST node cap ${String(MAX_AST_NODES)}`,
+        };
+      }
       if (rep.replacedCount === 0) {
         return {
           ok: false,

@@ -119,4 +119,40 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
     claimedObligations: [],
   });
   assert.equal(quotedSelect.ok, false);
+
+  // 9. Interpreted SMT-LIB constants/operators (`true`, `false`, `and`, `bvadd`) MUST NOT be accepted as fresh Ackermann symbols.
+  for (const reserved of ["true", "false", "and", "bvadd"]) {
+    const resReserved = verifyArrayReductionCertificate({
+      originalSmt2: "(= (select mem i) p)",
+      steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: reserved }],
+      reducedSmt2: `(= ${reserved} p)`,
+      claimedObligations: [],
+    });
+    assert.equal(resReserved.ok, false, `reserved symbol '${reserved}' must be rejected as freshSymbol`);
+    if (!resReserved.ok) assert.equal(resReserved.code, "array-symbol-not-fresh");
+  }
+
+  // 10. Exponential `row_ite` AST node blowup MUST fail closed promptly via node-count budget.
+  let dupTarget = "(select (store mem k0 v0) j0)";
+  const expSteps: Array<{ readonly kind: "row_ite"; readonly target: string; readonly result: string }> = [];
+  for (let d = 1; d <= 16; d++) {
+    const prev = dupTarget;
+    const storeExpr = `(store mem k${String(d)} v${String(d)})`;
+    dupTarget = `(select ${storeExpr} ${prev})`;
+    expSteps.push({
+      kind: "row_ite",
+      target: dupTarget,
+      result: `(ite (= k${String(d)} ${prev}) v${String(d)} (select mem ${prev}))`,
+    });
+  }
+  const tBlow = Date.now();
+  const resBlow = verifyArrayReductionCertificate({
+    originalSmt2: `(= ${dupTarget} #x00)`,
+    steps: expSteps.reverse(),
+    reducedSmt2: "(= #x00 #x00)",
+    claimedObligations: [],
+  });
+  assert.equal(resBlow.ok, false);
+  if (!resBlow.ok) assert.equal(resBlow.code, "array-budget-exceeded");
+  assert.ok(Date.now() - tBlow < 2000, "exponential row_ite blowup must abort promptly");
 });
