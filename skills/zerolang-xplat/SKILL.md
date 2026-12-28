@@ -34,3 +34,5 @@ Pass `--help` to any `xplat-*` command for its full flag list.
 ## Reference
 
 Read [references/host-abi.md](references/host-abi.md) (or run `zero xplat-abi`) for the full 33-slot table, `HostContext` byte offsets, pinned `host_open` flags, `HostStat`/`HostPollEvent` wire layouts, and canonical negated errno values.
+
+For interactive desktop, audio, file-dialog, and GPU applications (`host-abi-app-v1` slots `33..46`, `host-abi-gpu-v1` slots `47..50`, `zero xplat-app-{pack,verify-image,run}`, and `pnpm run build:app-templates`), read `skills/zerolang-apps/SKILL.md`.
