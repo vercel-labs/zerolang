@@ -150,7 +150,11 @@ test("Phase 1 W1: all 4 catalog/path bundles execute their v2 public cases and m
 test("path specs distinguish public answers from other offsets, lengths and flags", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-path-spec-"));
   try {
-    for (const b of PATH_BUNDLES) {
+    const targets = PATH_BUNDLES.flatMap(b => [
+      { ...b, target: "linux-x86_64" },
+      { ...b, dir: b.dir.replace("catalog/path/", "catalog/path-arm64/"), target: "linux-aarch64" },
+    ]);
+    for (const b of targets) {
       const fixtures = JSON.parse(readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8")) as {
         cases: { name: string; buffers: { path: string }; returns: Record<string, number> }[];
       };
@@ -171,16 +175,16 @@ test("path specs distinguish public answers from other offsets, lengths and flag
       const file = join(tmp, "cases.json");
       writeFileSync(file, JSON.stringify({ cases }));
       const result = runCli([
-        "--experimental=prove", "spec-eval", "--target", "linux-x86_64",
+        "--experimental=prove", "spec-eval", "--target", b.target,
         "--spec", join(b.dir, "spec.json"), "--contract", join(b.dir, "contract.json"), "--cases", file,
       ]);
       // Each batch intentionally includes wrong answers. Only a false postcondition
       // counts as rejection, never an invalid input, evaluation error or timeout.
-      assert.equal(result.status, 1, b.id + ": " + result.stderr);
+      assert.equal(result.status, 1, b.dir + ": " + result.stderr);
       const report = JSON.parse(result.stdout) as { cases: { name: string; ok: boolean; code: string }[] };
       assert.equal(report.cases.length, cases.length);
       for (const [i, actual] of report.cases.entries()) {
-        const context = b.id + " " + actual.name;
+        const context = b.dir + " " + actual.name;
         assert.equal(actual.name, cases[i]!.name, context);
         assert.equal(actual.ok, wanted[i], context);
         assert.equal(actual.code, wanted[i] ? "ok" : "ensures-failed", context);
