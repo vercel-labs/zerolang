@@ -36,6 +36,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "zl-gpu-v1.h"
+
 #define ZL_PAGE_SIZE         4096ULL
 #define ZL_THUNKS_BYTES      4096ULL
 #define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
@@ -44,7 +46,7 @@
 #define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
 #define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
 #define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)
-#define ZL_MAX_SLOTS         47
+#define ZL_MAX_SLOTS         51
 #define ZL_ALLOC_CAP         128
 #define ZL_ALLOC_BUDGET      (64ULL * 1024ULL * 1024ULL)
 #define ZL_IO_MAX_BYTES      (1024ULL * 1024ULL)
@@ -54,9 +56,13 @@
 #define ZL_MAX_TITLE_BYTES   256U
 #define ZL_PAYLOAD_HDR_SIZE  72ULL
 #define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
-#define ZL_PAYLOAD_FLAG_FTZ  1U
-#define ZL_SLOT_MASK_HI_ALL  0x7fffU /* slots 32..46 (15 bits); 47..63 forbidden */
-#define ZL_SUB_OP_MASK_ALL   0x0fU   /* bits 0..3 */
+#define ZL_PAYLOAD_FLAG_FTZ        1U
+#define ZL_PAYLOAD_FLAG_GPU_V1     (1U << 1)
+#define ZL_PAYLOAD_FLAG_GPU_SHADER (1U << 2)
+#define ZL_PAYLOAD_FLAGS_ALL       (ZL_PAYLOAD_FLAG_FTZ | ZL_PAYLOAD_FLAG_GPU_V1 | ZL_PAYLOAD_FLAG_GPU_SHADER)
+#define ZL_SLOT_MASK_HI_ALL        0x7fffU  /* slots 32..46 without GPU_V1 */
+#define ZL_SLOT_MASK_HI_GPU_ALL    0x7ffffU /* slots 32..50 with GPU_V1; 51..63 forbidden */
+#define ZL_SUB_OP_MASK_ALL         0x0fU    /* bits 0..3 */
 
 /* Shared `app-v1` constants (`src/xplat/app-v1.ts` & macOS/Windows). */
 #define ZL_WIN_FLAG_RESIZABLE   (1U << 0)
@@ -113,6 +119,7 @@
 #define ZL_HTAG_FD           1U
 #define ZL_HTAG_WINDOW       5U
 #define ZL_HTAG_AUDIO        6U
+#define ZL_HTAG_GPU          7U
 #define ZL_HTAG_SAVE_FILE    9U
 
 /* ---- Wire-format structs matching `src/xplat/app-v1.ts` byte-for-byte ---- */
@@ -481,6 +488,10 @@ __attribute__((used)) uint64_t g_host_stack_top = 0;
 __attribute__((used)) uint64_t g_saved_host_rsp = 0;
 static uint64_t g_slot_mask = 0;
 static uint32_t g_sub_op_mask = 0;
+static int g_gpu_enabled = 0;
+static int g_gpu_allow_shaders = 0;
+static ZLGpuContext g_gpu_ctx;
+static int g_gpu_open = 0;
 static int g_guest_exit_code = 0;
 static uint64_t g_rodata_base = 0;
 static uint64_t g_rodata_len = 0;
@@ -1617,6 +1628,13 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         g_stage_stride = 0;
         g_stage_flags = 0;
         g_win_open = 0;
+        if (g_gpu_open) {
+            zl_gpu_destroy(&g_gpu_ctx);
+            g_gpu_open = 0;
+            for (int gi = 0; gi < ZL_HANDLE_CAP; gi++) {
+                if (g_handles[gi].used && g_handles[gi].tag == ZL_HTAG_GPU) retire_handle_slot(&g_handles[gi]);
+            }
+        }
         retire_handle_slot(s);
         return 0;
     }
@@ -1898,6 +1916,81 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return h;
         }
     }
+    case 47: { /* host_gpu_init(win_h, desc[32]) */
+        if (!g_gpu_enabled) return -ENOSYS;
+        ZLHandle *win = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!win) return -EBADF;
+        if (!guest_range_readable(a1, ZL_GPU_INIT_DESC_BYTES)) return -EFAULT;
+        if (g_gpu_open) return -EMFILE;
+        uint8_t desc[ZL_GPU_INIT_DESC_BYTES];
+        memcpy(desc, (const void *)(uintptr_t)a1, sizeof(desc));
+        uint32_t req_mem = zl_gpu_u32le(desc);
+        uint32_t flags = zl_gpu_u32le(desc + 4U);
+        if (flags != 0U) return -EINVAL;
+        for (size_t ri = 8U; ri < ZL_GPU_INIT_DESC_BYTES; ri += 4U) {
+            if (zl_gpu_u32le(desc + ri) != 0U) return -EINVAL;
+        }
+        int irc = zl_gpu_init(&g_gpu_ctx, g_win_fb_w > 0 ? g_win_fb_w : win->win_w,
+                              g_win_fb_h > 0 ? g_win_fb_h : win->win_h,
+                              (uint64_t)req_mem, g_gpu_allow_shaders);
+        if (irc != ZL_GPU_ERR_OK) return (int64_t)irc;
+        ZLHandle *s = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_GPU, &s);
+        if (h < 0) {
+            zl_gpu_destroy(&g_gpu_ctx);
+            return h;
+        }
+        g_gpu_open = 1;
+        return h;
+    }
+    case 48: { /* host_gpu_submit(gpu_h, stream, stream_len, out_result[32]) */
+        if (!g_gpu_enabled) return -ENOSYS;
+        if (!resolve_handle(a0, ZL_HTAG_GPU) || !g_gpu_open) return -EBADF;
+        if (a2 == 0 || a2 > ZL_GPU_MAX_STREAM_BYTES) return -EINVAL;
+        if (!guest_range_readable(a1, a2) || !guest_range_writable(a3, ZL_GPU_SUBMIT_RES_BYTES)) return -EFAULT;
+        ZLGpuSubmitResult res;
+        memset(&res, 0, sizeof(res));
+        int src = zl_gpu_submit(&g_gpu_ctx, (const uint8_t *)(uintptr_t)a1, (size_t)a2, &res);
+        if (src != ZL_GPU_ERR_OK) return (int64_t)src;
+        if (res.present_count > 0 && g_gpu_ctx.swapchain_pixels && g_gpu_ctx.swapchain_bytes <= ZL_MAX_FB_BYTES) {
+            if (g_gpu_ctx.swapchain_bytes > g_stage_cap) {
+                uint8_t *nb = (uint8_t *)realloc(g_stage_pixels, g_gpu_ctx.swapchain_bytes);
+                if (nb) {
+                    g_stage_pixels = nb;
+                    g_stage_cap = g_gpu_ctx.swapchain_bytes;
+                }
+            }
+            if (g_stage_pixels && g_gpu_ctx.swapchain_bytes <= g_stage_cap) {
+                memcpy(g_stage_pixels, g_gpu_ctx.swapchain_pixels, g_gpu_ctx.swapchain_bytes);
+                g_stage_w = g_gpu_ctx.swapchain_w;
+                g_stage_h = g_gpu_ctx.swapchain_h;
+                g_stage_stride = g_gpu_ctx.swapchain_w * 4U;
+                g_stage_flags = ZL_PRESENT_SCALE_NEAREST;
+                uint32_t sid = ++g_win_submitted_id;
+                x11_blit_staged();
+                g_win_presented_id = sid;
+                g_win_last_present_ns = mono_ns();
+            }
+        }
+        memcpy((void *)(uintptr_t)a3, &res, sizeof(res));
+        return 0;
+    }
+    case 49: { /* host_gpu_readback(gpu_h, res_id, out_buf, byte_len) */
+        if (!g_gpu_enabled) return -ENOSYS;
+        if (!resolve_handle(a0, ZL_HTAG_GPU) || !g_gpu_open) return -EBADF;
+        if (a1 > 0xffffffffULL || a3 > ZL_GPU_MAX_STREAM_BYTES) return -EINVAL;
+        if (a3 > 0 && !guest_range_writable(a2, a3)) return -EFAULT;
+        return zl_gpu_readback_range(&g_gpu_ctx, (uint32_t)a1, (uint8_t *)(uintptr_t)a2, (size_t)a3);
+    }
+    case 50: { /* host_gpu_destroy(gpu_h) */
+        if (!g_gpu_enabled) return -ENOSYS;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_GPU);
+        if (!s) return -EBADF;
+        zl_gpu_destroy(&g_gpu_ctx);
+        g_gpu_open = 0;
+        retire_handle_slot(s);
+        return 0;
+    }
     default:
         return -ENOSYS;
     }
@@ -2024,10 +2117,14 @@ int main(void) {
 
     ZLPayloadHeader hdr;
     memcpy(&hdr, pay_buf, sizeof(hdr));
+    int has_gpu = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_V1) != 0U;
+    int has_gpu_shader = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_SHADER) != 0U;
+    uint32_t hi_allowed = has_gpu ? ZL_SLOT_MASK_HI_GPU_ALL : ZL_SLOT_MASK_HI_ALL;
     if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 ||
         hdr.version != 1U ||
-        (hdr.flags & ~ZL_PAYLOAD_FLAG_FTZ) != 0U ||
-        (hdr.slot_mask_hi & ~ZL_SLOT_MASK_HI_ALL) != 0U ||
+        (hdr.flags & ~ZL_PAYLOAD_FLAGS_ALL) != 0U ||
+        (has_gpu_shader && !has_gpu) ||
+        (hdr.slot_mask_hi & ~hi_allowed) != 0U ||
         (hdr.sub_op_mask & ~ZL_SUB_OP_MASK_ALL) != 0U ||
         hdr.reserved != 0U ||
         hdr.core_len == 0U || hdr.core_len > ZL_CORE_MAX_BYTES ||
@@ -2047,6 +2144,8 @@ int main(void) {
 
     g_slot_mask = ((uint64_t)hdr.slot_mask_hi << 32) | (uint64_t)hdr.slot_mask_lo;
     g_sub_op_mask = hdr.sub_op_mask;
+    g_gpu_enabled = has_gpu;
+    g_gpu_allow_shaders = has_gpu_shader;
 
     /* 2. Map fixed `xplat-gui-v1` virtual layout with guard pages (`PROT_NONE`). */
     size_t total_span = (size_t)(ZL_PAGE_SIZE + ZL_THUNKS_BYTES + ZL_CORE_MAX_BYTES +
