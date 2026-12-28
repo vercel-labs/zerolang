@@ -1,0 +1,13 @@
+; tap/fault_should_inject (linux-x86_64, zerolang-leaf-v1)
+; rdi = step (u32), rsi = period (u32) -> rax = 1 if period is a power of two >= 1 and (step & (period - 1)) == 0, else 0
+0000: 85 f6          ; test esi, esi
+0002: 74 11          ; je ret0
+0004: 8d 46 ff       ; lea eax, [rsi - 1]
+0007: 85 f0          ; test eax, esi
+0009: 75 0a          ; jne ret0
+000b: 85 f8          ; test eax, edi
+000d: 75 06          ; jne ret0
+000f: b8 01 00 00 00 ; mov eax, 1
+0014: c3             ; ret
+0015: 31 c0          ; ret0: xor eax, eax
+0017: c3             ; ret

@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mid_0_100",
+      "params": {
+        "lo": 0,
+        "hi": 100
+      },
+      "returns": {
+        "mid": 50
+      }
+    },
+    {
+      "name": "adjacent_10_11",
+      "params": {
+        "lo": 10,
+        "hi": 11
+      },
+      "returns": {
+        "mid": 10
+      }
+    },
+    {
+      "name": "equal_50",
+      "params": {
+        "lo": 50,
+        "hi": 50
+      },
+      "returns": {
+        "mid": 50
+      }
+    },
+    {
+      "name": "inverted_60_40",
+      "params": {
+        "lo": 60,
+        "hi": 40
+      },
+      "returns": {
+        "mid": 60
+      }
+    },
+    {
+      "name": "near_u64_max",
+      "params": {
+        "lo": {
+          "u64": "18446744073709551613"
+        },
+        "hi": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "mid": {
+          "u64": "18446744073709551614"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+; tap-arm64/shrink_step_u64 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = lo (u64), x1 = hi (u64) -> x0 = overflow-safe binary-search shrink midpoint lo + ((hi - lo) >> 1) if lo < hi, else lo
+0000: 1f 00 01 eb  ; cmp x0, x1
+0004: 82 00 00 54  ; b.hs done
+0008: 22 00 00 cb  ; sub x2, x1, x0
+000c: 42 fc 41 d3  ; lsr x2, x2, #1
+0010: 00 00 02 8b  ; add x0, x0, x2
+0014: c0 03 5f d6  ; done: ret
