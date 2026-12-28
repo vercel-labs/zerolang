@@ -299,6 +299,9 @@ export function writeEvidenceCacheEntry(
   if (!HEX64_RE.test(bundle.bundle_sha256)) {
     return { written: false, reason: "invalid bundle_sha256 key" };
   }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    return { written: false, reason: `invalid cache maxBytes budget (${String(maxBytes)})` };
+  }
   if (!isSafeDirectory(cacheDir, true)) {
     return { written: false, reason: "cacheDir is missing, not a directory, or a symlink" };
   }
