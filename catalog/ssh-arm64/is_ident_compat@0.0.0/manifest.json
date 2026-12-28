@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ssh-arm64/is_ident_compat",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:06de748fdbf78996d4a880529ebeada96cd38e2883273ac49f89677fae8cc3a8",
+    "aarch64/proof-card.md": "sha256:4c484b8d55236bee37e5ba7e5877ebcf251e5ecbbbb0730ce5ad75828f593129",
+    "contract.json": "sha256:281c5f4f78fe127013cf239f10bb29b7097dbbaceaf6fda18a5446e253d2888c",
+    "intent.md": "sha256:bdcce68b0592ded9af2711139a139dcab0894cad680f5bd30767ef120940b0b3",
+    "src/aarch64/is_ident_compat.hex": "sha256:286de077357e43b12911799ac3e9b857dc50d4b8116960ec66166440a4323920",
+    "tests/public.json": "sha256:1ed58d7347136357f71dfc139b08fc601e8c64521fd38456d52650eff586a4f1"
+  },
+  "bundle_digest": "sha256:249a4892f9540e854308fc220865384bbcbc47587e5c3ab82ccf57cc09e3d0e9",
+  "tests_digest": "sha256:a6da518a615f0f1a3488d0fff17216a463560b1ccdcf3039ff68047f7e404412"
+}

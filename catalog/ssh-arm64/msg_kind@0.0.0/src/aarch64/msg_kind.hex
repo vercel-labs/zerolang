@@ -1,0 +1,30 @@
+; ssh-arm64/msg_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..255) -> x0 = RFC 4250 §4.1.2 SSH message range class: 1=transport (1..19), 2=alg-neg (20..29), 3=kex (30..49), 4=auth (50..59), 5=auth-method (60..79), 6=conn (80..127), else 0
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: a0 01 00 54  ; b.eq ret0
+0008: 1f 4c 00 71  ; cmp w0, #19
+000c: a9 01 00 54  ; b.ls ret1
+0010: 1f 74 00 71  ; cmp w0, #29
+0014: a9 01 00 54  ; b.ls ret2
+0018: 1f c4 00 71  ; cmp w0, #49
+001c: a9 01 00 54  ; b.ls ret3
+0020: 1f ec 00 71  ; cmp w0, #59
+0024: a9 01 00 54  ; b.ls ret4
+0028: 1f 3c 01 71  ; cmp w0, #79
+002c: a9 01 00 54  ; b.ls ret5
+0030: 1f fc 01 71  ; cmp w0, #127
+0034: a9 01 00 54  ; b.ls ret6
+0038: 00 00 80 d2  ; ret0: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 40 00 80 d2  ; ret2: movz x0, #2
+004c: c0 03 5f d6  ; ret
+0050: 60 00 80 d2  ; ret3: movz x0, #3
+0054: c0 03 5f d6  ; ret
+0058: 80 00 80 d2  ; ret4: movz x0, #4
+005c: c0 03 5f d6  ; ret
+0060: a0 00 80 d2  ; ret5: movz x0, #5
+0064: c0 03 5f d6  ; ret
+0068: c0 00 80 d2  ; ret6: movz x0, #6
+006c: c0 03 5f d6  ; ret

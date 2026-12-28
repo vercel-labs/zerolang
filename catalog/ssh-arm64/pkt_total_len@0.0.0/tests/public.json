@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_4",
+      "buffers": {
+        "buf": "00000010"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "min_valid_12_pad4",
+      "buffers": {
+        "buf": "0000000c04"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": 16
+      }
+    },
+    {
+      "name": "max_valid_35000_pad8",
+      "buffers": {
+        "buf": "000088b808"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": 35004
+      }
+    },
+    {
+      "name": "pkt_len_11_too_small",
+      "buffers": {
+        "buf": "0000000b04"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "pkt_len_35001_too_large",
+      "buffers": {
+        "buf": "000088b908"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "pad_3_too_small",
+      "buffers": {
+        "buf": "0000001003"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "pad_ge_pktlen_rejected",
+      "buffers": {
+        "buf": "0000000c0c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "total": -1
+      }
+    }
+  ]
+}

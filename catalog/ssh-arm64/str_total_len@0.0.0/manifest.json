@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ssh-arm64/str_total_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3d6db660f28c6e390c5e01cb947b76be4d34b5b988a3245769f3edaf5fba9b63",
+    "aarch64/proof-card.md": "sha256:6abc720239217d15d17bbd9ff57e558a962651a43b1bc68b7440ec882f7c4830",
+    "contract.json": "sha256:49c1101566f50482ee1d8a390ec6636bd3b951c032b991c376b3524692dceacd",
+    "intent.md": "sha256:f8ecb4a4cc3eaf515664b3bd4f5488a005634348e1d7558425929ef21d3ecd45",
+    "src/aarch64/str_total_len.hex": "sha256:1e67d679a95873602e3d5f334fb6895a4b1f690f519b09a1dc7979fbb09d9b01",
+    "tests/public.json": "sha256:8cfc0ba85aad9d7e0427a17ca0be857237cc215305c7cd86448c9a5761ae52ea"
+  },
+  "bundle_digest": "sha256:784babbc6b01272861a0e2ef792f948cf6dd679ec55879b3df5a89deee45f77d",
+  "tests_digest": "sha256:0ef61f309eb8a5797c7e5df4ab07975ca6eba46a875296b8aee6af33a5688fb4"
+}

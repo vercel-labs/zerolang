@@ -1,0 +1,21 @@
+; ssh/str_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 4251 §5 SSH string wire byte length (slen + 4, 4..2147483651) if len >= 4 and slen <= 0x7fffffff, else -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 26       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 3c 7f       ; cmp al, 0x7f
+000b: 77 1f       ; ja fail
+000d: c1 e0 08    ; shl eax, 8
+0010: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
+0014: 09 d0       ; or eax, edx
+0016: c1 e0 08    ; shl eax, 8
+0019: 0f b6 57 02 ; movzx edx, byte ptr [rdi + 2]
+001d: 09 d0       ; or eax, edx
+001f: c1 e0 08    ; shl eax, 8
+0022: 0f b6 57 03 ; movzx edx, byte ptr [rdi + 3]
+0026: 09 d0       ; or eax, edx
+0028: 83 c0 04    ; add eax, 4
+002b: c3          ; ret
+002c: 31 c0       ; fail: xor eax, eax
+002e: 48 ff c8    ; dec rax
+0031: c3          ; ret
