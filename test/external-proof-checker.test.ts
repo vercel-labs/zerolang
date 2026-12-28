@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -175,6 +176,35 @@ test("runExternalProofChecker negative controls reject cache, absent/tampered bi
     const elapsed = Date.now() - t0;
     assert.equal(rTimeout.ok, false);
     assert.ok(elapsed < 3000, `SIGTERM-ignoring checker blocked for ${String(elapsed)}ms`);
+
+    // Non-regular FIFO input without a writer MUST be rejected immediately (never hang on open).
+    const fifoPath = join(producerDir, "input.fifo");
+    const mk = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+    if (mk.status === 0) {
+      const tFifo = Date.now();
+      const rFifo = runExternalProofChecker(base, fifoPath, proofPath);
+      assert.equal(rFifo.ok, false);
+      assert.ok(Date.now() - tFifo < 1500, "FIFO input must fail immediately without blocking");
+    }
+
+    // Checker MUST receive immutable staged snapshots outside producerDir (never live producer paths).
+    const isolateBin = join(trustedDir, "isolate-check");
+    const isolateSha = writeExec(
+      isolateBin,
+      [
+        "#!/bin/sh",
+        `case "$1" in "${producerDir}"*) echo "UNSTAGED_VC"; exit 1 ;; esac`,
+        `case "$2" in "${producerDir}"*) echo "UNSTAGED_PROOF"; exit 1 ;; esac`,
+        'echo "VERIFIED"',
+        "",
+      ].join("\n"),
+    );
+    const rIso = runExternalProofChecker(
+      { ...base, binaryPath: isolateBin, expectedBinarySha256: isolateSha },
+      vcPath,
+      proofPath,
+    );
+    assert.equal(rIso.ok, true, rIso.ok ? "" : rIso.message);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

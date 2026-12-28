@@ -4,9 +4,14 @@
  *
  * Security invariants:
  * - Cache MUST be disabled (`allowCache: false`) on certified proof paths (`A2-14`).
- * - Checker binary and lockfile MUST exist as non-symlink regular files opened with
- *   `O_NOFOLLOW`, bounded in size, not world-writable, matching exact pinned SHA-256
- *   digests, and living OUTSIDE any producer-writable directory (`A2-13`).
+ * - All input paths are pre-checked with `lstatSync` to reject symlinks and non-regular
+ *   files (FIFOs, sockets, devices, directories), opened with `O_RDONLY | O_NOFOLLOW |
+ *   O_NONBLOCK`, and re-verified with `fstatSync` to confirm regular file + size cap.
+ * - Checker binary and lockfile MUST match exact pinned SHA-256 digests, not be
+ *   world-writable, and live OUTSIDE any producer-writable directory (`A2-13`).
+ * - VC and proof bytes are read once, hashed, and staged into a private `0o700` temp
+ *   directory (`0o400` files) before spawning the checker so the checker executes on
+ *   the exact hashed bytes (zero producer TOCTOU).
  * - Checker is spawned with `killSignal: "SIGKILL"`, bounded timeout, and a strict
  *   minimal environment allowlist (`LC_ALL=C`, empty `PATH`) — zero inherited env vars.
  * - Succeeds ONLY on exit status `0`, `signal === null`, empty stderr, and exact single
@@ -17,13 +22,27 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
 
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CHECKER_FILE_BYTES = 256 * 1024 * 1024;
+const MAX_STAGED_INPUT_BYTES = 32 * 1024 * 1024;
 const HASH_CHUNK_BYTES = 65_536;
 
 export type CertifiedCheckerSpec = {
@@ -57,6 +76,7 @@ export type ExternalCheckerResult =
         | "checker-invalid-spec"
         | "checker-file-missing"
         | "checker-symlink-forbidden"
+        | "checker-not-regular-file"
         | "checker-file-too-large"
         | "checker-world-writable"
         | "checker-inside-producer-root"
@@ -70,17 +90,18 @@ export type ExternalCheckerResult =
       readonly message: string;
     };
 
-function sha256RegularNoFollow(
+function readAndHashRegularNoFollow(
   path: string,
-  forbidWorldWritable: boolean,
+  opts: { readonly forbidWorldWritable: boolean; readonly maxBytes: number; readonly retainBytes: boolean },
 ):
-  | { readonly ok: true; readonly sha256: string; readonly realPath: string }
+  | { readonly ok: true; readonly sha256: string; readonly realPath: string; readonly bytes: Buffer | null }
   | {
       readonly ok: false;
       readonly code:
         | "checker-invalid-spec"
         | "checker-file-missing"
         | "checker-symlink-forbidden"
+        | "checker-not-regular-file"
         | "checker-file-too-large"
         | "checker-world-writable";
       readonly message: string;
@@ -88,7 +109,29 @@ function sha256RegularNoFollow(
   if (path.length === 0 || path.includes("\0")) {
     return { ok: false, code: "checker-invalid-spec", message: "invalid empty or NUL-containing path" };
   }
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  let lst;
+  try {
+    lst = lstatSync(path);
+  } catch {
+    return { ok: false, code: "checker-file-missing", message: `file not found: '${path}'` };
+  }
+  if (lst.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "checker-symlink-forbidden",
+      message: `path must not be a symbolic link: '${path}'`,
+    };
+  }
+  if (!lst.isFile()) {
+    return {
+      ok: false,
+      code: "checker-not-regular-file",
+      message: `path must be a regular file (rejected FIFO/device/dir): '${path}'`,
+    };
+  }
+
+  const flags =
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let fd: number;
   try {
     fd = openSync(path, flags);
@@ -101,25 +144,25 @@ function sha256RegularNoFollow(
         message: `path must not be a symbolic link: '${path}'`,
       };
     }
-    return { ok: false, code: "checker-file-missing", message: `file not found or unreadable: '${path}'` };
+    return { ok: false, code: "checker-file-missing", message: `file unreadable: '${path}'` };
   }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) {
       return {
         ok: false,
-        code: "checker-symlink-forbidden",
-        message: `path must be a regular file: '${path}'`,
+        code: "checker-not-regular-file",
+        message: `opened descriptor is not a regular file: '${path}'`,
       };
     }
-    if (st.size > MAX_CHECKER_FILE_BYTES) {
+    if (st.size > opts.maxBytes) {
       return {
         ok: false,
         code: "checker-file-too-large",
-        message: `file '${path}' (${String(st.size)} B) exceeds ${String(MAX_CHECKER_FILE_BYTES)} B cap`,
+        message: `file '${path}' (${String(st.size)} B) exceeds ${String(opts.maxBytes)} B cap`,
       };
     }
-    if (forbidWorldWritable && (st.mode & 0o002) !== 0) {
+    if (opts.forbidWorldWritable && (st.mode & 0o002) !== 0) {
       return {
         ok: false,
         code: "checker-world-writable",
@@ -127,23 +170,33 @@ function sha256RegularNoFollow(
       };
     }
     const h = createHash("sha256");
+    const chunks: Buffer[] = [];
     const chunk = Buffer.alloc(HASH_CHUNK_BYTES);
     let total = 0;
     for (;;) {
       const n = readSync(fd, chunk, 0, HASH_CHUNK_BYTES, null);
       if (n <= 0) break;
       total += n;
-      if (total > MAX_CHECKER_FILE_BYTES) {
+      if (total > opts.maxBytes) {
         return {
           ok: false,
           code: "checker-file-too-large",
-          message: `file '${path}' grew past ${String(MAX_CHECKER_FILE_BYTES)} B cap during read`,
+          message: `file '${path}' grew past ${String(opts.maxBytes)} B cap during read`,
         };
       }
-      h.update(chunk.subarray(0, n));
+      const slice = chunk.subarray(0, n);
+      h.update(slice);
+      if (opts.retainBytes) {
+        chunks.push(Buffer.from(slice));
+      }
     }
     const realPath = realpathSync(path);
-    return { ok: true, sha256: "sha256:" + h.digest("hex"), realPath };
+    return {
+      ok: true,
+      sha256: "sha256:" + h.digest("hex"),
+      realPath,
+      bytes: opts.retainBytes ? Buffer.concat(chunks, total) : null,
+    };
   } finally {
     closeSync(fd);
   }
@@ -163,8 +216,9 @@ function isInsideRoot(targetRealPath: string, rootPath: string): boolean {
 }
 
 /**
- * Executes an external pinned proof-checker binary against `(vcPath, proofPath)`
- * under strict supply-chain isolation, `SIGKILL` timeout enforcement, and exact stdout/exit binding.
+ * Executes an external pinned proof-checker binary against immutable staged copies of
+ * `(vcPath, proofPath)` under strict supply-chain isolation, `SIGKILL` timeout enforcement,
+ * and exact stdout/exit binding.
  */
 export function runExternalProofChecker(
   spec: CertifiedCheckerSpec,
@@ -218,9 +272,17 @@ export function runExternalProofChecker(
     };
   }
 
-  const bin = sha256RegularNoFollow(spec.binaryPath, true);
+  const bin = readAndHashRegularNoFollow(spec.binaryPath, {
+    forbidWorldWritable: true,
+    maxBytes: MAX_CHECKER_FILE_BYTES,
+    retainBytes: false,
+  });
   if (!bin.ok) return bin;
-  const lock = sha256RegularNoFollow(spec.lockfilePath, true);
+  const lock = readAndHashRegularNoFollow(spec.lockfilePath, {
+    forbidWorldWritable: true,
+    maxBytes: MAX_CHECKER_FILE_BYTES,
+    retainBytes: false,
+  });
   if (!lock.ok) return lock;
 
   for (let i = 0; i < spec.producerWritableRoots.length; i++) {
@@ -256,71 +318,92 @@ export function runExternalProofChecker(
     };
   }
 
-  const vc = sha256RegularNoFollow(vcPath, false);
+  const vc = readAndHashRegularNoFollow(vcPath, {
+    forbidWorldWritable: false,
+    maxBytes: MAX_STAGED_INPUT_BYTES,
+    retainBytes: true,
+  });
   if (!vc.ok) return vc;
-  const proof = sha256RegularNoFollow(proofPath, false);
+  const proof = readAndHashRegularNoFollow(proofPath, {
+    forbidWorldWritable: false,
+    maxBytes: MAX_STAGED_INPUT_BYTES,
+    retainBytes: true,
+  });
   if (!proof.ok) return proof;
 
-  const proc = spawnSync(bin.realPath, [vc.realPath, proof.realPath], {
-    encoding: "utf8",
-    shell: false,
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    maxBuffer: 1024 * 1024,
-    env: {
-      LC_ALL: "C",
-      PATH: "",
-    },
-  });
+  // Stage the exact hashed bytes into a private verifier-owned 0o700 directory outside
+  // producerWritableRoots so the external checker runs on the exact digested bytes.
+  const stageDir = mkdtempSync(join(tmpdir(), "zerolang-checker-stage-"));
+  try {
+    chmodSync(stageDir, 0o700);
+    const stagedVcPath = join(stageDir, "vc.smt2");
+    const stagedProofPath = join(stageDir, "proof.dat");
+    writeFileSync(stagedVcPath, vc.bytes!, { mode: 0o400 });
+    writeFileSync(stagedProofPath, proof.bytes!, { mode: 0o400 });
 
-  if (proc.error !== undefined) {
-    const errCode = (proc.error as { code?: string }).code;
-    if (errCode === "ETIMEDOUT") {
+    const proc = spawnSync(bin.realPath, [stagedVcPath, stagedProofPath], {
+      encoding: "utf8",
+      shell: false,
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      maxBuffer: 1024 * 1024,
+      env: {
+        LC_ALL: "C",
+        PATH: "",
+      },
+    });
+
+    if (proc.error !== undefined) {
+      const errCode = (proc.error as { code?: string }).code;
+      if (errCode === "ETIMEDOUT") {
+        return {
+          ok: false,
+          code: "checker-timeout",
+          message: `checker '${spec.checkerId}' timed out after ${String(timeoutMs)}ms (killed with SIGKILL)`,
+        };
+      }
       return {
         ok: false,
-        code: "checker-timeout",
-        message: `checker '${spec.checkerId}' timed out after ${String(timeoutMs)}ms (killed with SIGKILL)`,
+        code: "checker-spawn-failed",
+        message: `failed to spawn checker '${spec.checkerId}': ${proc.error.message}`,
       };
     }
-    return {
-      ok: false,
-      code: "checker-spawn-failed",
-      message: `failed to spawn checker '${spec.checkerId}': ${proc.error.message}`,
-    };
-  }
-  if (proc.signal !== null || proc.status !== 0) {
-    return {
-      ok: false,
-      code: "checker-nonzero-exit",
-      message: `checker '${spec.checkerId}' exited with status=${String(proc.status)} signal=${String(proc.signal)}`,
-    };
-  }
-  const stderr = proc.stderr ?? "";
-  if (stderr.length > 0) {
-    return {
-      ok: false,
-      code: "checker-stderr-nonempty",
-      message: `checker '${spec.checkerId}' wrote unexpected stderr: ${stderr.slice(0, 200)}`,
-    };
-  }
+    if (proc.signal !== null || proc.status !== 0) {
+      return {
+        ok: false,
+        code: "checker-nonzero-exit",
+        message: `checker '${spec.checkerId}' exited with status=${String(proc.status)} signal=${String(proc.signal)}`,
+      };
+    }
+    const stderr = proc.stderr ?? "";
+    if (stderr.length > 0) {
+      return {
+        ok: false,
+        code: "checker-stderr-nonempty",
+        message: `checker '${spec.checkerId}' wrote unexpected stderr: ${stderr.slice(0, 200)}`,
+      };
+    }
 
-  const stdout = proc.stdout ?? "";
-  if (stdout !== `${expectedToken}\n` && stdout !== `${expectedToken}\r\n` && stdout !== expectedToken) {
-    return {
-      ok: false,
-      code: "checker-stdout-mismatch",
-      message: `checker stdout must equal exact single token '${expectedToken}', got ${JSON.stringify(stdout.slice(0, 120))}`,
-    };
-  }
+    const stdout = proc.stdout ?? "";
+    if (stdout !== `${expectedToken}\n` && stdout !== `${expectedToken}\r\n` && stdout !== expectedToken) {
+      return {
+        ok: false,
+        code: "checker-stdout-mismatch",
+        message: `checker stdout must equal exact single token '${expectedToken}', got ${JSON.stringify(stdout.slice(0, 120))}`,
+      };
+    }
 
-  return {
-    ok: true,
-    checkerId: spec.checkerId,
-    binarySha256: bin.sha256,
-    lockfileSha256: lock.sha256,
-    basisFfiSha256: spec.basisFfiSha256,
-    vcSha256: vc.sha256,
-    proofSha256: proof.sha256,
-    stdoutToken: expectedToken,
-  };
+    return {
+      ok: true,
+      checkerId: spec.checkerId,
+      binarySha256: bin.sha256,
+      lockfileSha256: lock.sha256,
+      basisFfiSha256: spec.basisFfiSha256,
+      vcSha256: vc.sha256,
+      proofSha256: proof.sha256,
+      stdoutToken: expectedToken,
+    };
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
 }
