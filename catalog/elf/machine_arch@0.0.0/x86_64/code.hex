@@ -1,0 +1,25 @@
+; elf/machine_arch (linux-x86_64, zerolang-leaf-v1)
+; rdi = em (0..65535) -> rax = common ELF e_machine class: 1=x86 (3), 2=x86_64 (62), 3=ARM (40), 4=AArch64 (183), 5=RISC-V (243), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 83 ff 03          ; cmp edi, 3
+0005: 74 1d             ; je ret1
+0007: 83 ff 3e          ; cmp edi, 62
+000a: 74 1c             ; je ret2
+000c: 83 ff 28          ; cmp edi, 40
+000f: 74 1b             ; je ret3
+0011: 81 ff b7 00 00 00 ; cmp edi, 183
+0017: 74 17             ; je ret4
+0019: 81 ff f3 00 00 00 ; cmp edi, 243
+001f: 74 13             ; je ret5
+0021: 31 c0             ; ret0: xor eax, eax
+0023: c3                ; ret
+0024: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0027: c3                ; ret
+0028: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+002b: c3                ; ret
+002c: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+002f: c3                ; ret
+0030: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0033: c3                ; ret
+0034: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0037: c3                ; ret

@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "none_0",
+      "params": {
+        "em": 0
+      },
+      "returns": {
+        "arch": 0
+      }
+    },
+    {
+      "name": "i386_3",
+      "params": {
+        "em": 3
+      },
+      "returns": {
+        "arch": 1
+      }
+    },
+    {
+      "name": "x86_64_62",
+      "params": {
+        "em": 62
+      },
+      "returns": {
+        "arch": 2
+      }
+    },
+    {
+      "name": "arm_40",
+      "params": {
+        "em": 40
+      },
+      "returns": {
+        "arch": 3
+      }
+    },
+    {
+      "name": "aarch64_183",
+      "params": {
+        "em": 183
+      },
+      "returns": {
+        "arch": 4
+      }
+    },
+    {
+      "name": "riscv_243",
+      "params": {
+        "em": 243
+      },
+      "returns": {
+        "arch": 5
+      }
+    },
+    {
+      "name": "mips_8_other",
+      "params": {
+        "em": 8
+      },
+      "returns": {
+        "arch": 0
+      }
+    }
+  ]
+}
