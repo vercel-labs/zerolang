@@ -385,3 +385,310 @@ test("AArch64 +io, +mmap, and +threads profiles match x86-64 parity for catalog/
   assert.equal(rawSvc.ok, false);
   if (!rawSvc.ok) assert.equal(rawSvc.code, "opcode-not-allowed");
 });
+
+test("spawn_worker enforces spawned worker parameter preconditions on x86-64 and AArch64", () => {
+  const TARGET_OFF = 0x80;
+  const WORKER_VA = 0x2000;
+
+  const makeWorkerWithParams = (
+    target: "linux-x86_64" | "linux-aarch64",
+    params: RoutineContract["abi"]["params"],
+    sideEffect: RoutineContract["memory"]["side_effect_class"] = "mem_write",
+  ): CallTarget => {
+    const isX64 = target === "linux-x86_64";
+    return {
+      rangeId: "param_worker",
+      entryVa: WORKER_VA,
+      allowedOffsets: [0],
+      contract: {
+        schema: "zerolang-contract-v1",
+        id: "test/param_worker",
+        version: "0.0.0",
+        target,
+        isa_profile: isX64 ? "zerolang-catalog-v1" : "zerolang-leaf-arm64-v1",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "2".repeat(64),
+        code_bytes: 16,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params,
+          returns: [],
+          clobbers: isX64 ? ["rax", "flags"] : ["x0", "flags"],
+          preserves: isX64
+            ? ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"]
+            : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+          stack_bytes: 0,
+          stack_align: isX64 ? 8 : 16,
+        },
+        memory: { side_effect_class: sideEffect, disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      },
+      callees: [],
+    };
+  };
+
+  const makeCallerWithBuf = (
+    target: "linux-x86_64" | "linux-aarch64",
+    access: "read" | "readwrite",
+    spanBytes: number,
+  ): RoutineContract => {
+    const isX64 = target === "linux-x86_64";
+    return {
+      schema: "zerolang-contract-v1",
+      id: "test/spawn_caller",
+      version: "0.0.0",
+      target,
+      isa_profile: isX64 ? "zerolang-func-v3+threads" : "zerolang-func-arm64-v2+threads",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + "3".repeat(64),
+      code_bytes: 64,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          {
+            reg: isX64 ? "rdi" : "x0",
+            name: "buf",
+            kind: "ptr",
+            access,
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: spanBytes },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: isX64
+          ? ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"]
+          : ["x0", "x1", "x2", "x3", "x4", "x5", "x8", "x9", "x10", "flags"],
+        preserves: isX64
+          ? ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"]
+          : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+        stack_bytes: 64,
+        stack_align: isX64 ? 8 : 16,
+      },
+      memory: { side_effect_class: "syscall:clone", disjoint_pairs: [], writes_only_declared_params: false },
+      termination: { kind: "straight_line", max_iterations: null },
+    };
+  };
+
+  // --- x86-64 ---
+  const x64Profile = profileById("zerolang-func-v3+threads")!;
+  const x64PtrWorker = makeWorkerWithParams("linux-x86_64", [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "readwrite",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 64 },
+      align: 8,
+      nullable: false,
+    },
+  ]);
+  const x64ScalarWorker = makeWorkerWithParams(
+    "linux-x86_64",
+    [{ reg: "rdi", name: "arg", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    "pure",
+  );
+  const x64BoundedIntWorker = makeWorkerWithParams(
+    "linux-x86_64",
+    [{ reg: "rdi", name: "n", kind: "int", width: 32, signed: false, min: 1, max: 64 }],
+    "pure",
+  );
+  const x64TwoParamWorker = makeWorkerWithParams("linux-x86_64", [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "readwrite",
+      regions: ["scratch"],
+      span_bytes: { op: "param", reg: "rsi" },
+      align: 8,
+      nullable: false,
+    },
+    { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 1, max: 64 },
+  ]);
+
+  // x86-64 caller passing a constant scalar address `0x41414141` in rsi:
+  const x64SpawnConst = (argImm: number): number[] => {
+    const b: number[] = [
+      0x48, 0x83, 0xec, 0x08, // sub rsp, 8
+      0xbf, WORKER_VA & 0xff, (WORKER_VA >>> 8) & 0xff, 0x00, 0x00, // mov edi, WORKER_VA
+      0xbe, argImm & 0xff, (argImm >>> 8) & 0xff, (argImm >>> 16) & 0xff, (argImm >>> 24) & 0xff, // mov esi, argImm
+      0xba, 0x00, 0x00, 0x01, 0x00, // mov edx, 65536
+    ];
+    b.push(...x64Call(b.length, TARGET_OFF));
+    b.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
+    return b;
+  };
+  // x86-64 caller forwarding its entry pointer `rdi` as `arg` in `rsi`:
+  const x64SpawnPtr: number[] = [
+    0x48, 0x83, 0xec, 0x08, // sub rsp, 8
+    0x48, 0x89, 0xfe,       // mov rsi, rdi (proven caller buf ptr)
+    0xbf, WORKER_VA & 0xff, (WORKER_VA >>> 8) & 0xff, 0x00, 0x00, // mov edi, WORKER_VA
+    0xba, 0x00, 0x00, 0x01, 0x00, // mov edx, 65536
+  ];
+  x64SpawnPtr.push(...x64Call(x64SpawnPtr.length, TARGET_OFF));
+  x64SpawnPtr.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
+
+  // x86-64 caller passing a pointer to its OWN stack frame (`lea rsi, [rsp]`):
+  const x64SpawnStackPtr: number[] = [
+    0x48, 0x83, 0xec, 0x48, // sub rsp, 72 (64-byte local buffer + 8 align)
+    0x48, 0x8d, 0x34, 0x24, // lea rsi, [rsp]
+    0xbf, WORKER_VA & 0xff, (WORKER_VA >>> 8) & 0xff, 0x00, 0x00,
+    0xba, 0x00, 0x00, 0x01, 0x00,
+  ];
+  x64SpawnStackPtr.push(...x64Call(x64SpawnStackPtr.length, TARGET_OFF));
+  x64SpawnStackPtr.push(0x48, 0x83, 0xc4, 0x48, 0xc3);
+
+  const x64PtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [x64PtrWorker]);
+  const x64ScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [x64ScalarWorker]);
+  const x64BoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [x64BoundedIntWorker]);
+  const x64TwoParamCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [x64TwoParamWorker]);
+
+  // Negative 1 (HIGH finding): writable-pointer worker spawned with constant scalar address MUST be refused!
+  const x64ConstToPtr = verifyLeaf(x64SpawnConst(0x41414141), x64Profile, x64PtrCtx);
+  assert.equal(x64ConstToPtr.ok, false, "x86-64: pointer-param worker spawned with scalar address must fail closed");
+  if (!x64ConstToPtr.ok) assert.equal(x64ConstToPtr.code, "contract-precondition-failed");
+
+  // Positive 1: scalar-arg worker spawned with scalar constant STILL works!
+  const x64ConstToScalar = verifyLeaf(x64SpawnConst(42), x64Profile, x64ScalarCtx);
+  assert.equal(x64ConstToScalar.ok, true, x64ConstToScalar.ok ? "" : x64ConstToScalar.message);
+
+  // Positive 2: writable-pointer worker spawned with proven writable non-stack buffer of sufficient size succeeds!
+  const x64ValidPtr = verifyLeaf(x64SpawnPtr, x64Profile, x64PtrCtx, makeCallerWithBuf("linux-x86_64", "readwrite", 64));
+  assert.equal(x64ValidPtr.ok, true, x64ValidPtr.ok ? "" : x64ValidPtr.message);
+
+  // Negative 2: read-only buffer passed to writable-pointer worker MUST be refused!
+  const x64RoPtr = verifyLeaf(x64SpawnPtr, x64Profile, x64PtrCtx, makeCallerWithBuf("linux-x86_64", "read", 64));
+  assert.equal(x64RoPtr.ok, false, "x86-64: read-only buffer passed to readwrite worker param must fail closed");
+  if (!x64RoPtr.ok) assert.equal(x64RoPtr.code, "contract-precondition-failed");
+
+  // Negative 3: too-small writable buffer (16 B < 64 B) MUST be refused!
+  const x64SmallPtr = verifyLeaf(x64SpawnPtr, x64Profile, x64PtrCtx, makeCallerWithBuf("linux-x86_64", "readwrite", 16));
+  assert.equal(x64SmallPtr.ok, false, "x86-64: under-sized buffer passed to worker param must fail closed");
+  if (!x64SmallPtr.ok) assert.equal(x64SmallPtr.code, "contract-precondition-failed");
+
+  // Negative 4: caller stack pointer passed to worker (even if worker allows "stack") MUST be refused!
+  const x64StackWorker = makeWorkerWithParams("linux-x86_64", [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "readwrite",
+      regions: ["stack"],
+      span_bytes: { op: "const", value: 64 },
+      align: 8,
+      nullable: false,
+    },
+  ]);
+  const x64StackRes = verifyLeaf(
+    x64SpawnStackPtr,
+    x64Profile,
+    makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [x64StackWorker]),
+  );
+  assert.equal(x64StackRes.ok, false, "x86-64: caller stack pointer must not escape into spawned worker");
+  if (!x64StackRes.ok) assert.equal(x64StackRes.code, "contract-precondition-failed");
+
+  // Negative 5: multi-parameter worker MUST be refused!
+  const x64MultiRes = verifyLeaf(x64SpawnPtr, x64Profile, x64TwoParamCtx, makeCallerWithBuf("linux-x86_64", "readwrite", 64));
+  assert.equal(x64MultiRes.ok, false, "x86-64: multi-param worker cannot be spawned via single-arg spawn_worker");
+  if (!x64MultiRes.ok) assert.equal(x64MultiRes.code, "contract-precondition-failed");
+
+  // Positive + Negative 6: bounded-integer worker accepts in-range int and refuses out-of-range int or pointer!
+  assert.equal(verifyLeaf(x64SpawnConst(16), x64Profile, x64BoundedCtx).ok, true);
+  assert.equal(verifyLeaf(x64SpawnConst(0), x64Profile, x64BoundedCtx).ok, false);
+  assert.equal(verifyLeaf(x64SpawnConst(128), x64Profile, x64BoundedCtx).ok, false);
+  assert.equal(verifyLeaf(x64SpawnPtr, x64Profile, x64BoundedCtx, makeCallerWithBuf("linux-x86_64", "readwrite", 64)).ok, false);
+
+  // --- AArch64 parity ---
+  const armProfile = arm64ProfileById("zerolang-func-arm64-v2+threads")!;
+  const armPtrWorker = makeWorkerWithParams("linux-aarch64", [
+    {
+      reg: "x0",
+      name: "buf",
+      kind: "ptr",
+      access: "readwrite",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 64 },
+      align: 8,
+      nullable: false,
+    },
+  ]);
+  const armScalarWorker = makeWorkerWithParams(
+    "linux-aarch64",
+    [{ reg: "x0", name: "arg", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    "pure",
+  );
+  const armBoundedIntWorker = makeWorkerWithParams(
+    "linux-aarch64",
+    [{ reg: "x0", name: "n", kind: "int", width: 32, signed: false, min: 1, max: 64 }],
+    "pure",
+  );
+
+  // AArch64 caller passing constant scalar `argImm16` in x1:
+  const armSpawnConst = (argImm16: number): number[] => {
+    const movX1 = (0xd2800001 | ((argImm16 & 0xffff) << 5)) >>> 0;
+    const b: number[] = [
+      0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+      0xfe, 0x03, 0x00, 0xf9, // str x30, [sp]
+      0x00, 0x00, 0x84, 0xd2, // movz x0, #0x2000
+      movX1 & 0xff, (movX1 >>> 8) & 0xff, (movX1 >>> 16) & 0xff, (movX1 >>> 24) & 0xff, // movz x1, #argImm16
+      0x22, 0x00, 0xa0, 0xd2, // movz x2, #1, lsl #16 (65536)
+    ];
+    b.push(...armBl(b.length, TARGET_OFF));
+    b.push(
+      0xfe, 0x03, 0x40, 0xf9, // ldr x30, [sp]
+      0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    );
+    return b;
+  };
+  // AArch64 caller forwarding its entry pointer `x0` as `arg` in `x1`:
+  const armSpawnPtr: number[] = [
+    0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+    0xfe, 0x03, 0x00, 0xf9, // str x30, [sp]
+    0xe1, 0x03, 0x00, 0xaa, // mov x1, x0 (orr x1, xzr, x0)
+    0x00, 0x00, 0x84, 0xd2, // movz x0, #0x2000
+    0x22, 0x00, 0xa0, 0xd2, // movz x2, #1, lsl #16 (65536)
+  ];
+  armSpawnPtr.push(...armBl(armSpawnPtr.length, TARGET_OFF));
+  armSpawnPtr.push(
+    0xfe, 0x03, 0x40, 0xf9, // ldr x30, [sp]
+    0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  );
+
+  const armPtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0", [armPtrWorker]);
+  const armScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0", [armScalarWorker]);
+  const armBoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0", [armBoundedIntWorker]);
+
+  // Negative (HIGH finding): AArch64 writable-pointer worker spawned with constant scalar MUST fail closed!
+  const armConstToPtr = verifyLeaf(armSpawnConst(0x1234), armProfile, armPtrCtx);
+  assert.equal(armConstToPtr.ok, false, "AArch64: pointer-param worker spawned with scalar address must fail closed");
+  if (!armConstToPtr.ok) assert.equal(armConstToPtr.code, "contract-precondition-failed");
+
+  // Positive: AArch64 scalar-arg worker spawned with scalar constant STILL works!
+  const armConstToScalar = verifyLeaf(armSpawnConst(42), armProfile, armScalarCtx);
+  assert.equal(armConstToScalar.ok, true, armConstToScalar.ok ? "" : armConstToScalar.message);
+
+  // Positive: AArch64 writable-pointer worker spawned with proven writable non-stack buffer succeeds!
+  const armValidPtr = verifyLeaf(armSpawnPtr, armProfile, armPtrCtx, makeCallerWithBuf("linux-aarch64", "readwrite", 64));
+  assert.equal(armValidPtr.ok, true, armValidPtr.ok ? "" : armValidPtr.message);
+
+  // Negative: AArch64 read-only or under-sized buffer passed to writable-pointer worker MUST fail closed!
+  const armRoPtr = verifyLeaf(armSpawnPtr, armProfile, armPtrCtx, makeCallerWithBuf("linux-aarch64", "read", 64));
+  assert.equal(armRoPtr.ok, false, "AArch64: read-only buffer passed to readwrite worker param must fail closed");
+  if (!armRoPtr.ok) assert.equal(armRoPtr.code, "contract-precondition-failed");
+
+  const armSmallPtr = verifyLeaf(armSpawnPtr, armProfile, armPtrCtx, makeCallerWithBuf("linux-aarch64", "readwrite", 16));
+  assert.equal(armSmallPtr.ok, false, "AArch64: under-sized buffer passed to worker param must fail closed");
+  if (!armSmallPtr.ok) assert.equal(armSmallPtr.code, "contract-precondition-failed");
+
+  // Positive + Negative: AArch64 bounded-integer worker enforces range and refuses pointers!
+  assert.equal(verifyLeaf(armSpawnConst(16), armProfile, armBoundedCtx).ok, true);
+  assert.equal(verifyLeaf(armSpawnConst(0), armProfile, armBoundedCtx).ok, false);
+  assert.equal(verifyLeaf(armSpawnPtr, armProfile, armBoundedCtx, makeCallerWithBuf("linux-aarch64", "readwrite", 64)).ok, false);
+});
