@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "macho-arm64/is_macho64_le",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:949a3f4558cf3d7316076a2d33a17151fab125f68386260fc86ac5fd2e657757",
+    "aarch64/proof-card.md": "sha256:afe5c5db91a7c4db2de2c406ab9c25a62b413043766cbaa1d7864864d935a2bd",
+    "contract.json": "sha256:b76c91f40b6c46929bf3603414e2ddfdfe9ad23a37a4f256e3ec9ee9eb5420e3",
+    "intent.md": "sha256:5bf4fa695556982d8f6e3d3c6fbcd4f81c195abefdc654cf7cd8248b67c444ad",
+    "src/aarch64/is_macho64_le.hex": "sha256:ec2e3e295c7398f7fd2f4827614752c46e052cc74c2a7fe63e9339126e827841",
+    "tests/public.json": "sha256:3d23e0808b4609db69ec58be6de0314b3325916daacd6ab6cb22ad72f5bb6b80"
+  },
+  "bundle_digest": "sha256:aa17dcf86d04bb24b6b92d071538943f37f6792a583e122479f81dbda4e6e88e",
+  "tests_digest": "sha256:d5bcf786240054abca03058d3b296a16aa2d6d6f2aad149e7b2313e29b3166f5"
+}

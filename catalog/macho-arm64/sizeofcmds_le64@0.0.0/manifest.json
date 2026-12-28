@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "macho-arm64/sizeofcmds_le64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:3172135a34ce249af995b105cdc2e4bb45c9bfdae7e906482dc0caf83295e880",
+    "aarch64/proof-card.md": "sha256:39fd98c88da2d1b16e98641eb6a21c3cfca41e055dcf74510815982846107657",
+    "contract.json": "sha256:eb555021259129e95fd02017fc494997831d2a69989939cf2511ceaa86e49327",
+    "intent.md": "sha256:b1c8601767fd0d34b5a606361a7b81ede1acbe5ebbc98d0befcfd1ce7435eca0",
+    "src/aarch64/sizeofcmds_le64.hex": "sha256:fd9202641819061a9473779df1a76954a2894d85a7be994b083dc93d5f574a48",
+    "tests/public.json": "sha256:5e2a8f62b01553f280adccc549c60523280a3fc357892850ffd9a003ec895e1a"
+  },
+  "bundle_digest": "sha256:ec10798faddb720b047ed480a78740b7bbf4c0dd8a607348820475fc001100cf",
+  "tests_digest": "sha256:efe60063a014d5e60a06be2fd999aea0687563e351a19aa09ee4939dc53fe113"
+}

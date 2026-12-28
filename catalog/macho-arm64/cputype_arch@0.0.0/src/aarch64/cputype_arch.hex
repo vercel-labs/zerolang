@@ -1,0 +1,30 @@
+; macho-arm64/cputype_arch (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ct (u32) -> x0 = Mach-O cpu_type_t class: 1=x86 (7), 2=x86_64 (0x01000007), 3=ARM (12), 4=ARM64 (0x0100000c), 5=ARM64_32 (0x0200000c), else 0
+0000: 1f 1c 00 71  ; cmp w0, #7
+0004: 20 02 00 54  ; b.eq ret1
+0008: e1 00 80 52  ; movz w1, #7
+000c: 01 20 a0 72  ; movk w1, #0x0100, lsl #16
+0010: 1f 00 01 6b  ; cmp w0, w1
+0014: e0 01 00 54  ; b.eq ret2
+0018: 1f 30 00 71  ; cmp w0, #12
+001c: e0 01 00 54  ; b.eq ret3
+0020: 81 01 80 52  ; movz w1, #12
+0024: 01 20 a0 72  ; movk w1, #0x0100, lsl #16
+0028: 1f 00 01 6b  ; cmp w0, w1
+002c: a0 01 00 54  ; b.eq ret4
+0030: 81 01 80 52  ; movz w1, #12
+0034: 01 40 a0 72  ; movk w1, #0x0200, lsl #16
+0038: 1f 00 01 6b  ; cmp w0, w1
+003c: 60 01 00 54  ; b.eq ret5
+0040: 00 00 80 d2  ; ret0: movz x0, #0
+0044: c0 03 5f d6  ; ret
+0048: 20 00 80 d2  ; ret1: movz x0, #1
+004c: c0 03 5f d6  ; ret
+0050: 40 00 80 d2  ; ret2: movz x0, #2
+0054: c0 03 5f d6  ; ret
+0058: 60 00 80 d2  ; ret3: movz x0, #3
+005c: c0 03 5f d6  ; ret
+0060: 80 00 80 d2  ; ret4: movz x0, #4
+0064: c0 03 5f d6  ; ret
+0068: a0 00 80 d2  ; ret5: movz x0, #5
+006c: c0 03 5f d6  ; ret

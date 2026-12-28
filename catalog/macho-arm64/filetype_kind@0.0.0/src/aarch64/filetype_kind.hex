@@ -1,0 +1,7 @@
+; macho-arm64/filetype_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ft (u32) -> x0 = Mach-O filetype (1=MH_OBJECT .. 12=MH_FILESET), else 0
+0000: 1f 30 00 71  ; cmp w0, #12
+0004: 48 00 00 54  ; b.hi ret0
+0008: c0 03 5f d6  ; ret
+000c: 00 00 80 d2  ; ret0: movz x0, #0
+0010: c0 03 5f d6  ; ret
