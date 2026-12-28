@@ -1434,4 +1434,138 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
     strictReadSafety: true,
   });
   assert.equal(rLeaOk.ok, true, rLeaOk.ok ? "" : `lea of uninitialized stack buffer before init should pass: ${rLeaOk.message}`);
+
+  // Regression (PR #1105 @c837269 Finding #1 [HIGH]):
+  // A directly supplied contract with `allowed_entry_offsets: []` (missing offset 0) MUST be
+  // refused by both `verifyComposedCore` and `verifyContractBytes` (never skipping memory/return checks).
+  const unsafeSlice = [0xc6, 0x00, 0x41, 0xc3]; // mov byte [rax], 'A'; ret (unproved store!)
+  const unsafeSha = createHash("sha256").update(Uint8Array.from(unsafeSlice)).digest("hex");
+  const emptyEntryContract = {
+    ...uninitCatContract,
+    id: "test/empty_entry_offsets",
+    code_sha256: `sha256:${unsafeSha}`,
+    code_bytes: unsafeSlice.length,
+    allowed_entry_offsets: [] as number[],
+    abi: { ...uninitCatContract.abi, stack_bytes: 0 },
+  };
+  const rEmptyEntry = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...unsafeSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: 12, rangeEnd: 12 + unsafeSlice.length, entryOffset: 12, contract: emptyEntryContract }],
+  });
+  assert.equal(rEmptyEntry.ok, false, "Finding #1: contract missing offset 0 in allowed_entry_offsets must fail closed");
+  if (!rEmptyEntry.ok) assert.equal(rEmptyEntry.code, "composed-unsupported-contract");
+
+  // Also: an unreachable non-NOP instruction after `ret` with no reached state must fail closed, not be skipped!
+  const deadTailSlice = [0x31, 0xc0, 0xc3, 0xc6, 0x00, 0x41, 0xc3]; // xor eax, eax; ret; <unreached> mov byte [rax], 'A'; ret
+  const deadTailSha = createHash("sha256").update(Uint8Array.from(deadTailSlice)).digest("hex");
+  const deadTailContract = {
+    ...emptyEntryContract,
+    id: "test/dead_tail",
+    code_sha256: `sha256:${deadTailSha}`,
+    code_bytes: deadTailSlice.length,
+    allowed_entry_offsets: [0],
+  };
+  const rDeadTail = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...deadTailSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: 12, rangeEnd: 12 + deadTailSlice.length, entryOffset: 12, contract: deadTailContract }],
+  });
+  assert.equal(rDeadTail.ok, false, "Finding #1: unreachable non-NOP instruction in placed routine must fail closed");
+  if (!rDeadTail.ok) assert.equal(rDeadTail.code, "unreachable-instruction");
+
+  // Regression (PR #1105 @c837269 Finding #2 [HIGH]):
+  // A `profile.max_u64` return with positive `min: 0xffffffff` has NO upper-bound proof above MAX_TRACKED;
+  // it must NOT clamp to a false constant [0xffffffff, 0xffffffff] enabling out-of-frame indexed stores!
+  const widePosMinRetContract = {
+    ...x64Memcpy.contract,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [],
+      returns: [{ reg: "rax", name: "big", kind: "int" as const, width: 64 as const, signed: false, min: 0xffffffff, max: "profile.max_u64" as const }],
+    },
+    memory: { ...x64Memcpy.contract.memory, disjoint_pairs: [] },
+  };
+  // Caller calls widePosMinRetContract, subtracts 0xffffffff from rax (if rax were falsely const 0xffffffff,
+  // rax would become const 0!), then writes [rbx + rax]! Must fail closed (`core-unproved-store`)!
+  const useWidePosMin: number[] = [
+    0x53, // 00: push rbx
+    0x48, 0x8b, 0x5f, 0x28, // 01: mov rbx, [rdi+40] (scratch)
+    ...x64Call(0x05, 0x20), // 05: call placed (0x20)
+    0x48, 0xb9, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, // 0a: movabs rcx, 0xffffffff
+    0x48, 0x29, 0xc8, // 14: sub rax, rcx
+    0xc6, 0x04, 0x03, 0x41, // 17: mov byte [rbx + rax], 0x41 (OOB if rax was > 0xffffffff!)
+    0x5b, // 1b: pop rbx
+    0x31, 0xff, // 1c: xor edi, edi
+    ...x64Call(0x1e, slotOffset(0)), // 1e..22 -> adjust call target to 0x23!
+  ];
+  const wideOff = useWidePosMin.length;
+  const patchedWideMain: number[] = [
+    ...useWidePosMin.slice(0, 0x05),
+    ...x64Call(0x05, wideOff),
+    ...useWidePosMin.slice(0x0a),
+  ];
+  const rWidePosMin = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...patchedWideMain, 0xc3],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: wideOff, rangeEnd: wideOff + 1, entryOffset: wideOff, stackBytes: 0, preserves: widePosMinRetContract.abi.preserves }],
+    placedContracts: new Map([[wideOff, widePosMinRetContract]]),
+  });
+  assert.equal(rWidePosMin.ok, false, "Finding #2: max=profile.max_u64 with min=0xffffffff must stay unbounded, not false constant");
+  if (!rWidePosMin.ok) assert.equal(rWidePosMin.code, "core-unproved-store");
+
+  // Regression (PR #1105 @c837269 Finding #3 [MEDIUM]):
+  // AArch64 `ldr w2, [x19, w1, sxtw #2]` (`0xb861da62`) with negative 32-bit index `w1 = 0xffffffff` (-1)
+  // accesses `scratch - 4` (out of bounds!) and MUST fail closed under strictReadSafety!
+  // Also `ldr w2, [x19, w1, uxtw #2]` (`0xb8615a62`) with `w1 = -1` (0xffffffff) accesses `scratch + 16 GiB - 4`
+  // and MUST fail closed, while `w1 = 4` with `sxtw #2` (`scratch + 16`) MUST pass!
+  const armSxtwNeg: number[] = [
+    0x13, 0x14, 0x40, 0xf9, // ldr x19, [x0, #40] (scratch)
+    0x01, 0x00, 0x80, 0x12, // movn w1, #0 (w1 = 0xffffffff = -1 in 32-bit signed!)
+    0x62, 0xda, 0x61, 0xb8, // ldr w2, [x19, w1, sxtw #2] -> scratch - 4 (OOB!)
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    ...armBl(16, slotOffset(0)),
+  ];
+  const rArmSxtwNeg = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: armSxtwNeg,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rArmSxtwNeg.ok, false, "Finding #3: AArch64 SXTW load with w1=0xffffffff (-1) must fail strictReadSafety");
+  if (!rArmSxtwNeg.ok) assert.equal(rArmSxtwNeg.code, "core-unproved-read");
+
+  const armUxtwNeg: number[] = [
+    0x13, 0x14, 0x40, 0xf9, // ldr x19, [x0, #40] (scratch)
+    0x01, 0x00, 0x80, 0x12, // movn w1, #0 (w1 = 0xffffffff)
+    0x62, 0x5a, 0x61, 0xb8, // ldr w2, [x19, w1, uxtw #2] -> scratch + 0x3fffffffc (OOB!)
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    ...armBl(16, slotOffset(0)),
+  ];
+  const rArmUxtwNeg = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: armUxtwNeg,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rArmUxtwNeg.ok, false, "Finding #3: AArch64 UXTW load with w1=0xffffffff must fail strictReadSafety");
+  if (!rArmUxtwNeg.ok) assert.equal(rArmUxtwNeg.code, "core-unproved-read");
+
+  const armSxtwPos: number[] = [
+    0x13, 0x14, 0x40, 0xf9, // ldr x19, [x0, #40] (scratch)
+    0x81, 0x00, 0x80, 0x52, // movz w1, #4
+    0x62, 0xda, 0x61, 0xb8, // ldr w2, [x19, w1, sxtw #2] -> scratch + 16 (IN BOUNDS!)
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    ...armBl(16, slotOffset(0)),
+  ];
+  const rArmSxtwPos = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: armSxtwPos,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rArmSxtwPos.ok, true, rArmSxtwPos.ok ? "" : `valid SXTW w1=4 should pass: ${rArmSxtwPos.message}`);
 });

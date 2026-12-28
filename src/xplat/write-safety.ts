@@ -724,6 +724,44 @@ function getReg(state: WsState, isa: IsaId, reg: string, curDepth: number): AbsV
   return state.regs.get(n) ?? VAL_TOP;
 }
 
+/** Applies AArch64 32-bit index extension (`SXTW` when `indexSigned32`, else `UXTW` for `wN`). */
+function extendArm64MemIndex(val: AbsVal, indexReg: string, indexSigned32: boolean): AbsVal {
+  if (indexSigned32) {
+    const b = valBounds(val);
+    if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
+      return { kind: "interval", lo: -0x80000000, hi: 0x7fffffff };
+    }
+    if (b.lo === b.hi) {
+      const s = b.lo | 0;
+      return { kind: "const", value: s };
+    }
+    if (b.lo >= -0x80000000 && b.hi <= 0x7fffffff) {
+      return { kind: "interval", lo: b.lo, hi: b.hi };
+    }
+    if (b.lo >= 0x80000000 && b.hi <= 0xffffffff) {
+      return { kind: "interval", lo: b.lo - 0x100000000, hi: b.hi - 0x100000000 };
+    }
+    return { kind: "interval", lo: -0x80000000, hi: 0x7fffffff };
+  }
+  if (indexReg.toLowerCase().startsWith("w")) {
+    const b = valBounds(val);
+    if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
+      return { kind: "interval", lo: 0, hi: 0xffffffff };
+    }
+    if (b.lo === b.hi) {
+      return { kind: "const", value: b.lo >>> 0 };
+    }
+    if (b.lo >= 0 && b.hi <= 0xffffffff) {
+      return { kind: "interval", lo: b.lo, hi: b.hi };
+    }
+    if (b.lo >= -0x80000000 && b.hi < 0) {
+      return { kind: "interval", lo: b.lo + 0x100000000, hi: b.hi + 0x100000000 };
+    }
+    return { kind: "interval", lo: 0, hi: 0xffffffff };
+  }
+  return val;
+}
+
 /** Evaluates a memory operand address in the abstract domain. */
 function evalMemAddr(
   isa: IsaId,
@@ -738,6 +776,7 @@ function evalMemAddr(
   insnLength: number = 0,
   rodataBaseVa: number = RODATA_BASE_VA,
   rodataEndVa: number = RODATA_END_VA,
+  indexSigned32: boolean = false,
 ): AbsVal {
   if (ripRelative) {
     return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp, rodataBaseVa, rodataEndVa);
@@ -747,7 +786,9 @@ function evalMemAddr(
     acc = addAbsVals(getReg(state, isa, base, curDepth), acc);
   }
   if (index !== null) {
-    const idxVal = getReg(state, isa, index, curDepth);
+    const rawIdxVal = getReg(state, isa, index, curDepth);
+    const idxVal =
+      isa === "aarch64" ? extendArm64MemIndex(rawIdxVal, index, indexSigned32) : rawIdxVal;
     const scaled = scaleInterval(idxVal, scale);
     if (scaled === null) return VAL_TOP;
     acc = addOffset(acc, scaled.lo, scaled.hi);
@@ -1099,19 +1140,23 @@ function resolveProvedCatalogIntReturn(
   isa: IsaId,
   isaProfile: string,
   width: number,
-  signed: boolean,
+  _signed: boolean,
   min: number,
   max: IntLimit,
 ): { readonly lo: number; readonly hi: number } | null {
   // Match `src/catalog/verify.ts:2896-2918`:
   // - If `ret.min < 0`, catalog skips ALL range verification -> return is UNPROVED (null -> VAL_TOP)!
-  // - If `width === 64 && !signed && min === 0 && max === "profile.max_u64"`, catalog accepts `"other"` -> UNPROVED!
+  // - If `max === "profile.max_u64"` or `typeof max === "number" && max > MAX_TRACKED`,
+  //   catalog has NO upper-bound proof above MAX_TRACKED regardless of `min` (e.g. min=0xffffffff
+  //   must NEVER be clamped to a false constant [0xffffffff, 0xffffffff]) -> UNPROVED (null -> VAL_TOP)!
   if (min < 0) return null;
-  if (width === 64 && !signed && min === 0 && max === "profile.max_u64") return null;
+  if (max === "profile.max_u64") return null;
+  if (typeof max === "number" && max > MAX_TRACKED) return null;
   const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
   if (prof === null) return null;
   if (width !== 8 && width !== 16 && width !== 32 && width !== 64) return null;
   const declared = limitValue(max, prof);
+  if (!Number.isFinite(declared) || declared > MAX_TRACKED) return null;
   const widthCap = width === 8 ? 255 : width === 16 ? 65535 : MAX_TRACKED;
   const hi = Math.min(declared, widthCap);
   if (!Number.isFinite(min) || !Number.isFinite(hi) || min > hi || hi > MAX_TRACKED) return null;
@@ -2353,7 +2398,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ma = insn.memAccess[m]!;
             if (ma.kind === "read" || ma.kind === "readwrite") {
               totalReadsChecked += 1;
-              const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa);
+              const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
               const rChk = checkReadableRange(rAddr, ma.width, null, curDepth, state.savedSlots, state.liveAllocs, makeReadCtx(true, true));
               if (!rChk.ok) {
                 return fail(
@@ -2684,6 +2729,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               insn.length,
               rodataBaseVa,
               rodataEndVa,
+              ma.indexSigned32 === true,
             );
             // Allow proved NUL-scan byte reads `[argv_str(id) + idx]` where `idx` is `Const(0)` or `cstr_bound(id)`.
             const isValidArgvScanByte =
@@ -2746,6 +2792,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             insn.length,
             rodataBaseVa,
             rodataEndVa,
+            ma.indexSigned32 === true,
           );
           if (enforceChecks) {
             totalStoresChecked += 1;
@@ -2894,7 +2941,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ma = insn.memAccess[0]!;
             next.regs.set(
               dst,
-              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa),
+              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true),
             );
           }
         } else if (isa === "aarch64" && (op === "adrp" || op === "adr") && insn.immediate !== null) {
@@ -2909,7 +2956,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           insn.memAccess[0]!.kind === "read"
         ) {
           const ma = insn.memAccess[0]!;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa);
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
           if (
             isa === "aarch64" &&
             op === "ldrb" &&

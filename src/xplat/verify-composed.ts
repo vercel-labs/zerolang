@@ -465,6 +465,15 @@ function verifyCatalogSliceStrictStackInit(
       }
     }
   }
+  for (let idx = 0; idx < insns.length; idx++) {
+    if (!states.has(idx) && insns[idx]!.opClass !== "nop") {
+      return fail(
+        "composed-uninitialized-catalog-stack-read",
+        baseOffset + insns[idx]!.offset,
+        `placed catalog routine instruction '${insns[idx]!.opName}' at 0x${insns[idx]!.offset.toString(16)} was never reached during strict stack-init analysis`,
+      );
+    }
+  }
   return null;
 }
 
@@ -481,6 +490,13 @@ function validatePortableContractSubset(
       "composed-target-mismatch",
       offset,
       `placed routine '${contract.id}@${contract.version}' targets '${contract.target}', expected '${expectedTarget}'`,
+    );
+  }
+  if (!Array.isArray(contract.allowed_entry_offsets) || !contract.allowed_entry_offsets.includes(0)) {
+    return fail(
+      "composed-unsupported-contract",
+      offset,
+      `placed routine '${contract.id}@${contract.version}' must declare offset 0 in allowed_entry_offsets`,
     );
   }
   if (!isPortableSideEffectClass(contract.memory.side_effect_class)) {

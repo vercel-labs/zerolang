@@ -7692,6 +7692,14 @@ export function verifyContractBytes(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
+  if (!Array.isArray(contract.allowed_entry_offsets) || !contract.allowed_entry_offsets.includes(0)) {
+    return fail(
+      "contract-violation",
+      "allowed_entry_offsets must include offset 0",
+      contract.id,
+      contract.version,
+    );
+  }
   for (const entryOff of contract.allowed_entry_offsets) {
     if (!indexOf.has(entryOff)) {
       return fail(
@@ -8618,12 +8626,39 @@ export function verifyContractBytes(
     }
   }
 
-  // Final fail-closed verification of every reachable instruction's memory accesses,
+  // Compute CFG reachability from allowed entry offsets so dead/unseeded code cannot slip past verification.
+  const cfgReachable = new Set<number>();
+  const reachQueue: number[] = entryIndices.slice();
+  for (let ri = 0; ri < reachQueue.length; ri++) {
+    const u = reachQueue[ri]!;
+    if (cfgReachable.has(u)) continue;
+    cfgReachable.add(u);
+    const succs = cfg.succ[u] ?? [];
+    for (let si = 0; si < succs.length; si++) {
+      const v = succs[si]!;
+      if (!cfgReachable.has(v)) reachQueue.push(v);
+    }
+  }
+
+  // Final fail-closed verification of every instruction's memory accesses,
   // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
+  // Any CFG-unreachable non-NOP instruction, unseeded entry, or unreached memory/ret instruction fails closed.
   for (let idx = 0; idx < insns.length; idx++) {
-    const st = states[idx];
-    if (st === null || st === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
+    const st = states[idx];
+    if (st === null || st === undefined) {
+      if (insn.opClass === "nop") continue;
+      if (!cfgReachable.has(idx) || insn.memAccess.length > 0 || insn.opClass === "ret") {
+        return fail(
+          "unreachable-instruction",
+          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has no reached dataflow state`,
+          contract.id,
+          contract.version,
+          insn,
+        );
+      }
+      continue;
+    }
     const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, true);
     if (checked.ok === false) {
       return fail(checked.code, checked.message, contract.id, contract.version, insn);
