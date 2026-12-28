@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ok_200",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "http_status": 200
+      }
+    },
+    {
+      "name": "cancelled_499",
+      "params": {
+        "code": 1
+      },
+      "returns": {
+        "http_status": 499
+      }
+    },
+    {
+      "name": "invalid_arg_400",
+      "params": {
+        "code": 3
+      },
+      "returns": {
+        "http_status": 400
+      }
+    },
+    {
+      "name": "deadline_504",
+      "params": {
+        "code": 4
+      },
+      "returns": {
+        "http_status": 504
+      }
+    },
+    {
+      "name": "not_found_404",
+      "params": {
+        "code": 5
+      },
+      "returns": {
+        "http_status": 404
+      }
+    },
+    {
+      "name": "already_exists_409",
+      "params": {
+        "code": 6
+      },
+      "returns": {
+        "http_status": 409
+      }
+    },
+    {
+      "name": "perm_denied_403",
+      "params": {
+        "code": 7
+      },
+      "returns": {
+        "http_status": 403
+      }
+    },
+    {
+      "name": "resource_exhausted_429",
+      "params": {
+        "code": 8
+      },
+      "returns": {
+        "http_status": 429
+      }
+    },
+    {
+      "name": "unimplemented_501",
+      "params": {
+        "code": 12
+      },
+      "returns": {
+        "http_status": 501
+      }
+    },
+    {
+      "name": "internal_500",
+      "params": {
+        "code": 13
+      },
+      "returns": {
+        "http_status": 500
+      }
+    },
+    {
+      "name": "unavailable_503",
+      "params": {
+        "code": 14
+      },
+      "returns": {
+        "http_status": 503
+      }
+    },
+    {
+      "name": "unauth_401",
+      "params": {
+        "code": 16
+      },
+      "returns": {
+        "http_status": 401
+      }
+    },
+    {
+      "name": "unknown_99_500",
+      "params": {
+        "code": 99
+      },
+      "returns": {
+        "http_status": 500
+      }
+    }
+  ]
+}

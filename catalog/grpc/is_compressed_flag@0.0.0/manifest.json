@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "grpc/is_compressed_flag",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:1e94dfb664abf46b674d8d90d5c6a082318169644226007f3c17d57b1cbd2879",
+    "intent.md": "sha256:18975ac1abd553546f984446cbe003a905033744d429720d1582a6d043ec5751",
+    "tests/public.json": "sha256:a21b4665c028b950b4d3cbae3923c7aee929beee1fdb02443a4a5b5eb1a0f7d0",
+    "x86_64/code.hex": "sha256:6aa4fb9c8fb3161c762100911ae39c61625a88c1aa667fca336ee0dc8c9ca5b6",
+    "x86_64/convention.md": "sha256:1839ede29beb2c88f2eb40676ff45698f8966d2616121ea9238dbe4342ccb0b8",
+    "x86_64/proof-card.md": "sha256:b8c0e038b6946137b2af287e5be87fc02d345d85467d68756992d08b541e2f80"
+  },
+  "bundle_digest": "sha256:a1f4f298835f59cc73808ee87ea5aa8548ec8d72c189d13f617157be1b3d926c",
+  "tests_digest": "sha256:3090821353bb2e943265158a16861d6993f8b40ed083220cdbd5d963d0604656"
+}

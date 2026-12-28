@@ -1,0 +1,7 @@
+; grpc-arm64/is_compressed_flag (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 0 (uncompressed) or 1 (compressed) for valid gRPC frame flag, else -1
+0000: 1f 04 00 71  ; cmp w0, #1
+0004: 48 00 00 54  ; b.hi fail
+0008: c0 03 5f d6  ; ret
+000c: 00 00 80 92  ; fail: movn x0, #0
+0010: c0 03 5f d6  ; ret

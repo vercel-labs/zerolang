@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "grpc-arm64/status_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:4a965a124042116955561b724d9a3df61e389ec46cbc6bd0c79c398daf287c2f",
+    "aarch64/proof-card.md": "sha256:f2f41998fbc9e00428b845eaece890f21d5e0b49bbd76764b2a2c3d44e82bea4",
+    "contract.json": "sha256:34c674e0630e1b4844fdaffca29de89a26cc4103c06a773755f4ea1e5d9cca1a",
+    "intent.md": "sha256:be7dc6317a4e07b9104693cabc96cdff1dbcdf4a02655a3f7c8248b5bdbd2dea",
+    "src/aarch64/status_valid.hex": "sha256:0fde984705ff3c99fd1e79c35032d271b85cddccc92d6baa3349b1465befb5a5",
+    "tests/public.json": "sha256:cbd234080e982cf83c0e8fdb04c82fbbfa7e8714a815eee504c4f8ea926af261"
+  },
+  "bundle_digest": "sha256:94ca1c6b650333af96069353fdd9729b1e33e7c794dfb48577fa6c3f115a5bea",
+  "tests_digest": "sha256:20084883261369b72d12419688d35d9ceca52396f66fbb4a7720ec20f610c308"
+}

@@ -1,0 +1,24 @@
+; grpc/frame_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total gRPC Length-Prefixed-Message byte length (msg_len + 5, 5..0x7fffffff) if len >= 5 and flag <= 1, else -1
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 31          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 01          ; cmp al, 1
+000b: 77 2a          ; ja fail
+000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0011: c1 e0 08       ; shl eax, 8
+0014: 0f b6 57 02    ; movzx edx, byte ptr [rdi + 2]
+0018: 01 d0          ; add eax, edx
+001a: c1 e0 08       ; shl eax, 8
+001d: 0f b6 57 03    ; movzx edx, byte ptr [rdi + 3]
+0021: 01 d0          ; add eax, edx
+0023: c1 e0 08       ; shl eax, 8
+0026: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+002a: 01 d0          ; add eax, edx
+002c: 3d fa ff ff 7f ; cmp eax, 0x7ffffffa
+0031: 77 04          ; ja fail
+0033: 83 c0 05       ; add eax, 5
+0036: c3             ; ret
+0037: 31 c0          ; fail: xor eax, eax
+0039: 48 ff c8       ; dec rax
+003c: c3             ; ret
