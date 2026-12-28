@@ -1,0 +1,19 @@
+; b58-arm64/is_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if Bitcoin Base58 alphabet char ([1-9A-HJ-NP-Za-km-z]), else 0
+0000: 1f 24 01 71  ; cmp w0, #0x49
+0004: 80 01 00 54  ; b.eq ret0
+0008: 1f 3c 01 71  ; cmp w0, #0x4f
+000c: 40 01 00 54  ; b.eq ret0
+0010: 1f b0 01 71  ; cmp w0, #0x6c
+0014: 00 01 00 54  ; b.eq ret0
+0018: 01 c4 00 51  ; sub w1, w0, #0x31
+001c: 3f 20 00 71  ; cmp w1, #8
+0020: e9 00 00 54  ; b.ls ret1
+0024: 01 00 1b 32  ; orr w1, w0, #0x20
+0028: 21 84 01 51  ; sub w1, w1, #0x61
+002c: 3f 64 00 71  ; cmp w1, #25
+0030: 69 00 00 54  ; b.ls ret1
+0034: 00 00 80 d2  ; ret0: movz x0, #0
+0038: c0 03 5f d6  ; ret
+003c: 20 00 80 d2  ; ret1: movz x0, #1
+0040: c0 03 5f d6  ; ret

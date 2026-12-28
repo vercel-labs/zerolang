@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "btc_genesis_addr",
+      "buffers": {
+        "buf": "3141317a5031655035514765666932444d505466544c35534c6d7637446976664e61"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 34
+        },
+        "len": 34
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "full_alphabet",
+      "buffers": {
+        "buf": "31323334353637383941424344454647484a4b4c4d4e505152535455565758595a6162636465666768696a6b6d6e6f707172737475767778797a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 58
+        },
+        "len": 58
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "contains_zero",
+      "buffers": {
+        "buf": "3141307a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_O",
+      "buffers": {
+        "buf": "31414f7a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_I",
+      "buffers": {
+        "buf": "3141497a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "contains_l",
+      "buffers": {
+        "buf": "31416c7a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

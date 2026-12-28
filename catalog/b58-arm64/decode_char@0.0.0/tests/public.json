@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "one_0",
+      "params": {
+        "ch": 49
+      },
+      "returns": {
+        "val": 0
+      }
+    },
+    {
+      "name": "nine_8",
+      "params": {
+        "ch": 57
+      },
+      "returns": {
+        "val": 8
+      }
+    },
+    {
+      "name": "A_9",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "val": 9
+      }
+    },
+    {
+      "name": "H_16",
+      "params": {
+        "ch": 72
+      },
+      "returns": {
+        "val": 16
+      }
+    },
+    {
+      "name": "I_invalid",
+      "params": {
+        "ch": 73
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "J_17",
+      "params": {
+        "ch": 74
+      },
+      "returns": {
+        "val": 17
+      }
+    },
+    {
+      "name": "N_21",
+      "params": {
+        "ch": 78
+      },
+      "returns": {
+        "val": 21
+      }
+    },
+    {
+      "name": "O_invalid",
+      "params": {
+        "ch": 79
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "P_22",
+      "params": {
+        "ch": 80
+      },
+      "returns": {
+        "val": 22
+      }
+    },
+    {
+      "name": "Z_32",
+      "params": {
+        "ch": 90
+      },
+      "returns": {
+        "val": 32
+      }
+    },
+    {
+      "name": "a_33",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "val": 33
+      }
+    },
+    {
+      "name": "k_43",
+      "params": {
+        "ch": 107
+      },
+      "returns": {
+        "val": 43
+      }
+    },
+    {
+      "name": "l_invalid",
+      "params": {
+        "ch": 108
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "m_44",
+      "params": {
+        "ch": 109
+      },
+      "returns": {
+        "val": 44
+      }
+    },
+    {
+      "name": "z_57",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "val": 57
+      }
+    },
+    {
+      "name": "zero_invalid",
+      "params": {
+        "ch": 48
+      },
+      "returns": {
+        "val": -1
+      }
+    }
+  ]
+}
