@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bulk_dollar",
+      "params": {
+        "b": 36
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "map_percent",
+      "params": {
+        "b": 37
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "array_star",
+      "params": {
+        "b": 42
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "blob_err_bang",
+      "params": {
+        "b": 33
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "verbatim_eq",
+      "params": {
+        "b": 61
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "push_gt",
+      "params": {
+        "b": 62
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "set_tilde",
+      "params": {
+        "b": 126
+      },
+      "returns": {
+        "is_agg": 1
+      }
+    },
+    {
+      "name": "simple_plus_no",
+      "params": {
+        "b": 43
+      },
+      "returns": {
+        "is_agg": 0
+      }
+    },
+    {
+      "name": "int_colon_no",
+      "params": {
+        "b": 58
+      },
+      "returns": {
+        "is_agg": 0
+      }
+    }
+  ]
+}
