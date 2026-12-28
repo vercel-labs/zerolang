@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "git-arm64/idx_v2_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:c44ddda370bae4db69c2052c3f795093755f695a82205909fcf40c51f23838c5",
+    "contract.json": "sha256:8c4670eaee4d5f387b42313458fb7b8576a0da18b3a6b63a8c9ea79340e2db89",
+    "intent.md": "sha256:add0ae7817afe4739e6d13b5688bf26a39158cf035195ad737e264fd03cab134",
+    "src/aarch64/idx_v2_has_magic.hex": "sha256:39bbdf4ff3617f52b01ffdfd35c063e17e2a6cf5daec44f441879f7b0eeb8d12",
+    "tests/public.json": "sha256:6de42386666fa9295f4fd0571d00619d1fe1ac0cd7c2331efa4e328ab009c47c"
+  },
+  "bundle_digest": "sha256:157f0033eb7377c534ccf82b20b1be401e21ff74bc9e5b1bb4a546423b719d84",
+  "tests_digest": "sha256:523c8032e7214efc1ae19b9b4578e137b3ae5e66d5848848280aa350929ed401"
+}

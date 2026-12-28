@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "git-arm64/pack_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:57b55bd353327e8cd1a2169d2072b2f80b3dc6a2947e7f9df7c76ed93205d33a",
+    "contract.json": "sha256:af5bd3358e5b73b83f3d33540acd5c153956e946e749155c173b48c1907d9a35",
+    "intent.md": "sha256:fc22b209cb9c394ef7f69f3f02ffd2682c3f8332bb8675e48a123c5299c84796",
+    "src/aarch64/pack_has_magic.hex": "sha256:1ee491b1400b101004eb49d657ddad9368558df27778d58174a392d5c960b574",
+    "tests/public.json": "sha256:1d64e4b00286973391463fcf659f7eec95a696a92a2a18d39bce8f0a2d9fe40b"
+  },
+  "bundle_digest": "sha256:75a4dac837e8227e531506c3d163b648d0e291362df660fe6cd6db74670fc9b2",
+  "tests_digest": "sha256:c8bf84bd74cd62343e6109d1c10307d448c5062ea1850baf667095e8c0787f72"
+}

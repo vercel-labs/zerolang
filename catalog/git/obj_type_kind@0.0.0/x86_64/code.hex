@@ -1,0 +1,37 @@
+; git/obj_type_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = Git loose object header type: 1="blob ", 2="tree ", 3="commit ", 4="tag ", else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 49          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 74 61 67 20 ; cmp eax, 0x20676174
+000d: 74 55          ; je ret4
+000f: 48 83 fe 05    ; cmp rsi, 5
+0013: 72 3a          ; jb ret0
+0015: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+0019: 83 fa 20       ; cmp edx, 0x20
+001c: 75 10          ; jne chk_commit
+001e: 3d 62 6c 6f 62 ; cmp eax, 0x626f6c62
+0023: 74 2d          ; je ret1
+0025: 3d 74 72 65 65 ; cmp eax, 0x65657274
+002a: 74 2c          ; je ret2
+002c: eb 21          ; jmp ret0
+002e: 48 83 fe 07    ; chk_commit: cmp rsi, 7
+0032: 72 1b          ; jb ret0
+0034: 3d 63 6f 6d 6d ; cmp eax, 0x6d6d6f63
+0039: 75 14          ; jne ret0
+003b: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+003f: 3d 69 74 00 00 ; cmp eax, 0x7469
+0044: 75 09          ; jne ret0
+0046: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+004a: 83 f8 20       ; cmp eax, 0x20
+004d: 74 0f          ; je ret3
+004f: 31 c0          ; ret0: xor eax, eax
+0051: c3             ; ret
+0052: b8 01 00 00 00 ; ret1: mov eax, 1
+0057: c3             ; ret
+0058: b8 02 00 00 00 ; ret2: mov eax, 2
+005d: c3             ; ret
+005e: b8 03 00 00 00 ; ret3: mov eax, 3
+0063: c3             ; ret
+0064: b8 04 00 00 00 ; ret4: mov eax, 4
+0069: c3             ; ret
