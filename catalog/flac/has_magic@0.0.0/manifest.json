@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "flac/has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:1f5f61d6b516695238569d7cbe813194045dd169753abdcc8657d4badf62a365",
+    "intent.md": "sha256:78560553e09900182f81fec78aff3a7568844f73211dc896318b6f81cbdf4602",
+    "tests/public.json": "sha256:9ffd94e3173e76a3741a290c8ca5b9c5067eb0b0eb00f97202fb86a143077361",
+    "x86_64/code.hex": "sha256:68c98fad5938f0e1408443e5d83aaf936a48eca56ababebdf320bca350c55327",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:79eaa29b6f1422f8a3f5a4a594624873b902933f39d669008ec99b3d384f985a"
+  },
+  "bundle_digest": "sha256:b718dd609d8acb5d7c4a409e138d9e617362ec1735a353cfacf01fde8f703ba3",
+  "tests_digest": "sha256:528b13b1ab8049c86f5a421be2c9b72809678e1f63597140736e9570971d0370"
+}

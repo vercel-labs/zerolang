@@ -1,0 +1,20 @@
+; flac/id3v2_has_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 10, buf[0..3] == "ID3", buf[3] in 2..4, and buf[6..10] are synchsafe (<0x80), else 0
+0000: 48 83 fe 0a    ; cmp rsi, 10
+0004: 72 2b          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 89 c2          ; mov edx, eax
+000a: 25 ff ff ff 00 ; and eax, 0x00ffffff
+000f: 3d 49 44 33 00 ; cmp eax, 0x00334449
+0014: 75 1b          ; jne ret0
+0016: c1 ea 18       ; shr edx, 24
+0019: 83 ea 02       ; sub edx, 2
+001c: 83 fa 02       ; cmp edx, 2
+001f: 77 10          ; ja ret0
+0021: 8b 47 06       ; mov eax, dword ptr [rdi + 6]
+0024: a9 80 80 80 80 ; test eax, 0x80808080
+0029: 75 06          ; jne ret0
+002b: b8 01 00 00 00 ; mov eax, 1
+0030: c3             ; ret
+0031: 31 c0          ; ret0: xor eax, eax
+0033: c3             ; ret

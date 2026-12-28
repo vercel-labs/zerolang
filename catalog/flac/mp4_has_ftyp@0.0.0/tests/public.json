@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mp4_isom",
+      "buffers": {
+        "buf": "000000186674797069736f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "heic_ftyp",
+      "buffers": {
+        "buf": "0000001c667479706865696300000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "moov_not_ftyp",
+      "buffers": {
+        "buf": "000000186d6f6f7669736f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_11b",
+      "buffers": {
+        "buf": "000000186674797069736f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_8b",
+      "buffers": {
+        "buf": "0000001866747970"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

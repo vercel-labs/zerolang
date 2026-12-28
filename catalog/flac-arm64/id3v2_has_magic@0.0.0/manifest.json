@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "flac-arm64/id3v2_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:80c2101fdca1702e2cfbee16437fe85ed2fd252e42c282815020a70ef641f63a",
+    "contract.json": "sha256:07e58b158281998c157d985d4fe0aacdbc3b3d512cf924289ce3d1f149220985",
+    "intent.md": "sha256:8855fd8561853d383ef74af35aacfbcf91a52285d00f7f11aa1d0e8bde07c4b8",
+    "src/aarch64/id3v2_has_magic.hex": "sha256:c92cbaf36a21f5efd53eace6172296efb4ad6c3deebfebfd49f1499cbe334492",
+    "tests/public.json": "sha256:4c1da48c42d69fc70f7d4cb0b0558909134387fe18d0ff8659765e22ab90e067"
+  },
+  "bundle_digest": "sha256:339daf5c50aff3010e894e2873d41e6b317c6c6e0521aa5ffcd83b5f91fa83af",
+  "tests_digest": "sha256:4ea2d383287ea9e5925f21003593226b84c79f8b95075e7b17f487cc20b7780d"
+}

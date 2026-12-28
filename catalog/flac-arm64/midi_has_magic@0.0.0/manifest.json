@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "flac-arm64/midi_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:a007bfaf691c9afc8c265cd6a8b25365d78c954326f9ff6901032db6259658ad",
+    "contract.json": "sha256:094c571d625ec22340d50b010ff1f2a84f449077eca7a29f312508e02458b28d",
+    "intent.md": "sha256:30fac2f6834ba656bb1721f3afb44bcb0f762b67d31cdebe2f92b3f055a729a7",
+    "src/aarch64/midi_has_magic.hex": "sha256:fc1b3b0437a9d2065ff7439abbf8f2b4d51b4541d5b1628e63e7efac26252611",
+    "tests/public.json": "sha256:89bd0ed8b0f03a1f209403346fa6e49a2c262742c9458b86482c7956085df00b"
+  },
+  "bundle_digest": "sha256:8a19f087250e252e3d0e25109cee1be739f65b2add7e19b625aa9d1e8cc9e4ab",
+  "tests_digest": "sha256:850986da1b60ccc4c394308fa216f012b229772055c7cb668765ffc246eda8d0"
+}

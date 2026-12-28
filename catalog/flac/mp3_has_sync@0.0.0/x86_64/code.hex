@@ -1,0 +1,22 @@
+; flac/mp3_has_sync (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 4 and buf[0..2] has valid MPEG audio 11-bit sync, non-reserved version and layer, else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 31          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3d ff 00 00 00 ; cmp eax, 0xff
+000e: 75 27          ; jne ret0
+0010: 0f b6 57 01    ; movzx edx, byte ptr [rdi + 1]
+0014: 89 d0          ; mov eax, edx
+0016: 25 e0 00 00 00 ; and eax, 0xe0
+001b: 3d e0 00 00 00 ; cmp eax, 0xe0
+0020: 75 15          ; jne ret0
+0022: 89 d0          ; mov eax, edx
+0024: 83 e0 18       ; and eax, 0x18
+0027: 83 f8 08       ; cmp eax, 0x08
+002a: 74 0b          ; je ret0
+002c: 83 e2 06       ; and edx, 0x06
+002f: 74 06          ; je ret0
+0031: b8 01 00 00 00 ; mov eax, 1
+0036: c3             ; ret
+0037: 31 c0          ; ret0: xor eax, eax
+0039: c3             ; ret
