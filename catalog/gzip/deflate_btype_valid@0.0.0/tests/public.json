@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "stored_nonfinal",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "stored_final",
+      "params": {
+        "b0": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "fixed_nonfinal",
+      "params": {
+        "b0": 2
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "fixed_final",
+      "params": {
+        "b0": 3
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "dynamic_nonfinal",
+      "params": {
+        "b0": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "dynamic_final",
+      "params": {
+        "b0": 5
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "reserved_nonfinal",
+      "params": {
+        "b0": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_final",
+      "params": {
+        "b0": 7
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_highbits",
+      "params": {
+        "b0": 254
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "dynamic_highbits",
+      "params": {
+        "b0": 253
+      },
+      "returns": {
+        "result": 1
+      }
+    }
+  ]
+}
