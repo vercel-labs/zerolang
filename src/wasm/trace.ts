@@ -150,6 +150,7 @@ export type WasmTraceOptions = {
   outputDir?: string | null;
   wasiGrants?: readonly WasiCapabilityGrant[];
   wasiTestSeed?: number | null;
+  wasiClockStartNs?: bigint | null;
   stdoutCap?: number;
   stderrCap?: number;
 };
@@ -403,6 +404,26 @@ function resolveDefaultExport(
     if (funcExports.indexOf(preferred) >= 0) return preferred;
   }
   return null;
+}
+
+function isWasiReactorModule(mod: WasmModule): boolean {
+  let hasStart = false;
+  let initFuncIndex = -1;
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind !== "func") continue;
+    if (exp.name === "_start") {
+      hasStart = true;
+    } else if (exp.name === "_initialize") {
+      initFuncIndex = exp.index;
+    }
+  }
+  if (hasStart || initFuncIndex < mod.importedFuncCount) {
+    return false;
+  }
+  const typeIdx = mod.funcTypeIndices[initFuncIndex - mod.importedFuncCount];
+  const ft = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
+  return ft !== undefined && ft.params.length === 0 && ft.results.length === 0;
 }
 
 /**
@@ -677,7 +698,9 @@ export function traceWasmModule(
     fixtureDir: options.fixtureDir ?? null,
     outputDir: options.outputDir ?? null,
     grants: options.wasiGrants,
+    allowTraceRuntimeImports: true,
     testSeed: options.wasiTestSeed ?? null,
+    clockStartNs: options.wasiClockStartNs ?? null,
     stdoutCap: options.stdoutCap,
     stderrCap: options.stderrCap,
   });
@@ -801,6 +824,92 @@ export function traceWasmModule(
         "prepare-error",
         "no function export specified and module has no single or standard entrypoint export",
       );
+    }
+  }
+
+  // Per the WASI Application ABI, reactor modules export `_initialize: () -> ()` (and no `_start`)
+  // and require `_initialize()` once after instantiation before invoking another export.
+  if (wasiHost !== null && exportName !== "_initialize" && isWasiReactorModule(decoded.module)) {
+    const savedHooks = inst.hooks;
+    inst.hooks = null;
+    const initPrep = prepareCall(inst, "_initialize", []);
+    if (!initPrep.ok) {
+      inst.hooks = savedHooks;
+      return failReport("prepare-error", "prepare-error", initPrep.detail, { exportName: "_initialize" });
+    }
+    const initRes = run(inst);
+    inst.hooks = savedHooks;
+    if (initRes.status !== "returned") {
+      if (initRes.status === "trapped" && wasiHost.exited) {
+        const wasiSummary = wasiHost.summary();
+        const exitOk = wasiSummary.exitCode === 0;
+        const exportErr = exitOk ? tryExportOutput() : null;
+        if (exportErr !== null) {
+          return failReport("output-export-failed", "exited", exportErr, {
+            exportName: "_initialize",
+            wasi: wasiSummary,
+          });
+        }
+        return {
+          ok: exitOk,
+          code: exitOk ? "exited" : "wasi-exit",
+          status: "exited",
+          exportName: "_initialize",
+          values: [],
+          trap: null,
+          reason: null,
+          detail: exitOk ? null : `proc_exit(${String(wasiSummary.exitCode)})`,
+          funcIndex: initRes.funcIndex,
+          pc: initRes.pc,
+          byteOffset: initRes.byteOffset,
+          source: sourceMap !== null ? sourceForOffset(sourceMap, initRes.byteOffset) : null,
+          steps: initRes.steps,
+          fuelConsumed: initRes.fuelConsumed,
+          limits: limitEcho,
+          traceCount: 0,
+          traceTruncated: false,
+          instructionBytes: [],
+          trace: [],
+          calls: [],
+          returns: [],
+          memoryAccesses: [],
+          breakpointHit: null,
+          watchpointHit: null,
+          memDumpHex: null,
+          state: null,
+          wasi: wasiSummary,
+        };
+      }
+      if (initRes.status === "trapped") {
+        return failReport("trapped", "trapped", initRes.detail, {
+          exportName: "_initialize",
+          trap: initRes.trap,
+          funcIndex: initRes.funcIndex,
+          pc: initRes.pc,
+          byteOffset: initRes.byteOffset,
+          source: sourceMap !== null ? sourceForOffset(sourceMap, initRes.byteOffset) : null,
+          steps: initRes.steps,
+          fuelConsumed: initRes.fuelConsumed,
+          wasi: wasiHost.summary(),
+        });
+      }
+      if (initRes.status === "stopped") {
+        return failReport(initRes.reason, "stopped", initRes.detail, {
+          exportName: "_initialize",
+          reason: initRes.reason,
+          funcIndex: initRes.funcIndex,
+          pc: initRes.pc,
+          byteOffset: initRes.byteOffset,
+          source: sourceMap !== null ? sourceForOffset(sourceMap, initRes.byteOffset) : null,
+          steps: initRes.steps,
+          fuelConsumed: initRes.fuelConsumed,
+          wasi: wasiHost.summary(),
+        });
+      }
+      return failReport("stopped", "stopped", "reactor _initialize stopped unexpectedly", {
+        exportName: "_initialize",
+        wasi: wasiHost.summary(),
+      });
     }
   }
 

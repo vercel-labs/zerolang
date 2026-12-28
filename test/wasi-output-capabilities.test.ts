@@ -13,7 +13,9 @@ import {
   MAX_OUTPUT_INODES,
   MAX_OUTPUT_TOTAL_BYTES,
   WasiPreview1Host,
+  buildWasiPreview1Imports,
 } from "../src/wasm/interp/wasi-host.ts";
+import { decodeWasmModule } from "../src/wasm/interp/decode.ts";
 import { i32Val, i64Val } from "../src/wasm/interp/types.ts";
 import { traceWasmModule } from "../src/wasm/trace.ts";
 import { WASI_FIXTURE_FD, WASI_OUTPUT_FD } from "../src/wasm/wasi.ts";
@@ -184,12 +186,22 @@ test("default WASI host refuses ungranted fs-write / poll imports and ungranted 
     assert.equal(noGrantOut.ok, false);
     assert.equal(noGrantOut.code, "capability-grant-required");
 
-    // 2. poll_oneoff without poll grant fails closed with import-not-allowed
-    const noGrantPoll = traceWasmModule(makeWasiPollModule(), {});
-    assert.equal(noGrantPoll.ok, false);
-    assert.equal(noGrantPoll.code, "import-not-allowed");
+    // 2. Strict WASI host refuses poll_oneoff without poll grant (and without trace runtime mode)
+    const decPoll = decodeWasmModule(makeWasiPollModule());
+    assert.equal(decPoll.ok, true);
+    if (decPoll.ok) {
+      const noGrantPoll = buildWasiPreview1Imports(decPoll.module, {});
+      assert.equal(noGrantPoll.ok, false);
+      if (!noGrantPoll.ok) {
+        assert.equal(noGrantPoll.code, "import-not-allowed");
+      }
+    }
 
-    // 3. poll_oneoff WITH poll grant succeeds cleanly and advances virtual clock
+    // 3. trace enables poll_oneoff by default and with explicit poll grant
+    const traceDefaultPoll = traceWasmModule(makeWasiPollModule(), {});
+    assert.equal(traceDefaultPoll.ok, true, traceDefaultPoll.detail ?? "");
+    assert.equal(traceDefaultPoll.wasi?.exitCode, 0);
+
     const okPoll = traceWasmModule(makeWasiPollModule(), { wasiGrants: ["poll"] });
     assert.equal(okPoll.ok, true, okPoll.detail ?? "");
     assert.equal(okPoll.wasi?.exitCode, 0);
