@@ -1,0 +1,17 @@
+; utf16/units_for_scalar (linux-x86_64, zerolang-leaf-v1)
+; rdi = cp (u32) -> rax = RFC 2781 UTF-16 code unit count (1 for BMP scalar, 2 for 0x10000..0x10ffff, 0 for surrogate or > 0x10ffff)
+0000: 31 d2             ; xor edx, edx
+0002: 81 ff ff d7 00 00 ; cmp edi, 0xd7ff
+0008: 76 1b             ; jbe ret1
+000a: 81 ff ff df 00 00 ; cmp edi, 0xdfff
+0010: 76 10             ; jbe ret0
+0012: 81 ff ff ff 00 00 ; cmp edi, 0xffff
+0018: 76 0b             ; jbe ret1
+001a: 81 ff ff ff 10 00 ; cmp edi, 0x10ffff
+0020: 76 07             ; jbe ret2
+0022: 31 c0             ; ret0: xor eax, eax
+0024: c3                ; ret
+0025: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0028: c3                ; ret
+0029: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+002c: c3                ; ret
