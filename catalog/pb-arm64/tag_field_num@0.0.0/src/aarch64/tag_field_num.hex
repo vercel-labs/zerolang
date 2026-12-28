@@ -1,0 +1,6 @@
+; pb-arm64/tag_field_num (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (u32) -> x0 = 29-bit Protobuf field number (tag >> 3, 0..536870911)
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 0c 40 8b  ; add x0, x1, x0, lsr #3
+0008: 00 70 40 92  ; and x0, x0, #0x1fffffff
+000c: c0 03 5f d6  ; ret

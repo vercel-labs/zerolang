@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pb/wire_fixed_size",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:424da86335730bccdcf26d98c88f8b74bca21fee2f865873690191dc974ca52f",
+    "intent.md": "sha256:a3908019aeff2bc47b7615872065ba6aad37e6b424e59275569b8be0997f40c0",
+    "tests/public.json": "sha256:e1d9297a5ddce01da7900af925635cf99ec70fab05829823081fd01e087275be",
+    "x86_64/code.hex": "sha256:c4793fdf537317b1fea9e917a4e9f031d45f77f6a0290630eea61b37b4ca9664",
+    "x86_64/convention.md": "sha256:d12720212434a14325f37d7b713df40191d69004f08f373995c87ec7f0cdffeb",
+    "x86_64/proof-card.md": "sha256:9927f2c12555fa3d65b1274e8b164d92be7dea1ab7e0db8816f3c4b80a4a1a0c"
+  },
+  "bundle_digest": "sha256:98bea7e27201ffd3275c8cef66b2633f70a230b00b7c8381f56a619a979254d3",
+  "tests_digest": "sha256:cb50b1e0f3ec09b2def852ed2ab98281d75c171cc17b5a28f77747a22f80376f"
+}

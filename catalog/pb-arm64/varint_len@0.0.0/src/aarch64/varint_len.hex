@@ -1,0 +1,20 @@
+; pb-arm64/varint_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte length (1..10) of complete 64-bit Protobuf varint at buf (10th byte <= 1), or 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: c2 01 00 54  ; b.hs ret0
+000c: 5f 28 00 f1  ; cmp x2, #10
+0010: 82 01 00 54  ; b.hs ret0
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: 7f fc 01 71  ; cmp w3, #0x7f
+001c: 69 00 00 54  ; b.ls term
+0020: 42 04 00 91  ; add x2, x2, #1
+0024: f8 ff ff 17  ; b loop
+0028: 5f 24 00 f1  ; term: cmp x2, #9
+002c: 61 00 00 54  ; b.ne ok
+0030: 7f 04 00 71  ; cmp w3, #1
+0034: 68 00 00 54  ; b.hi ret0
+0038: 40 04 00 91  ; ok: add x0, x2, #1
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; ret0: movz x0, #0
+0044: c0 03 5f d6  ; ret
