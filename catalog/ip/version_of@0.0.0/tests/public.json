@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "ipv4_0x45",
+      "params": {
+        "b0": 69
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "ipv4_0x4f",
+      "params": {
+        "b0": 79
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "ipv6_0x60",
+      "params": {
+        "b0": 96
+      },
+      "returns": {
+        "result": 6
+      }
+    },
+    {
+      "name": "ipv6_0x6f",
+      "params": {
+        "b0": 111
+      },
+      "returns": {
+        "result": 6
+      }
+    },
+    {
+      "name": "max_0xff",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "result": 15
+      }
+    }
+  ]
+}

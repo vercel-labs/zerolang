@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_payload",
+      "buffers": {
+        "buf": "60000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "payload_20",
+      "buffers": {
+        "buf": "60000000001400000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 20
+      }
+    },
+    {
+      "name": "payload_1500",
+      "buffers": {
+        "buf": "6f00000005dc00000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 1500
+      }
+    },
+    {
+      "name": "payload_65535",
+      "buffers": {
+        "buf": "60000000ffff00000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 65535
+      }
+    },
+    {
+      "name": "ipv4_not_v6",
+      "buffers": {
+        "buf": "4500000005dc00000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_39b",
+      "buffers": {
+        "buf": "6000000005dc000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 39
+        },
+        "len": 39
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
