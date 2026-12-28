@@ -114,6 +114,28 @@ function validatePortableContractSubset(
       `placed routine '${contract.id}@${contract.version}' does not guarantee writes_only_declared_params`,
     );
   }
+  if (contract.termination.kind !== "straight_line" && contract.termination.kind !== "bounded_loop") {
+    return fail(
+      "composed-unsupported-contract",
+      offset,
+      `placed routine '${contract.id}@${contract.version}' declares unsupported termination kind`,
+    );
+  }
+  const requiredCalleeSaved =
+    isa === "x86_64"
+      ? ["rbx", "rbp", "r12", "r13", "r14", "r15"]
+      : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29"];
+  const preservedSet = new Set<string>(contract.abi.preserves.map((r) => r.toLowerCase()));
+  for (let i = 0; i < requiredCalleeSaved.length; i++) {
+    const req = requiredCalleeSaved[i]!;
+    if (!preservedSet.has(req)) {
+      return fail(
+        "composed-unsupported-contract",
+        offset,
+        `placed routine '${contract.id}@${contract.version}' does not preserve callee-saved register '${req}'`,
+      );
+    }
+  }
   const reqLevel = minCpuLevelForProfile(contract.isa_profile);
   if (cpuLevelRank(reqLevel) > declaredPolicyRank) {
     return fail(

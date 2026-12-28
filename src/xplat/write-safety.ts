@@ -1129,7 +1129,8 @@ function ptrRangesProvablyDisjoint(
 ): boolean {
   if (a.kind !== "ptr" || b.kind !== "ptr") return false;
   if (a.region !== b.region) return true;
-  if ((a.region === "alloc" || a.region === "caller_stack") && a.allocId !== b.allocId) return true;
+  if (a.region === "alloc" && a.allocId !== b.allocId) return true;
+  if (a.region === "caller_stack" && a.allocId !== b.allocId) return false;
   if (!Number.isFinite(a.lo) || !Number.isFinite(a.hi) || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
     return false;
   }
@@ -1897,7 +1898,16 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               }
               continue;
             }
-            if (param.kind !== "ptr" && param.kind !== "struct_ptr") continue;
+            if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+              if (enforceChecks) {
+                return fail(
+                  "core-unproved-contract-call",
+                  insn.offset,
+                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: unsupported param kind on '${param.name}'`,
+                );
+              }
+              continue;
+            }
             // Pointer parameter (`ptr` or `struct_ptr`).
             const spanBounds = evalContractSpanExpr(param.span_bytes, state, isa, curDepth, 0);
             if (enforceChecks) {
@@ -1909,22 +1919,31 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 );
               }
               const spanHi = spanBounds.hi;
-              // Check alignment when `param.align > 1` (argv_str is 1-byte packed; stack is 16-byte aligned; page-aligned regions up to 4096).
+              // Check alignment when `param.align > 1` (argv_str and borrowed caller_stack have unknown base alignment;
+              // x86-64 entry RSP is 8 mod 16 due to pushed return address; AArch64 entry SP is 16-byte aligned; page-aligned regions up to 4096).
               if (param.align > 1) {
+                const isPow2 = Number.isInteger(param.align) && (param.align & (param.align - 1)) === 0;
                 const maxRegionAlign =
                   argVal.kind === "ptr"
-                    ? (argVal.region === "argv_str"
+                    ? (argVal.region === "argv_str" || argVal.region === "caller_stack"
                         ? 1
                         : argVal.region === "stack"
                           ? 16
                           : 4096)
                     : 0;
+                const effOff =
+                  argVal.kind === "ptr" && argVal.region === "stack" && isa === "x86_64"
+                    ? argVal.lo + 8
+                    : argVal.kind === "ptr"
+                      ? argVal.lo
+                      : NaN;
                 const aligned =
+                  isPow2 &&
                   argVal.kind === "ptr" &&
                   param.align <= maxRegionAlign &&
                   argVal.lo === argVal.hi &&
-                  Number.isInteger(argVal.lo) &&
-                  ((argVal.lo % param.align) === 0);
+                  Number.isInteger(effOff) &&
+                  ((effOff % param.align) === 0);
                 if (!aligned) {
                   return fail(
                     "core-unproved-contract-call",
@@ -2021,16 +2040,36 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             totalContractCallsChecked += 1;
           }
 
-          // Apply contract postconditions: clobber caller-saved regs, set declared returns.
+          // Apply contract postconditions: clobber caller-saved regs, every explicitly clobbered reg,
+          // and any callee-saved reg not listed in `abi.preserves`, then set declared returns.
+          const preservedByCallee = new Set<string>();
+          for (let pri = 0; pri < placedContract.abi.preserves.length; pri++) {
+            preservedByCallee.add(normReg(isa, placedContract.abi.preserves[pri]!));
+          }
           for (let ci = 0; ci < callerSaved.length; ci++) {
             const cReg = callerSaved[ci]!;
             next.regs.set(cReg, VAL_UNDEF);
             invalidateCstrBytesForIdx(next, cReg);
           }
+          for (let ci = 0; ci < placedContract.abi.clobbers.length; ci++) {
+            const cReg = normReg(isa, placedContract.abi.clobbers[ci]!);
+            next.regs.set(cReg, VAL_UNDEF);
+            next.preservedRegs.delete(cReg);
+            invalidateCstrBytesForIdx(next, cReg);
+          }
+          for (let ci = 0; ci < calleeSavedList.length; ci++) {
+            const csReg = calleeSavedList[ci]!;
+            if (!preservedByCallee.has(csReg)) {
+              next.regs.set(csReg, VAL_UNDEF);
+              next.preservedRegs.delete(csReg);
+              invalidateCstrBytesForIdx(next, csReg);
+            }
+          }
           next.regs.set(retReg, VAL_TOP);
           for (let ri = 0; ri < placedContract.abi.returns.length; ri++) {
             const retSpec = placedContract.abi.returns[ri]!;
             const rNorm = normReg(isa, retSpec.reg);
+            next.preservedRegs.delete(rNorm);
             if (retSpec.kind === "int") {
               const retBounds = resolveContractIntBounds(
                 isa,
@@ -2203,7 +2242,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ma = insn.memAccess[m]!;
             if (ma.kind === "read" || ma.kind === "readwrite") {
               totalReadsChecked += 1;
-              const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length);
+              const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa);
               const rChk = checkReadableRange(rAddr, ma.width, null, curDepth, state.savedSlots, state.liveAllocs, makeReadCtx(true, true));
               if (!rChk.ok) {
                 return fail(
@@ -2292,10 +2331,25 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       if (isArm64SpLdpLdr && insn.opWidth >= 64) {
         const ma = insn.memAccess[0]!;
         const off0 = curDepth - ma.disp;
-        if (insn.opName === "ldp" && insn.writesRegs.length >= 2) {
+        const readBytes = insn.opName === "ldp" ? ma.width * 2 : ma.width;
+        const activeDepth = insn.writeback === "pre" ? nextDepth : curDepth;
+        const strictlyInFrame = off0 <= activeDepth && off0 - readBytes >= 0;
+        if (strictlyInFrame && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
           const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
           const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
           if (isCalleeSaved("aarch64", r0) && isCalleeSaved("aarch64", r1) && state.restorableSlots.get(off0) === r0 && state.restorableSlots.get(off0 - ma.width) === r1) {
+            if (strictReadSafety && enforceChecks) {
+              totalReadsChecked += 2;
+              for (let off = -off0; off < -off0 + readBytes; off++) {
+                if (!state.initStackBytes.has(off)) {
+                  return fail(
+                    "core-uninitialized-read",
+                    insn.offset,
+                    `ldp restore at 0x${insn.offset.toString(16)} reads uninitialized stack byte at offset ${String(off)}`,
+                  );
+                }
+              }
+            }
             next.preservedRegs.add(r0);
             next.preservedRegs.add(r1);
             next.regs.set(r0, VAL_TOP);
@@ -2305,9 +2359,21 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             if (next.cmpFact !== null && (next.cmpFact.reg === r0 || next.cmpFact.reg === r1)) next.cmpFact = null;
             return finalizeStep(next);
           }
-        } else if (insn.opName === "ldr" && insn.writesRegs.length >= 1) {
+        } else if (strictlyInFrame && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
           const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
           if (isCalleeSaved("aarch64", r0) && state.restorableSlots.get(off0) === r0) {
+            if (strictReadSafety && enforceChecks) {
+              totalReadsChecked += 1;
+              for (let off = -off0; off < -off0 + readBytes; off++) {
+                if (!state.initStackBytes.has(off)) {
+                  return fail(
+                    "core-uninitialized-read",
+                    insn.offset,
+                    `ldr restore at 0x${insn.offset.toString(16)} reads uninitialized stack byte at offset ${String(off)}`,
+                  );
+                }
+              }
+            }
             next.preservedRegs.add(r0);
             next.regs.set(r0, VAL_TOP);
             invalidateCstrBytesForIdx(next, r0);
@@ -2416,6 +2482,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               addrBaseDepth,
               insn.offset,
               insn.length,
+              rodataBaseVa,
+              rodataEndVa,
             );
             // Allow proved NUL-scan byte reads `[argv_str(id) + idx]` where `idx` is `Const(0)` or `cstr_bound(id)`.
             const isValidArgvScanByte =
@@ -2476,6 +2544,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             addrBaseDepth,
             insn.offset,
             insn.length,
+            rodataBaseVa,
+            rodataEndVa,
           );
           if (enforceChecks) {
             totalStoresChecked += 1;
@@ -2639,7 +2709,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           insn.memAccess[0]!.kind === "read"
         ) {
           const ma = insn.memAccess[0]!;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length);
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa);
           if (
             isa === "aarch64" &&
             op === "ldrb" &&

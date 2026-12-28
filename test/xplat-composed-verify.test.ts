@@ -932,4 +932,157 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
   });
   assert.equal(rEmptyRo.ok, false);
   if (!rEmptyRo.ok) assert.equal(rEmptyRo.code, "core-unproved-read");
+
+  // (i) Security negative: under `rodataOffsetFromCore: 0x40000` (app-v1, `.rodata` at 0x50000),
+  // a direct RIP-relative read of `0x14000` (base-v1 `.rodata`, INSIDE core code!) MUST fail
+  // closed under strictReadSafety, while reading `0x50000` MUST succeed!
+  const ripReadOldRodata: number[] = [
+    0x48, 0x8b, 0x05, 0xf9, 0x3f, 0x01, 0x00, // mov rax, [rip + 0x13ff9] -> 0x14000 (NOT app-v1 rodata!)
+    0x31, 0xff, // xor edi, edi
+    ...x64Call(9, slotOffset(0)),
+  ];
+  const rWrongRo = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: ripReadOldRodata,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    rodataOffsetFromCore: 0x40000,
+    actualRodataBytes: 64,
+  });
+  assert.equal(rWrongRo.ok, false, "app-v1 RIP-relative read at 0x14000 (outside 0x50000 rodata) must fail closed");
+  if (!rWrongRo.ok) assert.equal(rWrongRo.code, "core-unproved-read");
+
+  const ripReadAppV1Rodata: number[] = [
+    0x48, 0x8b, 0x05, 0xf9, 0xff, 0x03, 0x00, // mov rax, [rip + 0x3fff9] -> 0x50000 (app-v1 rodata+0!)
+    0x31, 0xff,
+    ...x64Call(9, slotOffset(0)),
+  ];
+  const rRightRo = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: ripReadAppV1Rodata,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    rodataOffsetFromCore: 0x40000,
+    actualRodataBytes: 64,
+  });
+  assert.equal(rRightRo.ok, true, rRightRo.ok ? "" : `app-v1 rodata+0 read should pass: ${rRightRo.message}`);
+
+  // (j) Security negative: passing the SAME caller stack buffer in BOTH `rdi` and `rsi` to an
+  // internal helper that calls `core/memcpy` (`disjoint_pairs: [["rdi", "rsi"]]`) MUST fail closed!
+  // Distinct `caller_stack` slice IDs from the same caller frame may alias and are NEVER provably disjoint.
+  const x64MemcpySec = loadCatalogFixture("core/memcpy@0.0.0");
+  const aliasMain: number[] = [
+    0x48, 0x83, 0xec, 0x20, // 00: sub rsp, 32
+    0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, // 04: mov qword [rsp], 0
+    0x48, 0x89, 0xe7, // 0c: mov rdi, rsp
+    0x48, 0x89, 0xe6, // 0f: mov rsi, rsp  (EXACT SAME STACK BUFFER!)
+    ...x64Call(0x12, 0x20), // 12: call helper (0x20)
+    0x48, 0x83, 0xc4, 0x20, // 17: add rsp, 32
+    0x31, 0xff, // 1b: xor edi, edi
+    ...x64Call(0x1d, slotOffset(0)), // 1d: call host_exit (ends at 0x22 -> pad to helper at 0x22!)
+  ];
+  const helperOff = aliasMain.length;
+  // Re-patch call target in aliasMain to exact `helperOff`:
+  const patchedAliasMain: number[] = [
+    ...aliasMain.slice(0, 0x12),
+    ...x64Call(0x12, helperOff),
+    ...aliasMain.slice(0x17),
+  ];
+  const aliasHelper: number[] = [
+    0xba, 0x08, 0x00, 0x00, 0x00, // mov edx, 8
+    ...x64Call(5, 11), // call placed memcpy (helperOff + 11)
+    0xc3, // ret
+  ];
+  const placedAliasOff = helperOff + aliasHelper.length;
+  const patchedAliasHelper: number[] = [
+    0xba, 0x08, 0x00, 0x00, 0x00,
+    ...x64Call(helperOff + 5, placedAliasOff),
+    0xc3,
+  ];
+  const aliasComposed = [...patchedAliasMain, ...patchedAliasHelper, ...x64MemcpySec.bytes];
+  const rAlias = verifyComposedCore({
+    isa: "x86_64",
+    bytes: aliasComposed,
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      { rangeStart: placedAliasOff, rangeEnd: aliasComposed.length, entryOffset: placedAliasOff, contract: x64MemcpySec.contract },
+    ],
+  });
+  assert.equal(rAlias.ok, false, "aliased caller_stack pointers passed to disjoint_pairs callee must fail closed");
+  if (!rAlias.ok) assert.equal(rAlias.code, "core-unproved-contract-call");
+
+  // (k) Security negative: on x86-64, entry RSP is 8 mod 16 (return address pushed), so `sub rsp, 16; mov rdi, rsp`
+  // is 8 mod 16 (MISALIGNED for a 16-byte aligned contract param!) and MUST fail closed!
+  const align16Contract = {
+    ...x64MemcpySec.contract,
+    abi: {
+      ...x64MemcpySec.contract.abi,
+      params: x64MemcpySec.contract.abi.params.map((p) => (p.kind === "ptr" && p.reg === "rdi" ? { ...p, align: 16 as const } : p)),
+    },
+  };
+  const misalignCore: number[] = [
+    0x48, 0x8b, 0x77, 0x28, // 00: mov rsi, [rdi+40] (scratch, 4096-aligned)
+    0x48, 0x83, 0xec, 0x10, // 04: sub rsp, 16 -> rsp ≡ 8 (mod 16), NOT 16-byte aligned!
+    0x48, 0x89, 0xe7, // 08: mov rdi, rsp
+    0xba, 0x08, 0x00, 0x00, 0x00, // 0b: mov edx, 8
+    ...x64Call(0x10, 0x20), // 10: call placed routine at 0x20
+    0x48, 0x83, 0xc4, 0x10, // 15: add rsp, 16
+    0x31, 0xff, // 19: xor edi, edi
+    ...x64Call(0x1b, slotOffset(0)), // 1b..1f (len 0x20)
+  ];
+  assert.equal(misalignCore.length, 0x20);
+  const rMisalign = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...misalignCore, ...x64MemcpySec.bytes],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x20, rangeEnd: 0x20 + x64MemcpySec.bytes.length, entryOffset: 0x20, stackBytes: 0, preserves: x64MemcpySec.contract.abi.preserves }],
+    placedContracts: new Map([[0x20, align16Contract]]),
+  });
+  assert.equal(rMisalign.ok, false, "x86-64 stack at (entry_rsp - 16) is 8 mod 16 and must fail align=16 check");
+  if (!rMisalign.ok) assert.equal(rMisalign.code, "core-unproved-contract-call");
+
+  // (l) Security negative: a placed contract that does NOT preserve all callee-saved registers (e.g. drops `rbx`)
+  // MUST be rejected by verifyComposedCore AND must clobber `rbx` in verifyWriteSafety!
+  const clobberRbxContract = {
+    ...x64MemcpySec.contract,
+    abi: {
+      ...x64MemcpySec.contract.abi,
+      preserves: x64MemcpySec.contract.abi.preserves.filter((r) => r !== "rbx"),
+      clobbers: [...x64MemcpySec.contract.abi.clobbers, "rbx"],
+    },
+  };
+  const useRbxAfterCall: number[] = [
+    0x53, // 00: push rbx
+    0x48, 0x8b, 0x5f, 0x28, // 01: mov rbx, [rdi+40] (scratch)
+    0x48, 0x89, 0xdf, // 05: mov rdi, rbx
+    0x48, 0x8d, 0x73, 0x20, // 08: lea rsi, [rbx+32]
+    0xba, 0x08, 0x00, 0x00, 0x00, // 0c: mov edx, 8
+    ...x64Call(0x11, 0x22), // 11: call placed (0x22)
+    0x48, 0xc7, 0x03, 0x01, 0x00, 0x00, 0x00, // 16: mov qword [rbx], 1 (rbx WAS CLOBBERED BY CALLEE!)
+    0x5b, // 1d: pop rbx
+    0x31, 0xff, // 1e: xor edi, edi
+    ...x64Call(0x20, slotOffset(0)), // 20..24
+  ];
+  const rbxPlacedOff = useRbxAfterCall.length;
+  const patchedUseRbx: number[] = [
+    ...useRbxAfterCall.slice(0, 0x11),
+    ...x64Call(0x11, rbxPlacedOff),
+    ...useRbxAfterCall.slice(0x16),
+  ];
+  const rClobberWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...patchedUseRbx, ...x64MemcpySec.bytes],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: rbxPlacedOff, rangeEnd: rbxPlacedOff + x64MemcpySec.bytes.length, entryOffset: rbxPlacedOff, stackBytes: 0, preserves: clobberRbxContract.abi.preserves }],
+    placedContracts: new Map([[rbxPlacedOff, clobberRbxContract]]),
+  });
+  assert.equal(rClobberWs.ok, false, "store through rbx after callee clobbered rbx must fail closed");
+  const rClobberComp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...patchedUseRbx, ...x64MemcpySec.bytes],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: rbxPlacedOff, rangeEnd: rbxPlacedOff + x64MemcpySec.bytes.length, entryOffset: rbxPlacedOff, contract: clobberRbxContract }],
+  });
+  assert.equal(rClobberComp.ok, false, "verifyComposedCore must reject placed contracts that do not preserve platform callee-saved regs");
+  if (!rClobberComp.ok) assert.equal(rClobberComp.code, "composed-unsupported-contract");
 });
