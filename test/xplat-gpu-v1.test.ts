@@ -21,6 +21,7 @@ import {
   GpuNullBackend,
   HOST_GPU_V1_SLOTS,
   computeGpuV1ExtensionDigest,
+  computeTranscriptV2Digest,
   packAppPayloadV1,
   patchPinnedAppImage,
   replayHeadlessAppV2,
@@ -784,5 +785,154 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
     assert.equal(jWithShader.shader_bytes, shaderSrc.length);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("GPU readback copies strictly the requested range without cloning large resources on zero-length or tiny reads", () => {
+  // 1. Direct GpuNullBackend ranged readback check on a 16 MiB resource:
+  const largeSize = 16 * 1024 * 1024;
+  const gpu = new GpuNullBackend(64, 64, { maxMemBytes: 32 * 1024 * 1024 });
+  const initStream = new GpuCommandStreamBuilder()
+    .createBuffer(1, largeSize, GPU_BUF_USAGE.READBACK)
+    .uploadBuffer(1, 0, Uint8Array.from([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]))
+    .build();
+  const sRes = gpu.submit(initStream);
+  assert.equal(sRes.ok, true, sRes.ok ? "" : sRes.message);
+  assert.equal(gpu.getTotalReadbackBytesCopied(), 0);
+
+  // 1,000 zero-length readbacks of the 16 MiB buffer MUST copy 0 bytes total (never 16 GiB)!
+  for (let i = 0; i < 1000; i++) {
+    const z = gpu.readbackRange(1, 0, 0);
+    assert.ok(z !== null && z.length === 0);
+  }
+  assert.equal(gpu.getTotalReadbackBytesCopied(), 0, "zero-length readbacks must copy 0 bytes");
+
+  // 1,000 4-byte readbacks MUST copy strictly 4,000 bytes total!
+  for (let i = 0; i < 1000; i++) {
+    const b4 = gpu.readbackRange(1, 4, 0);
+    assert.ok(b4 !== null && b4.length === 4);
+    assert.deepEqual(Array.from(b4), [0x11, 0x22, 0x33, 0x44]);
+  }
+  assert.equal(gpu.getTotalReadbackBytesCopied(), 4000, "small readbacks must copy strictly the requested byte count");
+
+  // Out-of-bounds offset or unknown resource fails closed with null!
+  assert.equal(gpu.readbackRange(1, 4, largeSize + 1), null);
+  assert.equal(gpu.readbackRange(999, 0, 0), null);
+
+  // 2. End-to-end Headless Replay v2 guest loop performing 128 zero-length + 128 4-byte readbacks
+  //    from a 16 MiB GPU buffer must complete swiftly and stay strictly bounded.
+  const loopWords: number[] = [
+    0xf9401413, // 00: ldr x19, [x0, #40] (scratch)
+    0xa9007e7f, // 04: stp xzr, xzr, [x19, #0]
+    0xa9017e7f, // 08: stp xzr, xzr, [x19, #16]
+    0xa9027e7f, // 0c: stp xzr, xzr, [x19, #32]
+    0xa9047e7f, // 10: stp xzr, xzr, [x19, #64]
+    0xa9057e7f, // 14: stp xzr, xzr, [x19, #80]
+    0x52800801, // 18: mov w1, #64
+    0xb9000261, // 1c: str w1, [x19, #0]
+    0xb9000661, // 20: str w1, [x19, #4]
+    0xaa1303e0, // 24: mov x0, x19
+    0x9100c261, // 28: add x1, x19, #0x30
+    0xd2800002, // 2c: mov x2, #0
+    arm64Bl(0x30, slotOffset(33)), // 30: host_win_create -> x20
+    0xaa0003f4, // 34: mov x20, x0
+    0xaa1403e0, // 38: mov x0, x20
+    0x91010261, // 3c: add x1, x19, #0x40
+    arm64Bl(0x40, slotOffset(47)), // 40: host_gpu_init -> x21
+    0xaa0003f5, // 44: mov x21, x0
+    0xaa1503e0, // 48: mov x0, x21
+    0x90000201, // 4c: adrp x1, +0x40000 (rodata)
+    (0xd2800002 | ((initStream.length & 0xffff) << 5)) >>> 0, // 50: movz x2, #initStream.length
+    0x91020263, // 54: add x3, x19, #0x80
+    arm64Bl(0x58, slotOffset(48)), // 58: host_gpu_submit(16 MiB READBACK buffer)
+    0xd2801016, // 5c: mov x22, #128 (loop counter)
+    // loop_top (0x60):
+    0xaa1503e0, // 60: mov x0, x21
+    0xd2800021, // 64: mov x1, #1
+    0x91040262, // 68: add x2, x19, #0x100
+    0xd2800003, // 6c: mov x3, #0 (zero-length readback!)
+    arm64Bl(0x70, slotOffset(49)), // 70: host_gpu_readback(0 B)
+    0xaa1503e0, // 74: mov x0, x21
+    0xd2800021, // 78: mov x1, #1
+    0x91040262, // 7c: add x2, x19, #0x100
+    0xd2800083, // 80: mov x3, #4 (4-byte readback!)
+    arm64Bl(0x84, slotOffset(49)), // 84: host_gpu_readback(4 B)
+    0xd10006d6, // 88: sub x22, x22, #1
+    0xb5fffea6, // 8c: cbnz x22, 0x60 (-11 insns -> 0x60 = 0x8c - 44; (-11 & 0x7ffff) << 5 | 22 = 0xb5fffea6? Check exact!)
+    0xaa1503e0, // 90: mov x0, x21
+    arm64Bl(0x94, slotOffset(50)), // 94: host_gpu_destroy
+    0xaa1403e0, // 98: mov x0, x20
+    arm64Bl(0x9c, slotOffset(34)), // 9c: host_win_destroy
+    0xd2800020, // a0: mov x0, #1
+    0x91040261, // a4: add x1, x19, #0x100
+    0xd2800082, // a8: mov x2, #4
+    arm64Bl(0xac, slotOffset(2)), // ac: host_write(1, x19+0x100, 4) -> "11223344"
+    0xd2800000, // b0: mov x0, #0
+    arm64Bl(0xb4, slotOffset(0)), // b4: host_exit(0)
+  ];
+  // Encode exact `cbnz x22, 0x60` from 0x8c: delta = -11 insns => imm19 = (-11 & 0x7ffff) = 0x7fff5 => (0xb5000000 | (0x7fff5 << 5) | 22)
+  loopWords[0x8c / 4] = (0xb5000000 | (((-11) & 0x7ffff) << 5) | 22) >>> 0;
+
+  const loopRes = runHeadlessAppV2({
+    coreBytes: arm64Le(loopWords),
+    rodataBytes: Array.from(initStream),
+    allowedHostSlots: [
+      "host_exit",
+      "host_write",
+      "host_win_create",
+      "host_win_destroy",
+      "host_gpu_init",
+      "host_gpu_submit",
+      "host_gpu_readback",
+      "host_gpu_destroy",
+    ],
+    enableGpuV1: true,
+    maxPayloadBytes: 4096, // Strict 4 KiB total payload budget — full-clone would exceed by 1000x!
+  });
+  assert.equal(loopRes.ok, true, loopRes.ok ? "" : loopRes.message);
+  if (loopRes.ok) {
+    assert.equal(loopRes.outcome, "exited", loopRes.detail);
+    assert.equal(loopRes.exitCode, 0);
+    assert.equal(Buffer.from(loopRes.stdout).toString("hex"), "11223344");
+
+    // Regression (`discussion_r5077063661`): legacy v2 transcripts without `payload_out` on entries
+    // MUST still replay cleanly!
+    const legacyEntries = loopRes.transcript.entries.map((e) => ({
+      seq: e.seq,
+      step: e.step,
+      virtual_ns: e.virtual_ns,
+      slot_index: e.slot_index,
+      slot_name: e.slot_name,
+      args: e.args,
+      result: e.result,
+      payload_in: e.payload_in,
+      out_hex: e.out_hex,
+    }));
+    const { transcript_sha256: _oldHash, ...baseLegacy } = loopRes.transcript;
+    const legacyBase = { ...baseLegacy, entries: legacyEntries };
+    const legacyTranscript = { ...legacyBase, transcript_sha256: computeTranscriptV2Digest(legacyBase) };
+    const legacyRep = replayHeadlessAppV2(
+      {
+        coreBytes: arm64Le(loopWords),
+        rodataBytes: Array.from(initStream),
+        allowedHostSlots: [
+          "host_exit",
+          "host_write",
+          "host_win_create",
+          "host_win_destroy",
+          "host_gpu_init",
+          "host_gpu_submit",
+          "host_gpu_readback",
+          "host_gpu_destroy",
+        ],
+        enableGpuV1: true,
+        maxPayloadBytes: 4096,
+      },
+      legacyTranscript,
+    );
+    assert.equal(legacyRep.ok, true, legacyRep.ok ? "" : legacyRep.message);
+    if (legacyRep.ok) {
+      assert.equal(legacyRep.outcome, "exited", `legacy v2 transcript without payload_out failed replay: ${legacyRep.detail}`);
+    }
   }
 });

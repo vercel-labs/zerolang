@@ -177,7 +177,7 @@ export type HostTranscriptV2Entry = {
   readonly args: readonly number[];
   readonly result: number;
   readonly payload_in: PayloadDigestRef | null;
-  readonly payload_out: PayloadDigestRef | null;
+  readonly payload_out?: PayloadDigestRef | null;
   readonly out_hex: string;
 };
 
@@ -620,13 +620,13 @@ function runHeadlessAppInternal(
           );
         }
       }
-      if (e.payload_out !== null) {
+      const ePayloadOut = e.payload_out ?? null;
+      if (ePayloadOut !== null) {
         if (
-          typeof e.payload_out !== "object" ||
-          e.payload_out === undefined ||
-          typeof e.payload_out.sha256 !== "string" ||
-          !Number.isSafeInteger(e.payload_out.bytes) ||
-          e.payload_out.bytes < 0
+          typeof ePayloadOut !== "object" ||
+          typeof ePayloadOut.sha256 !== "string" ||
+          !Number.isSafeInteger(ePayloadOut.bytes) ||
+          ePayloadOut.bytes < 0
         ) {
           return emptyRes(`replay transcript entry[${String(ei)}] has invalid payload_out`);
         }
@@ -636,7 +636,7 @@ function runHeadlessAppInternal(
       const eBytes =
         eOutHex.length +
         (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES) +
-        (e.payload_out === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
+        (ePayloadOut === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
       replayPreBytes += eBytes;
       if (replayPreBytes > maxTranscriptBytes) {
         return emptyRes(`replay transcript payload exceeds maxTranscriptBytes (${String(replayPreBytes)}/${String(maxTranscriptBytes)} bytes)`);
@@ -1181,12 +1181,13 @@ function runHeadlessAppInternal(
             gpuFramesRendered = rdv.getUint32(16, true);
             gpuShaderBytes = rdv.getUint32(24, true);
             if (presentCount > 0) {
-              if (rec.payload_out === null) {
+              const recPayloadOut = rec.payload_out ?? null;
+              if (recPayloadOut === null) {
                 outcome = "replay-mismatch";
                 detail = `replay host_gpu_submit missing rendered frame payload_out at seq ${String(rec.seq)}`;
                 return finalize();
               }
-              presentedDigests.push(rec.payload_out);
+              presentedDigests.push(recPayloadOut);
             }
           }
         }
@@ -1827,7 +1828,7 @@ function runHeadlessAppInternal(
               gpuFramesRendered = sub.framesPresented;
               gpuShaderBytes = sub.totalShaderBytes;
               if (sub.summary.presentCount > 0) {
-                const swLen = s.gpuBackend.getSwapchainPixels().length;
+                const swLen = s.gpuBackend.getSwapchainByteLength();
                 payloadOut = { sha256: sub.swapchainSha256, bytes: swLen };
                 presentedDigests.push(payloadOut);
               }
@@ -1864,13 +1865,12 @@ function runHeadlessAppInternal(
         } else if (byteLen > 0 && !mem.canWriteRange(outAddr, byteLen)) {
           result = GPU_ERR.EFAULT;
         } else {
-          const data = resId === 0 ? s.gpuBackend.getSwapchainPixels() : s.gpuBackend.readbackResource(resId);
-          if (data === null) {
+          const slice = s.gpuBackend.readbackRange(resId, byteLen, 0);
+          if (slice === null) {
             result = GPU_ERR.EINVAL;
           } else {
-            const copyLen = Math.min(byteLen, data.length);
+            const copyLen = slice.length;
             if (copyLen > 0) {
-              const slice = data.subarray(0, copyLen);
               processedPayloadBytes += copyLen;
               mem.writeGuestBytes(outAddr, slice, copyLen);
               outHex = bytesToHex(slice);
