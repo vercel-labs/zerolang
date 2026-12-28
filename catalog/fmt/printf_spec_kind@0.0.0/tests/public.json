@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "signed_d",
+      "params": {
+        "ch": 100
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "unsigned_X",
+      "params": {
+        "ch": 88
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "float_f",
+      "params": {
+        "ch": 102
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "float_E",
+      "params": {
+        "ch": 69
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "text_s",
+      "params": {
+        "ch": 115
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "ptr_p",
+      "params": {
+        "ch": 112
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "literal_pct",
+      "params": {
+        "ch": 37
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "unknown_z",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lower_inf",
+      "buffers": {
+        "buf": "696e66"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "neg_INF",
+      "buffers": {
+        "buf": "2d494e46"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "pos_Infinity",
+      "buffers": {
+        "buf": "2b496e66696e697479"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "mixed_NaN",
+      "buffers": {
+        "buf": "4e614e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "neg_nan",
+      "buffers": {
+        "buf": "2d6e616e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "short_sign",
+      "buffers": {
+        "buf": "2b696e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "trailing_char",
+      "buffers": {
+        "buf": "696e6678"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "normal_num",
+      "buffers": {
+        "buf": "332e3134"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+; fmt-arm64/u64_hex_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = v (u64) -> x0 = exact number of hexadecimal digits (1..16) required to format v
+0000: e1 03 00 aa  ; mov x1, x0
+0004: 20 00 80 d2  ; movz x0, #1
+0008: 22 fc 60 d3  ; lsr x2, x1, #32
+000c: 62 00 00 b4  ; cbz x2, next16
+0010: e1 03 02 aa  ; mov x1, x2
+0014: 00 20 00 91  ; add x0, x0, #8
+0018: 22 fc 50 d3  ; next16: lsr x2, x1, #16
+001c: 62 00 00 b4  ; cbz x2, next8
+0020: e1 03 02 aa  ; mov x1, x2
+0024: 00 10 00 91  ; add x0, x0, #4
+0028: 22 fc 48 d3  ; next8: lsr x2, x1, #8
+002c: 62 00 00 b4  ; cbz x2, next4
+0030: e1 03 02 aa  ; mov x1, x2
+0034: 00 08 00 91  ; add x0, x0, #2
+0038: 22 fc 44 d3  ; next4: lsr x2, x1, #4
+003c: 42 00 00 b4  ; cbz x2, done
+0040: 00 04 00 91  ; add x0, x0, #1
+0044: c0 03 5f d6  ; done: ret

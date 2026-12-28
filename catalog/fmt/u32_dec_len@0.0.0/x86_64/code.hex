@@ -1,0 +1,31 @@
+; fmt/u32_dec_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u32) -> rax = exact number of decimal digits (1..10) required to format v
+0000: b8 01 00 00 00    ; mov eax, 1
+0005: 83 ff 0a          ; cmp edi, 10
+0008: 72 58             ; jb done
+000a: 83 c0 01          ; add eax, 1
+000d: 83 ff 64          ; cmp edi, 100
+0010: 72 50             ; jb done
+0012: 83 c0 01          ; add eax, 1
+0015: 81 ff e8 03 00 00 ; cmp edi, 1000
+001b: 72 45             ; jb done
+001d: 83 c0 01          ; add eax, 1
+0020: 81 ff 10 27 00 00 ; cmp edi, 10000
+0026: 72 3a             ; jb done
+0028: 83 c0 01          ; add eax, 1
+002b: 81 ff a0 86 01 00 ; cmp edi, 100000
+0031: 72 2f             ; jb done
+0033: 83 c0 01          ; add eax, 1
+0036: 81 ff 40 42 0f 00 ; cmp edi, 1000000
+003c: 72 24             ; jb done
+003e: 83 c0 01          ; add eax, 1
+0041: 81 ff 80 96 98 00 ; cmp edi, 10000000
+0047: 72 19             ; jb done
+0049: 83 c0 01          ; add eax, 1
+004c: 81 ff 00 e1 f5 05 ; cmp edi, 100000000
+0052: 72 0e             ; jb done
+0054: 83 c0 01          ; add eax, 1
+0057: 81 ff 00 ca 9a 3b ; cmp edi, 1000000000
+005d: 72 03             ; jb done
+005f: 83 c0 01          ; add eax, 1
+0062: c3                ; done: ret

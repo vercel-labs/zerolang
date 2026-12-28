@@ -1,0 +1,21 @@
+; fmt/radix_digit_val (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255), rsi = radix (0..255) -> rax = digit value (0..35, < radix) for radix in 2..36, else -1
+0000: 83 fe 02 ; cmp esi, 2
+0003: 72 22    ; jb fail
+0005: 83 fe 24 ; cmp esi, 36
+0008: 77 1d    ; ja fail
+000a: 8d 47 d0 ; lea eax, [rdi - 0x30]
+000d: 83 f8 09 ; cmp eax, 9
+0010: 76 10    ; jbe chk_rad
+0012: 89 f8    ; mov eax, edi
+0014: 83 c8 20 ; or eax, 0x20
+0017: 83 e8 61 ; sub eax, 0x61
+001a: 83 f8 19 ; cmp eax, 25
+001d: 77 08    ; ja fail
+001f: 83 c0 0a ; add eax, 10
+0022: 39 f0    ; chk_rad: cmp eax, esi
+0024: 73 01    ; jae fail
+0026: c3       ; ret
+0027: 31 c0    ; fail: xor eax, eax
+0029: 48 ff c8 ; dec rax
+002c: c3       ; ret
