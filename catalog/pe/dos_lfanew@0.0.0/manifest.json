@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pe/dos_lfanew",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:869a058bc1b5a5cb7ac4bee4686daf8e37fee581c60fea57d6870d16fd9239e2",
+    "intent.md": "sha256:8af61c3365fa81aea5feb4b2e37478c9ba4e5e80c24395019f160f49bc722f22",
+    "tests/public.json": "sha256:d8974d7cec19e68164adec4f203ed995d25ac2fad69f2a1971fa58fdde67da93",
+    "x86_64/code.hex": "sha256:0f5afad4958b875ccdb3cd535bd1f86e9aaebcaa31df40c67128a65c8eeff9c7",
+    "x86_64/convention.md": "sha256:fa35b2b0eadfc8fd80f5327c503a60d2c4f5835ff2701242fb1770e3e3a02929",
+    "x86_64/proof-card.md": "sha256:75fd7a43f26cedfd19b7e3b7b695de96167f8281d0329060db6d63c55a960797"
+  },
+  "bundle_digest": "sha256:499fd41abfc5b9cfc44668146851012ec1e6638af2de9cf807eb9ecc65d1a9c9",
+  "tests_digest": "sha256:acb068b36dedcd25c0c94fe30491bd4a34d462df65d42fb2e8dbf22d1fc1ceb2"
+}

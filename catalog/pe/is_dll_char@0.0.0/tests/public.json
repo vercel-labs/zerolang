@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exe_0x0022",
+      "params": {
+        "chars": 34
+      },
+      "returns": {
+        "is_dll": 0
+      }
+    },
+    {
+      "name": "dll_only_0x2000",
+      "params": {
+        "chars": 8192
+      },
+      "returns": {
+        "is_dll": 1
+      }
+    },
+    {
+      "name": "dll_with_flags_0x2022",
+      "params": {
+        "chars": 8226
+      },
+      "returns": {
+        "is_dll": 1
+      }
+    },
+    {
+      "name": "all_except_dll_0xdfff",
+      "params": {
+        "chars": 57343
+      },
+      "returns": {
+        "is_dll": 0
+      }
+    }
+  ]
+}

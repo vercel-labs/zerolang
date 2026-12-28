@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unknown_0",
+      "params": {
+        "m": 0
+      },
+      "returns": {
+        "arch": 0
+      }
+    },
+    {
+      "name": "i386",
+      "params": {
+        "m": 332
+      },
+      "returns": {
+        "arch": 1
+      }
+    },
+    {
+      "name": "amd64",
+      "params": {
+        "m": 34404
+      },
+      "returns": {
+        "arch": 2
+      }
+    },
+    {
+      "name": "armnt",
+      "params": {
+        "m": 452
+      },
+      "returns": {
+        "arch": 3
+      }
+    },
+    {
+      "name": "arm64",
+      "params": {
+        "m": 43620
+      },
+      "returns": {
+        "arch": 4
+      }
+    },
+    {
+      "name": "riscv64",
+      "params": {
+        "m": 20580
+      },
+      "returns": {
+        "arch": 5
+      }
+    },
+    {
+      "name": "ia64_other",
+      "params": {
+        "m": 512
+      },
+      "returns": {
+        "arch": 0
+      }
+    }
+  ]
+}

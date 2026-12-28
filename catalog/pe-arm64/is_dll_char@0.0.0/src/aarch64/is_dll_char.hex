@@ -1,0 +1,6 @@
+; pe-arm64/is_dll_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = chars (0..65535) -> x0 = 1 if COFF Characteristics has IMAGE_FILE_DLL (0x2000) set, else 0
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 34 40 0b  ; add w0, w1, w0, lsr #13
+0008: 00 00 00 12  ; and w0, w0, #1
+000c: c0 03 5f d6  ; ret

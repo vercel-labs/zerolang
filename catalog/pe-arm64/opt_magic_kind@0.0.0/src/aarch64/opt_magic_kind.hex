@@ -1,0 +1,16 @@
+; pe-arm64/opt_magic_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..65535) -> x0 = PE Optional Header Magic class: 1=PE32 (0x010b), 2=PE32+ (0x020b), 3=ROM (0x0107), else 0
+0000: 1f 2c 04 71  ; cmp w0, #0x10b
+0004: e0 00 00 54  ; b.eq ret1
+0008: 1f 2c 08 71  ; cmp w0, #0x20b
+000c: e0 00 00 54  ; b.eq ret2
+0010: 1f 1c 04 71  ; cmp w0, #0x107
+0014: e0 00 00 54  ; b.eq ret3
+0018: 00 00 80 d2  ; ret0: movz x0, #0
+001c: c0 03 5f d6  ; ret
+0020: 20 00 80 d2  ; ret1: movz x0, #1
+0024: c0 03 5f d6  ; ret
+0028: 40 00 80 d2  ; ret2: movz x0, #2
+002c: c0 03 5f d6  ; ret
+0030: 60 00 80 d2  ; ret3: movz x0, #3
+0034: c0 03 5f d6  ; ret

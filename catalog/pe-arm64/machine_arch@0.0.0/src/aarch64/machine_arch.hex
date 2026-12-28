@@ -1,0 +1,29 @@
+; pe-arm64/machine_arch (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..65535) -> x0 = COFF Machine class: 1=i386 (0x014c), 2=AMD64 (0x8664), 3=ARMNT (0x01c4), 4=ARM64 (0xaa64), 5=RISCV64 (0x5064), else 0
+0000: 81 29 80 52  ; movz w1, #0x014c
+0004: 1f 00 01 6b  ; cmp w0, w1
+0008: e0 01 00 54  ; b.eq ret1
+000c: 81 cc 90 52  ; movz w1, #0x8664
+0010: 1f 00 01 6b  ; cmp w0, w1
+0014: c0 01 00 54  ; b.eq ret2
+0018: 81 38 80 52  ; movz w1, #0x01c4
+001c: 1f 00 01 6b  ; cmp w0, w1
+0020: a0 01 00 54  ; b.eq ret3
+0024: 81 4c 95 52  ; movz w1, #0xaa64
+0028: 1f 00 01 6b  ; cmp w0, w1
+002c: 80 01 00 54  ; b.eq ret4
+0030: 81 0c 8a 52  ; movz w1, #0x5064
+0034: 1f 00 01 6b  ; cmp w0, w1
+0038: 60 01 00 54  ; b.eq ret5
+003c: 00 00 80 d2  ; ret0: movz x0, #0
+0040: c0 03 5f d6  ; ret
+0044: 20 00 80 d2  ; ret1: movz x0, #1
+0048: c0 03 5f d6  ; ret
+004c: 40 00 80 d2  ; ret2: movz x0, #2
+0050: c0 03 5f d6  ; ret
+0054: 60 00 80 d2  ; ret3: movz x0, #3
+0058: c0 03 5f d6  ; ret
+005c: 80 00 80 d2  ; ret4: movz x0, #4
+0060: c0 03 5f d6  ; ret
+0064: a0 00 80 d2  ; ret5: movz x0, #5
+0068: c0 03 5f d6  ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pe/is_dll_char",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a208be98cef40b65921a45f6e50519380c49f47defb641982b345ed501427686",
+    "intent.md": "sha256:77c0a5077e2b0f112087addb4714c7e825f933731e6f21b2d5e839aa245d8340",
+    "tests/public.json": "sha256:de79ae596ececf9e60cb58fc434fffaa5156b638dffc6f99f35573f82c9dc0ae",
+    "x86_64/code.hex": "sha256:4015eba8d9f9c480116f2a0df316b4cea79df98561bd84fd0f89523c7af36085",
+    "x86_64/convention.md": "sha256:20aca53fb84914fd6e8561752cdc071eb125b51b5b3b0adcab5a22d1dabae71f",
+    "x86_64/proof-card.md": "sha256:e9ef2eb81c7335184fc5a671ada1e4bf2b2ed09900b1c5f32a4b4be8c2b23d5e"
+  },
+  "bundle_digest": "sha256:9fa700e7c5a82bb219ac5024d349f9a6eac302d07246b13d43d1ec2368693773",
+  "tests_digest": "sha256:fbb772453a1a6b11173e0c3cf4eaf74737ed9bb601efc8f4b16fab3bb051ddcf"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pe-arm64/is_dos_mz",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b7b05224f9ca63dd0d68114c8b60ee2d242fa93eeb0f55a69a954c1f01c2fd24",
+    "aarch64/proof-card.md": "sha256:5bed1828a24f5eda8f8d371278c8e900ed6e3377e3a1499cd28d105d6544a82b",
+    "contract.json": "sha256:303214bfec2378af81fff8f1eb818d201cd664eb35550a3ffca77bf84bb71d95",
+    "intent.md": "sha256:78476fec3815173e5a17925d256f5a540aa737fb16d076b203d18f5864edfbdb",
+    "src/aarch64/is_dos_mz.hex": "sha256:5993ac17cc9c6a345280deed018390297f7cfb660bf3820abbb8a6b88bdfcfc4",
+    "tests/public.json": "sha256:86ea806d4be6362eb3517689d24c215ad37f5300383502c81954ce9f684077b4"
+  },
+  "bundle_digest": "sha256:e717f48b49f3dc34e401749f191cc2a04c005d45175e601db9fffb5871ecc0f5",
+  "tests_digest": "sha256:afed4f6c63d9bc963065390ebc539462b0824d33919f91120e496641633915b6"
+}

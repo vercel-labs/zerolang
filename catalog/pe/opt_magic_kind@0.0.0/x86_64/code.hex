@@ -1,0 +1,17 @@
+; pe/opt_magic_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..65535) -> rax = PE Optional Header Magic class: 1=PE32 (0x010b), 2=PE32+ (0x020b), 3=ROM (0x0107), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 81 ff 0b 01 00 00 ; cmp edi, 0x010b
+0008: 74 13             ; je ret1
+000a: 81 ff 0b 02 00 00 ; cmp edi, 0x020b
+0010: 74 0f             ; je ret2
+0012: 81 ff 07 01 00 00 ; cmp edi, 0x0107
+0018: 74 0b             ; je ret3
+001a: 31 c0             ; ret0: xor eax, eax
+001c: c3                ; ret
+001d: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0020: c3                ; ret
+0021: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+0024: c3                ; ret
+0025: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0028: c3                ; ret

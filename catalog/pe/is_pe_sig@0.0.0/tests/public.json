@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_23",
+      "buffers": {
+        "buf": "5045000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "valid_24",
+      "buffers": {
+        "buf": "504500000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ne_rejected",
+      "buffers": {
+        "buf": "4e4500000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "nonzero_tail_rejected",
+      "buffers": {
+        "buf": "504500010000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
