@@ -220,4 +220,20 @@ test("native/app-template-macos.m enforces pinned embedded payload, safe stack r
   assert.ok(src.includes("!audio_ready"), "must not sleep past deadline when WAKE_AUDIO is already ready");
   assert.ok(src.includes("g_allocs["), "must validate host_mem_free strictly against live allocation table");
   assert.ok(!src.includes("SDL"), "zero third-party frameworks allowed");
+
+  // PR 4b interactive runtime parity: ZLMetalView HID input, focus-checked cursor lock/shape,
+  // fullscreen creation + toggle, Metal scaling, strict guest pointer bounds, loop-guarded slot 44,
+  // overflow-safe audio drain, lstat-verified dialogs, and slot 7 host_clock_wall_ns!
+  assert.ok(src.includes("@interface ZLMetalView : NSView"), "must subclass NSView for keyboard/mouse input");
+  assert.ok(src.includes("zl_macos_keycode_to_hid"), "must translate macOS virtual keycodes to USB HID Usage Page 0x07");
+  assert.ok(src.includes("CGAssociateMouseAndMouseCursorPosition"), "must implement CURSOR_LOCK + relative mouse motion");
+  assert.ok(src.includes("zl_release_cursor_lock_main"), "must release cursor lock on windowDidResignKey and destroy");
+  assert.ok(src.includes("zl_guest_range_readable"), "must bounds-check readable guest pointers before dereference");
+  assert.ok(src.includes("zl_guest_range_writable"), "must bounds-check writable guest pointers before dereference");
+  assert.ok(src.includes("ZL_PRESENT_SCALE_INTEGER"), "must implement SCALE_INTEGER/NEAREST/LINEAR Metal scaling");
+  assert.ok(src.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check predicates in a loop");
+  assert.ok(src.includes("case 7:"), "must dispatch slot 7 host_clock_wall_ns");
+  assert.ok(src.includes("S_ISREG(lst.st_mode)"), "must verify lstat regular file on dialog open/save");
+  assert.ok(src.includes("dev_mask = 0x0002u"), "flagsChanged must distinguish left/right modifiers via device-dependent masks");
+  assert.ok(src.includes("[[NSCursor arrowCursor] set];"), "host_win_destroy must restore hidden cursor state unconditionally");
 });
