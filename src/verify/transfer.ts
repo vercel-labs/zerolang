@@ -5004,9 +5004,14 @@ export function solveFlow(
   }
 
   const resolved: FlowState[] = [];
+  const initNorm = normalizeState(initial);
   for (let i = 0; i < cfg.n; i++) {
     const state = states[i] ?? null;
     if (state === null) {
+      if (cfg.unreachablePadding !== undefined && cfg.unreachablePadding[i] === 1) {
+        resolved.push(initNorm);
+        continue;
+      }
       return {
         ok: false,
         violation: bad("unreachable-instruction", insns[i] as DecodedInsn, "reachability", "this instruction has no abstract state"),
@@ -5126,6 +5131,10 @@ function narrowFlow(
 
     let stepOk = true;
     for (let i = 0; i < cfg.n; i++) {
+      if (cfg.unreachablePadding !== undefined && cfg.unreachablePadding[i] === 1) {
+        joined[i] = current[i] as FlowState;
+        continue;
+      }
       const applied = stepInsn(
         current[i] as FlowState,
         insns[i] as DecodedInsn,

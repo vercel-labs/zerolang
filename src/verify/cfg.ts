@@ -81,7 +81,23 @@ export type Cfg = {
   /** Instruction indices in reverse postorder of the flow graph: entry first. */
   rpo: number[];
   blocks: Blocks;
+  /**
+   * Optional per-instruction mask (`1` = unreachable pure `nop` alignment padding allowed under
+   * foreign ABI verification). Absent whenever all instructions are reachable.
+   */
+  unreachablePadding?: Uint8Array;
 };
+
+export function isPureNopPadding(insn: DecodedInsn): boolean {
+  return (
+    insn.opClass === "nop" &&
+    insn.opName === "nop" &&
+    insn.memAccess.length === 0 &&
+    insn.writesRegs.length === 0 &&
+    insn.branchTarget === null &&
+    !insn.terminates
+  );
+}
 
 export type CfgResult = { ok: true; cfg: Cfg } | { ok: false; violation: Violation };
 
@@ -148,6 +164,7 @@ export function buildCfg(
   tailCallOffsets: ReadonlySet<number> | null = null,
   jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
   terminatingSyscallOffsets: ReadonlySet<number> | null = null,
+  allowUnreachableNopPadding = false,
 ): CfgResult {
   const n = insns.length;
   if (n === 0) {
@@ -187,6 +204,7 @@ export function buildCfg(
     }
   };
 
+  let lastFallsThrough = false;
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
     const isTailCall =
@@ -242,6 +260,10 @@ export function buildCfg(
         terminatingSyscallOffsets.has(insn.offset));
     if (!terminates) {
       if (i + 1 >= n) {
+        if (allowUnreachableNopPadding && isPureNopPadding(insn)) {
+          lastFallsThrough = true;
+          continue;
+        }
         return {
           ok: false,
           violation: bad(
@@ -271,13 +293,43 @@ export function buildCfg(
       stack.push(next);
     }
   }
+  if (lastFallsThrough && reached[n - 1] === true) {
+    return {
+      ok: false,
+      violation: bad(
+        "edge-into-trap",
+        insns[n - 1] as DecodedInsn,
+        "control flow",
+        "the leaf falls through its last instruction into trap padding",
+      ),
+    };
+  }
+  let unreachablePadding: Uint8Array | undefined = undefined;
   for (let i = 0; i < n; i++) {
     if (reached[i] !== true) {
+      const insn = insns[i] as DecodedInsn;
+      if (allowUnreachableNopPadding && isPureNopPadding(insn)) {
+        if (unreachablePadding === undefined) {
+          unreachablePadding = new Uint8Array(n);
+        }
+        unreachablePadding[i] = 1;
+        // Disconnect outgoing edges from unreachable alignment padding so it never acts as a
+        // predecessor to any reachable basic block or enters flow/dominator passes.
+        const outList = succ[i] as number[];
+        for (let k = 0; k < outList.length; k++) {
+          const to = outList[k] as number;
+          const pList = pred[to] as number[];
+          const idx = pList.indexOf(i);
+          if (idx >= 0) pList.splice(idx, 1);
+        }
+        succ[i] = [];
+        continue;
+      }
       return {
         ok: false,
         violation: bad(
           "unreachable-instruction",
-          insns[i] as DecodedInsn,
+          insn,
           "reachability",
           "this instruction cannot be reached from the entry, so its access is neither verified nor needed",
         ),
@@ -399,9 +451,18 @@ export function buildCfg(
   for (let k = order.length - 1; k >= 0; k--) {
     blockRpo.push(order[k] as number);
   }
+  const isBlockPaddingOnly = (b: number): boolean => {
+    if (unreachablePadding === undefined) return false;
+    const s = startList[b] as number;
+    const e = endList[b] as number;
+    for (let idx = s; idx <= e; idx++) {
+      if (unreachablePadding[idx] !== 1) return false;
+    }
+    return true;
+  };
   if (blockRpo.length !== blockCount) {
     for (let b = 0; b < blockCount; b++) {
-      if ((pre[b] as number) < 0) {
+      if ((pre[b] as number) < 0 && !isBlockPaddingOnly(b)) {
         return {
           ok: false,
           violation: bad(
@@ -443,7 +504,7 @@ export function buildCfg(
     }
   }
   for (let b = 0; b < blockCount; b++) {
-    if ((idom[b] as number) < 0) {
+    if ((idom[b] as number) < 0 && !isBlockPaddingOnly(b)) {
       return {
         ok: false,
         violation: bad(
@@ -463,7 +524,10 @@ export function buildCfg(
     domChildren.push([]);
   }
   for (let b = 1; b < blockCount; b++) {
-    (domChildren[idom[b] as number] as number[]).push(b);
+    const parent = idom[b] as number;
+    if (parent >= 0) {
+      (domChildren[parent] as number[]).push(b);
+    }
   }
   const enter = new Int32Array(blockCount);
   const exit = new Int32Array(blockCount);
@@ -675,6 +739,7 @@ export function buildCfg(
       loops,
       rpo,
       blocks: { count: blockCount, of, start, end, idom, enter, exit },
+      ...(unreachablePadding !== undefined ? { unreachablePadding } : {}),
     },
   };
 }

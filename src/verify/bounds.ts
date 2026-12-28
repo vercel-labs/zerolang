@@ -1134,6 +1134,7 @@ export function structureStates(
     tailSet,
     jtMap,
     allowedSyscalls !== null ? allowedSyscalls.terminatingOffsets : null,
+    abiCtx !== null,
   );
   if (built.ok === false) {
     return built.violation;
