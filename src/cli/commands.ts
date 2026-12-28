@@ -657,6 +657,32 @@ function readLeafFile(path: string, capacity: number): LeafFileText {
   }
 }
 
+type WasmDataFieldBag = {
+  wasm_data_segment?: number;
+  segment_mode?: "active" | "passive";
+  memory_index?: number;
+  memory_offset?: number | null;
+  access?: "read" | "read_write";
+};
+
+function copyWasmDataFields(source: WasmDataFieldBag, target: WasmDataFieldBag): void {
+  if (source.wasm_data_segment !== undefined) {
+    target.wasm_data_segment = source.wasm_data_segment;
+  }
+  if (source.segment_mode !== undefined) {
+    target.segment_mode = source.segment_mode;
+  }
+  if (source.memory_index !== undefined) {
+    target.memory_index = source.memory_index;
+  }
+  if (source.memory_offset !== undefined) {
+    target.memory_offset = source.memory_offset;
+  }
+  if (source.access !== undefined) {
+    target.access = source.access;
+  }
+}
+
 function rangeRecords(project: Project): RangeRecord[] {
   const out: RangeRecord[] = [];
   for (const range of project.file.ranges) {
@@ -672,6 +698,7 @@ function rangeRecords(project: Project): RangeRecord[] {
     };
     if (range.kind === "data") {
       record.kind = "data";
+      copyWasmDataFields(range, record);
     }
     if (range.catalog !== undefined) {
       record.bundle = {
@@ -1923,7 +1950,8 @@ function observeCommand(args: Args): number {
       allowed_edges: record.allowed_edges.slice(),
     };
     if (record.kind === "data") {
-      range.kind = "data";
+      spec.kind = "data";
+      copyWasmDataFields(record, spec);
     }
     if (record.bundle !== undefined) {
       spec.catalog = {
@@ -3137,6 +3165,7 @@ function writeCommand(args: Args): number {
       };
       if (entry.kind === "data") {
         moved.kind = "data";
+        copyWasmDataFields(entry, moved);
       }
       if (entry.catalog !== undefined) {
         moved.catalog = entry.catalog;
@@ -3463,6 +3492,26 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
     const rightKind = right.kind === "data" ? "data" : "code";
     if (leftKind !== rightKind) {
       return name + " has kind " + leftKind + ", the authenticated revision has " + rightKind;
+    }
+    if (left.wasm_data_segment !== right.wasm_data_segment) {
+      return name + " has wasm_data_segment " + String(left.wasm_data_segment) +
+        ", the authenticated revision has " + String(right.wasm_data_segment);
+    }
+    if (left.segment_mode !== right.segment_mode) {
+      return name + " has segment_mode " + String(left.segment_mode) +
+        ", the authenticated revision has " + String(right.segment_mode);
+    }
+    if (left.memory_index !== right.memory_index) {
+      return name + " has memory_index " + String(left.memory_index) +
+        ", the authenticated revision has " + String(right.memory_index);
+    }
+    if (left.memory_offset !== right.memory_offset) {
+      return name + " has memory_offset " + String(left.memory_offset) +
+        ", the authenticated revision has " + String(right.memory_offset);
+    }
+    if (left.access !== right.access) {
+      return name + " has access " + String(left.access) +
+        ", the authenticated revision has " + String(right.access);
     }
     const leftEdges = edgeListRefusal(name + " in the project", left.allowed_edges, left.capacity);
     if (leftEdges !== null) {
@@ -4487,6 +4536,7 @@ function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
     };
     if (record.kind === "data") {
       range.kind = "data";
+      copyWasmDataFields(record, range);
     }
     if (record.bundle !== undefined) {
       range.catalog = {
