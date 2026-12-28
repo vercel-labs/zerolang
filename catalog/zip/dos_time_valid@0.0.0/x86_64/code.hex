@@ -1,0 +1,19 @@
+; zip/dos_time_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..65535) -> rax = 1 if valid MS-DOS packed 16-bit time (h=0..23, m=0..59, s/2=0..29), else 0
+0000: 89 f8          ; mov eax, edi
+0002: c1 e8 0b       ; shr eax, 11
+0005: 83 f8 17       ; cmp eax, 23
+0008: 77 1d          ; ja ret0
+000a: 89 f8          ; mov eax, edi
+000c: c1 e8 05       ; shr eax, 5
+000f: 83 e0 3f       ; and eax, 63
+0012: 83 f8 3b       ; cmp eax, 59
+0015: 77 10          ; ja ret0
+0017: 89 f8          ; mov eax, edi
+0019: 83 e0 1f       ; and eax, 31
+001c: 83 f8 1d       ; cmp eax, 29
+001f: 77 06          ; ja ret0
+0021: b8 01 00 00 00 ; mov eax, 1
+0026: c3             ; ret
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret

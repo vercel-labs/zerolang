@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "midnight_00_00_00",
+      "params": {
+        "t": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "noon_12_34_56",
+      "params": {
+        "t": 25692
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "max_valid_23_59_58",
+      "params": {
+        "t": 49021
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hour_24_invalid",
+      "params": {
+        "t": 49152
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "min_60_invalid",
+      "params": {
+        "t": 26496
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "sec2_30_invalid",
+      "params": {
+        "t": 24606
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

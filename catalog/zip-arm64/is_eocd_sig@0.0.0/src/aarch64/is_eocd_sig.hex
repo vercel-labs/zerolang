@@ -1,0 +1,13 @@
+; zip-arm64/is_eocd_sig (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 22 and buf[0..4] == "PK\x05\x06" (ZIP end-of-central-directory), else 0
+0000: 3f 58 00 f1  ; cmp x1, #22
+0004: 03 01 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 03 6a 89 52  ; movz w3, #0x4b50
+0010: a3 c0 a0 72  ; movk w3, #0x0605, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 61 00 00 54  ; b.ne ret0
+001c: 20 00 80 d2  ; movz x0, #1
+0020: c0 03 5f d6  ; ret
+0024: 00 00 80 d2  ; ret0: movz x0, #0
+0028: c0 03 5f d6  ; ret
