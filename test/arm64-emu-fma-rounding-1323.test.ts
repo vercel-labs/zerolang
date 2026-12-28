@@ -48,6 +48,7 @@ function runF64Hex(code: readonly number[], input?: readonly number[]): string {
     trace: false,
     maxSteps: 1000,
     requireNamespaces: false,
+    verified: false,
   });
   assert.equal(res.run !== null && res.run.ok && res.run.outcome === "returned", true, JSON.stringify(res));
   const v = BigInt.asUintN(64, BigInt(res.run!.resultDec));
@@ -153,6 +154,16 @@ test("scalar f64 fmadd/fmsub/fnmadd/fnmsub round once across cancellation, tails
   // Exact product rounding into subnormal range: 2^-1022 * (1 + 2^-52) * 2^-52 + 0.
   assert.equal(runFma64(0, 0, Math.pow(2, -1022), 1 + Math.pow(2, -52), -Math.pow(2, -1022)), "0x0000000000000001");
 
+  // Carry out of the lowest normal binade (q === minQuantum === -1074):
+  // (2^-1021 - 2^-1074) + (2^-1074 * 0.5) rounds UP (tie-to-even) to 2^-1021 (0x0020000000000000).
+  const maxLowNorm = Math.pow(2, -1021) - Number.MIN_VALUE;
+  assert.equal(runFma64(0, 0, Number.MIN_VALUE, 0.5, maxLowNorm), f64Hex(Math.pow(2, -1021)));
+  assert.equal(runFma64(0, 0, Number.MIN_VALUE, 0.5, maxLowNorm), "0x0020000000000000");
+
+  // Subnormal-to-smallest-normal promotion: (2^-1022 - 2^-1074) + 2^-1075 rounds UP to 2^-1022.
+  const maxSub = Math.pow(2, -1022) - Number.MIN_VALUE;
+  assert.equal(runFma64(0, 0, Number.MIN_VALUE, 0.5, maxSub), "0x0010000000000000");
+
   // Signed zero behavior across all 4 scalar instructions.
   assert.equal(runFma64(1, 0, 1, 1, -1), "0x0000000000000000"); // fnmadd: -(1*1)-(-1) = +0
   assert.equal(runFma64(1, 1, 1, 1, 1), "0x0000000000000000");  // fnmsub: (1*1)-1 = +0
@@ -182,6 +193,11 @@ test("scalar f32 fmadd/fmsub/fnmadd/fnmsub and NEON fmla/fmls (.4S/.2D) round on
   // f32 intermediate overflow cancelled cleanly: 3e38 * 2 - 3e38 == 3e38 (exact f32).
   const big32 = Math.fround(3e38);
   assert.equal(runFma32(0, 0, big32, 2, -big32), f32Hex(big32));
+
+  // f32 carry out of the lowest normal binade: (2^-125 - 2^-149) + 2^-150 -> 2^-125.
+  const minSub32 = Math.pow(2, -149);
+  const maxLowNorm32 = Math.fround(Math.pow(2, -125) - minSub32);
+  assert.equal(runFma32(0, 0, minSub32, 0.5, maxLowNorm32), f32Hex(Math.pow(2, -125)));
 
   // NEON FMLA.2D / FMLS.2D
   const x = 1 + Math.pow(2, -30);

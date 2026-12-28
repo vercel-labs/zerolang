@@ -395,19 +395,16 @@ function exactFma(
       } else {
         truncLo = (truncLo + 1) >>> 0;
       }
-      // Check carry out of `prec` bits (e.g. 1.111... -> 10.000...).
+      // Check carry out of `prec` bits (e.g. 1.111... -> 10.000...). Subnormal-to-normal
+      // promotion only sets bit `prec - 1`, so `ovBit` (`1 << prec`) always signals a carry
+      // out of a normal binade (including the lowest normal binade where `q === minQuantum`).
       const ovBit: number = prec < 32 ? ((truncLo >>> prec) & 1) : ((truncHi >>> (prec - 32)) & 1);
       if (ovBit !== 0) {
-        if (q === minQuantum) {
-          // Promoted from largest subnormal to smallest normal: exact bit pattern stays intact!
-        } else {
-          // Right-shift significand by 1 and bump exponent by 1.
-          const newLo: number = ((truncLo >>> 1) | ((truncHi & 1) << 31)) >>> 0;
-          const newHi: number = truncHi >>> 1;
-          truncLo = newLo;
-          truncHi = newHi;
-          q += 1;
-        }
+        const newLo: number = ((truncLo >>> 1) | ((truncHi & 1) << 31)) >>> 0;
+        const newHi: number = truncHi >>> 1;
+        truncLo = newLo;
+        truncHi = newHi;
+        q += 1;
       }
     }
   }
