@@ -3993,7 +3993,7 @@ function decodeIncDec(
   });
 }
 
-function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | DecodeFailure {
+export function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | DecodeFailure {
   const cur: Cursor = { bytes, pos: offset };
   const pfx: PrefixState = {
     rexPresent: false,
