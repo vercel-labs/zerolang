@@ -1,12 +1,12 @@
 {
   "schema": "zerolang-contract-v1",
-  "id": "b58-arm64/leading_zeros",
+  "id": "b58/leading_ones",
   "version": "0.0.0",
-  "target": "linux-aarch64",
-  "isa_profile": "zerolang-leaf-arm64-v1",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:a231ce668ef77a2ef1684f37fdc824494b8d784ff24ef1d2c4d03b0844147421",
-  "code_bytes": 40,
+  "code_sha256": "sha256:2171d0322f5079d86a4288277fbe7a6d1339db33cdda433c0fe73dd814ce1b22",
+  "code_bytes": 24,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -14,7 +14,7 @@
   "abi": {
     "params": [
       {
-        "reg": "x0",
+        "reg": "rdi",
         "name": "buf",
         "kind": "ptr",
         "access": "read",
@@ -28,13 +28,13 @@
         ],
         "span_bytes": {
           "op": "param",
-          "reg": "x1"
+          "reg": "rsi"
         },
         "align": 1,
         "nullable": false
       },
       {
-        "reg": "x1",
+        "reg": "rsi",
         "name": "len",
         "kind": "int",
         "width": 64,
@@ -45,55 +45,39 @@
     ],
     "returns": [
       {
-        "reg": "x0",
+        "reg": "rax",
         "name": "count",
         "kind": "int",
         "width": 64,
         "signed": false,
         "min": 0,
         "max": "profile.max_input_bytes",
-        "max_param": "x1"
+        "max_param": "rsi"
       }
     ],
     "clobbers": [
-      "x0",
-      "x2",
-      "x3",
+      "rax",
+      "rcx",
       "flags"
     ],
     "preserves": [
-      "x1",
-      "x4",
-      "x5",
-      "x6",
-      "x7",
-      "x8",
-      "x9",
-      "x10",
-      "x11",
-      "x12",
-      "x13",
-      "x14",
-      "x15",
-      "x16",
-      "x17",
-      "x18",
-      "x19",
-      "x20",
-      "x21",
-      "x22",
-      "x23",
-      "x24",
-      "x25",
-      "x26",
-      "x27",
-      "x28",
-      "x29",
-      "x30",
-      "sp"
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
     ],
     "stack_bytes": 0,
-    "stack_align": 16
+    "stack_align": 8
   },
   "memory": {
     "side_effect_class": "pure",
@@ -104,7 +88,7 @@
     "kind": "bounded_loop",
     "max_iterations": {
       "op": "param",
-      "reg": "x1"
+      "reg": "rsi"
     }
   }
 }

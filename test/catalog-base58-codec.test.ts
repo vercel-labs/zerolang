@@ -15,13 +15,13 @@ const B58_CODEC_BUNDLES = [
   "b58/decode_char@0.0.0",
   "b58/encode_char@0.0.0",
   "b58/is_valid@0.0.0",
-  "b58/leading_zeros@0.0.0",
+  "b58/leading_ones@0.0.0",
   "b58/bech32_is_char@0.0.0",
   "b58-arm64/is_char@0.0.0",
   "b58-arm64/decode_char@0.0.0",
   "b58-arm64/encode_char@0.0.0",
   "b58-arm64/is_valid@0.0.0",
-  "b58-arm64/leading_zeros@0.0.0",
+  "b58-arm64/leading_ones@0.0.0",
   "b58-arm64/bech32_is_char@0.0.0",
 ] as const;
 

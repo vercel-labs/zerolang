@@ -1,4 +1,4 @@
-# b58/leading_zeros@0.0.0 proof card
+# b58/leading_ones@0.0.0 proof card
 
 - Code size: 24 bytes (single bounded loop <= len iterations, 0 stack bytes, 0 callee-saved registers used).
 - Bundle validation: passes `zero catalog validate`.

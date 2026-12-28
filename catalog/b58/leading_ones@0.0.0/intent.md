@@ -1,4 +1,4 @@
-# b58/leading_zeros@0.0.0
+# b58/leading_ones@0.0.0
 
 Count leading `'1'` (`0x31`) characters in Base58 string `[buf, buf + len)`, corresponding to leading `0x00` bytes in the decoded payload.
 

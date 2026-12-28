@@ -1,4 +1,4 @@
-; b58/leading_zeros (linux-x86_64, zerolang-leaf-v1)
+; b58/leading_ones (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = count of leading '1' (0x31) Base58 zero-byte prefixes in [buf, buf + len)
 0000: 31 c9       ; xor ecx, ecx
 0002: 48 39 f1    ; loop: cmp rcx, rsi
