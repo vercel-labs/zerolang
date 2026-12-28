@@ -864,12 +864,16 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
         });
       }
       if (opc === 1 && op2 === 31 && op3 === 0 && op4 === 0) {
-        return fail(
-          "opcode-not-allowed",
-          offset,
-          bytes,
-          "blr: indirect branches and calls are not allowed",
-        );
+        const reg = arm64GprName(rn, true, false);
+        return makeInsn(offset, bytes, "call_indirect", "blr", {
+          srcReg: reg,
+          readsRegs: [reg],
+          writesRegs: ["x30"],
+          opWidth: 64,
+          srcSubReg: "full64",
+          branchKind: "call",
+          branchTarget: null,
+        });
       }
       if (opc === 4 || opc === 5) {
         return fail("opcode-not-allowed", offset, bytes, "privileged return instructions are not allowed");
