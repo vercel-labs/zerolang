@@ -1,0 +1,22 @@
+; sip-arm64/is_rtsp_version (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 8 and buf[0..8] is "RTSP/1.0" or "RTSP/2.0" (RFC 2326 / RFC 7826), else 0
+0000: 3f 20 00 f1  ; cmp x1, #8
+0004: 23 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 43 8a 8a 52  ; movz w3, #0x5452
+0010: 63 0a aa 72  ; movk w3, #0x5053, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 81 01 00 54  ; b.ne ret0
+001c: 02 04 40 b9  ; ldr w2, [x0, #4]
+0020: e3 25 86 52  ; movz w3, #0x312f
+0024: c3 05 a6 72  ; movk w3, #0x302e, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: a0 00 00 54  ; b.eq ret1
+0030: e3 45 86 52  ; movz w3, #0x322f
+0034: c3 05 a6 72  ; movk w3, #0x302e, lsl #16
+0038: 5f 00 03 6b  ; cmp w2, w3
+003c: 61 00 00 54  ; b.ne ret0
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 00 00 80 d2  ; ret0: movz x0, #0
+004c: c0 03 5f d6  ; ret

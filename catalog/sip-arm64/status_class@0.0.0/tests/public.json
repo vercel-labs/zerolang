@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_99",
+      "params": {
+        "code": 99
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "ringing_180",
+      "params": {
+        "code": 180
+      },
+      "returns": {
+        "cls": 1
+      }
+    },
+    {
+      "name": "ok_200",
+      "params": {
+        "code": 200
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "moved_302",
+      "params": {
+        "code": 302
+      },
+      "returns": {
+        "cls": 3
+      }
+    },
+    {
+      "name": "busy_486",
+      "params": {
+        "code": 486
+      },
+      "returns": {
+        "cls": 4
+      }
+    },
+    {
+      "name": "unavail_503",
+      "params": {
+        "code": 503
+      },
+      "returns": {
+        "cls": 5
+      }
+    },
+    {
+      "name": "decline_603",
+      "params": {
+        "code": 603
+      },
+      "returns": {
+        "cls": 6
+      }
+    },
+    {
+      "name": "above_700",
+      "params": {
+        "code": 700
+      },
+      "returns": {
+        "cls": 0
+      }
+    }
+  ]
+}

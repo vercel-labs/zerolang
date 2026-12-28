@@ -1,0 +1,16 @@
+; sip/is_rtsp_version (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..8] is "RTSP/1.0" or "RTSP/2.0" (RFC 2326 / RFC 7826), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 20          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 52 54 53 50 ; cmp eax, 0x50535452
+000d: 75 17          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 2f 31 2e 30 ; cmp eax, 0x302e312f
+0017: 74 07          ; je ret1
+0019: 3d 2f 32 2e 30 ; cmp eax, 0x302e322f
+001e: 75 06          ; jne ret0
+0020: b8 01 00 00 00 ; ret1: mov eax, 1
+0025: c3             ; ret
+0026: 31 c0          ; ret0: xor eax, eax
+0028: c3             ; ret

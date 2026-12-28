@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sip/method_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:bdbe8f7a8146274d2c9cd0f7ef9364eb7b9a8fe7006ca3965151a997fd5cc0b4",
+    "intent.md": "sha256:d0badcbff7a9896a5f054ae3908546857df3bf4b34fd718e11bd52b2125e0e2b",
+    "tests/public.json": "sha256:f99d331e66de230c2df4d59426b7e943897e3c04c38c1e81f5f8f24fddc5b511",
+    "x86_64/code.hex": "sha256:8fdda0682ccb2bf318a41c3dbec82b9db6a77870988d79aa833b37e770ab2a53",
+    "x86_64/convention.md": "sha256:4acf5af5f88287847f79632308e2082490bf56e611e4baee43dbd3623d438d20",
+    "x86_64/proof-card.md": "sha256:a783dfb74bdc322d4d6d9200137367103b731a1a3f1c607224bd85f098d0c82d"
+  },
+  "bundle_digest": "sha256:44c6b27b6dbecf577d9b77a0c0f5a0a59bce0505a305a66e11bc27fcb2dda4ca",
+  "tests_digest": "sha256:90ef543a6b9c0d9a7f3b323bf979e75f7825badd9cc31eff6afc4d2bd748eb41"
+}

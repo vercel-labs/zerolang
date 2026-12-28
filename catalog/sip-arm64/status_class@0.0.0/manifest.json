@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sip-arm64/status_class",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d4afb01ba8b8cdfeb845899dc4119a5c209c811e1207b65101b9055fb88b4455",
+    "aarch64/proof-card.md": "sha256:8d85ea2dd5fa3acaf531c1bf5f5208b4f54039327e99b919a6cb9667bf0ae5b3",
+    "contract.json": "sha256:2ffd22c01002730609bba4f25245fb84eb9796a65b845866aa66118d89b54c87",
+    "intent.md": "sha256:99b8a9b4f49e54ebecdcdcbfcfff6532f36da492d083e2cf6b8423c40832fa5b",
+    "src/aarch64/status_class.hex": "sha256:506df70629c9d63913e8b722bfc5938e7c5dd544338775e5e37a49669ae04bcc",
+    "tests/public.json": "sha256:5028141a31421d9649e4b9808973f0afc7b4a01b8b3cfc17b8f7e7fd62a33b35"
+  },
+  "bundle_digest": "sha256:1e89713334fd2735c5dabf4314dfc538786a1e3230f5f61092e9899abf6308cb",
+  "tests_digest": "sha256:341d147713aee80236784f87930311c2d92623eef5b26e86008e5da49e64039d"
+}

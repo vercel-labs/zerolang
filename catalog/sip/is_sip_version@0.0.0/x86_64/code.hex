@@ -1,0 +1,17 @@
+; sip/is_sip_version (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 7 and buf[0..7] == "SIP/2.0" (RFC 3261 §7.1), else 0
+0000: 48 83 fe 07    ; cmp rsi, 7
+0004: 72 22          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 53 49 50 2f ; cmp eax, 0x2f504953
+000d: 75 19          ; jne ret0
+000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+0013: 3d 32 2e 00 00 ; cmp eax, 0x2e32
+0018: 75 0e          ; jne ret0
+001a: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+001e: 3c 30          ; cmp al, 0x30
+0020: 75 06          ; jne ret0
+0022: b8 01 00 00 00 ; mov eax, 1
+0027: c3             ; ret
+0028: 31 c0          ; ret0: xor eax, eax
+002a: c3             ; ret
