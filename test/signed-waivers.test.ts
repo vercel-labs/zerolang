@@ -97,4 +97,17 @@ test("verifyReviewerWaiver negative controls reject tampered fields, expiry, inv
   const malleable = verifyReviewerWaiver({ ...signed, signature_base64: sigChars.join("") }, baseOpts);
   assert.equal(malleable.ok, false);
   if (!malleable.ok) assert.equal(malleable.code, "waiver-signature-invalid");
+
+  // Malformed runtime JSON inputs (null, missing/non-string fields) MUST return waiver-schema-invalid instead of throwing TypeError.
+  const nullRes = verifyReviewerWaiver(null as unknown as typeof signed, baseOpts);
+  assert.equal(nullRes.ok, false);
+  if (!nullRes.ok) assert.equal(nullRes.code, "waiver-schema-invalid");
+
+  const missingRange = verifyReviewerWaiver({ ...signed, range_id: undefined as unknown as string }, baseOpts);
+  assert.equal(missingRange.ok, false);
+  if (!missingRange.ok) assert.equal(missingRange.code, "waiver-schema-invalid");
+
+  const nonStringRange = verifyReviewerWaiver({ ...signed, range_id: 123 as unknown as string }, baseOpts);
+  assert.equal(nonStringRange.ok, false);
+  if (!nonStringRange.ok) assert.equal(nonStringRange.code, "waiver-schema-invalid");
 });

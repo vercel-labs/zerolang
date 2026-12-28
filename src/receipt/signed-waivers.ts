@@ -71,15 +71,34 @@ function parseStrictIsoUtcMs(ts: string): number | null {
 }
 
 function validatePayloadShape(p: ReviewerWaiverPayload): string | null {
-  if (p.schema !== REVIEWER_WAIVER_SCHEMA) return "unexpected waiver schema";
-  if (!HEX64_RE.test(p.image_sha256)) return "image_sha256 must be 64 lowercase hex chars";
-  if (!HEX64_RE.test(p.statement_id)) return "statement_id must be 64 lowercase hex chars";
-  if (p.range_id.trim().length === 0) return "range_id must be non-empty";
-  if (p.axis.trim().length === 0) return "axis must be non-empty";
-  if (p.code.trim().length === 0) return "code must be non-empty";
-  if (p.reason.trim().length === 0) return "reason must be non-empty";
-  if (p.reviewer_key_id.trim().length === 0) return "reviewer_key_id must be non-empty";
-  if (parseStrictIsoUtcMs(p.expires_utc) === null) {
+  if (p === null || typeof p !== "object" || Array.isArray(p)) {
+    return "waiver payload must be a JSON object";
+  }
+  if (typeof p.schema !== "string" || p.schema !== REVIEWER_WAIVER_SCHEMA) {
+    return "unexpected waiver schema";
+  }
+  if (typeof p.image_sha256 !== "string" || !HEX64_RE.test(p.image_sha256)) {
+    return "image_sha256 must be 64 lowercase hex chars";
+  }
+  if (typeof p.statement_id !== "string" || !HEX64_RE.test(p.statement_id)) {
+    return "statement_id must be 64 lowercase hex chars";
+  }
+  if (typeof p.range_id !== "string" || p.range_id.trim().length === 0) {
+    return "range_id must be a non-empty string";
+  }
+  if (typeof p.axis !== "string" || p.axis.trim().length === 0) {
+    return "axis must be a non-empty string";
+  }
+  if (typeof p.code !== "string" || p.code.trim().length === 0) {
+    return "code must be a non-empty string";
+  }
+  if (typeof p.reason !== "string" || p.reason.trim().length === 0) {
+    return "reason must be a non-empty string";
+  }
+  if (typeof p.reviewer_key_id !== "string" || p.reviewer_key_id.trim().length === 0) {
+    return "reviewer_key_id must be a non-empty string";
+  }
+  if (typeof p.expires_utc !== "string" || parseStrictIsoUtcMs(p.expires_utc) === null) {
     return "expires_utc must be a valid calendar ISO-8601 UTC timestamp";
   }
   return null;
@@ -133,8 +152,18 @@ export function verifyReviewerWaiver(
   if (shapeErr !== null) {
     return { ok: false, code: "waiver-schema-invalid", message: shapeErr };
   }
-  if (!HEX64_RE.test(opts.expected_image_sha256) || !HEX64_RE.test(opts.expected_statement_id)) {
-    return { ok: false, code: "waiver-schema-invalid", message: "expected digests must be 64 lowercase hex chars" };
+  if (
+    opts === null ||
+    typeof opts !== "object" ||
+    typeof opts.expected_image_sha256 !== "string" ||
+    typeof opts.expected_statement_id !== "string" ||
+    typeof opts.now_utc !== "string" ||
+    opts.trusted_keys === null ||
+    typeof opts.trusted_keys !== "object" ||
+    !HEX64_RE.test(opts.expected_image_sha256) ||
+    !HEX64_RE.test(opts.expected_statement_id)
+  ) {
+    return { ok: false, code: "waiver-schema-invalid", message: "expected digests, clock, and trusted_keys must be valid" };
   }
   if (waiver.signature_alg !== "ed25519") {
     return { ok: false, code: "waiver-schema-invalid", message: "unsupported signature_alg" };
