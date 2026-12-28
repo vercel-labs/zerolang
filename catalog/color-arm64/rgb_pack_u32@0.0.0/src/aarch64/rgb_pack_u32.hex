@@ -1,0 +1,7 @@
+; color-arm64/rgb_pack_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = r (0..255), x1 = g (0..255), x2 = b (0..255) -> x0 = opaque 0xFFRRGGBB u32
+0000: 03 e0 bf 52  ; movz w3, #0xff00, lsl #16
+0004: 63 40 00 2a  ; orr w3, w3, w0, lsl #16
+0008: 63 20 01 2a  ; orr w3, w3, w1, lsl #8
+000c: 60 00 02 2a  ; orr w0, w3, w2
+0010: c0 03 5f d6  ; ret
