@@ -1,0 +1,9 @@
+; tls-arm64/alert_level_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = lvl (0..255) -> x0 = 1 if valid TLS AlertLevel (1=warning, 2=fatal), else 0
+0000: 01 04 00 51  ; sub w1, w0, #1
+0004: 3f 04 00 71  ; cmp w1, #1
+0008: 68 00 00 54  ; b.hi ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

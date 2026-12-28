@@ -1,0 +1,24 @@
+; tls-arm64/record_payload_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = TLS record payload length (0..18432) for valid 5-byte TLS record header, or -1
+0000: 3f 14 00 f1  ; cmp x1, #5
+0004: 63 02 00 54  ; b.lo fail
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 42 50 00 51  ; sub w2, w2, #20
+0010: 5f 10 00 71  ; cmp w2, #4
+0014: e8 01 00 54  ; b.hi fail
+0018: 02 04 40 39  ; ldrb w2, [x0, #1]
+001c: 5f 0c 00 71  ; cmp w2, #3
+0020: 81 01 00 54  ; b.ne fail
+0024: 02 08 40 39  ; ldrb w2, [x0, #2]
+0028: 5f 10 00 71  ; cmp w2, #4
+002c: 28 01 00 54  ; b.hi fail
+0030: 02 0c 40 39  ; ldrb w2, [x0, #3]
+0034: 03 10 40 39  ; ldrb w3, [x0, #4]
+0038: 62 20 02 2a  ; orr w2, w3, w2, lsl #8
+003c: 03 00 89 d2  ; movz x3, #0x4800
+0040: 5f 00 03 eb  ; cmp x2, x3
+0044: 68 00 00 54  ; b.hi fail
+0048: e0 03 02 aa  ; mov x0, x2
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 92  ; fail: movn x0, #0
+0054: c0 03 5f d6  ; ret

@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "hello_req_0_rejected",
+      "params": {
+        "ht": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "client_hello_1",
+      "params": {
+        "ht": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "server_hello_2",
+      "params": {
+        "ht": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dtls_verify_3_rejected",
+      "params": {
+        "ht": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "enc_ext_8",
+      "params": {
+        "ht": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cert_11",
+      "params": {
+        "ht": 11
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "finished_20",
+      "params": {
+        "ht": 20
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "key_update_24",
+      "params": {
+        "ht": 24
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "above_25",
+      "params": {
+        "ht": 25
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

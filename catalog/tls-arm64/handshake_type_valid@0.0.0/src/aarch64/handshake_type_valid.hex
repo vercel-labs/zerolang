@@ -1,0 +1,11 @@
+; tls-arm64/handshake_type_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ht (0..255) -> x0 = 1 if standard RFC 5246/8446 TLS HandshakeType ({1,2,4,8,11..16,20,24}), else 0
+0000: 1f 60 00 71  ; cmp w0, #24
+0004: c8 00 00 54  ; b.hi ret0
+0008: c1 22 9f 52  ; movz w1, #0xf916
+000c: 21 22 a0 72  ; movk w1, #0x0111, lsl #16
+0010: 21 24 c0 1a  ; lsr w1, w1, w0
+0014: 20 00 00 12  ; and w0, w1, #1
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 d2  ; ret0: movz x0, #0
+0020: c0 03 5f d6  ; ret
