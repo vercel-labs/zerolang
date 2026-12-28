@@ -1217,7 +1217,7 @@ test("verifyWriteSafety enforces mandatory ptr_r host input buffer bounds on x86
   x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(0)));
   const rArgvOob = verifyWriteSafety({ isa: "x86_64", bytes: x64ArgvOob, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArgvOob.ok, false);
-  if (!rArgvOob.ok) assert.equal(rArgvOob.code, "core-unproved-host-buffer");
+  if (!rArgvOob.ok) assert.equal(rArgvOob.code, "core-unproved-read");
 
   // 8. x86-64 negative: stack read overlapping saved return slot [0, 8)
   const x64StackOob: number[] = [
@@ -1412,7 +1412,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   x64CrossStr.push(...x64Call(x64CrossStr.length, slotOffset(0)));
   const rX64Cross = verifyWriteSafety({ isa: "x86_64", bytes: x64CrossStr, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rX64Cross.ok, false);
-  if (!rX64Cross.ok) assert.equal(rX64Cross.code, "core-unproved-host-buffer");
+  if (!rX64Cross.ok) assert.equal(rX64Cross.code, "core-unproved-read");
 
   // 2. AArch64 negative: cross-string `ldrb` + `cbz` using x11 scanned on argv[0] against argv[1].
   const armCrossStr = [
@@ -1438,7 +1438,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   ];
   const rArmCross = verifyWriteSafety({ isa: "aarch64", bytes: armCrossStr, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArmCross.ok, false);
-  if (!rArmCross.ok) assert.equal(rArmCross.code, "core-unproved-host-buffer");
+  if (!rArmCross.ok) assert.equal(rArmCross.code, "core-unproved-read");
 
   // 3. AArch64 negative: spill `cstr_byte` loaded at index 0 to `[sp]`, advance index to 1, reload
   //    stale `cstr_byte` from `[sp]`, and branch `cbz` to falsely certify advancing to index 2.
@@ -1471,7 +1471,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   ];
   const rArmSpill = verifyWriteSafety({ isa: "aarch64", bytes: armSpilledCstrByte, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArmSpill.ok, false);
-  if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-host-buffer");
+  if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-read");
 });
 
 test("security review: x64 memory-address register compares never refine TOP into forged store bounds", () => {
@@ -1487,7 +1487,7 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rCmpMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpMemImm, allowedHostSlots: [] });
   assert.equal(rCmpMem.ok, false, "cmp qword [rax], 16 must NOT refine TOP register rax");
-  if (!rCmpMem.ok) assert.equal(rCmpMem.code, "core-unproved-store");
+  if (!rCmpMem.ok) assert.equal(rCmpMem.code, "core-unproved-read");
 
   // 2. `test qword [rax], rax; js .done; cmp rax, 16; jge .done; mov byte [rcx + rax], 0; .done: ret`
   //    Tests `(*rax) & rax`, NOT `rax & rax`; must NOT refine `rax >= 0`.
@@ -1503,7 +1503,7 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rTestMem = verifyWriteSafety({ isa: "x86_64", bytes: testMemReg, allowedHostSlots: [] });
   assert.equal(rTestMem.ok, false, "test qword [rax], rax must NOT refine TOP register rax >= 0");
-  if (!rTestMem.ok) assert.equal(rTestMem.code, "core-unproved-store");
+  if (!rTestMem.ok) assert.equal(rTestMem.code, "core-unproved-read");
 
   // 3. `mov edx, 16; cmp rax, qword [rdx]; jae .done; mov byte [rcx + rax], 0; .done: ret`
   //    Compares `rax` against `*rdx`, NOT `rdx = 16`; must NOT refine `rax` to [0, 15].
@@ -1518,5 +1518,5 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rCmpRegMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpRegMem, allowedHostSlots: [] });
   assert.equal(rCmpRegMem.ok, false, "cmp rax, qword [rdx] must NOT refine TOP register rax using address-reg rdx const");
-  if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-store");
+  if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-read");
 });

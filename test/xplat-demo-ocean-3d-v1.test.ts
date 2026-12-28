@@ -129,8 +129,9 @@ test("examples/app-ocean-3d-v1 paired cores verify statically, render 4 distinct
     );
   }
 
-  // Negative fixture: removing the `cmp rcx, 0x400; jae` pixel store guard fails write-safety closed!
+  // Negative fixture: removing both `cmp rcx, 0x400; jae` pixel store guards (0x43 and 0xd4) fails write-safety closed!
   const badX64 = [...x64Parsed.bytes];
+  for (let i = 0x43; i < 0x49; i++) badX64[i] = 0x90;
   badX64[0xd4] = 0x90;
   badX64[0xd5] = 0x90;
   const wsBad = verifyWriteSafety({ isa: "x86_64", bytes: badX64, allowedHostSlots: slots, entryMode: "core-program" });

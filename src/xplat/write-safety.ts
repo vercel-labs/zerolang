@@ -30,6 +30,7 @@ import { profileById } from "../verify/isa-profile.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 
 import {
+  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_CONTEXT_LAYOUT,
   XPLAT_112K_LAYOUT,
   resolveAllowedHostSlots,
@@ -81,6 +82,9 @@ export type AbsVal =
   | { readonly kind: "cstr_bound"; readonly strId: number }
   | { readonly kind: "cstr_lt"; readonly strId: number }
   | { readonly kind: "cstr_byte"; readonly strId: number; readonly idxReg: string }
+  | { readonly kind: "cstr_ptr_lt"; readonly strId: number }
+  | { readonly kind: "table_count"; readonly table: "argv" | "envp" }
+  | { readonly kind: "table_idx"; readonly table: "argv" | "envp" }
   | { readonly kind: "undef" }
   | { readonly kind: "top" };
 
@@ -259,13 +263,48 @@ function valEquals(a: AbsVal, b: AbsVal): boolean {
   if (a.kind === "cstr_byte" && b.kind === "cstr_byte") {
     return a.strId === b.strId && a.idxReg === b.idxReg;
   }
+  if (a.kind === "cstr_ptr_lt" && b.kind === "cstr_ptr_lt") return a.strId === b.strId;
+  if (a.kind === "table_count" && b.kind === "table_count") return a.table === b.table;
+  if (a.kind === "table_idx" && b.kind === "table_idx") return a.table === b.table;
   return true;
+}
+
+function cursorAllocId(id: number): number {
+  return id < 0 ? id : -(id + 1000);
+}
+
+function sameArgvStrFamily(a: number, b: number): boolean {
+  return cursorAllocId(a) === cursorAllocId(b);
 }
 
 function joinVal(a: AbsVal, b: AbsVal): AbsVal {
   if (valEquals(a, b)) return a;
   if (a.kind === "top" || b.kind === "top") return VAL_TOP;
   if (a.kind === "undef" || b.kind === "undef") return VAL_UNDEF;
+  if (a.kind === "cstr_ptr_lt" && b.kind === "ptr" && b.region === "argv_str" && b.lo === 0 && b.hi === 0 && sameArgvStrFamily(a.strId, b.allocId)) {
+    const id = a.strId < 0 || b.allocId < 0 ? cursorAllocId(b.allocId) : b.allocId;
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: id };
+  }
+  if (b.kind === "cstr_ptr_lt" && a.kind === "ptr" && a.region === "argv_str" && a.lo === 0 && a.hi === 0 && sameArgvStrFamily(b.strId, a.allocId)) {
+    const id = b.strId < 0 || a.allocId < 0 ? cursorAllocId(a.allocId) : a.allocId;
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: id };
+  }
+  if (
+    a.kind === "ptr" && b.kind === "ptr" &&
+    a.region === "argv_str" && b.region === "argv_str" &&
+    a.lo === 0 && a.hi === 0 && b.lo === 0 && b.hi === 0 &&
+    sameArgvStrFamily(a.allocId, b.allocId)
+  ) {
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: cursorAllocId(a.allocId) };
+  }
+  if (a.kind === "table_count" && b.kind === "table_count" && a.table === b.table) return a;
+  if (a.kind === "table_idx" && b.kind === "table_idx" && a.table === b.table) return a;
+  if (
+    (a.kind === "table_idx" && ((b.kind === "const" && b.value >= 0) || (b.kind === "interval" && b.lo >= 0))) ||
+    (b.kind === "table_idx" && ((a.kind === "const" && a.value >= 0) || (a.kind === "interval" && a.lo >= 0)))
+  ) {
+    return { kind: "interval", lo: 0, hi: INF };
+  }
   // Inductive C-string bound joins: 0 <= 0 <= strlen(id), and (< strlen(id)) => (<= strlen(id)).
   if (
     (a.kind === "cstr_bound" || a.kind === "cstr_lt") &&
@@ -330,6 +369,12 @@ function widenVal(prev: AbsVal, next: AbsVal): AbsVal {
 function addOffset(v: AbsVal, deltaLo: number, deltaHi: number): AbsVal {
   if (v.kind === "cstr_lt" && deltaLo === 1 && deltaHi === 1) {
     return { kind: "cstr_bound", strId: v.strId };
+  }
+  if (v.kind === "cstr_ptr_lt" && deltaLo === 1 && deltaHi === 1) {
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: cursorAllocId(v.strId) };
+  }
+  if (v.kind === "table_idx" && deltaLo >= 0) {
+    return { kind: "interval", lo: clampLo(deltaLo), hi: INF };
   }
   if (v.kind === "const") {
     const lo = clampLo(v.value + deltaLo);
@@ -428,6 +473,7 @@ function shlByConstAbsVal(v: AbsVal, shift: number): AbsVal {
 function isSubVal(sub: AbsVal, sup: AbsVal): boolean {
   if (valEquals(sub, sup)) return true;
   if (sup.kind === "top") return true;
+  if (sup.kind === "undef") return sub.kind !== "top";
   if (sub.kind === "undef") return false;
   if (sub.kind === "const" && sup.kind === "interval") {
     return sub.value >= sup.lo && sub.value <= sup.hi;
@@ -441,14 +487,45 @@ function isSubVal(sub: AbsVal, sup: AbsVal): boolean {
   if (sub.kind === "alloc_result" && sup.kind === "alloc_result" && sub.allocId === sup.allocId) {
     return sub.minSize >= sup.minSize;
   }
+  if (
+    sub.kind === "ptr" && sup.kind === "ptr" &&
+    sub.region === "argv_str" && sup.region === "argv_str" &&
+    sub.lo === 0 && sub.hi === 0 && sup.lo === 0 && sup.hi === 0 &&
+    sup.allocId < 0 && sameArgvStrFamily(sub.allocId, sup.allocId)
+  ) {
+    return true;
+  }
+  if (
+    sub.kind === "cstr_ptr_lt" &&
+    sup.kind === "ptr" &&
+    sup.region === "argv_str" &&
+    sup.lo === 0 &&
+    sup.hi === 0 &&
+    (sub.strId === sup.allocId || (sup.allocId < 0 && sameArgvStrFamily(sub.strId, sup.allocId)))
+  ) {
+    return true;
+  }
+  if ((sub.kind === "cstr_lt" && sup.kind === "cstr_bound" && sub.strId === sup.strId) || (sub.kind === "const" && sub.value === 0 && sup.kind === "cstr_bound")) {
+    return true;
+  }
+  if (sub.kind === "table_idx" && sup.kind === "interval" && sup.lo <= 0 && sup.hi === INF) {
+    return true;
+  }
   return false;
 }
 
 type CmpFact = {
   readonly reg: string;
   readonly rhsConst: number | null;
+  readonly rhsHiBound: number | null;
+  readonly rhsNonNeg: boolean;
+  readonly rhsTableCount: "argv" | "envp" | null;
   readonly isTestSelf: boolean;
   readonly cstrStrId: number;
+  readonly cstrPtrStrId: number;
+  readonly cstrPtrMode: "nul_test" | "shifted_range" | null;
+  readonly cmpArgcConst: number | null;
+  readonly sub32NsHi: number | null;
 };
 
 const CORE_BASE_VA = 0x4000;
@@ -467,8 +544,50 @@ const HOST_RET_BOUNDED_BY_ARG: ReadonlyMap<number, number> = new Map<number, num
   [32, 2], // host_poll_wait(ph, out, max, timeout_ms)
 ]);
 
-function makeCmpFact(reg: string, rhsConst: number | null, isTestSelf: boolean, cstrStrId: number = -1): CmpFact {
-  return { reg, rhsConst, isTestSelf, cstrStrId };
+function makeCmpFact(
+  reg: string,
+  rhsConst: number | null,
+  isTestSelf: boolean,
+  cstrStrId: number = -1,
+  rhsTableCount: "argv" | "envp" | null = null,
+  cstrPtrStrId: number = -1,
+  cmpArgcConst: number | null = null,
+  sub32NsHi: number | null = null,
+  rhsHiBound: number | null = null,
+  rhsNonNeg: boolean = false,
+  cstrPtrMode: "nul_test" | "shifted_range" | null = null,
+): CmpFact {
+  return {
+    reg,
+    rhsConst,
+    rhsHiBound,
+    rhsNonNeg,
+    rhsTableCount,
+    isTestSelf,
+    cstrStrId,
+    cstrPtrStrId,
+    cstrPtrMode,
+    cmpArgcConst,
+    sub32NsHi,
+  };
+}
+
+function cmpFactEquals(ac: CmpFact | null, bc: CmpFact | null): boolean {
+  if (ac === null && bc === null) return true;
+  if (ac === null || bc === null) return false;
+  return (
+    ac.reg === bc.reg &&
+    ac.rhsConst === bc.rhsConst &&
+    ac.rhsHiBound === bc.rhsHiBound &&
+    ac.rhsNonNeg === bc.rhsNonNeg &&
+    ac.rhsTableCount === bc.rhsTableCount &&
+    ac.isTestSelf === bc.isTestSelf &&
+    ac.cstrStrId === bc.cstrStrId &&
+    ac.cstrPtrStrId === bc.cstrPtrStrId &&
+    ac.cstrPtrMode === bc.cstrPtrMode &&
+    ac.cmpArgcConst === bc.cmpArgcConst &&
+    ac.sub32NsHi === bc.sub32NsHi
+  );
 }
 
 function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
@@ -476,17 +595,32 @@ function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
 }
 
 function degradeForStackSpill(val: AbsVal): AbsVal {
-  return val.kind === "cstr_byte" ? { kind: "interval", lo: 0, hi: 255 } : val;
+  if (val.kind === "cstr_byte") return { kind: "interval", lo: 0, hi: 255 };
+  if (val.kind === "cstr_ptr_lt") return VAL_TOP;
+  return val;
+}
+
+function cstrByteDependsOnReg(idxReg: string, targetReg: string): boolean {
+  if (idxReg === targetReg) return true;
+  if (idxReg.startsWith("__ptr__:")) {
+    return idxReg.slice("__ptr__:".length) === targetReg;
+  }
+  if (idxReg.startsWith("__ptr_sub__:")) {
+    const rest = idxReg.slice("__ptr_sub__:".length);
+    const sep = rest.indexOf(":");
+    return (sep >= 0 ? rest.slice(0, sep) : rest) === targetReg;
+  }
+  return false;
 }
 
 function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   for (const [rk, rv] of state.regs) {
-    if (rv.kind === "cstr_byte" && rv.idxReg === idxReg) {
+    if (rv.kind === "cstr_byte" && cstrByteDependsOnReg(rv.idxReg, idxReg)) {
       state.regs.set(rk, VAL_TOP);
     }
   }
   for (const [sk, sv] of state.stackVals) {
-    if (sv.kind === "cstr_byte" && sv.idxReg === idxReg) {
+    if (sv.kind === "cstr_byte" && cstrByteDependsOnReg(sv.idxReg, idxReg)) {
       state.stackVals.set(sk, VAL_TOP);
     }
   }
@@ -524,6 +658,7 @@ type WsState = {
   readonly callerStackSlices: Map<number, SafeSlice>;
   /** Definite initialized stack byte offsets relative to entry SP (INTERSECTION at joins, for strictReadSafety). */
   readonly initStackBytes: Set<number>;
+  minArgc: number;
   cmpFact: CmpFact | null;
 };
 
@@ -537,6 +672,7 @@ function cloneState(s: WsState): WsState {
     liveAllocs: new Map<number, number>(s.liveAllocs),
     callerStackSlices: new Map<number, SafeSlice>(s.callerStackSlices),
     initStackBytes: new Set<number>(s.initStackBytes),
+    minArgc: s.minArgc,
     cmpFact: s.cmpFact,
   };
 }
@@ -584,11 +720,8 @@ function stateEquals(a: WsState, b: WsState): boolean {
   for (const off of a.initStackBytes) {
     if (!b.initStackBytes.has(off)) return false;
   }
-  const ac = a.cmpFact;
-  const bc = b.cmpFact;
-  if (ac === null && bc === null) return true;
-  if (ac === null || bc === null) return false;
-  return ac.reg === bc.reg && ac.rhsConst === bc.rhsConst && ac.isTestSelf === bc.isTestSelf && ac.cstrStrId === bc.cstrStrId;
+  if (a.minArgc !== b.minArgc) return false;
+  return cmpFactEquals(a.cmpFact, b.cmpFact);
 }
 
 /** Returns true iff `sub` is subsumed by `sup` (`sub <= sup`), certifying a valid inductive post-fixpoint. */
@@ -624,12 +757,9 @@ function isSubState(sub: WsState, sup: WsState): boolean {
   for (const off of sup.initStackBytes) {
     if (!sub.initStackBytes.has(off)) return false;
   }
-  if (sup.cmpFact !== null) {
-    const ac = sub.cmpFact;
-    const bc = sup.cmpFact;
-    if (ac === null || ac.reg !== bc.reg || ac.rhsConst !== bc.rhsConst || ac.isTestSelf !== bc.isTestSelf || ac.cstrStrId !== bc.cstrStrId) {
-      return false;
-    }
+  if (sub.minArgc < sup.minArgc) return false;
+  if (sup.cmpFact !== null && !cmpFactEquals(sub.cmpFact, sup.cmpFact)) {
+    return false;
   }
   return true;
 }
@@ -705,15 +835,8 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     if (incoming.initStackBytes.has(off)) initStackBytes.add(off);
   }
 
-  const cmpFact =
-    prev.cmpFact !== null &&
-    incoming.cmpFact !== null &&
-    prev.cmpFact.reg === incoming.cmpFact.reg &&
-    prev.cmpFact.rhsConst === incoming.cmpFact.rhsConst &&
-    prev.cmpFact.isTestSelf === incoming.cmpFact.isTestSelf &&
-    prev.cmpFact.cstrStrId === incoming.cmpFact.cstrStrId
-      ? prev.cmpFact
-      : null;
+  const cmpFact = prev.cmpFact !== null && cmpFactEquals(prev.cmpFact, incoming.cmpFact) ? prev.cmpFact : null;
+  const minArgc = Math.min(prev.minArgc, incoming.minArgc);
 
   return {
     regs,
@@ -724,6 +847,7 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     liveAllocs,
     callerStackSlices,
     initStackBytes,
+    minArgc,
     cmpFact,
   };
 }
@@ -944,11 +1068,11 @@ function checkReadableRange(
     }
     if (lenVal !== null) {
       if (lenVal.kind === "const" && lenVal.value === 0) return { ok: true };
-      if ((lenVal.kind === "cstr_bound" || lenVal.kind === "cstr_lt") && lenVal.strId === addr.allocId) {
+      if (addr.allocId >= 0 && (lenVal.kind === "cstr_bound" || lenVal.kind === "cstr_lt") && lenVal.strId === addr.allocId) {
         return { ok: true };
       }
     }
-    return { ok: false, reason: "argv string read requires a proved NUL-terminated scan length matching the same argv string" };
+    return { ok: false, reason: "argv string read requires a proved NUL-terminated scan length matching the same argv string base" };
   }
   if (!Number.isFinite(byteWidth) || byteWidth < 0 || byteWidth > MAX_TRACKED_INT) {
     return { ok: false, reason: `unbounded or negative read width (${String(byteWidth)})` };
@@ -1336,8 +1460,6 @@ function topologicalSortEntries(
 function refineOnBranch(state: WsState, cond: string | null, taken: boolean): WsState {
   if (state.cmpFact === null || cond === null) return state;
   const fact = state.cmpFact;
-  const cur = state.regs.get(fact.reg);
-  if (cur === undefined) return state;
 
   const invertCond = (c: string): string => {
     if (c === "e" || c === "eq" || c === "z") return "ne";
@@ -1356,6 +1478,74 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   };
 
   const eff = taken ? cond : invertCond(cond);
+
+  // Refine `cmp qword [context + argcOffset], K` on >= / > / == branches (independent of register lookup).
+  if (fact.cmpArgcConst !== null) {
+    const k = fact.cmpArgcConst;
+    if (k >= 0 && k <= MAX_TRACKED_INT) {
+      let minVal = state.minArgc;
+      if (eff === "ge" || eff === "ae" || eff === "hs" || eff === "e" || eff === "eq" || eff === "z") {
+        minVal = Math.max(minVal, k);
+      } else if (eff === "g" || eff === "gt" || eff === "a" || eff === "hi") {
+        minVal = Math.max(minVal, k + 1);
+      }
+      if (minVal > state.minArgc) {
+        const next = cloneState(state);
+        next.minArgc = minVal;
+        return next;
+      }
+    }
+    return state;
+  }
+
+  const cur = state.regs.get(fact.reg);
+  if (cur === undefined) return state;
+
+  // Refine cursor-based C-string pointer with strictly separated branch-condition whitelists:
+  // - `nul_test` (`cmp byte [ptr], 0`): ONLY `ne`/`nz` proves `byte != 0` (before terminator).
+  // - `shifted_range` (`sub r, subImm; cmp r, imm` with `0 < subImm && subImm + imm <= 255`):
+  //   ONLY unsigned `<=`/`<` (`be`/`ls`/`na`/`b`/`lo`/`c`/`nae`) proves `byte in [subImm, subImm+imm]`, hence `byte != 0`.
+  if (fact.cstrPtrMode !== null) {
+    if (cur.kind === "ptr" && cur.region === "argv_str" && cur.lo === 0 && cur.hi === 0 && cur.allocId === fact.cstrPtrStrId) {
+      const condMatches =
+        fact.cstrPtrMode === "nul_test"
+          ? eff === "ne" || eff === "nz"
+          : eff === "be" || eff === "ls" || eff === "na" || eff === "b" || eff === "lo" || eff === "c" || eff === "nae";
+      if (condMatches) {
+        const next = cloneState(state);
+        next.regs.set(fact.reg, { kind: "cstr_ptr_lt", strId: fact.cstrPtrStrId });
+        return next;
+      }
+    }
+    return state;
+  }
+
+  // Refine 32-bit `sub r32, imm` + `jns`/`b.ge` when prior value was in [0, 0x7fffffff].
+  if (fact.sub32NsHi !== null) {
+    if (eff === "ns" || eff === "pl" || eff === "ge" || eff === "g" || eff === "gt") {
+      const next = cloneState(state);
+      next.regs.set(fact.reg, { kind: "interval", lo: 0, hi: fact.sub32NsHi });
+      return next;
+    }
+    return state;
+  }
+
+  // Refine unsigned `< argc` / `< envc` branch into a proved `table_idx`.
+  if (fact.rhsTableCount !== null) {
+    if (
+      !fact.isTestSelf &&
+      (eff === "b" || eff === "lo" || eff === "c" || eff === "nae" || eff === "l" || eff === "lt" || eff === "nge")
+    ) {
+      const b = valBounds(cur);
+      const isSigned = eff === "l" || eff === "lt" || eff === "nge";
+      if (!isSigned || (b !== null && b.lo >= 0)) {
+        const next = cloneState(state);
+        next.regs.set(fact.reg, { kind: "table_idx", table: fact.rhsTableCount });
+        return next;
+      }
+    }
+    return state;
+  }
 
   // Refine NUL-terminated C-string index on `cmp byte [argv_str + idx], 0` branches.
   if (fact.cstrStrId >= 0) {
@@ -1383,6 +1573,60 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
       const next = cloneState(state);
       next.regs.set(fact.reg, { kind: "ptr", region: "alloc", lo: 0, hi: 0, allocId: cur.allocId });
       return next;
+    }
+    return state;
+  }
+
+  // Refine `cmp reg(table_count("argv")), K` on >= / > / == branches.
+  if (cur.kind === "table_count" && cur.table === "argv" && fact.rhsConst !== null) {
+    const k = fact.rhsConst;
+    if (k >= 0 && k <= MAX_TRACKED_INT) {
+      let minVal = state.minArgc;
+      if (eff === "ge" || eff === "ae" || eff === "hs" || eff === "e" || eff === "eq" || eff === "z") {
+        minVal = Math.max(minVal, k);
+      } else if (eff === "g" || eff === "gt" || eff === "a" || eff === "hi") {
+        minVal = Math.max(minVal, k + 1);
+      }
+      if (minVal > state.minArgc) {
+        const next = cloneState(state);
+        next.minArgc = minVal;
+        return next;
+      }
+    }
+    return state;
+  }
+
+  // Refine `cmp reg, rhsReg` when `rhsReg` has a proved finite upper bound `rhsHiBound`.
+  // Unsigned `<`/`<=` is sound ONLY when `rhs` is also proven non-negative (`fact.rhsNonNeg`),
+  // because a negative signed RHS (e.g. failed `host_read` returning -1) wraps to >= 2^63 unsigned!
+  if (fact.rhsConst === null && fact.rhsHiBound !== null) {
+    const k = fact.rhsHiBound;
+    if (!fact.isTestSelf && Number.isFinite(k) && k >= -MAX_TRACKED_INT && k <= MAX_TRACKED_INT) {
+      const b = cur.kind === "top" ? { lo: NEG_INF, hi: INF } : valBounds(cur);
+      if (b !== null) {
+        let lo = b.lo;
+        let hi = b.hi;
+        if (eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
+          if (!fact.rhsNonNeg || k < 0) return state;
+          lo = Math.max(lo, 0);
+          hi = Math.min(hi, k - 1);
+        } else if (eff === "be" || eff === "ls" || eff === "na") {
+          if (!fact.rhsNonNeg || k < 0) return state;
+          lo = Math.max(lo, 0);
+          hi = Math.min(hi, k);
+        } else if (eff === "l" || eff === "lt" || eff === "nge") {
+          hi = Math.min(hi, k - 1);
+        } else if (eff === "le" || eff === "ng") {
+          hi = Math.min(hi, k);
+        } else {
+          return state;
+        }
+        if (lo <= hi && !(lo === NEG_INF && hi === INF)) {
+          const next = cloneState(state);
+          next.regs.set(fact.reg, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
+          return next;
+        }
+      }
     }
     return state;
   }
@@ -1415,6 +1659,10 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   } else if (eff === "e" || eff === "eq" || eff === "z") {
     lo = Math.max(lo, k);
     hi = Math.min(hi, k);
+  } else if (eff === "ne" || eff === "nz") {
+    if (lo === k) lo = k + 1;
+    else if (hi === k) hi = k - 1;
+    else return state;
   } else if (eff === "ns" || eff === "pl") {
     // Sign flag (`SF`/`N`) reflects `reg`'s own sign ONLY after `test reg, reg` or `cmp reg, 0`;
     // after `cmp reg, K` with K != 0, `SF` is the sign of `(reg - K) mod 2^64` and proves NO bound on `reg`.
@@ -1512,12 +1760,15 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
 export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyResult {
   const isa = opts.isa;
   const strictReadSafety = opts.strictReadSafety === true;
+  const spatialReadSafety = true;
   const isAppV1 = hasAppV1Profile(opts.activeProfiles);
   const contextBytes =
     opts.contextBytes ??
     (isAppV1
       ? HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes
-      : HOST_CONTEXT_LAYOUT.sizeBytes);
+      : strictReadSafety
+        ? HOST_CONTEXT_LAYOUT.sizeBytes
+        : HOST_CONTEXT_EXTENSION_RESERVE_BYTES);
   const actualRodataBytes =
     opts.rodataLimitBytes ??
     opts.actualRodataBytes ??
@@ -1755,6 +2006,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       liveAllocs: initLiveAllocs,
       callerStackSlices: initCallerSlices,
       initStackBytes: new Set<number>(),
+      minArgc: 0,
       cmpFact: null,
     };
 
@@ -2417,18 +2669,18 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       if (isX64Push) {
         // Memory `push [reg]` / `push [rsp]` or immediate `push imm`: pushes a loaded/immediate value,
         // NEVER saves a callee-saved register or copies `reg`'s pointer provenance.
-        if (strictReadSafety && enforceChecks) {
+        if (spatialReadSafety && enforceChecks) {
           for (let m = 0; m < insn.memAccess.length; m++) {
             const ma = insn.memAccess[m]!;
             if (ma.kind === "read" || ma.kind === "readwrite") {
               totalReadsChecked += 1;
               const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
-              const rChk = checkReadableRange(rAddr, ma.width, null, curDepth, state.savedSlots, state.liveAllocs, makeReadCtx(true, true));
+              const rChk = checkReadableRange(rAddr, ma.width, null, curDepth, state.savedSlots, state.liveAllocs, makeReadCtx(true, strictReadSafety));
               if (!rChk.ok) {
                 return fail(
                   rChk.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
                   insn.offset,
-                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed strict read safety: ${rChk.reason}`,
+                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed read safety: ${rChk.reason}`,
                 );
               }
             }
@@ -2445,7 +2697,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
       // Strict read check for EVERY x86-64 POP form (register POP AND memory POP):
       // POP always reads 8 bytes from [rsp, rsp + 8) = [-curDepth, -curDepth + 8) BEFORE incrementing RSP.
-      if (isX64Pop && strictReadSafety && enforceChecks) {
+      if (isX64Pop && spatialReadSafety && enforceChecks) {
         totalReadsChecked += 1;
         if (curDepth < 8) {
           return fail(
@@ -2465,7 +2717,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             curDepth,
             state.savedSlots,
             state.liveAllocs,
-            makeReadCtx(false, true),
+            makeReadCtx(false, strictReadSafety),
           );
           if (!pChk.ok) {
             return fail(
@@ -2711,7 +2963,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         return finalizeStep(next);
       }
       if (
-        strictReadSafety &&
+        spatialReadSafety &&
         enforceChecks &&
         isa === "x86_64" &&
         insn.opClass === "bittest" &&
@@ -2729,7 +2981,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       // Strict full read safety (when enabled): check EVERY explicit/implicit memory read including RMW!
       // `lea` is a pure address calculation (never dereferences memory), and x86-64 `pop`'s
       // implicit pre-increment `[rsp, rsp + 8)` source read was already checked above.
-      if (strictReadSafety && enforceChecks && insn.opName !== "lea") {
+      if (spatialReadSafety && enforceChecks && insn.opName !== "lea") {
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
           if (isX64Pop && ma.kind === "read") continue;
@@ -2755,19 +3007,41 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               rodataEndVa,
               ma.indexSigned32 === true,
             );
-            // Allow proved NUL-scan byte reads `[argv_str(id) + idx]` where `idx` is `Const(0)` or `cstr_bound(id)`.
+            // Allow proved NUL-scan byte reads `[argv_str(id) + idx]`, `[argv_str_cursor]`,
+            // and proved `argv_table`/`envp_table` pointer loads (`idx < argc` / `k < minArgc`).
             const isValidArgvScanByte =
               ma.width === 1 &&
               ma.base !== null &&
-              ma.index !== null &&
-              ma.scale === 1 &&
               ma.disp === 0 &&
               (() => {
                 const bv = getReg(state, isa, ma.base!, curDepth);
-                const iv = getReg(state, isa, ma.index!, curDepth);
-                return bv.kind === "ptr" && bv.region === "argv_str" && bv.lo === 0 && bv.hi === 0 && isValidCstrScanIdx(iv, bv.allocId);
+                if (bv.kind === "cstr_ptr_lt" && ma.index === null) return true;
+                if (bv.kind === "ptr" && bv.region === "argv_str" && bv.lo === 0 && bv.hi === 0) {
+                  if (ma.index === null) return true;
+                  if (bv.allocId >= 0 && ma.scale === 1) {
+                    const iv = getReg(state, isa, ma.index, curDepth);
+                    return isValidCstrScanIdx(iv, bv.allocId);
+                  }
+                }
+                return false;
               })();
-            if (!isValidArgvScanByte) {
+            const isValidArgvTableRead =
+              ma.width === 8 &&
+              ma.base !== null &&
+              (() => {
+                const bv = getReg(state, isa, ma.base!, curDepth);
+                if (bv.kind !== "ptr" || bv.region !== "argv_table" || bv.lo !== 0 || bv.hi !== 0) return false;
+                const tableKind: "argv" | "envp" = bv.allocId === -2 ? "envp" : "argv";
+                if (ma.index !== null && ma.scale === 8 && ma.disp === 0) {
+                  const iv = getReg(state, isa, ma.index, curDepth);
+                  return iv.kind === "table_idx" && iv.table === tableKind;
+                }
+                if (ma.index === null && tableKind === "argv" && ma.disp >= 0 && ma.disp % 8 === 0) {
+                  return ma.disp / 8 < state.minArgc;
+                }
+                return false;
+              })();
+            if (!isValidArgvScanByte && !isValidArgvTableRead) {
               const rChk = checkReadableRange(
                 rAddr,
                 ma.width,
@@ -2775,13 +3049,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 readCheckDepth,
                 state.savedSlots,
                 state.liveAllocs,
-                makeReadCtx(true, true),
+                makeReadCtx(true, strictReadSafety),
               );
               if (!rChk.ok) {
                 return fail(
                   rChk.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
                   insn.offset,
-                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed strict read safety: ${rChk.reason}`,
+                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed read safety: ${rChk.reason}`,
                 );
               }
             }
@@ -2882,6 +3156,46 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           insn.memAccess[0]!.kind === "read" &&
           insn.memAccess[0]!.width === 1 &&
           insn.memAccess[0]!.base !== null &&
+          insn.memAccess[0]!.index === null &&
+          insn.memAccess[0]!.disp === 0 &&
+          !insn.memAccess[0]!.ripRelative
+        ) {
+          const ma = insn.memAccess[0]!;
+          const baseReg = normReg(isa, ma.base!);
+          const baseVal = getReg(state, isa, ma.base!, curDepth);
+          if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
+            next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.allocId, null, null, null, false, "nul_test");
+          } else if (baseVal.kind === "cstr_ptr_lt") {
+            next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.strId, null, null, null, false, "nul_test");
+          } else {
+            next.cmpFact = null;
+          }
+        } else if (
+          isa === "x86_64" &&
+          op === "cmp" &&
+          insn.immediate !== null &&
+          insn.memAccess.length === 1 &&
+          insn.memAccess[0]!.kind === "read" &&
+          insn.memAccess[0]!.width === 8 &&
+          insn.memAccess[0]!.base !== null &&
+          insn.memAccess[0]!.index === null &&
+          !insn.memAccess[0]!.ripRelative
+        ) {
+          const ma = insn.memAccess[0]!;
+          const addr = evalMemAddr(isa, ma.base, null, 1, ma.disp, false, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, false);
+          if (addr.kind === "ptr" && addr.region === "context" && addr.lo === HOST_CONTEXT_LAYOUT.argcOffset && addr.hi === HOST_CONTEXT_LAYOUT.argcOffset) {
+            next.cmpFact = makeCmpFact("__argc__", null, false, -1, null, -1, insn.immediate);
+          } else {
+            next.cmpFact = null;
+          }
+        } else if (
+          isa === "x86_64" &&
+          op === "cmp" &&
+          insn.immediate === 0 &&
+          insn.memAccess.length === 1 &&
+          insn.memAccess[0]!.kind === "read" &&
+          insn.memAccess[0]!.width === 1 &&
+          insn.memAccess[0]!.base !== null &&
           insn.memAccess[0]!.index !== null &&
           insn.memAccess[0]!.scale === 1 &&
           insn.memAccess[0]!.disp === 0 &&
@@ -2924,7 +3238,40 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             next.cmpFact = makeCmpFact(r0, insn.immediate, false);
           } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
-            next.cmpFact = r1Val.kind === "const" ? makeCmpFact(r0, r1Val.value, false) : null;
+            if (r1Val.kind === "const") {
+              next.cmpFact = makeCmpFact(r0, r1Val.value, false);
+            } else if (r1Val.kind === "table_count") {
+              next.cmpFact = makeCmpFact(r0, null, false, -1, r1Val.table);
+            } else {
+              const r1b = valBounds(r1Val);
+              next.cmpFact =
+                r1b !== null && Number.isFinite(r1b.hi) && r1b.hi >= -MAX_TRACKED_INT && r1b.hi <= MAX_TRACKED_INT
+                  ? makeCmpFact(r0, null, false, -1, null, -1, null, null, r1b.hi, r1b.lo >= 0)
+                  : null;
+            }
+          } else {
+            next.cmpFact = null;
+          }
+        } else if (
+          isa === "x86_64" &&
+          op === "cmp" &&
+          insn.memAccess.length === 0 &&
+          insn.opWidth === 32 &&
+          insn.immediate !== null &&
+          insn.immediate >= 0 &&
+          insn.immediate < 0x30 &&
+          insn.readsRegs.length === 1
+        ) {
+          const rv = getReg(state, isa, insn.readsRegs[0]!, curDepth);
+          if (rv.kind === "cstr_byte" && rv.idxReg.startsWith("__ptr_sub__:")) {
+            const parts = rv.idxReg.split(":");
+            const ptrReg = parts[1]!;
+            const subImm = Number(parts[2]!);
+            if (subImm > 0 && subImm + insn.immediate <= 255) {
+              next.cmpFact = makeCmpFact(ptrReg, insn.immediate, false, -1, null, rv.strId, null, null, null, false, "shifted_range");
+            } else {
+              next.cmpFact = null;
+            }
           } else {
             next.cmpFact = null;
           }
@@ -2982,24 +3329,33 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const ma = insn.memAccess[0]!;
           const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
           if (
-            isa === "aarch64" &&
-            op === "ldrb" &&
-            ma.base !== null &&
-            ma.index !== null &&
-            ma.scale === 1 &&
-            ma.disp === 0
+            (isa === "aarch64" && op === "ldrb") ||
+            (isa === "x86_64" && op === "movzx" && ma.width === 1 && is32BitZeroExtX64)
           ) {
-            const baseVal = getReg(state, isa, ma.base, curDepth);
-            const idxReg = normReg(isa, ma.index);
-            const idxVal = getReg(state, isa, ma.index, curDepth);
-            if (
-              baseVal.kind === "ptr" &&
-              baseVal.region === "argv_str" &&
-              baseVal.lo === 0 &&
-              baseVal.hi === 0 &&
-              isValidCstrScanIdx(idxVal, baseVal.allocId)
-            ) {
-              next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.allocId, idxReg });
+            if (ma.base !== null && ma.disp === 0 && ma.index === null) {
+              const baseVal = getReg(state, isa, ma.base, curDepth);
+              if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
+                next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.allocId, idxReg: `__ptr__:${normReg(isa, ma.base)}` });
+              } else if (baseVal.kind === "cstr_ptr_lt") {
+                next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.strId, idxReg: `__ptr__:${normReg(isa, ma.base)}` });
+              } else {
+                next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
+              }
+            } else if (ma.base !== null && ma.index !== null && ma.scale === 1 && ma.disp === 0) {
+              const baseVal = getReg(state, isa, ma.base, curDepth);
+              const idxReg = normReg(isa, ma.index);
+              const idxVal = getReg(state, isa, ma.index, curDepth);
+              if (
+                baseVal.kind === "ptr" &&
+                baseVal.region === "argv_str" &&
+                baseVal.lo === 0 &&
+                baseVal.hi === 0 &&
+                isValidCstrScanIdx(idxVal, baseVal.allocId)
+              ) {
+                next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.allocId, idxReg });
+              } else {
+                next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
+              }
             } else {
               next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
             }
@@ -3008,8 +3364,14 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               next.regs.set(dst, { kind: "ptr", region: "scratch", lo: 0, hi: 0, allocId: -1 });
             } else if (addr.lo === HOST_CONTEXT_LAYOUT.scratchLenOffset) {
               next.regs.set(dst, { kind: "const", value: XPLAT_112K_LAYOUT.scratchBytes });
-            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argvPtrOffset || addr.lo === HOST_CONTEXT_LAYOUT.envpPtrOffset) {
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argcOffset) {
+              next.regs.set(dst, { kind: "table_count", table: "argv" });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.envcOffset) {
+              next.regs.set(dst, { kind: "table_count", table: "envp" });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argvPtrOffset) {
               next.regs.set(dst, { kind: "ptr", region: "argv_table", lo: 0, hi: 0, allocId: -1 });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.envpPtrOffset) {
+              next.regs.set(dst, { kind: "ptr", region: "argv_table", lo: 0, hi: 0, allocId: -2 });
             }
           } else if (
             !isNarrowX64 &&
@@ -3029,16 +3391,16 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             // at the same loop load site can never inherit a previous string's length.
             for (const [rk, rv] of next.regs) {
               if (
-                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte") &&
-                rv.strId === sid
+                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte" || rv.kind === "cstr_ptr_lt") &&
+                sameArgvStrFamily(rv.strId, sid)
               ) {
                 next.regs.set(rk, VAL_TOP);
               }
             }
             for (const [sk, sv] of next.stackVals) {
               if (
-                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte") &&
-                sv.strId === sid
+                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte" || sv.kind === "cstr_ptr_lt") &&
+                sameArgvStrFamily(sv.strId, sid)
               ) {
                 next.stackVals.set(sk, VAL_TOP);
               }
@@ -3137,6 +3499,36 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 next.regs.set(dst, subAbsVals(lhs, rhs));
               }
             }
+          } else if (
+            ((is32BitZeroExtX64 && insn.srcReg === null) ||
+              (isa === "aarch64" && op === "subs" && insn.opWidth === 32 && insn.srcReg !== null && insn.srcReg2 === null)) &&
+            insn.immediate !== null &&
+            insn.memAccess.length === 0
+          ) {
+            const lhsReg = isa === "aarch64" ? insn.srcReg! : dst;
+            const lhsCur = getReg(state, isa, lhsReg, curDepth);
+            if (
+              isa === "x86_64" &&
+              lhsCur.kind === "cstr_byte" &&
+              lhsCur.idxReg.startsWith("__ptr__:") &&
+              insn.immediate > 0 &&
+              insn.immediate <= 255
+            ) {
+              const ptrReg = lhsCur.idxReg.slice("__ptr__:".length);
+              next.regs.set(dst, { kind: "cstr_byte", strId: lhsCur.strId, idxReg: `__ptr_sub__:${ptrReg}:${String(insn.immediate)}` });
+            } else {
+              const lb = valBounds(lhsCur);
+              if (lb !== null && lb.lo >= 0 && lb.hi <= 0x7fff_ffff && insn.immediate >= 0 && insn.immediate <= 0x7fff_ffff) {
+                if (lb.lo >= insn.immediate) {
+                  next.regs.set(dst, { kind: "interval", lo: lb.lo - insn.immediate, hi: lb.hi - insn.immediate });
+                } else {
+                  const nsHi = lb.hi - insn.immediate;
+                  if (nsHi >= 0) {
+                    next.cmpFact = makeCmpFact(dst, null, false, -1, null, -1, null, nsHi);
+                  }
+                }
+              }
+            }
           }
         } else if (op === "inc" && !isNarrowX64) {
           next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), 1, 1));
@@ -3144,6 +3536,27 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), -1, -1));
         } else if (op === "and" && insn.immediate !== null && insn.immediate >= 0 && (!isNarrowX64 || is32BitZeroExtX64)) {
           next.regs.set(dst, { kind: "interval", lo: 0, hi: insn.immediate });
+        } else if (
+          (op === "or" || op === "orr") &&
+          insn.memAccess.length === 0 &&
+          (!isNarrowX64 || is32BitZeroExtX64) &&
+          (!isNarrowArm64 || insn.opWidth === 32)
+        ) {
+          const lhsVal = isa === "aarch64" && insn.srcReg !== null ? getReg(state, isa, insn.srcReg, curDepth) : getReg(state, isa, dst, curDepth);
+          const rhsReg = isa === "aarch64" ? insn.srcReg2 : insn.srcReg;
+          const rhsVal =
+            insn.immediate !== null && rhsReg === null
+              ? ({ kind: "const", value: insn.immediate } as const)
+              : rhsReg !== null
+                ? (isa === "aarch64" ? applyArm64Src2Modifier(getReg(state, isa, rhsReg, curDepth), insn) : getReg(state, isa, rhsReg, curDepth))
+                : VAL_TOP;
+          const lb = valBounds(lhsVal);
+          const rb = valBounds(rhsVal);
+          if (lb !== null && rb !== null && lb.lo >= 0 && rb.lo >= 0 && lb.hi <= 0x7fff_ffff && rb.hi <= 0x7fff_ffff) {
+            const maxH = Math.max(lb.hi, rb.hi);
+            const mask = maxH === 0 ? 0 : Math.pow(2, Math.floor(Math.log2(maxH)) + 1) - 1;
+            next.regs.set(dst, { kind: "interval", lo: 0, hi: mask });
+          }
         } else if (isa === "x86_64" && op === "imul" && insn.memAccess.length === 0 && !isNarrowX64) {
           // Sound transfer function (i): multiply by positive constant (`imul r, r, imm` or `imul r, r`).
           if (insn.immediate !== null && insn.immediate >= 1) {
@@ -3166,11 +3579,23 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           } else if (aVal.kind === "const" && aVal.value >= 1) {
             next.regs.set(dst, mulByPosConstAbsVal(bVal, aVal.value));
           }
-        } else if (isa === "x86_64" && op === "shl" && insn.memAccess.length === 0 && !isNarrowX64 && insn.immediate !== null && insn.shiftCountKind === "imm") {
+        } else if (isa === "x86_64" && op === "shl" && insn.memAccess.length === 0 && (!isNarrowX64 || is32BitZeroExtX64) && insn.immediate !== null && insn.shiftCountKind === "imm") {
           // Sound transfer function (ii): left-shift by non-negative constant (`0 <= shift <= 20`).
-          next.regs.set(dst, shlByConstAbsVal(getReg(state, isa, dst, curDepth), insn.immediate));
-        } else if (isa === "aarch64" && op === "lsl" && insn.memAccess.length === 0 && !isNarrowArm64 && insn.srcReg !== null && insn.immediate !== null) {
-          next.regs.set(dst, shlByConstAbsVal(getReg(state, isa, insn.srcReg, curDepth), insn.immediate));
+          const shifted = shlByConstAbsVal(getReg(state, isa, dst, curDepth), insn.immediate);
+          if (is32BitZeroExtX64) {
+            const sb = valBounds(shifted);
+            next.regs.set(dst, sb !== null && sb.lo >= 0 && sb.hi <= 0xffff_ffff ? shifted : VAL_TOP);
+          } else {
+            next.regs.set(dst, shifted);
+          }
+        } else if (isa === "aarch64" && op === "lsl" && insn.memAccess.length === 0 && (!isNarrowArm64 || insn.opWidth === 32) && insn.srcReg !== null && insn.immediate !== null) {
+          const shifted = shlByConstAbsVal(getReg(state, isa, insn.srcReg, curDepth), insn.immediate);
+          if (insn.opWidth === 32) {
+            const sb = valBounds(shifted);
+            next.regs.set(dst, sb !== null && sb.lo >= 0 && sb.hi <= 0xffff_ffff ? shifted : VAL_TOP);
+          } else {
+            next.regs.set(dst, shifted);
+          }
         }
       }
 
@@ -3235,7 +3660,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           }
         } else {
-          const useWiden = (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
+          const useWiden = sIdx <= idx && (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
           const merged = joinStates(prevIn, edgeState, useWiden);
           if (!stateEquals(merged, prevIn)) {
             inStates.set(sIdx, merged);
@@ -3255,7 +3680,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     const candidateStates = new Map<number, WsState>();
     for (const [k, v] of inStates) candidateStates.set(k, cloneState(v));
     let narrowedAny = false;
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 16; round++) {
       const nextRound = new Map<number, WsState>();
       nextRound.set(entryIdx, cloneState(initState));
       let abortRound = false;

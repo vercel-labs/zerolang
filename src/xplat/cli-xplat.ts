@@ -567,11 +567,11 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     verifier_version: XPLAT_VERIFIER_VERSION,
   });
 
-  const loadSafetyStatus = writeSafetyStatus === "proved-in-bounds" && strictReads ? "strict-all-reads" : "unchecked";
-  const memorySpatialScope =
+  const loadSafetyStatus =
     writeSafetyStatus === "proved-in-bounds"
-      ? (strictReads ? "reads-and-stores" : "stores-only")
-      : "none";
+      ? (strictReads ? "strict-all-reads" : "proved-in-bounds")
+      : "unchecked";
+  const memorySpatialScope = writeSafetyStatus === "proved-in-bounds" ? "reads-and-stores" : "none";
 
   if (wantsCompact(p.parsed)) {
     return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
