@@ -462,3 +462,159 @@ test("patchPinnedElfAppImage packs, re-derives, and live-executes app-arcade-v1,
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+/**
+ * Forges a structurally valid `ZLAPPV1` payload (correct magic, version, bounds, and body
+ * SHA-256) WITHOUT running `packAppPayloadV1`, simulating an untrusted caller trying to get
+ * unverified native code or an undeclared host-slot call pinned into a trusted executable.
+ */
+function forgeUnverifiedPayload(opts: {
+  readonly coreBytes: readonly number[];
+  readonly rodataBytes?: readonly number[];
+  readonly slotMaskLo: number;
+  readonly slotMaskHi?: number;
+}): Uint8Array {
+  const core = Uint8Array.from(opts.coreBytes);
+  const rodata = Uint8Array.from(opts.rodataBytes ?? []);
+  const body = new Uint8Array(core.length + rodata.length);
+  body.set(core, 0);
+  body.set(rodata, core.length);
+  const digest = createHash("sha256").update(body).digest();
+
+  const out = new Uint8Array(72 + body.length);
+  const magic = "ZLAPPV1\0";
+  for (let i = 0; i < magic.length; i++) out[i] = magic.charCodeAt(i);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(8, 1, true); // version
+  dv.setUint32(12, 1, true); // FTZ_DAZ
+  dv.setUint32(16, opts.slotMaskLo >>> 0, true);
+  dv.setUint32(20, (opts.slotMaskHi ?? 0) >>> 0, true);
+  dv.setUint32(24, 0, true); // subOps
+  dv.setUint32(28, core.length, true);
+  dv.setUint32(32, rodata.length, true);
+  dv.setUint32(36, 0, true);
+  out.set(digest, 40);
+  out.set(body, 72);
+  return out;
+}
+
+test("security regression: ELF64, PE32+, and Mach-O 64-bit patchers and verifiers refuse unsafe code and undeclared host-slot calls before minting any pin", () => {
+  const x64Hex = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/x86_64/core.hex"), "utf8"));
+  const armHex = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/aarch64/core.hex"), "utf8"));
+  assert.equal(x64Hex.ok, true);
+  assert.equal(armHex.ok, true);
+  if (!x64Hex.ok || !armHex.ok) return;
+
+  // 1. Unsafe native code (raw syscall on x86-64; raw svc #0 on AArch64) with valid ZLAPPV1 SHA-256.
+  const unsafeX64Payload = forgeUnverifiedPayload({
+    // xor edi, edi; mov eax, 60; syscall; ret
+    coreBytes: [0x31, 0xff, 0xb8, 0x3c, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3],
+    slotMaskLo: 0x1,
+  });
+  const unsafeArm64Payload = forgeUnverifiedPayload({
+    // mov x0, #0; svc #0; ret
+    coreBytes: [0x00, 0x00, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6],
+    slotMaskLo: 0x1,
+  });
+
+  // 2. Valid core program that invokes host_write (slot 2) & host_read (slot 1), but forged payload
+  //    header only declares slot 0 (`host_exit`, mask = 0x1) -> violates host-slot restriction!
+  const badSlotX64Payload = forgeUnverifiedPayload({
+    coreBytes: x64Hex.bytes,
+    slotMaskLo: 0x1, // omits slots 1 & 2 used by app-arcade-v1
+  });
+  const badSlotArm64Payload = forgeUnverifiedPayload({
+    coreBytes: armHex.bytes,
+    slotMaskLo: 0x1, // omits slots 1 & 2 used by app-arcade-v1
+  });
+
+  // 3. Forged payload enabling unverifiable reserved slot 33 (maskHi bit 1 = 0x2).
+  const reservedSlotX64Payload = forgeUnverifiedPayload({
+    coreBytes: x64Hex.bytes,
+    slotMaskLo: 0x7,
+    slotMaskHi: 0x2,
+  });
+  const reservedSlotArm64Payload = forgeUnverifiedPayload({
+    coreBytes: armHex.bytes,
+    slotMaskLo: 0x7,
+    slotMaskHi: 0x2,
+  });
+
+  // 4. Valid verified payloads for cross-ISA mismatch check.
+  const goodX64Pay = packAppPayloadV1({ isa: "x86_64", coreBytes: x64Hex.bytes, allowedSlotIndices: [0, 1, 2] });
+  const goodArmPay = packAppPayloadV1({ isa: "aarch64", coreBytes: armHex.bytes, allowedSlotIndices: [0, 1, 2] });
+  assert.equal(goodX64Pay.ok, true);
+  assert.equal(goodArmPay.ok, true);
+  if (!goodX64Pay.ok || !goodArmPay.ok) return;
+
+  const formats: readonly {
+    readonly format: AppImageFormat;
+    readonly template: Uint8Array;
+    readonly unsafePayload: Uint8Array;
+    readonly badSlotPayload: Uint8Array;
+    readonly reservedSlotPayload: Uint8Array;
+    readonly wrongIsaPayload: Uint8Array;
+  }[] = [
+    {
+      format: "elf64",
+      template: buildSyntheticElf64(4096).bytes,
+      unsafePayload: unsafeX64Payload,
+      badSlotPayload: badSlotX64Payload,
+      reservedSlotPayload: reservedSlotX64Payload,
+      wrongIsaPayload: goodArmPay.payload,
+    },
+    {
+      format: "pe32plus",
+      template: buildSyntheticPe32Plus(4096),
+      unsafePayload: unsafeX64Payload,
+      badSlotPayload: badSlotX64Payload,
+      reservedSlotPayload: reservedSlotX64Payload,
+      wrongIsaPayload: goodArmPay.payload,
+    },
+    {
+      format: "macho64",
+      template: buildSyntheticMachO64(4096),
+      unsafePayload: unsafeArm64Payload,
+      badSlotPayload: badSlotArm64Payload,
+      reservedSlotPayload: reservedSlotArm64Payload,
+      wrongIsaPayload: goodX64Pay.payload,
+    },
+  ];
+
+  for (const entry of formats) {
+    const tplSha = sha256Prefixed(entry.template);
+    const cases: readonly { readonly label: string; readonly payload: Uint8Array }[] = [
+      { label: "unsafe native code", payload: entry.unsafePayload },
+      { label: "undeclared host-slot call", payload: entry.badSlotPayload },
+      { label: "reserved slot >= 33", payload: entry.reservedSlotPayload },
+      { label: "cross-ISA payload", payload: entry.wrongIsaPayload },
+    ];
+    for (const tc of cases) {
+      const patched = patchPinnedAppImage(entry.format, entry.template, tc.payload);
+      assert.equal(patched.ok, false, `${entry.format}: ${tc.label} must be refused with no pin`);
+
+      const verified = verifyPinnedAppImage({
+        format: entry.format,
+        expectedTemplateSha256: tplSha,
+        templateBytes: entry.template,
+        payloadBytes: tc.payload,
+        imageBytes: entry.template,
+      });
+      assert.equal(verified.ok, false, `${entry.format}: verifyPinnedAppImage must refuse ${tc.label}`);
+    }
+  }
+
+  // Oversized template must be rejected by verifyPinnedAppImage before hashing.
+  const oversized = new Uint8Array(APP_IMAGE_MAX_TEMPLATE_BYTES + 1);
+  const oversizeVerify = verifyPinnedAppImage({
+    format: "elf64",
+    expectedTemplateSha256: "sha256:" + "0".repeat(64),
+    templateBytes: oversized,
+    payloadBytes: goodX64Pay.payload,
+    imageBytes: new Uint8Array(0),
+  });
+  assert.equal(oversizeVerify.ok, false);
+  if (!oversizeVerify.ok) {
+    assert.equal(oversizeVerify.code, "app-image-template-too-large");
+  }
+});

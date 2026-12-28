@@ -13,7 +13,7 @@
  * template + verified `ZLAPPV1` payload produces an identical byte-for-byte executable image.
  */
 import { createHash } from "node:crypto";
-import { verifyAppPayloadV1, verifyPinnedTemplateImage } from "./app-payload.ts";
+import { verifyAppPayloadV1ForIsa, verifyPinnedTemplateImage } from "./app-payload.ts";
 
 export type AppImageFormat = "elf64" | "pe32plus" | "macho64";
 
@@ -127,7 +127,7 @@ export function patchPinnedElfAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1(payloadBytes);
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64");
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -297,7 +297,7 @@ export function patchPinnedPeAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1(payloadBytes);
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64");
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -419,7 +419,7 @@ export function patchPinnedMachOAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1(payloadBytes);
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64");
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -572,6 +572,8 @@ export function verifyPinnedAppImage(opts: {
   if (!isAppImageFormat(opts.format)) {
     return { ok: false, code: "app-image-bad-format", message: `unsupported app image format '${String(opts.format)}'` };
   }
+  const oversizedTemplate = templateTooLarge(opts.templateBytes.length);
+  if (oversizedTemplate !== null) return oversizedTemplate;
   const actualTplSha = "sha256:" + sha256Hex(opts.templateBytes);
   if (actualTplSha !== opts.expectedTemplateSha256) {
     return {
