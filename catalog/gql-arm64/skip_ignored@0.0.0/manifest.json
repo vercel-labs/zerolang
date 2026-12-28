@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "gql-arm64/skip_ignored",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1cfb28cca8aba89ad81bc6ff9a671b803a28f7769c63305ae3f16573fa11f18b",
+    "aarch64/proof-card.md": "sha256:1b9e9199f3515668df736637fb034636d7ab77c635e4b4517b43caa678f9f32b",
+    "contract.json": "sha256:59c0529b433ce2a94e2f49d68a54de5ac0a33b3583b756e522852bc8a32267be",
+    "intent.md": "sha256:28bee88d0092b33d4af2ed8e720a477dce9381155bcf0516ea868ac722ba63c1",
+    "src/aarch64/skip_ignored.hex": "sha256:77d4234150f730a1d2cafbb9d42caeffa288b4f8b99874bf3f6632d67b69becd",
+    "tests/public.json": "sha256:9baff1d89b7acc5925be8bf7d9efb300108c77660c490fceff8fd260b5ccfc34"
+  },
+  "bundle_digest": "sha256:205280752ad5e711f1c21eab176af0e4c3ace46504544d16b027017c3f2c2368",
+  "tests_digest": "sha256:72d59ffe887b4212d2cee801ec68ee2f4cd39376aad4a5cd22e630265c4bdff8"
+}
