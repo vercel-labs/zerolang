@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "dest_unreach_1",
+      "params": {
+        "t": 1
+      },
+      "returns": {
+        "is_err": 1
+      }
+    },
+    {
+      "name": "max_err_127",
+      "params": {
+        "t": 127
+      },
+      "returns": {
+        "is_err": 1
+      }
+    },
+    {
+      "name": "echo_req_128",
+      "params": {
+        "t": 128
+      },
+      "returns": {
+        "is_err": 0
+      }
+    },
+    {
+      "name": "max_info_255",
+      "params": {
+        "t": 255
+      },
+      "returns": {
+        "is_err": 0
+      }
+    }
+  ]
+}

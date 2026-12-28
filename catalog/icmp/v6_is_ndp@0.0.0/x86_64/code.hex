@@ -1,0 +1,9 @@
+; icmp/v6_is_ndp (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if RFC 4861 ICMPv6 Neighbor Discovery type (133..137: RS, RA, NS, NA, Redirect), else 0
+0000: 8d 87 7b ff ff ff ; lea eax, [rdi - 133]
+0006: 83 f8 04          ; cmp eax, 4
+0009: 77 06             ; ja ret0
+000b: b8 01 00 00 00    ; mov eax, 1
+0010: c3                ; ret
+0011: 31 c0             ; ret0: xor eax, eax
+0013: c3                ; ret

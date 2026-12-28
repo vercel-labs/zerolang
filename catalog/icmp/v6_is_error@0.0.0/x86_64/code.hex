@@ -1,0 +1,8 @@
+; icmp/v6_is_error (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if RFC 4443 §2.1 ICMPv6 Error Message (0..127), else 0
+0000: 83 ff 7f       ; cmp edi, 127
+0003: 77 06          ; ja ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

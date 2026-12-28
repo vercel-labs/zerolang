@@ -1,0 +1,12 @@
+; icmp/v4_is_error (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if RFC 792/1812 ICMPv4 error message type (3, 4, 5, 11, or 12), else 0
+0000: 8d 47 fd       ; lea eax, [rdi - 3]
+0003: 83 f8 02       ; cmp eax, 2
+0006: 76 08          ; jbe ret1
+0008: 8d 47 f5       ; lea eax, [rdi - 11]
+000b: 83 f8 01       ; cmp eax, 1
+000e: 77 06          ; ja ret0
+0010: b8 01 00 00 00 ; ret1: mov eax, 1
+0015: c3             ; ret
+0016: 31 c0          ; ret0: xor eax, eax
+0018: c3             ; ret

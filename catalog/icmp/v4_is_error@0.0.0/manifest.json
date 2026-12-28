@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "icmp/v4_is_error",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a66435084e392318e9fe542db2f4d60e6c06d684ed015d6fa535bd7b7ddeb89b",
+    "intent.md": "sha256:d0e200fc4d5b32100457a3728404d646b200e322e1b4fed1335a2e8cb616f1de",
+    "tests/public.json": "sha256:f9ee69010acb4ad208c5446dc31ad65ed52d39e6f8f05b61db7e6ff3c2c76d97",
+    "x86_64/code.hex": "sha256:5e9ae60658c12f8458419e6b64c6e3273bfb839b62be502a7607080c5958fa14",
+    "x86_64/convention.md": "sha256:f16713175f992852e1382db29b5619e0330e4d6297edc9d682151e7b13ef38ba",
+    "x86_64/proof-card.md": "sha256:d648e95c44524272a23c82e6ae2c7963aa4a2d515c5f574adf01307a30b92d03"
+  },
+  "bundle_digest": "sha256:0704b6dd2289ed79d9d8fb906582eb37322e55ea46afba886cc27756df97c6a4",
+  "tests_digest": "sha256:b27eacacd76c8ee2e1adad6fe625f244014ac12a119f6d2b88122e9af4430d5b"
+}

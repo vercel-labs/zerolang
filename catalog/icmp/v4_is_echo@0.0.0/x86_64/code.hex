@@ -1,0 +1,16 @@
+; icmp/v4_is_echo (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8, buf[1] == 0, and buf[0] is 0 (Echo Reply) or 8 (Echo Request), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 19          ; jb ret0
+0006: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+000a: 84 c0          ; test al, al
+000c: 75 11          ; jne ret0
+000e: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0011: 84 c0          ; test al, al
+0013: 74 04          ; je ret1
+0015: 3c 08          ; cmp al, 8
+0017: 75 06          ; jne ret0
+0019: b8 01 00 00 00 ; ret1: mov eax, 1
+001e: c3             ; ret
+001f: 31 c0          ; ret0: xor eax, eax
+0021: c3             ; ret
