@@ -89,3 +89,28 @@ test("decodeX64Range rejects an invalid range instead of clamping it", () => {
   if (got.ok) return;
   assert.equal(got.code, "range-invalid");
 });
+
+test("decodeX64Range reports the memory displacements and immediate the snapshot checks read", () => {
+  // mov DWORD PTR [r15+0x128],eax  -> r15 displacement, no immediate
+  const glob = decodeX64Range([0x41, 0xc7, 0x87, 0x28, 0x01, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00]);
+  assert.equal(glob.ok, true);
+  if (!glob.ok) return;
+  assert.equal(glob.insns.length, 1);
+  assert.equal(glob.insns[0]?.r15Disp, 0x128);
+  assert.equal(glob.insns[0]?.r11Disp, null);
+
+  // mov eax,0x1f -> immediate only
+  const imm = decodeX64Range([0xb8, 0x1f, 0x00, 0x00, 0x00]);
+  assert.equal(imm.ok, true);
+  if (!imm.ok) return;
+  assert.equal(imm.insns[0]?.imm32, 0x1f);
+  assert.equal(imm.insns[0]?.r15Disp, null);
+
+  // nop -> nothing
+  const plain = decodeX64Range([0x90]);
+  assert.equal(plain.ok, true);
+  if (!plain.ok) return;
+  assert.equal(plain.insns[0]?.r15Disp, null);
+  assert.equal(plain.insns[0]?.r11Disp, null);
+  assert.equal(plain.insns[0]?.imm32, null);
+});
