@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "tick": 0,
+        "mask": 255
+      },
+      "returns": {
+        "slot": 0
+      }
+    },
+    {
+      "name": "wrap_256",
+      "params": {
+        "tick": 256,
+        "mask": 255
+      },
+      "returns": {
+        "slot": 0
+      }
+    },
+    {
+      "name": "large_tick",
+      "params": {
+        "tick": {
+          "u64": "4886718345"
+        },
+        "mask": 255
+      },
+      "returns": {
+        "slot": 137
+      }
+    },
+    {
+      "name": "max_mask",
+      "params": {
+        "tick": 65535,
+        "mask": 65535
+      },
+      "returns": {
+        "slot": 65535
+      }
+    }
+  ]
+}

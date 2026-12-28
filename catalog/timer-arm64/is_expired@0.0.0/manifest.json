@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "timer-arm64/is_expired",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:442b1a135c7f4a81dbd2d48b5c9e4600df0c7f937dcc9c290951d0176f7adeb3",
+    "aarch64/proof-card.md": "sha256:193932027a0571ca7114f28c2f6c7652168afd8c365ea4b281d2d5afee550e02",
+    "contract.json": "sha256:da394e04ad4d7e9385860ceebfa75e3699d24871a2b1f67c0a4f3e3ca4f36d7d",
+    "intent.md": "sha256:e009663a8f70636f91e0b4d3707268f7393f3882bc25b31d6e33cc7841ab2068",
+    "src/aarch64/is_expired.hex": "sha256:d3655c1add1ad4c4c6ee89e9819b39ea62c6ab245c96c8ed63fd3f6ffcce827b",
+    "tests/public.json": "sha256:c48d7a2bd78b3114fd2f69ec6803a53b98f0107842f3c3dff1b1b39d4193d7ca"
+  },
+  "bundle_digest": "sha256:af068f3c3797f00ec53ad1a2e2bc489d689eefbc5b3c9103b28456ee90fd6fc9",
+  "tests_digest": "sha256:fda07ab366946d4819b49a8b51522fcae8808bcec915aecd8064478a9806279a"
+}

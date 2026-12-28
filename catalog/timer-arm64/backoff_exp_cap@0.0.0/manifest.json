@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "timer-arm64/backoff_exp_cap",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:600a455b0cd1e5adcee000f4172daa7a7b3366a312d77ff34c9ac117a5cbc6b1",
+    "aarch64/proof-card.md": "sha256:e0a67cf7dce4152be613ce50b768df7d840436ec8db12b9c0cc0a5ddeca1f3f0",
+    "contract.json": "sha256:b60fdc92cd9bb088008acf96a3f1661937ade313e08d7c64969cc8d98e1ce06d",
+    "intent.md": "sha256:8a779e06945ab27089b83a7f89ed49abec4b12c2edbca5ceccd82da911e0ca3e",
+    "src/aarch64/backoff_exp_cap.hex": "sha256:9537a6bf6aa0a8629cd6c619b49002a03aaa5cae343c8280f794fa42c6c43a9f",
+    "tests/public.json": "sha256:e099023e0a203c7f64ac2c03de963a39051ed9d64d564cc0fa8270c5e1254a50"
+  },
+  "bundle_digest": "sha256:85d321d6a088a64fda2a1480c4b22e42f17690a526d7c9772975cc6f87704406",
+  "tests_digest": "sha256:adb82f68e81f21ff4dae74266e36cd4dca4f808bdf2ba1f3bcd89af68c56ec8f"
+}
