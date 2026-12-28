@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "timer/poll_revents_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5c039e007b5b9824e32a4efa3b22e62c4a8ec498f4def15c30e814a8cd365db2",
+    "intent.md": "sha256:aeeddf26e368aec66c9a0b6126cb8db436dc7e4eb4bca2fad06558a37684501d",
+    "tests/public.json": "sha256:5fd6355f2e206b83ca9d6587e5a5c4f310b6ccbe4c486bbe46539dce83684273",
+    "x86_64/code.hex": "sha256:9a1c75e7a5dea68eca459106d573f9ed860ebc727188fad458d23ebcb0f98a64",
+    "x86_64/convention.md": "sha256:15f934632dbc702a134ce914741499c214ded2d77f267f0d0ca56063f18ed907",
+    "x86_64/proof-card.md": "sha256:8fb67f9401d2cf9127340a54b09c5f39aa4fcbefe19d9e563cb88c47149433e6"
+  },
+  "bundle_digest": "sha256:bcbaad41da5699e8bd7c7f9220aa1fdc0062bb1f1fec8c96a8cc28568b73dd3e",
+  "tests_digest": "sha256:32a279deec580ce3814256c9ed9177d99ea9321c4ff80e8c8ed01cad2d10c150"
+}

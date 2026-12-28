@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_19",
+      "buffers": {
+        "buf": "00000000000000000000000050020000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "flags": -1
+      }
+    },
+    {
+      "name": "zero_flags",
+      "buffers": {
+        "buf": "0000000000000000000000005000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "flags": 0
+      }
+    },
+    {
+      "name": "syn_only",
+      "buffers": {
+        "buf": "0000000000000000000000005002000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "flags": 2
+      }
+    },
+    {
+      "name": "syn_ack_ecn_masked",
+      "buffers": {
+        "buf": "00000000000000000000000050d2000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "flags": 18
+      }
+    },
+    {
+      "name": "all_6_set",
+      "buffers": {
+        "buf": "00000000000000000000000050ff000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "flags": 63
+      }
+    }
+  ]
+}

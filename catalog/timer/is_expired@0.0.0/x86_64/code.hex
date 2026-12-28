@@ -1,0 +1,8 @@
+; timer/is_expired (linux-x86_64, zerolang-leaf-v1)
+; rdi = now (u64), rsi = deadline (u64) -> rax = 1 if unsigned monotonic now >= deadline, else 0
+0000: 48 39 f7       ; cmp rdi, rsi
+0003: 72 06          ; jb ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

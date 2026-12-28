@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_base",
+      "params": {
+        "base": 0,
+        "attempt": 10,
+        "cap": 5000
+      },
+      "returns": {
+        "delay": 0
+      }
+    },
+    {
+      "name": "attempt_0",
+      "params": {
+        "base": 100,
+        "attempt": 0,
+        "cap": 5000
+      },
+      "returns": {
+        "delay": 100
+      }
+    },
+    {
+      "name": "attempt_3",
+      "params": {
+        "base": 100,
+        "attempt": 3,
+        "cap": 5000
+      },
+      "returns": {
+        "delay": 800
+      }
+    },
+    {
+      "name": "clamped_at_cap",
+      "params": {
+        "base": 100,
+        "attempt": 10,
+        "cap": 5000
+      },
+      "returns": {
+        "delay": 5000
+      }
+    },
+    {
+      "name": "huge_attempt_100",
+      "params": {
+        "base": 1,
+        "attempt": 100,
+        "cap": 60000
+      },
+      "returns": {
+        "delay": 60000
+      }
+    },
+    {
+      "name": "base_gt_cap",
+      "params": {
+        "base": 9000,
+        "attempt": 0,
+        "cap": 5000
+      },
+      "returns": {
+        "delay": 5000
+      }
+    }
+  ]
+}

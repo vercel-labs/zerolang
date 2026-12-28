@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "timer/backoff_exp_cap",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:88021011a3b5dbaac442cabe83e1e8e673453cdb2e5bf06b69b2d6a2190d6c87",
+    "intent.md": "sha256:24a1d9803ee07c10e340e5b3960ccb31d8a645a827025a765160d28c7bb6dcec",
+    "tests/public.json": "sha256:e099023e0a203c7f64ac2c03de963a39051ed9d64d564cc0fa8270c5e1254a50",
+    "x86_64/code.hex": "sha256:2c15befb21acd12afffe1904d5614c16d04b0ea8e50cff07622e80327f9254a2",
+    "x86_64/convention.md": "sha256:b15f160e37a2b6fd0809b059d6a784cd2a62129bf402debb1597caa2ebb4c4a5",
+    "x86_64/proof-card.md": "sha256:f7934319259ec1f4f102577216ed327478e90d2f558cd831434439a9f257b266"
+  },
+  "bundle_digest": "sha256:826ae882e615c2af09439636757a92f4bff3107c624e98fca863b01bff766ed2",
+  "tests_digest": "sha256:adb82f68e81f21ff4dae74266e36cd4dca4f808bdf2ba1f3bcd89af68c56ec8f"
+}

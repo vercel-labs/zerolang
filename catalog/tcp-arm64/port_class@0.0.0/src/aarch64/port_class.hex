@@ -1,0 +1,16 @@
+; tcp-arm64/port_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = port (0..65535) -> x0 = RFC 6335 IANA port class: 0=reserved (0), 1=system (1..1023), 2=registered (1024..49151), 3=ephemeral (49152..65535)
+0000: 00 01 00 34  ; cbz w0, ret0
+0004: 1f fc 0f 71  ; cmp w0, #1023
+0008: 09 01 00 54  ; b.ls ret1
+000c: e1 ff 97 52  ; movz w1, #0xbfff
+0010: 1f 00 01 6b  ; cmp w0, w1
+0014: e9 00 00 54  ; b.ls ret2
+0018: 60 00 80 d2  ; movz x0, #3
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret
+0028: 20 00 80 d2  ; ret1: movz x0, #1
+002c: c0 03 5f d6  ; ret
+0030: 40 00 80 d2  ; ret2: movz x0, #2
+0034: c0 03 5f d6  ; ret

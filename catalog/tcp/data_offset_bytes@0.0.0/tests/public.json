@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_19",
+      "buffers": {
+        "buf": "00000000000000000000000050020000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "doff_4_invalid",
+      "buffers": {
+        "buf": "0000000000000000000000004002000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "min_20",
+      "buffers": {
+        "buf": "0000000000000000000000005002000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "hdr_len": 20
+      }
+    },
+    {
+      "name": "opts_32",
+      "buffers": {
+        "buf": "0000000000000000000000008010000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "hdr_len": 32
+      }
+    },
+    {
+      "name": "opts_truncated",
+      "buffers": {
+        "buf": "00000000000000000000000080100000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "max_60",
+      "buffers": {
+        "buf": "000000000000000000000000f01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 60
+        },
+        "len": 60
+      },
+      "returns": {
+        "hdr_len": 60
+      }
+    }
+  ]
+}

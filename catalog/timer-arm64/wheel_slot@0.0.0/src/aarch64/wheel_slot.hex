@@ -1,0 +1,5 @@
+; timer-arm64/wheel_slot (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tick (u64), x1 = mask (0..65535) -> x0 = timer-wheel bucket index (tick & mask & 0xffff, 0..65535)
+0000: 00 00 01 0a  ; and w0, w0, w1
+0004: 00 3c 00 12  ; and w0, w0, #0xffff
+0008: c0 03 5f d6  ; ret

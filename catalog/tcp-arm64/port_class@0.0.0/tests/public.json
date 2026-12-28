@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "reserved_0",
+      "params": {
+        "port": 0
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "https_443",
+      "params": {
+        "port": 443
+      },
+      "returns": {
+        "cls": 1
+      }
+    },
+    {
+      "name": "max_sys_1023",
+      "params": {
+        "port": 1023
+      },
+      "returns": {
+        "cls": 1
+      }
+    },
+    {
+      "name": "min_reg_1024",
+      "params": {
+        "port": 1024
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "max_reg_49151",
+      "params": {
+        "port": 49151
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "min_eph_49152",
+      "params": {
+        "port": 49152
+      },
+      "returns": {
+        "cls": 3
+      }
+    },
+    {
+      "name": "max_65535",
+      "params": {
+        "port": 65535
+      },
+      "returns": {
+        "cls": 3
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "timer-arm64/wheel_slot",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b7290af4085e4ce7699afc4bdf61145f7fe4ea16de634a93ab549f3ee60dc6f0",
+    "aarch64/proof-card.md": "sha256:355d26a161174f045c5c33caad023ae1e115bb19fa14a80537342952c2d6010e",
+    "contract.json": "sha256:9668fd033055258be92ca1c71a6b4721242e4862c114467f5abdb99ea76be8d7",
+    "intent.md": "sha256:5569f9c41c4e105249bd4c454bfa581be810ca0c1a5803a3b37d037503178de0",
+    "src/aarch64/wheel_slot.hex": "sha256:766eafad6b9a9c17c8c01f9728cbc136c771ec5347c73354576112c2eb72af10",
+    "tests/public.json": "sha256:237388bb20e43f0c09192a52b17bbf80d928ab81e986ca1ed5a2d1b36d6e6e17"
+  },
+  "bundle_digest": "sha256:536efd6940a7fd0152c64a3812825d5acb3411a122fa90cc875e2b9eaadf4581",
+  "tests_digest": "sha256:c546045167a1a0c7a2337ba3db6e8dcac48c870358186735ad05855be389063a"
+}

@@ -1305,6 +1305,7 @@ function runExportSubcommand(args: readonly string[]): number {
 
 function readBoundedBinaryFile(
   path: string,
+  maxBytes: number = MAX_JSON_CHARS,
 ): { ok: true; bytes: Uint8Array } | { ok: false; code: string; message: string } {
   let fd = -1;
   try {
@@ -1318,7 +1319,7 @@ function readBoundedBinaryFile(
       return { ok: false, code: "cov-raw-unreadable", message: path + " is not a regular file" };
     }
     const size = Number(st.size);
-    if (size > MAX_JSON_CHARS) {
+    if (size > maxBytes) {
       return { ok: false, code: "cov-raw-unreadable", message: path + " exceeds size limit" };
     }
     const buf = Buffer.alloc(size);
@@ -1358,6 +1359,8 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   let minLinesBp: number | null = null;
   let funcSelector: string | null = null;
   const wasmFeatureArgs: string[] = [];
+  let allowUnboundedMemory = false;
+  let maxModuleBytes: number | null = null;
 
   let i = 0;
   while (i < args.length) {
@@ -1459,6 +1462,22 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       if (bp === null) return usageErr("--min-lines must be a percentage in 0..100");
       minLinesBp = bp;
       i += 1;
+    } else if (tok === "--allow-unbounded-memory") {
+      allowUnboundedMemory = true;
+    } else if (tok === "--max-module-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const n = val !== null ? parseNonNegIntFlag(val, "--max-module-bytes") : null;
+      if (n === null || n < 1 || n > 16 * 1024 * 1024) {
+        return usageErr("--max-module-bytes must be an integer between 1 and 16777216");
+      }
+      maxModuleBytes = n;
+      i += 1;
+    } else if (tok.startsWith("--max-module-bytes=")) {
+      const n = parseNonNegIntFlag(tok.slice("--max-module-bytes=".length), "--max-module-bytes");
+      if (n === null || n < 1 || n > 16 * 1024 * 1024) {
+        return usageErr("--max-module-bytes must be an integer between 1 and 16777216");
+      }
+      maxModuleBytes = n;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else if (tok === "--wasm-features") {
@@ -1481,7 +1500,7 @@ function runWasmCoverageCommand(args: readonly string[]): number {
     return usageErr("--format " + format + " requires -o <path>");
   }
 
-  const rawWasm = readBoundedBinaryFile(wasmPath);
+  const rawWasm = readBoundedBinaryFile(wasmPath, maxModuleBytes ?? MAX_JSON_CHARS);
   if (rawWasm.ok === false) return refuse(rawWasm.code, rawWasm.message);
   const rawCases = readBoundedRegularFile(casesPath);
   if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
@@ -1490,7 +1509,10 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   if (parsedFeatures.ok === false) return usageErr(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
 
-  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector);
+  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector, {
+    allowUnboundedMemory,
+    maxModuleBytes,
+  });
   if (built.ok === false) return refuse(built.code, built.message);
   const map = built.map;
 
@@ -2180,8 +2202,11 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
       return usageErr("invalid --symbol value");
     }
     const effectiveRunElf = runElfMode || symbolName === null || elfModeGiven || stepFromArg !== null;
-    if (effectiveRunElf && u64ArgCases.length > 0) {
-      return usageErr("--u64-arg cannot be combined with whole-ELF --unverified coverage");
+    if (u64ArgCases.length > 0) {
+      return usageErr("--u64-arg cannot be combined with --unverified foreign ELF coverage");
+    }
+    if (abiArg !== null || signatureArg !== null || callerStackBytes > 0) {
+      return usageErr("--abi, --signature, and --caller-stack-bytes require verified foreign symbol coverage (omit --unverified)");
     }
 
     const readUnv = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
@@ -2251,8 +2276,8 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
         if (parsedCases.ok === false) return usageErr(parsedCases.message);
         for (let k = 0; k < parsedCases.cases.length; k++) {
           const c = parsedCases.cases[k]!;
-          if (effectiveRunElf && c.u64Arg !== undefined) {
-            return usageErr(c.name + ": u64_arg cannot be used with whole-ELF coverage");
+          if (c.u64Arg !== undefined) {
+            return usageErr(c.name + ": u64_arg cannot be used with --unverified foreign ELF coverage");
           }
           cases.push(c);
         }
@@ -2347,7 +2372,21 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
           }
         }
 
-        const stepFrom: GuestDebugBreakpoint = { kind: "va", addr: stepFromVa };
+        let stepFrom: GuestDebugBreakpoint = { kind: "va", addr: stepFromVa };
+        if (decodedBuilt.elfType === "ET_DYN") {
+          let stepFromOff: number | null = null;
+          for (let s = 0; s < decodedBuilt.loadSegments.length; s++) {
+            const seg = decodedBuilt.loadSegments[s]!;
+            if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+            if (stepFromVa >= seg.vaddr && stepFromVa < seg.vaddr + seg.fileSize) {
+              stepFromOff = seg.fileOffset + (stepFromVa - seg.vaddr);
+              break;
+            }
+          }
+          if (stepFromOff !== null) {
+            stepFrom = { kind: "offset", addr: stepFromOff };
+          }
+        }
         backendName = useArm64Emu ? "arm64-emu-foreign-debug" : "guest-debug-foreign-elf";
 
         for (let k = 0; k < cases.length; k++) {

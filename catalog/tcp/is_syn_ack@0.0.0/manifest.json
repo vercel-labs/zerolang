@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tcp/is_syn_ack",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9a22df7701b1427d025b43461957fd87a5a004e49201f574317cb142ef61b026",
+    "intent.md": "sha256:ffcdc5351e330a05cc4c602676e0c2a6c6f47422b69777d7054f29310601c372",
+    "tests/public.json": "sha256:1690386bcd2a439dbabf2fc1df1d5e8e8c770e0ca8f12a2d42050af6844976b0",
+    "x86_64/code.hex": "sha256:37a9d22921840d913f0291aabe0b12e22b9955e89cae43b509c91a80152a0a86",
+    "x86_64/convention.md": "sha256:97bd685d975c4308badf1059006837e063e2c847ad793e1efa9ea4587c0b8812",
+    "x86_64/proof-card.md": "sha256:598423e75a826798a5340226f6b6f4f5d47f02784349452d8bd1847203e282c0"
+  },
+  "bundle_digest": "sha256:be9eece1b3495f3f592a17fb0a4968f9a1015a140b68491d14a408c9c43e6c33",
+  "tests_digest": "sha256:23a222526d113ffc36e0c1dd4a48fc18040a2408aa54fa44797abed8da55705c"
+}

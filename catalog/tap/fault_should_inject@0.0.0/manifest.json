@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tap/fault_should_inject",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ca96d61a80f2a73699bbb640175ca7206a5a219596042d6356d1edc47d49f742",
+    "intent.md": "sha256:33279a69c76df36b132fe23c97449b0c931aa06a66fef871326129b2388e09fb",
+    "tests/public.json": "sha256:ff49d013579d94da0daf108e43ce2f7c7452c168d7e8096bc08ba0fb974704ef",
+    "x86_64/code.hex": "sha256:a44acde108059caf5b59241b8cbf157299c39b6004d31b7e91d2ca16d080e597",
+    "x86_64/convention.md": "sha256:7dd17ef1114f43e7997223f9f4561be6361454e7a5d83d17f38efca3a28fb860",
+    "x86_64/proof-card.md": "sha256:3980a4041545eb392d918c8899ac501f41c94790abadbbf51a171e23ca5cb8b2"
+  },
+  "bundle_digest": "sha256:dcaa14e3be77ff7a7ba6f720839dd61849640be61b129543dc8683a5636d13c3",
+  "tests_digest": "sha256:9bbccd7feb029252c5835cba65b0c03b9885bae2fd0a2f1b2c9325f29dd76e54"
+}

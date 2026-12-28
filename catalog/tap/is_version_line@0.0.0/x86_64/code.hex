@@ -1,0 +1,22 @@
+; tap/is_version_line (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 14 and buf[0..14] is "TAP version 13" or "TAP version 14", else 0
+0000: 48 83 fe 0e    ; cmp rsi, 14
+0004: 72 35          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 54 41 50 20 ; cmp eax, 0x20504154
+000d: 75 2c          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 76 65 72 73 ; cmp eax, 0x73726576
+0017: 75 22          ; jne ret0
+0019: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
+001c: 3d 69 6f 6e 20 ; cmp eax, 0x206e6f69
+0021: 75 18          ; jne ret0
+0023: 0f b7 47 0c    ; movzx eax, word ptr [rdi + 12]
+0027: 3d 31 33 00 00 ; cmp eax, 0x3331
+002c: 74 07          ; je ret1
+002e: 3d 31 34 00 00 ; cmp eax, 0x3431
+0033: 75 06          ; jne ret0
+0035: b8 01 00 00 00 ; ret1: mov eax, 1
+003a: c3             ; ret
+003b: 31 c0          ; ret0: xor eax, eax
+003d: c3             ; ret

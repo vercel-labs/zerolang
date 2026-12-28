@@ -278,7 +278,7 @@ test("CLI: zero coverage --elf --unverified collects coverage on AArch64 whole-E
     );
     writeFileSync(badElf, Buffer.from("not an elf"));
 
-    // 1. AArch64 whole-ELF --unverified runs via arm64-emu debug backend on any host
+    // 1. AArch64 whole-ELF --unverified runs via arm64-emu debug backend on any host (ET_EXEC & static-PIE ET_DYN)
     const armWhole = runCli(["coverage", "--elf", armElf, "--unverified", "--allow-no-namespaces"]);
     assert.equal(armWhole.status, 0, armWhole.stderr + armWhole.stdout);
     const armReport = JSON.parse(armWhole.stdout) as CoverageSummaryReport;
@@ -288,6 +288,25 @@ test("CLI: zero coverage --elf --unverified collects coverage on AArch64 whole-E
     assert.equal(armReport.whole_run_complete, false);
     assert.equal(armReport.verification_subject_digest, null);
     assert.ok(armReport.summary.instructions.covered >= 3, "expected _start instructions covered");
+
+    const armPieElf = join(dir, "arm64-pie.elf");
+    writeFileSync(
+      armPieElf,
+      buildSyntheticElf({
+        machine: 183,
+        elfType: 3, // static-PIE ET_DYN: verifies PIE stepFrom relocates via fileOffset
+        symbols: [
+          { name: "_start", bytes: ARM64_START_EXIT0 },
+          { name: "branch_leaf", bytes: ARM64_BRANCH_LEAF },
+        ],
+      }),
+    );
+    const armPieWhole = runCli(["coverage", "--elf", armPieElf, "--unverified", "--allow-no-namespaces"]);
+    assert.equal(armPieWhole.status, 0, armPieWhole.stderr + armPieWhole.stdout);
+    const armPieReport = JSON.parse(armPieWhole.stdout) as CoverageSummaryReport;
+    assert.equal(armPieReport.ok, true);
+    assert.equal(armPieReport.unverified, true);
+    assert.ok(armPieReport.summary.instructions.covered >= 3, "expected static-PIE _start instructions covered");
 
     // 2. AArch64 isolated leaf --unverified with two stdin cases hits both branch arms
     const armLeaf = runCli([
@@ -362,6 +381,20 @@ test("CLI: zero coverage --elf --unverified collects coverage on AArch64 whole-E
     // 9. Negative: malformed ELF fails closed (exit 1)
     const bad = runCli(["coverage", "--elf", badElf, "--unverified", "--allow-no-namespaces"]);
     assert.equal(bad.status, 1);
+
+    // 10. Negative: --u64-arg, --abi, and --signature fail closed under --unverified (exit 2)
+    assert.equal(
+      runCli(["coverage", "--elf", armElf, "--symbol", "branch_leaf", "--unverified", "--u64-arg", "42"]).status,
+      2,
+    );
+    assert.equal(
+      runCli(["coverage", "--elf", armElf, "--symbol", "branch_leaf", "--unverified", "--abi", "aapcs64"]).status,
+      2,
+    );
+    assert.equal(
+      runCli(["coverage", "--elf", armElf, "--symbol", "branch_leaf", "--unverified", "--signature", "u64-to-u64"]).status,
+      2,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

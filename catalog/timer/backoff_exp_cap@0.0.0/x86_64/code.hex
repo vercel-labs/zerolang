@@ -1,0 +1,18 @@
+; timer/backoff_exp_cap (linux-x86_64, zerolang-leaf-v1)
+; rdi = base (u32), rsi = attempt (u32), rdx = cap (u32) -> rax = overflow-safe min(base * 2^attempt, cap) (u32)
+0000: 89 f8    ; mov eax, edi
+0002: 85 c0    ; test eax, eax
+0004: 74 1a    ; je done
+0006: 39 d0    ; cmp eax, edx
+0008: 73 14    ; jae ret_cap
+000a: 83 fe 20 ; cmp esi, 32
+000d: 73 0f    ; jae ret_cap
+000f: 89 f1    ; mov ecx, esi
+0011: 48 d3 e0 ; shl rax, cl
+0014: 89 d2    ; mov edx, edx
+0016: 48 39 d0 ; cmp rax, rdx
+0019: 77 03    ; ja ret_cap
+001b: 89 c0    ; mov eax, eax
+001d: c3       ; ret
+001e: 89 d0    ; ret_cap: mov eax, edx
+0020: c3       ; done: ret

@@ -1,0 +1,17 @@
+; tcp/port_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = port (0..65535) -> rax = RFC 6335 IANA port class: 0=reserved (0), 1=system (1..1023), 2=registered (1024..49151), 3=ephemeral (49152..65535)
+0000: 31 d2             ; xor edx, edx
+0002: 85 ff             ; test edi, edi
+0004: 74 14             ; je ret0
+0006: 81 ff ff 03 00 00 ; cmp edi, 1023
+000c: 76 0f             ; jbe ret1
+000e: 81 ff ff bf 00 00 ; cmp edi, 49151
+0014: 76 0b             ; jbe ret2
+0016: 8d 42 03          ; lea eax, [rdx + 3]
+0019: c3                ; ret
+001a: 31 c0             ; ret0: xor eax, eax
+001c: c3                ; ret
+001d: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0020: c3                ; ret
+0021: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+0024: c3                ; ret
