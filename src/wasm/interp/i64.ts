@@ -8,6 +8,9 @@
 /** Shared scratch output pair `[lo, hi]` written by 64-bit arithmetic helpers. */
 export const I64_OUT: Uint32Array = new Uint32Array(2);
 
+/** Shared scratch output limbs `[lo0, lo1, hi0, hi1]` written by 128-bit wide-arithmetic helpers. */
+export const I128_OUT: Uint32Array = new Uint32Array(4);
+
 /** Status codes returned by trapping 64-bit division/remainder helpers. */
 export const I64_OK: number = 0;
 export const I64_TRAP_DIV_ZERO: number = 1;
@@ -89,6 +92,127 @@ export function i64Mul(aLo: number, aHi: number, bLo: number, bHi: number): void
 
   I64_OUT[0] = ((c0 & 0xffff) | ((c1 & 0xffff) << 16)) >>> 0;
   I64_OUT[1] = ((c2 & 0xffff) | ((c3 & 0xffff) << 16)) >>> 0;
+}
+
+/** Exact 128-bit addition `(aLo, aHi) + (bLo, bHi) mod 2^128` written to `I128_OUT`. */
+export function i64Add128(
+  aLo0: number,
+  aLo1: number,
+  aHi0: number,
+  aHi1: number,
+  bLo0: number,
+  bLo1: number,
+  bHi0: number,
+  bHi1: number,
+): void {
+  const s0 = (aLo0 >>> 0) + (bLo0 >>> 0);
+  const c0 = s0 >= 0x100000000 ? 1 : 0;
+  const s1 = (aLo1 >>> 0) + (bLo1 >>> 0) + c0;
+  const c1 = s1 >= 0x100000000 ? 1 : 0;
+  const s2 = (aHi0 >>> 0) + (bHi0 >>> 0) + c1;
+  const c2 = s2 >= 0x100000000 ? 1 : 0;
+  const s3 = (aHi1 >>> 0) + (bHi1 >>> 0) + c2;
+  I128_OUT[0] = s0 >>> 0;
+  I128_OUT[1] = s1 >>> 0;
+  I128_OUT[2] = s2 >>> 0;
+  I128_OUT[3] = s3 >>> 0;
+}
+
+/** Exact 128-bit subtraction `(aLo, aHi) - (bLo, bHi) mod 2^128` written to `I128_OUT`. */
+export function i64Sub128(
+  aLo0: number,
+  aLo1: number,
+  aHi0: number,
+  aHi1: number,
+  bLo0: number,
+  bLo1: number,
+  bHi0: number,
+  bHi1: number,
+): void {
+  const d0 = (aLo0 >>> 0) - (bLo0 >>> 0);
+  const br0 = d0 < 0 ? 1 : 0;
+  const d1 = (aLo1 >>> 0) - (bLo1 >>> 0) - br0;
+  const br1 = d1 < 0 ? 1 : 0;
+  const d2 = (aHi0 >>> 0) - (bHi0 >>> 0) - br1;
+  const br2 = d2 < 0 ? 1 : 0;
+  const d3 = (aHi1 >>> 0) - (bHi1 >>> 0) - br2;
+  I128_OUT[0] = d0 >>> 0;
+  I128_OUT[1] = d1 >>> 0;
+  I128_OUT[2] = d2 >>> 0;
+  I128_OUT[3] = d3 >>> 0;
+}
+
+/** Exact unsigned 64×64 -> 128-bit multiplication written to `I128_OUT` via 16-bit limbs. */
+export function i64MulWideU(aLo: number, aHi: number, bLo: number, bHi: number): void {
+  const a0 = aLo & 0xffff;
+  const a1 = (aLo >>> 16) & 0xffff;
+  const a2 = aHi & 0xffff;
+  const a3 = (aHi >>> 16) & 0xffff;
+  const b0 = bLo & 0xffff;
+  const b1 = (bLo >>> 16) & 0xffff;
+  const b2 = bHi & 0xffff;
+  const b3 = (bHi >>> 16) & 0xffff;
+
+  let t = a0 * b0;
+  const w0 = t & 0xffff;
+  let c = Math.floor(t / 65536);
+
+  t = c + a1 * b0 + a0 * b1;
+  const w1 = t & 0xffff;
+  c = Math.floor(t / 65536);
+
+  t = c + a2 * b0 + a1 * b1 + a0 * b2;
+  const w2 = t & 0xffff;
+  c = Math.floor(t / 65536);
+
+  t = c + a3 * b0 + a2 * b1 + a1 * b2 + a0 * b3;
+  const w3 = t & 0xffff;
+  c = Math.floor(t / 65536);
+
+  t = c + a3 * b1 + a2 * b2 + a1 * b3;
+  const w4 = t & 0xffff;
+  c = Math.floor(t / 65536);
+
+  t = c + a3 * b2 + a2 * b3;
+  const w5 = t & 0xffff;
+  c = Math.floor(t / 65536);
+
+  t = c + a3 * b3;
+  const w6 = t & 0xffff;
+  const w7 = Math.floor(t / 65536) & 0xffff;
+
+  I128_OUT[0] = (w0 | (w1 << 16)) >>> 0;
+  I128_OUT[1] = (w2 | (w3 << 16)) >>> 0;
+  I128_OUT[2] = (w4 | (w5 << 16)) >>> 0;
+  I128_OUT[3] = (w6 | (w7 << 16)) >>> 0;
+}
+
+/**
+ * Exact signed 64×64 -> 128-bit multiplication written to `I128_OUT`.
+ * Uses the two's-complement identity `(a - 2^64*sa)(b - 2^64*sb) ≡ a*b - 2^64*(sa*b + sb*a) (mod 2^128)`.
+ */
+export function i64MulWideS(aLo: number, aHi: number, bLo: number, bHi: number): void {
+  const al = aLo >>> 0;
+  const ah = aHi >>> 0;
+  const bl = bLo >>> 0;
+  const bh = bHi >>> 0;
+  i64MulWideU(al, ah, bl, bh);
+  let rHi0 = I128_OUT[2] as number;
+  let rHi1 = I128_OUT[3] as number;
+  if ((ah & 0x80000000) !== 0) {
+    const d0 = rHi0 - bl;
+    const br = d0 < 0 ? 1 : 0;
+    rHi0 = d0 >>> 0;
+    rHi1 = (rHi1 - bh - br) >>> 0;
+  }
+  if ((bh & 0x80000000) !== 0) {
+    const d0 = rHi0 - al;
+    const br = d0 < 0 ? 1 : 0;
+    rHi0 = d0 >>> 0;
+    rHi1 = (rHi1 - ah - br) >>> 0;
+  }
+  I128_OUT[2] = rHi0;
+  I128_OUT[3] = rHi1;
 }
 
 export function i64LtU(aLo: number, aHi: number, bLo: number, bHi: number): number {

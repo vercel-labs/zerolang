@@ -19,7 +19,7 @@ import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { runCli } from "../harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
-const RELAXED = { tailCall: false, relaxedSimd: true };
+const RELAXED = { tailCall: false, relaxedSimd: true, wideArithmetic: false };
 
 function encodeU32Leb(n: number): number[] {
   const out: number[] = [];

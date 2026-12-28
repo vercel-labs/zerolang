@@ -94,11 +94,13 @@ import {
   i64TruncSatF64U,
 } from "./float.ts";
 import {
+  I128_OUT,
   I64_OK,
   I64_OUT,
   I64_TRAP_DIV_ZERO,
   ctz32,
   i64Add,
+  i64Add128,
   i64Clz,
   i64Ctz,
   i64DivS,
@@ -112,12 +114,15 @@ import {
   i64LtS,
   i64LtU,
   i64Mul,
+  i64MulWideS,
+  i64MulWideU,
   i64Popcnt,
   i64RemS,
   i64RemU,
   i64Rotl,
   i64Rotr,
   i64Shl,
+  i64Sub128,
   i64ShrS,
   i64ShrU,
   i64Sub,
@@ -528,9 +533,9 @@ export function instantiateModule(
     };
   }
 
-  const limits = mergeLimits(options !== null ? options.limits : null);
-  const imports = options !== null ? options.imports : null;
-  const hooks = options !== null ? options.hooks : null;
+  const limits = mergeLimits(options !== null && options.limits !== undefined ? options.limits : null);
+  const imports = options !== null && options.imports !== undefined ? options.imports : null;
+  const hooks = options !== null && options.hooks !== undefined ? options.hooks : null;
 
   const hostFuncs: (HostFunc | null)[] = [];
   const moduleTypes: NumericFuncType[] = [];
@@ -3435,6 +3440,69 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
       return checkBulkEndTimeout(inst);
     }
     inst.sp -= 3;
+    return null;
+  }
+
+  if (sub === 19 || sub === 20) {
+    // i64.add128 / i64.sub128: [aLo, aHi, bLo, bHi] -> [rLo, rHi]
+    const s = inst.sp - 4;
+    if (sub === 19) {
+      i64Add128(
+        valA[s] as number,
+        valB[s] as number,
+        valA[s + 1] as number,
+        valB[s + 1] as number,
+        valA[s + 2] as number,
+        valB[s + 2] as number,
+        valA[s + 3] as number,
+        valB[s + 3] as number,
+      );
+    } else {
+      i64Sub128(
+        valA[s] as number,
+        valB[s] as number,
+        valA[s + 1] as number,
+        valB[s + 1] as number,
+        valA[s + 2] as number,
+        valB[s + 2] as number,
+        valA[s + 3] as number,
+        valB[s + 3] as number,
+      );
+    }
+    valTag[s] = VAL_I64;
+    valA[s] = I128_OUT[0] as number;
+    valB[s] = I128_OUT[1] as number;
+    valTag[s + 1] = VAL_I64;
+    valA[s + 1] = I128_OUT[2] as number;
+    valB[s + 1] = I128_OUT[3] as number;
+    inst.sp = s + 2;
+    return null;
+  }
+
+  if (sub === 21 || sub === 22) {
+    // i64.mul_wide_s / i64.mul_wide_u: [a, b] -> [rLo, rHi]
+    const s = inst.sp - 2;
+    if (sub === 21) {
+      i64MulWideS(
+        valA[s] as number,
+        valB[s] as number,
+        valA[s + 1] as number,
+        valB[s + 1] as number,
+      );
+    } else {
+      i64MulWideU(
+        valA[s] as number,
+        valB[s] as number,
+        valA[s + 1] as number,
+        valB[s + 1] as number,
+      );
+    }
+    valTag[s] = VAL_I64;
+    valA[s] = I128_OUT[0] as number;
+    valB[s] = I128_OUT[1] as number;
+    valTag[s + 1] = VAL_I64;
+    valA[s + 1] = I128_OUT[2] as number;
+    valB[s + 1] = I128_OUT[3] as number;
     return null;
   }
 

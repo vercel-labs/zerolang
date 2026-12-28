@@ -261,7 +261,7 @@ test("PR #1058 review & security regressions: trap/fuel/oob-dump fail closed, CA
     threadCounts: [2],
     exportName: "worker",
     maxSchedules: 4,
-    features: { tailCall: true, relaxedSimd: false },
+    features: { tailCall: true, relaxedSimd: false, wideArithmetic: false },
   });
   assert.equal(tcOn.ok, true, tcOn.message);
 

@@ -45,7 +45,7 @@ import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 import { runCli } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
-const RELAXED: WasmFeatureSet = { tailCall: false, relaxedSimd: true };
+const RELAXED: WasmFeatureSet = { tailCall: false, relaxedSimd: true, wideArithmetic: false };
 
 type WasmInstanceLike = { exports: Record<string, unknown> };
 type WasmApi = {

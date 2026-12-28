@@ -53,7 +53,7 @@ import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 import { emitWasm32ProofVcs } from "../src/experimental/prove/smt-wasm32.ts";
 import { runCli } from "./harness.ts";
 
-const TAIL_FEATURES: WasmFeatureSet = { tailCall: true, relaxedSimd: false };
+const TAIL_FEATURES: WasmFeatureSet = { tailCall: true, relaxedSimd: false, wideArithmetic: false };
 
 function toHexLines(bytes: readonly number[] | Uint8Array): string {
   const arr: string[] = [];
@@ -96,7 +96,7 @@ test("parseWasmFeaturesArg / parseWasmFeaturesFlags accept tail-call and reject 
   assert.equal(parseWasmFeaturesArg("tail-call,tail-call").ok, false);
   assert.equal(parseWasmFeaturesFlags(["tail-call", "tail-call"]).ok, false);
   const rs = parseWasmFeaturesArg("relaxed-simd");
-  assert.deepEqual(rs, { ok: true, features: { tailCall: false, relaxedSimd: true } });
+  assert.deepEqual(rs, { ok: true, features: { tailCall: false, relaxedSimd: true, wideArithmetic: false } });
   assert.equal(parseWasmFeaturesArg("relaxed-simd,relaxed-simd").ok, false);
 });
 
