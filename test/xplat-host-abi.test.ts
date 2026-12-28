@@ -64,9 +64,9 @@ function arm64B(pc: number, targetOffset: number): number[] {
   return le32(word);
 }
 
-test("canonical host-abi-v1-draft table has 33 active slots, 64 reserved slots, pinned flags, and tagged handles", () => {
-  assert.equal(HOST_ABI_VERSION, "host-abi-v1-draft");
-  assert.equal(HOST_ABI_SEALED, false);
+test("canonical sealed host-abi-v1 table has 33 active slots, 64 reserved slots, pinned flags, and tagged handles", () => {
+  assert.equal(HOST_ABI_VERSION, "host-abi-v1");
+  assert.equal(HOST_ABI_SEALED, true);
   assert.equal(HOST_TABLE_SLOTS, 64);
   assert.equal(HOST_SLOT_STRIDE_BYTES, 16);
   assert.equal(HOST_TABLE_BYTES, 0x400);

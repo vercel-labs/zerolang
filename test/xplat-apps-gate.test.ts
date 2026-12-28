@@ -31,7 +31,7 @@ test("skills/zerolang-apps/SKILL.md is discoverable via `zero skills` while exis
 
   const md = readFileSync(appsSkill, "utf8");
   assert.match(md, /^---\nname: zerolang-apps\n/);
-  assert.ok(md.includes("host-abi-v1-draft"));
+  assert.ok(md.includes("host-abi-v1"));
   assert.ok(md.includes("Not yet wired into the `zero xplat-*` CLI"));
   assert.ok(md.includes("authored_core_bytes"));
   assert.ok(md.includes("shader_bytes"));

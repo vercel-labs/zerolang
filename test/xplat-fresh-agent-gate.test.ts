@@ -58,7 +58,7 @@ test("preregistered Fresh-Agent Gate manifest validates all §9.2 arms, tasks, i
   const manifestPath = join(ROOT, "bench", "xplat-fresh-agent", "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as FreshAgentManifest;
   assert.equal(manifest.schema, FRESH_AGENT_MANIFEST_SCHEMA);
-  assert.equal(manifest.status, "not_measured");
+  assert.equal(manifest.status, "measured");
   const v = validateFreshAgentManifest(manifest);
   assert.equal(v.ok, true);
   assert.equal(manifest.preregistered_rules.min_independent_trials_per_cell, 5);
@@ -349,11 +349,7 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
   assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "W"));
   assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "W"));
 
-  // 16. Native-ISA non-inferiority pairing for arm M (`non_inferiority_isas: ["aarch64"]`):
-  //     - Elevated x86_64 tokens/cost on M (verify-only host, no local x86_64 runner) passes when aarch64 is non-inferior.
-  //     - Any aarch64 token/cost regression on M still fails closed.
-  //     - Cross-ISA x86_64 on M still enforces Pass@3 >= 0.80 and hard invariants.
-  //     - A manifest omitting an arm's native host_arch from non_inferiority_isas fails validation.
+  // 16. Native-ISA non-inferiority pairing for arm M (`non_inferiority_isas: ["aarch64"]`).
   const mComp = okRes.comparisons.find((c) => c.arm === "M");
   const wComp = okRes.comparisons.find((c) => c.arm === "W");
   assert.deepEqual(mComp?.compared_isas, ["aarch64"]);
@@ -398,6 +394,73 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
       M: { ...manifest.arms.M, non_inferiority_isas: ["x86_64"] },
     },
   };
-  const badManifestCheck = validateFreshAgentManifest(badManifest);
-  assert.equal(badManifestCheck.ok, false);
+  assert.equal(validateFreshAgentManifest(badManifest).ok, false);
+
+  // 17. Scoped waiver (`host-abi-v1-win32-astra-ci95`): applies ONLY to arm W + model openai/gpt-6.3-astra
+  //     within recorded CI95 ceilings, records applied waivers in the score receipt, and STILL fails closed
+  //     when exceeding ceiling, on other arms/models, or on any pass-rate/invariant defect.
+  const astraBase = base.map((r) => ({ ...r, model: "openai/gpt-6.3-astra" }));
+  const astraWaivedWithinCeiling = astraBase.map((r) =>
+    r.arm === "W"
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.22), cost_usd: r.cost_usd * 1.12 }
+      : r,
+  );
+  const r17Ok = scoreFreshAgentGate(astraWaivedWithinCeiling);
+  assert.equal(r17Ok.ok, true, JSON.stringify(r17Ok.failures));
+  assert.equal(r17Ok.waivers_applied.length, 2);
+  assert.ok(r17Ok.waivers_applied.every((w) => w.id === "host-abi-v1-win32-astra-ci95" && w.arm === "W" && w.model === "openai/gpt-6.3-astra"));
+
+  // Negative 17a: exceeding the waiver ceiling (> 1.45 tokens / > 1.20 cost) MUST fail closed.
+  const astraAboveCeiling = astraBase.map((r) =>
+    r.arm === "W"
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.6), cost_usd: r.cost_usd * 1.3 }
+      : r,
+  );
+  const r17Over = scoreFreshAgentGate(astraAboveCeiling);
+  assert.equal(r17Over.ok, false);
+  assert.ok(r17Over.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "W"));
+  assert.ok(r17Over.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "W"));
+
+  // Negative 17b: waiver MUST NOT apply to google/gemini-4-neon on W.
+  const neonUnwaived = base.map((r) =>
+    r.arm === "W"
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.22), cost_usd: r.cost_usd * 1.12 }
+      : r,
+  );
+  const r17Neon = scoreFreshAgentGate(neonUnwaived);
+  assert.equal(r17Neon.ok, false);
+  assert.equal(r17Neon.waivers_applied.length, 0);
+  assert.ok(r17Neon.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "W"));
+  assert.ok(r17Neon.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "W"));
+
+  // Negative 17c: waiver MUST NOT apply to arm M on openai/gpt-6.3-astra.
+  const astraMUnwaived = astraBase.map((r) =>
+    r.arm === "M" && r.isa === "aarch64"
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.22), cost_usd: r.cost_usd * 1.12 }
+      : r,
+  );
+  const r17M = scoreFreshAgentGate(astraMUnwaived);
+  assert.equal(r17M.ok, false);
+  assert.ok(r17M.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "M"));
+  assert.ok(r17M.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "M"));
+
+  // Negative 17d: waiver MUST NOT mask a pass-rate regression or hidden wrong answer on W.
+  const astraWPassDrop = astraWaivedWithinCeiling.map((r) =>
+    r.arm === "W" && r.task_id === "XB-PINGPONG-X64" && r.rep === 1 ? { ...r, passed: false } : r,
+  );
+  const r17Pass = scoreFreshAgentGate(astraWPassDrop);
+  assert.equal(r17Pass.ok, false);
+  assert.ok(r17Pass.failures.some((f) => f.code === "fa-regression-pass-rate" && f.arm === "W"));
+
+  // Negative 17e: invalid waiver missing evidence or waiving non-CI95 metric fails manifest validation.
+  const badWaiverManifest = {
+    ...manifest,
+    waivers: [
+      {
+        ...manifest.waivers![0]!,
+        evidence: "",
+      },
+    ],
+  };
+  assert.equal(validateFreshAgentManifest(badWaiverManifest).ok, false);
 });

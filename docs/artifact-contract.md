@@ -1460,7 +1460,7 @@ refused as `cov-empty-target`.
   `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
   `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
   `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
-- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1-draft` remains unsealed until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate trials pass):
+- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1` sealed with `HOST_ABI_SEALED = true` and `HOST_ABI_VERSION = "host-abi-v1"` after the 566-trial live `L1`/`M`/`W` Fresh-Agent Gate and all 5 v1 native CI cells, with the single user-approved `host-abi-v1-win32-astra-ci95` CI95 waiver recorded explicitly in `bench/xplat-fresh-agent/manifest.json` and `scoreFreshAgentGate` receipts under `waivers_applied`):
   - `xplat-abi`, `xplat-verify`, `xplat-pack`, `xplat-verify-image`, `xplat-run`, `xplat-test`,
     and `xplat-qualify` share one uniform command, exit-code (`0` pass, `1` refusal, `2` usage),
     and JSON/`--compact` surface across Linux, macOS, and Windows (promoted out of `--experimental=xplat`).

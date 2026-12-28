@@ -1,14 +1,16 @@
 /**
- * Canonical unsealed `host-abi-v1-draft` slot table, wire constants, handle encoding,
+ * Canonical sealed `host-abi-v1` slot table, wire constants, handle encoding,
  * and 112 KiB non-overlapping layout constants for portable zerolang programs.
  *
- * Remains unsealed (`host-abi-v1-draft`) until all three OS shims pass the shared
- * conformance suite and the fresh-agent gate. Strictly isolated under `src/xplat/`.
+ * Sealed (`host-abi-v1`, `HOST_ABI_SEALED = true`) after passing the shared three-OS
+ * conformance suite, all 5 v1 native CI cells, and the live 566-trial Fresh-Agent Gate
+ * (with the single scoped `host-abi-v1-win32-astra-ci95` waiver recorded in
+ * `bench/xplat-fresh-agent/manifest.json`). Strictly isolated under `src/xplat/`.
  */
 import { createHash } from "node:crypto";
 
-export const HOST_ABI_VERSION = "host-abi-v1-draft";
-export const HOST_ABI_SEALED = false;
+export const HOST_ABI_VERSION = "host-abi-v1";
+export const HOST_ABI_SEALED = true;
 
 /** Total trampoline slots reserved immediately below `core_va`. */
 export const HOST_TABLE_SLOTS = 64;
@@ -414,7 +416,7 @@ function slot(
 }
 
 /**
- * Canonical 33 active `host-abi-v1-draft` slots (`0..32`).
+ * Canonical 33 active `host-abi-v1` slots (`0..32`).
  * Slots `33..63` (`-0x220..-0x400`) are pre-reserved trap slots refused statically.
  */
 export const HOST_ABI_SLOTS: readonly HostSlotSpec[] = [

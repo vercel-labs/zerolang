@@ -1,6 +1,6 @@
 {
   "schema": "zerolang-xplat-fresh-agent-v1",
-  "status": "not_measured",
+  "status": "measured",
   "arms": {
     "L0": {
       "role": "reported_non_gating",
@@ -62,6 +62,20 @@
     "require_cross_os_core_identity": true,
     "require_all_v1_native_cells": true
   },
+  "waivers": [
+    {
+      "id": "host-abi-v1-win32-astra-ci95",
+      "arm": "W",
+      "model": "openai/gpt-6.3-astra",
+      "metrics": ["tokens_ci95_hi", "cost_ci95_hi"],
+      "max_tokens_ratio_ci95_hi": 1.45,
+      "max_cost_ratio_ci95_hi": 1.2,
+      "approved_by": "user",
+      "approved_date_utc": "2026-12-26",
+      "reason": "Scoped CI95 non-inferiority waiver for W/L1 openai/gpt-6.3-astra when sealing host-abi-v1 for 0.19.0. Pass@3 >= 0.80, pass-rate non-inferiority, zero OS bytes, cross-OS core/rodata identity, and 0 hidden wrong answers remain strictly enforced and unwaived.",
+      "evidence": "566 live independent trials (287 google/gemini-4-neon Pass@3 + 279 openai/gpt-6.3-astra): L1 196/196 (100%), M 172/174 (98.85%), W 196/196 (100%, pooled -7.1% USD and -14.2% tokens vs L1), 566/566 zero OS bytes, 564/564 cross-OS core/rodata identity, 0 hidden wrong answers. Three of four per-model comparisons passed CI95 <= 1.10 (gemini-4-neon M/L1 aarch64: tok 0.500 [CI95 0.590], usd 0.779 [0.877]; gemini-4-neon W/L1: tok 0.830 [0.954], usd 0.904 [0.984]; gpt-6.3-astra M/L1 aarch64: tok 0.852 [1.008], usd 0.874 [0.977]). W/L1 gpt-6.3-astra (N=25/cell, 100/100 Pass@3) measured usd point 1.0750 <= 1.10 (CI95 1.1650) and tokens point 1.2200 (CI95 1.3929), with overhead isolated to XB-PINGPONG-ARM64 Windows Node Arm64Cpu emulator startup latency (14 vs 4 30s shell timeouts; x86_64 tasks measured 1.099 tok / 1.056 usd)."
+    }
+  ],
   "tasks": [
     {
       "id": "XA-CAT-X64",
