@@ -1,0 +1,25 @@
+; zip/method_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..65535) -> rax = ZIP compression method class: 1=Store (0), 2=Deflate (8), 3=BZip2 (12), 4=LZMA (14), 5=Zstd (93), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 85 ff    ; test edi, edi
+0004: 74 17    ; je ret1
+0006: 83 ff 08 ; cmp edi, 8
+0009: 74 16    ; je ret2
+000b: 83 ff 0c ; cmp edi, 12
+000e: 74 15    ; je ret3
+0010: 83 ff 0e ; cmp edi, 14
+0013: 74 14    ; je ret4
+0015: 83 ff 5d ; cmp edi, 93
+0018: 74 13    ; je ret5
+001a: 31 c0    ; ret0: xor eax, eax
+001c: c3       ; ret
+001d: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+0020: c3       ; ret
+0021: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+0024: c3       ; ret
+0025: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0028: c3       ; ret
+0029: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+002c: c3       ; ret
+002d: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0030: c3       ; ret

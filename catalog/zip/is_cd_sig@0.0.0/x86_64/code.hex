@@ -1,0 +1,11 @@
+; zip/is_cd_sig (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 46 and buf[0..4] == "PK\x01\x02" (ZIP central directory header), else 0
+0000: 48 83 fe 2e    ; cmp rsi, 46
+0004: 72 0f          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 50 4b 01 02 ; cmp eax, 0x02014b50
+000d: 75 06          ; jne ret0
+000f: b8 01 00 00 00 ; mov eax, 1
+0014: c3             ; ret
+0015: 31 c0          ; ret0: xor eax, eax
+0017: c3             ; ret

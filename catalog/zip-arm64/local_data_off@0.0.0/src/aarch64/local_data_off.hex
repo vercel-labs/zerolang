@@ -1,0 +1,16 @@
+; zip-arm64/local_data_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of payload data (30 + fname_len + extra_len, 30..131100) for valid ZIP local header, or -1
+0000: 3f 78 00 f1  ; cmp x1, #30
+0004: 63 01 00 54  ; b.lo fail
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 03 6a 89 52  ; movz w3, #0x4b50
+0010: 63 80 a0 72  ; movk w3, #0x0403, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: c1 00 00 54  ; b.ne fail
+001c: 02 34 40 79  ; ldrh w2, [x0, #26]
+0020: 03 38 40 79  ; ldrh w3, [x0, #28]
+0024: 42 00 03 0b  ; add w2, w2, w3
+0028: 40 78 00 11  ; add w0, w2, #30
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 92  ; fail: movn x0, #0
+0034: c0 03 5f d6  ; ret

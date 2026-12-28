@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_29",
+      "buffers": {
+        "buf": "504b030400000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 29
+        },
+        "len": 29
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "bad_sig",
+      "buffers": {
+        "buf": "504b01020000000000000000000000000000000000000000000005000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 30
+        },
+        "len": 30
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "empty_name_extra",
+      "buffers": {
+        "buf": "504b03040000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 30
+        },
+        "len": 30
+      },
+      "returns": {
+        "off": 30
+      }
+    },
+    {
+      "name": "typical_name_and_extra",
+      "buffers": {
+        "buf": "504b0304000000000000000000000000000000000000000000000c001000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 30
+        },
+        "len": 30
+      },
+      "returns": {
+        "off": 58
+      }
+    },
+    {
+      "name": "max_u16_fields",
+      "buffers": {
+        "buf": "504b030400000000000000000000000000000000000000000000ffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 30
+        },
+        "len": 30
+      },
+      "returns": {
+        "off": 131100
+      }
+    }
+  ]
+}
