@@ -1,0 +1,11 @@
+; pe/is_dos_mz (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 64 (IMAGE_DOS_HEADER) and buf[0..2] == "MZ", else 0
+0000: 48 83 fe 40    ; cmp rsi, 64
+0004: 72 10          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 4d 5a 00 00 ; cmp eax, 0x5a4d
+000e: 75 06          ; jne ret0
+0010: b8 01 00 00 00 ; mov eax, 1
+0015: c3             ; ret
+0016: 31 c0          ; ret0: xor eax, eax
+0018: c3             ; ret

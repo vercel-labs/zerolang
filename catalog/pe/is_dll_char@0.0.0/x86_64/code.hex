@@ -1,0 +1,6 @@
+; pe/is_dll_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = chars (0..65535) -> rax = 1 if COFF Characteristics has IMAGE_FILE_DLL (0x2000) set, else 0
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 0d ; shr eax, 13
+0005: 83 e0 01 ; and eax, 1
+0008: c3       ; ret

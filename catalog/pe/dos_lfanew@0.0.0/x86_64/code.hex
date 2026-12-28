@@ -1,0 +1,16 @@
+; pe/dos_lfanew (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = e_lfanew offset (64..0x7fffffff) at buf[60..64] for valid MZ DOS header, or -1
+0000: 48 83 fe 40    ; cmp rsi, 64
+0004: 72 1a          ; jb fail
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 4d 5a 00 00 ; cmp eax, 0x5a4d
+000e: 75 10          ; jne fail
+0010: 8b 47 3c       ; mov eax, dword ptr [rdi + 60]
+0013: 83 f8 40       ; cmp eax, 64
+0016: 72 08          ; jb fail
+0018: 3d ff ff ff 7f ; cmp eax, 0x7fffffff
+001d: 77 01          ; ja fail
+001f: c3             ; ret
+0020: 31 c0          ; fail: xor eax, eax
+0022: 48 ff c8       ; dec rax
+0025: c3             ; ret

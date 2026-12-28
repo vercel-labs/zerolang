@@ -1,0 +1,25 @@
+; pe/machine_arch (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..65535) -> rax = COFF Machine class: 1=i386 (0x014c), 2=AMD64 (0x8664), 3=ARMNT (0x01c4), 4=ARM64 (0xaa64), 5=RISCV64 (0x5064), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 81 ff 4c 01 00 00 ; cmp edi, 0x014c
+0008: 74 23             ; je ret1
+000a: 81 ff 64 86 00 00 ; cmp edi, 0x8664
+0010: 74 1f             ; je ret2
+0012: 81 ff c4 01 00 00 ; cmp edi, 0x01c4
+0018: 74 1b             ; je ret3
+001a: 81 ff 64 aa 00 00 ; cmp edi, 0xaa64
+0020: 74 17             ; je ret4
+0022: 81 ff 64 50 00 00 ; cmp edi, 0x5064
+0028: 74 13             ; je ret5
+002a: 31 c0             ; ret0: xor eax, eax
+002c: c3                ; ret
+002d: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0030: c3                ; ret
+0031: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+0034: c3                ; ret
+0035: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0038: c3                ; ret
+0039: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+003c: c3                ; ret
+003d: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0040: c3                ; ret
