@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tcp-arm64/udp_dgram_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b042febb19c8f84f00f65be7dd4bce1c9550de9897a29fe9a713782a14367267",
+    "aarch64/proof-card.md": "sha256:dc12dcb3e4af5bf1308dbef74723318fb93fcb1081fcf26c7476b5b986485c57",
+    "contract.json": "sha256:dddead985c6e6859d6ca1e8952fdf61878302ee52df2f6e703a484f9df73b60e",
+    "intent.md": "sha256:d1dc29322a7faeab1be4dae52ae7b365fb9bdea371da93d8aed1070530b860b5",
+    "src/aarch64/udp_dgram_len.hex": "sha256:232fd223da9a8440ce4ae714f42019aba11a4ab19d3d0d745f8ab09a1e0fae0e",
+    "tests/public.json": "sha256:42e869654d3ca4968c7b4c1d65aab3c57df93182bbd1c228756927b22801bd1f"
+  },
+  "bundle_digest": "sha256:c38cbea65d944de24e326f6460a7e27b2ffe7bf865c44f9a113135e23db47734",
+  "tests_digest": "sha256:d41d3e438083bf185d2da4713e7a98482941f7adcf61f0465e1a91272bd26cee"
+}

@@ -1,0 +1,16 @@
+; tcp/udp_dgram_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 768 UDP datagram byte length (8..65535 and <= len) at buf[4..6] if len >= 8, else -1
+0000: 48 83 fe 08 ; cmp rsi, 8
+0004: 72 18       ; jb fail
+0006: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
+000a: c1 e0 08    ; shl eax, 8
+000d: 0f b6 57 05 ; movzx edx, byte ptr [rdi + 5]
+0011: 01 d0       ; add eax, edx
+0013: 83 f8 08    ; cmp eax, 8
+0016: 72 06       ; jb fail
+0018: 48 39 f0    ; cmp rax, rsi
+001b: 77 01       ; ja fail
+001d: c3          ; ret
+001e: 31 c0       ; fail: xor eax, eax
+0020: 48 ff c8    ; dec rax
+0023: c3          ; ret
