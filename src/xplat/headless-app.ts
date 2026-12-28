@@ -128,6 +128,7 @@ export type HeadlessAppRunOptions = {
   readonly allowedSubOps?: readonly string[];
   readonly argv?: readonly string[];
   readonly env?: readonly string[];
+  readonly stdin?: Uint8Array;
   readonly fpMode?: "ftz-daz" | "ieee-default";
   readonly refreshMhz?: number;
   readonly nullAudioSink?: boolean;
@@ -556,7 +557,8 @@ function runHeadlessAppInternal(
         }
       }
       prevReplayNs = e.virtual_ns;
-      const eBytes = e.out_hex.length + (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
+      const eOutHex: string = e.out_hex;
+      const eBytes = eOutHex.length + (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
       replayPreBytes += eBytes;
       if (replayPreBytes > maxTranscriptBytes) {
         return emptyRes(`replay transcript payload exceeds maxTranscriptBytes (${String(replayPreBytes)}/${String(maxTranscriptBytes)} bytes)`);
@@ -671,7 +673,7 @@ function runHeadlessAppInternal(
       retired: false,
       gen: i <= 2 ? 0 : 1,
       kind: "stdio",
-      fileData: [],
+      fileData: i === 0 && opts.stdin !== undefined ? Array.from(opts.stdin) : [],
       fileOffset: 0,
       fileReadable: i === 0,
       fileWritable: i === 1 || i === 2,
@@ -1104,7 +1106,7 @@ function runHeadlessAppInternal(
         const bufAddr = rawArgs[1]!;
         const rawLen = rawArgs[2]!;
         const len = Number.isSafeInteger(rawLen) && rawLen >= 0 ? Math.min(rawLen, 1048576) : -1;
-        if (s === null || s.kind !== "file" || !s.fileReadable) {
+        if (s === null || !s.fileReadable || (s.kind !== "file" && s.kind !== "stdio")) {
           result = HOST_ERRNO.EBADF;
         } else if (len < 0) {
           result = HOST_ERRNO.EINVAL;
