@@ -13,6 +13,7 @@
  *   for exact Node 24 / `scriptc --strict` parity.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -692,8 +693,10 @@ export function guestDebugArguments(
     stdoutCap: req.limits?.stdoutCap ?? DEFAULT_LIMITS.stdoutCap,
     stderrCap: req.limits?.stderrCap ?? DEFAULT_LIMITS.stderrCap,
   });
+  const elfSha256 = createHash("sha256").update(req.elf).digest("hex");
   const args: string[] = [
     "--elf", elfPath,
+    "--expected-code-sha256", elfSha256,
     "--stdin", stdinPath,
     "--allow-syscalls", effectiveSyscalls,
     "--timeout-ms", String(mergedLimits.timeoutMs),
