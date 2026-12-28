@@ -1,0 +1,19 @@
+; h2/stream_id_u31 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian 31-bit RFC 9113 §4.1 stream ID from buf[5..9] (R bit masked off), or -1 if len < 9
+0000: 48 83 fe 09    ; cmp rsi, 9
+0004: 72 25          ; jb fail
+0006: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+000a: c1 e0 18       ; shl eax, 24
+000d: 0f b6 4f 06    ; movzx ecx, byte ptr [rdi + 6]
+0011: c1 e1 10       ; shl ecx, 16
+0014: 09 c8          ; or eax, ecx
+0016: 0f b6 4f 07    ; movzx ecx, byte ptr [rdi + 7]
+001a: c1 e1 08       ; shl ecx, 8
+001d: 09 c8          ; or eax, ecx
+001f: 0f b6 4f 08    ; movzx ecx, byte ptr [rdi + 8]
+0023: 09 c8          ; or eax, ecx
+0025: 25 ff ff ff 7f ; and eax, 0x7fffffff
+002a: c3             ; ret
+002b: 31 c0          ; fail: xor eax, eax
+002d: 48 ff c8       ; dec rax
+0030: c3             ; ret

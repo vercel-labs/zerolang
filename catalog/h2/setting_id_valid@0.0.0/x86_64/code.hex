@@ -1,0 +1,9 @@
+; h2/setting_id_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = id (0..65535) -> rax = 1 if RFC 9113 §6.5.2 standard HTTP/2 SETTINGS parameter ID (1..6), else 0
+0000: 8d 47 ff       ; lea eax, [rdi - 1]
+0003: 83 f8 05       ; cmp eax, 5
+0006: 76 03          ; jbe ret1
+0008: 31 c0          ; xor eax, eax
+000a: c3             ; ret
+000b: b8 01 00 00 00 ; ret1: mov eax, 1
+0010: c3             ; ret

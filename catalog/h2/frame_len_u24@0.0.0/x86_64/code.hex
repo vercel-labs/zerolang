@@ -1,0 +1,16 @@
+; h2/frame_len_u24 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian 24-bit RFC 9113 §4.1 frame payload length from 9-byte header, or -1 if len < 9
+0000: 48 83 fe 09    ; cmp rsi, 9
+0004: 72 1b          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: c1 e0 10       ; shl eax, 16
+000c: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+0010: c1 e1 08       ; shl ecx, 8
+0013: 09 c8          ; or eax, ecx
+0015: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+0019: 09 c8          ; or eax, ecx
+001b: 25 ff ff ff 00 ; and eax, 0xffffff
+0020: c3             ; ret
+0021: 31 c0          ; fail: xor eax, eax
+0023: 48 ff c8       ; dec rax
+0026: c3             ; ret
