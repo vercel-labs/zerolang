@@ -1,0 +1,21 @@
+; pem-arm64/is_end_line (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 9 and buf starts with RFC 7468 "-----END ", else 0
+0000: 3f 24 00 f1  ; cmp x1, #9
+0004: 03 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: a3 a5 85 52  ; movz w3, #0x2d2d
+0010: a3 a5 a5 72  ; movk w3, #0x2d2d, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 61 01 00 54  ; b.ne ret0
+001c: 02 04 40 b9  ; ldr w2, [x0, #4]
+0020: a3 a5 88 52  ; movz w3, #0x452d
+0024: c3 89 a8 72  ; movk w3, #0x444e, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: c1 00 00 54  ; b.ne ret0
+0030: 02 20 40 39  ; ldrb w2, [x0, #8]
+0034: 5f 80 00 71  ; cmp w2, #0x20
+0038: 61 00 00 54  ; b.ne ret0
+003c: 20 00 80 d2  ; movz x0, #1
+0040: c0 03 5f d6  ; ret
+0044: 00 00 80 d2  ; ret0: movz x0, #0
+0048: c0 03 5f d6  ; ret

@@ -1,0 +1,34 @@
+; pem/is_pem_body_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if every byte in [buf, buf + len) is valid RFC 7468 PEM body ([A-Za-z0-9+/=] or SP/HT/LF/CR), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 3d          ; jae ret1
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 89 c2          ; mov edx, eax
+000d: 83 ca 20       ; or edx, 0x20
+0010: 83 ea 61       ; sub edx, 0x61
+0013: 83 fa 19       ; cmp edx, 25
+0016: 76 27          ; jbe next
+0018: 8d 50 d0       ; lea edx, [rax - 0x30]
+001b: 83 fa 09       ; cmp edx, 9
+001e: 76 1f          ; jbe next
+0020: 3c 2b          ; cmp al, 0x2b
+0022: 74 1b          ; je next
+0024: 3c 2f          ; cmp al, 0x2f
+0026: 74 17          ; je next
+0028: 3c 3d          ; cmp al, 0x3d
+002a: 74 13          ; je next
+002c: 3c 20          ; cmp al, 0x20
+002e: 74 0f          ; je next
+0030: 3c 0a          ; cmp al, 0x0a
+0032: 74 0b          ; je next
+0034: 3c 0d          ; cmp al, 0x0d
+0036: 74 07          ; je next
+0038: 3c 09          ; cmp al, 0x09
+003a: 74 03          ; je next
+003c: 31 c0          ; xor eax, eax
+003e: c3             ; ret
+003f: 48 ff c1       ; next: inc rcx
+0042: eb be          ; jmp loop
+0044: b8 01 00 00 00 ; ret1: mov eax, 1
+0049: c3             ; ret

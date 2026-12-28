@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_no_space",
+      "buffers": {
+        "buf": "2d2d2d2d2d424547494e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "cert_begin",
+      "buffers": {
+        "buf": "2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "exact_prefix",
+      "buffers": {
+        "buf": "2d2d2d2d2d424547494e20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "end_line_rejected",
+      "buffers": {
+        "buf": "2d2d2d2d2d454e442043455254494649434154452d2d2d2d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "four_dashes_rejected",
+      "buffers": {
+        "buf": "2d2d2d2d424547494e20434552542d2d2d2d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

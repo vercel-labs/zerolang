@@ -1,0 +1,39 @@
+; pem/label_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing "-----" after non-empty printable label on a "-----BEGIN " line, or -1
+0000: 48 83 fe 0b    ; cmp rsi, 11
+0004: 72 5d          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 2d 2d 2d 2d ; cmp eax, 0x2d2d2d2d
+000d: 75 54          ; jne fail
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 2d 42 45 47 ; cmp eax, 0x4745422d
+0017: 75 4a          ; jne fail
+0019: 0f b7 47 08    ; movzx eax, word ptr [rdi + 8]
+001d: 3d 49 4e 00 00 ; cmp eax, 0x4e49
+0022: 75 3f          ; jne fail
+0024: 0f b6 47 0a    ; movzx eax, byte ptr [rdi + 10]
+0028: 3c 20          ; cmp al, 0x20
+002a: 75 37          ; jne fail
+002c: b9 0b 00 00 00 ; mov ecx, 11
+0031: 45 31 c0       ; xor r8d, r8d
+0034: 48 39 f1       ; loop: cmp rcx, rsi
+0037: 73 2a          ; jae fail
+0039: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+003d: 3c 2d          ; cmp al, 0x2d
+003f: 75 14          ; jne non_dash
+0041: 41 ff c0       ; inc r8d
+0044: 41 83 f8 05    ; cmp r8d, 5
+0048: 75 14          ; jne next
+004a: 48 8d 41 fc    ; lea rax, [rcx - 4]
+004e: 48 83 f8 0b    ; cmp rax, 11
+0052: 76 0f          ; jbe fail
+0054: c3             ; ret
+0055: 2c 20          ; non_dash: sub al, 0x20
+0057: 3c 5e          ; cmp al, 0x5e
+0059: 77 08          ; ja fail
+005b: 45 31 c0       ; xor r8d, r8d
+005e: 48 ff c1       ; next: inc rcx
+0061: eb d1          ; jmp loop
+0063: 31 c0          ; fail: xor eax, eax
+0065: 48 ff c8       ; dec rax
+0068: c3             ; ret

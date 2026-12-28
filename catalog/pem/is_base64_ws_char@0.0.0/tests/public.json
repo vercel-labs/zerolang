@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_M",
+      "params": {
+        "ch": 77
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "lower_z",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "params": {
+        "ch": 57
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "plus",
+      "params": {
+        "ch": 43
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "slash",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pad_eq",
+      "params": {
+        "ch": 61
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "lf",
+      "params": {
+        "ch": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cr",
+      "params": {
+        "ch": 13
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen_rejected",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "nul_rejected",
+      "params": {
+        "ch": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
