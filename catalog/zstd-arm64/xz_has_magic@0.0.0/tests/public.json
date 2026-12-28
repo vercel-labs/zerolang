@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_12b",
+      "buffers": {
+        "buf": "fd377a585a000004e6d6b446"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "valid_longer",
+      "buffers": {
+        "buf": "fd377a585a0000016922de360000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "too_short_11b",
+      "buffers": {
+        "buf": "fd377a585a000004e6d6b4"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_6b",
+      "buffers": {
+        "buf": "fd377a585a00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_byte5",
+      "buffers": {
+        "buf": "fd377a585a010004e6d6b446"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_byte4",
+      "buffers": {
+        "buf": "fd377a585b000004e6d6b446"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_byte0",
+      "buffers": {
+        "buf": "fc377a585a000004e6d6b446"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

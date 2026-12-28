@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "zstd-arm64/is_skippable_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:d2d0f39e336cc87d36024df1958d953332be34074acae8c0b21717c835e9bd52",
+    "contract.json": "sha256:5f0d421b6ba801127919348b27de1d6f4dc0e989d6f61e8c2db53ec4ea19147a",
+    "intent.md": "sha256:61f5905913895f5890764af14d89cd1c05a934c2638d30f534ec7a5b190b1b19",
+    "src/aarch64/is_skippable_magic.hex": "sha256:d73436eca21f76f1fc895985daf7869d9da5d50cc251f113236ed154928aa2a8",
+    "tests/public.json": "sha256:f0aa5b7f4f1d2dcd2cf136cc982a78d6750074c5198ff7fdd64b88ec7540564c"
+  },
+  "bundle_digest": "sha256:eace12490cb592490e89232e0f1aa497ade98e8b7ba335dd1f89e57ca4292d42",
+  "tests_digest": "sha256:cbee16bbc594889e4a7750967abcb6fcedc7904673812e885dde82f53c97d4df"
+}

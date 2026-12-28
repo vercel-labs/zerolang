@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "raw_nonlast",
+      "params": {
+        "hdr": 0
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "raw_last",
+      "params": {
+        "hdr": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "rle_nonlast",
+      "params": {
+        "hdr": 2
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "rle_last",
+      "params": {
+        "hdr": 3
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "comp_nonlast",
+      "params": {
+        "hdr": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "comp_last",
+      "params": {
+        "hdr": 5
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "reserved_nonlast",
+      "params": {
+        "hdr": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_last",
+      "params": {
+        "hdr": 7
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_high",
+      "params": {
+        "hdr": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "comp_high",
+      "params": {
+        "hdr": 253
+      },
+      "returns": {
+        "result": 1
+      }
+    }
+  ]
+}
