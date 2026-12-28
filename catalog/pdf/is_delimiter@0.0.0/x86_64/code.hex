@@ -1,0 +1,26 @@
+; pdf/is_delimiter (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if ISO 32000-1 §7.2.2 Table 2 PDF delimiter (()<>[]{}/%), else 0
+0000: 83 ff 28       ; cmp edi, 0x28
+0003: 74 30          ; je ret1
+0005: 83 ff 29       ; cmp edi, 0x29
+0008: 74 2b          ; je ret1
+000a: 83 ff 3c       ; cmp edi, 0x3c
+000d: 74 26          ; je ret1
+000f: 83 ff 3e       ; cmp edi, 0x3e
+0012: 74 21          ; je ret1
+0014: 83 ff 5b       ; cmp edi, 0x5b
+0017: 74 1c          ; je ret1
+0019: 83 ff 5d       ; cmp edi, 0x5d
+001c: 74 17          ; je ret1
+001e: 83 ff 7b       ; cmp edi, 0x7b
+0021: 74 12          ; je ret1
+0023: 83 ff 7d       ; cmp edi, 0x7d
+0026: 74 0d          ; je ret1
+0028: 83 ff 2f       ; cmp edi, 0x2f
+002b: 74 08          ; je ret1
+002d: 83 ff 25       ; cmp edi, 0x25
+0030: 74 03          ; je ret1
+0032: 31 c0          ; xor eax, eax
+0034: c3             ; ret
+0035: b8 01 00 00 00 ; ret1: mov eax, 1
+003a: c3             ; ret

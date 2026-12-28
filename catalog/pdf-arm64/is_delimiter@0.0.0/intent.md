@@ -1,0 +1,6 @@
+# pdf-arm64/is_delimiter@0.0.0
+
+Return `1` if `ch` (`0..255`) is one of the 10 ISO 32000-1 §7.2.2 Table 2 PDF delimiter bytes (`( ) < > [ ] { } / %`), else `0`.
+
+- ABI: `x0 = ch` (`0..255`) -> `x0 = delim` (`0 | 1`).
+- Edge cases: `'('`, `')'`, `'<'`, `'>'`, `'['`, `']'`, `'{'`, `'}'`, `'/'`, `'%'` -> `1`; `' '`, `'#'`, `'A'`, `'\'` -> `0`.

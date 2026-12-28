@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_ws",
+      "buffers": {
+        "buf": "2f54797065"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "mixed_pdf_ws",
+      "buffers": {
+        "buf": "00090c0d0a202f436174616c6f67"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "off": 6
+      }
+    },
+    {
+      "name": "vt_stops_scan",
+      "buffers": {
+        "buf": "200b20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "all_ws",
+      "buffers": {
+        "buf": "200d0a00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 4
+      }
+    }
+  ]
+}

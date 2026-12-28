@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_7",
+      "buffers": {
+        "buf": "255044462d312e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "pdf_1_0",
+      "buffers": {
+        "buf": "255044462d312e300a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pdf_1_7",
+      "buffers": {
+        "buf": "255044462d312e370d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pdf_2_0",
+      "buffers": {
+        "buf": "255044462d322e300a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pdf_1_8_rejected",
+      "buffers": {
+        "buf": "255044462d312e380a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "pdf_2_1_rejected",
+      "buffers": {
+        "buf": "255044462d322e310a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "postscript_rejected",
+      "buffers": {
+        "buf": "252150532d41646f6265"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

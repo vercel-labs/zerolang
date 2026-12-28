@@ -1,0 +1,22 @@
+; pdf-arm64/skip_ws (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset (0..len) of first byte not in ISO 32000-1 §7.2.2 PDF whitespace (NUL/HT/LF/FF/CR/SP)
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: c2 01 00 54  ; b.hs done
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 00 00 71  ; cmp w3, #0
+0014: a0 01 00 54  ; b.eq next
+0018: 7f 80 00 71  ; cmp w3, #0x20
+001c: 60 01 00 54  ; b.eq next
+0020: 7f 24 00 71  ; cmp w3, #0x09
+0024: 20 01 00 54  ; b.eq next
+0028: 7f 28 00 71  ; cmp w3, #0x0a
+002c: e0 00 00 54  ; b.eq next
+0030: 7f 30 00 71  ; cmp w3, #0x0c
+0034: a0 00 00 54  ; b.eq next
+0038: 7f 34 00 71  ; cmp w3, #0x0d
+003c: 60 00 00 54  ; b.eq next
+0040: e0 03 02 aa  ; done: mov x0, x2
+0044: c0 03 5f d6  ; ret
+0048: 42 04 00 91  ; next: add x2, x2, #1
+004c: ee ff ff 17  ; b loop

@@ -1,0 +1,18 @@
+; pdf/is_whitespace (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if ISO 32000-1 §7.2.2 Table 1 PDF white-space byte (NUL, HT, LF, FF, CR, SP), else 0
+0000: 85 ff          ; test edi, edi
+0002: 74 1c          ; jz ret1
+0004: 83 ff 20       ; cmp edi, 0x20
+0007: 74 17          ; je ret1
+0009: 83 ff 09       ; cmp edi, 0x09
+000c: 74 12          ; je ret1
+000e: 83 ff 0a       ; cmp edi, 0x0a
+0011: 74 0d          ; je ret1
+0013: 83 ff 0c       ; cmp edi, 0x0c
+0016: 74 08          ; je ret1
+0018: 83 ff 0d       ; cmp edi, 0x0d
+001b: 74 03          ; je ret1
+001d: 31 c0          ; xor eax, eax
+001f: c3             ; ret
+0020: b8 01 00 00 00 ; ret1: mov eax, 1
+0025: c3             ; ret

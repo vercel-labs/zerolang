@@ -1,0 +1,18 @@
+; pdf-arm64/is_whitespace (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if ISO 32000-1 §7.2.2 Table 1 PDF white-space byte (NUL, HT, LF, FF, CR, SP), else 0
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: a0 01 00 54  ; b.eq ret1
+0008: 1f 80 00 71  ; cmp w0, #0x20
+000c: 60 01 00 54  ; b.eq ret1
+0010: 1f 24 00 71  ; cmp w0, #0x09
+0014: 20 01 00 54  ; b.eq ret1
+0018: 1f 28 00 71  ; cmp w0, #0x0a
+001c: e0 00 00 54  ; b.eq ret1
+0020: 1f 30 00 71  ; cmp w0, #0x0c
+0024: a0 00 00 54  ; b.eq ret1
+0028: 1f 34 00 71  ; cmp w0, #0x0d
+002c: 60 00 00 54  ; b.eq ret1
+0030: 00 00 80 d2  ; movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret

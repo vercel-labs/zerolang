@@ -1,0 +1,29 @@
+; pdf/is_header (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..8] is "%PDF-1.0".."%PDF-1.7" or "%PDF-2.0", else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 3e          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 25 50 44 46 ; cmp eax, 0x46445025
+000d: 75 35          ; jne ret0
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 3c 2d          ; cmp al, 0x2d
+0015: 75 2d          ; jne ret0
+0017: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+001b: 3c 2e          ; cmp al, 0x2e
+001d: 75 25          ; jne ret0
+001f: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+0023: 0f b6 57 07    ; movzx edx, byte ptr [rdi + 7]
+0027: 3c 31          ; cmp al, 0x31
+0029: 75 0a          ; jne chk_v2
+002b: 83 ea 30       ; sub edx, 0x30
+002e: 83 fa 07       ; cmp edx, 7
+0031: 77 11          ; ja ret0
+0033: eb 09          ; jmp ret1
+0035: 3c 32          ; chk_v2: cmp al, 0x32
+0037: 75 0b          ; jne ret0
+0039: 83 fa 30       ; cmp edx, 0x30
+003c: 75 06          ; jne ret0
+003e: b8 01 00 00 00 ; ret1: mov eax, 1
+0043: c3             ; ret
+0044: 31 c0          ; ret0: xor eax, eax
+0046: c3             ; ret
