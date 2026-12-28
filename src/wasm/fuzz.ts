@@ -434,6 +434,7 @@ function runOneFuzzCase(
   wasiCfg: WasmFuzzWasiConfig = {},
   oracle: WasmFuzzOracle | null = null,
   crashOnExhaustion: boolean = false,
+  features?: WasmFeatureSet,
 ): SingleCaseOutcome {
   const maxMemBytes = limits.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const memImports = buildHostMemoryImports(mod, maxMemBytes);
@@ -455,7 +456,7 @@ function runOneFuzzCase(
   const wasiHost: WasiPreview1Host | null = wasiRes.host;
   const imports = combineWasmFuzzImports(memImports, wasiRes.imports);
   try {
-    const instRes = instantiateModule(mod, { limits, imports, hooks });
+    const instRes = instantiateModule(mod, { limits, imports, hooks, features });
     if (!instRes.ok) {
       if (wasiHost !== null && wasiHost.exited) {
         if (wasiHost.exitCode !== null && isPanicWasiExitCode(wasiHost.exitCode)) {
@@ -665,7 +666,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   }
   const probeImports = combineWasmFuzzImports(probeMemImports, probeWasi.imports);
   try {
-    const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null });
+    const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null, features });
     if (!probe.ok && !(probeWasi.host !== null && probeWasi.host.exited)) {
       // If a WASI module's (start) function trapped on empty stdin, let the fuzz loop
       // record and shrink the crashing input instead of aborting up-front with a refusal.
@@ -717,6 +718,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       wasiCfg,
       options.oracle ?? null,
       options.crashOnExhaustion === true,
+      features,
     );
     totalCases += 1;
 
@@ -781,6 +783,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
             wasiCfg,
             options.oracle ?? null,
             options.crashOnExhaustion === true,
+            features,
           );
           if (probeRes.kind !== "trapped") return false;
           if (isOracleViolation) {

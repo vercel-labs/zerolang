@@ -36,6 +36,7 @@ function catalogWasmFeatures(hexPath: string): WasmFeatureSet {
   return normalizeWasmFeatures({
     tailCall: parsed.wasm_features.includes("tail-call"),
     relaxedSimd: parsed.wasm_features.includes("relaxed-simd"),
+    wideArithmetic: parsed.wasm_features.includes("wide-arithmetic"),
   });
 }
 

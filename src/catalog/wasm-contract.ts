@@ -533,6 +533,7 @@ export function contractWasmFeatures(contract: WasmRoutineContract): WasmFeature
   return normalizeWasmFeatures({
     tailCall: list.indexOf("tail-call") >= 0,
     relaxedSimd: list.indexOf("relaxed-simd") >= 0,
+    wideArithmetic: list.indexOf("wide-arithmetic") >= 0,
   });
 }
 

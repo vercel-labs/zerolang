@@ -175,9 +175,9 @@ test("supported opt-in WasmFeatureSet API calls succeed on valid feature-free mo
   const validInsns = [0x41, 0x2a, 0x0b];
 
   for (const features of [
-    { tailCall: true, relaxedSimd: false },
-    { tailCall: false, relaxedSimd: true },
-    { tailCall: true, relaxedSimd: true },
+    { tailCall: true, relaxedSimd: false, wideArithmetic: false },
+    { tailCall: false, relaxedSimd: true, wideArithmetic: false },
+    { tailCall: true, relaxedSimd: true, wideArithmetic: false },
   ]) {
     assert.equal(decodeWasmInstructions(validInsns, { features }).ok, true);
     assert.equal(decodeWasmModule(validMod, { features }).ok, true);

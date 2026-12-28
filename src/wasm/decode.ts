@@ -1040,6 +1040,26 @@ function decodeFcPrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
       if (t.ok === false) return t;
       return { ok: true, value: makeInsn(cur, start, 0xfc, op, "table.fill", "bulk", false, { kind: "u32", value: t.value }) };
     }
+    case 19:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.add128", "numeric", false, { kind: "none" }) };
+      }
+      return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+    case 20:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.sub128", "numeric", false, { kind: "none" }) };
+      }
+      return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+    case 21:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.mul_wide_s", "numeric", false, { kind: "none" }) };
+      }
+      return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+    case 22:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.mul_wide_u", "numeric", false, { kind: "none" }) };
+      }
+      return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
     default:
       return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
   }

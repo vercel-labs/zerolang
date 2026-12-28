@@ -3796,6 +3796,7 @@ function verifyFunctionBody(
   allowRelaxedSimd: boolean = false,
   structBounds: WasmStructBoundsSpec | null = null,
   forbidMemoryGrow: boolean = false,
+  allowWideArithmetic: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -6434,6 +6435,22 @@ const MAX_LOOP_BACK_EDGES = 256;
           } else {
             push(VAL_I32, makeConst(tbl.min), insn);
           }
+        } else if (allowWideArithmetic && (sub === 19 || sub === 20)) {
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          if (failure === null) {
+            push(VAL_I64, makeTop(), insn);
+            push(VAL_I64, makeTop(), insn);
+          }
+        } else if (allowWideArithmetic && (sub === 21 || sub === 22)) {
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          if (failure === null) {
+            push(VAL_I64, makeTop(), insn);
+            push(VAL_I64, makeTop(), insn);
+          }
         } else {
           fail("opcode-not-allowed", `0xfc opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
           break;
@@ -7267,6 +7284,8 @@ export function verifyWasmLeaf(
     options.allowBoundedMemoryGrow === true,
     features.relaxedSimd,
     structBounds,
+    false,
+    features.wideArithmetic,
   );
   const leafAssumptions: WasmLeafAssumptions | undefined =
     structBoundAssumptions !== undefined
@@ -8539,6 +8558,7 @@ export function verifyWasmModuleLeaf(
       features.relaxedSimd,
       structBounds,
       allowUnboundedMemory,
+      features.wideArithmetic,
     );
     if (res.ok === false) {
       return {
@@ -9401,6 +9421,7 @@ export function verifyWasmModuleLeaf(
       features.relaxedSimd,
       applyStructBounds,
       allowUnboundedMemory,
+      features.wideArithmetic,
     );
     if (res.ok === false) {
       return {

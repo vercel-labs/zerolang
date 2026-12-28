@@ -78,7 +78,7 @@ function checkNanMode(v: bigint, mode: ValueCheckMode): boolean {
 function runNodeInterp(c: CorpusCase): EngineOutcome {
   const features =
     c.wasmFeatures !== undefined && c.wasmFeatures.includes("tail-call")
-      ? { tailCall: true as const, relaxedSimd: false as const }
+      ? { tailCall: true as const, relaxedSimd: false as const, wideArithmetic: false as const }
       : undefined;
   const decoded = decodeWasmModule(c.wasm, features !== undefined ? { features } : undefined);
   if (!decoded.ok) return { trapped: true, detail: `decode: ${decoded.error}` };
