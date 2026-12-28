@@ -477,7 +477,7 @@ test("revisions detect WASM data-segment drift and rollback preserves project.js
       assert.deepEqual(reloaded.project.file.ranges[0], ranges[0]);
       assert.deepEqual(reloaded.project.file.ranges[1], ranges[1]);
 
-      const verified = verifyProject({ projectDir: dir });
+      const verified = verifyProject({ projectDir: dir, verifierVersion: "0.20.0" });
       assert.equal(verified.ok, true, verified.message);
     });
   }
