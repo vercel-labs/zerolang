@@ -1966,6 +1966,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
   const argv: string[] = [];
   let fixtureDir: string | null = null;
   let wasiTestSeed: number | null = null;
+  let crashOnExhaustion = false;
   const assertStdoutContains: string[] = [];
   const assertStdoutNotContains: string[] = [];
   let assertExit: number | null = null;
@@ -2063,6 +2064,8 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
       wasiTestSeed = n;
+    } else if (flag === "--crash-on-exhaustion") {
+      crashOnExhaustion = true;
     } else if (flag === "--assert-stdout-contains") {
       const v = takeVal();
       if (v === null || v.length === 0 || v.length > 256) {
@@ -2157,6 +2160,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
     argv: argv.length > 0 ? argv : undefined,
     fixtureDir,
     wasiTestSeed,
+    crashOnExhaustion,
     oracle:
       assertStdoutContains.length > 0 || assertStdoutNotContains.length > 0 || assertExit !== null
         ? { assertStdoutContains, assertStdoutNotContains, assertExit }

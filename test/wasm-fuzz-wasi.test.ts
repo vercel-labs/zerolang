@@ -39,8 +39,9 @@ function section(id: number, body: number[]): number[] {
  * - if `trapOnBang` is true and nread > 0 and memory[64] == 0x21 ('!'), executes `unreachable`
  * - otherwise calls `proc_exit(0)`.
  */
-function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: boolean } = {}): Uint8Array {
+function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; loopOnBang?: boolean; badImport?: boolean } = {}): Uint8Array {
   const trapOnBang = opts.trapOnBang ?? false;
+  const loopOnBang = opts.loopOnBang ?? false;
   const badImport = opts.badImport ?? false;
 
   const typeSec = section(1, [
@@ -73,8 +74,8 @@ function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: bool
     0x41, 0x04, 0x41, 0x10, 0x36, 0x02, 0x00, // i32.store [4] = 16
     0x41, 0x00, 0x41, 0x00, 0x41, 0x01, 0x41, 0x10, 0x10, 0x00, 0x1a, // call fd_read(0,0,1,16); drop
   ];
-  if (trapOnBang) {
-    // if (i32.load[16] > 0 && i32.load8_u[32] == 0x21) unreachable
+  if (trapOnBang || loopOnBang) {
+    // if (i32.load[16] > 0 && i32.load8_u[32] == 0x21) unreachable / infinite loop
     bodyInsns.push(
       0x41, 0x10, 0x28, 0x02, 0x00, // i32.load [16] (nread)
       0x41, 0x00, 0x4a, // i32.gt_s 0
@@ -82,7 +83,7 @@ function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; badImport?: bool
       0x41, 0x20, 0x2d, 0x00, 0x00, // i32.load8_u [32]
       0x41, 0x21, 0x46, // i32.eq 0x21
       0x04, 0x40, // if
-      0x00, // unreachable
+      ...(loopOnBang ? [0x03, 0x40, 0x0c, 0x00, 0x0b] : [0x00]), // loop; br 0; end  OR  unreachable
       0x0b, // end
       0x0b, // end
     );
@@ -142,7 +143,45 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     assert.equal(crashJson.faults[0]!.trap, "unreachable");
     assert.equal(crashJson.faults[0]!.input, "21");
 
-    // 3. Oracle flags catch non-zero exit (or forbidden stdout) cleanly and reject invalid bounds.
+    // 3. Opt-in --crash-on-exhaustion flags fuel exhaustion as a crash and shrinks the reproducer,
+    //    while default mode continues treating fuel exhaustion as non-crash.
+    const loopWasm = buildWasiStdinFuzzModule({ loopOnBang: true });
+    const loopPath = join(dir, "loop_wasi.wasm");
+    writeFileSync(loopPath, loopWasm);
+    const defLoop = runCli([
+      "fuzz",
+      "--wasm", loopPath,
+      "--stdin-seed", seedPath,
+      "--iterations", "3",
+      "--fuel", "500",
+      "--seed", "1",
+    ]);
+    const defLoopJson = JSON.parse(defLoop.stdout) as { crashes: number };
+    assert.equal(defLoopJson.crashes, 0, "default fuzz --wasm must not count fuel exhaustion as a crash");
+
+    const crashLoop = runCli([
+      "fuzz",
+      "--wasm", loopPath,
+      "--stdin-seed", seedPath,
+      "--iterations", "3",
+      "--fuel", "500",
+      "--seed", "1",
+      "--crash-on-exhaustion",
+    ]);
+    assert.equal(crashLoop.status, 1, crashLoop.stderr + crashLoop.stdout);
+    const crashLoopJson = JSON.parse(crashLoop.stdout) as {
+      ok: boolean;
+      crashes: number;
+      faults: { detail: string; input: string; funcIndex: number; byteOffset: number }[];
+    };
+    assert.equal(crashLoopJson.ok, false);
+    assert.equal(crashLoopJson.crashes, 1);
+    assert.equal(crashLoopJson.faults[0]!.input, "21");
+    assert.match(crashLoopJson.faults[0]!.detail, /out-of-fuel/);
+    assert.ok(crashLoopJson.faults[0]!.funcIndex >= 0, "exhaustion fault must preserve stopping funcIndex");
+    assert.ok(crashLoopJson.faults[0]!.byteOffset > 0, "exhaustion fault must preserve stopping byteOffset");
+
+    // 4. Oracle flags catch non-zero exit (or forbidden stdout) cleanly and reject invalid bounds.
     const exitOracle = runWasmFuzz({
       wasmBytes: cleanWasm,
       filePath: "clean.wasm",
@@ -158,7 +197,7 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     }
     assert.equal(runCli(["fuzz", "--wasm", crashPath, "--assert-exit", "300"]).status, 2);
 
-    // 4. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
+    // 5. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
     const badWasm = buildWasiStdinFuzzModule({ badImport: true });
     const badRes = runWasmFuzz({ wasmBytes: badWasm, filePath: "bad.wasm", iterations: 5 });
     assert.equal(badRes.kind, "refusal");
