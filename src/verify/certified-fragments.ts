@@ -157,7 +157,17 @@ export function classifyX64ScalarLeafFragment(bytes: readonly number[]): Fragmen
         reason: `opClass '${insn.opClass}' (${insn.opName}) is outside ${X64_SCALAR_LEAF_V1_ID}`,
       };
     }
-    if (insn.memAccess.length > 0) {
+    if (insn.opClass === "lea") {
+      if (insn.memAccess.some((m) => m.ripRelative)) {
+        return {
+          admitted: false,
+          status: "unsupported",
+          code: "fragment-memory-access-unsupported",
+          offset: insn.offset,
+          reason: `RIP-relative '${insn.opName}' computes an image address (outside scalar register-only fragment)`,
+        };
+      }
+    } else if (insn.memAccess.length > 0) {
       return {
         admitted: false,
         status: "unsupported",
