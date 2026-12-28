@@ -51,6 +51,23 @@ import {
   hostSlotByName,
   slotOffset,
 } from "./host-abi.ts";
+import {
+  APP_IMAGE_MAX_TEMPLATE_BYTES,
+  patchPinnedAppImage,
+  verifyPinnedAppImage,
+  type AppImageFormat,
+} from "./app-image.ts";
+import {
+  APP_PAYLOAD_MAX_RODATA_BYTES,
+  APP_SUB_OP_BITS,
+  packAppPayloadV1,
+} from "./app-payload.ts";
+import {
+  APP_V1_PROFILE_ID,
+  HOST_APP_SUB_OP_NAMES,
+  resolveHostSlotsWithProfiles,
+} from "./app-v1.ts";
+import { runHeadlessAppV2 } from "./headless-app.ts";
 import { resolveXplatCapabilityPolicy } from "./capability-policy.ts";
 import {
   packDarwinArm64PortableMachO,
@@ -161,6 +178,8 @@ const XPLAT_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--unverified",
   "--seatbelt",
   "--json",
+  "--ftz-daz",
+  "--verify-image",
 ]);
 
 function parseXplatArgs(
@@ -1801,4 +1820,765 @@ export function runXplatQualifyCommand(args: readonly string[]): XplatCliOutcome
     }));
   }
   return jsonOutcome(report.ok ? XPLAT_CLI_EXIT_OK : XPLAT_CLI_EXIT_REFUSED, JSON.stringify(report));
+}
+
+type AppTargetSpec = {
+  readonly target: "linux-x86_64" | "win32-x86_64" | "darwin-aarch64";
+  readonly os: XplatOs;
+  readonly isa: "x86_64" | "aarch64";
+  readonly format: AppImageFormat;
+};
+
+function resolveAppTargetSpec(targetRaw: string): AppTargetSpec | null {
+  if (targetRaw === "linux-x86_64") {
+    return { target: "linux-x86_64", os: "linux", isa: "x86_64", format: "elf64" };
+  }
+  if (targetRaw === "win32-x86_64") {
+    return { target: "win32-x86_64", os: "win32", isa: "x86_64", format: "pe32plus" };
+  }
+  if (targetRaw === "darwin-aarch64") {
+    return { target: "darwin-aarch64", os: "darwin", isa: "aarch64", format: "macho64" };
+  }
+  return null;
+}
+
+function defaultAppTarget(): string {
+  const hostOs = detectHostOs();
+  const hostIsa = detectHostIsa();
+  if (hostOs === "linux" && hostIsa === "x86_64") return "linux-x86_64";
+  if (hostOs === "win32" && hostIsa === "x86_64") return "win32-x86_64";
+  return "darwin-aarch64";
+}
+
+function readRegularBoundedFile(
+  filePath: string,
+  maxBytes: number,
+  label: string,
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const abs = resolve(filePath);
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(abs);
+  } catch {
+    return { ok: false, code: "file-not-found", message: `${label} file not found: ${filePath}` };
+  }
+  if (st.isSymbolicLink()) {
+    return { ok: false, code: "symlink-refused", message: `${label} path must not be a symlink: ${filePath}` };
+  }
+  if (!st.isFile()) {
+    return { ok: false, code: "not-regular-file", message: `${label} path must be a regular file: ${filePath}` };
+  }
+  if (st.size > maxBytes) {
+    return {
+      ok: false,
+      code: "file-too-large",
+      message: `${label} file exceeds ceiling (${String(st.size)} > ${String(maxBytes)} bytes)`,
+    };
+  }
+  return { ok: true, bytes: new Uint8Array(readFileSync(abs)) };
+}
+
+function checkSafeOutputPath(
+  outPath: string,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const abs = resolve(outPath);
+  try {
+    const st = lstatSync(abs);
+    if (st.isSymbolicLink()) {
+      return { ok: false, code: "symlink-refused", message: `output path must not be a symlink: ${outPath}` };
+    }
+    if (st.isDirectory()) {
+      return { ok: false, code: "output-is-directory", message: `output path is a directory: ${outPath}` };
+    }
+  } catch {
+    // Destination does not exist yet; safe to create atomically.
+  }
+  return { ok: true };
+}
+
+function parseAppSubOpsMask(
+  raw: string | null,
+): { readonly ok: true; readonly mask: number; readonly names: readonly string[] } | { readonly ok: false; readonly message: string } {
+  if (raw === null || raw.trim().length === 0) return { ok: true, mask: 0, names: [] };
+  const subOpTable: readonly { readonly bit: number; readonly name: string }[] = [
+    { bit: APP_SUB_OP_BITS.CURSOR_SHAPE, name: HOST_APP_SUB_OP_NAMES.get(1) ?? "gui-cursor-shape" },
+    { bit: APP_SUB_OP_BITS.FULLSCREEN, name: HOST_APP_SUB_OP_NAMES.get(2) ?? "gui-fullscreen" },
+    { bit: APP_SUB_OP_BITS.CURSOR_LOCK, name: HOST_APP_SUB_OP_NAMES.get(3) ?? "gui-cursor-lock" },
+    { bit: APP_SUB_OP_BITS.CLOSE_ACK, name: HOST_APP_SUB_OP_NAMES.get(4) ?? "gui-close-ack" },
+  ];
+  const trimmed = raw.trim();
+  if (/^(0x[0-9a-fA-F]+|[0-9]+)$/.test(trimmed)) {
+    const n = trimmed.startsWith("0x") || trimmed.startsWith("0X") ? Number.parseInt(trimmed.slice(2), 16) : Number.parseInt(trimmed, 10);
+    if (!Number.isSafeInteger(n) || n < 0 || (n & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
+      return { ok: false, message: `invalid --sub-ops mask '${raw}' (allowed bits: 0..0x${APP_SUB_OP_BITS.ALL_MASK.toString(16)})` };
+    }
+    const names: string[] = [];
+    for (let i = 0; i < subOpTable.length; i++) {
+      const entry = subOpTable[i]!;
+      if ((n & entry.bit) !== 0) names.push(entry.name);
+    }
+    return { ok: true, mask: n, names };
+  }
+  let mask = 0;
+  const names: string[] = [];
+  const parts = trimmed.split(",");
+  for (let i = 0; i < parts.length; i++) {
+    const name = parts[i]!.trim();
+    if (name.length === 0) continue;
+    const found = subOpTable.find((e) => e.name === name);
+    if (found === undefined) {
+      return { ok: false, message: `unknown --sub-ops entry '${name}'` };
+    }
+    if ((mask & found.bit) === 0) {
+      mask |= found.bit;
+      names.push(found.name);
+    }
+  }
+  return { ok: true, mask, names };
+}
+
+function parseAppSlots(
+  raw: string | null,
+):
+  | { readonly ok: true; readonly names: readonly string[]; readonly indices: readonly number[] }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  const defaultNames = ["host_exit", "host_read", "host_write"];
+  const requested = raw === null || raw.trim().length === 0 ? defaultNames : parseSlotsList(raw);
+  const res = resolveHostSlotsWithProfiles(requested, [APP_V1_PROFILE_ID]);
+  if (!res.ok) {
+    return { ok: false, code: res.code, message: res.message };
+  }
+  const names: string[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < res.slots.length; i++) {
+    const s = res.slots[i]!;
+    names.push(s.name);
+    indices.push(s.index);
+  }
+  return { ok: true, names, indices };
+}
+
+function loadAppRodataBytes(
+  parsed: ParsedXplatFlags,
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const rodataFile = lastFlag(parsed, "--rodata");
+  const rodataHex = lastFlag(parsed, "--rodata-hex");
+  if (rodataFile !== null && rodataHex !== null) {
+    return { ok: false, code: "usage", message: "pass at most one of --rodata or --rodata-hex" };
+  }
+  if (rodataFile !== null) {
+    return readRegularBoundedFile(rodataFile, APP_PAYLOAD_MAX_RODATA_BYTES, "rodata");
+  }
+  if (rodataHex !== null) {
+    const p = parseHexInput(rodataHex);
+    if (!p.ok) return { ok: false, code: "invalid-hex", message: p.error.message };
+    if (p.bytes.length > APP_PAYLOAD_MAX_RODATA_BYTES) {
+      return {
+        ok: false,
+        code: "file-too-large",
+        message: `rodata exceeds ceiling (${String(p.bytes.length)} > ${String(APP_PAYLOAD_MAX_RODATA_BYTES)} bytes)`,
+      };
+    }
+    return { ok: true, bytes: Uint8Array.from(p.bytes) };
+  }
+  return { ok: true, bytes: new Uint8Array(0) };
+}
+
+function parseAppCoreFile(
+  filePath: string,
+  isa: "x86_64" | "aarch64",
+): { readonly ok: true; readonly bytes: number[] } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const rd = readRegularBoundedFile(filePath, 2 * 1024 * 1024, "core");
+  if (!rd.ok) return rd;
+  const raw = Buffer.from(rd.bytes).toString("utf8");
+  const parsed = parseHexInput(raw);
+  if (!parsed.ok) {
+    return { ok: false, code: "invalid-hex", message: parsed.error.message };
+  }
+  if (isa === "aarch64" && /;\s*word-order:\s*le32\b/i.test(raw)) {
+    if (parsed.bytes.length % 4 !== 0) {
+      return {
+        ok: false,
+        code: "invalid-hex",
+        message: `le32 AArch64 hex length ${String(parsed.bytes.length)} is not a multiple of 4`,
+      };
+    }
+    const swapped: number[] = [];
+    for (let i = 0; i < parsed.bytes.length; i += 4) {
+      swapped.push(
+        parsed.bytes[i + 3]!,
+        parsed.bytes[i + 2]!,
+        parsed.bytes[i + 1]!,
+        parsed.bytes[i]!,
+      );
+    }
+    return { ok: true, bytes: swapped };
+  }
+  return { ok: true, bytes: parsed.bytes.slice() };
+}
+
+function parseAppStdinBytes(
+  parsed: ParsedXplatFlags,
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly message: string } {
+  const stdinStr = lastFlag(parsed, "--stdin");
+  const stdinHex = lastFlag(parsed, "--stdin-hex");
+  if (stdinStr !== null && stdinHex !== null) {
+    return { ok: false, message: "pass at most one of --stdin or --stdin-hex" };
+  }
+  if (stdinHex !== null) {
+    const p = parseHexInput(stdinHex);
+    if (!p.ok) return { ok: false, message: `invalid --stdin-hex: ${p.error.message}` };
+    return { ok: true, bytes: Uint8Array.from(p.bytes) };
+  }
+  if (stdinStr !== null) {
+    return { ok: true, bytes: new Uint8Array(Buffer.from(stdinStr, "utf8")) };
+  }
+  return { ok: true, bytes: new Uint8Array(0) };
+}
+
+/**
+ * `xplat-app-pack`: verifies an OS-free `host-abi-app-v1` core, builds a deterministic `ZLAPPV1`
+ * payload, and optionally patches + verifies a compiled pinned OS host template (`elf64`, `pe32plus`, `macho64`).
+ */
+export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-app-pack --target <id> --file <core.hex> --out <path> [--template <bin>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--verify-image] [--compact]",
+      [
+        "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64",
+        "--file <core.hex>         OS-free portable app-v1 hex core file",
+        "--out <path>              Output path (ZLAPPV1 payload, or patched executable when --template is given)",
+        "--template <bin>          Optional compiled OS host template to patch & pin (elf64, pe32plus, or macho64)",
+        "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
+        "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
+        "--ftz-daz                 Set FTZ/DAZ deterministic floating-point flag in payload header",
+        "--verify-image            Re-derive patched output byte-for-byte via verifyPinnedAppImage",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
+  const allowed = new Set([
+    "--target",
+    "--file",
+    "--out",
+    "--template",
+    "--slots",
+    "--rodata",
+    "--rodata-hex",
+    "--sub-ops",
+    "--ftz-daz",
+    "--verify-image",
+    "--compact",
+    "--no-compact",
+    "--json",
+  ]);
+  const p = parseXplatArgs(args, allowed);
+  if (!p.ok) return usageErr(p.error);
+
+  const targetRaw = lastFlag(p.parsed, "--target");
+  const filePath = lastFlag(p.parsed, "--file");
+  const outPath = lastFlag(p.parsed, "--out");
+  if (targetRaw === null || filePath === null || outPath === null) {
+    return usageErr("xplat-app-pack requires --target <id>, --file <core.hex>, and --out <path>");
+  }
+  const spec = resolveAppTargetSpec(targetRaw);
+  if (spec === null) {
+    return usageErr(`unsupported xplat-app-pack target '${targetRaw}' (expected linux-x86_64, win32-x86_64, or darwin-aarch64)`);
+  }
+
+  const outSafe = checkSafeOutputPath(outPath);
+  if (!outSafe.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: outSafe.code,
+      message: outSafe.message,
+    }));
+  }
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  if (!slotsRes.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: slotsRes.code,
+      message: slotsRes.message,
+    }));
+  }
+
+  const subOpsRes = parseAppSubOpsMask(lastFlag(p.parsed, "--sub-ops"));
+  if (!subOpsRes.ok) return usageErr(subOpsRes.message);
+
+  const coreParsed = parseAppCoreFile(filePath, spec.isa);
+  if (!coreParsed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: coreParsed.code,
+      message: coreParsed.message,
+    }));
+  }
+
+  const rodataRes = loadAppRodataBytes(p.parsed);
+  if (!rodataRes.ok) {
+    if (rodataRes.code === "usage") return usageErr(rodataRes.message);
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: rodataRes.code,
+      message: rodataRes.message,
+    }));
+  }
+
+  const ftzDaz = p.parsed.booleans.has("--ftz-daz");
+  const packed = packAppPayloadV1({
+    isa: spec.isa,
+    coreBytes: coreParsed.bytes,
+    rodataBytes: Array.from(rodataRes.bytes),
+    allowedSlotIndices: slotsRes.indices,
+    allowedSubOpMask: subOpsRes.mask,
+    ftzDaz,
+  });
+  if (!packed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: packed.code,
+      message: packed.message,
+    }));
+  }
+
+  const templatePath = lastFlag(p.parsed, "--template");
+  if (templatePath === null) {
+    writeAtomicFile(outPath, packed.payload, false);
+    if (wantsCompact(p.parsed)) {
+      return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+        ok: true,
+        target: spec.target,
+        isa: spec.isa,
+        mode: "payload",
+        out: outPath,
+        bytes: packed.payload.length,
+        payload_sha256: packed.payloadSha256,
+        body_sha256: packed.bodySha256,
+      }));
+    }
+    return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+      ok: true,
+      target: spec.target,
+      isa: spec.isa,
+      mode: "payload",
+      format: "zlappv1",
+      out: outPath,
+      bytes: packed.payload.length,
+      core_bytes: coreParsed.bytes.length,
+      rodata_bytes: rodataRes.bytes.length,
+      slots: slotsRes.names,
+      sub_ops_mask: subOpsRes.mask,
+      ftz_daz: ftzDaz,
+      payload_sha256: packed.payloadSha256,
+      body_sha256: packed.bodySha256,
+      template_sha256: null,
+      image_sha256: null,
+    }));
+  }
+
+  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  if (!tplRead.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: tplRead.code,
+      message: tplRead.message,
+    }));
+  }
+
+  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload);
+  if (!patched.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: patched.code,
+      message: patched.message,
+    }));
+  }
+
+  if (p.parsed.booleans.has("--verify-image")) {
+    const ver = verifyPinnedAppImage({
+      format: spec.format,
+      expectedTemplateSha256: patched.templateSha256,
+      templateBytes: tplRead.bytes,
+      payloadBytes: packed.payload,
+      imageBytes: patched.image,
+    });
+    if (!ver.ok) {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        code: ver.code,
+        message: ver.message,
+      }));
+    }
+  }
+
+  writeAtomicFile(outPath, patched.image, true);
+  if (wantsCompact(p.parsed)) {
+    return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+      ok: true,
+      target: spec.target,
+      isa: spec.isa,
+      mode: "pinned-image",
+      format: patched.format,
+      out: outPath,
+      bytes: patched.image.length,
+      payload_sha256: patched.payloadSha256,
+      template_sha256: patched.templateSha256,
+      image_sha256: patched.imageSha256,
+    }));
+  }
+  return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+    ok: true,
+    target: spec.target,
+    isa: spec.isa,
+    mode: "pinned-image",
+    format: patched.format,
+    out: outPath,
+    bytes: patched.image.length,
+    core_bytes: coreParsed.bytes.length,
+    rodata_bytes: rodataRes.bytes.length,
+    slots: slotsRes.names,
+    sub_ops_mask: subOpsRes.mask,
+    ftz_daz: ftzDaz,
+    payload_sha256: patched.payloadSha256,
+    body_sha256: packed.bodySha256,
+    template_sha256: patched.templateSha256,
+    image_sha256: patched.imageSha256,
+  }));
+}
+
+/**
+ * `xplat-app-run`: runs a verified `host-abi-app-v1` core headlessly (Headless Replay v2 on any
+ * OS for `darwin-aarch64`) or natively via a patched pinned OS host template (`--template <bin>`).
+ */
+export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-app-run --file <core.hex> [--target <id>] [--mode auto|headless|native] [--template <bin>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--stdin <str>|--stdin-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--timeout-ms <ms>] [--max-steps <n>] [--compact]",
+      [
+        "--file <core.hex>         OS-free portable app-v1 hex core file (always verified before execution)",
+        "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64 (default: host or darwin-aarch64)",
+        "--mode <mode>             auto | headless | native (default: auto)",
+        "--template <bin>          Compiled pinned OS host template (required for native mode)",
+        "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
+        "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--stdin <str>             UTF-8 stdin payload",
+        "--stdin-hex <hex>         Hex stdin payload",
+        "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
+        "--ftz-daz                 Enable FTZ/DAZ deterministic floating-point mode",
+        "--timeout-ms <ms>         Native execution timeout in milliseconds (100..60000, default: 5000)",
+        "--max-steps <n>           Headless Replay v2 instruction step cap (1..20000000, default: 2000000)",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
+  const allowed = new Set([
+    "--file",
+    "--target",
+    "--mode",
+    "--template",
+    "--slots",
+    "--rodata",
+    "--rodata-hex",
+    "--stdin",
+    "--stdin-hex",
+    "--sub-ops",
+    "--ftz-daz",
+    "--timeout-ms",
+    "--max-steps",
+    "--compact",
+    "--no-compact",
+    "--json",
+  ]);
+  const p = parseXplatArgs(args, allowed);
+  if (!p.ok) return usageErr(p.error);
+
+  const filePath = lastFlag(p.parsed, "--file");
+  if (filePath === null) return usageErr("xplat-app-run requires --file <core.hex>");
+
+  const targetRaw = lastFlag(p.parsed, "--target") ?? defaultAppTarget();
+  const spec = resolveAppTargetSpec(targetRaw);
+  if (spec === null) {
+    return usageErr(`unsupported xplat-app-run target '${targetRaw}' (expected linux-x86_64, win32-x86_64, or darwin-aarch64)`);
+  }
+
+  const modeRaw = lastFlag(p.parsed, "--mode") ?? "auto";
+  if (modeRaw !== "auto" && modeRaw !== "headless" && modeRaw !== "native") {
+    return usageErr(`invalid --mode '${modeRaw}' (expected auto, headless, or native)`);
+  }
+
+  const timeoutRaw = lastFlag(p.parsed, "--timeout-ms");
+  let timeoutMs = 5000;
+  if (timeoutRaw !== null) {
+    if (!/^[0-9]+$/.test(timeoutRaw.trim())) return usageErr(`invalid --timeout-ms '${timeoutRaw}'`);
+    timeoutMs = Number.parseInt(timeoutRaw.trim(), 10);
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000) {
+      return usageErr("--timeout-ms must be an integer in [100, 60000]");
+    }
+  }
+
+  const maxStepsRaw = lastFlag(p.parsed, "--max-steps");
+  let maxSteps = 2_000_000;
+  if (maxStepsRaw !== null) {
+    if (!/^[0-9]+$/.test(maxStepsRaw.trim())) return usageErr(`invalid --max-steps '${maxStepsRaw}'`);
+    maxSteps = Number.parseInt(maxStepsRaw.trim(), 10);
+    if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 20_000_000) {
+      return usageErr("--max-steps must be an integer in [1, 20000000]");
+    }
+  }
+
+  const subOpsRes = parseAppSubOpsMask(lastFlag(p.parsed, "--sub-ops"));
+  if (!subOpsRes.ok) return usageErr(subOpsRes.message);
+
+  const stdinRes = parseAppStdinBytes(p.parsed);
+  if (!stdinRes.ok) return usageErr(stdinRes.message);
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  if (!slotsRes.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: slotsRes.code,
+      message: slotsRes.message,
+    }));
+  }
+
+  const coreParsed = parseAppCoreFile(filePath, spec.isa);
+  if (!coreParsed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: coreParsed.code,
+      message: coreParsed.message,
+    }));
+  }
+
+  const rodataRes = loadAppRodataBytes(p.parsed);
+  if (!rodataRes.ok) {
+    if (rodataRes.code === "usage") return usageErr(rodataRes.message);
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: rodataRes.code,
+      message: rodataRes.message,
+    }));
+  }
+
+  const ftzDaz = p.parsed.booleans.has("--ftz-daz");
+  const templatePath = lastFlag(p.parsed, "--template");
+  const hostOs = detectHostOs();
+  const hostIsa = detectHostIsa();
+  const hostMatches = hostOs === spec.os && hostIsa === spec.isa;
+
+  const resolvedMode: "headless" | "native" =
+    modeRaw === "headless"
+      ? "headless"
+      : modeRaw === "native"
+        ? "native"
+        : templatePath !== null && hostMatches
+          ? "native"
+          : spec.isa === "aarch64"
+            ? "headless"
+            : "native";
+
+  // Always pack + verify guest core safety first (`verifyAppPayloadCodeSafety` -> verifyCore + verifyWriteSafety).
+  const packed = packAppPayloadV1({
+    isa: spec.isa,
+    coreBytes: coreParsed.bytes,
+    rodataBytes: Array.from(rodataRes.bytes),
+    allowedSlotIndices: slotsRes.indices,
+    allowedSubOpMask: subOpsRes.mask,
+    ftzDaz,
+  });
+  if (!packed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      mode: resolvedMode,
+      code: packed.code,
+      message: packed.message,
+    }));
+  }
+
+  if (resolvedMode === "headless") {
+    if (spec.isa !== "aarch64") {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        mode: "headless",
+        code: "headless-requires-aarch64",
+        message: `headless Replay v2 requires an aarch64 core (got '${spec.target}'); pass --template <bin> for native execution`,
+      }));
+    }
+    const hRun = runHeadlessAppV2({
+      coreBytes: coreParsed.bytes,
+      rodataBytes: Array.from(rodataRes.bytes),
+      allowedHostSlots: slotsRes.names,
+      allowedSubOps: subOpsRes.names,
+      stdin: stdinRes.bytes,
+      fpMode: ftzDaz ? "ftz-daz" : "ieee-default",
+      maxSteps,
+    });
+    if (!hRun.ok) {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        mode: "headless",
+        code: hRun.code,
+        message: hRun.message,
+      }));
+    }
+    const stdoutBuf = Buffer.from(hRun.stdout);
+    const stderrBuf = Buffer.from(hRun.stderr);
+    const succeeded = hRun.outcome === "exited";
+    const status = succeeded ? XPLAT_CLI_EXIT_OK : XPLAT_CLI_EXIT_REFUSED;
+    if (wantsCompact(p.parsed)) {
+      return jsonOutcome(status, JSON.stringify({
+        ok: succeeded,
+        target: spec.target,
+        mode: "headless",
+        outcome: hRun.outcome,
+        exit: hRun.exitCode,
+        stdout_hex: stdoutBuf.toString("hex"),
+        frames: hRun.framesPresented,
+        audio_writes: hRun.audioWrites,
+        payload_sha256: packed.payloadSha256,
+        transcript_sha256: hRun.transcript.transcript_sha256,
+      }));
+    }
+    return jsonOutcome(status, JSON.stringify({
+      ok: succeeded,
+      target: spec.target,
+      mode: "headless",
+      outcome: hRun.outcome,
+      exit: hRun.exitCode,
+      signal: hRun.signal,
+      steps: hRun.steps,
+      stdout: stdoutBuf.toString("utf8"),
+      stdout_hex: stdoutBuf.toString("hex"),
+      stderr: stderrBuf.toString("utf8"),
+      frames: hRun.framesPresented,
+      audio_writes: hRun.audioWrites,
+      payload_sha256: packed.payloadSha256,
+      transcript_sha256: hRun.transcript.transcript_sha256,
+      detail: hRun.detail,
+    }));
+  }
+
+  // Native execution mode: requires host OS + ISA match and a verified pinned OS host template.
+  if (!hostMatches) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      mode: "native",
+      code: "host-target-mismatch",
+      message: `cannot run '${spec.target}' natively on host ${String(hostOs)}/${String(hostIsa)}`,
+    }));
+  }
+  if (templatePath === null) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      mode: "native",
+      code: "template-required",
+      message: `native xplat-app-run requires --template <compiled-host-template> for '${spec.target}'`,
+    }));
+  }
+
+  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  if (!tplRead.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      mode: "native",
+      code: tplRead.code,
+      message: tplRead.message,
+    }));
+  }
+
+  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload);
+  if (!patched.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      mode: "native",
+      code: patched.code,
+      message: patched.message,
+    }));
+  }
+
+  const runDir = mkdtempSync(join(tmpdir(), "zl-xplat-app-run-"));
+  try {
+    const ext = spec.os === "win32" ? ".exe" : "";
+    const binPath = join(runDir, `app${ext}`);
+    writeAtomicFile(binPath, patched.image, true);
+    if (spec.os === "darwin") {
+      const sign = spawnSync("codesign", ["-s", "-", "--force", binPath], { encoding: "utf8", timeout: 10_000 });
+      if (sign.status !== 0) {
+        return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+          ok: false,
+          target: spec.target,
+          mode: "native",
+          code: "codesign-failed",
+          message: `ad-hoc codesign failed for patched macOS app: ${(sign.stderr ?? "").trim()}`,
+        }));
+      }
+    }
+    const stdinLatin1 = Buffer.from(stdinRes.bytes).toString("latin1");
+    const execRes = spawnSync(binPath, [], {
+      input: stdinLatin1,
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024,
+      encoding: "latin1",
+    });
+    const outBuf = execRes.stdout ? Buffer.from(execRes.stdout, "latin1") : Buffer.alloc(0);
+    const errBuf = execRes.stderr ? Buffer.from(execRes.stderr, "latin1") : Buffer.alloc(0);
+    const timedOut = execRes.error !== undefined && execRes.error.message.includes("ETIMEDOUT");
+    const outcome = timedOut ? "timeout" : execRes.signal !== null ? "signal" : "exited";
+    const succeeded = outcome === "exited" && execRes.status === 0;
+    const status = succeeded ? XPLAT_CLI_EXIT_OK : XPLAT_CLI_EXIT_REFUSED;
+    if (wantsCompact(p.parsed)) {
+      return jsonOutcome(status, JSON.stringify({
+        ok: succeeded,
+        target: spec.target,
+        mode: "native",
+        outcome,
+        exit: execRes.status,
+        stdout_hex: outBuf.toString("hex"),
+        payload_sha256: patched.payloadSha256,
+        template_sha256: patched.templateSha256,
+        image_sha256: patched.imageSha256,
+      }));
+    }
+    return jsonOutcome(status, JSON.stringify({
+      ok: succeeded,
+      target: spec.target,
+      mode: "native",
+      outcome,
+      exit: execRes.status,
+      signal: execRes.signal,
+      stdout: outBuf.toString("utf8"),
+      stdout_hex: outBuf.toString("hex"),
+      stderr: errBuf.toString("utf8"),
+      payload_sha256: patched.payloadSha256,
+      template_sha256: patched.templateSha256,
+      image_sha256: patched.imageSha256,
+    }));
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
 }
