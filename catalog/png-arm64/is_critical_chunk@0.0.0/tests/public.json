@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "I_ihdr",
+      "params": {
+        "b0": 73
+      },
+      "returns": {
+        "critical": 1
+      }
+    },
+    {
+      "name": "P_plte",
+      "params": {
+        "b0": 80
+      },
+      "returns": {
+        "critical": 1
+      }
+    },
+    {
+      "name": "A_boundary",
+      "params": {
+        "b0": 65
+      },
+      "returns": {
+        "critical": 1
+      }
+    },
+    {
+      "name": "Z_boundary",
+      "params": {
+        "b0": 90
+      },
+      "returns": {
+        "critical": 1
+      }
+    },
+    {
+      "name": "t_ancillary",
+      "params": {
+        "b0": 116
+      },
+      "returns": {
+        "critical": 0
+      }
+    },
+    {
+      "name": "at_below_A",
+      "params": {
+        "b0": 64
+      },
+      "returns": {
+        "critical": 0
+      }
+    }
+  ]
+}

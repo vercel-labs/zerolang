@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "png/chunk_total_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ace1996ff36dc2f864da6e135da779aae1c17a1800c59df0559d96b00a387d74",
+    "intent.md": "sha256:3ca39f6befb6864d43d191d26c92dd656dedb1cee0196c2c3478f4a8e367b270",
+    "tests/public.json": "sha256:eea1d09e3c391b2c085b17583ada38f8c55388a6a1ed78ed2e29d677073d4d6a",
+    "x86_64/code.hex": "sha256:c059a609bb34ce6a8eeb08397f4d761b5f5e826a31f47492a5f06974ae328a19",
+    "x86_64/convention.md": "sha256:45e83a69a7ab83a86b159e22784904bbd3aca134676ad8ba75a9d6ec6386defb",
+    "x86_64/proof-card.md": "sha256:b907827ae31f2fdd67b969f49167d783eaff855704d4ce4944e473cd0f3f4514"
+  },
+  "bundle_digest": "sha256:030bfe7a315dc462692589770f10970395685f4273c5216c93ba681257705ada",
+  "tests_digest": "sha256:9e9b80bfc0f7a56e05245f12a35deae69a4619e6359948b2f2a29eb8422b72f9"
+}

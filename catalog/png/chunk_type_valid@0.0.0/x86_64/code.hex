@@ -1,0 +1,28 @@
+; png/chunk_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 4 and all 4 bytes buf[0..4] are ASCII letters [A-Za-z] (RFC 2083 §3.3), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 35          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 0c 20          ; or al, 0x20
+000b: 2c 61          ; sub al, 0x61
+000d: 3c 19          ; cmp al, 25
+000f: 77 2a          ; ja ret0
+0011: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0015: 0c 20          ; or al, 0x20
+0017: 2c 61          ; sub al, 0x61
+0019: 3c 19          ; cmp al, 25
+001b: 77 1e          ; ja ret0
+001d: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0021: 0c 20          ; or al, 0x20
+0023: 2c 61          ; sub al, 0x61
+0025: 3c 19          ; cmp al, 25
+0027: 77 12          ; ja ret0
+0029: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+002d: 0c 20          ; or al, 0x20
+002f: 2c 61          ; sub al, 0x61
+0031: 3c 19          ; cmp al, 25
+0033: 77 06          ; ja ret0
+0035: b8 01 00 00 00 ; mov eax, 1
+003a: c3             ; ret
+003b: 31 c0          ; ret0: xor eax, eax
+003d: c3             ; ret

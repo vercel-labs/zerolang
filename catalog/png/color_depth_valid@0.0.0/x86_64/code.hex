@@ -1,0 +1,26 @@
+; png/color_depth_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = color_type (0..255), rsi = bit_depth (0..255) -> rax = 1 if valid RFC 2083 IHDR (color_type, bit_depth) pair, else 0
+0000: 83 fe 10       ; cmp esi, 16
+0003: 77 35          ; ja ret0
+0005: 85 ff          ; test edi, edi
+0007: 74 16          ; je m_gray
+0009: 83 ff 03       ; cmp edi, 3
+000c: 74 18          ; je m_idx
+000e: 83 ff 02       ; cmp edi, 2
+0011: 74 1a          ; je m_816
+0013: 83 ff 04       ; cmp edi, 4
+0016: 74 15          ; je m_816
+0018: 83 ff 06       ; cmp edi, 6
+001b: 74 10          ; je m_816
+001d: eb 1b          ; jmp ret0
+001f: b8 16 01 01 00 ; m_gray: mov eax, 0x10116
+0024: eb 0c          ; jmp test_bit
+0026: b8 16 01 00 00 ; m_idx: mov eax, 0x00116
+002b: eb 05          ; jmp test_bit
+002d: b8 00 01 01 00 ; m_816: mov eax, 0x10100
+0032: 89 f1          ; test_bit: mov ecx, esi
+0034: d3 e8          ; shr eax, cl
+0036: 83 e0 01       ; and eax, 1
+0039: c3             ; ret
+003a: 31 c0          ; ret0: xor eax, eax
+003c: c3             ; ret

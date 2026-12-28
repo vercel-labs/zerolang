@@ -1,0 +1,9 @@
+; png-arm64/is_critical_chunk (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 1 if first byte of PNG chunk type is uppercase ASCII [A-Z] (critical chunk), else 0
+0000: 01 04 01 51  ; sub w1, w0, #0x41
+0004: 3f 64 00 71  ; cmp w1, #25
+0008: 68 00 00 54  ; b.hi ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret
