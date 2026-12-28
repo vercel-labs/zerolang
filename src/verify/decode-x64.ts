@@ -4570,7 +4570,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
           index: null,
           scale: 1,
           disp: 0,
-          width: 64,
+          width: 8,
           ripRelative: false,
         },
       ],

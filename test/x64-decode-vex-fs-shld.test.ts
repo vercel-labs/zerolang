@@ -132,6 +132,8 @@ test("x64 decoder & oracle: cbw/cwde/cdqe, leave, notrack indirect jmp/call, pin
       mine.insns.map((i) => i.opName),
       ["cbw", "cwde", "cdqe", "leave", "jmp", "call", "jmp", "pinsrw", "pinsrw", "phminposuw", "vphminposuw", "ret"],
     );
+    assert.equal(mine.insns[3]!.memAccess.length, 1);
+    assert.equal(mine.insns[3]!.memAccess[0]!.width, 8, "leave pops an 8-byte (64-bit) saved rbp");
     const cc = crossCheck(seq, mine.insns);
     assert.equal(cc.ok, true, cc.ok ? "" : JSON.stringify(cc.disagreements));
   }
