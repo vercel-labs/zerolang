@@ -21,6 +21,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { runCli } from "./harness.ts";
+import { buildWasmCoverageMap } from "../src/coverage/map.ts";
+import { CoverageAccumulator } from "../src/coverage/collect.ts";
+import { makeWasmDebugHooks } from "../src/coverage/wasm-collect.ts";
+import { decodeWasmModule, i64Val, instantiateModule, prepareCall, run } from "../src/wasm/interp/index.ts";
+import { buildWasiPreview1Imports } from "../src/wasm/interp/wasi-host.ts";
 
 /**
  * Minimal valid wasm32 module with:
@@ -215,6 +220,154 @@ test("CLI: zero coverage --wasm --func scopes verification/coverage and refuses 
     const disAmbig = runCli(["disassemble", "--wasm", ambigPath, "--func", "0"]);
     assert.equal(disAmbig.status, 1);
     assert.equal((JSON.parse(disAmbig.stdout) as { code: string }).code, "wasm-ambiguous-func");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Valid wasm32-wasi module with 1 imported function (`wasi_snapshot_preview1.proc_exit`, func 0)
+ * and 2 defined functions:
+ * - func 1 (internal): (i64) -> (i64) => local.get 0; i64.const 1; i64.add; end
+ * - func 2 (exported "add_two"): (i64) -> (i64) => local.get 0; i64.const 2; i64.add; end
+ * - memory (min=1, max=1) exported as "memory"
+ */
+function buildImportedWasiWasm(): Uint8Array {
+  const modName = Array.from("wasi_snapshot_preview1").map((c) => c.charCodeAt(0));
+  const fieldName = Array.from("proc_exit").map((c) => c.charCodeAt(0));
+  const importPayload = [
+    0x01,
+    modName.length, ...modName,
+    fieldName.length, ...fieldName,
+    0x00, 0x00, // func import, type 0: (i32) -> ()
+  ];
+  const exportPayload = [
+    0x02,
+    0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, // "memory" -> mem 0
+    0x07, 0x61, 0x64, 0x64, 0x5f, 0x74, 0x77, 0x6f, 0x00, 0x02, // "add_two" -> func 2
+  ];
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type section (id=1): type 0 = (i32)->(), type 1 = (i64)->(i64)
+    0x01, 0x0a,
+    0x02,
+    0x60, 0x01, 0x7f, 0x00,
+    0x60, 0x01, 0x7e, 0x01, 0x7e,
+    // Import section (id=2)
+    0x02, importPayload.length, ...importPayload,
+    // Function section (id=3): 2 defined funcs (func 1, func 2) -> both type 1
+    0x03, 0x03,
+    0x02, 0x01, 0x01,
+    // Memory section (id=5): 1 memory, min=1, max=1
+    0x05, 0x04,
+    0x01, 0x01, 0x01, 0x01,
+    // Export section (id=7)
+    0x07, exportPayload.length, ...exportPayload,
+    // Code section (id=10): 2 bodies
+    0x0a, 0x11,
+    0x02,
+    0x07, 0x00, 0x20, 0x00, 0x42, 0x01, 0x7c, 0x0b, // func 1: +1
+    0x07, 0x00, 0x20, 0x00, 0x42, 0x02, 0x7c, 0x0b, // func 2 ("add_two"): +2
+  ]);
+}
+
+test("regression: symbols, disassemble, and coverage --wasm use module-space function indices when imports precede defined functions", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-imp-idx-"));
+  try {
+    const wasmPath = join(dir, "wasi.wasm");
+    const casesPath = join(dir, "cases.json");
+    writeFileSync(wasmPath, buildImportedWasiWasm());
+    writeFileSync(
+      casesPath,
+      JSON.stringify({
+        cases: [{ name: "c1", invoke: "add_two", args: ["i64:40"], expect: ["i64:42"] }],
+      }),
+    );
+
+    // 1. symbols --wasm: func 0 is import, func 1 & 2 are defined, export "add_two" attaches to func 2
+    const symRes = runCli(["symbols", "--wasm", wasmPath, "--compact"]);
+    assert.equal(symRes.status, 0, symRes.stderr + symRes.stdout);
+    const symJson = JSON.parse(symRes.stdout) as {
+      imported_func_count: number;
+      defined_func_count: number;
+      symbols: { func_index: number; name: string; kind: string; export_names: string[] }[];
+    };
+    assert.equal(symJson.imported_func_count, 1);
+    assert.equal(symJson.defined_func_count, 2);
+    assert.deepEqual(
+      symJson.symbols.map((s) => [s.func_index, s.kind, s.name]),
+      [
+        [0, "import", "wasi_snapshot_preview1.proc_exit"],
+        [1, "defined", "func_1"],
+        [2, "defined", "add_two"],
+      ],
+    );
+
+    // 2. disassemble --wasm --func add_two (and --func 2) resolves func 2 (+2), NOT func 1 (+1)
+    const disRes = runCli(["disassemble", "--wasm", wasmPath, "--func", "add_two", "--compact"]);
+    assert.equal(disRes.status, 0, disRes.stderr + disRes.stdout);
+    const disJson = JSON.parse(disRes.stdout) as {
+      functions: { func_index: number; name: string }[];
+      instructions: { func_index: number; mnemonic: string; operands: string }[];
+    };
+    assert.equal(disJson.functions.length, 1);
+    assert.equal(disJson.functions[0]?.func_index, 2);
+    assert.equal(disJson.functions[0]?.name, "add_two");
+    assert.equal(disJson.instructions.some((i) => i.mnemonic === "i64.const" && i.operands === "2"), true);
+    assert.equal(disJson.instructions.every((i) => i.func_index === 2), true);
+
+    // Negative: imported function index 0 is refused fail-closed
+    const disImp = runCli(["disassemble", "--wasm", wasmPath, "--func", "0"]);
+    assert.equal(disImp.status, 1);
+    assert.equal((JSON.parse(disImp.stdout) as { code: string }).code, "wasm-unknown-func");
+
+    // 3. buildWasmCoverageMap + makeWasmDebugHooks maps func 2 (module space) and credits entry + insns
+    const wasmBytes = buildImportedWasiWasm();
+    const mapRes = buildWasmCoverageMap(wasmBytes, "wasm32-wasi", "wasi.wasm", null, undefined, "add_two");
+    if (mapRes.ok === false) assert.fail(mapRes.message);
+    assert.equal(mapRes.map.routines.length, 1);
+    assert.equal(mapRes.map.routines[0]?.range_id, "add_two");
+    assert.equal(mapRes.map.routines[0]?.wasm_func_index, 2);
+
+    const dec = decodeWasmModule(wasmBytes);
+    if (!dec.ok) assert.fail(dec.error);
+    const acc = new CoverageAccumulator(mapRes.map);
+    acc.beginCase();
+    const hooks = makeWasmDebugHooks(acc, mapRes.map);
+    const wasiRes = buildWasiPreview1Imports(dec.module);
+    if (!wasiRes.ok) assert.fail(wasiRes.detail);
+    const instRes = instantiateModule(dec.module, { limits: null, imports: wasiRes.imports, hooks });
+    if (!instRes.ok) assert.fail(instRes.detail);
+    const prep = prepareCall(instRes.instance, "add_two", [i64Val(40, 0)]);
+    if (!prep.ok) assert.fail(prep.detail);
+    const done = run(instRes.instance);
+    assert.equal(done.status, "returned");
+    acc.commitCase("test");
+    const raw = acc.finalize({
+      provenance: "direct",
+      sliceOffset: 0,
+      sliceLength: wasmBytes.length,
+      wasmFuncIndex: 2,
+      exclusionsDigest: null,
+      manifest: {
+        tests_digest: null,
+        expected_cases: 1,
+        completed_cases: 1,
+        expected_shards: 1,
+        completed_shards: 1,
+        all_cases_passed: true,
+        complete: true,
+        truncated: false,
+        tool_version: "0.15.0",
+        backend: "wasm-interp",
+        whole_run_complete: false,
+      },
+      evaluatorKey: null,
+    });
+    assert.equal(raw.entries.length, 1);
+    assert.equal(raw.entries[0]?.range_id, "add_two");
+    assert.equal(raw.entries[0]?.test_entries, 1);
+    assert.ok(raw.insns.length >= 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

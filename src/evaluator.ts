@@ -857,7 +857,7 @@ function symbolsCommand(args: readonly string[]): number {
 
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const body = mod.codes[ci]!;
-      const funcIndex = body.funcIndex;
+      const funcIndex = importedFuncCount + ci;
       const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
       const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `func_${String(funcIndex)}`;
       if (matchArg !== null && matchArg.length > 0) {
