@@ -103,4 +103,19 @@ test("classifySmtVc negative controls block cache hits and flag rewriter-closed 
   assert.equal(quotedSemi.uses_quantifiers, true);
   assert.equal(quotedSemi.uses_lia, true);
   assert.equal(quotedSemi.max_assurance_cap, "solver_crosschecked");
+
+  // Quoted theory aliases `|Int|` and `|Float32|` MUST still be detected and capped (`#discussion_r5067017062`).
+  const quotedInt = classifySmtVc({
+    vc_name: "vc_quoted_int",
+    smt2: "(declare-const n |Int|)\n(assert (> n 0))\n",
+  });
+  assert.equal(quotedInt.uses_lia, true);
+  assert.equal(quotedInt.max_assurance_cap, "solver_crosschecked");
+
+  const quotedFp = classifySmtVc({
+    vc_name: "vc_quoted_fp",
+    smt2: "(declare-const a |Float32|)\n(assert (= a a))\n",
+  });
+  assert.equal(quotedFp.uses_fp, true);
+  assert.equal(quotedFp.max_assurance_cap, "solver_crosschecked");
 });

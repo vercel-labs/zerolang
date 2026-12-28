@@ -52,26 +52,17 @@ export type VcCensusSummary = {
   readonly items: readonly VcClassification[];
 };
 
-function stripSmtCommentsAndStrings(smt2: string): string {
+function tokenizeSmtAtoms(smt2: string): string[] {
   const out: string[] = [];
   let i = 0;
   while (i < smt2.length) {
     const ch = smt2[i]!;
-    if (ch === ";") {
-      while (i < smt2.length && smt2[i] !== "\n") i += 1;
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "(" || ch === ")") {
+      i += 1;
       continue;
     }
-    if (ch === "|") {
-      // Quoted SMT-LIB symbol `|...|` may contain `;`, parens, or spaces; preserve a placeholder space
-      // without letting an internal `;` discard the rest of the line.
-      i += 1;
-      while (i < smt2.length && smt2[i] !== "|") {
-        i += 1;
-      }
-      if (i < smt2.length && smt2[i] === "|") {
-        i += 1;
-      }
-      out.push(" ");
+    if (ch === ";") {
+      while (i < smt2.length && smt2[i] !== "\n") i += 1;
       continue;
     }
     if (ch === '"') {
@@ -86,22 +77,42 @@ function stripSmtCommentsAndStrings(smt2: string): string {
           i += 1;
         }
       }
-      out.push(" ");
       continue;
     }
-    out.push(ch);
-    i += 1;
-  }
-  return out.join("");
-}
-
-function tokenizeSmtAtoms(clean: string): string[] {
-  const spaced = clean.replace(/[()]/g, " ");
-  const raw = spaced.split(/\s+/);
-  const out: string[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const t = raw[i]!;
-    if (t.length > 0) out.push(t);
+    if (ch === "|") {
+      // Preserve inner text of SMT-LIB quoted symbols (e.g. `|Int|` -> `"Int"`, `|Float32|` -> `"Float32"`)
+      // while treating any internal `;`, spaces, or parens as part of the single symbol atom.
+      const start = i + 1;
+      i = start;
+      while (i < smt2.length && smt2[i] !== "|") {
+        i += 1;
+      }
+      const sym = smt2.slice(start, i);
+      if (sym.length > 0) out.push(sym);
+      if (i < smt2.length && smt2[i] === "|") {
+        i += 1;
+      }
+      continue;
+    }
+    const start = i;
+    while (i < smt2.length) {
+      const c = smt2[i]!;
+      if (
+        c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\r" ||
+        c === "(" ||
+        c === ")" ||
+        c === ";" ||
+        c === '"' ||
+        c === "|"
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    if (i > start) out.push(smt2.slice(start, i));
   }
   return out;
 }
@@ -147,8 +158,7 @@ const LIA_ATOMS = new Set([
 ]);
 
 export function classifySmtVc(input: VcClassInput): VcClassification {
-  const clean = stripSmtCommentsAndStrings(input.smt2);
-  const tokens = tokenizeSmtAtoms(clean);
+  const tokens = tokenizeSmtAtoms(input.smt2);
 
   let usesArrays = false;
   let usesQuantifiers = false;
