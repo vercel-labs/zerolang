@@ -2074,6 +2074,18 @@ type RawAppTemplateManifest = {
 const APP_TEMPLATE_MANIFEST_SCHEMA = "zerolang-app-templates-v1";
 const APP_TEMPLATE_MANIFEST_FILENAME = "app-templates.manifest.json";
 
+/**
+ * Compiled-in release SHA-256 pins shipped inside `zero` itself (`null` in dev builds until
+ * release builds stamp exact template digests). A manifest next to a template is never a trust
+ * anchor on its own: `--bundled-template` always requires either a shipped pin or an explicit
+ * operator-provided `--expected-template-sha256`.
+ */
+const SHIPPED_APP_TEMPLATE_PINS: Readonly<Record<AppTargetSpec["target"], string | null>> = {
+  "linux-x86_64": null,
+  "darwin-aarch64": null,
+  "win32-x86_64": null,
+};
+
 function bundledAppTemplateFilename(target: AppTargetSpec["target"]): string {
   if (target === "linux-x86_64") return "app-template-linux-x86_64";
   if (target === "darwin-aarch64") return "app-template-darwin-aarch64";
@@ -2104,44 +2116,48 @@ function resolveAppTemplateBytes(opts: {
     };
   }
 
+  const shippedPin: string | null = SHIPPED_APP_TEMPLATE_PINS[opts.spec.target];
+  const trustedPin: string | null = opts.expectedSha256 !== null ? opts.expectedSha256 : shippedPin;
+
   let resolvedPath: string | null = opts.explicitPath;
   let bundledDir: string | null = null;
   if (opts.useBundled) {
+    // Never search process.cwd() (e.g. cwd/dist): an untrusted workspace must never be able to
+    // plant a native host template. Only look beside the installed `zero` binary or in an
+    // explicit `--template-dir` passed by the user.
     const filename = bundledAppTemplateFilename(opts.spec.target);
-    const searchDirs: readonly string[] =
-      opts.templateDir !== null
-        ? [resolve(opts.templateDir)]
-        : [dirname(process.execPath), resolve(process.cwd(), "dist")];
-    for (let i = 0; i < searchDirs.length; i++) {
-      const dir = searchDirs[i]!;
-      const cand = join(dir, filename);
-      let exists = false;
-      try {
-        const lst = lstatSync(cand);
-        exists = true;
-        if (lst.isSymbolicLink()) {
-          return {
-            ok: false,
-            code: "template-symlink-refused",
-            message: `refusing bundled template symlink '${cand}'`,
-          };
-        }
-      } catch {
-        exists = false;
+    const searchDir = opts.templateDir !== null ? resolve(opts.templateDir) : dirname(process.execPath);
+    const cand = join(searchDir, filename);
+    let exists = false;
+    try {
+      const lst = lstatSync(cand);
+      exists = true;
+      if (lst.isSymbolicLink()) {
+        return {
+          ok: false,
+          code: "template-symlink-refused",
+          message: `refusing bundled template symlink '${cand}'`,
+        };
       }
-      if (exists) {
-        resolvedPath = cand;
-        bundledDir = dir;
-        break;
-      }
+    } catch {
+      exists = false;
     }
-    if (resolvedPath === null) {
+    if (!exists) {
       return {
         ok: false,
         code: "bundled-template-not-found",
-        message: `bundled template '${filename}' not found in ${searchDirs.join(", ")}; run 'pnpm run build:app-templates' or pass --template <bin>`,
+        message: `bundled template '${filename}' not found in '${searchDir}'; pass --template <bin> or --bundled-template --template-dir <dir> --expected-template-sha256 <sha256:...>`,
       };
     }
+    if (trustedPin === null) {
+      return {
+        ok: false,
+        code: "app-template-pin-required",
+        message: `bundled template '${cand}' has no compiled-in release SHA-256 pin for '${opts.spec.target}'; pass --expected-template-sha256 <sha256:...>`,
+      };
+    }
+    resolvedPath = cand;
+    bundledDir = searchDir;
   }
 
   if (resolvedPath === null) {
@@ -2156,6 +2172,18 @@ function resolveAppTemplateBytes(opts: {
   if (!tplRead.ok) return tplRead;
   const actualSha = "sha256:" + createHash("sha256").update(tplRead.bytes).digest("hex");
 
+  // Always enforce the independently trusted pin (shipped with `zero` or explicitly provided
+  // via `--expected-template-sha256`) before trusting any template bytes.
+  if (trustedPin !== null && trustedPin !== actualSha) {
+    return {
+      ok: false,
+      code: "app-template-digest-mismatch",
+      message: `template digest mismatch: expected ${trustedPin}, got ${actualSha}`,
+    };
+  }
+
+  // Secondary consistency check: if a sibling `app-templates.manifest.json` exists alongside the
+  // bundled template, it must also be valid and agree (never sufficient on its own).
   let manifestPinned = false;
   if (bundledDir !== null) {
     const manifestPath = join(bundledDir, APP_TEMPLATE_MANIFEST_FILENAME);
@@ -2231,14 +2259,6 @@ function resolveAppTemplateBytes(opts: {
       }
       manifestPinned = true;
     }
-  }
-
-  if (opts.expectedSha256 !== null && opts.expectedSha256 !== actualSha) {
-    return {
-      ok: false,
-      code: "app-template-digest-mismatch",
-      message: `template digest mismatch: expected ${opts.expectedSha256}, got ${actualSha}`,
-    };
   }
 
   return { ok: true, path: resolvedPath, bytes: tplRead.bytes, sha256: actualSha, manifestPinned };

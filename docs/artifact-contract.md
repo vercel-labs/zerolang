@@ -1536,9 +1536,11 @@ refused as `cov-empty-target`.
     header structures, the ELF program header table or section header table, or `.shstrtab`.
   - `zero xplat-app-pack` emits optional `zerolang-app-receipt-v1` JSON receipts (`--receipt`)
     with 4-class byte accounting (`authored_core_bytes`, `catalog_bytes`, `host_template_bytes`,
-    `shader_bytes`, `total_image_bytes`), and `--bundled-template` resolves a sibling non-symlink
-    `app-template-<target>` while verifying its SHA-256 against `app-templates.manifest.json`
-    when present.
+    `shader_bytes`, `total_image_bytes`), and `--bundled-template` resolves a non-symlink
+    `app-template-<target>` strictly beside the installed `zero` executable (or an explicit
+    `--template-dir`), never from `process.cwd()`, requiring an independently trusted SHA-256
+    pin compiled into `zero` or passed via `--expected-template-sha256` (`app-template-pin-required`
+    otherwise).
 - Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
   (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
   - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`

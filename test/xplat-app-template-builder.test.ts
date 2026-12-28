@@ -17,12 +17,15 @@ import {
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-function runZero(args: readonly string[]): { readonly status: number; readonly stdout: string; readonly stderr: string } {
+function runZero(
+  args: readonly string[],
+  cwd: string = ROOT,
+): { readonly status: number; readonly stdout: string; readonly stderr: string } {
   const zeroBin = process.env["ZERO_BIN"];
   const res =
     zeroBin !== undefined && zeroBin.length > 0
-      ? spawnSync(zeroBin, args, { cwd: ROOT, encoding: "utf8" })
-      : spawnSync(process.execPath, [join(ROOT, "src/cli.ts"), ...args], { cwd: ROOT, encoding: "utf8" });
+      ? spawnSync(resolve(ROOT, zeroBin), args, { cwd, encoding: "utf8" })
+      : spawnSync(process.execPath, [join(ROOT, "src/cli.ts"), ...args], { cwd, encoding: "utf8" });
   return { status: res.status ?? -1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
@@ -181,10 +184,12 @@ test("build-app-templates --verify-repro produces bit-for-bit reproducible Linux
     assert.equal(badPin.status, 1);
     assert.equal((JSON.parse(badPin.stdout.trim()) as { code: string }).code, "app-template-digest-mismatch");
 
-    // Negative 2: tampered manifest SHA-256 MUST fail closed (`app-template-manifest-mismatch`)!
+    // Negative 2: tampered manifest SHA-256 MUST fail closed (`app-template-manifest-mismatch`)
+    // even when `--expected-template-sha256` matches the template!
     const tamperedDir = join(tmp, "tampered-manifest");
     const built2 = buildAppTemplate("linux-x86_64", { root: ROOT, outDir: tamperedDir });
     assert.equal(built2.ok, true);
+    if (!built2.ok) return;
     const mPath = join(tamperedDir, APP_TEMPLATE_MANIFEST_FILENAME);
     const mBad = JSON.parse(readFileSync(mPath, "utf8")) as { schema: string; entries: Array<Record<string, unknown>> };
     mBad.entries[0]!["sha256"] = "sha256:" + "f".repeat(64);
@@ -198,6 +203,8 @@ test("build-app-templates --verify-repro produces bit-for-bit reproducible Linux
       "--bundled-template",
       "--template-dir",
       tamperedDir,
+      "--expected-template-sha256",
+      built2.entry.sha256,
       "--slots",
       "host_exit,host_read,host_write",
       "--out",
@@ -206,6 +213,77 @@ test("build-app-templates --verify-repro produces bit-for-bit reproducible Linux
     ]);
     assert.equal(badManifestRun.status, 1);
     assert.equal((JSON.parse(badManifestRun.stdout.trim()) as { code: string }).code, "app-template-manifest-mismatch");
+
+    // Negative 2b: `--bundled-template --template-dir` WITHOUT an independently trusted pin
+    // (`--expected-template-sha256` or compiled-in release pin) MUST fail closed (`app-template-pin-required`)
+    // even when a valid co-located `app-templates.manifest.json` sits beside the template!
+    const unpinnedRes = runZero([
+      "xplat-app-pack",
+      "--target",
+      "linux-x86_64",
+      "--file",
+      coreHex,
+      "--bundled-template",
+      "--template-dir",
+      tplDir,
+      "--slots",
+      "host_exit,host_read,host_write",
+      "--out",
+      join(tmp, "should-fail-unpinned"),
+      "--compact",
+    ]);
+    assert.equal(unpinnedRes.status, 1);
+    assert.equal((JSON.parse(unpinnedRes.stdout.trim()) as { code: string }).code, "app-template-pin-required");
+
+    // Negative 2c: Security regression — a host template planted in `<cwd>/dist/` MUST NEVER be
+    // discovered or executed by `--bundled-template` (both pack and native run fail closed)!
+    const untrustedCwd = join(tmp, "untrusted-project");
+    const plantedDist = join(untrustedCwd, "dist");
+    const planted = buildAppTemplate("linux-x86_64", { root: ROOT, outDir: plantedDist });
+    assert.equal(planted.ok, true);
+    if (planted.ok) {
+      const cwdPackRes = runZero(
+        [
+          "xplat-app-pack",
+          "--target",
+          "linux-x86_64",
+          "--file",
+          coreHex,
+          "--bundled-template",
+          "--expected-template-sha256",
+          planted.entry.sha256,
+          "--slots",
+          "host_exit,host_read,host_write",
+          "--out",
+          join(tmp, "should-fail-cwd-pack"),
+          "--compact",
+        ],
+        untrustedCwd,
+      );
+      assert.equal(cwdPackRes.status, 1, `planted cwd/dist template must be refused on pack: ${cwdPackRes.stdout}`);
+      assert.equal((JSON.parse(cwdPackRes.stdout.trim()) as { code: string }).code, "bundled-template-not-found");
+
+      const cwdRunRes = runZero(
+        [
+          "xplat-app-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          coreHex,
+          "--bundled-template",
+          "--expected-template-sha256",
+          planted.entry.sha256,
+          "--slots",
+          "host_exit,host_read,host_write",
+          "--compact",
+        ],
+        untrustedCwd,
+      );
+      assert.equal(cwdRunRes.status, 1, `planted cwd/dist template must be refused on run: ${cwdRunRes.stdout}`);
+      assert.equal((JSON.parse(cwdRunRes.stdout.trim()) as { code: string }).code, "bundled-template-not-found");
+    }
 
     // Negative 3: symlinked bundled template MUST fail closed (`template-symlink-refused`)!
     const symDir = join(tmp, "sym-tpl");
@@ -224,6 +302,8 @@ test("build-app-templates --verify-repro produces bit-for-bit reproducible Linux
         "--bundled-template",
         "--template-dir",
         symDir,
+        "--expected-template-sha256",
+        built.entry.sha256,
         "--slots",
         "host_exit,host_read,host_write",
         "--out",
