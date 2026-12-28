@@ -209,21 +209,20 @@ function win32InstallRootFromModuleUrl(moduleUrl: string): string | null {
 
 /**
  * Builds a minimal, secret-free environment for spawning `guest-exec-win32.exe`
- * (keeping only `SystemRoot` / `WINDIR` for the Windows DLL loader, stripping all
+ * (keeping only `SystemRoot` for the Windows DLL/Winsock loader, stripping all
  * host credentials/API keys). `guest-exec-win32.exe` then launches the guest PE32+
- * with an empty Unicode environment block.
+ * with a synthesized `SystemRoot`-only Unicode environment block.
  */
 export function buildScrubbedWin32HelperEnv(
-  sourceEnv: Record<string, string | undefined> = process.env,
+  sourceEnv?: Record<string, string | undefined>,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  const sysRoot = sourceEnv["SystemRoot"] ?? sourceEnv["SYSTEMROOT"];
+  const sysRoot =
+    sourceEnv !== undefined
+      ? (sourceEnv["SystemRoot"] ?? sourceEnv["SYSTEMROOT"])
+      : (process.env["SystemRoot"] ?? process.env["SYSTEMROOT"]);
   if (typeof sysRoot === "string" && sysRoot.length > 0) {
     out["SystemRoot"] = sysRoot;
-  }
-  const winDir = sourceEnv["WINDIR"] ?? sourceEnv["windir"];
-  if (typeof winDir === "string" && winDir.length > 0) {
-    out["WINDIR"] = winDir;
   }
   return out;
 }
