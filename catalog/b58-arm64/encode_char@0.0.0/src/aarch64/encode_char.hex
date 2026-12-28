@@ -1,0 +1,24 @@
+; b58-arm64/encode_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val (0..57) -> x0 = Bitcoin Base58 ASCII character byte (0x31..0x7a)
+0000: 1f 20 00 71  ; cmp w0, #8
+0004: 68 00 00 54  ; b.hi g1
+0008: 00 c4 00 91  ; add x0, x0, #0x31
+000c: c0 03 5f d6  ; ret
+0010: 1f 40 00 71  ; g1: cmp w0, #16
+0014: 68 00 00 54  ; b.hi g2
+0018: 00 e0 00 91  ; add x0, x0, #0x38
+001c: c0 03 5f d6  ; ret
+0020: 1f 54 00 71  ; g2: cmp w0, #21
+0024: 68 00 00 54  ; b.hi g3
+0028: 00 e4 00 91  ; add x0, x0, #0x39
+002c: c0 03 5f d6  ; ret
+0030: 1f 80 00 71  ; g3: cmp w0, #32
+0034: 68 00 00 54  ; b.hi g4
+0038: 00 e8 00 91  ; add x0, x0, #0x3a
+003c: c0 03 5f d6  ; ret
+0040: 1f ac 00 71  ; g4: cmp w0, #43
+0044: 68 00 00 54  ; b.hi g5
+0048: 00 00 01 91  ; add x0, x0, #0x40
+004c: c0 03 5f d6  ; ret
+0050: 00 04 01 91  ; g5: add x0, x0, #0x41
+0054: c0 03 5f d6  ; ret

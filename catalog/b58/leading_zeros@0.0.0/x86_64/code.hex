@@ -1,0 +1,12 @@
+; b58/leading_zeros (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = count of leading '1' (0x31) Base58 zero-byte prefixes in [buf, buf + len)
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; loop: cmp rcx, rsi
+0005: 73 0d       ; jae done
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 31       ; cmp al, 0x31
+000d: 75 05       ; jne done
+000f: 48 ff c1    ; inc rcx
+0012: eb ee       ; jmp loop
+0014: 48 89 c8    ; done: mov rax, rcx
+0017: c3          ; ret

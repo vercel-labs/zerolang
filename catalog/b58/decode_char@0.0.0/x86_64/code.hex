@@ -1,0 +1,33 @@
+; b58/decode_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = Bitcoin Base58 digit value (0..57), or -1 if invalid
+0000: 8d 47 cf ; lea eax, [rdi - 0x31]
+0003: 83 f8 08 ; cmp eax, 8
+0006: 76 3b    ; jbe ret_ok
+0008: 8d 47 bf ; lea eax, [rdi - 0x41]
+000b: 83 f8 07 ; cmp eax, 7
+000e: 77 04    ; ja try_JN
+0010: 83 c0 09 ; add eax, 9
+0013: c3       ; ret
+0014: 8d 47 b6 ; try_JN: lea eax, [rdi - 0x4a]
+0017: 83 f8 04 ; cmp eax, 4
+001a: 77 04    ; ja try_PZ
+001c: 83 c0 11 ; add eax, 17
+001f: c3       ; ret
+0020: 8d 47 b0 ; try_PZ: lea eax, [rdi - 0x50]
+0023: 83 f8 0a ; cmp eax, 10
+0026: 77 04    ; ja try_ak
+0028: 83 c0 16 ; add eax, 22
+002b: c3       ; ret
+002c: 8d 47 9f ; try_ak: lea eax, [rdi - 0x61]
+002f: 83 f8 0a ; cmp eax, 10
+0032: 77 04    ; ja try_mz
+0034: 83 c0 21 ; add eax, 33
+0037: c3       ; ret
+0038: 8d 47 93 ; try_mz: lea eax, [rdi - 0x6d]
+003b: 83 f8 0d ; cmp eax, 13
+003e: 77 04    ; ja fail
+0040: 83 c0 2c ; add eax, 44
+0043: c3       ; ret_ok: ret
+0044: 31 c0    ; fail: xor eax, eax
+0046: 48 ff c8 ; dec rax
+0049: c3       ; ret

@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "v0_1",
+      "params": {
+        "val": 0
+      },
+      "returns": {
+        "ch": 49
+      }
+    },
+    {
+      "name": "v8_9",
+      "params": {
+        "val": 8
+      },
+      "returns": {
+        "ch": 57
+      }
+    },
+    {
+      "name": "v9_A",
+      "params": {
+        "val": 9
+      },
+      "returns": {
+        "ch": 65
+      }
+    },
+    {
+      "name": "v16_H",
+      "params": {
+        "val": 16
+      },
+      "returns": {
+        "ch": 72
+      }
+    },
+    {
+      "name": "v17_J",
+      "params": {
+        "val": 17
+      },
+      "returns": {
+        "ch": 74
+      }
+    },
+    {
+      "name": "v21_N",
+      "params": {
+        "val": 21
+      },
+      "returns": {
+        "ch": 78
+      }
+    },
+    {
+      "name": "v22_P",
+      "params": {
+        "val": 22
+      },
+      "returns": {
+        "ch": 80
+      }
+    },
+    {
+      "name": "v32_Z",
+      "params": {
+        "val": 32
+      },
+      "returns": {
+        "ch": 90
+      }
+    },
+    {
+      "name": "v33_a",
+      "params": {
+        "val": 33
+      },
+      "returns": {
+        "ch": 97
+      }
+    },
+    {
+      "name": "v43_k",
+      "params": {
+        "val": 43
+      },
+      "returns": {
+        "ch": 107
+      }
+    },
+    {
+      "name": "v44_m",
+      "params": {
+        "val": 44
+      },
+      "returns": {
+        "ch": 109
+      }
+    },
+    {
+      "name": "v57_z",
+      "params": {
+        "val": 57
+      },
+      "returns": {
+        "ch": 122
+      }
+    }
+  ]
+}

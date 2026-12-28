@@ -1,0 +1,25 @@
+; b58/is_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if every byte in [buf, buf + len) is in the Bitcoin Base58 alphabet, else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 27          ; jae ok
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 49          ; cmp al, 0x49
+000d: 74 25          ; je fail
+000f: 3c 4f          ; cmp al, 0x4f
+0011: 74 21          ; je fail
+0013: 3c 6c          ; cmp al, 0x6c
+0015: 74 1d          ; je fail
+0017: 8d 50 cf       ; lea edx, [rax - 0x31]
+001a: 83 fa 08       ; cmp edx, 8
+001d: 76 0a          ; jbe next
+001f: 83 c8 20       ; or eax, 0x20
+0022: 83 e8 61       ; sub eax, 0x61
+0025: 3c 19          ; cmp al, 25
+0027: 77 0b          ; ja fail
+0029: 48 ff c1       ; next: inc rcx
+002c: eb d4          ; jmp loop
+002e: b8 01 00 00 00 ; ok: mov eax, 1
+0033: c3             ; ret
+0034: 31 c0          ; fail: xor eax, eax
+0036: c3             ; ret
