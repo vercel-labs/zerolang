@@ -371,7 +371,7 @@ function auditSingleSymbol(
     const provenance = buildSymbolSubjectAndProvenance(resolved, {
       profileId: effectiveProfile.id,
       abiId,
-      signatureId: null,
+      signatureId: abiVerifyCtx.ok ? abiVerifyCtx.signatureId : null,
       callerStackBytes,
       contractSha256: null,
       verifiedCallees: [],
@@ -525,34 +525,81 @@ export function inspectForeignElf(
 
   const candidates: ElfSymbolEntry[] = [];
   if (options.symbol !== undefined && options.symbol !== null) {
-    const exact = resolveElfSymbol(bytes, elf, options.symbol, options.symbolVa ?? null);
-    if (exact.ok === false) {
-      if (exact.candidates !== undefined) {
+    const symName = options.symbol;
+    const symVa = options.symbolVa ?? null;
+    const matches = elf.symbolsByName.get(symName) ?? [];
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        code: "elf-symbol-not-found",
+        message: elf.symtabPresent
+          ? `symbol "${symName}" not found in ELF symbol table`
+          : `symbol "${symName}" not found (ELF binary is stripped of .symtab)`,
+      };
+    }
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i] as ElfSymbolEntry;
+      if (m.kind === "ifunc" && (symVa === null || m.vaddr === symVa)) {
         return {
           ok: false,
-          code: exact.code,
-          message: exact.message,
-          candidates: exact.candidates,
+          code: "elf-symbol-ifunc",
+          message: `symbol "${symName}" is an STT_GNU_IFUNC resolver and cannot be verified as a static slice`,
         };
+      }
+    }
+    const seenRanges = new Set<string>();
+    const distinct: ElfSymbolEntry[] = [];
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i] as ElfSymbolEntry;
+      if (symVa !== null && m.vaddr !== symVa) continue;
+      const key = String(m.vaddr) + ":" + String(m.size);
+      if (!seenRanges.has(key)) {
+        seenRanges.add(key);
+        distinct.push(m);
+      }
+    }
+    if (distinct.length === 0) {
+      const candidateVas: string[] = [];
+      const limit = Math.min(matches.length, 16);
+      for (let i = 0; i < limit; i++) {
+        candidateVas.push("0x" + (matches[i] as ElfSymbolEntry).vaddr.toString(16));
       }
       return {
         ok: false,
-        code: exact.code,
-        message: exact.message,
+        code: "elf-symbol-not-found",
+        message: `symbol "${symName}" has no match at --symbol-va 0x${(symVa ?? 0).toString(16)}`,
+        candidates: candidateVas,
       };
     }
-    const entries = elf.symbolsByName.get(options.symbol) ?? [];
-    let chosen: ElfSymbolEntry | null = null;
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i] as ElfSymbolEntry;
-      if (e.vaddr === exact.resolved.vaddr && e.size >= exact.resolved.size) {
-        chosen = e;
-        break;
+    if (distinct.length > 1) {
+      const candidateVas: string[] = [];
+      const limit = Math.min(distinct.length, 16);
+      for (let i = 0; i < limit; i++) {
+        candidateVas.push("0x" + (distinct[i] as ElfSymbolEntry).vaddr.toString(16));
       }
+      return {
+        ok: false,
+        code: "elf-symbol-ambiguous",
+        message: `symbol "${symName}" matches ${String(distinct.length)} distinct addresses, pass --symbol-va to disambiguate`,
+        candidates: candidateVas,
+      };
     }
-    if (chosen !== null) {
-      candidates.push(chosen);
+    const chosen = distinct[0] as ElfSymbolEntry;
+    if (chosen.shndx === 0 || chosen.size === 0) {
+      return {
+        ok: false,
+        code: "elf-symbol-empty",
+        message: `symbol "${symName}" is undefined or has size 0`,
+      };
     }
+    if (chosen.fileOffset === null || !chosen.executable) {
+      return {
+        ok: false,
+        code: "elf-symbol-not-executable",
+        message: `symbol "${symName}" does not lie completely inside a file-backed executable PT_LOAD segment`,
+      };
+    }
+    candidates.push(chosen);
   } else if (maxSymbols > 0) {
     const matchNeedle = options.match ?? null;
     const seenRanges = new Set<string>();

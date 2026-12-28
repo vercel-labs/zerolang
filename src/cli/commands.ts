@@ -309,7 +309,6 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "coverage",
   "symbols",
-  "inspect-elf",
 ];
 
 const EXIT_OK = 0;
@@ -405,8 +404,6 @@ export const USAGE = [
   "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
   "  zero symbols --elf <path> [--match <substring>] [--extract <name> [--symbol-va <va>] [--out <file>] [--raw]] [--json]",
   "                                          list or extract function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
-  "  zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--compact | --no-compact] [--json]",
-  "                                          honest four-tier read-only inspection of a foreign ELF64 binary (hardening, symbols, syscalls/PLT, leaf audit)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",

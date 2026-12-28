@@ -332,13 +332,22 @@ test("CLI: zero inspect-elf handles flags, filters, --no-leaf-audit, --compact, 
     assert.equal(report.leaf_audit.verified_leaf_count, 1);
     assert.equal(report.leaf_audit.decoded_only_count, 1);
 
-    // 2. Single symbol focus with --compact
+    // 2. Single symbol focus with --compact and exact verification_subject_digest parity with verify-leaf
     const symRes = runCli(["inspect-elf", "--elf", elfPath, "--symbol", "sum_bytes", "--compact"]);
     assert.equal(symRes.status, 0, symRes.stderr + symRes.stdout);
     assert.equal(symRes.stdout.trim().includes("\n"), false, "--compact must emit single-line JSON");
     const symReport = JSON.parse(symRes.stdout) as InspectElfReport;
     assert.equal(symReport.tiers.leaf_audit, "all-verified");
     assert.equal(symReport.leaf_audit.inspected_count, 1);
+
+    const vlRes = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "sum_bytes", "--abi", "sysv"]);
+    assert.equal(vlRes.status, 0, vlRes.stderr + vlRes.stdout);
+    const vlJson = JSON.parse(vlRes.stdout) as { elf_symbol?: { verification_subject_digest?: string } };
+    assert.equal(
+      symReport.leaf_audit.symbols[0]?.verification_subject_digest,
+      vlJson.elf_symbol?.verification_subject_digest,
+      "inspect-elf verification_subject_digest must match verify-leaf byte-for-byte",
+    );
 
     // 3. --max-leaf-bytes skips oversized symbol honestly
     const smallCap = runCli(["inspect-elf", "--elf", elfPath, "--symbol", "sum_bytes", "--max-leaf-bytes", "8"]);
@@ -375,7 +384,10 @@ test("CLI: zero inspect-elf handles flags, filters, --no-leaf-audit, --compact, 
     assert.equal(missingJson.ok, false);
     assert.equal(missingJson.code, "elf-symbol-not-found");
 
-    // 8. Negative: usage errors -> exit 2
+    // 8. Focused --help and usage errors -> exit 0 / exit 2
+    const helpRes = runCli(["inspect-elf", "--help"]);
+    assert.equal(helpRes.status, 0, helpRes.stderr);
+    assert.ok(helpRes.stdout.includes("zero inspect-elf --elf"));
     assert.equal(runCli(["inspect-elf"]).status, 2);
     assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--symbol", "sum_bytes", "--match", "sum"]).status, 2);
     assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--no-leaf-audit", "--symbol", "sum_bytes"]).status, 2);
