@@ -255,7 +255,57 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     }
     assert.equal(runCli(["fuzz", "--wasm", crashPath, "--assert-exit", "300"]).status, 2);
 
-    // 6. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
+    // 6. Runtime WASI imports (`sched_yield`, `fd_fdstat_set_flags`) bind in fuzz --wasm while
+    //    rejecting signature mismatches and keeping unallowlisted imports (`sock_accept`) refused.
+    const rtTypeSec = section(1, [
+      3,
+      0x60, 0, 1, 0x7f, // type 0: sched_yield() -> i32
+      0x60, 2, 0x7f, 0x7f, 1, 0x7f, // type 1: fd_fdstat_set_flags(i32, i32) -> i32
+      0x60, 0, 0, // type 2: _start() -> ()
+    ]);
+    const rtImpSec = section(2, [
+      2,
+      ...strBytes("wasi_snapshot_preview1"), ...strBytes("sched_yield"), 0x00, 0,
+      ...strBytes("wasi_snapshot_preview1"), ...strBytes("fd_fdstat_set_flags"), 0x00, 1,
+    ]);
+    const rtFuncSec = section(3, [1, 2]);
+    const rtMemSec = section(5, [1, 1, 1, 2]);
+    const rtExpSec = section(7, [2, ...strBytes("memory"), 0x02, 0, ...strBytes("_start"), 0x00, 2]);
+    // Verify sched_yield() == 0, fd_fdstat_set_flags(1, 0) == 58 (ENOTSUP), fd_fdstat_set_flags(99, 0) == 8 (EBADF), fd_fdstat_set_flags(1, 0x80) == 28 (EINVAL)
+    const rtBodyOk = [
+      0x00,
+      0x10, 0x00, 0x41, 0x00, 0x47, 0x04, 0x40, 0x00, 0x0b, // if (sched_yield() != 0) unreachable
+      0x41, 0x01, 0x41, 0x00, 0x10, 0x01, 0x41, 58, 0x47, 0x04, 0x40, 0x00, 0x0b, // if (set_flags(1, 0) != 58) unreachable
+      0x41, 0xe3, 0x00, 0x41, 0x00, 0x10, 0x01, 0x41, 8, 0x47, 0x04, 0x40, 0x00, 0x0b, // if (set_flags(99, 0) != 8) unreachable
+      0x41, 0x01, 0x41, 0x80, 0x01, 0x10, 0x01, 0x41, 28, 0x47, 0x04, 0x40, 0x00, 0x0b, // if (set_flags(1, 128) != 28) unreachable
+      0x0b,
+    ];
+    const rtWasm = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...rtTypeSec, ...rtImpSec, ...rtFuncSec, ...rtMemSec, ...rtExpSec,
+      ...section(10, [1, ...uleb(rtBodyOk.length), ...rtBodyOk]),
+    ]);
+    const rtRes = runWasmFuzz({ wasmBytes: rtWasm, filePath: "rt_wasi.wasm", iterations: 2, seed: 1 });
+    assert.equal(rtRes.kind, "report", rtRes.kind === "report" ? "" : rtRes.detail);
+    if (rtRes.kind === "report") {
+      assert.equal(rtRes.report.ok, true);
+      assert.equal(rtRes.report.crashes, 0);
+    }
+    // Negative: bad signature on fd_fdstat_set_flags fails closed.
+    const badSigWasm = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [2, 0x60, 0, 1, 0x7f, 0x60, 0, 0]),
+      ...section(2, [1, ...strBytes("wasi_snapshot_preview1"), ...strBytes("fd_fdstat_set_flags"), 0x00, 0]),
+      ...section(3, [1, 1]),
+      ...section(5, [1, 1, 1, 2]),
+      ...section(7, [2, ...strBytes("memory"), 0x02, 0, ...strBytes("_start"), 0x00, 1]),
+      ...section(10, [1, 2, 0x00, 0x0b]),
+    ]);
+    const badSigRes = runWasmFuzz({ wasmBytes: badSigWasm, filePath: "bad_sig.wasm", iterations: 2, seed: 1 });
+    assert.equal(badSigRes.kind, "refusal");
+    if (badSigRes.kind === "refusal") assert.equal(badSigRes.code, "import-signature-mismatch");
+
+    // 7. Negative: unallowlisted WASI import (`sock_accept`) fails closed.
     const badWasm = buildWasiStdinFuzzModule({ badImport: true });
     const badRes = runWasmFuzz({ wasmBytes: badWasm, filePath: "bad.wasm", iterations: 5 });
     assert.equal(badRes.kind, "refusal");
