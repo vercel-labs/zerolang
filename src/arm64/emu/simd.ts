@@ -739,6 +739,53 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
       return STEP_OK;
     }
+    if ((cmode & 0x9) === 0x1 && o2 === 0) {
+      // ORR (op=0) / BIC (op=1) 32-bit shifted
+      const shift: number = ((cmode >>> 1) & 3) * 8;
+      const imm: number = (imm8 << shift) >>> 0;
+      readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      const lanes: number = totalBytes >>> 2;
+      for (let i = 0; i < lanes; i++) {
+        const cur: number = readLane(VEC_BYTES_R, i, 2);
+        writeLane(VEC_BYTES_R, i, 2, op === 0 ? ((cur | imm) >>> 0) : ((cur & ~imm) >>> 0));
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if ((cmode & 0xd) === 0x8 && o2 === 0) {
+      // MOVI (op=0) / MVNI (op=1) 16-bit shifted (LSL #0 / #8)
+      const shift: number = ((cmode >>> 1) & 1) * 8;
+      let val: number = ((imm8 << shift) & 0xffff) >>> 0;
+      if (op === 1) val = ((~val) & 0xffff) >>> 0;
+      const lanes: number = totalBytes >>> 1;
+      for (let i = 0; i < lanes; i++) writeLane(VEC_BYTES_R, i, 1, val);
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if ((cmode & 0xd) === 0x9 && o2 === 0) {
+      // ORR (op=0) / BIC (op=1) 16-bit shifted (LSL #0 / #8)
+      const shift: number = ((cmode >>> 1) & 1) * 8;
+      const imm: number = ((imm8 << shift) & 0xffff) >>> 0;
+      readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      const lanes: number = totalBytes >>> 1;
+      for (let i = 0; i < lanes; i++) {
+        const cur: number = readLane(VEC_BYTES_R, i, 1);
+        writeLane(VEC_BYTES_R, i, 1, op === 0 ? (((cur | imm) & 0xffff) >>> 0) : (((cur & ~imm) & 0xffff) >>> 0));
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if ((cmode & 0xe) === 0xc && o2 === 0) {
+      // MOVI (op=0) / MVNI (op=1) 32-bit shifting ones (MSL #8 / #16)
+      const shift: number = (cmode & 1) !== 0 ? 16 : 8;
+      const ones: number = ((1 << shift) - 1) >>> 0;
+      let val: number = ((imm8 << shift) | ones) >>> 0;
+      if (op === 1) val = (~val) >>> 0;
+      const lanes: number = totalBytes >>> 2;
+      for (let i = 0; i < lanes; i++) writeLane(VEC_BYTES_R, i, 2, val);
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
     if (cmode === 0xf && o2 === 0) {
       // FMOV Vd.2S/4S/2D, #imm8
       if (op === 0) {
