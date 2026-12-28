@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tap-arm64/assert_eq_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:19f63865f347c2b495708fd70dd23e504f85351a60765a6d93eec6e7fe3e053c",
+    "aarch64/proof-card.md": "sha256:a7e8640522a50448446605891dc6793c786d04eb1d0bafd4881db74196ee45d6",
+    "contract.json": "sha256:49ac12aa341f98b4c3ea89326499cb4ff2d86a8013ecd4f060ff2bd918c9bcb7",
+    "intent.md": "sha256:da433ed821be2195164cb82711b08e4381d21b3254467b37441ad0e1ec1018bf",
+    "src/aarch64/assert_eq_u64.hex": "sha256:8bd519dd04dee2e0dde201b6ebde66d85de0430b57ba4d18a1bc4fd626ffb381",
+    "tests/public.json": "sha256:169b443f6aa5ba80ee3764843c9e894b169058cae292dbf8f97979a33af6f5c4"
+  },
+  "bundle_digest": "sha256:ec0c13883e34583d60c337e45127aab5512be55f968d3c21c84f4fb60957b631",
+  "tests_digest": "sha256:f53cf0ff51c24432ce04093d370e823645e9aebf23a62cb7e8c4482658997cf5"
+}

@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "disabled_0",
+      "params": {
+        "step": 0,
+        "period": 0
+      },
+      "returns": {
+        "inject": 0
+      }
+    },
+    {
+      "name": "every_step_1",
+      "params": {
+        "step": 7,
+        "period": 1
+      },
+      "returns": {
+        "inject": 1
+      }
+    },
+    {
+      "name": "hit_16_mod_8",
+      "params": {
+        "step": 16,
+        "period": 8
+      },
+      "returns": {
+        "inject": 1
+      }
+    },
+    {
+      "name": "miss_17_mod_8",
+      "params": {
+        "step": 17,
+        "period": 8
+      },
+      "returns": {
+        "inject": 0
+      }
+    },
+    {
+      "name": "non_pow2_3",
+      "params": {
+        "step": 6,
+        "period": 3
+      },
+      "returns": {
+        "inject": 0
+      }
+    }
+  ]
+}

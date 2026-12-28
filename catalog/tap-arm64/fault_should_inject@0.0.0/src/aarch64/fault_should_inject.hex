@@ -1,0 +1,12 @@
+; tap-arm64/fault_should_inject (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = step (u32), x1 = period (u32) -> x0 = 1 if period is a power of two >= 1 and (step & (period - 1)) == 0, else 0
+0000: 01 01 00 34  ; cbz w1, ret0
+0004: 22 04 00 51  ; sub w2, w1, #1
+0008: 3f 00 02 6a  ; tst w1, w2
+000c: a1 00 00 54  ; b.ne ret0
+0010: 1f 00 02 6a  ; tst w0, w2
+0014: 61 00 00 54  ; b.ne ret0
+0018: 20 00 80 d2  ; movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

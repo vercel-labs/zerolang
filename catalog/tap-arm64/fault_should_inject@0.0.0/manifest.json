@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tap-arm64/fault_should_inject",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5da299dc2fb5ce8a028a95603c90bba437c96d86621eef31bd42a3071e377fc1",
+    "aarch64/proof-card.md": "sha256:a123187d0375134de5d55a156d3aa1cdb350bc488b1edc4c129542187f560736",
+    "contract.json": "sha256:2c4895464dedbc0af9843086657e784ad7e73f89b6e04a19722e29f4ac3d235b",
+    "intent.md": "sha256:ee1fa60645aee4b9e73b6358cf81e34bf7cd2560b98112292fe00e6561694bad",
+    "src/aarch64/fault_should_inject.hex": "sha256:e94f8932e868ba6a73ad7332c4f5b8201e07e8b8ff9e4d9df2b1345b524ce664",
+    "tests/public.json": "sha256:ff49d013579d94da0daf108e43ce2f7c7452c168d7e8096bc08ba0fb974704ef"
+  },
+  "bundle_digest": "sha256:0fcaa7333a8a6f9f938ffabef78a67846bbe1b81b755639fd123083f39a13783",
+  "tests_digest": "sha256:9bbccd7feb029252c5835cba65b0c03b9885bae2fd0a2f1b2c9325f29dd76e54"
+}

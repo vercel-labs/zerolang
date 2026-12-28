@@ -1,0 +1,10 @@
+; tap/shrink_step_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = lo (u64), rsi = hi (u64) -> rax = overflow-safe binary-search shrink midpoint lo + ((hi - lo) >> 1) if lo < hi, else lo
+0000: 48 89 f8 ; mov rax, rdi
+0003: 48 39 f7 ; cmp rdi, rsi
+0006: 73 0c    ; jae done
+0008: 48 89 f2 ; mov rdx, rsi
+000b: 48 29 fa ; sub rdx, rdi
+000e: 48 d1 ea ; shr rdx, 1
+0011: 48 01 d0 ; add rax, rdx
+0014: c3       ; done: ret
