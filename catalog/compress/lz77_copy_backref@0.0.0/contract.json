@@ -1,0 +1,118 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "compress/lz77_copy_backref",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_bytes": 90,
+  "code_sha256": "sha256:05153216fcc44c50569dc7a9d2a545fe0782c9e8548b5ae75d87bbe86f9026be",
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "buf",
+        "kind": "ptr",
+        "access": "readwrite",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "param",
+          "reg": "rsi"
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "cap",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_input_bytes"
+      },
+      {
+        "reg": "rdx",
+        "name": "out_pos",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4096
+      },
+      {
+        "reg": "rcx",
+        "name": "dist",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 32768
+      },
+      {
+        "reg": "r8",
+        "name": "match_len",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 512
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "new_pos",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -1,
+        "max": 4096
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r9",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rdi",
+      "rsi",
+      "rdx",
+      "r8",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "param",
+      "reg": "r8"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 81 ff ff 01 00 00  ; cmp rdi, 511
+000e: 77 7d                 ; ja done
+0010: 45 31 c0              ; xor r8d, r8d
+0013: 48 89 fa              ; mov rdx, rdi
+0016: 45 31 c9              ; xor r9d, r9d
+0019: 41 83 f9 09           ; loop: cmp r9d, 9
+001d: 73 12                 ; jae classify
+001f: 45 01 c0              ; add r8d, r8d
+0022: 89 d1                 ; mov ecx, edx
+0024: 83 e1 01              ; and ecx, 1
+0027: 41 09 c8              ; or r8d, ecx
+002a: d1 ea                 ; shr edx, 1
+002c: 41 ff c1              ; inc r9d
+002f: eb e8                 ; jmp loop
+0031: 41 83 f8 5f           ; classify: cmp r8d, 95
+0035: 77 11                 ; ja check_lit
+0037: 44 89 c0              ; mov eax, r8d
+003a: c1 e8 02              ; shr eax, 2
+003d: 05 00 01 00 00        ; add eax, 256
+0042: c1 e0 08              ; shl eax, 8
+0045: 0c 07                 ; or al, 7
+0047: c3                    ; ret
+0048: 41 81 f8 7f 01 00 00  ; check_lit: cmp r8d, 383
+004f: 77 0e                 ; ja check_280
+0051: 44 89 c0              ; mov eax, r8d
+0054: d1 e8                 ; shr eax, 1
+0056: 83 e8 30              ; sub eax, 48
+0059: c1 e0 08              ; shl eax, 8
+005c: 0c 08                 ; or al, 8
+005e: c3                    ; ret
+005f: 41 81 f8 8b 01 00 00  ; check_280: cmp r8d, 395
+0066: 77 0e                 ; ja check_inv
+0068: 44 89 c0              ; mov eax, r8d
+006b: d1 e8                 ; shr eax, 1
+006d: 83 c0 58              ; add eax, 88
+0070: c1 e0 08              ; shl eax, 8
+0073: 0c 08                 ; or al, 8
+0075: c3                    ; ret
+0076: 41 81 f8 8f 01 00 00  ; check_inv: cmp r8d, 399
+007d: 76 0e                 ; jbe done
+007f: 44 89 c0              ; mov eax, r8d
+0082: 2d 00 01 00 00        ; sub eax, 256
+0087: c1 e0 08              ; shl eax, 8
+008a: 0c 09                 ; or al, 9
+008c: c3                    ; ret
+008d: c3                    ; done: ret
