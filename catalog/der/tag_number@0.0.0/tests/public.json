@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "integer_2",
+      "params": {
+        "tag": 2
+      },
+      "returns": {
+        "num": 2
+      }
+    },
+    {
+      "name": "sequence_16",
+      "params": {
+        "tag": 48
+      },
+      "returns": {
+        "num": 16
+      }
+    },
+    {
+      "name": "ctx_3",
+      "params": {
+        "tag": 163
+      },
+      "returns": {
+        "num": 3
+      }
+    },
+    {
+      "name": "high_tag_31",
+      "params": {
+        "tag": 31
+      },
+      "returns": {
+        "num": 31
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+; der/tag_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (0..255) -> rax = 2-bit X.690 §8.1.2 ASN.1 tag class (0=Universal, 1=Application, 2=Context-Specific, 3=Private)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 06 ; shr eax, 6
+0005: 83 e0 03 ; and eax, 3
+0008: c3       ; ret
