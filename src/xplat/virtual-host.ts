@@ -131,6 +131,8 @@ export type HostCallTranscript = {
   readonly core_sha256: string;
   readonly rodata_sha256: string;
   readonly allowed_host_slots: readonly string[];
+  readonly argv: readonly string[];
+  readonly env: readonly string[];
   readonly outcome: VirtualHostOutcome;
   readonly exitCode: number | null;
   readonly signal: number | null;
@@ -344,6 +346,8 @@ export function computeTranscriptDigest(
     core_sha256: transcript.core_sha256,
     rodata_sha256: transcript.rodata_sha256,
     allowed_host_slots: transcript.allowed_host_slots,
+    argv: transcript.argv,
+    env: transcript.env,
     outcome: transcript.outcome,
     exitCode: transcript.exitCode,
     signal: transcript.signal,
@@ -903,6 +907,8 @@ function executeVirtualHostCore(
       core_sha256: coreSha,
       rodata_sha256: rodataSha,
       allowed_host_slots: slotRes.canonicalNames,
+      argv: opts.argv !== undefined ? [...opts.argv] : ["app"],
+      env: opts.env !== undefined ? [...opts.env] : [],
       outcome,
       exitCode,
       signal,
@@ -1785,12 +1791,23 @@ export function replayArm64Transcript(
 ): VirtualHostRunResult {
   const coreSha = sha256Hex(Uint8Array.from(opts.coreBytes));
   const rodataSha = sha256Hex(Uint8Array.from(opts.rodataBytes ?? []));
+  const effectiveArgv: readonly string[] = opts.argv !== undefined ? [...opts.argv] : ["app"];
+  const effectiveEnv: readonly string[] = opts.env !== undefined ? [...opts.env] : [];
+  const strArrEq = (a: readonly string[] | null | undefined, b: readonly string[]): boolean => {
+    if (a === null || a === undefined || !Array.isArray(a) || a.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  };
   const expectedDigest = computeTranscriptDigest({
     schema: recorded.schema,
     isa: recorded.isa,
     core_sha256: recorded.core_sha256,
     rodata_sha256: recorded.rodata_sha256,
     allowed_host_slots: recorded.allowed_host_slots,
+    argv: recorded.argv,
+    env: recorded.env,
     outcome: recorded.outcome,
     exitCode: recorded.exitCode,
     signal: recorded.signal,
@@ -1803,6 +1820,8 @@ export function replayArm64Transcript(
     recorded.schema !== HOST_TRANSCRIPT_SCHEMA ||
     recorded.core_sha256 !== coreSha ||
     recorded.rodata_sha256 !== rodataSha ||
+    !strArrEq(recorded.argv, effectiveArgv) ||
+    !strArrEq(recorded.env, effectiveEnv) ||
     recorded.transcript_sha256 !== expectedDigest
   ) {
     return {

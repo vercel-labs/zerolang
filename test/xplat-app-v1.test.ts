@@ -1044,3 +1044,100 @@ test("Headless Replay v2 charges full pixel/PCM payload bytes against aggregate 
     assert.equal(replayVsync.framesPresented, 2);
   }
 });
+
+test("headless replay binds effective argv/env into transcript and strictly compares host_write buffer contents", () => {
+  const blWord = (pcOff: number, slotIdx: number): number => {
+    const target = -0x10 * (slotIdx + 1);
+    const imm26 = ((target - pcOff) >> 2) & 0x03ffffff;
+    return (0x94000000 | imm26) >>> 0;
+  };
+  const u32le = (words: readonly number[]): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]! >>> 0;
+      out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+    }
+    return out;
+  };
+  // Guest reads scratch_ptr from HostContext ([x0, #40]), writes 4 bytes ('A','B','C','D') into scratch,
+  // calls host_write(1, scratch_ptr, 4), then calls host_exit(0).
+  const writeCore = u32le([
+    0xf9401401, // 0x00: ldr x1, [x0, #40]  (scratch_ptr)
+    0xd2884829, // 0x04: movz w9, #0x4241   ('A','B')
+    0xf2a88869, // 0x08: movk w9, #0x4443, lsl #16 ('C','D')
+    0xb9000029, // 0x0c: str w9, [x1]
+    0xd2800020, // 0x10: movz x0, #1        (stdout handle)
+    0xd2800082, // 0x14: movz x2, #4        (len = 4)
+    blWord(0x18, 2), // 0x18: bl host_write (slot 2)
+    0xd2800000, // 0x1c: movz x0, #0
+    blWord(0x20, 0), // 0x20: bl host_exit  (slot 0)
+  ]);
+
+  const baseOpts = {
+    coreBytes: writeCore,
+    allowedHostSlots: ["host_exit", "host_write"],
+    argv: ["demo", "--mode=a"],
+    env: ["LANG=C"],
+    allowUnverified: true,
+  };
+  const live = runHeadlessAppV2(baseOpts);
+  assert.equal(live.ok, true);
+  if (!live.ok) return;
+  assert.equal(live.outcome, "exited");
+  assert.deepEqual(live.transcript.argv, ["demo", "--mode=a"]);
+  assert.deepEqual(live.transcript.env, ["LANG=C"]);
+
+  // host_write entry MUST record payload_in digest of the written bytes!
+  const writeEntry = live.transcript.entries.find((e) => e.slot_name === "host_write");
+  assert.ok(writeEntry !== undefined);
+  assert.ok(writeEntry.payload_in !== null, "host_write transcript entry must bind payload_in digest");
+  assert.equal(writeEntry.payload_in.bytes, 4);
+
+  // Positive control: identical argv/env and identical bytes replay cleanly with identical digest.
+  const repOk = replayHeadlessAppV2(baseOpts, live.transcript);
+  assert.equal(repOk.ok, true);
+  if (repOk.ok) {
+    assert.equal(repOk.outcome, "exited", repOk.detail);
+    assert.equal(repOk.transcript.transcript_sha256, live.transcript.transcript_sha256);
+  }
+
+  // Negative 1: changed argv MUST fail closed with replay-mismatch even when guest does not read argv!
+  const repBadArgv = replayHeadlessAppV2({ ...baseOpts, argv: ["demo", "--mode=b"] }, live.transcript);
+  assert.equal(repBadArgv.ok, true);
+  if (repBadArgv.ok) {
+    assert.equal(repBadArgv.outcome, "replay-mismatch");
+    assert.match(repBadArgv.detail, /argv\/env/);
+  }
+
+  // Negative 2: changed env MUST fail closed with replay-mismatch!
+  const repBadEnv = replayHeadlessAppV2({ ...baseOpts, env: ["LANG=en_US"] }, live.transcript);
+  assert.equal(repBadEnv.ok, true);
+  if (repBadEnv.ok) {
+    assert.equal(repBadEnv.outcome, "replay-mismatch");
+    assert.match(repBadEnv.detail, /argv\/env/);
+  }
+
+  // Negative 3: different live runs with different argv MUST produce distinct transcript_sha256 digests!
+  const liveOtherArgv = runHeadlessAppV2({ ...baseOpts, argv: ["demo", "--mode=b"] });
+  assert.equal(liveOtherArgv.ok, true);
+  if (liveOtherArgv.ok) {
+    assert.notEqual(liveOtherArgv.transcript.transcript_sha256, live.transcript.transcript_sha256);
+  }
+
+  // Negative 4: mutating the host_write payload_in digest in a re-hashed transcript MUST fail closed on replay
+  // (proving replay actually compares host_write buffer contents, not just pointer/length args)!
+  const mutatedEntries = live.transcript.entries.map((e) =>
+    e.slot_name === "host_write"
+      ? { ...e, payload_in: { sha256: "sha256:" + "0".repeat(64), bytes: 4 } }
+      : e,
+  );
+  const { transcript_sha256: _origHash, ...mutBase } = live.transcript;
+  const mutPayload = { ...mutBase, entries: mutatedEntries };
+  const mutatedTranscript = { ...mutPayload, transcript_sha256: computeTranscriptV2Digest(mutPayload) };
+  const repBadWrite = replayHeadlessAppV2(baseOpts, mutatedTranscript);
+  assert.equal(repBadWrite.ok, true);
+  if (repBadWrite.ok) {
+    assert.equal(repBadWrite.outcome, "replay-mismatch", "mismatched host_write buffer contents must fail replay closed");
+    assert.match(repBadWrite.detail, /payload_in/);
+  }
+});

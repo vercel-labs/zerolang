@@ -102,6 +102,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/user.h>
@@ -2022,6 +2023,24 @@ static int write_id_map(uid_t uid, gid_t gid) {
   snprintf(line, sizeof line, "%u %u 1\n", (unsigned)gid, (unsigned)gid);
   if (write_proc_text("/proc/self/gid_map", line) != 0) return -1;
   return 0;
+}
+
+/* Probe whether unprivileged CLONE_NEWUSER + uid/gid map works without mutating the caller's
+ * namespace (prevents entering an AppArmor-restricted unmapped userns where unshare succeeds but
+ * uid_map fails and execveat(memfd) subsequently returns EACCES). */
+static int probe_userns_idmap_usable(uid_t uid, gid_t gid) {
+  pid_t p = fork();
+  if (p < 0) return 0;
+  if (p == 0) {
+    if (syscall(SYS_unshare, (unsigned long)(CLONE_NEWUSER | CLONE_NEWNS)) != 0) _exit(1);
+    if (write_id_map(uid, gid) != 0) _exit(1);
+    _exit(0);
+  }
+  int st = 0;
+  while (waitpid(p, &st, 0) < 0) {
+    if (errno != EINTR) return 0;
+  }
+  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
 static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth,
@@ -6057,9 +6076,12 @@ static int is_allowed_dyn_pie_ro_path(const char *path) {
   if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
     return 1;
   }
-  if (g_guard_heap_path[0] != '\0' && strcmp(path, g_guard_heap_path) == 0) {
-    char resolved_gh[PATH_MAX];
-    return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_guard_heap_path) == 0;
+  if (g_guard_heap_path[0] != '\0') {
+    if (strcmp(path, "/libguest-guard-alloc.so") == 0) return 1;
+    if (strcmp(path, g_guard_heap_path) == 0) {
+      char resolved_gh[PATH_MAX];
+      return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_guard_heap_path) == 0;
+    }
   }
   if (!is_allowed_canonical_ro_path(path)) return 0;
   /* Resolve all symlinks via realpath() so a symlink inside /lib* pointing outside the allowlist
@@ -6209,6 +6231,25 @@ static int is_dyn_madvise_allowed(uint64_t advice) {
   }
 }
 
+static int read_tracee_bytes(pid_t pid, uint64_t addr, void *out, size_t len) {
+  if (addr == 0 || len == 0) return -1;
+  uint8_t *dst = (uint8_t *)out;
+  size_t pos = 0;
+  while (pos < len) {
+    if (pos > UINT64_MAX - addr) return -1;
+    uint64_t aligned = (addr + pos) & ~(uint64_t)(sizeof(unsigned long) - 1u);
+    size_t skip = (size_t)((addr + pos) - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1L && errno != 0) return -1;
+    const uint8_t *bytes = (const uint8_t *)&word;
+    for (size_t k = skip; k < sizeof(unsigned long) && pos < len; k++) {
+      dst[pos++] = bytes[k];
+    }
+  }
+  return 0;
+}
+
 static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
                                        const int64_t *ns_tids, int ns_tid_count,
                                        int total_clones,
@@ -6287,6 +6328,16 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       || nr == SYS_socket || nr == SYS_connect || nr == SYS_bind || nr == SYS_listen ||
       nr == SYS_accept || nr == SYS_accept4 || nr == SYS_sendto || nr == SYS_recvfrom
 #endif
+#ifdef SYS_setsockopt
+      || nr == SYS_setsockopt || nr == SYS_getsockopt || nr == SYS_getsockname ||
+      nr == SYS_getpeername || nr == SYS_shutdown
+#endif
+#ifdef SYS_sendmmsg
+      || nr == SYS_sendmmsg
+#endif
+#ifdef SYS_recvmmsg
+      || nr == SYS_recvmmsg
+#endif
       || nr == SYS_mount || nr == SYS_umount2 || nr == SYS_pivot_root || nr == SYS_chroot
 #ifdef SYS_bpf
       || nr == SYS_bpf
@@ -6324,6 +6375,22 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #ifdef SYS_utimes
       || nr == SYS_utimes
 #endif
+#ifdef SYS_truncate
+      || nr == SYS_truncate
+#endif
+#ifdef SYS_getxattr
+      || nr == SYS_getxattr || nr == SYS_lgetxattr || nr == SYS_listxattr || nr == SYS_llistxattr
+      || nr == SYS_setxattr || nr == SYS_lsetxattr || nr == SYS_removexattr || nr == SYS_lremovexattr
+#endif
+#ifdef SYS_inotify_add_watch
+      || nr == SYS_inotify_add_watch
+#endif
+#ifdef SYS_fanotify_mark
+      || nr == SYS_fanotify_mark
+#endif
+#ifdef SYS_name_to_handle_at
+      || nr == SYS_name_to_handle_at || nr == SYS_open_by_handle_at
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
   }
@@ -6349,8 +6416,12 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       if ((arg & async_mask) != 0) return 0;
     }
   }
-  /* Enforce W^X on mmap and mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
-  if (nr == SYS_mmap || nr == SYS_mprotect) {
+  /* Enforce W^X on mmap, mprotect, and pkey_mprotect (never allow simultaneous PROT_WRITE | PROT_EXEC). */
+  if (nr == SYS_mmap || nr == SYS_mprotect
+#ifdef SYS_pkey_mprotect
+      || nr == SYS_pkey_mprotect
+#endif
+  ) {
     uint64_t prot = 0;
 #if defined(__x86_64__)
     prot = regs->rdx;
@@ -6361,6 +6432,52 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 0;
     }
   }
+#ifdef SYS_socketpair
+  /* Match static seccomp guard: socketpair strictly AF_UNIX + SOCK_STREAM[|NONBLOCK|CLOEXEC] + proto 0 (64-bit). */
+  if (nr == SYS_socketpair) {
+    uint64_t domain = 0, stype = 0, proto = 0;
+#if defined(__x86_64__)
+    domain = regs->rdi;
+    stype = regs->rsi;
+    proto = regs->rdx;
+#elif defined(__aarch64__)
+    domain = regs->regs[0];
+    stype = regs->regs[1];
+    proto = regs->regs[2];
+#endif
+    if (domain != (uint64_t)AF_UNIX) return 0;
+    if ((stype >> 32) != 0) return 0;
+    if (((uint32_t)stype & ~(uint32_t)(SOCK_NONBLOCK | SOCK_CLOEXEC)) != (uint32_t)SOCK_STREAM) return 0;
+    if (proto != 0) return 0;
+  }
+#endif
+#ifdef SYS_sendmsg
+  /* Never allow sendmsg to target a pathname/address (msg_name) or pass ancillary fds (msg_control);
+   * forbid under >1 thread to eliminate PTRACE_PEEKDATA TOCTOU. */
+  if (nr == SYS_sendmsg) {
+    if (ns_tid_count > 1) return 0;
+    uint64_t msg_ptr = 0;
+#if defined(__x86_64__)
+    msg_ptr = regs->rsi;
+#elif defined(__aarch64__)
+    msg_ptr = regs->regs[1];
+#endif
+    struct msghdr mh;
+    if (read_tracee_bytes(pid, msg_ptr, &mh, sizeof mh) != 0) return 0;
+    if (mh.msg_name != NULL || mh.msg_namelen != 0 || mh.msg_control != NULL || mh.msg_controllen != 0) {
+      return 0;
+    }
+  }
+#endif
+#ifdef SYS_arch_prctl
+  if (nr == SYS_arch_prctl) {
+    uint64_t code = 0;
+#if defined(__x86_64__)
+    code = regs->rdi;
+#endif
+    if (!is_dyn_pie_arch_prctl_allowed(code)) return 0;
+  }
+#endif
   /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx.
    * Once >1 thread exists in the address space, forbid all path-pointer syscalls fail-closed
    * to prevent multi-thread path-buffer TOCTOU between PTRACE_PEEKDATA and kernel getname(). */
@@ -6428,7 +6545,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 2;
     }
   }
-#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access) || defined(SYS_statfs) || defined(SYS_statfs64)
   if (0
 #ifdef SYS_stat
       || nr == SYS_stat
@@ -6441,6 +6558,12 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #endif
 #ifdef SYS_access
       || nr == SYS_access
+#endif
+#ifdef SYS_statfs
+      || nr == SYS_statfs
+#endif
+#ifdef SYS_statfs64
+      || nr == SYS_statfs64
 #endif
   ) {
     if (ns_tid_count > 1) return 0;
@@ -6593,6 +6716,17 @@ static int dyn_tid_index(const pid_t *tids, int count, pid_t t) {
   return -1;
 }
 
+static int check_dyn_advisory_rss(const pid_t *tids, int tid_count, uint64_t advisory_rss_limit) {
+  if (advisory_rss_limit == 0) return 0;
+  for (int i = 0; i < tid_count; i++) {
+    uint64_t cur_rss = 0;
+    if (tids[i] > 0 && read_proc_rss_bytes(tids[i], &cur_rss) == 0 && cur_rss > 0) {
+      return cur_rss > advisory_rss_limit;
+    }
+  }
+  return 0;
+}
+
 static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   int status = 0;
   if (waitpid(pid, &status, 0) < 0 || !WIFSTOPPED(status)) {
@@ -6619,6 +6753,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   dyn_ns_tids[0] = child_ns_pid;
   int dyn_tid_count = 1;
   int dyn_total_clones = 0;
+  uint64_t rss_poll_count = 0;
   for (;;) {
     drain(st->out_fd, &st->out);
     drain(st->err_fd, &st->err);
@@ -6628,8 +6763,19 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
       return;
     }
-    pid_t w = waitpid(-1, &status, WNOHANG | __WALL);
+    struct rusage ru;
+    memset(&ru, 0, sizeof ru);
+    pid_t w = wait4(-1, &status, WNOHANG | __WALL, &ru);
     if (w == 0) {
+      if (st->advisory_rss_limit > 0 && ((rss_poll_count++ & 3u) == 0)) {
+        if (check_dyn_advisory_rss(dyn_tids, dyn_tid_count, st->advisory_rss_limit)) {
+          st->rss_exceeded = 1;
+          st->outcome = OUT_RSS_LIMIT;
+          st->sig = SIGKILL;
+          kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+          return;
+        }
+      }
       struct timespec nap = {.tv_sec = 0, .tv_nsec = 500000L};
       nanosleep(&nap, NULL);
       continue;
@@ -6646,8 +6792,16 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       if (w == pid) {
         st->reaped = 1;
         st->status = status;
-        st->exit_code = WEXITSTATUS(status);
-        st->outcome = OUT_EXITED;
+        if (st->advisory_rss_limit > 0 && ru.ru_maxrss > 0 &&
+            (uint64_t)ru.ru_maxrss * 1024ULL > st->advisory_rss_limit) {
+          st->rss_exceeded = 1;
+          st->outcome = OUT_RSS_LIMIT;
+          st->sig = SIGKILL;
+          st->exit_code = 128 + SIGKILL;
+        } else {
+          st->exit_code = WEXITSTATUS(status);
+          st->outcome = OUT_EXITED;
+        }
         kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
         return;
       }
@@ -6664,8 +6818,15 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
         st->reaped = 1;
         st->status = status;
         int s = WTERMSIG(status);
-        st->sig = s;
-        st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
+        if (st->advisory_rss_limit > 0 && ru.ru_maxrss > 0 &&
+            (uint64_t)ru.ru_maxrss * 1024ULL > st->advisory_rss_limit) {
+          st->rss_exceeded = 1;
+          st->sig = SIGKILL;
+          st->outcome = OUT_RSS_LIMIT;
+        } else {
+          st->sig = s;
+          st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
+        }
         kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
         return;
       }
@@ -6698,6 +6859,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
     unsigned int ev = (unsigned int)(status >> 16);
     if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC && w == pid) {
       seen_exec = 1;
+      st->started = 1;
       child_ns_pid = read_child_ns_pid(pid);
       dyn_ns_tids[0] = child_ns_pid;
       ptrace(PTRACE_CONT, w, NULL, NULL);
@@ -6735,6 +6897,14 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       continue;
     }
     if (sig == SIGTRAP && ev == PTRACE_EVENT_SECCOMP) {
+      if (seen_exec && st->advisory_rss_limit > 0 &&
+          check_dyn_advisory_rss(dyn_tids, dyn_tid_count, st->advisory_rss_limit)) {
+        st->rss_exceeded = 1;
+        st->outcome = OUT_RSS_LIMIT;
+        st->sig = SIGKILL;
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+        return;
+      }
       guest_regs_t regs;
       if (guest_get_regs(w, &regs) != 0) {
         st->outcome = OUT_SECCOMP;
@@ -7547,7 +7717,14 @@ int main(int argc, char **argv) {
   int split_pid_ns = net_cfg.mode == GUEST_NET_LOOPBACK_PORT;
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
                            (split_pid_ns ? 0UL : (unsigned long)CLONE_NEWPID);
-  long ns = syscall(SYS_unshare, ns_flags);
+  /* Keep userns + RO chroot whenever unprivileged userns + uid_map actually works (even when
+   * Landlock is also available). Under --allow-no-namespaces on hosts where AppArmor allows
+   * unshare(CLONE_NEWUSER) but denies uid_map/execveat(memfd), skip unshare and rely on Landlock
+   * + ptrace path confinement instead of entering an unmapped userns. */
+  int is_dyn_pie = elf_mode_dynamic_pie;
+  int want_ns = require_namespaces || net_cfg.mode != GUEST_NET_NONE || !is_dyn_pie ||
+                probe_userns_idmap_usable(orig_uid, orig_gid);
+  long ns = want_ns ? syscall(SYS_unshare, ns_flags) : -1;
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
     if (host_listen_fd >= 0) close(host_listen_fd);
@@ -7820,10 +7997,16 @@ int main(int argc, char **argv) {
       rl.rlim_cur = rl.rlim_max = cpu_s;
       (void)setrlimit(RLIMIT_CPU, &rl);
       /* Strictly honor the caller's requested memory budget (--max-virtual-bytes or --rss-bytes);
-       * never inflate RLIMIT_AS past what the caller asked for. */
-      uint64_t dyn_as = max_virtual_bytes_given ? max_virtual_bytes : effective_rss_bytes;
+       * never inflate RLIMIT_AS past what the caller asked for, and clamp under non-cgroup --net
+       * identically to static mode. */
+      uint64_t dyn_as = max_virtual_bytes_given
+          ? (mem_enforcement != MEM_ENFORCE_CGROUP_V2 && net_cfg.mode != GUEST_NET_NONE &&
+                     max_virtual_bytes > effective_rss_bytes
+                 ? effective_rss_bytes
+                 : max_virtual_bytes)
+          : effective_rss_bytes;
       rl.rlim_cur = rl.rlim_max = dyn_as;
-      (void)setrlimit(RLIMIT_AS, &rl);
+      if (setrlimit(RLIMIT_AS, &rl) != 0) _exit(125);
       rl.rlim_cur = rl.rlim_max = 0;
       (void)setrlimit(RLIMIT_CORE, &rl);
       uint64_t dyn_stack = stack_bytes < dyn_as ? stack_bytes : dyn_as;
@@ -7831,10 +8014,27 @@ int main(int argc, char **argv) {
       (void)setrlimit(RLIMIT_STACK, &rl);
       rl.rlim_cur = rl.rlim_max = max_fds < 64u ? 64u : max_fds;
       (void)setrlimit(RLIMIT_NOFILE, &rl);
+      char effective_guard_path[PATH_MAX];
+      effective_guard_path[0] = '\0';
+      if (g_guard_heap_path[0] != '\0') {
+        snprintf(effective_guard_path, sizeof effective_guard_path, "%s", g_guard_heap_path);
+      }
+      int dyn_root_ok = 0;
+      if (namespaces && root_dir != NULL) {
+        if (guest_dyn_pie_enter_ro_chroot(
+                root_dir, g_guard_heap_path, effective_guard_path, sizeof effective_guard_path) == 0) {
+          dyn_root_ok = 1;
+        }
+      }
       if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(125);
       raise(SIGSTOP);
-      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + seccomp-trace before execveat. */
+      /* Parent has now attached PTRACE_O_TRACESECCOMP; lock NO_NEW_PRIVS + Landlock + seccomp-trace before execveat.
+       * Require at least one kernel filesystem isolation boundary (chroot or Landlock), matching static mode. */
       if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(125);
+      int dyn_fs_ok = (guest_landlock_dyn_pie_ro_libs(effective_guard_path) == 0);
+      g_share->root = dyn_root_ok;
+      g_share->fs = dyn_fs_ok;
+      if (!dyn_root_ok && !dyn_fs_ok) _exit(CHILD_NO_ISOLATION);
       if (install_dyn_pie_arch_seccomp() != 0) _exit(125);
       char *dyn_argv[MAX_ARGV + 2];
       dyn_argv[0] = (char *)"guest";
@@ -7845,8 +8045,8 @@ int main(int argc, char **argv) {
       dyn_argv[1 + max_a] = NULL;
       char preload_env[PATH_MAX + 16];
       char *dyn_envp[2] = {NULL, NULL};
-      if (g_guard_heap_path[0] != '\0') {
-        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", g_guard_heap_path);
+      if (effective_guard_path[0] != '\0') {
+        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", effective_guard_path);
         if (pn <= 0 || (size_t)pn >= sizeof preload_env) _exit(125);
         dyn_envp[0] = preload_env;
       }

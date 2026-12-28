@@ -989,3 +989,260 @@ test("foreign clang: opt-in runtime-libc-threads enables pthread workers across 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg pathname targeting, and isolates host filesystem via chroot/Landlock", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-ipc-"));
+  try {
+    const customAllow =
+      "read,write,openat,close,lseek,fstat,newfstatat,statx,statfs,access,faccessat,readlink,readlinkat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,pread64,futex,sched_getaffinity,socketpair,sendmsg,exit,exit_group";
+    const hostSecretPath = join(dir, "host_secret.txt");
+    const hostSockPath = join(dir, "host.sock");
+    writeFileSync(hostSecretPath, "HOST_SECRET_DO_NOT_READ\n", "utf8");
+
+    // 1. Negative: socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) + sendmsg to host Unix socket path MUST trap with seccomp!
+    const dgramBin = compilePie(
+      dir,
+      "dyn_dgram_escape",
+      [
+        "#include <string.h>",
+        "#include <sys/socket.h>",
+        "#include <sys/un.h>",
+        "#include <unistd.h>",
+        "int main(int argc, char **argv) {",
+        "  (void)argc;",
+        "  int sv[2] = {-1, -1};",
+        "  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) != 0) return 10;",
+        "  struct sockaddr_un sa;",
+        "  memset(&sa, 0, sizeof(sa));",
+        "  sa.sun_family = AF_UNIX;",
+        "  strncpy(sa.sun_path, argv[1], sizeof(sa.sun_path) - 1);",
+        "  char payload[4] = {'P','W','N','!'};",
+        "  struct iovec iov = { payload, sizeof(payload) };",
+        "  struct msghdr mh;",
+        "  memset(&mh, 0, sizeof(mh));",
+        "  mh.msg_name = &sa;",
+        "  mh.msg_namelen = sizeof(sa);",
+        "  mh.msg_iov = &iov;",
+        "  mh.msg_iovlen = 1;",
+        "  (void)sendmsg(sv[0], &mh, 0);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const dgramRes = runCli([
+      "run-elf",
+      "--elf", dgramBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--grant", "ipc",
+      "--grant", "net",
+      "--allow-syscalls", customAllow,
+      "--net", "loopback",
+      "--argv", hostSockPath,
+    ]);
+    assert.notEqual(dgramRes.status, 0, dgramRes.stdout + dgramRes.stderr);
+    const dgramJson = JSON.parse(dgramRes.stdout || dgramRes.stderr) as { outcome: string; signal?: number };
+    assert.equal(dgramJson.outcome, "seccomp", `SOCK_DGRAM socketpair must trap with seccomp: ${dgramRes.stdout}${dgramRes.stderr}`);
+
+    // 2. Negative: even with a valid SOCK_STREAM socketpair, sendmsg with non-null msg_name MUST trap with seccomp!
+    const sendmsgNamedBin = compilePie(
+      dir,
+      "dyn_sendmsg_named",
+      [
+        "#include <string.h>",
+        "#include <sys/socket.h>",
+        "#include <sys/un.h>",
+        "#include <unistd.h>",
+        "int main(int argc, char **argv) {",
+        "  (void)argc;",
+        "  int sv[2] = {-1, -1};",
+        "  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return 10;",
+        "  struct sockaddr_un sa;",
+        "  memset(&sa, 0, sizeof(sa));",
+        "  sa.sun_family = AF_UNIX;",
+        "  strncpy(sa.sun_path, argv[1], sizeof(sa.sun_path) - 1);",
+        "  char payload[4] = {'H','I','!','!'};",
+        "  struct iovec iov = { payload, sizeof(payload) };",
+        "  struct msghdr mh;",
+        "  memset(&mh, 0, sizeof(mh));",
+        "  mh.msg_name = &sa;",
+        "  mh.msg_namelen = sizeof(sa);",
+        "  mh.msg_iov = &iov;",
+        "  mh.msg_iovlen = 1;",
+        "  (void)sendmsg(sv[0], &mh, 0);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const namedRes = runCli([
+      "run-elf",
+      "--elf", sendmsgNamedBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--grant", "ipc",
+      "--grant", "net",
+      "--allow-syscalls", customAllow,
+      "--net", "loopback",
+      "--argv", hostSockPath,
+    ]);
+    assert.notEqual(namedRes.status, 0, namedRes.stdout + namedRes.stderr);
+    assert.equal((JSON.parse(namedRes.stdout || namedRes.stderr) as { outcome: string }).outcome, "seccomp");
+
+    // 3. Positive control + host-FS isolation check: SOCK_STREAM socketpair + connected sendmsg (msg_name=NULL),
+    //    /dev/null, /dev/urandom, and /proc/self/maps (pthread_getattr_np) succeed inside the chroot,
+    //    while opening the host /tmp file and /proc/self/environ return errors.
+    const streamOkSrc = join(dir, "dyn_stream_ok.c");
+    const streamOkBin = join(dir, "dyn_stream_ok");
+    writeFileSync(
+      streamOkSrc,
+      [
+        "#define _GNU_SOURCE",
+        "#include <errno.h>",
+        "#include <fcntl.h>",
+        "#include <pthread.h>",
+        "#include <stdio.h>",
+        "#include <string.h>",
+        "#include <sys/socket.h>",
+        "#include <sys/vfs.h>",
+        "#include <unistd.h>",
+        "int main(int argc, char **argv) {",
+        "  (void)argc;",
+        "  int fd = open(argv[1], O_RDONLY);",
+        "  if (fd >= 0) { close(fd); return 99; }",
+        "  struct statfs sfs;",
+        "  errno = 0;",
+        "  if (statfs(argv[1], &sfs) == 0 || errno != EACCES) return 97;",
+        "  errno = 0;",
+        "  if (statfs(\"/tmp\", &sfs) == 0 || errno != EACCES) return 96;",
+        "  int envfd = open(\"/proc/self/environ\", O_RDONLY);",
+        "  if (envfd >= 0) { close(envfd); return 98; }",
+        "  int ufd = open(\"/dev/urandom\", O_RDONLY);",
+        "  if (ufd < 0) return 91;",
+        "  unsigned char rbuf[8];",
+        "  if (read(ufd, rbuf, sizeof(rbuf)) != sizeof(rbuf)) return 92;",
+        "  close(ufd);",
+        "  int nfd = open(\"/dev/null\", O_RDONLY);",
+        "  if (nfd < 0) return 93;",
+        "  if (read(nfd, rbuf, 1) != 0) return 94;",
+        "  close(nfd);",
+        "  pthread_attr_t attr;",
+        "  if (pthread_getattr_np(pthread_self(), &attr) != 0) return 95;",
+        "  pthread_attr_destroy(&attr);",
+        "#ifdef __x86_64__",
+        "  unsigned long shstk_status = 0;",
+        "  (void)syscall(158 /* SYS_arch_prctl */, 0x5005 /* ARCH_SHSTK_STATUS */, &shstk_status);",
+        "#endif",
+        "  int sv[2] = {-1, -1};",
+        "  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) return 10;",
+        "  char payload[4] = {'O','K','!','\\n'};",
+        "  struct iovec iov = { payload, sizeof(payload) };",
+        "  struct msghdr mh;",
+        "  memset(&mh, 0, sizeof(mh));",
+        "  mh.msg_iov = &iov;",
+        "  mh.msg_iovlen = 1;",
+        "  if (sendmsg(sv[0], &mh, 0) != 4) return 11;",
+        "  char out[5] = {0};",
+        "  if (read(sv[1], out, 4) != 4) return 12;",
+        "  fputs(out, stdout);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const ccStream = spawnSync("clang", ["-O1", "-g", "-fPIE", "-pie", "-pthread", "-o", streamOkBin, streamOkSrc], { encoding: "utf8" });
+    assert.equal(ccStream.status, 0, ccStream.stderr || ccStream.stdout);
+    const streamOkRes = runCli([
+      "run-elf",
+      "--elf", streamOkBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--grant", "ipc",
+      "--grant", "net",
+      "--allow-syscalls", customAllow,
+      "--net", "loopback",
+      "--argv", hostSecretPath,
+    ]);
+    assert.equal(streamOkRes.status, 0, streamOkRes.stdout + streamOkRes.stderr);
+    const streamOkJson = JSON.parse(streamOkRes.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
+    assert.equal(streamOkJson.ok, true);
+    assert.equal(streamOkJson.outcome, "exited");
+    assert.equal(streamOkJson.exit, 0);
+    assert.equal(Buffer.from(streamOkJson.stdout, "hex").toString("utf8"), "OK!\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreign clang: dynamic-pie enforces --rss-bytes limit even when --max-virtual-bytes > --rss-bytes", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-rss-"));
+  try {
+    const touchBin = compilePie(
+      dir,
+      "dyn_touch_rss",
+      [
+        "#include <stdint.h>",
+        "#include <stdlib.h>",
+        "#include <string.h>",
+        "#include <stdio.h>",
+        "int main(int argc, char **argv) {",
+        "  size_t mb = argc > 1 ? (size_t)atoi(argv[1]) : 1;",
+        "  size_t bytes = mb * 1024u * 1024u;",
+        "  volatile uint8_t *p = (volatile uint8_t *)malloc(bytes);",
+        "  if (!p) return 2;",
+        "  for (size_t i = 0; i < bytes; i += 4096) p[i] = (uint8_t)(i & 0xff);",
+        "  printf(\"TOUCHED:%zu\\n\", mb);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    // 1. Negative: touching 48 MiB of RSS under a 16 MiB --rss-bytes limit (with 256 MiB virtual ceiling)
+    //    MUST fail closed with outcome === "rss-limit" instead of silently succeeding!
+    const overRes = runCli([
+      "run-elf",
+      "--elf", touchBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--rss-bytes", String(16 * 1024 * 1024),
+      "--max-virtual-bytes", String(256 * 1024 * 1024),
+      "--allow-advisory-rss",
+      "--argv", "48",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(overRes.status, 0, `48 MiB dynamic-pie guest must not succeed under 16 MiB RSS limit: ${overRes.stdout}`);
+    const overJson = JSON.parse(overRes.stdout) as { outcome: string };
+    assert.equal(overJson.outcome, "rss-limit", `expected rss-limit, got: ${overRes.stdout}`);
+
+    // 2. Positive control: touching 1 MiB under a 32 MiB RSS limit (256 MiB virtual ceiling) exits cleanly.
+    const underRes = runCli([
+      "run-elf",
+      "--elf", touchBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--rss-bytes", String(32 * 1024 * 1024),
+      "--max-virtual-bytes", String(256 * 1024 * 1024),
+      "--allow-advisory-rss",
+      "--argv", "1",
+      "--allow-no-namespaces",
+    ]);
+    assert.equal(underRes.status, 0, underRes.stdout + underRes.stderr);
+    const underJson = JSON.parse(underRes.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
+    assert.equal(underJson.ok, true);
+    assert.equal(underJson.outcome, "exited");
+    assert.equal(underJson.exit, 0);
+    assert.equal(Buffer.from(underJson.stdout, "hex").toString("utf8"), "TOUCHED:1\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

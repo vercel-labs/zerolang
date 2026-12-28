@@ -177,6 +177,8 @@ export type HostCallTranscriptV2 = {
   readonly fp_mode: "ftz-daz" | "ieee-default";
   readonly allowed_host_slots: readonly string[];
   readonly allowed_sub_ops: readonly string[];
+  readonly argv: readonly string[];
+  readonly env: readonly string[];
   readonly outcome: HeadlessAppOutcome;
   readonly exit_code: number | null;
   readonly signal: number | null;
@@ -316,6 +318,8 @@ export function computeTranscriptV2Digest(
     fp_mode: t.fp_mode,
     allowed_host_slots: t.allowed_host_slots,
     allowed_sub_ops: t.allowed_sub_ops,
+    argv: t.argv,
+    env: t.env,
     outcome: t.outcome,
     exit_code: t.exit_code,
     signal: t.signal,
@@ -477,6 +481,16 @@ function runHeadlessAppInternal(
     return { ok: false, code: subjectRes.code, offset: 0, message: subjectRes.message };
   }
   const verifiedSubjectDigest = subjectRes.digest;
+  const effectiveArgv: readonly string[] = opts.argv !== undefined ? [...opts.argv] : ["app"];
+  const effectiveEnv: readonly string[] = opts.env !== undefined ? [...opts.env] : [];
+
+  const stringArraysEqual = (a: readonly string[] | null | undefined, b: readonly string[]): boolean => {
+    if (a === null || a === undefined || !Array.isArray(a) || a.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  };
 
   // Fail-closed replay pre-checks BEFORE executing a single instruction!
   if (replayTranscript !== null) {
@@ -512,6 +526,12 @@ function runHeadlessAppInternal(
       replayTranscript.fp_mode !== fpMode
     ) {
       return emptyRes("transcript core/rodata/fp_mode mismatch");
+    }
+    if (
+      !stringArraysEqual(replayTranscript.argv, effectiveArgv) ||
+      !stringArraysEqual(replayTranscript.env, effectiveEnv)
+    ) {
+      return emptyRes("transcript argv/env mismatch");
     }
     if (!Array.isArray(replayTranscript.entries)) {
       return emptyRes("replay transcript entries must be an array");
@@ -594,8 +614,8 @@ function runHeadlessAppInternal(
   mem.mapPages(HEADLESS_GUI_MAP.stackBottomVa, HEADLESS_GUI_MAP.stackTopVa - HEADLESS_GUI_MAP.stackBottomVa, PERM_R | PERM_W, true);
 
   // Populate HostContext [0..63] + HostAppInfo [64..127] + argv/env [128+], then flip RO!
-  const argv = opts.argv ?? ["app"];
-  const env = opts.env ?? [];
+  const argv = effectiveArgv;
+  const env = effectiveEnv;
   const ptrBytes = (argv.length + 1 + env.length + 1) * 8;
   const strStart = ((HOST_CONTEXT_EXTENSION_RESERVE_BYTES + ptrBytes + 15) & ~15) >>> 0;
   const encArgv = argv.map((a) => Buffer.from(a, "utf8"));
@@ -849,6 +869,8 @@ function runHeadlessAppInternal(
       fp_mode: fpMode,
       allowed_host_slots: slotRes.canonicalNames,
       allowed_sub_ops: allowedSubOps,
+      argv: effectiveArgv,
+      env: effectiveEnv,
       outcome,
       exit_code: exitCode,
       signal,
@@ -902,7 +924,24 @@ function runHeadlessAppInternal(
       let outHex = "";
       let result = 0;
 
-      if (slotIdx === 36) {
+      if (slotIdx === 2) {
+        // host_write(h, buf, len): hash pointed-to guest bytes so replay strictly compares write contents.
+        const bufPtr = rawArgs[1]!;
+        const rawLen = rawArgs[2]!;
+        if (Number.isSafeInteger(rawLen) && rawLen >= 0) {
+          const wLen = Math.min(rawLen, 1048576);
+          if (processedPayloadBytes + wLen > maxPayloadBytes) {
+            outcome = "transcript-cap-exceeded";
+            detail = `payload processing exceeded budget (${String(processedPayloadBytes + wLen)}/${String(maxPayloadBytes)} bytes)`;
+            return finalize();
+          }
+          const wBytes = Number.isSafeInteger(bufPtr) ? mem.readGuestBytes(bufPtr, wLen, 1048576) : null;
+          if (wBytes !== null) {
+            processedPayloadBytes += wBytes.length;
+            payloadIn = { sha256: sha256Prefixed(wBytes), bytes: wBytes.length };
+          }
+        }
+      } else if (slotIdx === 36) {
         // host_win_present(win_h, desc, pixels, pixel_bytes)
         const pixPtr = rawArgs[2]!;
         const pixLen = rawArgs[3]!;
