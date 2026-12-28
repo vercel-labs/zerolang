@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "uri": ""
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hash_off": -1
+      }
+    },
+    {
+      "name": "fragment_only",
+      "buffers": {
+        "uri": "23746f70"
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hash_off": 0
+      }
+    },
+    {
+      "name": "full_url_with_query",
+      "buffers": {
+        "uri": "68747470733a2f2f612f623f713d3123736563"
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "hash_off": 15
+      }
+    },
+    {
+      "name": "empty_fragment",
+      "buffers": {
+        "uri": "2f7061746823"
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "hash_off": 5
+      }
+    },
+    {
+      "name": "multiple_hashes_first",
+      "buffers": {
+        "uri": "6123622363"
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "hash_off": 1
+      }
+    },
+    {
+      "name": "no_fragment",
+      "buffers": {
+        "uri": "68747470733a2f2f6578616d706c652e636f6d2f613f783d31"
+      },
+      "params": {
+        "uri": {
+          "buffer": "uri",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "hash_off": -1
+      }
+    }
+  ]
+}
