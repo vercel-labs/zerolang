@@ -447,6 +447,28 @@ export function findArm64RoDataTarget(
       };
     }
   }
+  // AArch64 `adrp` computes a 4 KiB-aligned page base (`pageVa = region.va & ~0xfff`). When a
+  // read-only region starts mid-page and the compiler emits `adrp r, page; ldr dst, [r, #lo12]`
+  // or a non-adjacent `adrp r, page; ...; add r, r, #lo12`, `pageVa` lies on the same 4 KiB page
+  // as `region.va` (negative offset in `(-4096, 0)`). Binding `r` to `ptrVal(pageVa - region.va)`
+  // keeps every access below `region.va` fail-closed (`offset + disp < 0`) while allowing proven
+  // in-bounds `[r, #lo12]` loads and delayed `add` offsets.
+  if (insn.opName === "adrp" && pairedAddOffset === null) {
+    for (let r = 0; r < ctx.roRegions.length; r++) {
+      const region = ctx.roRegions[r] as RoDataRegion;
+      const regionPageVa = region.va - (region.va % 4096);
+      if (targetVa === regionPageVa && region.va > targetVa && region.va - targetVa < 4096) {
+        return {
+          ok: true,
+          regionIndex: r,
+          offset: targetVa - region.va,
+          defOffset,
+          targetVa,
+          pairedAddOffset: null,
+        };
+      }
+    }
+  }
   return {
     ok: false,
     reason: "outside-rodata",

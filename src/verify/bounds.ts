@@ -1144,7 +1144,7 @@ export function structureStates(
   // Certify standalone PC-relative address formation (`adr`/`adrp + add` on AArch64, RIP-relative
   // `lea` on x86-64) that is not already a jump-table base strictly against verified read-only
   // regions (`jumpTableCtx.roRegions`), binding its result as a read-only `ptrVal`.
-  const roDataDefs = new Map<number, { regionId: string; offset: number; align: number }>();
+  const roDataDefs = new Map<number, { regionId: string; offset: number; align: number; absAlign: number }>();
   const usedRoIndices = new Set<number>();
   if (arch.id === "linux-aarch64") {
     for (let i = 0; i < insns.length; i++) {
@@ -1164,7 +1164,8 @@ export function structureStates(
       const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
       const regionId = "rodata#seg" + String(roTarget.regionIndex);
       const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
-      roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
+      const absAlign = clampAlign(gcdAlign(4096, roTarget.targetVa));
+      roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align, absAlign });
     }
   } else if (arch.id === "linux-x86_64" && jumpTableCtx !== null) {
     for (let i = 0; i < insns.length; i++) {
@@ -1182,7 +1183,8 @@ export function structureStates(
           const off = targetVa - region.va;
           const regionId = "rodata#seg" + String(r);
           const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), off);
-          roDataDefs.set(insn.offset, { regionId, offset: off, align });
+          const absAlign = clampAlign(gcdAlign(4096, targetVa));
+          roDataDefs.set(insn.offset, { regionId, offset: off, align, absAlign });
           break;
         }
       }
@@ -1248,7 +1250,17 @@ export function structureStates(
     if (def !== undefined && insn.dstReg !== null) {
       const idx = archGprIndex(arch, insn.dstReg);
       if (idx >= 0) {
-        res.state.regs[idx] = ptrVal(def.offset, def.offset, null, def.regionId, false, undefined, def.align);
+        res.state.regs[idx] = ptrVal(
+          def.offset,
+          def.offset,
+          null,
+          def.regionId,
+          false,
+          undefined,
+          def.align,
+          undefined,
+          def.absAlign,
+        );
       }
     }
     return res;
