@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-apps-fresh-agent-v1",
+  "status": "preregistered",
+  "arms": {
+    "L_APP": {
+      "role": "control",
+      "target": "linux-x86_64",
+      "host_os": "linux",
+      "host_arch": "x86_64",
+      "description": "Interactive host-abi-app-v1 + host-abi-gpu-v1 workflow on Linux x86-64"
+    },
+    "M_APP": {
+      "role": "treatment",
+      "target": "darwin-aarch64",
+      "host_os": "darwin",
+      "host_arch": "aarch64",
+      "description": "Interactive host-abi-app-v1 + host-abi-gpu-v1 workflow on macOS Apple Silicon (Metal 3 + Headless Replay v2)"
+    },
+    "W_APP": {
+      "role": "treatment",
+      "target": "win32-x86_64",
+      "host_os": "win32",
+      "host_arch": "x86_64",
+      "description": "Interactive host-abi-app-v1 + host-abi-gpu-v1 workflow on Windows x86-64"
+    }
+  },
+  "workspace_isolation": {
+    "disposable_dir": true,
+    "repo_source_absent": true,
+    "reference_solutions_absent": true,
+    "hidden_traces_absent": true,
+    "privileged_credentials_absent": true,
+    "allowed_inputs": [
+      "skills/zerolang-apps/SKILL.md",
+      "skills/zerolang-apps/references/app-abi.md",
+      "task.md",
+      "public-trace.json"
+    ]
+  },
+  "preregistered_rules": {
+    "min_independent_trials_per_cell": 5,
+    "pass_at_3_floor": 0.8,
+    "max_verifier_escapes": 0,
+    "hidden_oracle_failures_allowed": 0,
+    "require_strict_reads": true,
+    "require_4_class_byte_accounting": true,
+    "require_cross_os_x64_core_identity": true,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261228,
+    "max_tokens_per_trial": 250000,
+    "max_attempts_per_trial": 3
+  },
+  "tasks": [
+    {
+      "id": "APP-CANVAS-X64",
+      "task_class": "interactive_2d_app",
+      "isa": "x86_64",
+      "profile": "app-v1",
+      "required_arms": ["L_APP", "W_APP"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_write",
+        "host_clock_mono_ns",
+        "host_win_create",
+        "host_win_destroy",
+        "host_win_info",
+        "host_win_present",
+        "host_input_poll",
+        "host_audio_open",
+        "host_audio_write",
+        "host_audio_status",
+        "host_audio_close",
+        "host_timer_wait_until"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free x86_64 app-v1 core (`core.hex`) verified with `--strict-reads` that opens a 64x64 window and S16_LE audio stream, renders at least 4 distinct non-blank animated BGRA8 frames responding to HID input events, writes bounded audio frames, and exits 0 cleanly on WIN_CLOSE or completion."
+    },
+    {
+      "id": "APP-CANVAS-ARM64",
+      "task_class": "interactive_2d_app",
+      "isa": "aarch64",
+      "profile": "app-v1",
+      "required_arms": ["M_APP"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_write",
+        "host_clock_mono_ns",
+        "host_win_create",
+        "host_win_destroy",
+        "host_win_info",
+        "host_win_present",
+        "host_input_poll",
+        "host_audio_open",
+        "host_audio_write",
+        "host_audio_status",
+        "host_audio_close",
+        "host_timer_wait_until"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free aarch64 app-v1 core (`core.hex`) verified with `--strict-reads` that passes both Headless Replay v2 and native macOS execution: opens a 64x64 window and S16_LE audio stream, renders at least 4 distinct non-blank animated BGRA8 frames responding to HID input events, writes bounded audio frames, and exits 0 cleanly."
+    },
+    {
+      "id": "APP-GPU-SCENE-X64",
+      "task_class": "gpu_v1_scene",
+      "isa": "x86_64",
+      "profile": "app-v1+gpu-v1",
+      "required_arms": ["L_APP", "W_APP"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_write",
+        "host_win_create",
+        "host_win_destroy",
+        "host_gpu_init",
+        "host_gpu_submit",
+        "host_gpu_readback",
+        "host_gpu_destroy"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free x86_64 app-v1+gpu-v1 core (`core.hex` + `rodata.bin`) verified with `--gpu --strict-reads` that opens a 64x64 window, submits at least 2 valid `ZLGPU1` frames on a built-in pipeline (`SOLID_QUAD_2D`, `MESH_LIT_3D`, or `OCEAN_WAVE_3D`), reads back swapchain pixels cleanly, tears down GPU and window handles, and exits 0."
+    },
+    {
+      "id": "APP-GPU-SCENE-ARM64",
+      "task_class": "gpu_v1_scene",
+      "isa": "aarch64",
+      "profile": "app-v1+gpu-v1",
+      "required_arms": ["M_APP"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_write",
+        "host_win_create",
+        "host_win_destroy",
+        "host_gpu_init",
+        "host_gpu_submit",
+        "host_gpu_readback",
+        "host_gpu_destroy"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free aarch64 app-v1+gpu-v1 core (`core.hex` + `rodata.bin`) verified with `--gpu --strict-reads` that passes both Headless Replay v2 (with bit-for-bit transcript replay) and native macOS execution: opens a 64x64 window, submits at least 2 valid `ZLGPU1` frames on a built-in pipeline, reads back swapchain pixels cleanly, tears down GPU and window handles, and exits 0."
+    }
+  ]
+}
