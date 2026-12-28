@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "f1_varint",
+      "params": {
+        "field_num": 1,
+        "wire_type": 0
+      },
+      "returns": {
+        "tag": 8
+      }
+    },
+    {
+      "name": "f2_len",
+      "params": {
+        "field_num": 2,
+        "wire_type": 2
+      },
+      "returns": {
+        "tag": 18
+      }
+    },
+    {
+      "name": "f15_i32",
+      "params": {
+        "field_num": 15,
+        "wire_type": 5
+      },
+      "returns": {
+        "tag": 125
+      }
+    },
+    {
+      "name": "max_f_i32",
+      "params": {
+        "field_num": 536870911,
+        "wire_type": 5
+      },
+      "returns": {
+        "tag": 4294967293
+      }
+    }
+  ]
+}

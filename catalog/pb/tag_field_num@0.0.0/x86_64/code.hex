@@ -1,0 +1,6 @@
+; pb/tag_field_num (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (u32) -> rax = 29-bit Protobuf field number (tag >> 3, 0..536870911)
+0000: 89 f8          ; mov eax, edi
+0002: c1 e8 03       ; shr eax, 3
+0005: 25 ff ff ff 1f ; and eax, 0x1fffffff
+000a: c3             ; ret

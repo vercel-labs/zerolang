@@ -1,0 +1,16 @@
+; pb-arm64/tag_is_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (u32) -> x0 = 1 if valid Protobuf tag (wire_type <= 5, field_num >= 1, not in reserved 19000..19999), else 0
+0000: 01 08 00 12  ; and w1, w0, #7
+0004: 3f 14 00 71  ; cmp w1, #5
+0008: 48 01 00 54  ; b.hi ret0
+000c: 01 7c 03 53  ; lsr w1, w0, #3
+0010: 3f 00 00 71  ; cmp w1, #0
+0014: e0 00 00 54  ; b.eq ret0
+0018: 02 47 89 52  ; movz w2, #19000
+001c: 21 00 02 4b  ; sub w1, w1, w2
+0020: 3f 9c 0f 71  ; cmp w1, #999
+0024: 69 00 00 54  ; b.ls ret0
+0028: 20 00 80 d2  ; movz x0, #1
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret

@@ -1,0 +1,4 @@
+; pb-arm64/tag_make (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = field_num (1..536870911), x1 = wire_type (0..5) -> x0 = encoded Protobuf tag ((field_num << 3) | wire_type)
+0000: 20 0c 00 2a  ; orr w0, w1, w0, lsl #3
+0004: c0 03 5f d6  ; ret

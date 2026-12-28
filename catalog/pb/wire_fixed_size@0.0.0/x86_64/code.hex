@@ -1,0 +1,12 @@
+; pb/wire_fixed_size (linux-x86_64, zerolang-leaf-v1)
+; rdi = wire_type (0..7) -> rax = fixed payload byte width (I64=1 -> 8, I32=5 -> 4, else 0)
+0000: 83 ff 01       ; cmp edi, 1
+0003: 74 08          ; je ret8
+0005: 83 ff 05       ; cmp edi, 5
+0008: 74 09          ; je ret4
+000a: 31 c0          ; xor eax, eax
+000c: c3             ; ret
+000d: b8 08 00 00 00 ; ret8: mov eax, 8
+0012: c3             ; ret
+0013: b8 04 00 00 00 ; ret4: mov eax, 4
+0018: c3             ; ret

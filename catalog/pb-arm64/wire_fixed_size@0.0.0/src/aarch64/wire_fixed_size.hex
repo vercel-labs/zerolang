@@ -1,0 +1,12 @@
+; pb-arm64/wire_fixed_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = wire_type (0..7) -> x0 = fixed payload byte width (I64=1 -> 8, I32=5 -> 4, else 0)
+0000: 1f 04 00 71  ; cmp w0, #1
+0004: a0 00 00 54  ; b.eq ret8
+0008: 1f 14 00 71  ; cmp w0, #5
+000c: a0 00 00 54  ; b.eq ret4
+0010: 00 00 80 d2  ; movz x0, #0
+0014: c0 03 5f d6  ; ret
+0018: 00 01 80 d2  ; ret8: movz x0, #8
+001c: c0 03 5f d6  ; ret
+0020: 80 00 80 d2  ; ret4: movz x0, #4
+0024: c0 03 5f d6  ; ret

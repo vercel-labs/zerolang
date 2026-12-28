@@ -1,0 +1,5 @@
+; pb/tag_wire_type (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (u32) -> rax = 3-bit Protobuf wire type (tag & 7, 0..7)
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 07 ; and eax, 7
+0005: c3       ; ret

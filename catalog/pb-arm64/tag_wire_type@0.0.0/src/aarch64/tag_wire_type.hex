@@ -1,0 +1,4 @@
+; pb-arm64/tag_wire_type (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (u32) -> x0 = 3-bit Protobuf wire type (tag & 7, 0..7)
+0000: 00 08 40 92  ; and x0, x0, #7
+0004: c0 03 5f d6  ; ret

@@ -1,0 +1,6 @@
+; pb/tag_make (linux-x86_64, zerolang-leaf-v1)
+; rdi = field_num (1..536870911), rsi = wire_type (0..5) -> rax = encoded Protobuf tag ((field_num << 3) | wire_type)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e0 03 ; shl eax, 3
+0005: 09 f0    ; or eax, esi
+0007: c3       ; ret
