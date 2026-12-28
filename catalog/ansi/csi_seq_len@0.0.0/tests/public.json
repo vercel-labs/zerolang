@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    },
+    {
+      "name": "minimal_sgr_reset",
+      "buffers": {
+        "buf": "1b5b6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "seq_len": 3
+      }
+    },
+    {
+      "name": "sgr_256_color",
+      "buffers": {
+        "buf": "1b5b33383b353b3139366d74657874"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "seq_len": 11
+      }
+    },
+    {
+      "name": "dec_private_mode",
+      "buffers": {
+        "buf": "1b5b3f323568"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "seq_len": 6
+      }
+    },
+    {
+      "name": "cursor_style_intermediate_sp",
+      "buffers": {
+        "buf": "1b5b312071"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "seq_len": 5
+      }
+    },
+    {
+      "name": "param_after_intermediate_rejected",
+      "buffers": {
+        "buf": "1b5b20316d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    },
+    {
+      "name": "truncated_no_final",
+      "buffers": {
+        "buf": "1b5b33313b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    },
+    {
+      "name": "not_csi_osc",
+      "buffers": {
+        "buf": "1b5d303b7469746c6507"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "seq_len": 0
+      }
+    }
+  ]
+}

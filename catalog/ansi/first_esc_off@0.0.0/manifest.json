@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ansi/first_esc_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:aa7119331fe3844ced3b995c98bfa80864ef506b1deb8107be3ee2ef5384a98c",
+    "intent.md": "sha256:ba6d9ad017342eeeb772aeb6c50116e5a401a3dbe43bd1df40ccdc0561830a00",
+    "tests/public.json": "sha256:d5aa3efc85eee65f69f423e8c9be69e6d0b22e439802adcfb5d8e60606f7b7f2",
+    "x86_64/code.hex": "sha256:b9b3a38a41bf917e60296d08cb874ee6d59a67dbf51df2f3c0cec04889485653",
+    "x86_64/convention.md": "sha256:be0976cd6f2c46f36dfe0faf5f6c84ed2743f12afdf249c29183daf87ad126b5",
+    "x86_64/proof-card.md": "sha256:3899ae1bcefacc145010892a36b3fbfd295a7d9b9eeef7d254e371a9bcc18585"
+  },
+  "bundle_digest": "sha256:969a42547abf4862c4b015c66ebdf291cc0dc86f2e20c0a7eb38987ac56a8ad6",
+  "tests_digest": "sha256:833fa63d998b2cd8d662dcf0935a8af7be0d04503e828d168ccfa9464d02fe3e"
+}

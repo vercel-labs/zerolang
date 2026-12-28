@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_min",
+      "params": {
+        "ch": 48
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "semicolon",
+      "params": {
+        "ch": 59
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "qmark_max",
+      "params": {
+        "ch": 63
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "slash_below",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "at_above",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "letter_m",
+      "params": {
+        "ch": 109
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
