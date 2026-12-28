@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_11",
+      "buffers": {
+        "buf": "5249464624000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "valid_12",
+      "buffers": {
+        "buf": "524946462400000057415645"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "rifx_be_rejected",
+      "buffers": {
+        "buf": "524946582400000057415645"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "form_iff_rejected",
+      "buffers": {
+        "buf": "464f524d2400000041494646"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

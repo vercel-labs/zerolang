@@ -1,0 +1,11 @@
+; riff-arm64/chunk_padded_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dlen (u32) -> x0 = word-aligned total RIFF chunk byte size (8 + ((dlen + 1) & ~1)) for dlen <= 0x7ffffff0, else -1
+0000: 01 fe 9f 52  ; movz w1, #0xfff0
+0004: e1 ff af 72  ; movk w1, #0x7fff, lsl #16
+0008: 1f 00 01 6b  ; cmp w0, w1
+000c: 88 00 00 54  ; b.hi fail
+0010: 00 24 00 11  ; add w0, w0, #9
+0014: 00 74 1f 12  ; and w0, w0, #0x7ffffffe
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 92  ; fail: movn x0, #0
+0020: c0 03 5f d6  ; ret

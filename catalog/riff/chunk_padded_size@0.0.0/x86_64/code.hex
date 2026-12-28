@@ -1,0 +1,10 @@
+; riff/chunk_padded_size (linux-x86_64, zerolang-leaf-v1)
+; rdi = dlen (u32) -> rax = word-aligned total RIFF chunk byte size (8 + ((dlen + 1) & ~1)) for dlen <= 0x7ffffff0, else -1
+0000: 81 ff f0 ff ff 7f ; cmp edi, 0x7ffffff0
+0006: 77 09             ; ja fail
+0008: 8d 47 09          ; lea eax, [rdi + 9]
+000b: 25 fe ff ff 7f    ; and eax, 0x7ffffffe
+0010: c3                ; ret
+0011: 31 c0             ; fail: xor eax, eax
+0013: 48 ff c8          ; dec rax
+0016: c3                ; ret

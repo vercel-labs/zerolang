@@ -1,0 +1,13 @@
+; riff/chunk_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = word-aligned total RIFF chunk byte length (8 + ((dlen + 1) & ~1)) from 8-byte header if dlen <= 0x7ffffff0, else -1
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 13          ; jb fail
+0006: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0009: 3d f0 ff ff 7f ; cmp eax, 0x7ffffff0
+000e: 77 09          ; ja fail
+0010: 83 c0 09       ; add eax, 9
+0013: 25 fe ff ff 7f ; and eax, 0x7ffffffe
+0018: c3             ; ret
+0019: 31 c0          ; fail: xor eax, eax
+001b: 48 ff c8       ; dec rax
+001e: c3             ; ret

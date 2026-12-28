@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "dlen": 0
+      },
+      "returns": {
+        "total": 8
+      }
+    },
+    {
+      "name": "odd_1",
+      "params": {
+        "dlen": 1
+      },
+      "returns": {
+        "total": 10
+      }
+    },
+    {
+      "name": "even_2",
+      "params": {
+        "dlen": 2
+      },
+      "returns": {
+        "total": 10
+      }
+    },
+    {
+      "name": "odd_3",
+      "params": {
+        "dlen": 3
+      },
+      "returns": {
+        "total": 12
+      }
+    },
+    {
+      "name": "max_valid",
+      "params": {
+        "dlen": 2147483632
+      },
+      "returns": {
+        "total": 2147483640
+      }
+    },
+    {
+      "name": "overflow_rejected",
+      "params": {
+        "dlen": 2147483633
+      },
+      "returns": {
+        "total": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "riff/is_riff_hdr",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a82f8f1046285d9222c46fd6fc9115a4c6cda18357ceee2d17af39e8fa2977c8",
+    "intent.md": "sha256:12719847deeeff5caa42d189da6df20a392e1a1519aec5ecba0bf804a4d02b0d",
+    "tests/public.json": "sha256:f0fe5f7fd3264cb387c863d0a371bb3984be925264b58adf587517c6564e01aa",
+    "x86_64/code.hex": "sha256:eb1b37ac5612a34307f79009051e717e4873637add07190f4936dd6cb595bea8",
+    "x86_64/convention.md": "sha256:9d690f630b70602f4cc1306457460ae5ef8ceba3f76ace18c4faad00634667f9",
+    "x86_64/proof-card.md": "sha256:1dd57ee32db2f3df744d03aa2bbc0ce2c8264df4ae4dad3656d5e97101b56470"
+  },
+  "bundle_digest": "sha256:7bdaa41bfcef992c44d93e8e43ddec409c09cbed8298c75cbddbd219feffac7b",
+  "tests_digest": "sha256:c820a2297c1cc9a05acc984eb4114115e0e319a53fbc78764be7395dcf1d8989"
+}
