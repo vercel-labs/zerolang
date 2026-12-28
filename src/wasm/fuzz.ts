@@ -745,9 +745,12 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     // Trapped!
     bumpOutcome("trapped");
     const isOracleViolation = res.detail.startsWith("oracle-");
+    const isWasiPanic = res.detail.startsWith("wasi proc_exit(");
     const key = isOracleViolation
       ? "oracle:" + res.detail
-      : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
+      : isWasiPanic
+        ? res.detail + ":" + String(res.funcIndex) + ":" + String(res.byteOffset)
+        : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
     const existing = faults.get(key);
     if (existing !== undefined) {
       existing.occurrences += 1;
@@ -778,6 +781,13 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
           if (probeRes.kind !== "trapped") return false;
           if (isOracleViolation) {
             return probeRes.detail === res.detail;
+          }
+          if (isWasiPanic) {
+            return (
+              probeRes.detail === res.detail &&
+              probeRes.funcIndex === res.funcIndex &&
+              probeRes.byteOffset === res.byteOffset
+            );
           }
           return (
             probeRes.trap === res.trap &&
