@@ -641,15 +641,25 @@ static int g_mock_grab_calls = 0;
 static int g_mock_ungrab_calls = 0;
 static int g_mock_pending = 0;
 static ZL_XEvent g_mock_ev;
+static ZL_XEvent g_mock_queue[8];
+static int g_mock_q_head = 0;
+static int g_mock_q_count = 0;
+static unsigned long g_mock_next_serial = 100UL;
 static ZL_XWindow g_mock_focus_win = 0x1234UL;
 
-static int mock_pending(ZL_XDisplay *d) { (void)d; return g_mock_pending; }
+static int mock_pending(ZL_XDisplay *d) { (void)d; return g_mock_q_count > 0 ? g_mock_q_count : g_mock_pending; }
 static int mock_next_event(ZL_XDisplay *d, ZL_XEvent *ev) {
     (void)d;
+    if (g_mock_q_count > 0) {
+        *ev = g_mock_queue[g_mock_q_head++];
+        g_mock_q_count--;
+        return 0;
+    }
     *ev = g_mock_ev;
     g_mock_pending = 0;
     return 0;
 }
+static unsigned long mock_next_request(ZL_XDisplay *d) { (void)d; return g_mock_next_serial; }
 static int mock_grab(ZL_XDisplay *d, ZL_XWindow w, int o, unsigned int m, int pm, int km, ZL_XWindow c, ZL_XCursor cur, unsigned long tm) {
     (void)d; (void)w; (void)o; (void)m; (void)pm; (void)km; (void)c; (void)cur; (void)tm;
     g_mock_grab_calls++;
@@ -662,6 +672,7 @@ static int mock_ungrab(ZL_XDisplay *d, unsigned long tm) {
 }
 static int mock_warp(ZL_XDisplay *d, ZL_XWindow sw, ZL_XWindow dw, int sx, int sy, unsigned int sw2, unsigned int sh2, int dx, int dy) {
     (void)d; (void)sw; (void)dw; (void)sx; (void)sy; (void)sw2; (void)sh2; (void)dx; (void)dy;
+    g_mock_next_serial++;
     return 0;
 }
 static int mock_flush(ZL_XDisplay *d) { (void)d; return 0; }
@@ -701,6 +712,7 @@ int main(int argc, char **argv) {
     g_x11.XFlush = mock_flush;
     g_x11.XUndefineCursor = mock_undefine_cursor;
     g_x11.XGetInputFocus = mock_get_focus;
+    g_x11.XNextRequest = mock_next_request;
     g_x11.XCreateBitmapFromData = mock_create_bm;
     g_x11.XCreatePixmapCursor = mock_create_pm_cur;
     g_x11.XFreePixmap = mock_free_pm;
@@ -749,13 +761,105 @@ int main(int argc, char **argv) {
     if (parse_dialog_chooser_output(p_sym, (size_t)n_sym, 0) != 0) return 36;
     if (open_verified_dialog_read_file(p_sym) != -EINVAL) return 37;
     char tmp_save[512];
-    if (open_verified_dialog_save_file(p_sym, tmp_save) != -EINVAL) return 38;
+    if (open_verified_dialog_save_pinned(p_sym, NULL, NULL, NULL, tmp_save) != -EINVAL) return 38;
 
     /* Save targeting 'secret\\n' must create temp file for 'secret\\n', never touching 'secret' */
-    int fd_save = open_verified_dialog_save_file(p_lf, tmp_save);
+    int fd_save = open_verified_dialog_save_pinned(p_lf, NULL, NULL, NULL, tmp_save);
     if (fd_save < 0) return 39;
     close(fd_save);
     unlink(tmp_save);
+
+    /* 3. Cursor lock serial tracking: real motion through window center (160, 120) BEFORE warp
+     *    serial MUST emit real relative displacement, and actual warp reply MUST be suppressed! */
+    g_mock_focus_win = 0x1234UL;
+    g_win_state_flags = ZL_STATE_FOCUSED;
+    g_input_head = 0;
+    g_input_count = 0;
+    g_mock_q_head = 0;
+    g_mock_q_count = 0;
+    g_mock_next_serial = 200UL;
+    if (x11_apply_cursor_lock(1) != 0) return 40; /* warp serial = 200, next_serial = 201 */
+    /* First, acknowledge initial lock warp at serial 200. */
+    memset(&g_mock_queue[0], 0, sizeof(ZL_XEvent));
+    g_mock_queue[0].type = ZL_X_MotionNotify;
+    g_mock_queue[0].xmotion.serial = 200UL;
+    g_mock_queue[0].xmotion.x = 160;
+    g_mock_queue[0].xmotion.y = 120;
+    /* Real move to (170, 120) -> emits dx=+10, triggers warp with serial 201. */
+    memset(&g_mock_queue[1], 0, sizeof(ZL_XEvent));
+    g_mock_queue[1].type = ZL_X_MotionNotify;
+    g_mock_queue[1].xmotion.serial = 200UL;
+    g_mock_queue[1].xmotion.x = 170;
+    g_mock_queue[1].xmotion.y = 120;
+    /* Real move back through center (160, 120) STILL at serial 200 (< 201) -> MUST emit dx=-10! */
+    memset(&g_mock_queue[2], 0, sizeof(ZL_XEvent));
+    g_mock_queue[2].type = ZL_X_MotionNotify;
+    g_mock_queue[2].xmotion.serial = 200UL;
+    g_mock_queue[2].xmotion.x = 160;
+    g_mock_queue[2].xmotion.y = 120;
+    /* Real move to (155, 120) at serial 200 -> MUST emit dx=-5! */
+    memset(&g_mock_queue[3], 0, sizeof(ZL_XEvent));
+    g_mock_queue[3].type = ZL_X_MotionNotify;
+    g_mock_queue[3].xmotion.serial = 200UL;
+    g_mock_queue[3].xmotion.x = 155;
+    g_mock_queue[3].xmotion.y = 120;
+    /* Actual warp reply at (160, 120) with serial 201 -> MUST be suppressed (no fake dx=+5)! */
+    memset(&g_mock_queue[4], 0, sizeof(ZL_XEvent));
+    g_mock_queue[4].type = ZL_X_MotionNotify;
+    g_mock_queue[4].xmotion.serial = 201UL;
+    g_mock_queue[4].xmotion.x = 160;
+    g_mock_queue[4].xmotion.y = 120;
+    g_mock_q_head = 0;
+    g_mock_q_count = 5;
+    pump_x11_events();
+    if (g_input_count != 3U) return 41;
+    int32_t d0[2] = {0, 0}, d1[2] = {0, 0}, d2[2] = {0, 0};
+    memcpy(d0, g_input_ring[0].payload, sizeof(d0));
+    memcpy(d1, g_input_ring[1].payload, sizeof(d1));
+    memcpy(d2, g_input_ring[2].payload, sizeof(d2));
+    if (d0[0] != 10 || d1[0] != -10 || d2[0] != -5) return 42;
+    if (g_cursor_warp_pending != 0) return 43;
+    (void)x11_apply_cursor_lock(0);
+
+    /* 4. Traversal '..' rejected in dialog parser; 512-byte output ending in '\\n' does not double-strip. */
+    char p_dotdot[512];
+    int n_dd = snprintf(p_dotdot, sizeof(p_dotdot), "%s/../secret\\n", dir);
+    if (parse_dialog_chooser_output(p_dotdot, (size_t)n_dd, 0) != -ECANCELED) return 44;
+
+    char p_exact512[512];
+    p_exact512[0] = '/';
+    memset(p_exact512 + 1, 'a', 509);
+    p_exact512[510] = '\\n';
+    p_exact512[511] = '\\n';
+    if (parse_dialog_chooser_output(p_exact512, 512U, 0) != 0) return 45;
+    if (strlen(p_exact512) != 511U || p_exact512[510] != '\\n') return 46;
+
+    /* 5. Directory-FD pinned save rejects symlink swap before host_close commit! */
+    for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+        g_handles[i].gen = 1U;
+        g_handles[i].fd = -1;
+        g_handles[i].dir_fd = -1;
+    }
+    g_slot_mask = (1ULL << 3);
+    char swap_target[512];
+    snprintf(swap_target, sizeof(swap_target), "%s/swap_out", dir);
+    int save_dir_fd = -1;
+    char s_tmp_name[256], s_dst_name[256];
+    int s_fd = open_verified_dialog_save_pinned(swap_target, &save_dir_fd, s_tmp_name, s_dst_name, NULL);
+    if (s_fd < 0 || save_dir_fd < 0) return 47;
+    if (write(s_fd, "NEWDATA", 7) != 7) return 48;
+    ZLHandle *hs = NULL;
+    int64_t sh = alloc_handle(ZL_HTAG_SAVE_FILE, &hs);
+    if (sh < 0 || !hs) return 49;
+    hs->fd = s_fd;
+    hs->dir_fd = save_dir_fd;
+    snprintf(hs->tmp_name, sizeof(hs->tmp_name), "%s", s_tmp_name);
+    snprintf(hs->dst_name, sizeof(hs->dst_name), "%s", s_dst_name);
+    /* Attacker replaces destination with a symlink to 'secret' before host_close! */
+    char secret_path[512];
+    snprintf(secret_path, sizeof(secret_path), "%s/secret", dir);
+    if (symlink(secret_path, swap_target) != 0) return 50;
+    if (zl_host_dispatch(3, (uint64_t)sh, 0, 0, 0) != -EINVAL) return 51;
 
     return 0;
 }

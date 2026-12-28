@@ -329,6 +329,7 @@ typedef struct {
     ZL_XCursor (*XCreatePixmapCursor)(ZL_XDisplay *, ZL_XPixmap, ZL_XPixmap, ZL_XColor *, ZL_XColor *, unsigned int, unsigned int);
     int (*XFreePixmap)(ZL_XDisplay *, ZL_XPixmap);
     int (*XGetInputFocus)(ZL_XDisplay *, ZL_XWindow *, int *);
+    unsigned long (*XNextRequest)(ZL_XDisplay *);
 } ZL_X11Api;
 
 /* Standard X11 event type & mask constants. */
@@ -366,8 +367,9 @@ typedef struct {
     uint32_t tag;
     uint32_t gen;
     int fd;
-    char tmp_path[512];
-    char dst_path[512];
+    int dir_fd;
+    char tmp_name[256];
+    char dst_name[256];
     uint32_t win_w;
     uint32_t win_h;
     uint32_t fb_len;
@@ -499,6 +501,9 @@ static ZL_XCursor g_x_cursor = 0;
 static ZL_XCursor g_x_blank_cursor = 0;
 static int g_cursor_locked = 0;
 static int g_cursor_warp_pending = 0;
+static unsigned long g_cursor_warp_serial = 0UL;
+static int g_cursor_warp_x = 0;
+static int g_cursor_warp_y = 0;
 static int g_cursor_last_x = 0;
 static int g_cursor_last_y = 0;
 static uint32_t g_cursor_shape = 0;
@@ -590,6 +595,7 @@ static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
             s->tag = tag;
             s->gen = gen;
             s->fd = -1;
+            s->dir_fd = -1;
             if (out_slot) *out_slot = s;
             return (int64_t)(uint64_t)pack_handle(tag, gen, i);
         }
@@ -598,17 +604,47 @@ static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
 }
 
 static void retire_handle_slot(ZLHandle *s) {
+    if (s->dir_fd >= 0) {
+        close(s->dir_fd);
+        s->dir_fd = -1;
+    }
     s->used = 0;
     s->tag = 0;
     s->fd = -1;
     s->fb_pixels = NULL;
     s->fb_len = 0;
-    memset(s->tmp_path, 0, sizeof(s->tmp_path));
-    memset(s->dst_path, 0, sizeof(s->dst_path));
+    memset(s->tmp_name, 0, sizeof(s->tmp_name));
+    memset(s->dst_name, 0, sizeof(s->dst_name));
     if (s->gen >= ZL_HANDLE_MAX_GEN) {
         s->retired = 1;
     } else {
         s->gen += 1U;
+    }
+}
+
+static void cleanup_uncommitted_resources(void) {
+    for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+        ZLHandle *s = &g_handles[i];
+        if (!s->used) continue;
+        if (s->tag == ZL_HTAG_SAVE_FILE) {
+            if (s->fd >= 0) {
+                close(s->fd);
+                s->fd = -1;
+            }
+            if (s->dir_fd >= 0) {
+                if (s->tmp_name[0] != '\0') (void)unlinkat(s->dir_fd, s->tmp_name, 0);
+                close(s->dir_fd);
+                s->dir_fd = -1;
+            }
+        } else if (s->tag == ZL_HTAG_FD && s->fd >= 3) {
+            close(s->fd);
+            s->fd = -1;
+        }
+    }
+    if (g_x_dpy && g_cursor_locked) {
+        g_x11.XUngrabPointer(g_x_dpy, 0UL);
+        g_x11.XFlush(g_x_dpy);
+        g_cursor_locked = 0;
     }
 }
 
@@ -765,6 +801,7 @@ static int load_x11_api(void) {
     ZL_XSYM(XFreePixmap);
     ZL_XSYM(XGetInputFocus);
 #undef ZL_XSYM
+    *(void **)(&g_x11.XNextRequest) = dlsym(lib, "XNextRequest");
     g_x11.lib = lib;
     return 1;
 }
@@ -805,6 +842,15 @@ static void x11_apply_cursor_shape(uint32_t shape) {
     g_x11.XFlush(g_x_dpy);
 }
 
+static void x11_issue_cursor_warp(int cx, int cy) {
+    g_cursor_warp_serial = g_x11.XNextRequest ? g_x11.XNextRequest(g_x_dpy) : 0UL;
+    g_cursor_warp_x = cx;
+    g_cursor_warp_y = cy;
+    g_cursor_warp_pending = 1;
+    g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
+    g_x11.XFlush(g_x_dpy);
+}
+
 static int x11_apply_cursor_lock(int enable) {
     if (enable) {
         pump_x11_events();
@@ -815,7 +861,10 @@ static int x11_apply_cursor_lock(int enable) {
             g_cursor_locked = 1;
             return 0;
         }
-        if (g_x11.XGetInputFocus) {
+        if (!g_x11.XGetInputFocus) {
+            return -EPERM;
+        }
+        {
             ZL_XWindow focus_win = 0;
             int revert = 0;
             g_x11.XGetInputFocus(g_x_dpy, &focus_win, &revert);
@@ -834,13 +883,12 @@ static int x11_apply_cursor_lock(int enable) {
         int cy = (int)(g_win_fb_h / 2U);
         g_cursor_last_x = cx;
         g_cursor_last_y = cy;
-        g_cursor_warp_pending = 1;
-        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
-        g_x11.XFlush(g_x_dpy);
+        x11_issue_cursor_warp(cx, cy);
         return 0;
     } else {
         g_cursor_locked = 0;
         g_cursor_warp_pending = 0;
+        g_cursor_warp_serial = 0UL;
         if (g_x_dpy && g_x_win) {
             g_x11.XUngrabPointer(g_x_dpy, 0UL);
             x11_apply_cursor_shape(g_cursor_shape);
@@ -869,6 +917,9 @@ static void x11_send_fullscreen(int enable) {
 
 static void x11_blit_staged(void) {
     if (!g_x_dpy || !g_x_win || !g_stage_pixels || g_stage_w == 0 || g_stage_h == 0) return;
+    if (g_stage_w > 16384U || g_stage_h > 16384U || g_stage_stride < g_stage_w * 4U) return;
+    uint64_t stage_bytes = (uint64_t)g_stage_stride * (uint64_t)g_stage_h;
+    if (stage_bytes == 0 || stage_bytes > ZL_MAX_FB_BYTES || stage_bytes > (uint64_t)g_stage_cap) return;
     int depth = g_x11.XDefaultDepth(g_x_dpy, g_x_screen);
     if (depth < 24) return;
 
@@ -977,7 +1028,8 @@ static void x11_blit_staged(void) {
 
 static void pump_x11_events(void) {
     if (!g_x_dpy || !g_x_win) return;
-    while (g_x11.XPending(g_x_dpy) > 0) {
+    int budget = 4096;
+    while (budget-- > 0 && g_x11.XPending(g_x_dpy) > 0) {
         ZL_XEvent ev;
         memset(&ev, 0, sizeof(ev));
         g_x11.XNextEvent(g_x_dpy, &ev);
@@ -1012,10 +1064,15 @@ static void pump_x11_events(void) {
             if (g_cursor_locked) {
                 int cx = (int)(g_win_fb_w / 2U);
                 int cy = (int)(g_win_fb_h / 2U);
-                if (g_cursor_warp_pending && ev.xmotion.x == cx && ev.xmotion.y == cy) {
+                int is_warp_reply = g_cursor_warp_pending &&
+                    ev.xmotion.x == g_cursor_warp_x && ev.xmotion.y == g_cursor_warp_y &&
+                    (g_cursor_warp_serial == 0UL ||
+                     (long)(ev.xmotion.serial - g_cursor_warp_serial) >= 0L);
+                if (is_warp_reply) {
                     g_cursor_warp_pending = 0;
-                    g_cursor_last_x = cx;
-                    g_cursor_last_y = cy;
+                    g_cursor_warp_serial = 0UL;
+                    g_cursor_last_x = ev.xmotion.x;
+                    g_cursor_last_y = ev.xmotion.y;
                 } else {
                     int32_t dx = ev.xmotion.x - g_cursor_last_x;
                     int32_t dy = ev.xmotion.y - g_cursor_last_y;
@@ -1026,9 +1083,7 @@ static void pump_x11_events(void) {
                         push_input(ZL_INPUT_MOUSE_MOVE_REL, x11_state_to_mods(ev.xmotion.state), 0U, dxy, sizeof(dxy));
                     }
                     if (!g_cursor_warp_pending && (ev.xmotion.x != cx || ev.xmotion.y != cy)) {
-                        g_cursor_warp_pending = 1;
-                        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
-                        g_x11.XFlush(g_x_dpy);
+                        x11_issue_cursor_warp(cx, cy);
                     }
                 }
             } else {
@@ -1078,23 +1133,112 @@ static void pump_x11_events(void) {
     }
 }
 
+static int path_has_dotdot(const char *path, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        while (i < len && path[i] == '/') i++;
+        size_t start = i;
+        while (i < len && path[i] != '/') i++;
+        if (i - start == 2U && path[start] == '.' && path[start + 1U] == '.') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int split_parent_and_base(const char *chosen, char dir_out[512], char base_out[256]) {
+    if (!chosen || chosen[0] != '/') return -EINVAL;
+    size_t len = strlen(chosen);
+    if (len == 0 || len >= 512U || path_has_dotdot(chosen, len)) return -EINVAL;
+    const char *slash = strrchr(chosen, '/');
+    if (!slash) return -EINVAL;
+    const char *base = slash + 1;
+    size_t base_len = strlen(base);
+    if (base_len == 0 || base_len >= 256U ||
+        (base_len == 1U && base[0] == '.') ||
+        (base_len == 2U && base[0] == '.' && base[1] == '.')) {
+        return -EINVAL;
+    }
+    size_t dir_len = (size_t)(slash - chosen);
+    if (dir_len == 0) {
+        dir_out[0] = '/';
+        dir_out[1] = '\0';
+    } else {
+        if (dir_len >= 512U) return -ENAMETOOLONG;
+        memcpy(dir_out, chosen, dir_len);
+        dir_out[dir_len] = '\0';
+    }
+    memcpy(base_out, base, base_len + 1U);
+    return 0;
+}
+
+static int fill_random_hex12(char out[13]) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t rnd[6];
+    int got_rnd = 0;
+    int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (ufd >= 0) {
+        ssize_t n = read(ufd, rnd, sizeof(rnd));
+        close(ufd);
+        if (n == (ssize_t)sizeof(rnd)) got_rnd = 1;
+    }
+    if (!got_rnd) {
+        uint64_t mix = mono_ns() ^ ((uint64_t)(uint32_t)getpid() << 20);
+        for (int i = 0; i < 6; i++) {
+            mix ^= mix >> 12;
+            mix ^= mix << 25;
+            mix ^= mix >> 27;
+            rnd[i] = (uint8_t)((mix * 2685821657736338717ULL) >> 56);
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        out[i * 2] = hex[(rnd[i] >> 4) & 0x0fU];
+        out[i * 2 + 1] = hex[rnd[i] & 0x0fU];
+    }
+    out[12] = '\0';
+    return 0;
+}
+
 /* Strip ONLY the single terminating '\n' appended by zenity/kdialog, never arbitrary
  * trailing CR/LF characters that belong to the chosen filename itself. */
 static int parse_dialog_chooser_output(char out_path[512], size_t got, int truncated) {
     if (truncated) return -ENAMETOOLONG;
-    if (got == 0 || got >= 512U) return -ECANCELED;
-    if (out_path[got - 1] == '\n') got--;
+    if (got == 0 || got > 512U) return -ECANCELED;
+    if (got == 512U) {
+        if (out_path[511] != '\n') return -ENAMETOOLONG;
+        got = 511U;
+    } else if (out_path[got - 1U] == '\n') {
+        got--;
+    }
     out_path[got] = '\0';
-    if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL) return -ECANCELED;
+    if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL ||
+        path_has_dotdot(out_path, got)) {
+        return -ECANCELED;
+    }
     return 0;
 }
 
 static int open_verified_dialog_read_file(const char *chosen) {
+    char dir_buf[512];
+    char base_buf[256];
+    int s_rc = split_parent_and_base(chosen, dir_buf, base_buf);
+    if (s_rc < 0) return s_rc;
+    int dir_fd = open(dir_buf, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) return -errno;
     struct stat lst;
-    if (lstat(chosen, &lst) != 0) return -errno;
-    if (!S_ISREG(lst.st_mode)) return -EINVAL;
-    int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) return -errno;
+    if (fstatat(dir_fd, base_buf, &lst, AT_SYMLINK_NOFOLLOW) != 0) {
+        int e = errno;
+        close(dir_fd);
+        return -e;
+    }
+    if (!S_ISREG(lst.st_mode)) {
+        close(dir_fd);
+        return -EINVAL;
+    }
+    int fd = openat(dir_fd, base_buf, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    int open_err = errno;
+    close(dir_fd);
+    if (fd < 0) return -open_err;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
         st.st_dev != lst.st_dev || st.st_ino != lst.st_ino) {
@@ -1106,18 +1250,71 @@ static int open_verified_dialog_read_file(const char *chosen) {
     return fd;
 }
 
-static int open_verified_dialog_save_file(const char *chosen, char tmp_out[512]) {
+static int open_verified_dialog_save_pinned(
+    const char *chosen,
+    int *out_dir_fd,
+    char tmp_name_out[256],
+    char dst_name_out[256],
+    char tmp_full_out[512]
+) {
+    char dir_buf[512];
+    char base_buf[256];
+    int s_rc = split_parent_and_base(chosen, dir_buf, base_buf);
+    if (s_rc < 0) return s_rc;
+    if (strlen(base_buf) + 20U >= 256U) return -ENAMETOOLONG;
+
+    int dir_fd = open(dir_buf, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) return -errno;
+
     struct stat lst;
-    if (lstat(chosen, &lst) == 0) {
-        if (!S_ISREG(lst.st_mode)) return -EINVAL;
+    if (fstatat(dir_fd, base_buf, &lst, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(lst.st_mode)) {
+            close(dir_fd);
+            return -EINVAL;
+        }
     } else if (errno != ENOENT) {
-        return -errno;
+        int e = errno;
+        close(dir_fd);
+        return -e;
     }
-    int wn = snprintf(tmp_out, 512U, "%s.zltmp.XXXXXX", chosen);
-    if (wn <= 0 || (size_t)wn >= 512U) return -ENAMETOOLONG;
-    int fd = mkstemp(tmp_out);
-    if (fd < 0) return -errno;
-    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+    int fd = -1;
+    char tmp_name[256];
+    for (int attempt = 0; attempt < 16; attempt++) {
+        char rand_hex[13];
+        fill_random_hex12(rand_hex);
+        int wn = snprintf(tmp_name, sizeof(tmp_name), "%s.zltmp.%s", base_buf, rand_hex);
+        if (wn <= 0 || (size_t)wn >= sizeof(tmp_name)) {
+            close(dir_fd);
+            return -ENAMETOOLONG;
+        }
+        fd = openat(dir_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) break;
+        if (errno != EEXIST) {
+            int e = errno;
+            close(dir_fd);
+            return -e;
+        }
+    }
+    if (fd < 0) {
+        close(dir_fd);
+        return -EEXIST;
+    }
+    if (tmp_full_out) {
+        int fn = (dir_buf[0] == '/' && dir_buf[1] == '\0')
+            ? snprintf(tmp_full_out, 512U, "/%s", tmp_name)
+            : snprintf(tmp_full_out, 512U, "%s/%s", dir_buf, tmp_name);
+        if (fn <= 0 || (size_t)fn >= 512U) {
+            close(fd);
+            (void)unlinkat(dir_fd, tmp_name, 0);
+            close(dir_fd);
+            return -ENAMETOOLONG;
+        }
+    }
+    if (tmp_name_out) snprintf(tmp_name_out, 256U, "%s", tmp_name);
+    if (dst_name_out) snprintf(dst_name_out, 256U, "%s", base_buf);
+    if (out_dir_fd) *out_dir_fd = dir_fd;
+    else close(dir_fd);
     return fd;
 }
 
@@ -1134,6 +1331,8 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
 
     int pfd[2];
     if (pipe(pfd) != 0) return -errno;
+    (void)fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
     pid_t pid = fork();
     if (pid < 0) {
         int e = errno;
@@ -1145,6 +1344,16 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
         close(pfd[0]);
         if (dup2(pfd[1], STDOUT_FILENO) < 0) _exit(127);
         close(pfd[1]);
+        if (g_x_dpy && g_x11.XConnectionNumber) {
+            int xfd = g_x11.XConnectionNumber(g_x_dpy);
+            if (xfd >= 3) (void)close(xfd);
+        }
+        for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+            if (g_handles[i].used) {
+                if (g_handles[i].fd >= 3) (void)close(g_handles[i].fd);
+                if (g_handles[i].dir_fd >= 3) (void)close(g_handles[i].dir_fd);
+            }
+        }
         long max_fd = sysconf(_SC_OPEN_MAX);
         if (max_fd < 3 || max_fd > 4096) max_fd = 1024;
         for (int fd = 3; fd < (int)max_fd; fd++) (void)close(fd);
@@ -1162,19 +1371,30 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
     close(pfd[1]);
     size_t got = 0;
     int truncated = 0;
+    int read_err = 0;
     while (got < 512U) {
         ssize_t n = read(pfd[0], out_path + got, 512U - got);
-        if (n <= 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            read_err = errno;
+            break;
+        }
+        if (n == 0) break;
         got += (size_t)n;
     }
-    if (got >= 512U) {
+    if (read_err == 0 && got == 512U) {
         char extra = 0;
-        if (read(pfd[0], &extra, 1) > 0 || out_path[511] != '\n') truncated = 1;
-        got = 511U;
+        ssize_t en = 0;
+        do {
+            en = read(pfd[0], &extra, 1);
+        } while (en < 0 && errno == EINTR);
+        if (en < 0) read_err = errno;
+        else if (en > 0 || out_path[511] != '\n') truncated = 1;
     }
     close(pfd[0]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    if (read_err != 0) return -read_err;
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || got == 0) return -ECANCELED;
     return parse_dialog_chooser_output(out_path, got, truncated);
 }
@@ -1186,6 +1406,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     }
     switch (slot) {
     case 0: /* host_exit(code) */
+        cleanup_uncommitted_resources();
         g_guest_exit_code = (int)(a0 & 0xffU);
         _exit(g_guest_exit_code);
     case 1: { /* host_read(fd, buf, len) */
@@ -1223,16 +1444,27 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             int fs_err = errno;
             int cl_rc = close(s->fd);
             int cl_err = errno;
-            if (fs_rc != 0 || cl_rc != 0) {
-                unlink(s->tmp_path);
+            s->fd = -1;
+            if (s->dir_fd < 0) {
+                rc = -EBADF;
+            } else if (fs_rc != 0 || cl_rc != 0) {
+                (void)unlinkat(s->dir_fd, s->tmp_name, 0);
                 rc = -(fs_rc != 0 ? fs_err : cl_err);
-            } else if (rename(s->tmp_path, s->dst_path) != 0) {
-                int rn_err = errno;
-                unlink(s->tmp_path);
-                rc = -rn_err;
+            } else {
+                struct stat dst_lst;
+                if (fstatat(s->dir_fd, s->dst_name, &dst_lst, AT_SYMLINK_NOFOLLOW) == 0 &&
+                    !S_ISREG(dst_lst.st_mode)) {
+                    (void)unlinkat(s->dir_fd, s->tmp_name, 0);
+                    rc = -EINVAL;
+                } else if (renameat(s->dir_fd, s->tmp_name, s->dir_fd, s->dst_name) != 0) {
+                    int rn_err = errno;
+                    (void)unlinkat(s->dir_fd, s->tmp_name, 0);
+                    rc = -rn_err;
+                }
             }
         } else {
             if (close(s->fd) != 0) rc = -errno;
+            s->fd = -1;
         }
         retire_handle_slot(s);
         return rc;
@@ -1293,7 +1525,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
         ZLWinDesc d;
         memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
-        if (d.w < 16U || d.w > 16384U || d.h < 16U || d.h > 16384U || (d.flags & ~ZL_WIN_FLAG_ALL) != 0) {
+        if (d.w < 16U || d.w > 16384U || d.h < 16U || d.h > 16384U || (d.flags & ~ZL_WIN_FLAG_ALL) != 0 ||
+            d.reserved[0] != 0 || d.reserved[1] != 0 || d.reserved[2] != 0 || d.reserved[3] != 0 || d.reserved[4] != 0) {
             return -EINVAL;
         }
         if ((d.flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_sub_op_mask & ZL_SUBOP_FULLSCREEN)) {
@@ -1327,11 +1560,17 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         g_input_head = 0;
         g_input_count = 0;
         g_input_queued = 0;
+        g_stage_w = 0;
+        g_stage_h = 0;
+        g_stage_stride = 0;
+        g_stage_flags = 0;
         memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
 
         if (load_x11_api()) {
             g_x_dpy = g_x11.XOpenDisplay(NULL);
             if (g_x_dpy) {
+                int xfd = g_x11.XConnectionNumber(g_x_dpy);
+                if (xfd >= 0) (void)fcntl(xfd, F_SETFD, FD_CLOEXEC);
                 g_x_screen = g_x11.XDefaultScreen(g_x_dpy);
                 ZL_XWindow root = g_x11.XRootWindow(g_x_dpy, g_x_screen);
                 g_x_win = g_x11.XCreateSimpleWindow(g_x_dpy, root, 0, 0, d.w, d.h, 0, 0UL, 0x14161bUL);
@@ -1369,7 +1608,13 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             g_x_dpy = NULL;
         }
         g_cursor_locked = 0;
+        g_cursor_warp_pending = 0;
+        g_cursor_warp_serial = 0UL;
         g_cursor_shape = 0;
+        g_stage_w = 0;
+        g_stage_h = 0;
+        g_stage_stride = 0;
+        g_stage_flags = 0;
         g_win_open = 0;
         retire_handle_slot(s);
         return 0;
@@ -1507,7 +1752,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
         if (d.sample_rate < 8000U || d.sample_rate > 192000U || d.channels != 2U ||
             (d.fmt != ZL_AUDIO_FMT_S16_LE && d.fmt != ZL_AUDIO_FMT_F32_LE) ||
-            d.buf_frames < 64U || d.buf_frames > 65536U || d.reserved != 0) {
+            d.buf_frames < 64U || d.buf_frames > 65536U || d.flags != 0 || d.reserved != 0) {
             return -EINVAL;
         }
         if (g_audio_open) return -EMFILE;
@@ -1616,6 +1861,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     case 45: /* host_dialog_open(win_h, filter_ptr, filter_len) */
     case 46: { /* host_dialog_save(win_h, filter_ptr, filter_len) */
         if (!resolve_handle(a0, ZL_HTAG_WINDOW)) return -EBADF;
+        if (a2 > 256ULL) return -EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
         char chosen[512];
         int drc = run_brokered_dialog(slot == 46, chosen);
         if (drc < 0) return drc;
@@ -1628,15 +1875,25 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             s->fd = fd;
             return h;
         } else {
-            char tmp[512];
-            int fd = open_verified_dialog_save_file(chosen, tmp);
+            int dir_fd = -1;
+            char tmp_name[256];
+            char dst_name[256];
+            int fd = open_verified_dialog_save_pinned(chosen, &dir_fd, tmp_name, dst_name, NULL);
             if (fd < 0) return fd;
             ZLHandle *s = NULL;
             int64_t h = alloc_handle(ZL_HTAG_SAVE_FILE, &s);
-            if (h < 0) { close(fd); unlink(tmp); return h; }
+            if (h < 0) {
+                close(fd);
+                if (dir_fd >= 0) {
+                    (void)unlinkat(dir_fd, tmp_name, 0);
+                    close(dir_fd);
+                }
+                return h;
+            }
             s->fd = fd;
-            snprintf(s->tmp_path, sizeof(s->tmp_path), "%s", tmp);
-            snprintf(s->dst_path, sizeof(s->dst_path), "%s", chosen);
+            s->dir_fd = dir_fd;
+            snprintf(s->tmp_name, sizeof(s->tmp_name), "%s", tmp_name);
+            snprintf(s->dst_name, sizeof(s->dst_name), "%s", dst_name);
             return h;
         }
     }
@@ -1740,6 +1997,7 @@ int main(void) {
     for (int i = 0; i < ZL_HANDLE_CAP; i++) {
         g_handles[i].gen = 1U;
         g_handles[i].fd = -1;
+        g_handles[i].dir_fd = -1;
     }
 
     /* 1. Fail-closed verification of pinned embedded payload ONLY. */
@@ -1885,6 +2143,7 @@ int main(void) {
     void *guest_sp = (void *)(gstack + ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE);
 
     int ret = zl_enter_guest_x64(core_va, ctx_page, guest_sp, ftz);
+    cleanup_uncommitted_resources();
     if (g_x_dpy) {
         if (g_x_win) g_x11.XDestroyWindow(g_x_dpy, g_x_win);
         g_x11.XCloseDisplay(g_x_dpy);
