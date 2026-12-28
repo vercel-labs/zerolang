@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "simple_str",
+      "params": {
+        "b": 43
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "error",
+      "params": {
+        "b": 45
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "integer",
+      "params": {
+        "b": 58
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "bulk_str",
+      "params": {
+        "b": 36
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "array",
+      "params": {
+        "b": 42
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "null_resp3",
+      "params": {
+        "b": 95
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "bool_resp3",
+      "params": {
+        "b": 35
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "double_resp3",
+      "params": {
+        "b": 44
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "map_resp3",
+      "params": {
+        "b": 37
+      },
+      "returns": {
+        "kind": 9
+      }
+    },
+    {
+      "name": "set_resp3",
+      "params": {
+        "b": 126
+      },
+      "returns": {
+        "kind": 10
+      }
+    },
+    {
+      "name": "invalid_letter",
+      "params": {
+        "b": 65
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+; resp-arm64/is_aggregate (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = 1 if RESP2/RESP3 length-prefixed aggregate/bulk prefix ('$', '*', '%', '~', '!', '=', '>'), else 0
+0000: 01 90 00 51  ; sub w1, w0, #0x24
+0004: 3f 04 00 71  ; cmp w1, #1
+0008: 89 01 00 54  ; b.ls ret1
+000c: 01 f4 00 51  ; sub w1, w0, #0x3d
+0010: 3f 04 00 71  ; cmp w1, #1
+0014: 29 01 00 54  ; b.ls ret1
+0018: 1f 84 00 71  ; cmp w0, #0x21
+001c: e0 00 00 54  ; b.eq ret1
+0020: 1f a8 00 71  ; cmp w0, #0x2a
+0024: a0 00 00 54  ; b.eq ret1
+0028: 1f f8 01 71  ; cmp w0, #0x7e
+002c: 60 00 00 54  ; b.eq ret1
+0030: 00 00 80 d2  ; movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret

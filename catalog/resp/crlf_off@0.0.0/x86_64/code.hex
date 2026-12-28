@@ -1,0 +1,23 @@
+; resp/crlf_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of first CRLF ("\r\n") frame terminator in [buf, buf + len), or -1
+0000: 31 c9       ; xor ecx, ecx
+0002: 31 d2       ; xor edx, edx
+0004: 48 39 f1    ; loop: cmp rcx, rsi
+0007: 73 20       ; jae fail
+0009: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000d: 3c 0a       ; cmp al, 0x0a
+000f: 75 04       ; jne chk_cr
+0011: 85 d2       ; test edx, edx
+0013: 75 0f       ; jnz found
+0015: 3c 0d       ; chk_cr: cmp al, 0x0d
+0017: 75 04       ; jne clr
+0019: b2 01       ; mov dl, 1
+001b: eb 02       ; jmp next
+001d: 31 d2       ; clr: xor edx, edx
+001f: 48 ff c1    ; next: inc rcx
+0022: eb e0       ; jmp loop
+0024: 48 8d 41 ff ; found: lea rax, [rcx - 1]
+0028: c3          ; ret
+0029: 31 c0       ; fail: xor eax, eax
+002b: 48 ff c8    ; dec rax
+002e: c3          ; ret

@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "ok_frame",
+      "buffers": {
+        "buf": "2b4f4b0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "double_cr_before_lf",
+      "buffers": {
+        "buf": "0d0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "bare_lf_only",
+      "buffers": {
+        "buf": "2b4f4b0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "trailing_cr_only",
+      "buffers": {
+        "buf": "2b4f4b0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "multiple_frames_first",
+      "buffers": {
+        "buf": "2b4f4b0d0a2b504f4e470d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "off": 3
+      }
+    }
+  ]
+}
