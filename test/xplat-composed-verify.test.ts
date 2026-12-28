@@ -1630,3 +1630,178 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
   });
   assert.equal(rArm2Pow53Sxtw.ok, false, "Finding #2: AArch64 SXTW with 2^53+1 must NOT narrow to false constant 0 and overwrite saved LR");
 });
+
+test("verifyComposedCore and verifyWriteSafety reject directly supplied contracts with RSP/SP stack-register parameters or schema violations", () => {
+  const x64Memcpy = loadCatalogFixture("core/memcpy@0.0.0");
+  const armMemcpy = loadCatalogFixture("core-arm64/memcpy@0.0.0");
+
+  // 1. x86-64: writable `rsp` parameter in a directly supplied placement contract.
+  //    Caller allocates 16 B on its stack so pre-CALL RSP points into caller's frame, while
+  //    post-CALL RSP inside the callee points at the pushed return address!
+  const overwriteRetSlice = [
+    0x48, 0x89, 0xe0,                               // mov rax, rsp (copies post-CALL RSP!)
+    0x48, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00,       // mov qword [rax], 0 (overwrites return address!)
+    0xc3,                                           // ret
+  ];
+  const overwriteRetSha = createHash("sha256").update(Uint8Array.from(overwriteRetSlice)).digest("hex");
+  const rspParamContract: RoutineContract = {
+    ...x64Memcpy.contract,
+    id: "test/rsp_param_overwrite",
+    code_sha256: `sha256:${overwriteRetSha}`,
+    code_bytes: overwriteRetSlice.length,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [
+        {
+          reg: "rsp",
+          name: "stk",
+          kind: "ptr",
+          access: "write",
+          regions: ["buf"],
+          span_bytes: { op: "const", value: 8 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [],
+      clobbers: ["rax", "rflags"],
+      stack_bytes: 0,
+    },
+    memory: { side_effect_class: "mem_write", writes_only_declared_params: true, disjoint_pairs: [] },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const callerCore: number[] = [
+    0x48, 0x83, 0xec, 0x10,       // 00: sub rsp, 16
+    0xb8, 0x41, 0x41, 0x41, 0x41, // 04: mov eax, 0x41414141
+    ...x64Call(0x09, 0x19),       // 09: call placed (0x19)
+    0x48, 0x83, 0xc4, 0x10,       // 0e: add rsp, 16
+    0x31, 0xff,                   // 12: xor edi, edi
+    ...x64Call(0x14, slotOffset(0)), // 14..18 (len 0x19)
+  ];
+  assert.equal(callerCore.length, 0x19);
+
+  const rRspComp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callerCore, ...overwriteRetSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      {
+        rangeStart: 0x19,
+        rangeEnd: 0x19 + overwriteRetSlice.length,
+        entryOffset: 0x19,
+        contract: rspParamContract,
+      },
+    ],
+  });
+  assert.equal(rRspComp.ok, false, "verifyComposedCore must reject RSP parameter in directly supplied contract");
+  if (!rRspComp.ok) assert.equal(rRspComp.code, "composed-unsupported-contract");
+
+  const rRspWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...callerCore, ...overwriteRetSlice],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [
+      {
+        rangeStart: 0x19,
+        rangeEnd: 0x19 + overwriteRetSlice.length,
+        entryOffset: 0x19,
+        stackBytes: 0,
+        preserves: rspParamContract.abi.preserves,
+      },
+    ],
+    placedContracts: new Map([[0x19, rspParamContract]]),
+  });
+  assert.equal(rRspWs.ok, false, "verifyWriteSafety must reject RSP parameter in placedContracts");
+  if (!rRspWs.ok) assert.equal(rRspWs.code, "core-unproved-contract-call");
+
+  // 2. AArch64: `sp` parameter in a directly supplied placement contract must also be rejected.
+  const armStoreSpSlice = [
+    0xe0, 0x03, 0x00, 0xf9, // str x0, [sp]
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const armStoreSpSha = createHash("sha256").update(Uint8Array.from(armStoreSpSlice)).digest("hex");
+  const armSpParamContract: RoutineContract = {
+    ...armMemcpy.contract,
+    id: "test/sp_param_arm64",
+    code_sha256: `sha256:${armStoreSpSha}`,
+    code_bytes: armStoreSpSlice.length,
+    abi: {
+      ...armMemcpy.contract.abi,
+      params: [
+        {
+          reg: "sp",
+          name: "stk",
+          kind: "ptr",
+          access: "write",
+          regions: ["buf"],
+          span_bytes: { op: "const", value: 8 },
+          align: 8,
+          nullable: false,
+        },
+      ],
+      returns: [],
+      clobbers: ["nzcv"],
+      stack_bytes: 0,
+    },
+    memory: { side_effect_class: "mem_write", writes_only_declared_params: true, disjoint_pairs: [] },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const armCallerCore: number[] = [
+    0xff, 0x43, 0x00, 0xd1, // 00: sub sp, sp, #16
+    0x00, 0x00, 0x80, 0xd2, // 04: mov x0, #0
+    0x04, 0x00, 0x00, 0x94, // 08: bl +0x10 -> 0x18 (placed)
+    0xff, 0x43, 0x00, 0x91, // 0c: add sp, sp, #16
+    0x00, 0x00, 0x80, 0xd2, // 10: mov x0, #0
+    0xf7, 0xff, 0xff, 0x97, // 14: bl -0x24 -> -0x10 (host_exit)
+  ];
+  assert.equal(armCallerCore.length, 0x18);
+  const rArmSpComp = verifyComposedCore({
+    isa: "aarch64",
+    bytes: [...armCallerCore, ...armStoreSpSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      {
+        rangeStart: 0x18,
+        rangeEnd: 0x18 + armStoreSpSlice.length,
+        entryOffset: 0x18,
+        contract: armSpParamContract,
+      },
+    ],
+  });
+  assert.equal(rArmSpComp.ok, false, "verifyComposedCore must reject SP parameter on AArch64");
+  if (!rArmSpComp.ok) assert.equal(rArmSpComp.code, "composed-unsupported-contract");
+
+  // 3. Directly supplied contract with another schema violation (e.g. return reg = rsp) must fail schema validation.
+  const rspRetSlice = [0xc3]; // ret
+  const rspRetSha = createHash("sha256").update(Uint8Array.from(rspRetSlice)).digest("hex");
+  const rspRetContract: RoutineContract = {
+    ...x64Memcpy.contract,
+    id: "test/rsp_return_invalid",
+    code_sha256: `sha256:${rspRetSha}`,
+    code_bytes: rspRetSlice.length,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [],
+      returns: [{ reg: "rsp", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: [],
+      stack_bytes: 0,
+    },
+    memory: { side_effect_class: "pure", writes_only_declared_params: true, disjoint_pairs: [] },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const rRspRetComp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callerCore, ...rspRetSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [
+      {
+        rangeStart: 0x19,
+        rangeEnd: 0x19 + rspRetSlice.length,
+        entryOffset: 0x19,
+        contract: rspRetContract,
+      },
+    ],
+  });
+  assert.equal(rRspRetComp.ok, false, "verifyComposedCore must reject contracts failing schema validation (rsp return)");
+  if (!rRspRetComp.ok) assert.equal(rRspRetComp.code, "composed-unsupported-contract");
+});

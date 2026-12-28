@@ -225,6 +225,12 @@ export type GpuCommandSummary = {
   readonly presentCount: number;
   readonly shaderBytesAdded: number;
   readonly allocatedBytesDelta: number;
+  readonly pixelWork: number;
+};
+
+export type GpuSubmitOptions = {
+  /** Skip computing `swapchainSha256` when the submitted stream contains no `PRESENT_SWAPCHAIN`. */
+  readonly skipUnpresentedHash?: boolean;
 };
 
 export type GpuStreamValidationResult =
@@ -613,6 +619,7 @@ export function validateGpuCommandStream(
       presentCount,
       shaderBytesAdded,
       allocatedBytesDelta: curMem - existingMemBytes,
+      pixelWork,
     },
   };
 }
@@ -644,6 +651,8 @@ export class GpuNullBackend {
   private totalReadbackBytesCopied = 0;
   private framesPresented = 0;
   private deviceLost = false;
+  private swapchainDirty = true;
+  private cachedSwapchainSha256: string | null = null;
 
   public constructor(swapchainW: number = 64, swapchainH: number = 64, opts: GpuValidationOptions = {}) {
     this.swapchainW = swapchainW;
@@ -661,6 +670,8 @@ export class GpuNullBackend {
     this.liveMemBytes = 0;
     this.swapchainPixels.fill(0);
     this.deviceLost = false;
+    this.swapchainDirty = true;
+    this.cachedSwapchainSha256 = null;
   }
 
   public getLiveResourceCount(): number {
@@ -724,7 +735,16 @@ export class GpuNullBackend {
     return src.slice(offset, offset + take);
   }
 
-  public submit(stream: Uint8Array): GpuSubmitOutcome {
+  private computeSwapchainSha256(): string {
+    if (this.swapchainDirty || this.cachedSwapchainSha256 === null) {
+      this.cachedSwapchainSha256 = "sha256:" + createHash("sha256").update(this.swapchainPixels).digest("hex");
+      this.swapchainDirty = false;
+    }
+    return this.cachedSwapchainSha256;
+  }
+
+  /** Pure atomic whole-stream pre-validation without executing rendering or hashing. */
+  public validateStream(stream: Uint8Array): GpuStreamValidationResult {
     if (this.deviceLost) {
       return { ok: false, code: "gpu-device-lost", offset: 0, message: "GPU device is lost; call resetAfterDeviceLoss()" };
     }
@@ -732,11 +752,15 @@ export class GpuNullBackend {
     for (const [id, r] of this.resources) {
       shadow.set(id, { kind: r.kind, byteSize: r.byteSize, usage: r.usage, width: r.width, height: r.height, fmt: r.fmt });
     }
-    const val = validateGpuCommandStream(stream, shadow, this.liveMemBytes, {
+    return validateGpuCommandStream(stream, shadow, this.liveMemBytes, {
       ...this.opts,
       swapchainWidth: this.swapchainW,
       swapchainHeight: this.swapchainH,
     });
+  }
+
+  public submit(stream: Uint8Array, submitOpts: GpuSubmitOptions = {}): GpuSubmitOutcome {
+    const val = this.validateStream(stream);
     if (!val.ok) return val;
 
     // Commit validated commands atomically!
@@ -796,6 +820,7 @@ export class GpuNullBackend {
           activeW = this.swapchainW;
           activeH = this.swapchainH;
           activeFmt = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
+          this.swapchainDirty = true;
         } else {
           const t = this.resources.get(tid)!;
           activeTarget = t.data;
@@ -841,7 +866,10 @@ export class GpuNullBackend {
       pos += 4 + payloadBytes;
     }
 
-    const swapchainSha256 = "sha256:" + createHash("sha256").update(this.swapchainPixels).digest("hex");
+    const swapchainSha256 =
+      submitOpts.skipUnpresentedHash === true && val.summary.presentCount === 0
+        ? ""
+        : this.computeSwapchainSha256();
     return {
       ok: true,
       summary: val.summary,

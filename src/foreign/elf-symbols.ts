@@ -126,6 +126,10 @@ export type RoDataSectionSpan = {
   size: number;
 };
 
+export type ExtractElfRoRegionsResult =
+  | { ok: true; roRegions: RoDataRegion[]; roRegionDigests: ForeignRoRegionDigest[] }
+  | ForeignElfError;
+
 export type ParsedForeignElf = {
   elfSha256: string;
   target: ForeignTargetId;
@@ -136,12 +140,14 @@ export type ParsedForeignElf = {
   execBytes: number;
   hasDynamic: boolean;
   relocIntervals: ByteInterval[];
+  relocPrefixMaxHi: number[];
   relocCount: number;
   relocAuditDigest: string;
   symtabPresent: boolean;
   sourceTable: "symtab" | "dynsym" | "gopclntab" | "none";
   symbols: ElfSymbolEntry[];
   symbolsByName: Map<string, ElfSymbolEntry[]>;
+  cachedRoRegions?: { bytes: Uint8Array; result: ExtractElfRoRegionsResult };
 };
 
 export type ForeignElfError = {
@@ -816,6 +822,58 @@ const GOPCLNTAB_HEADER_BYTES = 72;
  * binaries (`go build -ldflags="-s -w"`). Returns `null` if the section is malformed, unmapped,
  * or does not match a recognized 64-bit Go pclntab header.
  */
+function buildRelocPrefixMaxHi(relocIntervals: readonly ByteInterval[]): number[] {
+  const prefixMaxHi: number[] = new Array(relocIntervals.length);
+  let maxHi = -1;
+  for (let i = 0; i < relocIntervals.length; i++) {
+    const hi = (relocIntervals[i] as ByteInterval).hi;
+    if (hi > maxHi) maxHi = hi;
+    prefixMaxHi[i] = maxHi;
+  }
+  return prefixMaxHi;
+}
+
+/**
+ * Returns the first relocation interval in `relocIntervals` (sorted by `(lo, hi)`) overlapping
+ * `[lo, hi)`, or `null` if none overlaps, in O(log R) time using `prefixMaxHi`.
+ */
+function findFirstOverlappingReloc(
+  relocIntervals: readonly ByteInterval[],
+  prefixMaxHi: readonly number[],
+  lo: number,
+  hi: number,
+): ByteInterval | null {
+  if (relocIntervals.length === 0 || lo >= hi) return null;
+  let l = 0;
+  let r = relocIntervals.length - 1;
+  let right = -1;
+  while (l <= r) {
+    const mid = (l + r) >>> 1;
+    if ((relocIntervals[mid] as ByteInterval).lo < hi) {
+      right = mid;
+      l = mid + 1;
+    } else {
+      r = mid - 1;
+    }
+  }
+  if (right < 0 || (prefixMaxHi[right] as number) <= lo) {
+    return null;
+  }
+  l = 0;
+  r = right;
+  let firstIdx = right;
+  while (l <= r) {
+    const mid = (l + r) >>> 1;
+    if ((prefixMaxHi[mid] as number) > lo) {
+      firstIdx = mid;
+      r = mid - 1;
+    } else {
+      l = mid + 1;
+    }
+  }
+  return relocIntervals[firstIdx] as ByteInterval;
+}
+
 function parseGoPclntabSection(
   bytes: Uint8Array,
   pclnSec: SectionHeader,
@@ -824,6 +882,7 @@ function parseGoPclntabSection(
   target: ForeignTargetId,
   loadSegments: readonly LoadSegment[],
   relocIntervals: readonly ByteInterval[],
+  relocPrefixMaxHi: readonly number[],
 ): ElfSymbolEntry[] | null {
   if (pclnSec.size < GOPCLNTAB_HEADER_BYTES || pclnSec.size > MAX_STRTAB_BYTES) {
     return null;
@@ -852,11 +911,8 @@ function parseGoPclntabSection(
     }
   }
   if (!inRoLoad) return null;
-  for (let i = 0; i < relocIntervals.length; i++) {
-    const r = relocIntervals[i] as ByteInterval;
-    if (intervalsOverlap(pclnSec.addr, pclnVaEnd, r.lo, r.hi)) {
-      return null;
-    }
+  if (findFirstOverlappingReloc(relocIntervals, relocPrefixMaxHi, pclnSec.addr, pclnVaEnd) !== null) {
+    return null;
   }
 
   const base = pclnSec.offset;
@@ -1314,6 +1370,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
   }
 
   relocIntervals.sort((a, b) => (a.lo !== b.lo ? a.lo - b.lo : a.hi - b.hi));
+  const relocPrefixMaxHi = buildRelocPrefixMaxHi(relocIntervals);
   const relocHash = createHash("sha256");
   relocHash.update("zerolang-reloc-audit-v1\n" + String(relocIntervals.length) + "\n");
   for (let i = 0; i < relocIntervals.length; i++) {
@@ -1380,7 +1437,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       if (pclnIdx >= 0 && !duplicatePcln) {
         const pclnSec = sections[pclnIdx] as SectionHeader;
         const textSec = textSecIdx >= 0 && !duplicateText ? (sections[textSecIdx] as SectionHeader) : null;
-        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments, relocIntervals);
+        const goSyms = parseGoPclntabSection(bytes, pclnSec, textSec, textSecIdx, target, loadSegments, relocIntervals, relocPrefixMaxHi);
         if (goSyms !== null) {
           if (symbols.length === 0) {
             symbols = goSyms;
@@ -1507,6 +1564,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       execBytes,
       hasDynamic: dynFileOff !== null,
       relocIntervals,
+      relocPrefixMaxHi,
       relocCount: relocIntervals.length,
       relocAuditDigest,
       symtabPresent: symtabIdx >= 0,
@@ -1546,14 +1604,12 @@ export function resolveElfExecutableRange(
       `target virtual range [0x${vaddr.toString(16)}, 0x${hi.toString(16)}) is outside file-backed executable PT_LOAD segments`,
     );
   }
-  for (let i = 0; i < elf.relocIntervals.length; i++) {
-    const r = elf.relocIntervals[i] as ByteInterval;
-    if (intervalsOverlap(vaddr, hi, r.lo, r.hi)) {
-      return fail(
-        "elf-reloc-in-slice",
-        `target virtual range [0x${vaddr.toString(16)}, 0x${hi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
-      );
-    }
+  const hitReloc = findFirstOverlappingReloc(elf.relocIntervals, elf.relocPrefixMaxHi, vaddr, hi);
+  if (hitReloc !== null) {
+    return fail(
+      "elf-reloc-in-slice",
+      `target virtual range [0x${vaddr.toString(16)}, 0x${hi.toString(16)}) intersects a dynamic relocation at 0x${hitReloc.lo.toString(16)}`,
+    );
   }
   return {
     ok: true,
@@ -1691,6 +1747,147 @@ function trimUnreachableArm64ZeroPadding(codeBytes: number[]): number[] {
 }
 
 /**
+ * Extracts and validates all relocation-free read-only `PT_LOAD` segments (or `.rodata` fallback
+ * sections) once per `(bytes, elf)` pair and caches the result on `elf` for reuse across symbols.
+ */
+export function extractElfRoRegions(
+  bytes: Uint8Array,
+  elf: ParsedForeignElf,
+): ExtractElfRoRegionsResult {
+  if (elf.cachedRoRegions !== undefined && elf.cachedRoRegions.bytes === bytes) {
+    return elf.cachedRoRegions.result;
+  }
+
+  const roRegions: RoDataRegion[] = [];
+  const roRegionDigests: ForeignRoRegionDigest[] = [];
+  const roFileIntervals: ByteInterval[] = [];
+  let totalRoBytes = 0;
+  for (let i = 0; i < elf.loadSegments.length; i++) {
+    const seg = elf.loadSegments[i] as LoadSegment;
+    if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || (seg.flags & PF_X) !== 0) continue;
+    if (seg.fileSize <= 0) continue;
+    if (roRegions.length >= MAX_RO_REGIONS) {
+      const err = fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only PT_LOAD region limit`);
+      elf.cachedRoRegions = { bytes, result: err };
+      return err;
+    }
+    const fileLo = seg.fileOffset;
+    const fileHi = addSafe(seg.fileOffset, seg.fileSize);
+    if (fileHi === null || fileHi > bytes.length) {
+      const err = fail("elf-malformed", "read-only PT_LOAD segment extends past end of file");
+      elf.cachedRoRegions = { bytes, result: err };
+      return err;
+    }
+    for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
+      const prev = roFileIntervals[fIdx] as ByteInterval;
+      if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
+        const err = fail(
+          "elf-rodata-limit",
+          `read-only PT_LOAD segment file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only segment`,
+        );
+        elf.cachedRoRegions = { bytes, result: err };
+        return err;
+      }
+    }
+    totalRoBytes += seg.fileSize;
+    if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
+      const err = fail(
+        "elf-rodata-limit",
+        `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
+      );
+      elf.cachedRoRegions = { bytes, result: err };
+      return err;
+    }
+    roFileIntervals.push({ lo: fileLo, hi: fileHi });
+
+    const roLo = seg.vaddr;
+    const roHi = addSafe(seg.vaddr, seg.fileSize);
+    if (roHi === null) continue;
+    const hitReloc = findFirstOverlappingReloc(elf.relocIntervals, elf.relocPrefixMaxHi, roLo, roHi);
+    if (hitReloc !== null) {
+      const err = fail(
+        "elf-reloc-in-slice",
+        `read-only segment [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) intersects a dynamic relocation at 0x${hitReloc.lo.toString(16)}`,
+      );
+      elf.cachedRoRegions = { bytes, result: err };
+      return err;
+    }
+    const segView = bytes.subarray(seg.fileOffset, seg.fileOffset + seg.fileSize);
+    roRegions.push({ va: seg.vaddr, bytes: segView });
+    roRegionDigests.push({
+      va: seg.vaddr,
+      size: seg.fileSize,
+      sha256: sha256BytesHex(segView),
+    });
+  }
+
+  // Fallback for GNU ld binaries merged without `--rosegment`, where `.rodata` sits inside a
+  // non-writable R E PT_LOAD segment and no separate pure-R PT_LOAD segment exists.
+  if (roRegions.length === 0 && elf.roDataSections.length > 0) {
+    for (let i = 0; i < elf.roDataSections.length; i++) {
+      const sec = elf.roDataSections[i] as RoDataSectionSpan;
+      if (roRegions.length >= MAX_RO_REGIONS) {
+        const err = fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only section region limit`);
+        elf.cachedRoRegions = { bytes, result: err };
+        return err;
+      }
+      const fileLo = sec.fileOffset;
+      const fileHi = addSafe(sec.fileOffset, sec.size);
+      if (fileHi === null || fileHi > bytes.length) {
+        const err = fail("elf-malformed", "read-only .rodata section extends past end of file");
+        elf.cachedRoRegions = { bytes, result: err };
+        return err;
+      }
+      for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
+        const prev = roFileIntervals[fIdx] as ByteInterval;
+        if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
+          const err = fail(
+            "elf-rodata-limit",
+            `read-only .rodata section file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only region`,
+          );
+          elf.cachedRoRegions = { bytes, result: err };
+          return err;
+        }
+      }
+      totalRoBytes += sec.size;
+      if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
+        const err = fail(
+          "elf-rodata-limit",
+          `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
+        );
+        elf.cachedRoRegions = { bytes, result: err };
+        return err;
+      }
+      roFileIntervals.push({ lo: fileLo, hi: fileHi });
+
+      const roLo = sec.vaddr;
+      const roHi = addSafe(sec.vaddr, sec.size);
+      if (roHi === null) continue;
+      const hitReloc = findFirstOverlappingReloc(elf.relocIntervals, elf.relocPrefixMaxHi, roLo, roHi);
+      if (hitReloc !== null) {
+        const err = fail(
+          "elf-reloc-in-slice",
+          `read-only .rodata section [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) intersects a dynamic relocation at 0x${hitReloc.lo.toString(16)}`,
+        );
+        elf.cachedRoRegions = { bytes, result: err };
+        return err;
+      }
+      const secView = bytes.subarray(sec.fileOffset, sec.fileOffset + sec.size);
+      roRegions.push({ va: sec.vaddr, bytes: secView });
+      roRegionDigests.push({
+        va: sec.vaddr,
+        size: sec.size,
+        sha256: sha256BytesHex(secView),
+      });
+    }
+  }
+
+  const okRes: ExtractElfRoRegionsResult = { ok: true, roRegions, roRegionDigests };
+  elf.cachedRoRegions = { bytes, result: okRes };
+  return okRes;
+}
+
+/**
  * Resolves one named function symbol from a parsed foreign ELF, checking relocation freedom
  * over both the symbol's code extent and every extracted read-only `PT_LOAD` region.
  */
@@ -1774,126 +1971,22 @@ export function resolveElfSymbol(
   if (codeHi === null) {
     return fail("elf-malformed", "symbol virtual address span overflows safe integer range");
   }
-  for (let i = 0; i < elf.relocIntervals.length; i++) {
-    const r = elf.relocIntervals[i] as ByteInterval;
-    if (intervalsOverlap(codeLo, codeHi, r.lo, r.hi)) {
-      return fail(
-        "elf-reloc-in-slice",
-        `symbol "${symbolName}" [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
-      );
-    }
+  const codeReloc = findFirstOverlappingReloc(elf.relocIntervals, elf.relocPrefixMaxHi, codeLo, codeHi);
+  if (codeReloc !== null) {
+    return fail(
+      "elf-reloc-in-slice",
+      `symbol "${symbolName}" [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)}) intersects a dynamic relocation at 0x${codeReloc.lo.toString(16)}`,
+    );
   }
 
-  // Extract relocation-free read-only PT_LOAD segments (PF_R without PF_W or PF_X) as
-  // zero-copy Uint8Array views while refusing overlapping file ranges and bounding total
-  // extracted read-only bytes to the ELF file size so aliased mappings cannot amplify memory.
-  const roRegions: RoDataRegion[] = [];
-  const roRegionDigests: ForeignRoRegionDigest[] = [];
-  const roFileIntervals: ByteInterval[] = [];
-  let totalRoBytes = 0;
-  for (let i = 0; i < elf.loadSegments.length; i++) {
-    const seg = elf.loadSegments[i] as LoadSegment;
-    if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || (seg.flags & PF_X) !== 0) continue;
-    if (seg.fileSize <= 0) continue;
-    if (roRegions.length >= MAX_RO_REGIONS) {
-      return fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only PT_LOAD region limit`);
-    }
-    const fileLo = seg.fileOffset;
-    const fileHi = addSafe(seg.fileOffset, seg.fileSize);
-    if (fileHi === null || fileHi > bytes.length) {
-      return fail("elf-malformed", "read-only PT_LOAD segment extends past end of file");
-    }
-    for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
-      const prev = roFileIntervals[fIdx] as ByteInterval;
-      if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
-        return fail(
-          "elf-rodata-limit",
-          `read-only PT_LOAD segment file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only segment`,
-        );
-      }
-    }
-    totalRoBytes += seg.fileSize;
-    if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
-      return fail(
-        "elf-rodata-limit",
-        `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
-      );
-    }
-    roFileIntervals.push({ lo: fileLo, hi: fileHi });
-
-    const roLo = seg.vaddr;
-    const roHi = addSafe(seg.vaddr, seg.fileSize);
-    if (roHi === null) continue;
-    for (let rIdx = 0; rIdx < elf.relocIntervals.length; rIdx++) {
-      const r = elf.relocIntervals[rIdx] as ByteInterval;
-      if (intervalsOverlap(roLo, roHi, r.lo, r.hi)) {
-        return fail(
-          "elf-reloc-in-slice",
-          `read-only segment [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
-        );
-      }
-    }
-    const segView = bytes.subarray(seg.fileOffset, seg.fileOffset + seg.fileSize);
-    roRegions.push({ va: seg.vaddr, bytes: segView });
-    roRegionDigests.push({
-      va: seg.vaddr,
-      size: seg.fileSize,
-      sha256: sha256BytesHex(segView),
-    });
+  // Validate and extract relocation-free read-only PT_LOAD / .rodata regions once per file
+  // and reuse the cached result across symbol resolutions.
+  const roRes = extractElfRoRegions(bytes, elf);
+  if (roRes.ok === false) {
+    return roRes;
   }
-
-  // Fallback for GNU ld binaries merged without `--rosegment`, where `.rodata` sits inside a
-  // non-writable R E PT_LOAD segment and no separate pure-R PT_LOAD segment exists.
-  if (roRegions.length === 0 && elf.roDataSections.length > 0) {
-    for (let i = 0; i < elf.roDataSections.length; i++) {
-      const sec = elf.roDataSections[i] as RoDataSectionSpan;
-      if (roRegions.length >= MAX_RO_REGIONS) {
-        return fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only section region limit`);
-      }
-      const fileLo = sec.fileOffset;
-      const fileHi = addSafe(sec.fileOffset, sec.size);
-      if (fileHi === null || fileHi > bytes.length) {
-        return fail("elf-malformed", "read-only .rodata section extends past end of file");
-      }
-      for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
-        const prev = roFileIntervals[fIdx] as ByteInterval;
-        if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
-          return fail(
-            "elf-rodata-limit",
-            `read-only .rodata section file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only region`,
-          );
-        }
-      }
-      totalRoBytes += sec.size;
-      if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
-        return fail(
-          "elf-rodata-limit",
-          `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
-        );
-      }
-      roFileIntervals.push({ lo: fileLo, hi: fileHi });
-
-      const roLo = sec.vaddr;
-      const roHi = addSafe(sec.vaddr, sec.size);
-      if (roHi === null) continue;
-      for (let rIdx = 0; rIdx < elf.relocIntervals.length; rIdx++) {
-        const r = elf.relocIntervals[rIdx] as ByteInterval;
-        if (intervalsOverlap(roLo, roHi, r.lo, r.hi)) {
-          return fail(
-            "elf-reloc-in-slice",
-            `read-only .rodata section [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
-          );
-        }
-      }
-      const secView = bytes.subarray(sec.fileOffset, sec.fileOffset + sec.size);
-      roRegions.push({ va: sec.vaddr, bytes: secView });
-      roRegionDigests.push({
-        va: sec.vaddr,
-        size: sec.size,
-        sha256: sha256BytesHex(secView),
-      });
-    }
-  }
+  const roRegions = roRes.roRegions.slice();
+  const roRegionDigests = roRes.roRegionDigests.slice();
 
   const rawCodeBytes: number[] = [];
   for (let k = 0; k < chosen.size; k++) {

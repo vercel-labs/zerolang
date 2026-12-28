@@ -631,6 +631,12 @@ function runHeadlessAppInternal(
         ) {
           return emptyRes(`replay transcript entry[${String(ei)}] has invalid payload_out`);
         }
+        replayPayloadBytes += ePayloadOut.bytes;
+        if (replayPayloadBytes > maxPayloadBytes) {
+          return emptyRes(
+            `replay transcript payload bytes exceed maxPayloadBytes (${String(replayPayloadBytes)}/${String(maxPayloadBytes)} bytes)`,
+          );
+        }
       }
       prevReplayNs = e.virtual_ns;
       const eOutHex: string = e.out_hex;
@@ -1819,34 +1825,53 @@ function runHeadlessAppInternal(
           if (streamBytes === null) {
             result = GPU_ERR.EFAULT;
           } else {
-            const sub = s.gpuBackend.submit(streamBytes);
-            if (!sub.ok) {
-              if (sub.code === "gpu-shader-unverified-disallowed") result = GPU_ERR.EPERM;
-              else if (sub.code === "gpu-mem-quota-exceeded" || sub.code === "gpu-resource-quota-exceeded") result = GPU_ERR.ENOMEM;
-              else if (sub.code === "gpu-device-lost") result = GPU_ERR.DEVICE_LOST;
+            // Pre-validate stream and meter all pixel rendering + swapchain hashing work against
+            // `maxPayloadBytes` BEFORE executing clear/draw loops or hashing the framebuffer.
+            const preview = s.gpuBackend.validateStream(streamBytes);
+            if (!preview.ok) {
+              if (preview.code === "gpu-shader-unverified-disallowed") result = GPU_ERR.EPERM;
+              else if (preview.code === "gpu-mem-quota-exceeded" || preview.code === "gpu-resource-quota-exceeded") result = GPU_ERR.ENOMEM;
+              else if (preview.code === "gpu-device-lost") result = GPU_ERR.DEVICE_LOST;
               else result = GPU_ERR.EINVAL;
             } else {
-              gpuSubmits += 1;
-              gpuFramesRendered = sub.framesPresented;
-              gpuShaderBytes = sub.totalShaderBytes;
-              if (sub.summary.presentCount > 0) {
-                const swLen = s.gpuBackend.getSwapchainByteLength();
-                payloadOut = { sha256: sub.swapchainSha256, bytes: swLen };
-                presentedDigests.push(payloadOut);
+              const pixelBytes = preview.summary.pixelWork * 4;
+              const hashBytes = preview.summary.presentCount > 0 ? s.gpuBackend.getSwapchainByteLength() : 0;
+              const gpuWorkBytes = pixelBytes + hashBytes;
+              if (processedPayloadBytes + gpuWorkBytes > maxPayloadBytes) {
+                outcome = "transcript-cap-exceeded";
+                detail = `GPU rendering/hashing exceeded maxPayloadBytes (${String(processedPayloadBytes + gpuWorkBytes)}/${String(maxPayloadBytes)} bytes)`;
+                return finalize();
               }
-              const out = new Uint8Array(GPU_WIRE_SIZES.SUBMIT_RESULT);
-              const dv = new DataView(out.buffer);
-              dv.setUint32(0, sub.summary.commandCount, true);
-              dv.setUint32(4, sub.summary.drawCount, true);
-              dv.setUint32(8, sub.summary.passCount, true);
-              dv.setUint32(12, sub.summary.presentCount, true);
-              dv.setUint32(16, sub.framesPresented, true);
-              dv.setUint32(20, sub.liveMemBytes >>> 0, true);
-              dv.setUint32(24, sub.totalShaderBytes >>> 0, true);
-              dv.setUint32(28, 0, true);
-              mem.writeGuestBytes(outAddr, out, out.length);
-              outHex = bytesToHex(out);
-              result = GPU_ERR.OK;
+              processedPayloadBytes += gpuWorkBytes;
+              const sub = s.gpuBackend.submit(streamBytes, { skipUnpresentedHash: true });
+              if (!sub.ok) {
+                if (sub.code === "gpu-shader-unverified-disallowed") result = GPU_ERR.EPERM;
+                else if (sub.code === "gpu-mem-quota-exceeded" || sub.code === "gpu-resource-quota-exceeded") result = GPU_ERR.ENOMEM;
+                else if (sub.code === "gpu-device-lost") result = GPU_ERR.DEVICE_LOST;
+                else result = GPU_ERR.EINVAL;
+              } else {
+                gpuSubmits += 1;
+                gpuFramesRendered = sub.framesPresented;
+                gpuShaderBytes = sub.totalShaderBytes;
+                if (sub.summary.presentCount > 0) {
+                  const swLen = s.gpuBackend.getSwapchainByteLength();
+                  payloadOut = { sha256: sub.swapchainSha256, bytes: swLen };
+                  presentedDigests.push(payloadOut);
+                }
+                const out = new Uint8Array(GPU_WIRE_SIZES.SUBMIT_RESULT);
+                const dv = new DataView(out.buffer);
+                dv.setUint32(0, sub.summary.commandCount, true);
+                dv.setUint32(4, sub.summary.drawCount, true);
+                dv.setUint32(8, sub.summary.passCount, true);
+                dv.setUint32(12, sub.summary.presentCount, true);
+                dv.setUint32(16, sub.framesPresented, true);
+                dv.setUint32(20, sub.liveMemBytes >>> 0, true);
+                dv.setUint32(24, sub.totalShaderBytes >>> 0, true);
+                dv.setUint32(28, 0, true);
+                mem.writeGuestBytes(outAddr, out, out.length);
+                outHex = bytesToHex(out);
+                result = GPU_ERR.OK;
+              }
             }
           }
         }
