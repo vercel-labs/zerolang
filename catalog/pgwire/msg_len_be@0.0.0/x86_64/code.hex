@@ -1,0 +1,19 @@
+; pgwire/msg_len_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = BE u32 message length at buf[1..5] if len >= 5 and msg_len >= 4, else 0
+0000: 48 83 fe 05 ; cmp rsi, 5
+0004: 72 25       ; jb ret0
+0006: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
+000a: c1 e0 18    ; shl eax, 24
+000d: 0f b6 57 02 ; movzx edx, byte ptr [rdi + 2]
+0011: c1 e2 10    ; shl edx, 16
+0014: 01 d0       ; add eax, edx
+0016: 0f b6 57 03 ; movzx edx, byte ptr [rdi + 3]
+001a: c1 e2 08    ; shl edx, 8
+001d: 01 d0       ; add eax, edx
+001f: 0f b6 57 04 ; movzx edx, byte ptr [rdi + 4]
+0023: 01 d0       ; add eax, edx
+0025: 83 f8 04    ; cmp eax, 4
+0028: 72 01       ; jb ret0
+002a: c3          ; ret
+002b: 31 c0       ; ret0: xor eax, eax
+002d: c3          ; ret

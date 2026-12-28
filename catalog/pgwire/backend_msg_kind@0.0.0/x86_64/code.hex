@@ -1,0 +1,35 @@
+; pgwire/backend_msg_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (0..255) -> rax = PG v3 backend msg class: 1=Auth('R'), 2=Ready('Z'), 3=Row('T'/'D'), 4=Complete('C'), 5=Err/Notice('E'/'N'), 6=Param/Key('S'/'K'), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 52 ; cmp edi, 0x52
+0005: 74 2b    ; je ret1
+0007: 83 ff 5a ; cmp edi, 0x5a
+000a: 74 2a    ; je ret2
+000c: 83 ff 54 ; cmp edi, 0x54
+000f: 74 29    ; je ret3
+0011: 83 ff 44 ; cmp edi, 0x44
+0014: 74 24    ; je ret3
+0016: 83 ff 43 ; cmp edi, 0x43
+0019: 74 23    ; je ret4
+001b: 83 ff 45 ; cmp edi, 0x45
+001e: 74 22    ; je ret5
+0020: 83 ff 4e ; cmp edi, 0x4e
+0023: 74 1d    ; je ret5
+0025: 83 ff 53 ; cmp edi, 0x53
+0028: 74 1c    ; je ret6
+002a: 83 ff 4b ; cmp edi, 0x4b
+002d: 74 17    ; je ret6
+002f: 31 c0    ; ret0: xor eax, eax
+0031: c3       ; ret
+0032: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+0035: c3       ; ret
+0036: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+0039: c3       ; ret
+003a: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+003d: c3       ; ret
+003e: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0041: c3       ; ret
+0042: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0045: c3       ; ret
+0046: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+0049: c3       ; ret

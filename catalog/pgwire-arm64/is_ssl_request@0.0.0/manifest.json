@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pgwire-arm64/is_ssl_request",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:f0f2d8a7875146aafdcd2144c1133376e1c1f801bd4e844483b14aecf3a94628",
+    "contract.json": "sha256:612c98d7cca899b1b96272671ad2652662e4e4dc5957ecf3d8b07c8bb4601a6a",
+    "intent.md": "sha256:fc87133069d472c9ac534b8c9e8012419eb6b9b6fa71c7c1c01c083a20b359e7",
+    "src/aarch64/is_ssl_request.hex": "sha256:811721a1bcb942a0a114f5d3fd7cd0de3131ce7ba0766e36c5ae001252c61e22",
+    "tests/public.json": "sha256:1c020509a9737206dbd6d05edac85f990bc2bdab3f0d1bcdab2c2456274bc859"
+  },
+  "bundle_digest": "sha256:90581d129322784bba8ff3d3b548b27f9e46fbc70394374ab7f535ad26dac4b0",
+  "tests_digest": "sha256:50062e54426fb287e38c169a69cc1e97034f2c1b29f4a664fc893f7b35f201cb"
+}
