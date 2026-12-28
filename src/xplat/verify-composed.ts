@@ -18,6 +18,7 @@ import {
   x64LevelToFeatureMask,
 } from "../verify/isa-policy.ts";
 
+import { HOST_APP_INFO_LAYOUT, XPLAT_GUI_V1_LAYOUT, hasAppV1Profile } from "./app-v1.ts";
 import { HOST_CONTEXT_LAYOUT, XPLAT_112K_LAYOUT } from "./host-abi.ts";
 import type { CoreEntryMode } from "./receipt.ts";
 import type { IsaId } from "./targets.ts";
@@ -40,6 +41,7 @@ export type VerifyComposedCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
   readonly allowedHostSlots: readonly string[];
+  readonly activeProfiles?: readonly string[];
   readonly placements?: readonly ComposedPlacement[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
@@ -47,6 +49,8 @@ export type VerifyComposedCoreOptions = {
   readonly strictReadSafety?: boolean;
   readonly contextBytes?: number;
   readonly actualRodataBytes?: number;
+  readonly rodataOffsetFromCore?: number;
+  readonly rodataLimitBytes?: number;
 };
 
 export type VerifyComposedCoreSuccess = {
@@ -615,8 +619,15 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
   const declaredPolicyRank = cpuLevelRank(cpuRes.policyLevel);
   const entryMode: CoreEntryMode = opts.entryMode ?? "core-program";
   const strictReadSafety = opts.strictReadSafety === true;
-  const contextBytes = opts.contextBytes ?? HOST_CONTEXT_LAYOUT.sizeBytes;
-  const actualRodataBytes = opts.actualRodataBytes ?? XPLAT_112K_LAYOUT.rodataBytes;
+  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
+  const contextBytes =
+    opts.contextBytes ??
+    (isAppV1
+      ? HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes
+      : HOST_CONTEXT_LAYOUT.sizeBytes);
+  const actualRodataBytes =
+    opts.actualRodataBytes ??
+    (isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes);
 
   const rawPlacements = opts.placements ?? [];
   const placedRanges: PlacedCoreRange[] = [];
@@ -773,6 +784,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     isa: opts.isa,
     bytes: opts.bytes,
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: opts.activeProfiles,
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
@@ -787,6 +799,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     isa: opts.isa,
     bytes: opts.bytes,
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: opts.activeProfiles,
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
@@ -795,6 +808,8 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     strictReadSafety,
     contextBytes,
     actualRodataBytes,
+    rodataOffsetFromCore: opts.rodataOffsetFromCore,
+    rodataLimitBytes: opts.rodataLimitBytes,
   });
   if (!wsRes.ok) {
     return fail(wsRes.code, wsRes.offset, wsRes.message);

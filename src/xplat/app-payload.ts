@@ -10,8 +10,9 @@
  */
 import { createHash } from "node:crypto";
 
-import { APP_V1_PROFILE_ID, HOST_APP_V1_SLOTS } from "./app-v1.ts";
+import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
+import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
 export const APP_PAYLOAD_MAGIC = "ZLAPPV1\0";
@@ -35,6 +36,13 @@ export const APP_SUB_OP_BITS = {
 
 export type AppPayloadIsa = "aarch64" | "x86_64";
 
+export type AppPayloadVerifyOptions = {
+  /** Enable Phase 3 strict full read safety (proves every memory read and stack initialization). */
+  readonly strictReadSafety?: boolean;
+  /** Optional verified catalog routine placements embedded inside `coreBytes`. */
+  readonly placements?: readonly ComposedPlacement[];
+};
+
 export type PackAppPayloadOptions = {
   /** Target guest ISA (`"aarch64"` default for macOS; `"x86_64"` for Linux/Win64). */
   readonly isa?: AppPayloadIsa;
@@ -43,6 +51,8 @@ export type PackAppPayloadOptions = {
   readonly allowedSlotIndices: readonly number[];
   readonly allowedSubOpMask?: number;
   readonly ftzDaz?: boolean;
+  readonly strictReadSafety?: boolean;
+  readonly placements?: readonly ComposedPlacement[];
 };
 
 export type PackAppPayloadResult =
@@ -53,6 +63,10 @@ export type PackAppPayloadResult =
       readonly bodySha256: string;
       readonly slotMaskLo: number;
       readonly slotMaskHi: number;
+      readonly authoredCoreBytes: number;
+      readonly catalogBytes: number;
+      readonly shaderBytes: number;
+      readonly strictReads: boolean;
     }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
@@ -110,6 +124,16 @@ function allowedSlotNamesFromMask(
   return { ok: true, slotNames };
 }
 
+function computeCatalogBytes(placements: readonly ComposedPlacement[] | undefined): number {
+  if (placements === undefined || placements.length === 0) return 0;
+  let total = 0;
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i]!;
+    if (p.rangeEnd > p.rangeStart) total += p.rangeEnd - p.rangeStart;
+  }
+  return total;
+}
+
 /**
  * Shared fail-closed static code-safety and host-slot verification enforced by both
  * `packAppPayloadV1` and every pinned OS app-image patcher before any runtime pin is minted.
@@ -119,13 +143,41 @@ export function verifyAppPayloadCodeSafety(opts: {
   readonly coreBytes: Uint8Array;
   readonly rodataLength: number;
   readonly allowedHostSlots: readonly string[];
+  readonly strictReadSafety?: boolean;
+  readonly placements?: readonly ComposedPlacement[];
 }): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const bytes = Array.from(opts.coreBytes);
+  const appContextBytes = HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes;
+  if (opts.placements !== undefined && opts.placements.length > 0) {
+    const comp = verifyComposedCore({
+      isa: opts.isa,
+      bytes,
+      allowedHostSlots: opts.allowedHostSlots,
+      activeProfiles: [APP_V1_PROFILE_ID],
+      placements: opts.placements,
+      entryMode: "core-program",
+      strictReadSafety: opts.strictReadSafety === true,
+      contextBytes: appContextBytes,
+      rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
+      rodataLimitBytes: opts.rodataLength,
+    });
+    if (!comp.ok) {
+      return {
+        ok: false,
+        code: comp.code,
+        message: `guest core failed composed verification at 0x${comp.offset.toString(16)}: ${comp.message}`,
+      };
+    }
+    return { ok: true };
+  }
   const ws = verifyWriteSafety({
     isa: opts.isa,
-    bytes: Array.from(opts.coreBytes),
+    bytes,
     allowedHostSlots: opts.allowedHostSlots,
     activeProfiles: [APP_V1_PROFILE_ID],
     entryMode: "core-program",
+    strictReadSafety: opts.strictReadSafety === true,
+    contextBytes: appContextBytes,
     rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
     rodataLimitBytes: opts.rodataLength,
   });
@@ -193,13 +245,18 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
 
   // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
   // Uses exact `xplat-gui-v1` rodata placement (`core + 0x40000`) and actual mapped rodata byte length.
+  const strictReads = opts.strictReadSafety === true;
   const safety = verifyAppPayloadCodeSafety({
     isa: opts.isa ?? "aarch64",
     coreBytes: core,
     rodataLength: rodata.length,
     allowedHostSlots: baseSlotNames,
+    strictReadSafety: strictReads,
+    placements: opts.placements,
   });
   if (!safety.ok) return safety;
+  const catalogBytes = computeCatalogBytes(opts.placements);
+  const authoredCoreBytes = core.length >= catalogBytes ? core.length - catalogBytes : 0;
 
   const subOps = (opts.allowedSubOpMask ?? 0) >>> 0;
   if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
@@ -239,6 +296,10 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     bodySha256: "sha256:" + bodyDigestBytes.toString("hex"),
     slotMaskLo: maskLo,
     slotMaskHi: maskHi,
+    authoredCoreBytes,
+    catalogBytes,
+    shaderBytes: 0,
+    strictReads,
   };
 }
 
@@ -307,7 +368,11 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
  * bounds, body SHA-256, active slot mask, AND runs the same static code-safety and host-slot
  * verification enforced by `packAppPayloadV1`.
  */
-export function verifyAppPayloadV1ForIsa(bytes: Uint8Array, isa: AppPayloadIsa): VerifyAppPayloadResult {
+export function verifyAppPayloadV1ForIsa(
+  bytes: Uint8Array,
+  isa: AppPayloadIsa,
+  opts?: AppPayloadVerifyOptions,
+): VerifyAppPayloadResult {
   const pv = verifyAppPayloadV1(bytes);
   if (!pv.ok) return pv;
   const slots = allowedSlotNamesFromMask(pv.slotMaskLo, pv.slotMaskHi);
@@ -317,6 +382,8 @@ export function verifyAppPayloadV1ForIsa(bytes: Uint8Array, isa: AppPayloadIsa):
     coreBytes: pv.coreBytes,
     rodataLength: pv.rodataBytes.length,
     allowedHostSlots: slots.slotNames,
+    strictReadSafety: opts?.strictReadSafety === true,
+    placements: opts?.placements,
   });
   if (!safety.ok) return safety;
   return pv;

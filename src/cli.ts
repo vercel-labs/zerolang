@@ -59,6 +59,7 @@ const XPLAT_COMMANDS: readonly string[] = [
   "xplat-test",
   "xplat-qualify",
   "xplat-app-pack",
+  "xplat-app-verify-image",
   "xplat-app-run",
 ];
 
@@ -79,9 +80,11 @@ async function runPromotedXplatCommand(command: string, rest: readonly string[])
                 ? mod.runXplatTestCommand(rest)
                 : command === "xplat-app-pack"
                   ? mod.runXplatAppPackCommand(rest)
-                  : command === "xplat-app-run"
-                    ? mod.runXplatAppRunCommand(rest)
-                    : mod.runXplatQualifyCommand(rest);
+                  : command === "xplat-app-verify-image"
+                    ? mod.runXplatAppVerifyImageCommand(rest)
+                    : command === "xplat-app-run"
+                      ? mod.runXplatAppRunCommand(rest)
+                      : mod.runXplatQualifyCommand(rest);
   if (out.json !== null) process.stdout.write(out.json + "\n");
   else if (out.text !== null) process.stdout.write(out.text);
   if (out.error.length > 0) process.stderr.write(out.error);

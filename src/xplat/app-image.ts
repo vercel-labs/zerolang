@@ -13,7 +13,11 @@
  * template + verified `ZLAPPV1` payload produces an identical byte-for-byte executable image.
  */
 import { createHash } from "node:crypto";
-import { verifyAppPayloadV1ForIsa, verifyPinnedTemplateImage } from "./app-payload.ts";
+import {
+  verifyAppPayloadV1ForIsa,
+  verifyPinnedTemplateImage,
+  type AppPayloadVerifyOptions,
+} from "./app-payload.ts";
 
 export type AppImageFormat = "elf64" | "pe32plus" | "macho64";
 
@@ -124,10 +128,11 @@ function validateSpanInFile(span: SectionSpan, fileLen: number): boolean {
 export function patchPinnedElfAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
+  verifyOpts?: AppPayloadVerifyOptions,
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64");
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -294,10 +299,11 @@ export function patchPinnedElfAppImage(
 export function patchPinnedPeAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
+  verifyOpts?: AppPayloadVerifyOptions,
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64");
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -416,10 +422,11 @@ export function patchPinnedPeAppImage(
 export function patchPinnedMachOAppImage(
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
+  verifyOpts?: AppPayloadVerifyOptions,
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64");
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
@@ -546,10 +553,11 @@ export function patchPinnedAppImage(
   format: AppImageFormat,
   templateBytes: Uint8Array,
   payloadBytes: Uint8Array,
+  verifyOpts?: AppPayloadVerifyOptions,
 ): PatchPinnedAppImageResult {
-  if (format === "elf64") return patchPinnedElfAppImage(templateBytes, payloadBytes);
-  if (format === "pe32plus") return patchPinnedPeAppImage(templateBytes, payloadBytes);
-  if (format === "macho64") return patchPinnedMachOAppImage(templateBytes, payloadBytes);
+  if (format === "elf64") return patchPinnedElfAppImage(templateBytes, payloadBytes, verifyOpts);
+  if (format === "pe32plus") return patchPinnedPeAppImage(templateBytes, payloadBytes, verifyOpts);
+  if (format === "macho64") return patchPinnedMachOAppImage(templateBytes, payloadBytes, verifyOpts);
   return {
     ok: false,
     code: "app-image-bad-format",
@@ -568,12 +576,21 @@ export function verifyPinnedAppImage(opts: {
   readonly templateBytes: Uint8Array;
   readonly payloadBytes: Uint8Array;
   readonly imageBytes: Uint8Array;
+  readonly strictReadSafety?: boolean;
+  readonly placements?: AppPayloadVerifyOptions["placements"];
 }): { readonly ok: true; readonly imageSha256: string } | { readonly ok: false; readonly code: string; readonly message: string } {
   if (!isAppImageFormat(opts.format)) {
     return { ok: false, code: "app-image-bad-format", message: `unsupported app image format '${String(opts.format)}'` };
   }
   const oversizedTemplate = templateTooLarge(opts.templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
+  if (opts.imageBytes.length > APP_IMAGE_MAX_TEMPLATE_BYTES) {
+    return {
+      ok: false,
+      code: "app-image-too-large",
+      message: `image length ${String(opts.imageBytes.length)} exceeds ${String(APP_IMAGE_MAX_TEMPLATE_BYTES)} byte limit`,
+    };
+  }
   const actualTplSha = "sha256:" + sha256Hex(opts.templateBytes);
   if (actualTplSha !== opts.expectedTemplateSha256) {
     return {
@@ -582,7 +599,10 @@ export function verifyPinnedAppImage(opts: {
       message: `template digest ${actualTplSha} disagrees with pinned ${opts.expectedTemplateSha256}`,
     };
   }
-  const probe = patchPinnedAppImage(opts.format, opts.templateBytes, opts.payloadBytes);
+  const probe = patchPinnedAppImage(opts.format, opts.templateBytes, opts.payloadBytes, {
+    strictReadSafety: opts.strictReadSafety === true,
+    placements: opts.placements,
+  });
   if (!probe.ok) return probe;
   return verifyPinnedTemplateImage({
     expectedTemplateSha256: opts.expectedTemplateSha256,
