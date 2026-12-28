@@ -48,7 +48,13 @@ import { negateCondition } from "../verify/cond.ts";
 import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
+import {
+  findShadowedParamRegister,
+  validateContract,
+  type ContractReturn,
+  type RoutineContract,
+  type SpanExpr,
+} from "./schema.ts";
 import {
   makeRatio,
   maxDigits10,
@@ -2852,11 +2858,18 @@ function checkClobbers(
   return null;
 }
 
-function paramRegForName(contract: RoutineContract, name: string): string {
-  for (const param of contract.abi.params) {
-    if (param.name === name) return param.reg;
+function resolveParamRegByReg(
+  contract: RoutineContract,
+  refReg: string,
+  expectedKind: "int" | "ptr",
+): string | null {
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const param = contract.abi.params[i]!;
+    if (param.reg !== refReg) continue;
+    if (expectedKind === "int" && param.kind === "int") return param.reg;
+    if (expectedKind === "ptr" && (param.kind === "ptr" || param.kind === "struct_ptr")) return param.reg;
   }
-  return name;
+  return null;
 }
 
 function checkReturnPostconditions(
@@ -2865,6 +2878,13 @@ function checkReturnPostconditions(
   contract: RoutineContract,
   aux: VerifyAux,
 ): { code: string; message: string } | null {
+  const shadowed = findShadowedParamRegister(contract);
+  if (shadowed !== null) {
+    return {
+      code: "contract-violation",
+      message: `parameter ${shadowed.paramName} (${shadowed.paramReg}) shadows an architectural register name`,
+    };
+  }
   const profile = profileForContract(contract);
   for (const ret of contract.abi.returns) {
     const problem = checkOneReturn(arch, state, contract, ret, profile, aux);
@@ -2977,7 +2997,13 @@ function checkOneReturn(
       };
     }
     if (ret.max_param !== undefined) {
-      const paramReg = paramRegForName(contract, ret.max_param);
+      const paramReg = resolveParamRegByReg(contract, ret.max_param, "int");
+      if (paramReg === null) {
+        return {
+          code: "contract-violation",
+          message: `return ${ret.name} (${ret.reg}) max_param ${ret.max_param} does not reference a declared integer parameter register`,
+        };
+      }
       const pIdx = gprIdx(arch, paramReg);
       const liveMin = pIdx >= 0 ? (state.paramMin[pIdx] as number) : 0;
       const eqParam = pIdx >= 0 ? (state.paramEq[pIdx] ?? null) : null;
@@ -3073,7 +3099,13 @@ function checkOneReturn(
     };
   }
   // ptr_alias
-  const aliasedReg = paramRegForName(contract, ret.same_as_param);
+  const aliasedReg = resolveParamRegByReg(contract, ret.same_as_param, "ptr");
+  if (aliasedReg === null) {
+    return {
+      code: "contract-violation",
+      message: `return ${ret.name} (${ret.reg}) same_as_param ${ret.same_as_param} does not reference a declared pointer parameter register`,
+    };
+  }
   if (value.tag !== "ptr" || value.paramReg !== aliasedReg || value.nullable || value.offLo !== 0 || value.offHi !== 0) {
     return {
       code: "return-value",

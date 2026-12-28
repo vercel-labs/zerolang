@@ -35,6 +35,7 @@ export type ProofStatementInput = {
   readonly slice_length?: number | null;
   readonly side_channel_model?: string | null;
   readonly concurrency_model?: string | null;
+  readonly blocking_context?: string | null;
   readonly ownership_partition_sha256?: string | null;
   readonly rely_guarantee_sha256?: string | null;
   readonly assumed_callees?: readonly ProofStatementAssumedCallee[] | null;
@@ -119,6 +120,7 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
     '"slice_length":' + nn(input.slice_length, "slice_length") + "," +
     '"side_channel_model":' + qn(input.side_channel_model) + "," +
     '"concurrency_model":' + qn(input.concurrency_model) + "," +
+    '"blocking_context":' + qn(input.blocking_context) + "," +
     '"ownership_partition_sha256":' + qn(input.ownership_partition_sha256) + "," +
     '"rely_guarantee_sha256":' + qn(input.rely_guarantee_sha256) + "," +
     '"assumed_callees":' + assumedJson +

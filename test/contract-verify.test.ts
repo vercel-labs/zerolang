@@ -15,10 +15,10 @@ import { parseJson, type JsonObject } from "../src/catalog/json.ts";
 import { manifestCodeHexRelPath, validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
-import { parseCallContext } from "../src/verify/calls.ts";
+import { parseCallContext, type CallContext } from "../src/verify/calls.ts";
 import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts";
-import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { LEAF_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, readHexFile } from "./harness.ts";
@@ -1396,4 +1396,156 @@ test("AArch64 operand modifiers are applied to the bound of the second source", 
   const doubledTight = verifyContractBytes(arm64IndexContract(doubled, 4, 2), doubled);
   assert.equal(doubledTight.ok, false, "index 4 needs five bytes of span");
   assert.equal(doubledTight.code, "illegal-memory-access", doubledTight.message);
+});
+
+test("same_as_param and max_param resolve strictly by register and reject register-shadowing parameter names", () => {
+  // Callee returns rsi (`mov rax, rsi; ret`), which is a 4-byte read-only pointer named "rdi"
+  // while register rdi holds a 1024-byte writable pointer named "dst".
+  const returnRsi = bytesOf("48 89 f0 c3");
+  const rawShadowed = {
+    schema: "zerolang-contract-v1",
+    id: "test/shadow_alias",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-catalog-v1",
+    code_sha256: sha256Buffer(Buffer.from(returnRsi)),
+    code_bytes: returnRsi.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "dst",
+          kind: "ptr",
+          access: "write",
+          regions: ["scratch"],
+          span_bytes: spanConst(1024),
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "rsi",
+          name: "rdi",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: spanConst(4),
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "bounded", max_iterations: 0 },
+  };
+
+  // 1. Schema validation MUST reject parameter name "rdi" shadowing a register.
+  const parsed = parseJson(JSON.stringify(rawShadowed));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const validated = validateContract(parsed.value);
+    assert.equal(validated.ok, false, "schema must reject parameter name shadowing a register");
+  }
+
+  // 2. Even if an in-memory RoutineContract bypasses schema validation, BOTH catalog verify
+  //    and leaf contract-check MUST refuse it fail-closed.
+  const forgedContract = rawShadowed as unknown as RoutineContract;
+  const catRes = verifyContractBytes(forgedContract, returnRsi);
+  assert.equal(catRes.ok, false, "catalog verifier must refuse shadowed parameter name");
+  assert.equal(catRes.code, "contract-violation");
+
+  const leafRes = verifyLeaf(returnRsi, LEAF_PROFILE, null, forgedContract);
+  assert.equal(leafRes.ok, false, "leaf verifier must refuse shadowed parameter name");
+  assert.equal(leafRes.code, "contract-violation");
+
+  // 3. Call-site verifier MUST also refuse calling a contract with a shadowed parameter name.
+  //    Caller: `call +0x01; mov byte ptr [rax + 100], 1; ret` -> tries to write 100 bytes past rsi.
+  const callerBytes = bytesOf("e8 0b 00 00 00 c6 40 64 01 c3");
+  const callerContract = contractOf(
+    [
+      {
+        reg: "rdi",
+        name: "dst",
+        kind: "ptr",
+        access: "write",
+        regions: ["scratch"],
+        span_bytes: spanConst(1024),
+        align: 1,
+        nullable: false,
+      },
+      {
+        reg: "rsi",
+        name: "src",
+        kind: "ptr",
+        access: "read",
+        regions: ["buf"],
+        span_bytes: spanConst(4),
+        align: 1,
+        nullable: false,
+      },
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "mem_write", isaProfile: "zerolang-func-v2" },
+  );
+  const callCtx: CallContext = {
+    callerVa: 0x10000,
+    callerRangeId: "caller",
+    targets: [
+      {
+        rangeId: "callee_shadow",
+        entryVa: 0x10010,
+        allowedOffsets: [0],
+        contract: forgedContract,
+        callees: [],
+      },
+    ],
+  };
+  const callerRes = verifyLeaf(callerBytes, profileById("zerolang-func-v2")!, callCtx, callerContract);
+  assert.equal(callerRes.ok, false, "call-site verifier must refuse shadowed callee contract");
+  assert.equal(callerRes.code, "contract-violation");
+
+  // 4. Positive control: non-shadowed contract returning rdi (`mov rax, rdi; ret`) with same_as_param: "rdi" passes,
+  //    and returning rsi (`mov rax, rsi; ret`) with same_as_param: "rdi" fails with return-value.
+  const returnRdi = bytesOf("48 89 f8 c3");
+  const cleanContract = contractOf(
+    [
+      {
+        reg: "rdi",
+        name: "dst",
+        kind: "ptr",
+        access: "write",
+        regions: ["scratch"],
+        span_bytes: spanConst(1024),
+        align: 1,
+        nullable: false,
+      },
+      {
+        reg: "rsi",
+        name: "src",
+        kind: "ptr",
+        access: "read",
+        regions: ["buf"],
+        span_bytes: spanConst(4),
+        align: 1,
+        nullable: false,
+      },
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  cleanContract.code_bytes = returnRdi.length;
+  cleanContract.code_sha256 = sha256Buffer(Buffer.from(returnRdi));
+  assert.equal(verifyContractBytes(cleanContract, returnRdi).ok, true);
+  assert.equal(verifyLeaf(returnRdi, LEAF_PROFILE, null, cleanContract).ok, true);
+
+  cleanContract.code_bytes = returnRsi.length;
+  cleanContract.code_sha256 = sha256Buffer(Buffer.from(returnRsi));
+  assert.equal(verifyContractBytes(cleanContract, returnRsi).ok, false);
+  assert.equal(verifyLeaf(returnRsi, LEAF_PROFILE, null, cleanContract).ok, false);
 });

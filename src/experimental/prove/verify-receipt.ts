@@ -510,6 +510,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     slice_length: subject.slice_length,
     side_channel_model: sideChannel.checked ? (sideChannel.model ?? null) : null,
     concurrency_model: threadsSeal !== null ? threadsSeal.concurrency_model : null,
+    blocking_context: threadsSeal !== null ? threadsSeal.blocking_context : null,
     ownership_partition_sha256: threadsSeal?.ownership_partition_sha256 ?? null,
     rely_guarantee_sha256: threadsSeal?.rely_guarantee_sha256 ?? null,
     assumed_callees: assumedCallees,

@@ -12,6 +12,7 @@ import {
   checkCallGraphAcyclic,
   resolveCallTarget,
   type CallContext,
+  type CallSiteVerifyEnv,
   type CallTarget,
 } from "./calls.ts";
 import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
@@ -1238,21 +1239,19 @@ export function structureStates(
     }
   }
 
-  const effectiveStep: StepInsnFn =
-    roDataDefs.size === 0
-      ? stepInsn
-      : (state, insn, prof, ct, cc, wh, as) => {
-          const res = stepInsn(state, insn, prof, ct, cc, wh, as);
-          if (res.ok === false) return res;
-          const def = roDataDefs.get(insn.offset);
-          if (def !== undefined && insn.dstReg !== null) {
-            const idx = archGprIndex(arch, insn.dstReg);
-            if (idx >= 0) {
-              res.state.regs[idx] = ptrVal(def.offset, def.offset, null, def.regionId, false, undefined, def.align);
-            }
-          }
-          return res;
-        };
+  const callSiteEnv: CallSiteVerifyEnv = { callCtx, jumpTableCtx };
+  const effectiveStep: StepInsnFn = (state, insn, prof, ct, cc, wh, as) => {
+    const res = stepInsn(state, insn, prof, ct, cc, wh, as, callSiteEnv);
+    if (res.ok === false || roDataDefs.size === 0) return res;
+    const def = roDataDefs.get(insn.offset);
+    if (def !== undefined && insn.dstReg !== null) {
+      const idx = archGprIndex(arch, insn.dstReg);
+      if (idx >= 0) {
+        res.state.regs[idx] = ptrVal(def.offset, def.offset, null, def.regionId, false, undefined, def.align);
+      }
+    }
+    return res;
+  };
 
   const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, effectiveStep, allowedSyscalls);
   if (flow.ok === false) {
@@ -1772,7 +1771,7 @@ function verifyStructureCore(
       }
     } else if (tailTarget !== undefined) {
       calls += 1;
-      const tailRes = applyTailCallContract(state, insn, tailTarget, profile, contract);
+      const tailRes = applyTailCallContract(state, insn, tailTarget, profile, contract, { callCtx, jumpTableCtx });
       if (tailRes.ok === false) {
         return tailRes.violation;
       }

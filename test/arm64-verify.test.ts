@@ -1659,7 +1659,7 @@ test("strict arm64 return bounds measure the length variable the span analysis c
     { reg: "x3", name: "narrow", kind: "int", width: 32, signed: false, min: 0, max: 4 },
   ]);
   contract.abi.returns = [
-    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "narrow" },
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "x3" },
   ];
   const result = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, contract);
   assert.equal(result.code, "return-range-violation");
@@ -1668,7 +1668,7 @@ test("strict arm64 return bounds measure the length variable the span analysis c
   // The same routine bounded by the parameter it actually returns verifies.
   const bounded = neonContract("two_lengths_bounded", bytes, contract.abi.params);
   bounded.abi.returns = [
-    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "wide" },
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "x2" },
   ];
   const verified = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, bounded);
   assert.equal(verified.ok, true, verified.code + ": " + verified.message);

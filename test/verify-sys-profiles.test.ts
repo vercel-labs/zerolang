@@ -21,7 +21,37 @@ function loadCatalogContract(relDir: string): RoutineContract {
   return v.value;
 }
 
-function makeCallCtx(targetVa: number, relDir: string): { callerRangeId: string; callerVa: number; targets: CallTarget[] } {
+function makeVerifiedWorkerContract(target: "linux-x86_64" | "linux-aarch64"): RoutineContract {
+  const isX64 = target === "linux-x86_64";
+  return {
+    schema: "zerolang-contract-v1",
+    id: "test/verified_worker",
+    version: "0.0.0",
+    target,
+    isa_profile: isX64 ? "zerolang-catalog-v1" : "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "1".repeat(64),
+    code_bytes: 16,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [{ reg: isX64 ? "rdi" : "x0", name: "arg", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      returns: [],
+      clobbers: isX64 ? ["rax", "flags"] : ["x0", "flags"],
+      preserves: isX64 ? ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"] : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+      stack_bytes: 0,
+      stack_align: isX64 ? 8 : 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+}
+
+function makeCallCtx(
+  targetVa: number,
+  relDir: string,
+  extraTargets: readonly CallTarget[] = [],
+): { callerRangeId: string; callerVa: number; targets: CallTarget[] } {
   return {
     callerRangeId: "caller",
     callerVa: 0x10000,
@@ -33,6 +63,7 @@ function makeCallCtx(targetVa: number, relDir: string): { callerRangeId: string;
         contract: loadCatalogContract(relDir),
         callees: [],
       },
+      ...extraTargets,
     ],
   };
 }
@@ -115,32 +146,78 @@ test("orthogonal +io, +mmap, and +threads profile features parse cleanly on func
 test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sys primitives with proved preconditions and fail closed otherwise", () => {
   const TARGET_OFF = 0x100;
 
-  // 1. sys/openat (syscall:write): entry rdi = buf, rsi = len; guard len >= 1, then openat(AT_FDCWD=-100, buf, 0, 0).
-  const callOpenat: number[] = [
-    0x48, 0x85, 0xf6,                         // test rsi, rsi
-    0x74, 0x1c,                               // jz done (+28)
-    0x48, 0x83, 0xec, 0x08,                   // sub rsp, 8 (16-byte aligned for call)
-    0x48, 0x89, 0xfe,                         // mov rsi, rdi (pathname = buf)
-    0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff, // mov rdi, -100 (AT_FDCWD)
-    0x31, 0xd2,                               // xor edx, edx (flags = 0)
-    0x31, 0xc9,                               // xor ecx, ecx (mode = 0)
-  ];
-  callOpenat.push(...x64Call(callOpenat.length, TARGET_OFF));
-  callOpenat.push(
-    0x48, 0x83, 0xc4, 0x08,                   // add rsp, 8
-    0xc3,                                     // ret
-    // done:
-    0x31, 0xc0,                               // xor eax, eax
-    0xc3,                                     // ret
-  );
+  // 1. sys/openat (syscall:write): entry rdi = buf, rsi = len; guard len >= 4096 (PATH_MAX), then openat(AT_FDCWD=-100, buf, 0, 0).
+  const makeCallOpenat = (minLen: number): number[] => {
+    const b: number[] = [
+      0x48, 0x81, 0xfe,
+      minLen & 0xff, (minLen >>> 8) & 0xff, (minLen >>> 16) & 0xff, (minLen >>> 24) & 0xff, // cmp rsi, minLen
+      0x72, 0x1c,                               // jb done (+28)
+      0x48, 0x83, 0xec, 0x08,                   // sub rsp, 8 (16-byte aligned for call)
+      0x48, 0x89, 0xfe,                         // mov rsi, rdi (pathname = buf)
+      0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff, // mov rdi, -100 (AT_FDCWD)
+      0x31, 0xd2,                               // xor edx, edx (flags = 0)
+      0x31, 0xc9,                               // xor ecx, ecx (mode = 0)
+    ];
+    b.push(...x64Call(b.length, TARGET_OFF));
+    b.push(
+      0x48, 0x83, 0xc4, 0x08,                   // add rsp, 8
+      0xc3,                                     // ret
+      // done:
+      0x31, 0xc0,                               // xor eax, eax
+      0xc3,                                     // ret
+    );
+    return b;
+  };
+  const callOpenat = makeCallOpenat(4096);
   const openatCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/openat@0.0.0");
 
   const openOk = verifyLeaf(callOpenat, profileById("zerolang-func-v3+io")!, openatCtx);
   assert.equal(openOk.ok, true, openOk.ok ? "" : openOk.message);
 
+  // Negative 1z (regression): guarding only 1 byte or 16 bytes readable MUST NOT certify openat!
+  for (const shortLen of [1, 16, 4095]) {
+    const shortRes = verifyLeaf(makeCallOpenat(shortLen), profileById("zerolang-func-v3+io")!, openatCtx);
+    assert.equal(shortRes.ok, false, `openat with only ${String(shortLen)} readable bytes must fail closed`);
+    if (!shortRes.ok) assert.equal(shortRes.code, "contract-precondition-failed");
+  }
+
+  // Positive + Negative 1y (regression): rodata pathname passes iff NUL-terminated within readable rodata!
+  const callOpenatRodata: number[] = [
+    0x48, 0x83, 0xec, 0x08,                   // sub rsp, 8
+    0x48, 0x8d, 0x35, 0xf5, 0x0f, 0x00, 0x00, // lea rsi, [rip + 0xff5] -> 0x10000 + 11 + 0xff5 = 0x11000
+    0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff, // mov rdi, -100 (AT_FDCWD)
+    0x31, 0xd2,                               // xor edx, edx
+    0x31, 0xc9,                               // xor ecx, ecx
+  ];
+  callOpenatRodata.push(...x64Call(callOpenatRodata.length, TARGET_OFF));
+  callOpenatRodata.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
+  const roNulOk = verifyLeaf(
+    callOpenatRodata,
+    profileById("zerolang-func-v3+io")!,
+    openatCtx,
+    null,
+    null,
+    "bytes",
+    null,
+    { codeVa: 0x10000, roRegions: [{ va: 0x11000, bytes: Array.from(Buffer.from("/fixture/a\0", "utf8")) }] },
+  );
+  assert.equal(roNulOk.ok, true, roNulOk.ok ? "" : roNulOk.message);
+  const roNoNulBad = verifyLeaf(
+    callOpenatRodata,
+    profileById("zerolang-func-v3+io")!,
+    openatCtx,
+    null,
+    null,
+    "bytes",
+    null,
+    { codeVa: 0x10000, roRegions: [{ va: 0x11000, bytes: Array.from(Buffer.from("/fixture/a", "utf8")) }] },
+  );
+  assert.equal(roNoNulBad.ok, false, "non-NUL-terminated rodata pathname must fail closed");
+  if (!roNoNulBad.ok) assert.equal(roNoNulBad.code, "contract-precondition-failed");
+
   // Negative 1a: dirfd = -101 (below AT_FDCWD=-100 contract min) MUST fail closed!
   const badDirfd = callOpenat.slice();
-  badDirfd[15] = 0x9b; // -101 instead of -100
+  badDirfd[19] = 0x9b; // -101 instead of -100
   const badDirfdRes = verifyLeaf(badDirfd, profileById("zerolang-func-v3+io")!, openatCtx);
   assert.equal(badDirfdRes.ok, false, "openat(dirfd=-101) must fail closed");
   if (!badDirfdRes.ok) assert.equal(badDirfdRes.code, "contract-precondition-failed");
@@ -202,19 +279,40 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
   assert.equal(verifyLeaf(callMunmap, profileById("zerolang-func-v3+io")!, munmapCtx, munmapCallerContract).ok, false);
 
   // 3. sys/spawn_worker (syscall:clone) & sys/futex_wake (syscall:futex):
-  //    sub rsp, 8; mov edi, 0x1000 (worker); xor esi, esi (arg); mov edx, 65536 (stack_bytes); call spawn_worker; add rsp, 8; ret
-  const callSpawn: number[] = [
-    0x48, 0x83, 0xec, 0x08,             // sub rsp, 8
-    0xbf, 0x00, 0x10, 0x00, 0x00,       // mov edi, 4096
-    0x31, 0xf6,                         // xor esi, esi
-    0xba, 0x00, 0x00, 0x01, 0x00,       // mov edx, 65536
-  ];
-  callSpawn.push(...x64Call(callSpawn.length, TARGET_OFF));
-  callSpawn.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
-  const spawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0");
+  //    sub rsp, 8; mov edi, <workerVa>; xor esi, esi (arg); mov edx, 65536 (stack_bytes); call spawn_worker; add rsp, 8; ret
+  const makeCallSpawn = (workerVa: number): number[] => {
+    const b: number[] = [
+      0x48, 0x83, 0xec, 0x08,             // sub rsp, 8
+      0xbf, workerVa & 0xff, (workerVa >>> 8) & 0xff, (workerVa >>> 16) & 0xff, (workerVa >>> 24) & 0xff,
+      0x31, 0xf6,                         // xor esi, esi
+      0xba, 0x00, 0x00, 0x01, 0x00,       // mov edx, 65536
+    ];
+    b.push(...x64Call(b.length, TARGET_OFF));
+    b.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
+    return b;
+  };
+  const callSpawn = makeCallSpawn(0x1000);
+  const verifiedWorkerTarget: CallTarget = {
+    rangeId: "verified_worker",
+    entryVa: 0x1000,
+    allowedOffsets: [0],
+    contract: makeVerifiedWorkerContract("linux-x86_64"),
+    callees: [],
+  };
+  const spawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0", [verifiedWorkerTarget]);
 
   const spawnOk = verifyLeaf(callSpawn, profileById("zerolang-func-v3+threads")!, spawnCtx);
   assert.equal(spawnOk.ok, true, spawnOk.ok ? "" : spawnOk.message);
+
+  // Negative 3z (regression): unverified worker VA and interior offset MUST fail closed under +threads!
+  const unverifiedSpawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0");
+  const unverifiedSpawn = verifyLeaf(callSpawn, profileById("zerolang-func-v3+threads")!, unverifiedSpawnCtx);
+  assert.equal(unverifiedSpawn.ok, false, "spawn_worker with unverified entry VA must fail closed");
+  if (!unverifiedSpawn.ok) assert.equal(unverifiedSpawn.code, "contract-precondition-failed");
+
+  const interiorSpawn = verifyLeaf(makeCallSpawn(0x1004), profileById("zerolang-func-v3+threads")!, spawnCtx);
+  assert.equal(interiorSpawn.ok, false, "spawn_worker targeting interior offset must fail closed");
+  if (!interiorSpawn.ok) assert.equal(interiorSpawn.code, "contract-precondition-failed");
 
   // Negative 3a: spawn_worker denied under +io+mmap!
   const spawnDenied = verifyLeaf(callSpawn, profileById("zerolang-func-v3+io+mmap")!, spawnCtx);
@@ -259,10 +357,23 @@ test("AArch64 +io, +mmap, and +threads profiles match x86-64 parity for catalog/
     0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
     0xc0, 0x03, 0x5f, 0xd6, // ret
   );
-  const armCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0");
+  const armWorkerTarget: CallTarget = {
+    rangeId: "verified_arm_worker",
+    entryVa: 0x1000,
+    allowedOffsets: [0],
+    contract: makeVerifiedWorkerContract("linux-aarch64"),
+    callees: [],
+  };
+  const armCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0", [armWorkerTarget]);
 
   const ok = verifyLeaf(armSpawn, arm64ProfileById("zerolang-func-arm64-v2+threads")!, armCtx);
   assert.equal(ok.ok, true, ok.ok ? "" : ok.message);
+
+  // Negative: unverified worker VA on AArch64 MUST fail closed!
+  const armUnverifiedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys-arm64/spawn_worker@0.0.0");
+  const armUnverified = verifyLeaf(armSpawn, arm64ProfileById("zerolang-func-arm64-v2+threads")!, armUnverifiedCtx);
+  assert.equal(armUnverified.ok, false, "AArch64 spawn_worker with unverified entry VA must fail closed");
+  if (!armUnverified.ok) assert.equal(armUnverified.code, "contract-precondition-failed");
 
   // Negative: denied under +io+mmap!
   const deny = verifyLeaf(armSpawn, arm64ProfileById("zerolang-func-arm64-v2+io+mmap")!, armCtx);
