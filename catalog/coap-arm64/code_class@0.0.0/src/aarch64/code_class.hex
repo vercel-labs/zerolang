@@ -1,0 +1,6 @@
+; coap-arm64/code_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..255) -> x0 = 3-bit RFC 7252 §12.1 CoAP code class (code >> 5, 0..7)
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 14 40 0b  ; add w0, w1, w0, lsr #5
+0008: 00 08 00 12  ; and w0, w0, #7
+000c: c0 03 5f d6  ; ret

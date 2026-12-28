@@ -1,0 +1,9 @@
+; coap-arm64/is_request_code (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..255) -> x0 = 1 if RFC 7252/8132 CoAP request method code (1=GET .. 7=iPATCH), else 0
+0000: 01 04 00 51  ; sub w1, w0, #1
+0004: 3f 18 00 71  ; cmp w1, #6
+0008: 68 00 00 54  ; b.hi ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

@@ -1,0 +1,10 @@
+; coap/tkl_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = RFC 7252 §3 CoAP Token Length (b0 & 0x0f, 0..8), or -1 for reserved 9..15
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 0f ; and eax, 15
+0005: 83 f8 08 ; cmp eax, 8
+0008: 77 01    ; ja fail
+000a: c3       ; ret
+000b: 31 c0    ; fail: xor eax, eax
+000d: 48 ff c8 ; dec rax
+0010: c3       ; ret

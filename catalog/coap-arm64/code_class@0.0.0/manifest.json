@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "coap-arm64/code_class",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:23deb796c4c334bdbf705b34047c1f91a36b0b47591347e8190730caa0126b2c",
+    "aarch64/proof-card.md": "sha256:e23e58c528bcbf9cfbe1ef6591bf6f95dde5f4e1b572b7af78fa183a19572553",
+    "contract.json": "sha256:4c8b74de36405cef703c1c11432262eb126fa3ffa06bef1a712022bdde00f04d",
+    "intent.md": "sha256:fdc64e3b5d8e667a0eafc4aff7d0c89994d1565fc27369f0a4c918b68e9b13e9",
+    "src/aarch64/code_class.hex": "sha256:2eb4331e2fc7d94a5648525f9174b0ba0d1687c85a784b6a292a52d2f51c1564",
+    "tests/public.json": "sha256:1ea51e755413e3ca6cb2c7840314b9a188c0f142fa54bf268f2d00ea269cf68b"
+  },
+  "bundle_digest": "sha256:367e49dcab4e6b9e91f772a3cce0701e263d8e2bccc20e7c9ccd036a7710b8da",
+  "tests_digest": "sha256:c7f54705cc8c1ebd689c8ab64c02ebfb1b55048eb4ab9037b6d2b6f1975695d0"
+}

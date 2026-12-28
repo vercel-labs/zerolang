@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "con_0",
+      "params": {
+        "b0": 64
+      },
+      "returns": {
+        "mtype": 0
+      }
+    },
+    {
+      "name": "non_1",
+      "params": {
+        "b0": 84
+      },
+      "returns": {
+        "mtype": 1
+      }
+    },
+    {
+      "name": "ack_2",
+      "params": {
+        "b0": 98
+      },
+      "returns": {
+        "mtype": 2
+      }
+    },
+    {
+      "name": "rst_3",
+      "params": {
+        "b0": 112
+      },
+      "returns": {
+        "mtype": 3
+      }
+    }
+  ]
+}

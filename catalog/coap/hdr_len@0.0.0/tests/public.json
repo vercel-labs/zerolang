@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "400112"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "hlen": -1
+      }
+    },
+    {
+      "name": "empty_ack_tkl0",
+      "buffers": {
+        "buf": "60001234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": 4
+      }
+    },
+    {
+      "name": "empty_nonzero_tkl_rejected",
+      "buffers": {
+        "buf": "61001234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": -1
+      }
+    },
+    {
+      "name": "get_tkl4",
+      "buffers": {
+        "buf": "44011234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": 8
+      }
+    },
+    {
+      "name": "get_tkl8_max",
+      "buffers": {
+        "buf": "48011234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": 12
+      }
+    },
+    {
+      "name": "tkl9_rejected",
+      "buffers": {
+        "buf": "49011234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": -1
+      }
+    },
+    {
+      "name": "bad_version_2",
+      "buffers": {
+        "buf": "80011234"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "hlen": -1
+      }
+    }
+  ]
+}
