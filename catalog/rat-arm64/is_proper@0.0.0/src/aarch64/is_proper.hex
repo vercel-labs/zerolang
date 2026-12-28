@@ -1,0 +1,8 @@
+; rat-arm64/is_proper (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = n (u64), x1 = d (u64) -> x0 = 1 if n < d (proper unsigned fraction 0 <= n/d < 1, implying d > 0), else 0
+0000: 1f 00 01 eb  ; cmp x0, x1
+0004: 62 00 00 54  ; b.hs ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret

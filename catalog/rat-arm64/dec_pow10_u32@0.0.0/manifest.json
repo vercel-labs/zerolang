@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rat-arm64/dec_pow10_u32",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:062bcdeee2a747b84f85732c7d34ef0762fc3c872ab0df29d75b301cfa90009a",
+    "aarch64/proof-card.md": "sha256:61550815deaa57dfae20379ffe5e3e7b195f4538b282f595032541f2ddba8c98",
+    "contract.json": "sha256:c9d4bbdd120c9aa81a146da6bd04c044fe42b1cdb4579edd3dd922a452da8e72",
+    "intent.md": "sha256:21b9966ec5e01c0044392e6aa353e789553c501a8d3f65fa8c446c6d7e6d7ba5",
+    "src/aarch64/dec_pow10_u32.hex": "sha256:b96e5f31a4058c542034a44c4cd2692ad50e0bafebbb7018c6f47308b957acae",
+    "tests/public.json": "sha256:57e264f7aa1d1a9a0f0dc5a88ec3bd39bdeb18e30985f25a3c3559e32c5228b2"
+  },
+  "bundle_digest": "sha256:f7fd11b3833620aa9f6a2d87b2ec2b283debd202d1dd3f84431228a5e44d226f",
+  "tests_digest": "sha256:3e27e29bebc9f13d87fea6b7b7499303eea2b25f69182918503e9a9504edf108"
+}

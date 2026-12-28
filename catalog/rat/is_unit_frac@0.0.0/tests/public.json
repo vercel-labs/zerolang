@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_denom",
+      "params": {
+        "n": 1,
+        "d": 0
+      },
+      "returns": {
+        "unit": 0
+      }
+    },
+    {
+      "name": "one_over_one",
+      "params": {
+        "n": 1,
+        "d": 1
+      },
+      "returns": {
+        "unit": 1
+      }
+    },
+    {
+      "name": "one_over_seven",
+      "params": {
+        "n": 1,
+        "d": 7
+      },
+      "returns": {
+        "unit": 1
+      }
+    },
+    {
+      "name": "two_over_three",
+      "params": {
+        "n": 2,
+        "d": 3
+      },
+      "returns": {
+        "unit": 0
+      }
+    }
+  ]
+}

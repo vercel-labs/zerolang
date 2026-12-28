@@ -1,0 +1,8 @@
+; rat/is_proper (linux-x86_64, zerolang-leaf-v1)
+; rdi = n (u64), rsi = d (u64) -> rax = 1 if n < d (proper unsigned fraction 0 <= n/d < 1, implying d > 0), else 0
+0000: 48 39 f7       ; cmp rdi, rsi
+0003: 73 06          ; jae ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

@@ -1,0 +1,8 @@
+; rat/is_valid_denom (linux-x86_64, zerolang-leaf-v1)
+; rdi = d (u64) -> rax = 1 if rational denominator d != 0, else 0
+0000: 48 85 ff       ; test rdi, rdi
+0003: 74 06          ; je ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

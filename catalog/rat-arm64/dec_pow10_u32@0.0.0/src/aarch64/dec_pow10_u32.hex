@@ -1,0 +1,48 @@
+; rat-arm64/dec_pow10_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = exp (u32) -> x0 = exact 10^exp (1..1000000000) for exp in 0..9, else 0
+0000: a0 02 00 34  ; cbz w0, p0
+0004: 1f 04 00 71  ; cmp w0, #1
+0008: a0 02 00 54  ; b.eq p1
+000c: 1f 08 00 71  ; cmp w0, #2
+0010: a0 02 00 54  ; b.eq p2
+0014: 1f 0c 00 71  ; cmp w0, #3
+0018: a0 02 00 54  ; b.eq p3
+001c: 1f 10 00 71  ; cmp w0, #4
+0020: a0 02 00 54  ; b.eq p4
+0024: 1f 14 00 71  ; cmp w0, #5
+0028: a0 02 00 54  ; b.eq p5
+002c: 1f 18 00 71  ; cmp w0, #6
+0030: c0 02 00 54  ; b.eq p6
+0034: 1f 1c 00 71  ; cmp w0, #7
+0038: e0 02 00 54  ; b.eq p7
+003c: 1f 20 00 71  ; cmp w0, #8
+0040: 00 03 00 54  ; b.eq p8
+0044: 1f 24 00 71  ; cmp w0, #9
+0048: 20 03 00 54  ; b.eq p9
+004c: 00 00 80 d2  ; ret0: movz x0, #0
+0050: c0 03 5f d6  ; ret
+0054: 20 00 80 d2  ; p0: movz x0, #1
+0058: c0 03 5f d6  ; ret
+005c: 40 01 80 d2  ; p1: movz x0, #10
+0060: c0 03 5f d6  ; ret
+0064: 80 0c 80 d2  ; p2: movz x0, #100
+0068: c0 03 5f d6  ; ret
+006c: 00 7d 80 d2  ; p3: movz x0, #1000
+0070: c0 03 5f d6  ; ret
+0074: 00 e2 84 d2  ; p4: movz x0, #10000
+0078: c0 03 5f d6  ; ret
+007c: 00 d4 90 52  ; p5: movz w0, #0x86a0
+0080: 20 00 a0 72  ; movk w0, #0x0001, lsl #16
+0084: c0 03 5f d6  ; ret
+0088: 00 48 88 52  ; p6: movz w0, #0x4240
+008c: e0 01 a0 72  ; movk w0, #0x000f, lsl #16
+0090: c0 03 5f d6  ; ret
+0094: 00 d0 92 52  ; p7: movz w0, #0x9680
+0098: 00 13 a0 72  ; movk w0, #0x0098, lsl #16
+009c: c0 03 5f d6  ; ret
+00a0: 00 20 9c 52  ; p8: movz w0, #0xe100
+00a4: a0 be a0 72  ; movk w0, #0x05f5, lsl #16
+00a8: c0 03 5f d6  ; ret
+00ac: 00 40 99 52  ; p9: movz w0, #0xca00
+00b0: 40 73 a7 72  ; movk w0, #0x3b9a, lsl #16
+00b4: c0 03 5f d6  ; ret

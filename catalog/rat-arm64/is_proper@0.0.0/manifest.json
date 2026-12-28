@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rat-arm64/is_proper",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:ffc057ca2c61b3a7cfc22ec0024ec19ed1ba62a8b3dd6fb0bd8e98ca8426f5d5",
+    "aarch64/proof-card.md": "sha256:b3085828cfaa3a198ec8d90b0a064776a444d8f6a75f5b5b794d520189007902",
+    "contract.json": "sha256:49bcc5419586178d3bd091893f1fba91c0599ebd87831117ae99c8dc1e01bdd3",
+    "intent.md": "sha256:3054a9837b8b8d68b819240eefc5b5d2599b938c7d81f2726ff0ff6bbc4c46e2",
+    "src/aarch64/is_proper.hex": "sha256:73eb170abc88bc221982941bc4645dc3e674b59af35a2fc903e0f4e72bdfe721",
+    "tests/public.json": "sha256:b6f451c967c5d1767fdd96601f21dc02fa3fdd2a0e6a1cb709097acb666f6ad2"
+  },
+  "bundle_digest": "sha256:0c2c0b1a38255dbd8b72a10043fa81e7c4c9c4ce06f9145045cebd4e5ef558ac",
+  "tests_digest": "sha256:374b43350619da1b944b6966ead92d2c99bde5df5c8eb8d16352077102c857b8"
+}
