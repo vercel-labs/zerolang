@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "v0",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "vn": 0
+      }
+    },
+    {
+      "name": "v3_client",
+      "params": {
+        "b0": 27
+      },
+      "returns": {
+        "vn": 3
+      }
+    },
+    {
+      "name": "v4_client",
+      "params": {
+        "b0": 35
+      },
+      "returns": {
+        "vn": 4
+      }
+    },
+    {
+      "name": "v7_max",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "vn": 7
+      }
+    }
+  ]
+}

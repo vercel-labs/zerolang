@@ -1,0 +1,14 @@
+; ntp/is_valid_client_req (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 48 and RFC 5905 NTPv3/v4 client packet (version 3..4, mode 3), else 0
+0000: 48 83 fe 30    ; cmp rsi, 48
+0004: 72 13          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 24 3f          ; and al, 0x3f
+000b: 3c 1b          ; cmp al, 0x1b
+000d: 74 04          ; je ret1
+000f: 3c 23          ; cmp al, 0x23
+0011: 75 06          ; jne ret0
+0013: b8 01 00 00 00 ; ret1: mov eax, 1
+0018: c3             ; ret
+0019: 31 c0          ; ret0: xor eax, eax
+001b: c3             ; ret

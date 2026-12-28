@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "li_0",
+      "params": {
+        "b0": 35
+      },
+      "returns": {
+        "li": 0
+      }
+    },
+    {
+      "name": "li_1",
+      "params": {
+        "b0": 99
+      },
+      "returns": {
+        "li": 1
+      }
+    },
+    {
+      "name": "li_2",
+      "params": {
+        "b0": 163
+      },
+      "returns": {
+        "li": 2
+      }
+    },
+    {
+      "name": "li_3",
+      "params": {
+        "b0": 227
+      },
+      "returns": {
+        "li": 3
+      }
+    }
+  ]
+}

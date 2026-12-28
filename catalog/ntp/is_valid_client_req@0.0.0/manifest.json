@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ntp/is_valid_client_req",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d311ad585035213b908145159408cac19c0c1094f9be73043fcf1db4bd147bdc",
+    "intent.md": "sha256:593d4f9d8047cbcdc132eea6a40f230b8d94ecedb0a6a042f3bf4c763bc8322c",
+    "tests/public.json": "sha256:b241ff747ed455f0300990f8ab3f610348a8c19a2d9ff7131d050a6e4137aaac",
+    "x86_64/code.hex": "sha256:d5d681edbb730eb9919e1481facb5e0d57d7f140d4e2f3f3a95bc68017514ed8",
+    "x86_64/convention.md": "sha256:80afc0537563aa35ea493c153a21db0f4e9dfe3d22160c9bb81f3ef86e6c7594",
+    "x86_64/proof-card.md": "sha256:b99a3ac9a376783ad42d0ef68a20235a8ebe9c9399f131876825101e8d0bb3ad"
+  },
+  "bundle_digest": "sha256:d41a72d121276a9a626fce6f937e1551ac858a84818877bb46af0a008571543b",
+  "tests_digest": "sha256:a2019a69198d8c4cfe72b617aa1a3753ef3badfe212bdebe21ba78d4e37a1abc"
+}

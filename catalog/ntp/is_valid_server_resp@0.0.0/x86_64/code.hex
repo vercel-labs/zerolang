@@ -1,0 +1,20 @@
+; ntp/is_valid_server_resp (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 48 and synchronized RFC 5905 NTPv3/v4 server response (leap != 3, ver 3..4, mode 4, stratum 1..15), else 0
+0000: 48 83 fe 30    ; cmp rsi, 48
+0004: 72 21          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c c0          ; cmp al, 0xc0
+000b: 73 1a          ; jae ret0
+000d: 24 3f          ; and al, 0x3f
+000f: 3c 1c          ; cmp al, 0x1c
+0011: 74 04          ; je chk_st
+0013: 3c 24          ; cmp al, 0x24
+0015: 75 10          ; jne ret0
+0017: 0f b6 47 01    ; chk_st: movzx eax, byte ptr [rdi + 1]
+001b: 2c 01          ; sub al, 1
+001d: 3c 0e          ; cmp al, 14
+001f: 77 06          ; ja ret0
+0021: b8 01 00 00 00 ; mov eax, 1
+0026: c3             ; ret
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret

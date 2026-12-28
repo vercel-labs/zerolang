@@ -1,0 +1,20 @@
+; ntp-arm64/is_valid_server_resp (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 48 and synchronized RFC 5905 NTPv3/v4 server response (leap != 3, ver 3..4, mode 4, stratum 1..15), else 0
+0000: 3f c0 00 f1  ; cmp x1, #48
+0004: e3 01 00 54  ; b.lo ret0
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f 00 03 71  ; cmp w2, #0xc0
+0010: 82 01 00 54  ; b.hs ret0
+0014: 42 14 00 12  ; and w2, w2, #0x3f
+0018: 5f 70 00 71  ; cmp w2, #0x1c
+001c: 60 00 00 54  ; b.eq chk_st
+0020: 5f 90 00 71  ; cmp w2, #0x24
+0024: e1 00 00 54  ; b.ne ret0
+0028: 02 04 40 39  ; chk_st: ldrb w2, [x0, #1]
+002c: 42 04 00 51  ; sub w2, w2, #1
+0030: 5f 38 00 71  ; cmp w2, #14
+0034: 68 00 00 54  ; b.hi ret0
+0038: 20 00 80 d2  ; movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; ret0: movz x0, #0
+0044: c0 03 5f d6  ; ret

@@ -1,0 +1,4 @@
+; ntp-arm64/mode_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 3-bit RFC 5905 §7.3 NTP Association Mode (b0 & 7)
+0000: 00 08 00 12  ; and w0, w0, #7
+0004: c0 03 5f d6  ; ret

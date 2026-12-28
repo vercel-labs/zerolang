@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ntp-arm64/stratum_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b05282078f5e3b07daf6b7adc47a5b140723c424f74cdcc6e26e5d261042185e",
+    "aarch64/proof-card.md": "sha256:e7e725bb49e40c937d3011ea4067d67fbed5555bfcfdf424576888e408b782b9",
+    "contract.json": "sha256:ac9510b341dc264aefb4ffc52befa585a30a8496e1a72bda9cc1c3d50eb70b95",
+    "intent.md": "sha256:973b33d28ba38353d604a07502307b57f7f95bc1a73a45cd8648933b557c6e4b",
+    "src/aarch64/stratum_kind.hex": "sha256:94a55a9cffdfe7f1423e6594ab96a1ef879553ae7867708fb5360fd47ff31a02",
+    "tests/public.json": "sha256:25804eb475061ddd1f9f550743c667475961f94c8367ac27e3b8e315e6e412a1"
+  },
+  "bundle_digest": "sha256:7d5e646e4e4d00d388f8629add6839eac16c8a76fcfc0bd4d8595147eab5e926",
+  "tests_digest": "sha256:0472068886a3ab1bf90ddf1b64da2243c469fbbcc3d01ea4af93eeac1438c651"
+}
