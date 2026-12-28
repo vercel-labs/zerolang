@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_reserved",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "0f_reserved",
+      "params": {
+        "b0": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "connect_10",
+      "params": {
+        "b0": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "auth_f0",
+      "params": {
+        "b0": 240
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}

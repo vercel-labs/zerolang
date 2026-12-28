@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "reserved_type_0",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "connect_ok",
+      "params": {
+        "b0": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "connect_bad_flag",
+      "params": {
+        "b0": 17
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "publish_qos0_retain",
+      "params": {
+        "b0": 49
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "publish_qos0_dup_rejected",
+      "params": {
+        "b0": 56
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "publish_qos1_dup_ok",
+      "params": {
+        "b0": 58
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "publish_qos3_rejected",
+      "params": {
+        "b0": 54
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "pubrel_0x62_ok",
+      "params": {
+        "b0": 98
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "subscribe_0x82_ok",
+      "params": {
+        "b0": 130
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "subscribe_0x80_bad",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "unsubscribe_0xa2_ok",
+      "params": {
+        "b0": 162
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pingreq_0xc0_ok",
+      "params": {
+        "b0": 192
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+; mqtt/packet_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 1 if MQTT control packet type (b0 >> 4) is defined (1..15, excluding reserved 0), else 0
+0000: 83 ff 10       ; cmp edi, 0x10
+0003: 72 06          ; jb ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

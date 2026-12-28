@@ -1,0 +1,35 @@
+; mqtt/fixed_flags_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 1 if MQTT v5.0 §2.1.3 fixed-header flags match packet type (PUBLISH QoS!=3 & DUP=0 when QoS=0; PUBREL/SUB/UNSUB=0x02; others=0x00), else 0
+0000: 89 f8          ; mov eax, edi
+0002: c1 e8 04       ; shr eax, 4
+0005: 85 c0          ; test eax, eax
+0007: 74 42          ; jz ret0
+0009: 89 fa          ; mov edx, edi
+000b: 83 e2 0f       ; and edx, 15
+000e: 83 f8 03       ; cmp eax, 3
+0011: 74 1c          ; je chk_pub
+0013: 83 f8 06       ; cmp eax, 6
+0016: 74 10          ; je chk_f2
+0018: 83 f8 08       ; cmp eax, 8
+001b: 74 0b          ; je chk_f2
+001d: 83 f8 0a       ; cmp eax, 10
+0020: 74 06          ; je chk_f2
+0022: 85 d2          ; test edx, edx
+0024: 74 1f          ; jz ret1
+0026: eb 23          ; jmp ret0
+0028: 83 fa 02       ; chk_f2: cmp edx, 2
+002b: 74 18          ; je ret1
+002d: eb 1c          ; jmp ret0
+002f: 89 d0          ; chk_pub: mov eax, edx
+0031: c1 e8 01       ; shr eax, 1
+0034: 83 e0 03       ; and eax, 3
+0037: 83 f8 03       ; cmp eax, 3
+003a: 74 0f          ; je ret0
+003c: 85 c0          ; test eax, eax
+003e: 75 05          ; jnz ret1
+0040: f6 c2 08       ; test dl, 8
+0043: 75 06          ; jnz ret0
+0045: b8 01 00 00 00 ; ret1: mov eax, 1
+004a: c3             ; ret
+004b: 31 c0          ; ret0: xor eax, eax
+004d: c3             ; ret

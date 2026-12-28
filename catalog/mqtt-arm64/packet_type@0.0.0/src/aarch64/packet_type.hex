@@ -1,0 +1,6 @@
+; mqtt-arm64/packet_type (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 4-bit MQTT control packet type (b0 >> 4, 0..15)
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 10 40 0b  ; add w0, w1, w0, lsr #4
+0008: 00 0c 00 12  ; and w0, w0, #15
+000c: c0 03 5f d6  ; ret
