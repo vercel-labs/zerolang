@@ -1,0 +1,4 @@
+; cbor-arm64/addl_info (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ib (0..255) -> x0 = 5-bit RFC 8949 §3 CBOR additional information (ib & 0x1f, 0..31)
+0000: 00 10 40 92  ; and x0, x0, #0x1f
+0004: c0 03 5f d6  ; ret

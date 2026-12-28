@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cbor/arg_extra_bytes",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:edd393fa52a5c90ea1ac4bac82d26f4f3b803bb64dc9ae9e024af6a4f2975ece",
+    "intent.md": "sha256:0793a07f9ad6e43dd655c18dd58fde86ee54ea8e8f07fcd5ff923e6476f3666a",
+    "tests/public.json": "sha256:6b1300ebfcf7d793e3eddce071b595294effe7743e70363db9ab66bca066ae21",
+    "x86_64/code.hex": "sha256:4daffbac64fb3e353db4aaffaf3a3477caeeef198b7be1a442d5bd11119bb5b3",
+    "x86_64/convention.md": "sha256:3d13ecd71a78eab3afcba1b4b395d977de6b20cd0bd619d46f5e10cbb0c57fa1",
+    "x86_64/proof-card.md": "sha256:0bfb76cc9a1e7d4cc4bf0968d9561081af82b003372bbb122a624a3ff25176ee"
+  },
+  "bundle_digest": "sha256:4e807f67bcadf4e79afa961a217f4b2ada30e2c2ace4e04bbb8d3ed86b882284",
+  "tests_digest": "sha256:f8043ea558a3f095c53d66a48e901ee0193f2043b58fde4122da64016e34493b"
+}

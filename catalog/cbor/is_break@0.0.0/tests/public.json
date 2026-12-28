@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "break_ff",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "is_brk": 1
+      }
+    },
+    {
+      "name": "fe_no",
+      "params": {
+        "ib": 254
+      },
+      "returns": {
+        "is_brk": 0
+      }
+    },
+    {
+      "name": "indef_map_no",
+      "params": {
+        "ib": 191
+      },
+      "returns": {
+        "is_brk": 0
+      }
+    },
+    {
+      "name": "zero_no",
+      "params": {
+        "ib": 0
+      },
+      "returns": {
+        "is_brk": 0
+      }
+    }
+  ]
+}

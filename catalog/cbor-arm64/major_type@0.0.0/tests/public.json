@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "uint_0",
+      "params": {
+        "ib": 0
+      },
+      "returns": {
+        "mt": 0
+      }
+    },
+    {
+      "name": "nint_1",
+      "params": {
+        "ib": 56
+      },
+      "returns": {
+        "mt": 1
+      }
+    },
+    {
+      "name": "bstr_2",
+      "params": {
+        "ib": 95
+      },
+      "returns": {
+        "mt": 2
+      }
+    },
+    {
+      "name": "tstr_3",
+      "params": {
+        "ib": 101
+      },
+      "returns": {
+        "mt": 3
+      }
+    },
+    {
+      "name": "array_4",
+      "params": {
+        "ib": 131
+      },
+      "returns": {
+        "mt": 4
+      }
+    },
+    {
+      "name": "map_5",
+      "params": {
+        "ib": 162
+      },
+      "returns": {
+        "mt": 5
+      }
+    },
+    {
+      "name": "tag_6",
+      "params": {
+        "ib": 193
+      },
+      "returns": {
+        "mt": 6
+      }
+    },
+    {
+      "name": "simple_7",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "mt": 7
+      }
+    }
+  ]
+}
