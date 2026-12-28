@@ -149,6 +149,7 @@ export type WasmTraceOptions = {
   fixtureDir?: string | null;
   outputDir?: string | null;
   wasiGrants?: readonly WasiCapabilityGrant[];
+  allowRuntimeWasi?: boolean;
   wasiTestSeed?: number | null;
   wasiClockStartNs?: bigint | null;
   stdoutCap?: number;
@@ -699,6 +700,7 @@ export function traceWasmModule(
     outputDir: options.outputDir ?? null,
     grants: options.wasiGrants,
     allowTraceRuntimeImports: true,
+    allowFuzzRuntimeImports: options.allowRuntimeWasi === true,
     testSeed: options.wasiTestSeed ?? null,
     clockStartNs: options.wasiClockStartNs ?? null,
     stdoutCap: options.stdoutCap,

@@ -2619,6 +2619,7 @@ function traceWasmCommand(args: readonly string[]): number {
   let outputDir: string | null = null;
   const wasiGrants: WasiCapabilityGrant[] = [];
   const wasiArgv: string[] = [];
+  let allowRuntimeWasi = false;
   let wasiTestSeed: number | null = null;
   const wasmFeatureArgs: string[] = [];
 
@@ -2633,6 +2634,8 @@ function traceWasmCommand(args: readonly string[]): number {
       continue;
     } else if (flag === "--no-memory-events") {
       recordMemoryEvents = false;
+    } else if (flag === "--allow-runtime-wasi") {
+      allowRuntimeWasi = true;
     } else if (flag === "--workers") {
       const v = takeVal();
       if (v === null) return usageError("trace: --workers requires an integer");
@@ -2980,6 +2983,7 @@ function traceWasmCommand(args: readonly string[]): number {
     fixtureDir,
     outputDir,
     wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
+    allowRuntimeWasi,
     argv: wasiArgv.length > 0 ? ["program", ...wasiArgv] : undefined,
     wasiTestSeed,
     features: wasmFeatures,
