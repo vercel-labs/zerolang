@@ -2025,6 +2025,24 @@ static int write_id_map(uid_t uid, gid_t gid) {
   return 0;
 }
 
+/* Probe whether unprivileged CLONE_NEWUSER + uid/gid map works without mutating the caller's
+ * namespace (prevents entering an AppArmor-restricted unmapped userns where unshare succeeds but
+ * uid_map fails and execveat(memfd) subsequently returns EACCES). */
+static int probe_userns_idmap_usable(uid_t uid, gid_t gid) {
+  pid_t p = fork();
+  if (p < 0) return 0;
+  if (p == 0) {
+    if (syscall(SYS_unshare, (unsigned long)(CLONE_NEWUSER | CLONE_NEWNS)) != 0) _exit(1);
+    if (write_id_map(uid, gid) != 0) _exit(1);
+    _exit(0);
+  }
+  int st = 0;
+  while (waitpid(p, &st, 0) < 0) {
+    if (errno != EINTR) return 0;
+  }
+  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
 static int copy_output_dir_fd(int src_fd, int dst_fd, uint64_t *bytes_left, uint64_t *inodes_left, int depth,
                               uint64_t export_deadline, char *err_detail, size_t err_size) {
   int dup_fd = dup(src_fd);
@@ -6357,6 +6375,22 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #ifdef SYS_utimes
       || nr == SYS_utimes
 #endif
+#ifdef SYS_truncate
+      || nr == SYS_truncate
+#endif
+#ifdef SYS_getxattr
+      || nr == SYS_getxattr || nr == SYS_lgetxattr || nr == SYS_listxattr || nr == SYS_llistxattr
+      || nr == SYS_setxattr || nr == SYS_lsetxattr || nr == SYS_removexattr || nr == SYS_lremovexattr
+#endif
+#ifdef SYS_inotify_add_watch
+      || nr == SYS_inotify_add_watch
+#endif
+#ifdef SYS_fanotify_mark
+      || nr == SYS_fanotify_mark
+#endif
+#ifdef SYS_name_to_handle_at
+      || nr == SYS_name_to_handle_at || nr == SYS_open_by_handle_at
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
   }
@@ -6511,7 +6545,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 2;
     }
   }
-#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access) || defined(SYS_statfs) || defined(SYS_statfs64)
   if (0
 #ifdef SYS_stat
       || nr == SYS_stat
@@ -6524,6 +6558,12 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #endif
 #ifdef SYS_access
       || nr == SYS_access
+#endif
+#ifdef SYS_statfs
+      || nr == SYS_statfs
+#endif
+#ifdef SYS_statfs64
+      || nr == SYS_statfs64
 #endif
   ) {
     if (ns_tid_count > 1) return 0;
@@ -7677,15 +7717,13 @@ int main(int argc, char **argv) {
   int split_pid_ns = net_cfg.mode == GUEST_NET_LOOPBACK_PORT;
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
                            (split_pid_ns ? 0UL : (unsigned long)CLONE_NEWPID);
-  /* When --allow-no-namespaces is passed in dynamic-pie mode on kernels with Landlock (such as
-   * Ubuntu 24.04/26.04 where AppArmor allows unshare(CLONE_NEWUSER) but denies uid_map/execveat
-   * inside unprivileged userns), skip unshare and rely on Landlock RO-lib isolation instead of
-   * entering an unmapped userns where execveat(memfd) fails with EACCES. */
+  /* Keep userns + RO chroot whenever unprivileged userns + uid_map actually works (even when
+   * Landlock is also available). Under --allow-no-namespaces on hosts where AppArmor allows
+   * unshare(CLONE_NEWUSER) but denies uid_map/execveat(memfd), skip unshare and rely on Landlock
+   * + ptrace path confinement instead of entering an unmapped userns. */
   int is_dyn_pie = elf_mode_dynamic_pie;
-  int dyn_landlock_avail =
-      is_dyn_pie &&
-      syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 1;
-  int want_ns = require_namespaces || net_cfg.mode != GUEST_NET_NONE || !is_dyn_pie || !dyn_landlock_avail;
+  int want_ns = require_namespaces || net_cfg.mode != GUEST_NET_NONE || !is_dyn_pie ||
+                probe_userns_idmap_usable(orig_uid, orig_gid);
   long ns = want_ns ? syscall(SYS_unshare, ns_flags) : -1;
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {

@@ -998,7 +998,7 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
   const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-ipc-"));
   try {
     const customAllow =
-      "read,write,openat,close,lseek,fstat,newfstatat,statx,access,faccessat,readlink,readlinkat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,pread64,futex,sched_getaffinity,socketpair,sendmsg,exit,exit_group";
+      "read,write,openat,close,lseek,fstat,newfstatat,statx,statfs,access,faccessat,readlink,readlinkat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,pread64,futex,sched_getaffinity,socketpair,sendmsg,exit,exit_group";
     const hostSecretPath = join(dir, "host_secret.txt");
     const hostSockPath = join(dir, "host.sock");
     writeFileSync(hostSecretPath, "HOST_SECRET_DO_NOT_READ\n", "utf8");
@@ -1103,16 +1103,23 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
       streamOkSrc,
       [
         "#define _GNU_SOURCE",
+        "#include <errno.h>",
         "#include <fcntl.h>",
         "#include <pthread.h>",
         "#include <stdio.h>",
         "#include <string.h>",
         "#include <sys/socket.h>",
+        "#include <sys/vfs.h>",
         "#include <unistd.h>",
         "int main(int argc, char **argv) {",
         "  (void)argc;",
         "  int fd = open(argv[1], O_RDONLY);",
         "  if (fd >= 0) { close(fd); return 99; }",
+        "  struct statfs sfs;",
+        "  errno = 0;",
+        "  if (statfs(argv[1], &sfs) == 0 || errno != EACCES) return 97;",
+        "  errno = 0;",
+        "  if (statfs(\"/tmp\", &sfs) == 0 || errno != EACCES) return 96;",
         "  int envfd = open(\"/proc/self/environ\", O_RDONLY);",
         "  if (envfd >= 0) { close(envfd); return 98; }",
         "  int ufd = open(\"/dev/urandom\", O_RDONLY);",

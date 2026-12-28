@@ -493,6 +493,21 @@ static int write_id_map(uid_t uid, gid_t gid) {
   return 0;
 }
 
+static int probe_userns_idmap_usable(uid_t uid, gid_t gid) {
+  pid_t p = fork();
+  if (p < 0) return 0;
+  if (p == 0) {
+    if (syscall(SYS_unshare, (unsigned long)(CLONE_NEWUSER | CLONE_NEWNS)) != 0) _exit(1);
+    if (write_id_map(uid, gid) != 0) _exit(1);
+    _exit(0);
+  }
+  int st = 0;
+  while (waitpid(p, &st, 0) < 0) {
+    if (errno != EINTR) return 0;
+  }
+  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
 /* Fail-closed Landlock deny-all: refuses execution if the kernel lacks Landlock (abi < 1)
  * OR if ruleset creation/restriction fails, matching guest-exec.c's strict isolation rule. */
 static int install_strict_landlock_deny_all(void) {
@@ -1523,6 +1538,22 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #ifdef SYS_utimes
       || nr == SYS_utimes
 #endif
+#ifdef SYS_truncate
+      || nr == SYS_truncate
+#endif
+#ifdef SYS_getxattr
+      || nr == SYS_getxattr || nr == SYS_lgetxattr || nr == SYS_listxattr || nr == SYS_llistxattr
+      || nr == SYS_setxattr || nr == SYS_lsetxattr || nr == SYS_removexattr || nr == SYS_lremovexattr
+#endif
+#ifdef SYS_inotify_add_watch
+      || nr == SYS_inotify_add_watch
+#endif
+#ifdef SYS_fanotify_mark
+      || nr == SYS_fanotify_mark
+#endif
+#ifdef SYS_name_to_handle_at
+      || nr == SYS_name_to_handle_at || nr == SYS_open_by_handle_at
+#endif
       || nr == SYS_kexec_load || nr == SYS_init_module || nr == SYS_reboot) {
     return 0;
   }
@@ -1670,7 +1701,7 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 2;
     }
   }
-#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
+#if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access) || defined(SYS_statfs) || defined(SYS_statfs64)
   if (0
 #ifdef SYS_stat
       || nr == SYS_stat
@@ -1683,6 +1714,12 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #endif
 #ifdef SYS_access
       || nr == SYS_access
+#endif
+#ifdef SYS_statfs
+      || nr == SYS_statfs
+#endif
+#ifdef SYS_statfs64
+      || nr == SYS_statfs64
 #endif
   ) {
     if (ns_tid_count > 1) return 0;
@@ -1991,13 +2028,12 @@ int main(int argc, char **argv) {
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
-  /* When --allow-no-namespaces is passed, avoid entering an AppArmor-restricted unmapped userns
-   * (where unshare succeeds but uid_map/execveat(memfd) fail with EACCES). In dynamic-pie mode on
-   * kernels without Landlock, still attempt unshare so RO chroot isolation can succeed. */
-  int dyn_landlock_avail =
-      dynamic_pie_mode &&
-      syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 1;
-  int want_ns = (!allow_no_namespaces || needs_net || (dynamic_pie_mode && !dyn_landlock_avail));
+  /* Keep userns + RO chroot whenever unprivileged userns + uid_map actually works (even when
+   * Landlock is also available). Under --allow-no-namespaces on hosts where AppArmor allows
+   * unshare(CLONE_NEWUSER) but denies uid_map/execveat(memfd), skip unshare and rely on Landlock
+   * + ptrace path confinement instead of entering an unmapped userns. */
+  int want_ns = (!allow_no_namespaces || needs_net ||
+                 (dynamic_pie_mode && probe_userns_idmap_usable(orig_uid, orig_gid)));
   int namespaces = want_ns ? (syscall(SYS_unshare, ns_flags) == 0) : 0;
   int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
   if (!namespaces && !allow_no_namespaces) {
