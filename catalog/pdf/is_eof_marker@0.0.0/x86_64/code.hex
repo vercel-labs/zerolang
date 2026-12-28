@@ -1,0 +1,14 @@
+; pdf/is_eof_marker (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 5 and buf[0..5] == "%%EOF" (ISO 32000-1 §7.5.5), else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 17          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 25 25 45 4f ; cmp eax, 0x4f452525
+000d: 75 0e          ; jne ret0
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 3c 46          ; cmp al, 0x46
+0015: 75 06          ; jne ret0
+0017: b8 01 00 00 00 ; mov eax, 1
+001c: c3             ; ret
+001d: 31 c0          ; ret0: xor eax, eax
+001f: c3             ; ret

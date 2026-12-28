@@ -1,0 +1,38 @@
+; pdf/is_regular (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if ISO 32000-1 §7.2.2 PDF regular character (neither whitespace nor delimiter), else 0
+0000: 85 ff          ; test edi, edi
+0002: 74 51          ; jz ret0
+0004: 83 ff 20       ; cmp edi, 0x20
+0007: 74 4c          ; je ret0
+0009: 83 ff 09       ; cmp edi, 0x09
+000c: 74 47          ; je ret0
+000e: 83 ff 0a       ; cmp edi, 0x0a
+0011: 74 42          ; je ret0
+0013: 83 ff 0c       ; cmp edi, 0x0c
+0016: 74 3d          ; je ret0
+0018: 83 ff 0d       ; cmp edi, 0x0d
+001b: 74 38          ; je ret0
+001d: 83 ff 28       ; cmp edi, 0x28
+0020: 74 33          ; je ret0
+0022: 83 ff 29       ; cmp edi, 0x29
+0025: 74 2e          ; je ret0
+0027: 83 ff 3c       ; cmp edi, 0x3c
+002a: 74 29          ; je ret0
+002c: 83 ff 3e       ; cmp edi, 0x3e
+002f: 74 24          ; je ret0
+0031: 83 ff 5b       ; cmp edi, 0x5b
+0034: 74 1f          ; je ret0
+0036: 83 ff 5d       ; cmp edi, 0x5d
+0039: 74 1a          ; je ret0
+003b: 83 ff 7b       ; cmp edi, 0x7b
+003e: 74 15          ; je ret0
+0040: 83 ff 7d       ; cmp edi, 0x7d
+0043: 74 10          ; je ret0
+0045: 83 ff 2f       ; cmp edi, 0x2f
+0048: 74 0b          ; je ret0
+004a: 83 ff 25       ; cmp edi, 0x25
+004d: 74 06          ; je ret0
+004f: b8 01 00 00 00 ; mov eax, 1
+0054: c3             ; ret
+0055: 31 c0          ; ret0: xor eax, eax
+0057: c3             ; ret

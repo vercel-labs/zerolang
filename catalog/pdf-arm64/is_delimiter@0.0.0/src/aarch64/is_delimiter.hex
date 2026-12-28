@@ -1,0 +1,26 @@
+; pdf-arm64/is_delimiter (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if ISO 32000-1 §7.2.2 Table 2 PDF delimiter (()<>[]{}/%), else 0
+0000: 1f a0 00 71  ; cmp w0, #0x28
+0004: a0 02 00 54  ; b.eq ret1
+0008: 1f a4 00 71  ; cmp w0, #0x29
+000c: 60 02 00 54  ; b.eq ret1
+0010: 1f f0 00 71  ; cmp w0, #0x3c
+0014: 20 02 00 54  ; b.eq ret1
+0018: 1f f8 00 71  ; cmp w0, #0x3e
+001c: e0 01 00 54  ; b.eq ret1
+0020: 1f 6c 01 71  ; cmp w0, #0x5b
+0024: a0 01 00 54  ; b.eq ret1
+0028: 1f 74 01 71  ; cmp w0, #0x5d
+002c: 60 01 00 54  ; b.eq ret1
+0030: 1f ec 01 71  ; cmp w0, #0x7b
+0034: 20 01 00 54  ; b.eq ret1
+0038: 1f f4 01 71  ; cmp w0, #0x7d
+003c: e0 00 00 54  ; b.eq ret1
+0040: 1f bc 00 71  ; cmp w0, #0x2f
+0044: a0 00 00 54  ; b.eq ret1
+0048: 1f 94 00 71  ; cmp w0, #0x25
+004c: 60 00 00 54  ; b.eq ret1
+0050: 00 00 80 d2  ; movz x0, #0
+0054: c0 03 5f d6  ; ret
+0058: 20 00 80 d2  ; ret1: movz x0, #1
+005c: c0 03 5f d6  ; ret
