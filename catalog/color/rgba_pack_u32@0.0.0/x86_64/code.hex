@@ -1,0 +1,12 @@
+; color/rgba_pack_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = r (0..255), rsi = g (0..255), rdx = b (0..255), rcx = a (0..255) -> rax = 0xAARRGGBB u32
+0000: 89 c8       ; mov eax, ecx
+0002: c1 e0 18    ; shl eax, 24
+0005: 41 89 f8    ; mov r8d, edi
+0008: 41 c1 e0 10 ; shl r8d, 16
+000c: 44 09 c0    ; or eax, r8d
+000f: 41 89 f0    ; mov r8d, esi
+0012: 41 c1 e0 08 ; shl r8d, 8
+0016: 44 09 c0    ; or eax, r8d
+0019: 09 d0       ; or eax, edx
+001b: c3          ; ret

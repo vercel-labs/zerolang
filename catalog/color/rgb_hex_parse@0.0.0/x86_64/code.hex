@@ -1,0 +1,37 @@
+; color/rgb_hex_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = packed 0x00RRGGBB (0..0xffffff) for CSS #RGB or #RRGGBB, or -1 if invalid
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 74 06          ; je len_ok
+0006: 48 83 fe 07    ; cmp rsi, 7
+000a: 75 4e          ; jne fail
+000c: 0f b6 07       ; len_ok: movzx eax, byte ptr [rdi]
+000f: 3c 23          ; cmp al, 0x23
+0011: 75 47          ; jne fail
+0013: 31 c9          ; xor ecx, ecx
+0015: ff c1          ; inc ecx
+0017: 45 31 c0       ; xor r8d, r8d
+001a: 48 39 f1       ; loop: cmp rcx, rsi
+001d: 73 32          ; jae done
+001f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0023: 8d 50 d0       ; lea edx, [rax - 0x30]
+0026: 83 fa 09       ; cmp edx, 9
+0029: 76 0d          ; jbe got_nib
+002b: 83 c8 20       ; or eax, 0x20
+002e: 83 e8 61       ; sub eax, 0x61
+0031: 3c 05          ; cmp al, 5
+0033: 77 25          ; ja fail
+0035: 8d 50 0a       ; lea edx, [rax + 10]
+0038: 41 c1 e0 04    ; got_nib: shl r8d, 4
+003c: 41 09 d0       ; or r8d, edx
+003f: 48 83 fe 04    ; cmp rsi, 4
+0043: 75 07          ; jne next
+0045: 41 c1 e0 04    ; shl r8d, 4
+0049: 41 09 d0       ; or r8d, edx
+004c: 48 ff c1       ; next: inc rcx
+004f: eb c9          ; jmp loop
+0051: 44 89 c0       ; done: mov eax, r8d
+0054: 25 ff ff ff 00 ; and eax, 0xffffff
+0059: c3             ; ret
+005a: 31 c0          ; fail: xor eax, eax
+005c: 48 ff c8       ; dec rax
+005f: c3             ; ret

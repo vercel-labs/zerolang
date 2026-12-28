@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "utf8/next_boundary_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6e53336e2de20040985dbc186660b0914df997f4a12e32feffcc2f500371e908",
+    "intent.md": "sha256:9e3b843583bd52bdc694cd1c1b97eb6e4c691bc5f77363c0531f69c9a998c036",
+    "tests/public.json": "sha256:85d3de8556dce1cf001f08852ff3e0b8fa3844de9cab8f797e83530b8eb08dbe",
+    "x86_64/code.hex": "sha256:c3799bc474c5769aa1e35a42f7e6c342651a7e14c0dd37d5ea573ff752c0e2b7",
+    "x86_64/convention.md": "sha256:3f9fbe90fd74cfb28a77e4e242206e91879d17e0ff50c340484c1c5d948b1492",
+    "x86_64/proof-card.md": "sha256:88836ffcbd2c5b0cda5beffdc08394bc6649deaad910f8840d9294d94b5451c4"
+  },
+  "bundle_digest": "sha256:50b332f622752f0c256c245272d6c1262a6a883ef8d3835872ec9983358814c8",
+  "tests_digest": "sha256:024d340c9d401b47f9598fa4b76d8aae345f1ff5ae28450cc649ec3d0693a571"
+}

@@ -1,0 +1,35 @@
+; yaml/block_seq_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = byte offset of YAML block sequence item content after SP* '-' (EOF|CR|LF|(SP|HTAB)+), or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; ws1: cmp rax, rsi
+0005: 73 4a                ; jae fail
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 20             ; cmp ecx, 0x20
+000e: 75 05                ; jne chk_dash
+0010: 48 ff c0             ; inc rax
+0013: eb ed                ; jmp ws1
+0015: 83 f9 2d             ; chk_dash: cmp ecx, 0x2d
+0018: 75 37                ; jne fail
+001a: 48 ff c0             ; inc rax
+001d: 48 39 f0             ; cmp rax, rsi
+0020: 73 2e                ; jae done
+0022: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0026: 83 f9 0a             ; cmp ecx, 0x0a
+0029: 74 25                ; je done
+002b: 83 f9 0d             ; cmp ecx, 0x0d
+002e: 74 20                ; je done
+0030: 83 f9 20             ; cmp ecx, 0x20
+0033: 74 05                ; je ws2
+0035: 83 f9 09             ; cmp ecx, 0x09
+0038: 75 17                ; jne fail
+003a: 48 ff c0             ; ws2: inc rax
+003d: 48 39 f0             ; cmp rax, rsi
+0040: 73 0e                ; jae done
+0042: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0046: 83 f9 20             ; cmp ecx, 0x20
+0049: 74 ef                ; je ws2
+004b: 83 f9 09             ; cmp ecx, 0x09
+004e: 74 ea                ; je ws2
+0050: c3                   ; done: ret
+0051: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0058: c3                   ; ret

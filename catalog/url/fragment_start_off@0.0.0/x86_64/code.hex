@@ -1,0 +1,15 @@
+; url/fragment_start_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = uri, rsi = len -> rax = byte offset of first '#' starting RFC 3986 §3.5 fragment, or -1 if absent
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; loop: cmp rcx, rsi
+0005: 73 10       ; jae fail
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 23       ; cmp al, 0x23
+000d: 74 05       ; je done
+000f: 48 ff c1    ; inc rcx
+0012: eb ee       ; jmp loop
+0014: 89 c8       ; done: mov eax, ecx
+0016: c3          ; ret
+0017: 31 c0       ; fail: xor eax, eax
+0019: 48 ff c8    ; dec rax
+001c: c3          ; ret

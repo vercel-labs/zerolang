@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "pure_ascii",
+      "buffers": {
+        "buf": "616263646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "start_non_ascii",
+      "buffers": {
+        "buf": "e282ac3130"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "middle_non_ascii",
+      "buffers": {
+        "buf": "636166c3a921"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "del_then_80",
+      "buffers": {
+        "buf": "61627f80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 3
+      }
+    }
+  ]
+}

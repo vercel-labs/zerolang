@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "rgb": -1
+      }
+    },
+    {
+      "name": "short_black",
+      "buffers": {
+        "buf": "23303030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "rgb": 0
+      }
+    },
+    {
+      "name": "short_white",
+      "buffers": {
+        "buf": "23666666"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "rgb": 16777215
+      }
+    },
+    {
+      "name": "short_mixed",
+      "buffers": {
+        "buf": "23663041"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "rgb": 16711850
+      }
+    },
+    {
+      "name": "full_mixed",
+      "buffers": {
+        "buf": "23316132423363"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rgb": 1715004
+      }
+    },
+    {
+      "name": "full_black",
+      "buffers": {
+        "buf": "23303030303030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rgb": 0
+      }
+    },
+    {
+      "name": "full_white",
+      "buffers": {
+        "buf": "23464646464646"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rgb": 16777215
+      }
+    },
+    {
+      "name": "rgba4_rejected",
+      "buffers": {
+        "buf": "2366306138"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "rgb": -1
+      }
+    },
+    {
+      "name": "no_hash_rejected",
+      "buffers": {
+        "buf": "316132623363"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "rgb": -1
+      }
+    },
+    {
+      "name": "bad_hex_rejected",
+      "buffers": {
+        "buf": "23313233673536"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rgb": -1
+      }
+    }
+  ]
+}

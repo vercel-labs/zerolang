@@ -1,0 +1,47 @@
+; md-arm64/code_fence_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = CommonMark §4.5 opening code fence length (>= 3 '`' or '~' after 0..3 SP, no '`' in backtick info string), or 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; sp_loop: cmp x2, x1
+0008: 22 05 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: a1 00 00 54  ; b.ne chk_fc
+0018: 42 04 00 91  ; add x2, x2, #1
+001c: 5f 10 00 f1  ; cmp x2, #4
+0020: 62 04 00 54  ; b.hs ret_zero
+0024: f8 ff ff 17  ; b sp_loop
+0028: 7f 80 01 71  ; chk_fc: cmp w3, #0x60
+002c: 60 00 00 54  ; b.eq fc_ok
+0030: 7f f8 01 71  ; cmp w3, #0x7e
+0034: c1 03 00 54  ; b.ne ret_zero
+0038: e5 03 03 aa  ; fc_ok: mov x5, x3
+003c: 04 00 80 d2  ; movz x4, #0
+0040: 5f 00 01 eb  ; f_loop: cmp x2, x1
+0044: e2 00 00 54  ; b.hs chk_min
+0048: 03 68 62 38  ; ldrb w3, [x0, x2]
+004c: 7f 00 05 6b  ; cmp w3, w5
+0050: 81 00 00 54  ; b.ne chk_min
+0054: 84 04 00 91  ; add x4, x4, #1
+0058: 42 04 00 91  ; add x2, x2, #1
+005c: f9 ff ff 17  ; b f_loop
+0060: 9f 0c 00 f1  ; chk_min: cmp x4, #3
+0064: 43 02 00 54  ; b.lo ret_zero
+0068: bf 80 01 71  ; cmp w5, #0x60
+006c: 81 01 00 54  ; b.ne ok
+0070: 5f 00 01 eb  ; info_loop: cmp x2, x1
+0074: 42 01 00 54  ; b.hs ok
+0078: 03 68 62 38  ; ldrb w3, [x0, x2]
+007c: 7f 80 01 71  ; cmp w3, #0x60
+0080: 60 01 00 54  ; b.eq ret_zero
+0084: 7f 28 00 71  ; cmp w3, #0x0a
+0088: a0 00 00 54  ; b.eq ok
+008c: 7f 34 00 71  ; cmp w3, #0x0d
+0090: 60 00 00 54  ; b.eq ok
+0094: 42 04 00 91  ; add x2, x2, #1
+0098: f6 ff ff 17  ; b info_loop
+009c: 9f 04 40 f1  ; ok: cmp x4, #0x1000
+00a0: 68 00 00 54  ; b.hi ret_zero
+00a4: e0 03 04 aa  ; mov x0, x4
+00a8: c0 03 5f d6  ; ret
+00ac: 00 00 80 d2  ; ret_zero: movz x0, #0
+00b0: c0 03 5f d6  ; ret

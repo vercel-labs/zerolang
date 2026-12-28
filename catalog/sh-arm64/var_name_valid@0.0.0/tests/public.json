@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "name": ""
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "upper_var",
+      "buffers": {
+        "name": "50415448"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscore_digits",
+      "buffers": {
+        "name": "5f6d795f7661725f32"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "single_underscore",
+      "buffers": {
+        "name": "5f"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "digit_start_rejected",
+      "buffers": {
+        "name": "31564152"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "hyphen_rejected",
+      "buffers": {
+        "name": "4d592d564152"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "eq_rejected",
+      "buffers": {
+        "name": "413d31"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "dollar_rejected",
+      "buffers": {
+        "name": "2450415448"
+      },
+      "params": {
+        "name": {
+          "buffer": "name",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

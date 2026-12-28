@@ -73,10 +73,12 @@ export type TracePredictionResult = {
 export type TraceElfOptions = {
   readonly elfPath: string;
   readonly elfMode?: ElfMode;
+  readonly guardHeap?: boolean;
   readonly projectDir?: string | null;
   readonly unverified?: boolean;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64" | null;
   readonly allowSyscalls?: string | null;
+  readonly allowNoNamespaces?: boolean;
   readonly argv?: readonly string[];
   readonly stdin?: Uint8Array;
   readonly breaks?: readonly string[];
@@ -86,6 +88,7 @@ export type TraceElfOptions = {
   readonly maxSteps?: number;
   readonly peeks?: readonly string[];
   readonly stackWords?: number;
+  readonly stackBytes?: number;
   readonly timeoutMs?: number;
   readonly cpuMs?: number;
   readonly rssBytes?: number;
@@ -760,6 +763,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
   const reply = runGuestDebug({
     elf: elfBytes,
     elfMode: opts.elfMode,
+    guardHeap: opts.guardHeap === true,
     argv: opts.argv,
     stdin: opts.stdin,
     targetArch,
@@ -778,8 +782,10 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     maxSteps: opts.maxSteps,
     peeks,
     stackWords: opts.stackWords,
+    stackBytes: opts.stackBytes,
     verifiedRanges,
     unverified: opts.unverified === true,
+    allowNoNamespaces: opts.allowNoNamespaces === true,
   });
 
   if (reply.error.length > 0) {

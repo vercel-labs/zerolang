@@ -1,0 +1,10 @@
+; color/rgb_luma_bt709 (linux-x86_64, zerolang-leaf-v1)
+; rdi = r (0..255), rsi = g (0..255), rdx = b (0..255) -> rax = integer BT.709 luminance (54*r + 183*g + 19*b) >> 8 (0..255)
+0000: 6b c7 36          ; imul eax, edi, 54
+0003: 69 ce b7 00 00 00 ; imul ecx, esi, 183
+0009: 01 c8             ; add eax, ecx
+000b: 6b ca 13          ; imul ecx, edx, 19
+000e: 01 c8             ; add eax, ecx
+0010: c1 e8 08          ; shr eax, 8
+0013: 25 ff 00 00 00    ; and eax, 0xff
+0018: c3                ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sh/word_end_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:44a7631eac0b40572a03ddcff7c4a092834e29769040bcd7758c310dfb694d22",
+    "intent.md": "sha256:246f3b9f9a785d6edcaa6090590ed1a833e7e2b9dc0e064e438e58158885053e",
+    "tests/public.json": "sha256:c64f0c86234bbeedd5f87a84f569a2f70b6b9aa2655bf573e5ea55f5913a3512",
+    "x86_64/code.hex": "sha256:7bf78a945af2c66d6535cd0b2b916459babbbd44be00688028746f9a890871e9",
+    "x86_64/convention.md": "sha256:581e94898a3f8e75bb3a7f3db61dcf8feb30f3a1d3234ed41226d14f1d8e249c",
+    "x86_64/proof-card.md": "sha256:a5742f640d39a44980c6f925d09ed186eb42eaa6df01cbafc87cd27efb4f039b"
+  },
+  "bundle_digest": "sha256:642cb593e2706b4ff7f094743b4eb31631a448d51601084638c9634f0c572435",
+  "tests_digest": "sha256:4701c931916f7f9c4e2d7d10f799e5670a33294218e221efc2f7eb6159174821"
+}

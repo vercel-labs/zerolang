@@ -1,0 +1,22 @@
+; url/userinfo_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = auth, rsi = len -> rax = byte offset of last '@' in URI authority before '/', '?', '#', or EOF, or -1
+0000: 31 c9       ; xor ecx, ecx
+0002: 31 d2       ; xor edx, edx
+0004: 48 ff ca    ; dec rdx
+0007: 48 39 f1    ; loop: cmp rcx, rsi
+000a: 73 1e       ; jae done
+000c: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0010: 3c 40       ; cmp al, 0x40
+0012: 75 05       ; jne chk_end
+0014: 48 89 ca    ; mov rdx, rcx
+0017: eb 0c       ; jmp next
+0019: 3c 2f       ; chk_end: cmp al, 0x2f
+001b: 74 0d       ; je done
+001d: 3c 3f       ; cmp al, 0x3f
+001f: 74 09       ; je done
+0021: 3c 23       ; cmp al, 0x23
+0023: 74 05       ; je done
+0025: 48 ff c1    ; next: inc rcx
+0028: eb dd       ; jmp loop
+002a: 48 89 d0    ; done: mov rax, rdx
+002d: c3          ; ret

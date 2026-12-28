@@ -1,0 +1,23 @@
+; yaml/is_null_scalar (linux-x86_64, zerolang-leaf-v1)
+; rdi = val, rsi = len -> rax = 1 if YAML 1.2 Core Schema null scalar ("", "~", "null", "Null", "NULL"), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 30          ; jz ret_one
+0005: 48 83 fe 01    ; cmp rsi, 1
+0009: 75 0a          ; jne try4
+000b: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000e: 83 f8 7e       ; cmp eax, 0x7e
+0011: 74 22          ; je ret_one
+0013: eb 1d          ; jmp ret_zero
+0015: 48 83 fe 04    ; try4: cmp rsi, 4
+0019: 75 17          ; jne ret_zero
+001b: 8b 07          ; mov eax, dword ptr [rdi]
+001d: 3d 6e 75 6c 6c ; cmp eax, 0x6c6c756e
+0022: 74 11          ; je ret_one
+0024: 3d 4e 75 6c 6c ; cmp eax, 0x6c6c754e
+0029: 74 0a          ; je ret_one
+002b: 3d 4e 55 4c 4c ; cmp eax, 0x4c4c554e
+0030: 74 03          ; je ret_one
+0032: 31 c0          ; ret_zero: xor eax, eax
+0034: c3             ; ret
+0035: b8 01 00 00 00 ; ret_one: mov eax, 1
+003a: c3             ; ret

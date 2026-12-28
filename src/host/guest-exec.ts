@@ -1142,8 +1142,10 @@ export type ElfMode = "strict" | "static-pie" | "dynamic-pie";
 
 export type ElfRequest = {
   elf: Uint8Array;
-  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"` / `"dynamic-pie"`). */
   elfMode?: ElfMode;
+  /** Opt-in guard-page / PROT_NONE-on-free quarantine allocator for dynamic-PIE binaries. */
+  guardHeap?: boolean;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
   maxVirtualBytes?: number;
   /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
@@ -1278,6 +1280,9 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   ];
   if (req.elfMode === "static-pie" || req.elfMode === "dynamic-pie") {
     args.push("--elf-mode", req.elfMode);
+  }
+  if (req.guardHeap === true) {
+    args.push("--guard-heap");
   }
   if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
     args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));

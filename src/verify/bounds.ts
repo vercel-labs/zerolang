@@ -53,6 +53,7 @@ import {
   type FlowState,
   type ForeignAbiVerifyContext,
   type FrameState,
+  type IntVal,
   type PtrVal,
   type RegVal,
   type RegionState,
@@ -198,11 +199,27 @@ function walkBounds(
     if (!isInt(counter)) {
       continue;
     }
-    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    let counter2: IntVal | null = null;
+    if (walk.reg2 >= 0) {
+      if (walk.reg2 >= state.regs.length) continue;
+      const c2 = state.regs[walk.reg2] as RegVal;
+      if (!isInt(c2)) continue;
+      counter2 = c2;
+    }
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi, counter2);
     if (interval === null) {
       continue;
     }
-    if (walk.coeff > 0) {
+    if (walk.reg2 >= 0 && counter2 !== null) {
+      if (related && walk.coeff === 1 && walk.lenScale === scale) {
+        const rel = walk.sum - counter.lo - counter2.lo - bias;
+        if (Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else if (walk.coeff > 0) {
       if (related && walk.lenScale === scale) {
         const prod = walk.coeff * counter.lo;
         const rel = walk.sum - prod - bias;
@@ -799,7 +816,7 @@ function checkAccess(
             if (idxReg >= 0) {
               for (let wi = 0; wi < baseValue.walks.length; wi++) {
                 const walk = baseValue.walks[wi]!;
-                if (walk.coeff === 1 && walk.lenScale === 1) {
+                if (walk.reg2 < 0 && walk.coeff === 1 && walk.lenScale === 1) {
                   const gap = findRegBound(state, idxReg, walk.reg);
                   if (gap !== null && gap >= 0) {
                     const rel = walk.sum - gap + access.disp - region.bias;
@@ -811,6 +828,15 @@ function checkAccess(
               }
             }
           }
+        }
+      }
+
+      if (offMaxMinusLen !== null && offMaxMinusLen <= 0 && region.related && region.scale === 1) {
+        // `offMaxMinusLen` already accounts for `region.bias` (`actual_offset - region_length`),
+        // and `region.lenHi` already bounds `region_length`, so `actual_offset <= region.lenHi + offMaxMinusLen`.
+        const relHi = region.lenHi + offMaxMinusLen;
+        if (Number.isSafeInteger(relHi) && relHi < offHi) {
+          offHi = relHi;
         }
       }
 

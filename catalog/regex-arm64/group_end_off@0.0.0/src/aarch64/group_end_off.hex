@@ -1,0 +1,84 @@
+; regex-arm64/group_end_off (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = buf, x1 = len -> x0 = byte offset of matching closing ')' for '(' at buf[0] (respecting \ escapes, [...] classes with leading ]/^], and POSIX [:...:] / [=...=] / [. ... .] inner classes), or -1
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: e3 09 00 54  ; b.lo fail
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f a0 00 71  ; cmp w3, #0x28
+0010: 81 09 00 54  ; b.ne fail
+0014: 22 00 80 d2  ; movz x2, #1
+0018: 04 00 80 d2  ; movz x4, #0
+001c: 25 00 80 d2  ; movz x5, #1
+0020: 06 00 80 d2  ; movz x6, #0
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: c2 08 00 54  ; b.hs fail
+002c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0030: 24 06 00 b4  ; cbz x4, out_cls
+0034: 9f 08 00 f1  ; cmp x4, #2
+0038: a3 05 00 54  ; b.lo dec_next
+003c: 00 04 00 54  ; b.eq cls_body
+0040: 9f 10 00 f1  ; cmp x4, #4
+0044: 43 05 00 54  ; b.lo dec_next
+0048: 40 03 00 54  ; b.eq head_body
+004c: 9f 18 00 f1  ; cmp x4, #6
+0050: c3 02 00 54  ; b.lo st5
+0054: 48 01 00 54  ; b.hi posix
+0058: 7f e8 00 71  ; st6: cmp w3, #0x3a
+005c: a0 00 00 54  ; b.eq enter_p
+0060: 7f f4 00 71  ; cmp w3, #0x3d
+0064: 60 00 00 54  ; b.eq enter_p
+0068: 7f b8 00 71  ; cmp w3, #0x2e
+006c: 61 02 00 54  ; b.ne rst_body
+0070: e6 03 03 aa  ; enter_p: mov x6, x3
+0074: e4 00 80 d2  ; movz x4, #7
+0078: 30 00 00 14  ; b next
+007c: 9f 20 00 f1  ; posix: cmp x4, #8
+0080: 81 00 00 54  ; b.ne p_chk
+0084: 7f 74 01 71  ; cmp w3, #0x5d
+0088: c0 00 00 54  ; b.eq set2_next
+008c: e4 00 80 d2  ; movz x4, #7
+0090: 7f 00 06 6b  ; p_chk: cmp w3, w6
+0094: 21 05 00 54  ; b.ne next
+0098: 04 01 80 d2  ; movz x4, #8
+009c: 27 00 00 14  ; b next
+00a0: 44 00 80 d2  ; set2_next: movz x4, #2
+00a4: 25 00 00 14  ; b next
+00a8: 7f 78 01 71  ; st5: cmp w3, #0x5e
+00ac: 00 02 00 54  ; b.eq dec_next
+00b0: 44 00 80 d2  ; head_body: movz x4, #2
+00b4: 06 00 00 14  ; b not_rb
+00b8: 44 00 80 d2  ; rst_body: movz x4, #2
+00bc: 7f 74 01 71  ; cls_body: cmp w3, #0x5d
+00c0: 61 00 00 54  ; b.ne not_rb
+00c4: 04 00 80 d2  ; movz x4, #0
+00c8: 1c 00 00 14  ; b next
+00cc: 7f 70 01 71  ; not_rb: cmp w3, #0x5c
+00d0: 61 00 00 54  ; b.ne cls_lb
+00d4: 64 00 80 d2  ; movz x4, #3
+00d8: 18 00 00 14  ; b next
+00dc: 7f 6c 01 71  ; cls_lb: cmp w3, #0x5b
+00e0: c1 02 00 54  ; b.ne next
+00e4: c4 00 80 d2  ; movz x4, #6
+00e8: 14 00 00 14  ; b next
+00ec: 84 04 00 d1  ; dec_next: sub x4, x4, #1
+00f0: 12 00 00 14  ; b next
+00f4: 7f 70 01 71  ; out_cls: cmp w3, #0x5c
+00f8: 61 00 00 54  ; b.ne out_lb
+00fc: 24 00 80 d2  ; movz x4, #1
+0100: 0e 00 00 14  ; b next
+0104: 7f 6c 01 71  ; out_lb: cmp w3, #0x5b
+0108: 61 00 00 54  ; b.ne out_rp
+010c: a4 00 80 d2  ; movz x4, #5
+0110: 0a 00 00 14  ; b next
+0114: 7f a4 00 71  ; out_rp: cmp w3, #0x29
+0118: a1 00 00 54  ; b.ne out_lp
+011c: a5 04 00 d1  ; sub x5, x5, #1
+0120: c5 00 00 b5  ; cbnz x5, next
+0124: e0 03 02 aa  ; mov x0, x2
+0128: c0 03 5f d6  ; ret
+012c: 7f a0 00 71  ; out_lp: cmp w3, #0x28
+0130: 41 00 00 54  ; b.ne next
+0134: a5 04 00 91  ; add x5, x5, #1
+0138: 42 04 00 91  ; next: add x2, x2, #1
+013c: ba ff ff 17  ; b loop
+0140: 00 00 80 92  ; fail: movn x0, #0
+0144: c0 03 5f d6  ; ret

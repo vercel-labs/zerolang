@@ -1,0 +1,29 @@
+; sh/needs_quoting (linux-x86_64, zerolang-leaf-v1)
+; rdi = arg, rsi = len -> rax = 1 if empty or arg contains any byte outside safe unquoted POSIX shell set [A-Za-z0-9_@%+=:,./-], else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 35          ; jz ret_one
+0005: 31 c9          ; xor ecx, ecx
+0007: 48 39 f1       ; loop: cmp rcx, rsi
+000a: 73 2b          ; jae ret_zero
+000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0010: 8d 50 d5       ; lea edx, [rax - 0x2b]
+0013: 83 fa 0f       ; cmp edx, 15
+0016: 76 1a          ; jbe next
+0018: 3c 5f          ; cmp al, 0x5f
+001a: 74 16          ; je next
+001c: 3c 40          ; cmp al, 0x40
+001e: 74 12          ; je next
+0020: 3c 25          ; cmp al, 0x25
+0022: 74 0e          ; je next
+0024: 3c 3d          ; cmp al, 0x3d
+0026: 74 0a          ; je next
+0028: 83 c8 20       ; or eax, 0x20
+002b: 83 e8 61       ; sub eax, 0x61
+002e: 3c 19          ; cmp al, 25
+0030: 77 08          ; ja ret_one
+0032: 48 ff c1       ; next: inc rcx
+0035: eb d0          ; jmp loop
+0037: 31 c0          ; ret_zero: xor eax, eax
+0039: c3             ; ret
+003a: b8 01 00 00 00 ; ret_one: mov eax, 1
+003f: c3             ; ret

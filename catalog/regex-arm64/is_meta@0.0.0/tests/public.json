@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "dollar",
+      "params": {
+        "ch": 36
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "lparen",
+      "params": {
+        "ch": 40
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "plus",
+      "params": {
+        "ch": 43
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "dot",
+      "params": {
+        "ch": 46
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "qmark",
+      "params": {
+        "ch": 63
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "lbrack",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "caret",
+      "params": {
+        "ch": 94
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "pipe",
+      "params": {
+        "ch": 124
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "rbrace",
+      "params": {
+        "ch": 125
+      },
+      "returns": {
+        "is_meta": 1
+      }
+    },
+    {
+      "name": "hyphen_no",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "is_meta": 0
+      }
+    },
+    {
+      "name": "slash_no",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "is_meta": 0
+      }
+    },
+    {
+      "name": "letter_a_no",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "is_meta": 0
+      }
+    }
+  ]
+}

@@ -45,6 +45,19 @@ export const GUEST_PROF_CLANG_ARGS: readonly string[] = [
   "native/guest-prof.c",
 ];
 
+export const GUEST_GUARD_ALLOC_CLANG_ARGS: readonly string[] = [
+  "-std=c11",
+  "-O2",
+  "-shared",
+  "-fPIC",
+  "-Wall",
+  "-Wextra",
+  "-Werror",
+  "-o",
+  "dist/libguest-guard-alloc.so",
+  "native/guest-guard-alloc.c",
+];
+
 export type BuildGuestPlan =
   | { action: "build"; command: string; args: readonly string[] }
   | { action: "skip"; note: string };
@@ -106,7 +119,20 @@ export function runBuildGuest(
     process.stderr.write(`build:guest: failed to run ${plan.command} for guest-prof: ${profResult.error.message}\n`);
     return 1;
   }
-  return profResult.status === null ? 1 : profResult.status;
+  if (profResult.status !== 0) {
+    return profResult.status === null ? 1 : profResult.status;
+  }
+  const guardResult = spawnSync(plan.command, GUEST_GUARD_ALLOC_CLANG_ARGS, {
+    cwd: root,
+    stdio: "inherit",
+  });
+  if (guardResult.error !== undefined) {
+    process.stderr.write(
+      `build:guest: failed to run ${plan.command} for libguest-guard-alloc.so: ${guardResult.error.message}\n`,
+    );
+    return 1;
+  }
+  return guardResult.status === null ? 1 : guardResult.status;
 }
 
 function parsePlatformArg(argv: readonly string[]): string {

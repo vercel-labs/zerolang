@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "md/code_fence_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a715b220cbda1ae841e3719925e6c90b056d87b5c093e9837be0d1cd166ac2c8",
+    "intent.md": "sha256:26e7b3499ea1428ed3bd7b3b1da5fb5a054df3a2e705ed4c2e51d48ad8edae04",
+    "tests/public.json": "sha256:f504032ed20d25f5c8f2d73b99c17c0007ee8e2e338472d8044ba8b463a88f69",
+    "x86_64/code.hex": "sha256:3acdf28002b21cc0e60af56afe0e9952acf5a45d4d063d4e5c9a12bc8ed82c85",
+    "x86_64/convention.md": "sha256:d795bba076a78205365c750bc161a0b68de9c7ca90da1b70a9b458e48856d6db",
+    "x86_64/proof-card.md": "sha256:e8fd95eba3a9681e8a2c96df7f752660fc4a54274705e7ec72705006efcdf897"
+  },
+  "bundle_digest": "sha256:13fb7b75a79254c4653edf6c30d90b826d2ecafefe6e7b93e61eb829220ba9e3",
+  "tests_digest": "sha256:fcc760d0a3923d6a06f18c2879a4d47db8216ee973f466b3fc919733c063af25"
+}

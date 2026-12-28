@@ -1,0 +1,43 @@
+; url/default_port (linux-x86_64, zerolang-leaf-v1)
+; rdi = scheme, rsi = len -> rax = WHATWG URL §4.3 default TCP port (http/ws=80, https/wss=443, ftp=21, ASCII case-insensitive), else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 75 11          ; jne try3
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 0d 20 20 00 00 ; or eax, 0x2020
+000e: 3d 77 73 00 00 ; cmp eax, 0x7377
+0013: 74 57          ; je ret80
+0015: eb 52          ; jmp ret0
+0017: 48 83 fe 03    ; try3: cmp rsi, 3
+001b: 75 21          ; jne try45
+001d: 0f b7 07       ; movzx eax, word ptr [rdi]
+0020: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+0024: c1 e1 10       ; shl ecx, 16
+0027: 09 c8          ; or eax, ecx
+0029: 0d 20 20 20 00 ; or eax, 0x202020
+002e: 3d 77 73 73 00 ; cmp eax, 0x737377
+0033: 74 3d          ; je ret443
+0035: 3d 66 74 70 00 ; cmp eax, 0x707466
+003a: 74 3c          ; je ret21
+003c: eb 2b          ; jmp ret0
+003e: 48 83 fe 04    ; try45: cmp rsi, 4
+0042: 72 25          ; jb ret0
+0044: 48 83 fe 05    ; cmp rsi, 5
+0048: 77 1f          ; ja ret0
+004a: 8b 07          ; mov eax, dword ptr [rdi]
+004c: 0d 20 20 20 20 ; or eax, 0x20202020
+0051: 3d 68 74 74 70 ; cmp eax, 0x70747468
+0056: 75 11          ; jne ret0
+0058: 48 83 fe 04    ; cmp rsi, 4
+005c: 74 0e          ; je ret80
+005e: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0062: 83 c8 20       ; or eax, 0x20
+0065: 3c 73          ; cmp al, 0x73
+0067: 74 09          ; je ret443
+0069: 31 c0          ; ret0: xor eax, eax
+006b: c3             ; ret
+006c: b8 50 00 00 00 ; ret80: mov eax, 80
+0071: c3             ; ret
+0072: b8 bb 01 00 00 ; ret443: mov eax, 443
+0077: c3             ; ret
+0078: b8 15 00 00 00 ; ret21: mov eax, 21
+007d: c3             ; ret

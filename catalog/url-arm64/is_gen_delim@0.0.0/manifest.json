@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "url-arm64/is_gen_delim",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:980f16fbe0aa44563e792f70f96fa94be5579deabc661f15ab4287bf2630f779",
+    "aarch64/proof-card.md": "sha256:db9f7f1e44eee768aa18df02836575986f308aabfee097eb59a20f2e2f11bea2",
+    "contract.json": "sha256:06307b12194e34a24b24e6dd2effa3a136480b4d50c2a286819a397083dbdd34",
+    "intent.md": "sha256:1837931ce2b1e9ebd9ab437339724ea3abdcc81ab531693cf06100a87b514f1c",
+    "src/aarch64/is_gen_delim.hex": "sha256:314124a7f1e04ff862fdf5b6c0e625a887eaa28f01630ff38ec16c860e1a15b5",
+    "tests/public.json": "sha256:291f3975680f3a377e3a8230ecb13c7ff4816c3b8e7149f0bcfe06e79770642c"
+  },
+  "bundle_digest": "sha256:53323e81ccd1abd4fc0b128e59c50e766740acaf06ea8ff9eaca0af43f8f3461",
+  "tests_digest": "sha256:a49ed86500a2c3eca4aac3c854313a072b42cc3e303bc56b11ec044521251df8"
+}

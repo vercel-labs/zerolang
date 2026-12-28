@@ -1,0 +1,26 @@
+; md/blockquote_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = byte offset of CommonMark §5.1 blockquote content after 0..3 SP, '>', and optional single SP, or -1
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; sp_loop: cmp rcx, rsi
+0005: 73 2d       ; jae fail
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20       ; cmp al, 0x20
+000d: 75 0b       ; jne chk_gt
+000f: 48 ff c1    ; inc rcx
+0012: 48 83 f9 04 ; cmp rcx, 4
+0016: 73 1c       ; jae fail
+0018: eb e8       ; jmp sp_loop
+001a: 3c 3e       ; chk_gt: cmp al, 0x3e
+001c: 75 16       ; jne fail
+001e: 48 ff c1    ; inc rcx
+0021: 48 39 f1    ; cmp rcx, rsi
+0024: 73 0b       ; jae done
+0026: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+002a: 3c 20       ; cmp al, 0x20
+002c: 75 03       ; jne done
+002e: 48 ff c1    ; inc rcx
+0031: 89 c8       ; done: mov eax, ecx
+0033: c3          ; ret
+0034: 31 c0       ; fail: xor eax, eax
+0036: 48 ff c8    ; dec rax
+0039: c3          ; ret

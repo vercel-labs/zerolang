@@ -1,0 +1,22 @@
+; utf8-arm64/char_len_from_lead (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = lead (0..255) -> x0 = RFC 3629 UTF-8 sequence byte length (1..4), or 0 if continuation/overlong/invalid
+0000: 1f fc 01 71  ; cmp w0, #0x7f
+0004: 69 01 00 54  ; b.ls ret1
+0008: 1f 08 03 71  ; cmp w0, #0xc2
+000c: e3 00 00 54  ; b.lo ret0
+0010: 1f 7c 03 71  ; cmp w0, #0xdf
+0014: 29 01 00 54  ; b.ls ret2
+0018: 1f bc 03 71  ; cmp w0, #0xef
+001c: 29 01 00 54  ; b.ls ret3
+0020: 1f d0 03 71  ; cmp w0, #0xf4
+0024: 29 01 00 54  ; b.ls ret4
+0028: 00 00 80 d2  ; ret0: movz x0, #0
+002c: c0 03 5f d6  ; ret
+0030: 20 00 80 d2  ; ret1: movz x0, #1
+0034: c0 03 5f d6  ; ret
+0038: 40 00 80 d2  ; ret2: movz x0, #2
+003c: c0 03 5f d6  ; ret
+0040: 60 00 80 d2  ; ret3: movz x0, #3
+0044: c0 03 5f d6  ; ret
+0048: 80 00 80 d2  ; ret4: movz x0, #4
+004c: c0 03 5f d6  ; ret

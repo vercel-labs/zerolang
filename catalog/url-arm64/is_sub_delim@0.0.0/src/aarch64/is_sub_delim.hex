@@ -1,0 +1,17 @@
+; url-arm64/is_sub_delim (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 3986 §2.2 sub-delim (! $ & ' ( ) * + , ; =), else 0
+0000: 01 98 00 51  ; sub w1, w0, #0x26
+0004: 3f 18 00 71  ; cmp w1, #6
+0008: 69 01 00 54  ; b.ls ret_one
+000c: 1f 84 00 71  ; cmp w0, #0x21
+0010: 20 01 00 54  ; b.eq ret_one
+0014: 1f 90 00 71  ; cmp w0, #0x24
+0018: e0 00 00 54  ; b.eq ret_one
+001c: 1f ec 00 71  ; cmp w0, #0x3b
+0020: a0 00 00 54  ; b.eq ret_one
+0024: 1f f4 00 71  ; cmp w0, #0x3d
+0028: 60 00 00 54  ; b.eq ret_one
+002c: 00 00 80 d2  ; movz x0, #0
+0030: c0 03 5f d6  ; ret
+0034: 20 00 80 d2  ; ret_one: movz x0, #1
+0038: c0 03 5f d6  ; ret

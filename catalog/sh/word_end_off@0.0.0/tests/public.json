@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "simple_word",
+      "buffers": {
+        "buf": "6563686f2068656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "end_off": 4
+      }
+    },
+    {
+      "name": "concatenated_single_quote",
+      "buffers": {
+        "buf": "666f6f276120627c63276261722062617a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "end_off": 13
+      }
+    },
+    {
+      "name": "double_quote_escaped_and_pipe",
+      "buffers": {
+        "buf": "6122625c2263227c6e657874"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_off": 7
+      }
+    },
+    {
+      "name": "unquoted_escaped_space",
+      "buffers": {
+        "buf": "615c20622063"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": 4
+      }
+    },
+    {
+      "name": "stops_at_semicolon",
+      "buffers": {
+        "buf": "636d643b6e657874"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "stops_at_redirect_gt",
+      "buffers": {
+        "buf": "666f6f3e6f7574"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "stops_at_amp",
+      "buffers": {
+        "buf": "636d6426"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "leading_pipe_zero",
+      "buffers": {
+        "buf": "7c636174"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "unclosed_single_quote",
+      "buffers": {
+        "buf": "61276263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "unclosed_double_quote",
+      "buffers": {
+        "buf": "61226263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "trailing_lone_bslash",
+      "buffers": {
+        "buf": "6162635c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

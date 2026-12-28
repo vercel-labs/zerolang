@@ -5991,11 +5991,41 @@ static int is_allowed_canonical_ro_path(const char *path) {
          strcmp(path, "/dev/urandom") == 0;
 }
 
+static char g_guard_heap_path[PATH_MAX];
+
+static int resolve_sibling_guard_heap(char *out, size_t out_size) {
+  char exe_path[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe_path, sizeof exe_path - 1);
+  if (n <= 0 || (size_t)n >= sizeof exe_path) return -1;
+  exe_path[n] = '\0';
+  char *slash = strrchr(exe_path, '/');
+  if (slash == NULL) return -1;
+  *slash = '\0';
+  char cand[PATH_MAX];
+  int wn = snprintf(cand, sizeof cand, "%s/libguest-guard-alloc.so", exe_path);
+  if (wn <= 0 || (size_t)wn >= sizeof cand) return -1;
+  int fd = open(cand, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  struct stat st;
+  int ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+  close(fd);
+  if (!ok) return -1;
+  char resolved[PATH_MAX];
+  if (realpath(cand, resolved) == NULL) return -1;
+  if (strlen(resolved) >= out_size) return -1;
+  snprintf(out, out_size, "%s", resolved);
+  return 0;
+}
+
 static int is_allowed_dyn_pie_ro_path(const char *path) {
   if (path == NULL || path[0] != '/') return 0;
   if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
   if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
     return 1;
+  }
+  if (g_guard_heap_path[0] != '\0' && strcmp(path, g_guard_heap_path) == 0) {
+    char resolved_gh[PATH_MAX];
+    return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_guard_heap_path) == 0;
   }
   if (!is_allowed_canonical_ro_path(path)) return 0;
   /* Resolve all symlinks via realpath() so a symlink inside /lib* pointing outside the allowlist
@@ -6280,7 +6310,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) {
       return 0;
     }
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 2;
   }
@@ -6306,7 +6336,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     path_ptr = regs->regs[1];
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
     if (path_buf[0] == '\0') {
       /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
@@ -6342,7 +6372,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
 #elif defined(__aarch64__)
     path_ptr = regs->regs[0];
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 2;
   }
@@ -6415,6 +6445,7 @@ static int guest_cancel_syscall_entry(pid_t pid, guest_regs_t *regs) {
   regs->orig_rax = (unsigned long long)-1LL;
   return guest_set_regs(pid, regs);
 #elif defined(__aarch64__)
+  (void)regs;
   int scno = -1;
   struct iovec iov = { &scno, sizeof scno };
   return ptrace(PTRACE_SETREGSET, pid, (void *)(uintptr_t)NT_ARM_SYSTEM_CALL, &iov);
@@ -6647,6 +6678,7 @@ int main(int argc, char **argv) {
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
   int elf_mode_static_pie = 0, elf_mode_dynamic_pie = 0, elf_mode_given = 0;
+  int guard_heap = 0;
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
@@ -6678,6 +6710,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(a, "--coverage") == 0) {
       coverage = 1;
+      continue;
+    }
+    if (strcmp(a, "--guard-heap") == 0) {
+      guard_heap = 1;
       continue;
     }
     if (strcmp(a, "--rw-input") == 0) {
@@ -7104,9 +7140,15 @@ int main(int argc, char **argv) {
       if (coverage) {
         return fail(2, "usage", "--coverage is not supported with --elf-mode dynamic-pie");
       }
+      if (guard_heap && resolve_sibling_guard_heap(g_guard_heap_path, sizeof g_guard_heap_path) != 0) {
+        return fail(2, "guard-heap-unavailable", "libguest-guard-alloc.so not found beside guest-exec");
+      }
       memset(&image, 0, sizeof image);
       if (validate_dynamic_pie_elf(code, code_len, &error) != 0) return fail(2, error, NULL);
     } else {
+      if (guard_heap) {
+        return fail(2, "usage", "--guard-heap requires --elf-mode dynamic-pie");
+      }
       if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
       if (coverage) {
         /* Under --coverage, refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill
@@ -7607,7 +7649,13 @@ int main(int argc, char **argv) {
         dyn_argv[ai + 1] = (char *)extra_argv[ai];
       }
       dyn_argv[1 + max_a] = NULL;
-      char *dyn_envp[1] = {NULL};
+      char preload_env[PATH_MAX + 16];
+      char *dyn_envp[2] = {NULL, NULL};
+      if (g_guard_heap_path[0] != '\0') {
+        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", g_guard_heap_path);
+        if (pn <= 0 || (size_t)pn >= sizeof preload_env) _exit(125);
+        dyn_envp[0] = preload_env;
+      }
 #ifdef SYS_execveat
       syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
 #endif

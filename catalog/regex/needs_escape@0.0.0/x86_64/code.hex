@@ -1,0 +1,27 @@
+; regex/needs_escape (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if literal text contains any regex metacharacter, else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 30          ; jae ret_zero
+0007: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+000b: 8d 42 d8       ; lea eax, [rdx - 0x28]
+000e: 83 f8 03       ; cmp eax, 3
+0011: 76 27          ; jbe ret_one
+0013: 8d 42 a5       ; lea eax, [rdx - 0x5b]
+0016: 83 f8 03       ; cmp eax, 3
+0019: 76 1f          ; jbe ret_one
+001b: 8d 42 85       ; lea eax, [rdx - 0x7b]
+001e: 83 f8 02       ; cmp eax, 2
+0021: 76 17          ; jbe ret_one
+0023: 83 fa 24       ; cmp edx, 0x24
+0026: 74 12          ; je ret_one
+0028: 83 fa 2e       ; cmp edx, 0x2e
+002b: 74 0d          ; je ret_one
+002d: 83 fa 3f       ; cmp edx, 0x3f
+0030: 74 08          ; je ret_one
+0032: 48 ff c1       ; inc rcx
+0035: eb cb          ; jmp loop
+0037: 31 c0          ; ret_zero: xor eax, eax
+0039: c3             ; ret
+003a: b8 01 00 00 00 ; ret_one: mov eax, 1
+003f: c3             ; ret
