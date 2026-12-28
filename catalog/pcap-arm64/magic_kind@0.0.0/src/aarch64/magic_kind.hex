@@ -1,0 +1,31 @@
+; pcap-arm64/magic_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = classic PCAP magic class if len >= 24: 1=LE us, 2=BE us, 3=LE ns, 4=BE ns, else 0
+0000: 3f 60 00 f1  ; cmp x1, #24
+0004: 43 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 83 7a 98 52  ; movz w3, #0xc3d4
+0010: 43 36 b4 72  ; movk w3, #0xa1b2, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: e0 01 00 54  ; b.eq ret1
+001c: 23 54 96 52  ; movz w3, #0xb2a1
+0020: 63 98 ba 72  ; movk w3, #0xd4c3, lsl #16
+0024: 5f 00 03 6b  ; cmp w2, w3
+0028: a0 01 00 54  ; b.eq ret2
+002c: a3 89 87 52  ; movz w3, #0x3c4d
+0030: 43 36 b4 72  ; movk w3, #0xa1b2, lsl #16
+0034: 5f 00 03 6b  ; cmp w2, w3
+0038: 60 01 00 54  ; b.eq ret3
+003c: 23 54 96 52  ; movz w3, #0xb2a1
+0040: 83 a7 a9 72  ; movk w3, #0x4d3c, lsl #16
+0044: 5f 00 03 6b  ; cmp w2, w3
+0048: 20 01 00 54  ; b.eq ret4
+004c: 00 00 80 d2  ; ret0: movz x0, #0
+0050: c0 03 5f d6  ; ret
+0054: 20 00 80 d2  ; ret1: movz x0, #1
+0058: c0 03 5f d6  ; ret
+005c: 40 00 80 d2  ; ret2: movz x0, #2
+0060: c0 03 5f d6  ; ret
+0064: 60 00 80 d2  ; ret3: movz x0, #3
+0068: c0 03 5f d6  ; ret
+006c: 80 00 80 d2  ; ret4: movz x0, #4
+0070: c0 03 5f d6  ; ret

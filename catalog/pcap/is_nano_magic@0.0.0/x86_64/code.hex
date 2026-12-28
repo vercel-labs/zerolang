@@ -1,0 +1,13 @@
+; pcap/is_nano_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 24 and buf[0..4] is nanosecond-resolution PCAP magic (LE 0xa1b23c4d or BE 0x4d3cb2a1), else 0
+0000: 48 83 fe 18    ; cmp rsi, 24
+0004: 72 16          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 4d 3c b2 a1 ; cmp eax, 0xa1b23c4d
+000d: 74 07          ; je ret1
+000f: 3d a1 b2 3c 4d ; cmp eax, 0x4d3cb2a1
+0014: 75 06          ; jne ret0
+0016: b8 01 00 00 00 ; ret1: mov eax, 1
+001b: c3             ; ret
+001c: 31 c0          ; ret0: xor eax, eax
+001e: c3             ; ret

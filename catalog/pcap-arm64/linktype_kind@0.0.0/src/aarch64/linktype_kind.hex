@@ -1,0 +1,28 @@
+; pcap-arm64/linktype_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = lt (0..65535) -> x0 = common LINKTYPE class: 1=NULL (0), 2=Ethernet (1), 3=Raw IP (101), 4=802.11 (105), 5=Linux SLL (113), 6=Linux SLL2 (276), else 0
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: a0 01 00 54  ; b.eq ret1
+0008: 1f 04 00 71  ; cmp w0, #1
+000c: a0 01 00 54  ; b.eq ret2
+0010: 1f 94 01 71  ; cmp w0, #101
+0014: a0 01 00 54  ; b.eq ret3
+0018: 1f a4 01 71  ; cmp w0, #105
+001c: a0 01 00 54  ; b.eq ret4
+0020: 1f c4 01 71  ; cmp w0, #113
+0024: a0 01 00 54  ; b.eq ret5
+0028: 1f 50 04 71  ; cmp w0, #276
+002c: a0 01 00 54  ; b.eq ret6
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 40 00 80 d2  ; ret2: movz x0, #2
+0044: c0 03 5f d6  ; ret
+0048: 60 00 80 d2  ; ret3: movz x0, #3
+004c: c0 03 5f d6  ; ret
+0050: 80 00 80 d2  ; ret4: movz x0, #4
+0054: c0 03 5f d6  ; ret
+0058: a0 00 80 d2  ; ret5: movz x0, #5
+005c: c0 03 5f d6  ; ret
+0060: c0 00 80 d2  ; ret6: movz x0, #6
+0064: c0 03 5f d6  ; ret

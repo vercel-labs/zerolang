@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pcap-arm64/is_nano_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b062328e12259ed5d2229efc7ca7942b46eccdbdb67f6a948202cbcf8caf959c",
+    "aarch64/proof-card.md": "sha256:832b2836743160248050d54f23d1a177212b23fcb81454f431008dfe10020dc5",
+    "contract.json": "sha256:7c9728a40c9b0d87191ccebc206475921cdd94e6a8f603df98603a32561867ab",
+    "intent.md": "sha256:11ed10636d267fbe50ce1ca2918f8a7862550395a9f1ee3a8fffb9b0f065fde2",
+    "src/aarch64/is_nano_magic.hex": "sha256:33c5a000014eb67047cd03e175dad5d7cd97fd2180d93c706df18c0895b470af",
+    "tests/public.json": "sha256:bb70bcfbb189ade605b5a1c79232a607c7013b8f9e32cc55377fd9ea581e25a0"
+  },
+  "bundle_digest": "sha256:0554b27934d16067f8da2789e199b3b23b66d8058be47cc2e4f3e5fe31bb59f1",
+  "tests_digest": "sha256:748a304f1533242d5a750e36eab459c179dc25ca068797b010fe5f7ea16370d2"
+}

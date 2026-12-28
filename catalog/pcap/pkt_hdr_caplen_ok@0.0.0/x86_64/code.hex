@@ -1,0 +1,12 @@
+; pcap/pkt_hdr_caplen_ok (linux-x86_64, zerolang-leaf-v1)
+; rdi = caplen (u32), rsi = origlen (u32), rdx = snaplen (u32) -> rax = 1 if snaplen > 0 and caplen <= origlen and caplen <= snaplen, else 0
+0000: 85 d2          ; test edx, edx
+0002: 74 0e          ; jz ret0
+0004: 39 f7          ; cmp edi, esi
+0006: 77 0a          ; ja ret0
+0008: 39 d7          ; cmp edi, edx
+000a: 77 06          ; ja ret0
+000c: b8 01 00 00 00 ; mov eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret

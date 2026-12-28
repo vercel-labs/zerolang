@@ -1,0 +1,12 @@
+; pcap-arm64/pkt_hdr_caplen_ok (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = caplen (u32), x1 = origlen (u32), x2 = snaplen (u32) -> x0 = 1 if snaplen > 0 and caplen <= origlen and caplen <= snaplen, else 0
+0000: 5f 00 00 71  ; cmp w2, #0
+0004: e0 00 00 54  ; b.eq ret0
+0008: 1f 00 01 6b  ; cmp w0, w1
+000c: a8 00 00 54  ; b.hi ret0
+0010: 1f 00 02 6b  ; cmp w0, w2
+0014: 68 00 00 54  ; b.hi ret0
+0018: 20 00 80 d2  ; movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

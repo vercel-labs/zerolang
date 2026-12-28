@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pcap-arm64/linktype_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:f89743edabbe8c68f33c3a0dd60d9b8d8ff86abf1c91d44571e7399cfda64766",
+    "aarch64/proof-card.md": "sha256:8f613d325f7c00199133e67bd9d648807182408b1af7fb1e04efa2dcae1289ad",
+    "contract.json": "sha256:b54139b037807e7c73367491ccd39556f960df7c10c6c3ea3c2b2157a3842ff2",
+    "intent.md": "sha256:c421b3197b70b6b9d156862246859d028b49b69484fb5d03a851b03802ef6e93",
+    "src/aarch64/linktype_kind.hex": "sha256:1da085e51522579187a2350a2a4cee9529b8ffa401e94e26ce31de84dbcfe04d",
+    "tests/public.json": "sha256:8fb4c6d3dcc794e27fe7a7c10479913d615f2f279ab379bd6108e0825cbfadca"
+  },
+  "bundle_digest": "sha256:f67da262dfe872a04e1144b02d7f908658e1c4d579fee5aafc3a912077275964",
+  "tests_digest": "sha256:5dd76ef57529a5da286739ef065d646921ee83d1d27862d53fd8707397190f52"
+}
