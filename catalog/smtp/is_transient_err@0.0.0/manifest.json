@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "smtp/is_transient_err",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f481f761ff9a6847c0cd202c868eac3892eef095523ac8468e5e3b9f44cd1ca6",
+    "intent.md": "sha256:e9cca97b5840d9d474307fd55c3547e6e3a317e8a4536bf33156fd452b704614",
+    "tests/public.json": "sha256:253917d8f815ef532e7f155986e644e3bf4286f8f49db2ddb70563d9d99bcc20",
+    "x86_64/code.hex": "sha256:89826aca8fc21f11b575e2ed2182a779591115cc7bac3e0024bcb66ca1955593",
+    "x86_64/convention.md": "sha256:7d67863f8ead5d8deff2345426df03c78ced2c227ef36c3b9eab287796ccb583",
+    "x86_64/proof-card.md": "sha256:75eaf0bdfdfe782f97aaf3f046abc7f8ea839b8c539a06d6b27369d4323e226a"
+  },
+  "bundle_digest": "sha256:1a5179c5fb8d35505d37e876599aa51aee3608d5325013363313aa8ff0ebab69",
+  "tests_digest": "sha256:32172c30045d80ef2577f821c7823118bf35dfaf0b6cfb364763d6a07cd6e70b"
+}

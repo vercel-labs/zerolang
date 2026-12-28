@@ -1,0 +1,24 @@
+; smtp-arm64/reply_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = RFC 5321 §4.2.1 SMTP reply class (2..5 for 200..259 / 300..359 / 400..459 / 500..559), else 0
+0000: 01 20 03 51  ; sub w1, w0, #200
+0004: 3f ec 00 71  ; cmp w1, #59
+0008: 89 01 00 54  ; b.ls ret2
+000c: 01 b0 04 51  ; sub w1, w0, #300
+0010: 3f ec 00 71  ; cmp w1, #59
+0014: 69 01 00 54  ; b.ls ret3
+0018: 01 40 06 51  ; sub w1, w0, #400
+001c: 3f ec 00 71  ; cmp w1, #59
+0020: 49 01 00 54  ; b.ls ret4
+0024: 01 d0 07 51  ; sub w1, w0, #500
+0028: 3f ec 00 71  ; cmp w1, #59
+002c: 29 01 00 54  ; b.ls ret5
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 40 00 80 d2  ; ret2: movz x0, #2
+003c: c0 03 5f d6  ; ret
+0040: 60 00 80 d2  ; ret3: movz x0, #3
+0044: c0 03 5f d6  ; ret
+0048: 80 00 80 d2  ; ret4: movz x0, #4
+004c: c0 03 5f d6  ; ret
+0050: a0 00 80 d2  ; ret5: movz x0, #5
+0054: c0 03 5f d6  ; ret

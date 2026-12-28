@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "smtp/is_multiline_reply",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a90fefa2eb9db5d2a7fe1789b9364ae96ad828666ed60e03ee20a045b8080568",
+    "intent.md": "sha256:080b01a915a3b6361ddfc5d1dd99a05db945f2b11e797684f2c93cb508baaf8f",
+    "tests/public.json": "sha256:c9b923750e824c1f65597be6482d17f35c372805851a01a1074110c8a28bb889",
+    "x86_64/code.hex": "sha256:98f322225c387bcb19f8714f420bedbc5b42e8f60e26e6597596891abfc9d369",
+    "x86_64/convention.md": "sha256:8be1414595066362827d2f26812d15d113bb1d40815561580b94fa4b827f9a9d",
+    "x86_64/proof-card.md": "sha256:866c3c6a75030e9bb0abcaa9f6eafd6f286ad785cb24cd8707ee3c69c4201c4b"
+  },
+  "bundle_digest": "sha256:cf72af9f21b7df75c25faadb8c9031a340fd81b2cc7ef81594f1f8b98fb2e384",
+  "tests_digest": "sha256:e89cf17b886ed7282157535befcb9f74718d079065bdca513e5d514e68f6433b"
+}

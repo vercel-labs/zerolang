@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "323530"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "ok_250",
+      "buffers": {
+        "buf": "323530204f4b0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "code": 250
+      }
+    },
+    {
+      "name": "ehlo_cont",
+      "buffers": {
+        "buf": "3235302d53495a452033353838323537370d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "code": 250
+      }
+    },
+    {
+      "name": "bare_cr",
+      "buffers": {
+        "buf": "3335340d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "code": 354
+      }
+    },
+    {
+      "name": "perm_559",
+      "buffers": {
+        "buf": "353539206661696c0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "code": 559
+      }
+    },
+    {
+      "name": "bad_1xx",
+      "buffers": {
+        "buf": "31353020780d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "bad_mid_6",
+      "buffers": {
+        "buf": "32363020780d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "bad_sep",
+      "buffers": {
+        "buf": "323530780d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "code": -1
+      }
+    }
+  ]
+}

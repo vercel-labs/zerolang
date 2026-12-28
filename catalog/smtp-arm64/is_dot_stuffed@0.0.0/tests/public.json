@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "single_dot",
+      "buffers": {
+        "buf": "2e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "stuffed": 0
+      }
+    },
+    {
+      "name": "two_dots",
+      "buffers": {
+        "buf": "2e2e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "stuffed": 1
+      }
+    },
+    {
+      "name": "stuffed_line",
+      "buffers": {
+        "buf": "2e2e6c656164696e6720646f740d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "stuffed": 1
+      }
+    },
+    {
+      "name": "eod_line",
+      "buffers": {
+        "buf": "2e0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "stuffed": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "buf": "5375626a6563743a2068690d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "stuffed": 0
+      }
+    }
+  ]
+}

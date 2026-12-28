@@ -1,0 +1,15 @@
+; smtp-arm64/is_end_of_data (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len == 3 and buf[0..3] == ".\r\n" (RFC 5321 §4.1.1.4 DATA terminator), else 0
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: 41 01 00 54  ; b.ne ret0
+0008: 02 00 40 79  ; ldrh w2, [x0, #0]
+000c: c3 a5 81 52  ; movz w3, #0x0d2e
+0010: 5f 00 03 6b  ; cmp w2, w3
+0014: c1 00 00 54  ; b.ne ret0
+0018: 02 08 40 39  ; ldrb w2, [x0, #2]
+001c: 5f 28 00 71  ; cmp w2, #0x0a
+0020: 61 00 00 54  ; b.ne ret0
+0024: 20 00 80 d2  ; movz x0, #1
+0028: c0 03 5f d6  ; ret
+002c: 00 00 80 d2  ; ret0: movz x0, #0
+0030: c0 03 5f d6  ; ret

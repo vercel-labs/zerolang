@@ -1,0 +1,25 @@
+; smtp/reply_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = RFC 5321 §4.2.1 SMTP reply class (2..5 for 200..259 / 300..359 / 400..459 / 500..559), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 8d 87 38 ff ff ff ; lea eax, [rdi - 200]
+0008: 83 f8 3b          ; cmp eax, 59
+000b: 76 24             ; jbe ret2
+000d: 8d 87 d4 fe ff ff ; lea eax, [rdi - 300]
+0013: 83 f8 3b          ; cmp eax, 59
+0016: 76 1d             ; jbe ret3
+0018: 8d 87 70 fe ff ff ; lea eax, [rdi - 400]
+001e: 83 f8 3b          ; cmp eax, 59
+0021: 76 16             ; jbe ret4
+0023: 8d 87 0c fe ff ff ; lea eax, [rdi - 500]
+0029: 83 f8 3b          ; cmp eax, 59
+002c: 76 0f             ; jbe ret5
+002e: 31 c0             ; ret0: xor eax, eax
+0030: c3                ; ret
+0031: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+0034: c3                ; ret
+0035: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0038: c3                ; ret
+0039: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+003c: c3                ; ret
+003d: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0040: c3                ; ret

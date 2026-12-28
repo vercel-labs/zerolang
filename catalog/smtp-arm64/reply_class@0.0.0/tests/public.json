@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bad_199",
+      "params": {
+        "code": 199
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "banner_220",
+      "params": {
+        "code": 220
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "bad_260",
+      "params": {
+        "code": 260
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "data_354",
+      "params": {
+        "code": 354
+      },
+      "returns": {
+        "cls": 3
+      }
+    },
+    {
+      "name": "temp_421",
+      "params": {
+        "code": 421
+      },
+      "returns": {
+        "cls": 4
+      }
+    },
+    {
+      "name": "perm_550",
+      "params": {
+        "code": 550
+      },
+      "returns": {
+        "cls": 5
+      }
+    },
+    {
+      "name": "bad_600",
+      "params": {
+        "code": 600
+      },
+      "returns": {
+        "cls": 0
+      }
+    }
+  ]
+}
