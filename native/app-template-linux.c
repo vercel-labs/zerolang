@@ -1,7 +1,10 @@
 /*
- * zerolang Linux x86-64 (linux-x86_64) `host-abi-app-v1` host runtime template.
+ * zerolang Linux x86-64 (linux-x86_64) `host-abi-app-v1` interactive host runtime template.
  *
- * Strictly zero third-party dependencies: POSIX/libc only (C11, -Wall -Wextra -Werror).
+ * Strictly zero compile-time or link-time third-party dependencies: POSIX/libc only
+ * (C11, -Wall -Wextra -Werror; interactive X11/XWayland windowing loaded dynamically via
+ * `dlopen("libX11.so.6")` when `DISPLAY` is available, with deterministic offscreen fallback
+ * on headless hosts).
  * - Executes ONLY an embedded ELF section payload (`.zlapp_payload`) whose SHA-256 matches
  *   the pinned 32-byte `.zlapp_pin` section. No `--payload` external file execution.
  * - Fails closed on reserved/unknown header flags, slot masks (>= 47), sub-op masks, or
@@ -10,21 +13,26 @@
  *   W^X `core` (`PROT_READ|PROT_EXEC`), RO `rodata` at `core + 0x40000`, `scratch` at
  *   `core + 0x140000`, RO `HostContext` (`+4` FTZ_ACTIVE, `+40/+48` scratch, `+64` HostAppInfo),
  *   and 192 KiB isolated guest stack <-> 1 MiB host stack trampoline restoring MXCSR on return.
- * - Validates guest pointer ranges on `host_read`/`host_write`, tracks live `host_mem_alloc`
- *   ranges (`<= 64 MiB`) with overflow-safe `host_mem_free`, enforces 64-bit tagged handle
- *   generation retirement without reuse, checks `audio_ready`/`input_ready` on slot 44 with
- *   canonical shared ABI bits, and checks `fsync` + `close` before atomic save `rename`.
+ * - Validates guest pointer ranges on every host call, tracks live `host_mem_alloc` ranges
+ *   (`<= 64 MiB`) with overflow-safe `host_mem_free`, enforces 64-bit tagged handle generation
+ *   retirement without reuse, implements all 14 `host-abi-app-v1` slots (`33..46`) + base
+ *   slots `7..8` (`host_clock_wall_ns`, `host_sleep_ns`), maps X11 keysyms to USB HID Usage
+ *   Page 0x07, clears held keys on FocusOut, loops on wakeup in slot 44 (`poll`/`clock_nanosleep`),
+ *   and checks `fsync` + `close` before atomic save `rename`.
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -42,13 +50,54 @@
 #define ZL_IO_MAX_BYTES      (1024ULL * 1024ULL)
 #define ZL_HANDLE_CAP        64
 #define ZL_HANDLE_MAX_GEN    0xffU
+#define ZL_INPUT_CAP         256U
+#define ZL_MAX_TITLE_BYTES   256U
 #define ZL_PAYLOAD_HDR_SIZE  72ULL
 #define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
 #define ZL_PAYLOAD_FLAG_FTZ  1U
 #define ZL_SLOT_MASK_HI_ALL  0x7fffU /* slots 32..46 (15 bits); 47..63 forbidden */
 #define ZL_SUB_OP_MASK_ALL   0x0fU   /* bits 0..3 */
 
-/* Shared `app-v1` timer request and wake-reason bitmasks (matching `app-v1.ts` & macOS/Windows). */
+/* Shared `app-v1` constants (`src/xplat/app-v1.ts` & macOS/Windows). */
+#define ZL_WIN_FLAG_RESIZABLE   (1U << 0)
+#define ZL_WIN_FLAG_FULLSCREEN  (1U << 1)
+#define ZL_WIN_FLAG_ALL         (ZL_WIN_FLAG_RESIZABLE | ZL_WIN_FLAG_FULLSCREEN)
+
+#define ZL_SUBOP_CURSOR_SHAPE   (1U << 0)
+#define ZL_SUBOP_FULLSCREEN     (1U << 1)
+#define ZL_SUBOP_CURSOR_LOCK    (1U << 2)
+#define ZL_SUBOP_CLOSE_ACK      (1U << 3)
+
+#define ZL_STATE_FOCUSED        (1U << 0)
+#define ZL_STATE_MINIMIZED      (1U << 1)
+#define ZL_STATE_FULLSCREEN     (1U << 2)
+#define ZL_STATE_RESIZED        (1U << 3)
+#define ZL_STATE_CLOSE_REQ      (1U << 4)
+#define ZL_STATE_OCCLUDED       (1U << 5)
+#define ZL_STATE_OVERFLOW       (1U << 6)
+
+#define ZL_PRESENT_WAIT_VSYNC   (1U << 0)
+#define ZL_PRESENT_ALL_MASK     0x1fU
+
+#define ZL_INPUT_KEY_DOWN       1U
+#define ZL_INPUT_KEY_UP         2U
+#define ZL_INPUT_MOUSE_MOVE     4U
+#define ZL_INPUT_MOUSE_MOVE_REL 5U
+#define ZL_INPUT_MOUSE_BUTTON   6U
+#define ZL_INPUT_MOUSE_WHEEL    7U
+#define ZL_INPUT_WIN_RESIZE     8U
+#define ZL_INPUT_WIN_CLOSE      9U
+#define ZL_INPUT_WIN_FOCUS      10U
+#define ZL_MOD_SHIFT            (1U << 0)
+#define ZL_MOD_CTRL             (1U << 1)
+#define ZL_MOD_ALT              (1U << 2)
+#define ZL_MOD_META             (1U << 3)
+#define ZL_MOD_LOST             (1U << 5)
+
+#define ZL_AUDIO_FMT_S16_LE     1U
+#define ZL_AUDIO_FMT_F32_LE     2U
+#define ZL_AUDIO_NO_DEVICE      (1U << 0)
+
 #define ZL_TIMER_WAKE_AUDIO  (1U << 0)
 #define ZL_TIMER_WAKE_INPUT  (1U << 1)
 #define ZL_WAKE_DEADLINE     (1U << 0)
@@ -61,6 +110,7 @@
 #define ZL_HTAG_AUDIO        6U
 #define ZL_HTAG_SAVE_FILE    9U
 
+/* ---- Wire-format structs matching `src/xplat/app-v1.ts` byte-for-byte ---- */
 typedef struct __attribute__((packed)) {
     char magic[8];
     uint32_t version;
@@ -73,6 +123,212 @@ typedef struct __attribute__((packed)) {
     uint32_t reserved;
     uint8_t body_sha256[32];
 } ZLPayloadHeader;
+
+typedef struct __attribute__((packed)) {
+    uint32_t w;
+    uint32_t h;
+    uint32_t flags;
+    uint32_t min_w;
+    uint32_t min_h;
+    uint32_t max_w;
+    uint32_t max_h;
+    uint32_t reserved[5];
+} ZLWinDesc;
+
+typedef struct __attribute__((packed)) {
+    uint32_t fb_w_px;
+    uint32_t fb_h_px;
+    uint32_t logical_w;
+    uint32_t logical_h;
+    uint32_t scale_num;
+    uint32_t refresh_mHz;
+    uint32_t state_flags;
+    uint32_t win_gen;
+    uint32_t last_submitted_id;
+    uint32_t last_presented_id;
+    uint32_t dropped_frames;
+    uint32_t reserved0;
+    uint64_t last_present_ns;
+    uint32_t vblank_period_ns;
+    uint32_t reserved1;
+    uint8_t  key_bitmap[32];
+} ZLWinInfo;
+
+typedef struct __attribute__((packed)) {
+    uint32_t w;
+    uint32_t h;
+    uint32_t stride;
+    uint32_t flags;
+    uint32_t dmg_x;
+    uint32_t dmg_y;
+    uint32_t dmg_w;
+    uint32_t dmg_h;
+} ZLPresentDesc;
+
+typedef struct __attribute__((packed)) {
+    uint16_t kind;
+    uint16_t mods;
+    uint32_t code;
+    uint64_t timestamp_ns;
+    uint8_t  payload[16];
+} ZLInputEvent;
+
+typedef struct __attribute__((packed)) {
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t fmt;
+    uint32_t buf_frames;
+    uint32_t flags;
+    uint32_t reserved;
+} ZLAudioDesc;
+
+typedef struct __attribute__((packed)) {
+    uint32_t queued_frames;
+    uint32_t cap_and_flags;
+    uint32_t underruns;
+    uint32_t sample_rate;
+    uint64_t played_frames;
+    uint64_t device_latency_ns;
+} ZLAudioStatus;
+
+/* ---- Minimal dynamic Xlib ABI (zero compile-time X11 headers or -lX11 needed) ---- */
+typedef void ZL_XDisplay;
+typedef unsigned long ZL_XID;
+typedef ZL_XID ZL_XWindow;
+typedef ZL_XID ZL_XAtom;
+typedef unsigned long ZL_XKeySym;
+typedef void *ZL_XGC;
+typedef void *ZL_XVisual;
+
+typedef struct {
+    int width, height;
+    int xoffset;
+    int format;
+    char *data;
+    int byte_order;
+    int bitmap_unit;
+    int bitmap_bit_order;
+    int bitmap_pad;
+    int depth;
+    int bytes_per_line;
+    int bits_per_pixel;
+    unsigned long red_mask;
+    unsigned long green_mask;
+    unsigned long blue_mask;
+    char *obdata;
+    struct {
+        void *create_image;
+        int (*destroy_image)(void *);
+        unsigned long (*get_pixel)(void *, int, int);
+        int (*put_pixel)(void *, int, int, unsigned long);
+        void *(*sub_image)(void *, int, int, unsigned int, unsigned int);
+        int (*add_pixel)(void *, long);
+    } f;
+} ZL_XImage;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    ZL_XDisplay *display;
+    ZL_XWindow window;
+    ZL_XWindow root;
+    ZL_XWindow subwindow;
+    unsigned long time;
+    int x, y;
+    int x_root, y_root;
+    unsigned int state;
+    unsigned int keycode_or_button;
+    int same_screen;
+} ZL_XKeyOrButtonEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    ZL_XDisplay *display;
+    ZL_XWindow event;
+    ZL_XWindow window;
+    int x, y;
+    int width, height;
+    int border_width;
+    ZL_XWindow above;
+    int override_redirect;
+} ZL_XConfigureEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    ZL_XDisplay *display;
+    ZL_XWindow window;
+    ZL_XAtom message_type;
+    int format;
+    union {
+        char b[20];
+        short s[10];
+        long l[5];
+    } data;
+} ZL_XClientMessageEvent;
+
+typedef union {
+    int type;
+    ZL_XKeyOrButtonEvent xkey;
+    ZL_XKeyOrButtonEvent xbutton;
+    ZL_XKeyOrButtonEvent xmotion;
+    ZL_XConfigureEvent xconfigure;
+    ZL_XClientMessageEvent xclient;
+    long pad[24]; /* Standard 64-bit Xlib XEvent = 192 bytes */
+} ZL_XEvent;
+
+typedef struct {
+    void *lib;
+    ZL_XDisplay *(*XOpenDisplay)(const char *);
+    int (*XCloseDisplay)(ZL_XDisplay *);
+    int (*XDefaultScreen)(ZL_XDisplay *);
+    ZL_XWindow (*XRootWindow)(ZL_XDisplay *, int);
+    ZL_XVisual (*XDefaultVisual)(ZL_XDisplay *, int);
+    int (*XDefaultDepth)(ZL_XDisplay *, int);
+    ZL_XGC (*XDefaultGC)(ZL_XDisplay *, int);
+    int (*XConnectionNumber)(ZL_XDisplay *);
+    ZL_XWindow (*XCreateSimpleWindow)(ZL_XDisplay *, ZL_XWindow, int, int, unsigned int, unsigned int, unsigned int, unsigned long, unsigned long);
+    int (*XDestroyWindow)(ZL_XDisplay *, ZL_XWindow);
+    int (*XSelectInput)(ZL_XDisplay *, ZL_XWindow, long);
+    int (*XMapWindow)(ZL_XDisplay *, ZL_XWindow);
+    int (*XStoreName)(ZL_XDisplay *, ZL_XWindow, const char *);
+    ZL_XAtom (*XInternAtom)(ZL_XDisplay *, const char *, int);
+    int (*XSetWMProtocols)(ZL_XDisplay *, ZL_XWindow, ZL_XAtom *, int);
+    int (*XSendEvent)(ZL_XDisplay *, ZL_XWindow, int, long, ZL_XEvent *);
+    int (*XFlush)(ZL_XDisplay *);
+    int (*XPending)(ZL_XDisplay *);
+    int (*XNextEvent)(ZL_XDisplay *, ZL_XEvent *);
+    ZL_XKeySym (*XLookupKeysym)(ZL_XKeyOrButtonEvent *, int);
+    ZL_XImage *(*XCreateImage)(ZL_XDisplay *, ZL_XVisual, unsigned int, int, int, char *, unsigned int, unsigned int, int, int);
+    int (*XPutImage)(ZL_XDisplay *, ZL_XWindow, ZL_XGC, ZL_XImage *, int, int, int, int, unsigned int, unsigned int);
+} ZL_X11Api;
+
+/* Standard X11 event type & mask constants. */
+#define ZL_X_KeyPress          2
+#define ZL_X_KeyRelease        3
+#define ZL_X_ButtonPress       4
+#define ZL_X_ButtonRelease     5
+#define ZL_X_MotionNotify      6
+#define ZL_X_FocusIn           9
+#define ZL_X_FocusOut          10
+#define ZL_X_Expose            12
+#define ZL_X_ConfigureNotify   22
+#define ZL_X_ClientMessage     33
+
+#define ZL_X_KeyPressMask      (1L << 0)
+#define ZL_X_KeyReleaseMask    (1L << 1)
+#define ZL_X_ButtonPressMask   (1L << 2)
+#define ZL_X_ButtonReleaseMask (1L << 3)
+#define ZL_X_PointerMotionMask (1L << 6)
+#define ZL_X_ExposureMask      (1L << 15)
+#define ZL_X_StructureMask     (1L << 17)
+#define ZL_X_SubstructRedir    (1L << 20)
+#define ZL_X_SubstructNotify   (1L << 19)
+#define ZL_X_FocusChangeMask   (1L << 21)
 
 typedef struct {
     uint64_t base;
@@ -95,6 +351,8 @@ typedef struct {
     uint32_t audio_cap_frames;
     uint32_t audio_queued_frames;
     uint32_t audio_bytes_per_frame;
+    uint32_t audio_underruns;
+    uint64_t audio_played_frames;
     uint64_t audio_last_ns;
     uint32_t audio_rate;
 } ZLHandle;
@@ -195,6 +453,7 @@ static int is_unpinned32(const uint8_t a[32]) {
 __attribute__((used)) uint64_t g_host_stack_top = 0;
 __attribute__((used)) uint64_t g_saved_host_rsp = 0;
 static uint64_t g_slot_mask = 0;
+static uint32_t g_sub_op_mask = 0;
 static int g_guest_exit_code = 0;
 static uint64_t g_rodata_base = 0;
 static uint64_t g_rodata_len = 0;
@@ -203,7 +462,33 @@ static uint64_t g_gstack_base = 0;
 static ZLAllocRec g_allocs[ZL_ALLOC_CAP];
 static uint64_t g_alloc_bytes = 0;
 static ZLHandle g_handles[ZL_HANDLE_CAP];
+
+/* Window / X11 / Presentation / Input / Audio state. */
+static ZL_X11Api g_x11;
+static ZL_XDisplay *g_x_dpy = NULL;
+static int g_x_screen = 0;
+static ZL_XWindow g_x_win = 0;
+static ZL_XAtom g_x_wm_delete = 0;
+static ZL_XAtom g_x_net_wm_state = 0;
+static ZL_XAtom g_x_net_wm_fullscreen = 0;
+static int g_win_open = 0;
+static int g_audio_open = 0;
+static uint32_t g_win_logical_w = 0, g_win_logical_h = 0;
+static uint32_t g_win_fb_w = 0, g_win_fb_h = 0;
+static uint32_t g_win_scale_num = 1000U;
+static uint32_t g_win_refresh_mhz = 60000U;
+static uint32_t g_win_state_flags = ZL_STATE_FOCUSED;
+static uint32_t g_win_submitted_id = 0;
+static uint32_t g_win_presented_id = 0;
+static uint32_t g_win_dropped_frames = 0;
+static uint64_t g_win_last_present_ns = 0;
+static uint8_t  g_key_bitmap[32];
+static ZLInputEvent g_input_ring[ZL_INPUT_CAP];
+static uint32_t g_input_head = 0, g_input_count = 0;
 static int g_input_queued = 0;
+static uint8_t *g_stage_pixels = NULL;
+static uint32_t g_stage_w = 0, g_stage_h = 0, g_stage_stride = 0;
+static size_t   g_stage_cap = 0;
 
 static int range_within(uint64_t addr, uint64_t len, uint64_t base, uint64_t size) {
     if (base == 0 || size == 0 || addr < base) return 0;
@@ -211,7 +496,7 @@ static int range_within(uint64_t addr, uint64_t len, uint64_t base, uint64_t siz
     return off <= size && len <= size - off;
 }
 
-/* Fail-closed guest-owned buffer validation: prevents host stack/global overwrite or exfiltration. */
+/* Fail-closed guest-owned buffer validation: prevents host stack/global/HostContext exfiltration. */
 static int guest_range_writable(uint64_t addr, uint64_t len) {
     if (len == 0) return 1;
     if (range_within(addr, len, g_scratch_base, ZL_SCRATCH_BYTES)) return 1;
@@ -237,6 +522,12 @@ static uint64_t mono_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
+static uint64_t wall_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 static uint32_t pack_handle(uint32_t tag, uint32_t gen, uint32_t idx) {
     return ((tag & 0x7fU) << 24) | ((gen & 0xffU) << 16) | (idx & 0xffffU);
 }
@@ -254,6 +545,27 @@ static ZLHandle *resolve_handle(uint64_t raw_h, uint32_t expect_tag) {
     return slot;
 }
 
+static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
+    for (uint32_t i = 3U; i < ZL_HANDLE_CAP; i++) {
+        ZLHandle *s = &g_handles[i];
+        if (!s->used && !s->retired) {
+            uint32_t gen = s->gen;
+            if (gen == 0 || gen > ZL_HANDLE_MAX_GEN) {
+                s->retired = 1;
+                continue;
+            }
+            memset(s, 0, sizeof(*s));
+            s->used = 1;
+            s->tag = tag;
+            s->gen = gen;
+            s->fd = -1;
+            if (out_slot) *out_slot = s;
+            return (int64_t)(uint64_t)pack_handle(tag, gen, i);
+        }
+    }
+    return -EMFILE;
+}
+
 static void retire_handle_slot(ZLHandle *s) {
     s->used = 0;
     s->tag = 0;
@@ -269,6 +581,7 @@ static void retire_handle_slot(ZLHandle *s) {
     }
 }
 
+/* ---- Overflow-safe Null Audio Sink drain ---- */
 static void drain_audio(ZLHandle *a, uint64_t now_ns) {
     if (!a || !a->used || a->tag != ZL_HTAG_AUDIO || a->audio_rate == 0) return;
     if (now_ns <= a->audio_last_ns) return;
@@ -281,8 +594,10 @@ static void drain_audio(ZLHandle *a, uint64_t now_ns) {
         ? (uint64_t)a->audio_queued_frames
         : (whole_s * rate + (rem_ns * rate) / 1000000000ULL);
     if (drained > 0) {
-        a->audio_queued_frames = (drained >= a->audio_queued_frames)
-            ? 0U : (uint32_t)(a->audio_queued_frames - drained);
+        uint32_t take = (drained >= (uint64_t)a->audio_queued_frames)
+            ? a->audio_queued_frames : (uint32_t)drained;
+        a->audio_queued_frames -= take;
+        a->audio_played_frames += (uint64_t)take;
         a->audio_last_ns = now_ns;
     }
 }
@@ -299,9 +614,289 @@ static int any_audio_ready(uint64_t now_ns) {
     return 0;
 }
 
+/* ---- Input ring & X11 KeySym -> USB HID Usage Page 0x07 translation ---- */
+static void push_input(uint16_t kind, uint16_t mods, uint32_t code, const void *payload, size_t plen) {
+    if (g_input_count >= ZL_INPUT_CAP) {
+        g_win_state_flags |= ZL_STATE_OVERFLOW;
+        return;
+    }
+    uint32_t tail = (g_input_head + g_input_count) % ZL_INPUT_CAP;
+    ZLInputEvent *ev = &g_input_ring[tail];
+    memset(ev, 0, sizeof(*ev));
+    ev->kind = kind;
+    ev->mods = mods;
+    ev->code = code;
+    ev->timestamp_ns = mono_ns();
+    if (payload && plen > 0) {
+        memcpy(ev->payload, payload, plen > 16U ? 16U : plen);
+    }
+    g_input_count++;
+    g_input_queued = 1;
+}
+
+static uint16_t x11_state_to_mods(unsigned int st) {
+    uint16_t m = 0;
+    if (st & (1U << 0)) m |= ZL_MOD_SHIFT;
+    if (st & (1U << 2)) m |= ZL_MOD_CTRL;
+    if (st & (1U << 3)) m |= ZL_MOD_ALT;
+    if (st & (1U << 6)) m |= ZL_MOD_META;
+    return m;
+}
+
+static uint32_t x11_keysym_to_hid(ZL_XKeySym ks) {
+    if (ks >= 'a' && ks <= 'z') return (uint32_t)(0x04U + (ks - 'a'));
+    if (ks >= 'A' && ks <= 'Z') return (uint32_t)(0x04U + (ks - 'A'));
+    if (ks >= '1' && ks <= '9') return (uint32_t)(0x1EU + (ks - '1'));
+    if (ks == '0') return 0x27U;
+    if (ks >= 0xffbeU && ks <= 0xffc9U) return (uint32_t)(0x3AU + (ks - 0xffbeU)); /* F1..F12 */
+    switch (ks) {
+    case 0xff0dU: return 0x28U; /* Return */
+    case 0xff1bU: return 0x29U; /* Escape */
+    case 0xff08U: return 0x2AU; /* BackSpace */
+    case 0xff09U: return 0x2BU; /* Tab */
+    case 0x0020U: return 0x2CU; /* space */
+    case '-':     return 0x2DU;
+    case '=':     return 0x2EU;
+    case '[':     return 0x2FU;
+    case ']':     return 0x30U;
+    case '\\':    return 0x31U;
+    case ';':     return 0x33U;
+    case '\'':    return 0x34U;
+    case '`':     return 0x35U;
+    case ',':     return 0x36U;
+    case '.':     return 0x37U;
+    case '/':     return 0x38U;
+    case 0xffe5U: return 0x39U; /* Caps_Lock */
+    case 0xff63U: return 0x49U; /* Insert */
+    case 0xff50U: return 0x4AU; /* Home */
+    case 0xff55U: return 0x4BU; /* Page_Up */
+    case 0xffffU: return 0x4CU; /* Delete */
+    case 0xff57U: return 0x4DU; /* End */
+    case 0xff56U: return 0x4EU; /* Page_Down */
+    case 0xff53U: return 0x4FU; /* Right */
+    case 0xff51U: return 0x50U; /* Left */
+    case 0xff54U: return 0x51U; /* Down */
+    case 0xff52U: return 0x52U; /* Up */
+    case 0xffe3U: return 0xE0U; /* Control_L */
+    case 0xffe1U: return 0xE1U; /* Shift_L */
+    case 0xffe9U: return 0xE2U; /* Alt_L */
+    case 0xffebU: return 0xE3U; /* Super_L */
+    case 0xffe4U: return 0xE4U; /* Control_R */
+    case 0xffe2U: return 0xE5U; /* Shift_R */
+    case 0xffeaU: return 0xE6U; /* Alt_R */
+    case 0xffecU: return 0xE7U; /* Super_R */
+    default:      return 0U;
+    }
+}
+
+/* ---- Dynamic X11/XWayland loader, blit, fullscreen, and event pump ---- */
+static int load_x11_api(void) {
+    if (g_x11.lib) return 1;
+    const char *disp = getenv("DISPLAY");
+    if (!disp || disp[0] == '\0') return 0;
+    void *lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) return 0;
+#define ZL_XSYM(field) do { \
+        *(void **)(&g_x11.field) = dlsym(lib, #field); \
+        if (!g_x11.field) { dlclose(lib); memset(&g_x11, 0, sizeof(g_x11)); return 0; } \
+    } while (0)
+    ZL_XSYM(XOpenDisplay);
+    ZL_XSYM(XCloseDisplay);
+    ZL_XSYM(XDefaultScreen);
+    ZL_XSYM(XRootWindow);
+    ZL_XSYM(XDefaultVisual);
+    ZL_XSYM(XDefaultDepth);
+    ZL_XSYM(XDefaultGC);
+    ZL_XSYM(XConnectionNumber);
+    ZL_XSYM(XCreateSimpleWindow);
+    ZL_XSYM(XDestroyWindow);
+    ZL_XSYM(XSelectInput);
+    ZL_XSYM(XMapWindow);
+    ZL_XSYM(XStoreName);
+    ZL_XSYM(XInternAtom);
+    ZL_XSYM(XSetWMProtocols);
+    ZL_XSYM(XSendEvent);
+    ZL_XSYM(XFlush);
+    ZL_XSYM(XPending);
+    ZL_XSYM(XNextEvent);
+    ZL_XSYM(XLookupKeysym);
+    ZL_XSYM(XCreateImage);
+    ZL_XSYM(XPutImage);
+#undef ZL_XSYM
+    g_x11.lib = lib;
+    return 1;
+}
+
+static void x11_send_fullscreen(int enable) {
+    if (!g_x_dpy || !g_x_win || !g_x_net_wm_state || !g_x_net_wm_fullscreen) return;
+    ZL_XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ZL_X_ClientMessage;
+    ev.xclient.window = g_x_win;
+    ev.xclient.message_type = g_x_net_wm_state;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = enable ? 1L : 0L; /* _NET_WM_STATE_ADD / _NET_WM_STATE_REMOVE */
+    ev.xclient.data.l[1] = (long)g_x_net_wm_fullscreen;
+    ev.xclient.data.l[2] = 0L;
+    ev.xclient.data.l[3] = 1L;
+    g_x11.XSendEvent(g_x_dpy, g_x11.XRootWindow(g_x_dpy, g_x_screen), 0,
+                     ZL_X_SubstructRedir | ZL_X_SubstructNotify, &ev);
+    g_x11.XFlush(g_x_dpy);
+}
+
+static void x11_blit_staged(void) {
+    if (!g_x_dpy || !g_x_win || !g_stage_pixels || g_stage_w == 0 || g_stage_h == 0) return;
+    int depth = g_x11.XDefaultDepth(g_x_dpy, g_x_screen);
+    if (depth < 24) return;
+    /* XDestroyImage frees `data`, so allocate a scratch copy for XCreateImage. */
+    size_t sz = (size_t)g_stage_stride * (size_t)g_stage_h;
+    char *copy = (char *)malloc(sz);
+    if (!copy) return;
+    memcpy(copy, g_stage_pixels, sz);
+    ZL_XImage *img = g_x11.XCreateImage(
+        g_x_dpy, g_x11.XDefaultVisual(g_x_dpy, g_x_screen), (unsigned int)depth,
+        2 /* ZPixmap */, 0, copy, g_stage_w, g_stage_h, 32, (int)g_stage_stride);
+    if (!img) {
+        free(copy);
+        return;
+    }
+    g_x11.XPutImage(g_x_dpy, g_x_win, g_x11.XDefaultGC(g_x_dpy, g_x_screen), img,
+                    0, 0, 0, 0, g_stage_w, g_stage_h);
+    g_x11.XFlush(g_x_dpy);
+    if (img->f.destroy_image) img->f.destroy_image(img);
+    else free(copy);
+}
+
+static void pump_x11_events(void) {
+    if (!g_x_dpy || !g_x_win) return;
+    while (g_x11.XPending(g_x_dpy) > 0) {
+        ZL_XEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        g_x11.XNextEvent(g_x_dpy, &ev);
+        switch (ev.type) {
+        case ZL_X_Expose:
+            x11_blit_staged();
+            break;
+        case ZL_X_KeyPress:
+        case ZL_X_KeyRelease: {
+            int down = (ev.type == ZL_X_KeyPress);
+            ZL_XKeySym ks = g_x11.XLookupKeysym(&ev.xkey, 0);
+            uint32_t hid = x11_keysym_to_hid(ks);
+            if (hid > 0U && hid < 256U) {
+                if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1U << (hid & 7U));
+                else g_key_bitmap[hid >> 3] &= (uint8_t)~(1U << (hid & 7U));
+            }
+            push_input(down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP,
+                       x11_state_to_mods(ev.xkey.state), hid, NULL, 0U);
+            break;
+        }
+        case ZL_X_FocusIn:
+            g_win_state_flags |= ZL_STATE_FOCUSED;
+            push_input(ZL_INPUT_WIN_FOCUS, 0U, 1U, NULL, 0U);
+            break;
+        case ZL_X_FocusOut:
+            g_win_state_flags &= ~ZL_STATE_FOCUSED;
+            memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+            push_input(ZL_INPUT_WIN_FOCUS, 0U, 0U, NULL, 0U);
+            break;
+        case ZL_X_MotionNotify: {
+            int32_t xy[2] = { ev.xmotion.x, ev.xmotion.y };
+            push_input(ZL_INPUT_MOUSE_MOVE, x11_state_to_mods(ev.xmotion.state), 0U, xy, sizeof(xy));
+            break;
+        }
+        case ZL_X_ButtonPress:
+        case ZL_X_ButtonRelease: {
+            unsigned int b = ev.xbutton.keycode_or_button;
+            if (ev.type == ZL_X_ButtonPress && (b == 4U || b == 5U)) {
+                int32_t wh[2] = { 0, (b == 4U) ? 120 : -120 };
+                push_input(ZL_INPUT_MOUSE_WHEEL, x11_state_to_mods(ev.xbutton.state), 0U, wh, sizeof(wh));
+            } else if (b >= 1U && b <= 3U) {
+                uint32_t btn = (b == 1U) ? 0U : (b == 3U) ? 1U : 2U;
+                int32_t p[3] = { ev.xbutton.x, ev.xbutton.y, (ev.type == ZL_X_ButtonPress) ? 1 : 0 };
+                push_input(ZL_INPUT_MOUSE_BUTTON, x11_state_to_mods(ev.xbutton.state), btn, p, sizeof(p));
+            }
+            break;
+        }
+        case ZL_X_ConfigureNotify: {
+            uint32_t nw = ev.xconfigure.width > 0 ? (uint32_t)ev.xconfigure.width : 1U;
+            uint32_t nh = ev.xconfigure.height > 0 ? (uint32_t)ev.xconfigure.height : 1U;
+            if (nw != g_win_fb_w || nh != g_win_fb_h) {
+                g_win_fb_w = nw;
+                g_win_fb_h = nh;
+                g_win_logical_w = nw;
+                g_win_logical_h = nh;
+                g_win_state_flags |= ZL_STATE_RESIZED;
+                uint32_t p[4] = { nw, nh, g_win_scale_num, 0U };
+                push_input(ZL_INPUT_WIN_RESIZE, 0U, 0U, p, sizeof(p));
+            }
+            break;
+        }
+        case ZL_X_ClientMessage:
+            if ((ZL_XAtom)ev.xclient.data.l[0] == g_x_wm_delete) {
+                g_win_state_flags |= ZL_STATE_CLOSE_REQ;
+                push_input(ZL_INPUT_WIN_CLOSE, 0U, 0U, NULL, 0U);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* Brokered open/save file dialog via system zenity/kdialog (strict fork+execv, zero shell). */
+static int run_brokered_dialog(int is_save, char out_path[512]) {
+    out_path[0] = '\0';
+    const char *d1 = getenv("DISPLAY");
+    const char *d2 = getenv("WAYLAND_DISPLAY");
+    if ((!d1 || d1[0] == '\0') && (!d2 || d2[0] == '\0')) return -ECANCELED;
+    const char *tool = NULL;
+    if (access("/usr/bin/zenity", X_OK) == 0) tool = "/usr/bin/zenity";
+    else if (access("/usr/bin/kdialog", X_OK) == 0) tool = "/usr/bin/kdialog";
+    if (!tool) return -ECANCELED;
+
+    int pfd[2];
+    if (pipe(pfd) != 0) return -errno;
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        return -e;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        if (dup2(pfd[1], STDOUT_FILENO) < 0) _exit(127);
+        close(pfd[1]);
+        if (strstr(tool, "zenity")) {
+            char *const argv_open[] = { "zenity", "--file-selection", NULL };
+            char *const argv_save[] = { "zenity", "--file-selection", "--save", "--confirm-overwrite", NULL };
+            execv(tool, is_save ? argv_save : argv_open);
+        } else {
+            char *const argv_open[] = { "kdialog", "--getopenfilename", NULL };
+            char *const argv_save[] = { "kdialog", "--getsavefilename", NULL };
+            execv(tool, is_save ? argv_save : argv_open);
+        }
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t got = 0;
+    while (got < 511U) {
+        ssize_t n = read(pfd[0], out_path + got, 511U - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(pfd[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || got == 0) return -ECANCELED;
+    while (got > 0 && (out_path[got - 1] == '\n' || out_path[got - 1] == '\r')) got--;
+    out_path[got] = '\0';
+    if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL) return -ECANCELED;
+    return 0;
+}
+
 /* ---- Host dispatch (executed on isolated 1 MiB host stack) ---- */
 int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
-    (void)a3;
     if (slot >= ZL_MAX_SLOTS || ((g_slot_mask >> slot) & 1ULL) == 0) {
         _exit(132); /* SIGILL-equivalent refusal for disabled slot */
     }
@@ -395,28 +990,350 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         }
         return -EINVAL;
     }
-    case 6: /* host_clock_ns() */
+    case 6: /* host_clock_mono_ns() */
         return (int64_t)mono_ns();
+    case 7: /* host_clock_wall_ns() */
+        return (int64_t)wall_ns();
+    case 8: { /* host_sleep_ns(ns) */
+        if (a0 == 0) return 0;
+        uint64_t clamped = a0 > 3600000000000ULL ? 3600000000000ULL : a0;
+        struct timespec ts;
+        ts.tv_sec = (time_t)(clamped / 1000000000ULL);
+        ts.tv_nsec = (long)(clamped % 1000000000ULL);
+        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+        return 0;
+    }
+    case 33: { /* host_win_create(desc[48], title, title_len) */
+        if (!guest_range_readable(a0, sizeof(ZLWinDesc))) return -EFAULT;
+        if (a2 > ZL_MAX_TITLE_BYTES) return -EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
+        ZLWinDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+        if (d.w < 16U || d.w > 16384U || d.h < 16U || d.h > 16384U || (d.flags & ~ZL_WIN_FLAG_ALL) != 0) {
+            return -EINVAL;
+        }
+        if ((d.flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_sub_op_mask & ZL_SUBOP_FULLSCREEN)) {
+            return -EPERM;
+        }
+        if (g_win_open) return -EMFILE;
+
+        char title[ZL_MAX_TITLE_BYTES + 1];
+        memset(title, 0, sizeof(title));
+        if (a2 > 0) memcpy(title, (const void *)(uintptr_t)a1, (size_t)a2);
+        else strcpy(title, "zerolang");
+
+        ZLHandle *slot_ptr = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_WINDOW, &slot_ptr);
+        if (h < 0) return h;
+        slot_ptr->win_w = d.w;
+        slot_ptr->win_h = d.h;
+
+        g_win_open = 1;
+        g_win_logical_w = d.w;
+        g_win_logical_h = d.h;
+        g_win_fb_w = d.w;
+        g_win_fb_h = d.h;
+        g_win_scale_num = 1000U;
+        g_win_refresh_mhz = 60000U;
+        g_win_state_flags = ZL_STATE_FOCUSED | ((d.flags & ZL_WIN_FLAG_FULLSCREEN) ? ZL_STATE_FULLSCREEN : 0U);
+        g_win_submitted_id = 0;
+        g_win_presented_id = 0;
+        g_win_dropped_frames = 0;
+        g_win_last_present_ns = 0;
+        g_input_head = 0;
+        g_input_count = 0;
+        g_input_queued = 0;
+        memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+
+        if (load_x11_api()) {
+            g_x_dpy = g_x11.XOpenDisplay(NULL);
+            if (g_x_dpy) {
+                g_x_screen = g_x11.XDefaultScreen(g_x_dpy);
+                ZL_XWindow root = g_x11.XRootWindow(g_x_dpy, g_x_screen);
+                g_x_win = g_x11.XCreateSimpleWindow(g_x_dpy, root, 0, 0, d.w, d.h, 0, 0UL, 0x14161bUL);
+                if (!g_x_win) {
+                    g_x11.XCloseDisplay(g_x_dpy);
+                    g_x_dpy = NULL;
+                } else {
+                    g_x11.XStoreName(g_x_dpy, g_x_win, title);
+                    g_x11.XSelectInput(
+                        g_x_dpy, g_x_win,
+                        ZL_X_ExposureMask | ZL_X_KeyPressMask | ZL_X_KeyReleaseMask |
+                        ZL_X_ButtonPressMask | ZL_X_ButtonReleaseMask | ZL_X_PointerMotionMask |
+                        ZL_X_StructureMask | ZL_X_FocusChangeMask);
+                    g_x_wm_delete = g_x11.XInternAtom(g_x_dpy, "WM_DELETE_WINDOW", 0);
+                    g_x_net_wm_state = g_x11.XInternAtom(g_x_dpy, "_NET_WM_STATE", 0);
+                    g_x_net_wm_fullscreen = g_x11.XInternAtom(g_x_dpy, "_NET_WM_STATE_FULLSCREEN", 0);
+                    if (g_x_wm_delete) g_x11.XSetWMProtocols(g_x_dpy, g_x_win, &g_x_wm_delete, 1);
+                    g_x11.XMapWindow(g_x_dpy, g_x_win);
+                    if (d.flags & ZL_WIN_FLAG_FULLSCREEN) x11_send_fullscreen(1);
+                    g_x11.XFlush(g_x_dpy);
+                }
+            }
+        }
+        return h;
+    }
+    case 34: { /* host_win_destroy(win_h) */
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        if (g_x_dpy) {
+            if (g_x_win) { g_x11.XDestroyWindow(g_x_dpy, g_x_win); g_x_win = 0; }
+            g_x11.XCloseDisplay(g_x_dpy);
+            g_x_dpy = NULL;
+        }
+        g_win_open = 0;
+        retire_handle_slot(s);
+        return 0;
+    }
+    case 35: { /* host_win_info(win_h, out[96]) */
+        if (!guest_range_writable(a1, sizeof(ZLWinInfo))) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        pump_x11_events();
+        ZLWinInfo out;
+        memset(&out, 0, sizeof(out));
+        out.fb_w_px = g_win_fb_w;
+        out.fb_h_px = g_win_fb_h;
+        out.logical_w = g_win_logical_w;
+        out.logical_h = g_win_logical_h;
+        out.scale_num = g_win_scale_num;
+        out.refresh_mHz = g_win_refresh_mhz;
+        out.state_flags = g_win_state_flags;
+        out.win_gen = s->gen;
+        out.last_submitted_id = g_win_submitted_id;
+        out.last_presented_id = g_win_presented_id;
+        out.dropped_frames = g_win_dropped_frames;
+        out.last_present_ns = g_win_last_present_ns;
+        out.vblank_period_ns = 16666667U;
+        memcpy(out.key_bitmap, g_key_bitmap, 32U);
+        g_win_state_flags &= ~ZL_STATE_RESIZED;
+        memcpy((void *)(uintptr_t)a1, &out, sizeof(out));
+        return 0;
+    }
+    case 36: { /* host_win_present(win_h, desc[32], pixels, pixel_bytes) */
+        if (!guest_range_readable(a1, sizeof(ZLPresentDesc))) return -EFAULT;
+        ZLPresentDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a1, sizeof(d));
+        if (d.w == 0 || d.h == 0 || d.w > 16384U || d.h > 16384U ||
+            d.stride < d.w * 4U || (d.stride & 3U) != 0 || (d.flags & ~ZL_PRESENT_ALL_MASK) != 0) {
+            return -EINVAL;
+        }
+        uint64_t need = (uint64_t)d.stride * (uint64_t)d.h;
+        if (need > ZL_MAX_FB_BYTES || need > a3) return -EINVAL;
+        if (!guest_range_readable(a2, need)) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        if ((size_t)need > g_stage_cap) {
+            uint8_t *nb = (uint8_t *)realloc(g_stage_pixels, (size_t)need);
+            if (!nb) return -ENOMEM;
+            g_stage_pixels = nb;
+            g_stage_cap = (size_t)need;
+        }
+        memcpy(g_stage_pixels, (const void *)(uintptr_t)a2, (size_t)need);
+        g_stage_w = d.w;
+        g_stage_h = d.h;
+        g_stage_stride = d.stride;
+        uint32_t sid = ++g_win_submitted_id;
+        x11_blit_staged();
+        g_win_presented_id = sid;
+        g_win_last_present_ns = mono_ns();
+        pump_x11_events();
+        return 0;
+    }
+    case 37: { /* host_win_set_title(win_h, title, title_len) */
+        if (a2 > ZL_MAX_TITLE_BYTES) return -EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        char title[ZL_MAX_TITLE_BYTES + 1];
+        memset(title, 0, sizeof(title));
+        if (a2 > 0) memcpy(title, (const void *)(uintptr_t)a1, (size_t)a2);
+        if (g_x_dpy && g_x_win) {
+            g_x11.XStoreName(g_x_dpy, g_x_win, title);
+            g_x11.XFlush(g_x_dpy);
+        }
+        return 0;
+    }
+    case 38: { /* host_win_set_mode(win_h, mode_op, val) */
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        uint32_t bit = 0;
+        if (a1 == 1ULL) bit = ZL_SUBOP_CURSOR_SHAPE;
+        else if (a1 == 2ULL) bit = ZL_SUBOP_FULLSCREEN;
+        else if (a1 == 3ULL) bit = ZL_SUBOP_CURSOR_LOCK;
+        else if (a1 == 4ULL) bit = ZL_SUBOP_CLOSE_ACK;
+        else return -EINVAL;
+        if ((g_sub_op_mask & bit) == 0) return -EPERM;
+        if (a1 == 2ULL) {
+            int on = (a2 != 0);
+            if (on) g_win_state_flags |= ZL_STATE_FULLSCREEN;
+            else g_win_state_flags &= ~ZL_STATE_FULLSCREEN;
+            x11_send_fullscreen(on);
+        } else if (a1 == 4ULL) {
+            g_win_state_flags &= ~ZL_STATE_CLOSE_REQ;
+        }
+        return 0;
+    }
+    case 39: { /* host_input_poll(win_h, out, max) */
+        uint32_t max_n = a2 > (uint64_t)ZL_INPUT_CAP ? ZL_INPUT_CAP : (uint32_t)a2;
+        if (max_n > 0 && !guest_range_writable(a1, (uint64_t)max_n * sizeof(ZLInputEvent))) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) return -EBADF;
+        pump_x11_events();
+        uint32_t n = g_input_count < max_n ? g_input_count : max_n;
+        uint16_t lost = (g_win_state_flags & ZL_STATE_OVERFLOW) ? (uint16_t)ZL_MOD_LOST : 0U;
+        ZLInputEvent *out = (ZLInputEvent *)(uintptr_t)a1;
+        for (uint32_t i = 0; i < n; i++) {
+            out[i] = g_input_ring[g_input_head];
+            out[i].mods |= lost;
+            g_input_head = (g_input_head + 1U) % ZL_INPUT_CAP;
+            g_input_count--;
+        }
+        if (n > 0) g_win_state_flags &= ~ZL_STATE_OVERFLOW;
+        if (g_input_count == 0) g_input_queued = 0;
+        return (int64_t)n;
+    }
+    case 40: { /* host_audio_open(desc[24]) */
+        if (!guest_range_readable(a0, sizeof(ZLAudioDesc))) return -EFAULT;
+        ZLAudioDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+        if (d.sample_rate < 8000U || d.sample_rate > 192000U || d.channels != 2U ||
+            (d.fmt != ZL_AUDIO_FMT_S16_LE && d.fmt != ZL_AUDIO_FMT_F32_LE) ||
+            d.buf_frames < 64U || d.buf_frames > 65536U || d.reserved != 0) {
+            return -EINVAL;
+        }
+        if (g_audio_open) return -EMFILE;
+        ZLHandle *slot_ptr = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_AUDIO, &slot_ptr);
+        if (h < 0) return h;
+        slot_ptr->audio_rate = d.sample_rate;
+        slot_ptr->audio_bytes_per_frame = d.channels * (d.fmt == ZL_AUDIO_FMT_F32_LE ? 4U : 2U);
+        slot_ptr->audio_cap_frames = d.buf_frames;
+        slot_ptr->audio_queued_frames = 0;
+        slot_ptr->audio_underruns = 0;
+        slot_ptr->audio_played_frames = 0;
+        slot_ptr->audio_last_ns = mono_ns();
+        g_audio_open = 1;
+        return h;
+    }
+    case 41: { /* host_audio_write(audio_h, samples, byte_len) */
+        if (a2 > ZL_IO_MAX_BYTES) return -EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s || s->audio_bytes_per_frame == 0) return -EBADF;
+        uint64_t now = mono_ns();
+        drain_audio(s, now);
+        uint32_t req_frames = (uint32_t)(a2 / (uint64_t)s->audio_bytes_per_frame);
+        uint32_t avail = s->audio_cap_frames > s->audio_queued_frames
+            ? (s->audio_cap_frames - s->audio_queued_frames) : 0U;
+        uint32_t take = req_frames < avail ? req_frames : avail;
+        if (s->audio_queued_frames == 0 && take > 0) s->audio_last_ns = now;
+        s->audio_queued_frames += take;
+        return (int64_t)take * (int64_t)s->audio_bytes_per_frame;
+    }
+    case 42: { /* host_audio_status(audio_h, out[32]) */
+        if (!guest_range_writable(a1, sizeof(ZLAudioStatus))) return -EFAULT;
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s) return -EBADF;
+        drain_audio(s, mono_ns());
+        ZLAudioStatus out;
+        out.queued_frames = s->audio_queued_frames;
+        out.cap_and_flags = (s->audio_cap_frames & 0x00ffffffU) | (ZL_AUDIO_NO_DEVICE << 24);
+        out.underruns = s->audio_underruns;
+        out.sample_rate = s->audio_rate;
+        out.played_frames = s->audio_played_frames;
+        out.device_latency_ns = 0ULL;
+        memcpy((void *)(uintptr_t)a1, &out, sizeof(out));
+        return 0;
+    }
+    case 43: { /* host_audio_close(audio_h) */
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s) return -EBADF;
+        g_audio_open = 0;
+        retire_handle_slot(s);
+        return 0;
+    }
     case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
         if (a0 != 0 && !resolve_handle(a0, ZL_HTAG_WINDOW)) return -EBADF;
         if ((a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) != 0) return -EINVAL;
-        uint64_t now = mono_ns();
         int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
         int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
-        if (!(wake_in && g_input_queued) && !(wake_au && any_audio_ready(now)) && a1 > now) {
-            uint64_t sec = a1 / 1000000000ULL;
-            if (sec > (uint64_t)INT64_MAX) return -EINVAL;
-            struct timespec ts;
-            ts.tv_sec = (time_t)sec;
-            ts.tv_nsec = (long)(a1 % 1000000000ULL);
-            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+        pump_x11_events();
+        uint64_t now = mono_ns();
+        while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
+               !(wake_in && g_input_queued) &&
+               !(wake_au && any_audio_ready(now)) &&
+               a1 > now) {
+            uint64_t target_ns = a1;
+            if (wake_au) {
+                for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+                    if (g_handles[i].used && g_handles[i].tag == ZL_HTAG_AUDIO &&
+                        g_handles[i].audio_rate > 0 &&
+                        g_handles[i].audio_queued_frames > g_handles[i].audio_cap_frames / 2U) {
+                        uint32_t to_drain = g_handles[i].audio_queued_frames - (g_handles[i].audio_cap_frames / 2U);
+                        uint64_t dns = ((uint64_t)to_drain * 1000000000ULL + g_handles[i].audio_rate - 1ULL) / g_handles[i].audio_rate;
+                        if (dns <= UINT64_MAX - now && now + dns < target_ns) target_ns = now + dns;
+                    }
+                }
+            }
+            uint64_t wait_ns = target_ns > now ? (target_ns - now) : 0ULL;
+            if (wait_ns == 0) break;
+            if (g_x_dpy && g_x_win) {
+                struct pollfd pfd;
+                pfd.fd = g_x11.XConnectionNumber(g_x_dpy);
+                pfd.events = POLLIN;
+                pfd.revents = 0;
+                uint64_t ms64 = (wait_ns + 999999ULL) / 1000000ULL;
+                int timeout_ms = ms64 > 60000ULL ? 60000 : (int)ms64;
+                int prc = poll(&pfd, 1, timeout_ms);
+                if (prc > 0) pump_x11_events();
+            } else {
+                uint64_t sec = target_ns / 1000000000ULL;
+                if (sec > (uint64_t)INT64_MAX) return -EINVAL;
+                struct timespec ts;
+                ts.tv_sec = (time_t)sec;
+                ts.tv_nsec = (long)(target_ns % 1000000000ULL);
+                while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+            }
+            now = mono_ns();
         }
         now = mono_ns();
         uint64_t reason = 0;
+        if (g_win_state_flags & ZL_STATE_CLOSE_REQ) reason |= ZL_WAKE_CLOSE;
         if (wake_au && any_audio_ready(now)) reason |= ZL_WAKE_AUDIO;
         if (wake_in && g_input_queued) reason |= ZL_WAKE_INPUT;
         if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
         return (int64_t)reason;
+    }
+    case 45: /* host_dialog_open(win_h, filter_ptr, filter_len) */
+    case 46: { /* host_dialog_save(win_h, filter_ptr, filter_len) */
+        if (!resolve_handle(a0, ZL_HTAG_WINDOW)) return -EBADF;
+        char chosen[512];
+        int drc = run_brokered_dialog(slot == 46, chosen);
+        if (drc < 0) return drc;
+        if (slot == 45) {
+            int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (fd < 0) return -errno;
+            ZLHandle *s = NULL;
+            int64_t h = alloc_handle(ZL_HTAG_FD, &s);
+            if (h < 0) { close(fd); return h; }
+            s->fd = fd;
+            return h;
+        } else {
+            char tmp[512];
+            int wn = snprintf(tmp, sizeof(tmp), "%s.zltmp.XXXXXX", chosen);
+            if (wn <= 0 || (size_t)wn >= sizeof(tmp)) return -ENAMETOOLONG;
+            int fd = mkstemp(tmp);
+            if (fd < 0) return -errno;
+            (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+            ZLHandle *s = NULL;
+            int64_t h = alloc_handle(ZL_HTAG_SAVE_FILE, &s);
+            if (h < 0) { close(fd); unlink(tmp); return h; }
+            s->fd = fd;
+            snprintf(s->tmp_path, sizeof(s->tmp_path), "%s", tmp);
+            snprintf(s->dst_path, sizeof(s->dst_path), "%s", chosen);
+            return h;
+        }
     }
     default:
         return -ENOSYS;
@@ -565,6 +1482,7 @@ int main(void) {
     }
 
     g_slot_mask = ((uint64_t)hdr.slot_mask_hi << 32) | (uint64_t)hdr.slot_mask_lo;
+    g_sub_op_mask = hdr.sub_op_mask;
 
     /* 2. Map fixed `xplat-gui-v1` virtual layout with guard pages (`PROT_NONE`). */
     size_t total_span = (size_t)(ZL_PAGE_SIZE + ZL_THUNKS_BYTES + ZL_CORE_MAX_BYTES +
@@ -662,6 +1580,9 @@ int main(void) {
     void *guest_sp = (void *)(gstack + ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE);
 
     int ret = zl_enter_guest_x64(core_va, ctx_page, guest_sp, ftz);
-    (void)pack_handle;
+    if (g_x_dpy) {
+        if (g_x_win) g_x11.XDestroyWindow(g_x_dpy, g_x_win);
+        g_x11.XCloseDisplay(g_x_dpy);
+    }
     return ret & 0xff;
 }
