@@ -1,0 +1,14 @@
+; wasmhdr/is_version_1 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..8] == "\0asm\x01\0\0\0" (WebAssembly binary v1 header), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 17          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 00 61 73 6d ; cmp eax, 0x6d736100
+000d: 75 0e          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 83 f8 01       ; cmp eax, 1
+0015: 75 06          ; jne ret0
+0017: b8 01 00 00 00 ; mov eax, 1
+001c: c3             ; ret
+001d: 31 c0          ; ret0: xor eax, eax
+001f: c3             ; ret

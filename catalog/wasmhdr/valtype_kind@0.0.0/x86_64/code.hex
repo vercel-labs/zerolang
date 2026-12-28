@@ -1,0 +1,31 @@
+; wasmhdr/valtype_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = Wasm 2.0 §5.3.1 value type class: 1=i32(0x7f), 2=i64(0x7e), 3=f32(0x7d), 4=f64(0x7c), 5=v128(0x7b), 6=reftype(0x70/0x6f), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 7f ; cmp edi, 0x7f
+0005: 74 21    ; je ret1
+0007: 83 ff 7e ; cmp edi, 0x7e
+000a: 74 20    ; je ret2
+000c: 83 ff 7d ; cmp edi, 0x7d
+000f: 74 1f    ; je ret3
+0011: 83 ff 7c ; cmp edi, 0x7c
+0014: 74 1e    ; je ret4
+0016: 83 ff 7b ; cmp edi, 0x7b
+0019: 74 1d    ; je ret5
+001b: 83 ff 70 ; cmp edi, 0x70
+001e: 74 1c    ; je ret6
+0020: 83 ff 6f ; cmp edi, 0x6f
+0023: 74 17    ; je ret6
+0025: 31 c0    ; ret0: xor eax, eax
+0027: c3       ; ret
+0028: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+002b: c3       ; ret
+002c: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+002f: c3       ; ret
+0030: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0033: c3       ; ret
+0034: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0037: c3       ; ret
+0038: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+003b: c3       ; ret
+003c: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+003f: c3       ; ret
