@@ -205,6 +205,27 @@ test("runExternalProofChecker negative controls reject cache, absent/tampered bi
       proofPath,
     );
     assert.equal(rIso.ok, true, rIso.ok ? "" : rIso.message);
+
+    // Staging root (or TMPDIR) inside a producer-writable directory MUST fail closed.
+    const prevTmpdir = process.env["TMPDIR"];
+    try {
+      process.env["TMPDIR"] = producerDir;
+      const rTmpProd = runExternalProofChecker(base, vcPath, proofPath);
+      assert.equal(rTmpProd.ok, false, "TMPDIR inside producerWritableRoots must be rejected");
+      if (!rTmpProd.ok) assert.equal(rTmpProd.code, "checker-staging-inside-producer-root");
+
+      // Non-sticky world-writable staging root (0o777) MUST fail closed.
+      const unsafeTmp = join(work, "unsafe-world-writable-tmp");
+      mkdirSync(unsafeTmp, { recursive: true });
+      chmodSync(unsafeTmp, 0o777);
+      process.env["TMPDIR"] = unsafeTmp;
+      const rTmpUnsafe = runExternalProofChecker(base, vcPath, proofPath);
+      assert.equal(rTmpUnsafe.ok, false, "non-sticky world-writable TMPDIR must be rejected");
+      if (!rTmpUnsafe.ok) assert.equal(rTmpUnsafe.code, "checker-staging-dir-unsafe");
+    } finally {
+      if (prevTmpdir === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = prevTmpdir;
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

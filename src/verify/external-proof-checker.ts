@@ -33,7 +33,8 @@ import {
   readSync,
   realpathSync,
   rmSync,
-  writeFileSync,
+  statSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
@@ -54,6 +55,7 @@ export type CertifiedCheckerSpec = {
   readonly expectedLockfileSha256: string;
   readonly producerWritableRoots: readonly string[];
   readonly allowCache: boolean;
+  readonly stagingRoot?: string;
   readonly expectedStdoutToken?: string;
   readonly timeoutMs?: number;
 };
@@ -80,6 +82,9 @@ export type ExternalCheckerResult =
         | "checker-file-too-large"
         | "checker-world-writable"
         | "checker-inside-producer-root"
+        | "checker-staging-inside-producer-root"
+        | "checker-staging-dir-unsafe"
+        | "checker-staging-tampered"
         | "checker-binary-digest-mismatch"
         | "checker-lockfile-digest-mismatch"
         | "checker-timeout"
@@ -215,6 +220,83 @@ function isInsideRoot(targetRealPath: string, rootPath: string): boolean {
   return !rel.startsWith(sep);
 }
 
+function writeExclusiveNoFollow(path: string, data: Buffer): void {
+  const flags =
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(path, flags, 0o400);
+  try {
+    let offset = 0;
+    while (offset < data.length) {
+      const written = writeSync(fd, data, offset, data.length - offset);
+      if (written <= 0) {
+        throw new Error(`short write staging '${path}'`);
+      }
+      offset += written;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function validateStagingRoot(
+  rawRoot: string,
+  producerWritableRoots: readonly string[],
+):
+  | { readonly ok: true; readonly realRoot: string }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "checker-invalid-spec"
+        | "checker-staging-inside-producer-root"
+        | "checker-staging-dir-unsafe";
+      readonly message: string;
+    } {
+  if (rawRoot.trim().length === 0 || rawRoot.includes("\0")) {
+    return { ok: false, code: "checker-invalid-spec", message: "staging root must be a non-empty NUL-free path" };
+  }
+  let realRoot: string;
+  let st;
+  try {
+    realRoot = realpathSync(rawRoot);
+    st = statSync(realRoot);
+  } catch {
+    return {
+      ok: false,
+      code: "checker-staging-dir-unsafe",
+      message: `staging root does not exist or is unreadable: '${rawRoot}'`,
+    };
+  }
+  if (!st.isDirectory()) {
+    return {
+      ok: false,
+      code: "checker-staging-dir-unsafe",
+      message: `staging root is not a directory: '${realRoot}'`,
+    };
+  }
+  for (let i = 0; i < producerWritableRoots.length; i++) {
+    const root = producerWritableRoots[i]!;
+    if (isInsideRoot(realRoot, root) || isInsideRoot(resolve(rawRoot), root)) {
+      return {
+        ok: false,
+        code: "checker-staging-inside-producer-root",
+        message: `staging root '${realRoot}' resides inside producer-writable root '${root}'`,
+      };
+    }
+  }
+  const hasSticky = (st.mode & 0o1000) !== 0;
+  const worldWritable = (st.mode & 0o002) !== 0;
+  const groupWritable = (st.mode & 0o020) !== 0;
+  const ownedBySelf = typeof process.getuid === "function" ? st.uid === process.getuid() : true;
+  if (!hasSticky && (worldWritable || (groupWritable && !ownedBySelf))) {
+    return {
+      ok: false,
+      code: "checker-staging-dir-unsafe",
+      message: `staging root '${realRoot}' is writable by others without the sticky bit (mode=0o${(st.mode & 0o7777).toString(8)})`,
+    };
+  }
+  return { ok: true, realRoot };
+}
+
 /**
  * Executes an external pinned proof-checker binary against immutable staged copies of
  * `(vcPath, proofPath)` under strict supply-chain isolation, `SIGKILL` timeout enforcement,
@@ -331,15 +413,33 @@ export function runExternalProofChecker(
   });
   if (!proof.ok) return proof;
 
-  // Stage the exact hashed bytes into a private verifier-owned 0o700 directory outside
-  // producerWritableRoots so the external checker runs on the exact digested bytes.
-  const stageDir = mkdtempSync(join(tmpdir(), "zerolang-checker-stage-"));
+  const stagingCheck = validateStagingRoot(spec.stagingRoot ?? tmpdir(), spec.producerWritableRoots);
+  if (!stagingCheck.ok) return stagingCheck;
+
+  // Stage the exact hashed bytes into a private verifier-owned 0o700 directory under a
+  // validated trusted staging root, holding an open directory descriptor, writing files
+  // with O_CREAT|O_EXCL|O_NOFOLLOW, and re-verifying staged identity + digests post-run.
+  const stageDir = mkdtempSync(join(stagingCheck.realRoot, "zerolang-checker-stage-"));
+  let stageDirFd: number | null = null;
   try {
     chmodSync(stageDir, 0o700);
+    stageDirFd = openSync(
+      stageDir,
+      constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0),
+    );
+    const stageStat = fstatSync(stageDirFd);
+    if (!stageStat.isDirectory() || (stageStat.mode & 0o077) !== 0) {
+      return {
+        ok: false,
+        code: "checker-staging-dir-unsafe",
+        message: "private staging directory failed permission/type verification",
+      };
+    }
+
     const stagedVcPath = join(stageDir, "vc.smt2");
     const stagedProofPath = join(stageDir, "proof.dat");
-    writeFileSync(stagedVcPath, vc.bytes!, { mode: 0o400 });
-    writeFileSync(stagedProofPath, proof.bytes!, { mode: 0o400 });
+    writeExclusiveNoFollow(stagedVcPath, vc.bytes!);
+    writeExclusiveNoFollow(stagedProofPath, proof.bytes!);
 
     const proc = spawnSync(bin.realPath, [stagedVcPath, stagedProofPath], {
       encoding: "utf8",
@@ -352,6 +452,46 @@ export function runExternalProofChecker(
         PATH: "",
       },
     });
+
+    // Confirm the staging dir and staged files were not swapped before or during execution.
+    let postDirStat;
+    try {
+      postDirStat = lstatSync(stageDir);
+    } catch {
+      return {
+        ok: false,
+        code: "checker-staging-tampered",
+        message: "staging directory disappeared or was replaced during execution",
+      };
+    }
+    if (
+      postDirStat.isSymbolicLink() ||
+      postDirStat.dev !== stageStat.dev ||
+      postDirStat.ino !== stageStat.ino
+    ) {
+      return {
+        ok: false,
+        code: "checker-staging-tampered",
+        message: "staging directory identity changed during checker execution",
+      };
+    }
+    const postVc = readAndHashRegularNoFollow(stagedVcPath, {
+      forbidWorldWritable: false,
+      maxBytes: MAX_STAGED_INPUT_BYTES,
+      retainBytes: false,
+    });
+    const postProof = readAndHashRegularNoFollow(stagedProofPath, {
+      forbidWorldWritable: false,
+      maxBytes: MAX_STAGED_INPUT_BYTES,
+      retainBytes: false,
+    });
+    if (!postVc.ok || !postProof.ok || postVc.sha256 !== vc.sha256 || postProof.sha256 !== proof.sha256) {
+      return {
+        ok: false,
+        code: "checker-staging-tampered",
+        message: "staged VC or proof bytes were altered during checker execution",
+      };
+    }
 
     if (proc.error !== undefined) {
       const errCode = (proc.error as { code?: string }).code;
@@ -404,6 +544,13 @@ export function runExternalProofChecker(
       stdoutToken: expectedToken,
     };
   } finally {
+    if (stageDirFd !== null) {
+      try {
+        closeSync(stageDirFd);
+      } catch {
+        // ignore close error during cleanup
+      }
+    }
     rmSync(stageDir, { recursive: true, force: true });
   }
 }
