@@ -17,7 +17,11 @@
 
 export type EvalArm = "no_catalog" | "stock_catalog" | "candidate_catalog";
 
-export type TaskRole = "target" | "absent_match_control" | "incompatible_target_control";
+export type TaskRole =
+  | "target"
+  | "absent_match_control"
+  | "incompatible_target_control"
+  | "unrelated_control";
 
 export type RunStatus = "green" | "failed" | "cap_hit" | "host_unavailable";
 
@@ -25,6 +29,7 @@ export type EvalCaps = {
   max_attempts: number;
   max_total_tokens: number;
   max_wall_ms: number;
+  max_turns?: number;
 };
 
 export type EvalRunRecord = {
@@ -36,6 +41,7 @@ export type EvalRunRecord = {
   provider: string;
   status: RunStatus;
   attempts: number;
+  turns?: number;
   input_tokens: number;
   output_tokens: number;
   discovery_tokens: number;
@@ -93,6 +99,7 @@ export type ScoredComparison = {
   executed_catalog_byte_share: number;
   token_improvement: RatioEstimate;
   wall_improvement: RatioEstimate;
+  turns_improvement: RatioEstimate;
   control_non_inferiority: {
     checked: boolean;
     passed: boolean;
@@ -131,22 +138,24 @@ function quantile(sorted: readonly number[], q: number): number {
   return sorted[idx] as number;
 }
 
-export function formatSpeedMultiplier(ratio: number, axis: "tokens" | "wall"): string {
+export function formatSpeedMultiplier(ratio: number, axis: "tokens" | "wall" | "turns"): string {
   if (!Number.isFinite(ratio) || ratio <= 0) {
     return "not estimable";
   }
   if (Math.abs(ratio - 1.0) < 0.005) {
-    return axis === "tokens" ? "1.00× parity (tokens)" : "1.00× parity (speed)";
+    if (axis === "tokens") return "1.00× parity (tokens)";
+    if (axis === "turns") return "1.00× parity (turns)";
+    return "1.00× parity (speed)";
   }
   if (ratio > 1.0) {
-    return axis === "tokens"
-      ? `${ratio.toFixed(2)}× fewer tokens`
-      : `${ratio.toFixed(2)}× faster`;
+    if (axis === "tokens") return `${ratio.toFixed(2)}× fewer tokens`;
+    if (axis === "turns") return `${ratio.toFixed(2)}× fewer turns`;
+    return `${ratio.toFixed(2)}× faster`;
   }
   const inv = 1.0 / ratio;
-  return axis === "tokens"
-    ? `${inv.toFixed(2)}× more tokens`
-    : `${inv.toFixed(2)}× slower`;
+  if (axis === "tokens") return `${inv.toFixed(2)}× more tokens`;
+  if (axis === "turns") return `${inv.toFixed(2)}× more turns`;
+  return `${inv.toFixed(2)}× slower`;
 }
 
 function effectiveTokens(run: EvalRunRecord, caps: EvalCaps): number {
@@ -164,6 +173,16 @@ function effectiveWallMs(run: EvalRunRecord, caps: EvalCaps): number {
   return Math.max(1, run.wall_ms);
 }
 
+function effectiveTurns(run: EvalRunRecord, caps: EvalCaps): number {
+  const raw = typeof run.turns === "number" && Number.isFinite(run.turns) && run.turns > 0
+    ? run.turns
+    : Math.max(1, run.attempts);
+  if (run.status !== "green" && typeof caps.max_turns === "number" && caps.max_turns > 0) {
+    return Math.max(raw, caps.max_turns);
+  }
+  return Math.max(1, raw);
+}
+
 type PairedRun = {
   task_id: string;
   control: EvalRunRecord;
@@ -172,14 +191,14 @@ type PairedRun = {
 
 /**
  * Task-clustered paired bootstrap over paired log improvement `log(control / treatment)`:
- * values > 1.0 mean treatment used fewer tokens / was faster than control.
+ * values > 1.0 mean treatment used fewer tokens / fewer turns / was faster than control.
  * Tasks where control completion rate is below `control_completion_floor_for_ratio`
  * (or where no paired green observations exist) are treated as censored and excluded
  * from the ratio estimator.
  */
 function estimateClusteredRatio(
   pairs: readonly PairedRun[],
-  axis: "tokens" | "wall",
+  axis: "tokens" | "wall" | "turns",
   cfg: GateConfig,
 ): RatioEstimate {
   if (pairs.length === 0) {
@@ -219,8 +238,18 @@ function estimateClusteredRatio(
       if (pair.control.status === "green") ctrlGreen += 1;
       if (pair.treatment.status === "green") treatGreen += 1;
       if (pair.control.status === "green" && pair.treatment.status === "green") {
-        const cVal = axis === "tokens" ? effectiveTokens(pair.control, cfg.caps) : effectiveWallMs(pair.control, cfg.caps);
-        const tVal = axis === "tokens" ? effectiveTokens(pair.treatment, cfg.caps) : effectiveWallMs(pair.treatment, cfg.caps);
+        const cVal =
+          axis === "tokens"
+            ? effectiveTokens(pair.control, cfg.caps)
+            : axis === "turns"
+              ? effectiveTurns(pair.control, cfg.caps)
+              : effectiveWallMs(pair.control, cfg.caps);
+        const tVal =
+          axis === "tokens"
+            ? effectiveTokens(pair.treatment, cfg.caps)
+            : axis === "turns"
+              ? effectiveTurns(pair.treatment, cfg.caps)
+              : effectiveWallMs(pair.treatment, cfg.caps);
         logRatios.push(Math.log(cVal / tVal));
       }
     }
@@ -257,7 +286,8 @@ function estimateClusteredRatio(
   meanTaskLog /= taskClusters.length;
   const point = Math.exp(meanTaskLog);
 
-  const rng = mulberry32(cfg.bootstrap_seed ^ (axis === "tokens" ? 0x13579bdf : 0x2468ace0));
+  const axisSalt = axis === "tokens" ? 0x13579bdf : axis === "turns" ? 0x369cf258 : 0x2468ace0;
+  const rng = mulberry32(cfg.bootstrap_seed ^ axisSalt);
   const samples: number[] = [];
   const resamples = Math.max(100, cfg.bootstrap_resamples);
   for (let r = 0; r < resamples; r++) {
@@ -408,6 +438,7 @@ export function scorePairedComparison(
   const evalPairs = targetPairs.length > 0 ? targetPairs : pairs;
   const tokenImprovement = estimateClusteredRatio(evalPairs, "tokens", cfg);
   const wallImprovement = estimateClusteredRatio(evalPairs, "wall", cfg);
+  const turnsImprovement = estimateClusteredRatio(evalPairs, "turns", cfg);
 
   const ctrlTokenRatio = estimateClusteredRatio(controlPairs, "tokens", cfg);
   const ctrlWallRatio = estimateClusteredRatio(controlPairs, "wall", cfg);
@@ -496,6 +527,7 @@ export function scorePairedComparison(
       executed_catalog_byte_share: executedCatalogByteShare,
       token_improvement: tokenImprovement,
       wall_improvement: wallImprovement,
+      turns_improvement: turnsImprovement,
       control_non_inferiority: {
         checked: controlPairs.length > 0,
         passed: ctrlNonInfPassed,
@@ -541,6 +573,11 @@ export function scorePairedComparison(
   if (wallImprovement.estimable && wallImprovement.ci95_low <= 1.0) {
     reasons.push(`wall-ci-not-above-parity: 95% CI low=${wallImprovement.ci95_low.toFixed(3)}`);
   }
+  if (turnsImprovement.estimable && turnsImprovement.ci95_low < minAllowedRatio) {
+    reasons.push(
+      `turns-non-inferiority-failed: 95% CI low=${turnsImprovement.ci95_low.toFixed(3)} < ${minAllowedRatio.toFixed(3)}`,
+    );
+  }
   if (!ctrlNonInfPassed) {
     reasons.push(`negative-control-non-inferiority-failed (margin ${String(cfg.non_inferiority_margin)}×)`);
   }
@@ -560,6 +597,7 @@ export function scorePairedComparison(
     executed_catalog_byte_share: executedCatalogByteShare,
     token_improvement: tokenImprovement,
     wall_improvement: wallImprovement,
+    turns_improvement: turnsImprovement,
     control_non_inferiority: {
       checked: controlPairs.length > 0,
       passed: ctrlNonInfPassed,

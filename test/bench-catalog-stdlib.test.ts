@@ -1,15 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  attributePlacedProjectCatalogSpans,
+  computeObservedIndexDigest,
+  findLinkedCatalogSpans,
   handAuthorQuickReference,
   handAuthorRunArgs,
   isCapExceeded,
   isHostUnavailableError,
+  measureExecutedCatalogBytes,
   parseFxSessionUsage,
 } from "../bench/catalog-stdlib/runner.ts";
 import {
@@ -45,6 +49,7 @@ function makeRun(overrides: Partial<EvalRunRecord>): EvalRunRecord {
     provider: overrides.provider ?? "mock",
     status: overrides.status ?? "green",
     attempts: overrides.attempts ?? 1,
+    ...(overrides.turns !== undefined ? { turns: overrides.turns } : {}),
     input_tokens: overrides.input_tokens ?? 80_000,
     output_tokens: overrides.output_tokens ?? 10_000,
     discovery_tokens: overrides.discovery_tokens ?? 1_000,
@@ -489,4 +494,161 @@ test("hand-authoring quick reference documents only supported commands, and each
   assert.equal(legacyJson.ok, false);
   assert.equal(legacyJson.error, "usage");
   assert.equal(legacyJson.detail, "--input-hex");
+});
+
+test("Phase 0 harness: turns accounting, turns non-inferiority, unrelated_control, and independent index digest", () => {
+  // 1. parseFxSessionUsage extracts explicit turns and falls back to tool_calls length; isCapExceeded enforces max_turns.
+  const uExplicit = parseFxSessionUsage(
+    0,
+    JSON.stringify({
+      turns: 4,
+      usage: { input_tokens: 1000, output_tokens: 200 },
+      tool_calls: [{ name: "shell", arguments: { command: "zero verify-leaf" }, result: { bytes: 40 } }],
+    }),
+  );
+  assert.equal(uExplicit.valid, true);
+  assert.equal(uExplicit.turns, 4);
+  assert.equal(
+    isCapExceeded(false, 1000, uExplicit, { ...BASE_CFG.caps, max_turns: 3 }),
+    true,
+    "turns > max_turns must hit cap",
+  );
+  assert.equal(isCapExceeded(false, 1000, uExplicit, { ...BASE_CFG.caps, max_turns: 4 }), false);
+
+  const uFallback = parseFxSessionUsage(
+    0,
+    JSON.stringify({
+      usage: { input_tokens: 1000, output_tokens: 200 },
+      tool_calls: [
+        { name: "shell", arguments: { command: "zero catalog search" }, result: { bytes: 80 } },
+        { name: "shell", arguments: { command: "zero verify-leaf" }, result: { bytes: 40 } },
+      ],
+    }),
+  );
+  assert.equal(uFallback.turns, 2);
+
+  // 2. Turns non-inferiority fails closed when treatment uses > 1.10x more turns despite fewer tokens.
+  const ctrlTurns = [1, 2, 3, 4, 5].map((rep) =>
+    makeRun({ run_id: `tr-c-${rep}`, replicate: rep, input_tokens: 90_000, output_tokens: 10_000, wall_ms: 20_000, turns: 2 }),
+  );
+  const treatTurns = [1, 2, 3, 4, 5].map((rep) =>
+    makeRun({
+      run_id: `tr-t-${rep}`,
+      replicate: rep,
+      arm: "candidate_catalog",
+      input_tokens: 40_000,
+      output_tokens: 4_000,
+      wall_ms: 10_000,
+      turns: 5,
+      linked_catalog_bytes: 64,
+      executed_catalog_bytes: 64,
+    }),
+  );
+  const rTurnsFail = scorePairedComparison(ctrlTurns, treatTurns, BASE_CFG, "gate");
+  assert.equal(rTurnsFail.ok, false);
+  assert.equal(rTurnsFail.turns_improvement.estimable, true);
+  assert.ok(rTurnsFail.reasons.some((r) => r.includes("turns-non-inferiority-failed")));
+
+  // 3. unrelated_control regression > 1.10x fails closed.
+  const ctrlUnrel = [
+    ...[1, 2, 3, 4, 5].map((rep) => makeRun({ run_id: `ur-tc-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 90_000, output_tokens: 10_000, wall_ms: 20_000, turns: 3 })),
+    ...[1, 2, 3, 4, 5].map((rep) => makeRun({ run_id: `ur-uc-${rep}`, task_id: "P0-U01", role: "unrelated_control", replicate: rep, input_tokens: 30_000, output_tokens: 5_000, wall_ms: 10_000, turns: 2 })),
+  ];
+  const treatUnrel = [
+    ...[1, 2, 3, 4, 5].map((rep) => makeRun({ run_id: `ur-tt-${rep}`, task_id: "P0-T01", arm: "candidate_catalog", replicate: rep, input_tokens: 40_000, output_tokens: 4_000, wall_ms: 10_000, turns: 2, linked_catalog_bytes: 64, executed_catalog_bytes: 64 })),
+    ...[1, 2, 3, 4, 5].map((rep) => makeRun({ run_id: `ur-ut-${rep}`, task_id: "P0-U01", role: "unrelated_control", arm: "candidate_catalog", replicate: rep, input_tokens: 55_000, output_tokens: 8_000, wall_ms: 18_000, turns: 3 })),
+  ];
+  const rUnrelFail = scorePairedComparison(ctrlUnrel, treatUnrel, BASE_CFG, "gate");
+  assert.equal(rUnrelFail.ok, false);
+  assert.equal(rUnrelFail.control_non_inferiority.passed, false);
+
+  // 4. computeObservedIndexDigest detects intact, tampered, and missing index files on disk.
+  const tmp = mkdtempSync(join(tmpdir(), "zl-p0-idx-"));
+  try {
+    const idxPath = join(tmp, "index.txt");
+    writeFileSync(idxPath, "# catalog index v1\n", "utf8");
+    const d1 = computeObservedIndexDigest(idxPath, DIGEST);
+    assert.match(d1, /^sha256:[0-9a-f]{64}$/);
+    writeFileSync(idxPath, "# catalog index tampered\n", "utf8");
+    const d2 = computeObservedIndexDigest(idxPath, DIGEST);
+    assert.notEqual(d1, d2);
+    rmSync(idxPath);
+    assert.equal(computeObservedIndexDigest(idxPath, DIGEST), "sha256:missing");
+    assert.equal(computeObservedIndexDigest(null, DIGEST), DIGEST);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Phase 0 harness: execution trace distinguishes dead-linked vs executed catalog bytes and verifies project.json digests", () => {
+  // Hand-authored x86-64 leaf:
+  //   Live: 16 bytes of nops + xor eax,eax; ret (all executed -> executedBytes == 16)
+  //   Dead: xor eax,eax; ret followed by 16 bytes of unreachable nops (linkedBytes == 16, executedBytes == 0)
+  const nop16 = Array.from({ length: 16 }, () => 0x90);
+  const entryStub = [{ id: "test/nop16", version: "0.0.0", target: "linux-x86_64", bytes: nop16 }];
+
+  const deadLeaf = [0x31, 0xc0, 0xc3, ...nop16];
+  const deadSpans = findLinkedCatalogSpans(deadLeaf, entryStub, "linux-x86_64");
+  assert.equal(deadSpans.length, 1);
+  assert.equal(deadSpans[0]!.offset, 3);
+  assert.equal(deadSpans[0]!.length, 16);
+  const deadTraced = measureExecutedCatalogBytes("linux-x86_64", "zerolang-leaf-v1", deadLeaf, "", deadSpans);
+  assert.equal(deadTraced.hostUnavailable, false);
+  assert.equal(deadTraced.executedBytes, 0, "dead-linked catalog bytes after ret must record 0 executed bytes");
+
+  const liveLeaf = [...nop16, 0x31, 0xc0, 0xc3];
+  const liveSpans = findLinkedCatalogSpans(liveLeaf, entryStub, "linux-x86_64");
+  assert.equal(liveSpans.length, 1);
+  assert.equal(liveSpans[0]!.offset, 0);
+  const liveTraced = measureExecutedCatalogBytes("linux-x86_64", "zerolang-leaf-v1", liveLeaf, "", liveSpans);
+  assert.equal(liveTraced.hostUnavailable, false);
+  assert.equal(liveTraced.executedBytes, 16, "executed catalog span must be attributed");
+
+  // Verify project.json placed-range attribution against real sealed catalog bundle digest (positive + tampered negative).
+  const tmp = mkdtempSync(join(tmpdir(), "zl-p0-proj-"));
+  try {
+    const realManifest = JSON.parse(
+      readFileSync(join(ROOT, "catalog", "core", "find_byte@0.0.0", "manifest.json"), "utf8"),
+    ) as { bundle_digest: string };
+    const goodProj = join(tmp, "good");
+    mkdirSync(goodProj, { recursive: true });
+    writeFileSync(
+      join(goodProj, "project.json"),
+      JSON.stringify({
+        ranges: {
+          find_byte: {
+            offset: 4160,
+            capacity: 64,
+            catalog: { id: "core/find_byte", version: "0.0.0", bundle_digest: realManifest.bundle_digest, code_bytes: 28 },
+          },
+        },
+      }),
+      "utf8",
+    );
+    const okAttr = attributePlacedProjectCatalogSpans(goodProj, join(ROOT, "catalog"));
+    assert.equal(okAttr.verified, true);
+    assert.equal(okAttr.spans.length, 1);
+    assert.equal(okAttr.spans[0]!.length, 28);
+
+    const badProj = join(tmp, "bad");
+    mkdirSync(badProj, { recursive: true });
+    writeFileSync(
+      join(badProj, "project.json"),
+      JSON.stringify({
+        ranges: {
+          find_byte: {
+            offset: 4160,
+            capacity: 64,
+            catalog: { id: "core/find_byte", version: "0.0.0", bundle_digest: "sha256:" + "0".repeat(64), code_bytes: 28 },
+          },
+        },
+      }),
+      "utf8",
+    );
+    const badAttr = attributePlacedProjectCatalogSpans(badProj, join(ROOT, "catalog"));
+    assert.equal(badAttr.verified, false);
+    assert.equal(badAttr.spans.length, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
