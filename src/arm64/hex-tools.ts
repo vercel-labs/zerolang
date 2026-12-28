@@ -881,8 +881,8 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frecpe", "frecps", "frinta", "frinti",
   "frintm", "frintn", "frintp", "frintx", "frintz", "frsqrte", "frsqrts", "fsqrt", "fsub",
   "ins", "mla", "mls", "not", "pmul", "rev64",
-  "sadalp", "saddlp", "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
-  "uadalp", "uaddlp", "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
+  "sadalp", "saddl", "saddl2", "saddlp", "saddw", "saddw2", "scvtf", "shl", "shll", "shll2", "sli", "smax", "smin", "smov", "sri", "sshll", "sshll2", "sshr", "sxtl", "sxtl2", "tbl", "trn1", "trn2",
+  "uadalp", "uaddl", "uaddl2", "uaddlp", "uaddw", "uaddw2", "ucvtf", "umax", "umin", "umov", "ushll", "ushll2", "ushr", "uxtl", "uxtl2", "uzp1", "uzp2", "zip1", "zip2",
 ];
 
 const ARM64_MNEMONIC_SET: Set<string> = new Set<string>(ARM64_LINT_MNEMONICS);
@@ -912,6 +912,10 @@ const ARM64_MNEMONIC_ALIASES: readonly (readonly string[])[] = [
   ["ror", "rorv", "extr"],
   ["uxtb", "uxth", "ubfm"],
   ["sxtb", "sxth", "sxtw", "sbfm"],
+  ["uxtl", "ushll"],
+  ["uxtl2", "ushll2"],
+  ["sxtl", "sshll"],
+  ["sxtl2", "sshll2"],
   ["mov", "fmov"],
 ];
 
@@ -1405,10 +1409,14 @@ function checkArm64ImmDisagreement(
     }
     const shiftVal = shift.kind === "shift" ? shift.value : null;
     if (insn.opName === "movz") {
-      if (shiftVal !== null && shiftVal !== 0 && shiftVal !== 16 && shiftVal !== 32) {
+      if (shiftVal !== null && shiftVal !== 0 && shiftVal !== 16 && shiftVal !== 32 && shiftVal !== 48) {
         return null;
       }
-      const mult = shiftVal === 32 ? 4294967296 : shiftVal === 16 ? 65536 : 1;
+      if (shiftVal === 48 && parsed.value >= 32) {
+        return null;
+      }
+      const mult =
+        shiftVal === 48 ? 281474976710656 : shiftVal === 32 ? 4294967296 : shiftVal === 16 ? 65536 : 1;
       const stated = parsed.value * mult;
       if (stated !== insn.immediate) {
         return (

@@ -1206,3 +1206,169 @@ test("pairwise add-long (saddlp/uaddlp/sadalp/uadalp): oracle operands, aliasing
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("widening NEON ops (ushll/sshll/uxtl/sxtl/shll/uaddl/saddl/uaddw/saddw): oracle operands, 3-way differential, aliasing, and SMT emission", () => {
+  const allForms: readonly { word: number; mnem: string; operands: string; reads: readonly string[] }[] = [
+    { word: 0x2f08a420, mnem: "uxtl", operands: "v0.8h, v1.8b", reads: ["v1"] },
+    { word: 0x6f08a420, mnem: "uxtl2", operands: "v0.8h, v1.16b", reads: ["v1"] },
+    { word: 0x2f10a420, mnem: "uxtl", operands: "v0.4s, v1.4h", reads: ["v1"] },
+    { word: 0x6f20a420, mnem: "uxtl2", operands: "v0.2d, v1.4s", reads: ["v1"] },
+    { word: 0x0f08a420, mnem: "sxtl", operands: "v0.8h, v1.8b", reads: ["v1"] },
+    { word: 0x4f10a420, mnem: "sxtl2", operands: "v0.4s, v1.8h", reads: ["v1"] },
+    { word: 0x0f20a420, mnem: "sxtl", operands: "v0.2d, v1.2s", reads: ["v1"] },
+    { word: 0x2f0ba420, mnem: "ushll", operands: "v0.8h, v1.8b, #3", reads: ["v1"] },
+    { word: 0x6f15a420, mnem: "ushll2", operands: "v0.4s, v1.8h, #5", reads: ["v1"] },
+    { word: 0x0f19a420, mnem: "sshll", operands: "v0.4s, v1.4h, #9", reads: ["v1"] },
+    { word: 0x4f3fa420, mnem: "sshll2", operands: "v0.2d, v1.4s, #31", reads: ["v1"] },
+    { word: 0x2e213820, mnem: "shll", operands: "v0.8h, v1.8b, #8", reads: ["v1"] },
+    { word: 0x6e613820, mnem: "shll2", operands: "v0.4s, v1.8h, #16", reads: ["v1"] },
+    { word: 0x2ea13820, mnem: "shll", operands: "v0.2d, v1.2s, #32", reads: ["v1"] },
+    { word: 0x6ea13820, mnem: "shll2", operands: "v0.2d, v1.4s, #32", reads: ["v1"] },
+    { word: 0x0e220020, mnem: "saddl", operands: "v0.8h, v1.8b, v2.8b", reads: ["v1", "v2"] },
+    { word: 0x4e620020, mnem: "saddl2", operands: "v0.4s, v1.8h, v2.8h", reads: ["v1", "v2"] },
+    { word: 0x2ea20020, mnem: "uaddl", operands: "v0.2d, v1.2s, v2.2s", reads: ["v1", "v2"] },
+    { word: 0x6ea20020, mnem: "uaddl2", operands: "v0.2d, v1.4s, v2.4s", reads: ["v1", "v2"] },
+    { word: 0x0e221020, mnem: "saddw", operands: "v0.8h, v1.8h, v2.8b", reads: ["v1", "v2"] },
+    { word: 0x4e621020, mnem: "saddw2", operands: "v0.4s, v1.4s, v2.8h", reads: ["v1", "v2"] },
+    { word: 0x2ea21020, mnem: "uaddw", operands: "v0.2d, v1.2d, v2.2s", reads: ["v1", "v2"] },
+    { word: 0x6ea21020, mnem: "uaddw2", operands: "v0.2d, v1.2d, v2.4s", reads: ["v1", "v2"] },
+  ];
+  for (const f of allForms) {
+    const bytes = wordsToBytes([f.word]);
+    const ora = decodeArm64WithOracle(bytes);
+    assert.equal(ora.ok, true, `${f.mnem} ${f.operands}: oracle decode failed`);
+    if (ora.ok) {
+      assert.equal(ora.insns[0]!.mnemonic, f.mnem);
+      assert.equal(ora.insns[0]!.operands, f.operands);
+    }
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${f.mnem} ${f.operands}: primary decode failed`);
+    if (dec.ok) {
+      assert.deepEqual(dec.insns[0]!.readsRegs, f.reads);
+      assert.deepEqual(dec.insns[0]!.writesRegs, ["v0"]);
+    }
+    assert.equal(isMnemonicForArch(AARCH64_ARCH, f.mnem), true, `missing lint mnemonic ${f.mnem}`);
+  }
+
+  const makeBaseRegs = (): U64Word[] => {
+    const regs: U64Word[] = [];
+    for (let r = 0; r < 32; r++) regs.push(u64FromLoHi(r === 31 ? ARM64_SCRATCH_BASE_LO + 16 : ARM64_SCRATCH_BASE_LO, 0));
+    return regs;
+  };
+  const check3Way = (
+    label: string,
+    word: number,
+    v0Init: [number, number, number, number],
+    v1Init: [number, number, number, number],
+    v2Init: [number, number, number, number],
+    v0Expected: [number, number, number, number],
+  ): void => {
+    const bytes = wordsToBytes([word]);
+    const vecs = new Uint32Array(128);
+    vecs[0] = v0Init[0] >>> 0; vecs[1] = v0Init[1] >>> 0; vecs[2] = v0Init[2] >>> 0; vecs[3] = v0Init[3] >>> 0;
+    vecs[4] = v1Init[0] >>> 0; vecs[5] = v1Init[1] >>> 0; vecs[6] = v1Init[2] >>> 0; vecs[7] = v1Init[3] >>> 0;
+    vecs[8] = v2Init[0] >>> 0; vecs[9] = v2Init[1] >>> 0; vecs[10] = v2Init[2] >>> 0; vecs[11] = v2Init[3] >>> 0;
+    const input: Arm64InputCase = { regs: makeBaseRegs(), vecs, flags: zeroFlags(), mem: new Uint8Array(ARM64_SCRATCH_SIZE) };
+    const emuOut = runArm64BatchOnOldEmu(word, "linear", [input])[0]!;
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${label}: decode failed`);
+    if (!dec.ok) return;
+    const lifted = liftAndCheckArm64(dec.insns);
+    assert.equal(lifted.ok, true, `${label}: lift failed`);
+    if (!lifted.ok) return;
+    const pre = makeEvalState(input);
+    const irOut = evalArm64Ir(lifted.lifted[0]!, pre);
+    assert.equal(irOut.ok, true, `${label}: IR eval failed`);
+    if (!irOut.ok) return;
+
+    for (let w = 0; w < 4; w++) {
+      assert.equal(emuOut.vecs[w], v0Expected[w]! >>> 0, `${label}: emu v0[${w}]`);
+      assert.equal(irOut.state.v[w], v0Expected[w]! >>> 0, `${label}: ir v0[${w}]`);
+    }
+
+    const smt = emitArm64DiffCheckSmt2(
+      wordsToBytes([word, 0xd65f03c0]),
+      toSmtDiffState(pre),
+      toSmtDiffState(irOut.state),
+      [],
+    );
+    assert.equal(smt.ok, true, `${label}: SMT emit failed: ${smt.ok ? "" : smt.message}`);
+    if (smt.ok) {
+      assertValidSmt2(smt.smt2, label);
+      if (HAS_Z3) assert.equal(z3Status(smt.smt2), "unsat", `${label}: Z3 diff mismatch`);
+    }
+  };
+
+  // uxtl v0.8h, v1.8b: 0xff zero-extends to 0x00ff, 0x80 to 0x0080
+  check3Way(
+    "uxtl_8b",
+    0x2f08a420,
+    [0xdeadbeef, 0xdeadbeef, 0xdeadbeef, 0xdeadbeef],
+    [0x0180feff, 0x7f000203, 0x11223344, 0x55667788],
+    [0, 0, 0, 0],
+    [0x00fe00ff, 0x00010080, 0x00020003, 0x007f0000],
+  );
+  // sxtl2 v0.8h, v0.16b (Rd == Rn aliasing: 0x4f08a400): reads high 64 bits of v0
+  check3Way(
+    "sxtl2_16b_alias",
+    0x4f08a400,
+    [0x11223344, 0x55667788, 0x0180feff, 0x7f000203],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0xfffeffff, 0x0001ff80, 0x00020003, 0x007f0000],
+  );
+  // sshll2 v0.2d, v1.4s, #31: -2^31 << 31 = -2^62 (0xc0000000_00000000), -1 << 31 = 0xffffffff_80000000
+  check3Way(
+    "sshll2_4s_31",
+    0x4f3fa420,
+    [0, 0, 0, 0],
+    [0x12345678, 0x9abcdef0, 0x80000000, 0xffffffff],
+    [0, 0, 0, 0],
+    [0x00000000, 0xc0000000, 0x80000000, 0xffffffff],
+  );
+  // shll2 v0.2d, v1.4s, #32: places high 2 lanes of v1 into upper 32 bits of each 64-bit lane
+  check3Way(
+    "shll2_4s_32",
+    0x6ea13820,
+    [0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd],
+    [0x11111111, 0x22222222, 0xdeadbeef, 0xcafebabe],
+    [0, 0, 0, 0],
+    [0x00000000, 0xdeadbeef, 0x00000000, 0xcafebabe],
+  );
+  // uaddl v0.2d, v1.2s, v2.2s: 0xffffffff + 0xffffffff = 0x1_fffffffe, 0x80000000 + 0x80000000 = 0x1_00000000
+  check3Way(
+    "uaddl_2s_carry",
+    0x2ea20020,
+    [0, 0, 0, 0],
+    [0xffffffff, 0x80000000, 0x11111111, 0x22222222],
+    [0xffffffff, 0x80000000, 0x33333333, 0x44444444],
+    [0xfffffffe, 0x00000001, 0x00000000, 0x00000001],
+  );
+  // saddl2 v0.2d, v1.4s, v2.4s: (-2^31) + (-2^31) = -2^32 (0xffffffff_00000000), (-1) + (-1) = -2
+  check3Way(
+    "saddl2_4s_signed",
+    0x4ea20020,
+    [0, 0, 0, 0],
+    [0, 0, 0x80000000, 0xffffffff],
+    [0, 0, 0x80000000, 0xffffffff],
+    [0x00000000, 0xffffffff, 0xfffffffe, 0xffffffff],
+  );
+  // uaddw2 v0.2d, v1.2d, v2.4s: wide 64-bit v1 + high 32-bit unsigned lanes of v2 (with 64-bit wraparound)
+  check3Way(
+    "uaddw2_2d_wrap",
+    0x6ea21020,
+    [0, 0, 0, 0],
+    [0xffffffff, 0xffffffff, 0x00000010, 0x00000001],
+    [0xdeadbeef, 0xdeadbeef, 0x00000002, 0xffffffff],
+    [0x00000001, 0x00000000, 0x0000000f, 0x00000002],
+  );
+  // saddw v0.8h, v1.8h, v2.8b: wide 16-bit v1 + signed 8-bit v2 (lane 0: 1 + (-1) = 0; lane 1: 0 + (-128) = 0xff80)
+  check3Way(
+    "saddw_8b_signed",
+    0x0e221020,
+    [0, 0, 0, 0],
+    [0x00000001, 0x7fff0005, 0x00000000, 0x00000000],
+    [0x000180ff, 0x00000000, 0xffffffff, 0xffffffff],
+    [0xff800000, 0x7fff0006, 0x00000000, 0x00000000],
+  );
+});

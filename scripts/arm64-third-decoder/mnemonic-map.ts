@@ -198,7 +198,12 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   ) {
     return "neon_shuffle";
   }
-  if (m === "shl" || m === "sshr" || m === "ushr" || m === "sli" || m === "sri" || m === "usra" || m === "ssra") {
+  if (
+    m === "shl" || m === "sshr" || m === "ushr" || m === "sli" || m === "sri" || m === "usra" || m === "ssra" ||
+    m === "sshll" || m === "sshll2" || m === "ushll" || m === "ushll2" ||
+    m === "sxtl" || m === "sxtl2" || m === "uxtl" || m === "uxtl2" ||
+    m === "shll" || m === "shll2"
+  ) {
     return "neon_shift";
   }
   if (m === "shrn" || m === "shrn2" || m === "xtn" || m === "xtn2") return "neon_narrow";
@@ -209,7 +214,9 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
     m === "smax" || m === "umax" || m === "smin" || m === "umin" ||
     m === "sabd" || m === "uabd" || m === "sqadd" || m === "uqadd" ||
     m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
-    m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv"
+    m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv" ||
+    m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
+    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2"
   ) {
     return "neon_arith";
   }

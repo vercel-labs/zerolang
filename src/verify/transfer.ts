@@ -1605,12 +1605,16 @@ function transferInsnArm64(
       } else if (op === "movk") {
         const lsb = insn.bitfieldLsb;
         const imm16 = insn.immediate;
-        if (lsb !== undefined && (lsb === 0 || lsb === 16) && imm16 !== null && imm16 >= 0 && imm16 <= 0xffff) {
+        if (lsb !== undefined && imm16 !== null && imm16 >= 0 && imm16 <= 0xffff) {
           const prev = readSub(state, insn.dstReg, insn.dstSubReg, arch);
           if (isInt(prev) && prev.lo === prev.hi && prev.lo <= 0xffffffff) {
-            const mask = lsb === 0 ? 0xffff0000 : 0x0000ffff;
-            const composed = ((prev.lo & mask) | ((imm16 << lsb) >>> 0)) >>> 0;
-            value = intVal(composed, composed, null, null);
+            if (lsb === 0 || lsb === 16) {
+              const mask = lsb === 0 ? 0xffff0000 : 0x0000ffff;
+              const composed = ((prev.lo & mask) | ((imm16 << lsb) >>> 0)) >>> 0;
+              value = intVal(composed, composed, null, null);
+            } else if ((lsb === 32 || lsb === 48) && imm16 === 0 && insn.opWidth === 64) {
+              value = intVal(prev.lo, prev.lo, null, null);
+            }
           }
         }
       } else {

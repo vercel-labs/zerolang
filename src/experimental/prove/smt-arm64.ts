@@ -2670,6 +2670,34 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
       return { ok: true, next: [st] };
     }
 
+    // Three different: bit 21 = 1, bits[11:10] = 00
+    if (bit(word, 21) === 1 && bits(word, 11, 10) === 0) {
+      const opcode = bits(word, 15, 12);
+      if ((opcode === 0 || opcode === 1) && size <= 2) {
+        const vn = readVecIdx(st, rn);
+        const vm = readVecIdx(st, rm);
+        if (vn === null || vm === null) return unmodeled(ins);
+        const srcBits = 8 << size;
+        const dstBits = srcBits * 2;
+        const nLanes = 64 / srcBits;
+        const baseLane = qBit === 1 ? nLanes : 0;
+        const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+        const outLanes: string[] = [];
+        for (let i = 0; i < nLanes; i++) {
+          const la =
+            opcode === 0
+              ? "((_ " + extOp + " " + String(srcBits) + ") " + extractLane(vn, baseLane + i, srcBits) + ")"
+              : extractLane(vn, i, dstBits);
+          const lb = "((_ " + extOp + " " + String(srcBits) + ") " + extractLane(vm, baseLane + i, srcBits) + ")";
+          outLanes.push(bindBv(st, dstBits, "(bvadd " + la + " " + lb + ")"));
+        }
+        if (!writeVecIdx(st, rd, concatLanes(outLanes, 128))) return unmodeled(ins);
+        st.loc = { kind: "at", offset: nextOff };
+        return { ok: true, next: [st] };
+      }
+      return unmodeled(ins);
+    }
+
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1
     if (bits(word, 23, 21) === 0 && bit(word, 15) === 0 && bit(word, 10) === 1) {
       const imm5 = bits(word, 20, 16);
@@ -2880,6 +2908,19 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         }
         st.loc = { kind: "at", offset: nextOff };
         return { ok: true, next: [st] };
+      } else if (uBit === 1 && opcode === 19 && size <= 2) {
+        // SHLL / SHLL2: shift left long by element size
+        const srcBits = 8 << size;
+        const dstBits = srcBits * 2;
+        const nLanes = 64 / srcBits;
+        const baseLane = qBit === 1 ? nLanes : 0;
+        const wideLanes: string[] = [];
+        for (let i = 0; i < nLanes; i++) {
+          wideLanes.push(bindBv(st, dstBits, "(concat " + extractLane(vn, baseLane + i, srcBits) + " " + bvZero(srcBits) + ")"));
+        }
+        if (!writeVecIdx(st, rd, concatLanes(wideLanes, 128))) return unmodeled(ins);
+        st.loc = { kind: "at", offset: nextOff };
+        return { ok: true, next: [st] };
       } else if (opcode === 11 && !(size === 3 && qBit === 0)) {
         // ABS (uBit=0) / NEG (uBit=1)
         for (let i = 0; i < numLanes; i++) {
@@ -3007,6 +3048,24 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         const merged = "(concat " + half64 + " ((_ extract 63 0) " + vd + "))";
         if (!writeVecIdx(st, rd, merged)) return unmodeled(ins);
       }
+      st.loc = { kind: "at", offset: nextOff };
+      return { ok: true, next: [st] };
+    }
+    if (opcode === 20 && (immh & 8) === 0) {
+      // SSHLL / SSHLL2 / SXTL / SXTL2 (uBit=0) and USHLL / USHLL2 / UXTL / UXTL2 (uBit=1)
+      const srcBits = (immh & 4) !== 0 ? 32 : (immh & 2) !== 0 ? 16 : 8;
+      const dstBits = srcBits * 2;
+      const sh = immhb - srcBits;
+      const nLanes = 64 / srcBits;
+      const baseLane = qBit === 1 ? nLanes : 0;
+      const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+      const wideLanes: string[] = [];
+      for (let i = 0; i < nLanes; i++) {
+        const ext = "((_ " + extOp + " " + String(srcBits) + ") " + extractLane(vn, baseLane + i, srcBits) + ")";
+        const laneExpr = sh === 0 ? ext : "(bvshl " + ext + " " + bvLit(sh, dstBits) + ")";
+        wideLanes.push(bindBv(st, dstBits, laneExpr));
+      }
+      if (!writeVecIdx(st, rd, concatLanes(wideLanes, 128))) return unmodeled(ins);
       st.loc = { kind: "at", offset: nextOff };
       return { ok: true, next: [st] };
     }
