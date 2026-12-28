@@ -1,0 +1,32 @@
+; md/is_task_marker (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = GFM §5.3 task list marker: 0 for "[ ] ", 1 for "[x] "/"[X] " (followed by SP/HTAB/CR/LF), or -1
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 3b          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 5b          ; cmp al, 0x5b
+000b: 75 34          ; jne fail
+000d: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0011: 3c 5d          ; cmp al, 0x5d
+0013: 75 2c          ; jne fail
+0015: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0019: 3c 20          ; cmp al, 0x20
+001b: 74 0c          ; je chk_mid
+001d: 3c 09          ; cmp al, 0x09
+001f: 74 08          ; je chk_mid
+0021: 3c 0a          ; cmp al, 0x0a
+0023: 74 04          ; je chk_mid
+0025: 3c 0d          ; cmp al, 0x0d
+0027: 75 18          ; jne fail
+0029: 0f b6 47 01    ; chk_mid: movzx eax, byte ptr [rdi + 1]
+002d: 3c 20          ; cmp al, 0x20
+002f: 74 0d          ; je ret_zero
+0031: 83 c8 20       ; or eax, 0x20
+0034: 3c 78          ; cmp al, 0x78
+0036: 75 09          ; jne fail
+0038: b8 01 00 00 00 ; mov eax, 1
+003d: c3             ; ret
+003e: 31 c0          ; ret_zero: xor eax, eax
+0040: c3             ; ret
+0041: 31 c0          ; fail: xor eax, eax
+0043: 48 ff c8       ; dec rax
+0046: c3             ; ret
