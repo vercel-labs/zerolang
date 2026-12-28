@@ -36,7 +36,12 @@ import {
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
-import { XPLAT_GUI_V1_LAYOUT, hasAppV1Profile, resolveHostSlotsWithProfiles } from "./app-v1.ts";
+import {
+  HOST_APP_INFO_LAYOUT,
+  XPLAT_GUI_V1_LAYOUT,
+  hasAppV1Profile,
+  resolveHostSlotsWithProfiles,
+} from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
 import { verifyCore, type PlacedCoreRange, type VerifyCoreOptions } from "./verify-core.ts";
 
@@ -1508,7 +1513,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const isa = opts.isa;
   const strictReadSafety = opts.strictReadSafety === true;
   const isAppV1 = hasAppV1Profile(opts.activeProfiles);
-  const contextBytes = opts.contextBytes ?? HOST_CONTEXT_LAYOUT.sizeBytes;
+  const contextBytes =
+    opts.contextBytes ??
+    (isAppV1
+      ? HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes
+      : HOST_CONTEXT_LAYOUT.sizeBytes);
   const actualRodataBytes =
     opts.rodataLimitBytes ??
     opts.actualRodataBytes ??

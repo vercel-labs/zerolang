@@ -762,6 +762,49 @@ test("xplat-app-verify-image, --strict-reads, --receipt (4-class byte accounting
         assert.equal(compVer.ok, true, compVer.ok ? "" : compVer.message);
       }
     }
+
+    // 5. Regression (PR #1359 pullrequestreview-6530569742):
+    // Under `app-v1` + `--strict-reads`, reading valid `HostAppInfo` fields at `HostContext + [64..128)`
+    // (`ldr w1, [x0, #64]` and `ldr w2, [x0, #124]`) MUST succeed, while reading past `HostAppInfo`
+    // at `HostContext + 128` (`ldr w1, [x0, #128]`) MUST still fail closed!
+    //   00: ldr w1, [x0, #64]  ; 01 40 40 b9 (imm12=16 -> 16*4=64)
+    //   04: ldr w2, [x0, #124] ; 02 7c 40 b9 (imm12=31 -> 31*4=124)
+    //   08: mov x0, #0         ; 00 00 80 d2
+    //   0c: bl -0x1c (slot 0)  ; f9 ff ff 97
+    const appInfoReadOk = join(dir, "appinfo-read-ok-arm64.hex");
+    writeFileSync(appInfoReadOk, "01 40 40 b9 02 7c 40 b9 00 00 80 d2 f9 ff ff 97\n", "utf8");
+    const rAppInfoOk = runCli([
+      "xplat-app-pack",
+      "--target",
+      "darwin-aarch64",
+      "--slots",
+      "host_exit",
+      "--strict-reads",
+      "--file",
+      appInfoReadOk,
+      "--out",
+      join(dir, "appinfo-ok.pay"),
+    ]);
+    assert.equal(rAppInfoOk.status, 0, `valid HostAppInfo [64..128) read must pass --strict-reads: ${rAppInfoOk.stdout}`);
+
+    //   00: ldr w1, [x0, #128] ; 01 80 40 b9 (imm12=32 -> 32*4=128, OUT OF BOUNDS!)
+    //   04: mov x0, #0         ; 00 00 80 d2
+    //   08: bl -0x18 (slot 0)  ; fa ff ff 97
+    const appInfoReadOob = join(dir, "appinfo-read-oob-arm64.hex");
+    writeFileSync(appInfoReadOob, "01 80 40 b9 00 00 80 d2 fa ff ff 97\n", "utf8");
+    const rAppInfoOob = runCli([
+      "xplat-app-pack",
+      "--target",
+      "darwin-aarch64",
+      "--slots",
+      "host_exit",
+      "--strict-reads",
+      "--file",
+      appInfoReadOob,
+      "--out",
+      join(dir, "appinfo-oob.pay"),
+    ]);
+    assert.equal(rAppInfoOob.status, 1, `out-of-bounds HostContext+128 read must fail --strict-reads: ${rAppInfoOob.stdout}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

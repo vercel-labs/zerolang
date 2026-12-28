@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { APP_V1_PROFILE_ID, HOST_APP_V1_SLOTS } from "./app-v1.ts";
+import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
@@ -147,6 +147,7 @@ export function verifyAppPayloadCodeSafety(opts: {
   readonly placements?: readonly ComposedPlacement[];
 }): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
   const bytes = Array.from(opts.coreBytes);
+  const appContextBytes = HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes;
   if (opts.placements !== undefined && opts.placements.length > 0) {
     const comp = verifyComposedCore({
       isa: opts.isa,
@@ -156,6 +157,7 @@ export function verifyAppPayloadCodeSafety(opts: {
       placements: opts.placements,
       entryMode: "core-program",
       strictReadSafety: opts.strictReadSafety === true,
+      contextBytes: appContextBytes,
       rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
       rodataLimitBytes: opts.rodataLength,
     });
@@ -175,6 +177,7 @@ export function verifyAppPayloadCodeSafety(opts: {
     activeProfiles: [APP_V1_PROFILE_ID],
     entryMode: "core-program",
     strictReadSafety: opts.strictReadSafety === true,
+    contextBytes: appContextBytes,
     rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
     rodataLimitBytes: opts.rodataLength,
   });
