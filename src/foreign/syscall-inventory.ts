@@ -671,9 +671,20 @@ function readU32Le(bytes: Uint8Array, off: number): number {
   );
 }
 
+type RawFileHit = {
+  fileOffset: number;
+  encoding: ForeignSyscallEncoding;
+  bytesHex: string;
+  svcImm: number | null;
+};
+
+const MAX_ALIAS_EVALS = 131072;
+
 function scanExecutableSegments(
   elfBytes: Uint8Array,
   elf: ParsedForeignElf,
+  execIndex: SymbolIntervalIndex,
+  matchSubstr: string | null = null,
 ): { hits: RawSiteHit[]; truncated: boolean } {
   const hits: RawSiteHit[] = [];
   let truncated = false;
@@ -681,18 +692,45 @@ function scanExecutableSegments(
   const execSegs: LoadSegment[] = [];
   for (let i = 0; i < elf.loadSegments.length; i++) {
     const seg = elf.loadSegments[i]!;
-    if ((seg.flags & PF_X) !== 0 && seg.fileSize > 0) {
+    if ((seg.flags & PF_X) !== 0 && seg.fileOffset >= 0 && seg.fileSize > 0 && seg.fileOffset < elfBytes.length) {
       execSegs.push(seg);
     }
   }
-  execSegs.sort((a, b) => a.vaddr - b.vaddr);
+  // Sort by file range so the raw byte scan visits every file byte at most once (O(file_size),
+  // never repeating 1,024x across aliased PT_LOAD segments).
+  execSegs.sort((a, b) =>
+    a.fileOffset !== b.fileOffset
+      ? a.fileOffset - b.fileOffset
+      : b.fileSize !== a.fileSize
+        ? b.fileSize - a.fileSize
+        : a.vaddr - b.vaddr,
+  );
 
+  // Prefix max file end for O(log S + K) lookup of executable segments covering a raw file offset.
+  const segPrefixMaxEnd: number[] = new Array<number>(execSegs.length);
+  let runMaxEnd = 0;
+  for (let i = 0; i < execSegs.length; i++) {
+    const seg = execSegs[i]!;
+    const end = Math.min(seg.fileOffset + seg.fileSize, elfBytes.length);
+    if (end > runMaxEnd) runMaxEnd = end;
+    segPrefixMaxEnd[i] = runMaxEnd;
+  }
+
+  // Pass 1: O(file_size) raw byte scan over deduplicated file ranges.
+  const rawHits: RawFileHit[] = [];
+  let maxScannedX64Off = -1;
+  const maxWordEndByPhase: number[] = [0, 0, 0, 0];
   for (let s = 0; s < execSegs.length; s++) {
     const seg = execSegs[s]!;
     const segStart = seg.fileOffset;
     const segEnd = Math.min(seg.fileOffset + seg.fileSize, elfBytes.length);
+
     if (elf.target === "linux-x86_64") {
-      for (let off = segStart; off + 1 < segEnd; off++) {
+      const scanStart = segStart <= maxScannedX64Off ? maxScannedX64Off + 1 : segStart;
+      if (scanStart + 1 >= segEnd) continue;
+      let lastScanned = maxScannedX64Off;
+      for (let off = scanStart; off + 1 < segEnd; off++) {
+        lastScanned = off;
         const b0 = elfBytes[off] as number;
         const b1 = elfBytes[off + 1] as number;
         let encoding: ForeignSyscallEncoding | null = null;
@@ -704,23 +742,31 @@ function scanExecutableSegments(
           encoding = "int80";
         }
         if (encoding === null) continue;
-        if (hits.length >= MAX_INVENTORY_SITES) {
+        if (rawHits.length >= MAX_INVENTORY_SITES) {
           truncated = true;
-          return { hits, truncated };
+          break;
         }
-        hits.push({
-          vaddr: seg.vaddr + (off - segStart),
+        rawHits.push({
           fileOffset: off,
           encoding,
           bytesHex: toHex([b0, b1]),
           svcImm: null,
         });
       }
+      if (lastScanned > maxScannedX64Off) {
+        maxScannedX64Off = lastScanned;
+      }
+      if (truncated) break;
     } else {
-      // linux-aarch64: fixed 4-byte aligned instruction words
       const alignRem = (seg.vaddr % 4 + 4) % 4;
-      const startOff = alignRem === 0 ? segStart : segStart + (4 - alignRem);
+      const firstAligned = alignRem === 0 ? segStart : segStart + (4 - alignRem);
+      const phase = firstAligned & 3;
+      const prevEnd = maxWordEndByPhase[phase] as number;
+      const startOff = firstAligned < prevEnd ? prevEnd : firstAligned;
+      if (startOff + 3 >= segEnd) continue;
+      let lastEnd = prevEnd;
       for (let off = startOff; off + 3 < segEnd; off += 4) {
+        lastEnd = off + 4;
         const word = readU32Le(elfBytes, off);
         const masked = (word & 0xffe0001f) >>> 0;
         let encoding: ForeignSyscallEncoding | null = null;
@@ -732,13 +778,12 @@ function scanExecutableSegments(
           encoding = "smc";
         }
         if (encoding === null) continue;
-        if (hits.length >= MAX_INVENTORY_SITES) {
+        if (rawHits.length >= MAX_INVENTORY_SITES) {
           truncated = true;
-          return { hits, truncated };
+          break;
         }
         const imm16 = (word >>> 5) & 0xffff;
-        hits.push({
-          vaddr: seg.vaddr + (off - segStart),
+        rawHits.push({
           fileOffset: off,
           encoding,
           bytesHex: toHex([
@@ -750,8 +795,80 @@ function scanExecutableSegments(
           svcImm: imm16,
         });
       }
+      if (lastEnd > prevEnd) {
+        maxWordEndByPhase[phase] = lastEnd;
+      }
+      if (truncated) break;
     }
   }
+
+  // Pass 2: Map each raw file-offset hit across all covering executable PT_LOAD aliases,
+  // deduplicating ONLY aliases that share the exact same symbol decode view `(symFileOff, symSize, localOff)`
+  // (or all unattributed aliases). Distinct virtual aliases with different decode starts are preserved so
+  // one alias's false-positive filter can never hide another alias's real syscall instruction.
+  const hitLen = elf.target === "linux-x86_64" ? 2 : 4;
+  let aliasEvals = 0;
+  for (let h = 0; h < rawHits.length; h++) {
+    const raw = rawHits[h]!;
+    const hitEnd = raw.fileOffset + hitLen;
+
+    // Binary search rightmost segment with seg.fileOffset <= raw.fileOffset.
+    let lo = 0;
+    let hi = execSegs.length - 1;
+    let rightIdx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (execSegs[mid]!.fileOffset <= raw.fileOffset) {
+        rightIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    const seenViews = new Set<string>();
+    for (let s = rightIdx; s >= 0; s--) {
+      if ((segPrefixMaxEnd[s] as number) < hitEnd) break;
+      const seg = execSegs[s]!;
+      const segEnd = Math.min(seg.fileOffset + seg.fileSize, elfBytes.length);
+      if (segEnd < hitEnd) continue;
+      const aliasVa = seg.vaddr + (raw.fileOffset - seg.fileOffset);
+      if (elf.target !== "linux-x86_64" && ((aliasVa % 4) + 4) % 4 !== 0) continue;
+
+      if (aliasEvals >= MAX_ALIAS_EVALS) {
+        truncated = true;
+        break;
+      }
+      aliasEvals += 1;
+
+      const enclosing = findEnclosingSymbolIndexed(execIndex, aliasVa);
+      const nameTag =
+        matchSubstr !== null && matchSubstr.length > 0 && enclosing !== null ? ":" + enclosing.name : "";
+      const viewKey =
+        enclosing === null || enclosing.fileOffset === null
+          ? "nosym"
+          : String(enclosing.fileOffset) + ":" + String(enclosing.size) + ":" + String(aliasVa - enclosing.vaddr) + nameTag;
+      if (seenViews.has(viewKey)) continue;
+      seenViews.add(viewKey);
+
+      if (hits.length >= MAX_INVENTORY_SITES) {
+        truncated = true;
+        break;
+      }
+      hits.push({
+        vaddr: aliasVa,
+        fileOffset: raw.fileOffset,
+        encoding: raw.encoding,
+        bytesHex: raw.bytesHex,
+        svcImm: raw.svcImm,
+      });
+    }
+    if (truncated && (hits.length >= MAX_INVENTORY_SITES || aliasEvals >= MAX_ALIAS_EVALS)) {
+      break;
+    }
+  }
+
+  hits.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.fileOffset - b.fileOffset));
   return { hits, truncated };
 }
 
@@ -979,7 +1096,8 @@ export function buildForeignSyscallInventory(
     }
   }
 
-  const scanned = scanExecutableSegments(elfBytes, elf);
+  const execIndex = buildSymbolIntervalIndex(execSymbols);
+  const scanned = scanExecutableSegments(elfBytes, elf, execIndex, matchSubstr);
 
   // Pair each filtered hit with its smallest enclosing symbol and group by unique byte span
   // `(fileOffset, size)` so each unique range is decoded at most once and never retained across spans.
@@ -991,7 +1109,6 @@ export function buildForeignSyscallInventory(
   const filteredHits: IndexedHit[] = [];
   const groups = new Map<number, { fileOffset: number; vaddr: number; maxSize: number; items: IndexedHit[] }>();
   const ungrouped: IndexedHit[] = [];
-  const execIndex = buildSymbolIntervalIndex(execSymbols);
 
   for (let i = 0; i < scanned.hits.length; i++) {
     const hit = scanned.hits[i]!;

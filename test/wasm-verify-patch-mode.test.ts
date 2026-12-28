@@ -14,10 +14,12 @@ import {
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
+  WASM32_WASI_PROFILE,
   parseWasmStructBoundsJson,
   validateWasmAllowedImports,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
+  type BrowserHostImportSpec,
   type WasmStructBoundsSpec,
 } from "../src/wasm/index.ts";
 import { runCli } from "./harness.ts";
@@ -1173,6 +1175,81 @@ test("security review: struct bounds facts are dropped on memory.grow and growab
     structBounds: bounds,
   });
   assert.equal(rSubFixed.ok, true, `fixed-size memory with full subregion should allow struct_ptr: ${rSubFixed.message}`);
+
+  // 4. Regression: browser host imports and WASI imports MUST validate struct_ptr against the
+  //    maximum grown memory size (not just initial minBytes) when memory can grow!
+  const hostSpec: BrowserHostImportSpec = {
+    module: "env",
+    name: "read_struct",
+    params: ["i32", "i32"],
+    results: ["i32"],
+    memoryEffect: "read_declared",
+    globalEffect: "none",
+    tableEffect: "none",
+    reentry: "none",
+    declaredSpans: [{ ptrParam: 0, lenParam: 1, access: "read" }],
+  };
+  // func 0 = imported env.read_struct(i32, i32) -> i32; func 1 = entry(Root* p) -> i32: call 0(p, 16)
+  const makeHostStructMod = (maxPages: number): number[] => [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [2, ...funcType([0x7f, 0x7f], [0x7f]), ...funcType([0x7f], [0x7f])]),
+    ...sec(2, [1, ...strBytes("env"), ...strBytes("read_struct"), 0x00, 0]),
+    ...sec(3, [1, 1]),
+    ...sec(5, [1, 0x01, 1, maxPages]),
+    ...sec(7, [2, ...strBytes("mem"), 0x02, 0, ...strBytes("entry"), 0x00, 1]),
+    ...sec(10, [
+      1,
+      ...bodyOf([0x00, 0x20, 0x00, 0x41, 16, 0x10, 0, 0x0f, 0x0b]),
+    ]),
+  ];
+  const hostGrowRefused = verifyWasmModuleLeaf(makeHostStructMod(2), {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    hostImports: [hostSpec],
+    memorySubRegions: [{ name: "page0", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(hostGrowRefused.ok, false, "browser host import with struct_ptr on growable memory must fail when subregion covers only initial pages");
+  assert.equal(hostGrowRefused.code, "memory-region-violation");
+
+  const hostFixedOk = verifyWasmModuleLeaf(makeHostStructMod(1), {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "entry",
+    hostImports: [hostSpec],
+    memorySubRegions: [{ name: "page0", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(hostFixedOk.ok, true, `browser host import on fixed-size memory with full subregion must pass: ${hostFixedOk.message}`);
+
+  // Same check for WASI import `random_get(buf, len) -> i32` receiving a struct_ptr on growable memory.
+  const makeWasiStructMod = (maxPages: number): number[] => [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [2, ...funcType([0x7f, 0x7f], [0x7f]), ...funcType([0x7f], [0x7f])]),
+    ...sec(2, [1, ...strBytes("wasi_snapshot_preview1"), ...strBytes("random_get"), 0x00, 0]),
+    ...sec(3, [1, 1]),
+    ...sec(5, [1, 0x01, 1, maxPages]),
+    ...sec(7, [2, ...strBytes("memory"), 0x02, 0, ...strBytes("entry"), 0x00, 1]),
+    ...sec(10, [
+      1,
+      ...bodyOf([0x00, 0x20, 0x00, 0x41, 16, 0x10, 0, 0x0f, 0x0b]),
+    ]),
+  ];
+  const wasiGrowRefused = verifyWasmModuleLeaf(makeWasiStructMod(2), {
+    profile: WASM32_WASI_PROFILE,
+    funcSelector: "entry",
+    memorySubRegions: [{ name: "page0", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(wasiGrowRefused.ok, false, "WASI import with struct_ptr on growable memory must fail when subregion covers only initial pages");
+  assert.equal(wasiGrowRefused.code, "memory-region-violation");
+
+  const wasiFixedOk = verifyWasmModuleLeaf(makeWasiStructMod(1), {
+    profile: WASM32_WASI_PROFILE,
+    funcSelector: "entry",
+    memorySubRegions: [{ name: "page0", base: 0, size: 65536, access: "read_write" }],
+    structBounds: bounds,
+  });
+  assert.equal(wasiFixedOk.ok, true, `WASI import on fixed-size memory with full subregion must pass: ${wasiFixedOk.message}`);
 });
 
 test("security review: shared-memory struct fields never earn trusted pointerField or intField bounds", () => {

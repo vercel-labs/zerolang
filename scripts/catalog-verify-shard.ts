@@ -11,7 +11,7 @@
  *   node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile]
  *     [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]
  */
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -28,6 +28,12 @@ import { fileURLToPath } from "node:url";
 import { asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import {
+  findEnclosingGitRoot,
+  openVerifyCacheKey,
+  pathIsInsideOrEqual,
+  readVerifyCacheKey,
+} from "../src/verify/safe-cache-io.ts";
 import { parseWasmFeaturesFlags, type WasmFeatureSet } from "../src/wasm/types.ts";
 import { ROOT } from "../test/harness.ts";
 
@@ -249,23 +255,88 @@ function cacheEntryKey(
     .digest("hex");
 }
 
-function loadDigestCache(cacheFile: string, expectedFingerprint: string): Set<string> {
+function buildBlockedCacheRoots(repoRoot: string, catalogDir: string): string[] {
+  const roots: string[] = [];
+  const pushUnique = (p: string | null): void => {
+    if (p === null || p.length === 0) return;
+    const abs = resolve(p);
+    if (roots.indexOf(abs) < 0) roots.push(abs);
+  };
+  pushUnique(repoRoot);
+  pushUnique(catalogDir);
+  pushUnique(findEnclosingGitRoot(repoRoot));
+  pushUnique(findEnclosingGitRoot(catalogDir));
+  return roots;
+}
+
+function isCachePathBlocked(candidate: string, blockedRoots: readonly string[]): boolean {
+  for (let i = 0; i < blockedRoots.length; i++) {
+    if (pathIsInsideOrEqual(candidate, blockedRoots[i]!)) {
+      return true;
+    }
+  }
+  const gitRoot = findEnclosingGitRoot(candidate);
+  if (gitRoot !== null && pathIsInsideOrEqual(candidate, gitRoot)) {
+    return true;
+  }
+  return false;
+}
+
+function computeCacheMac(hmacKey: string, verifierFingerprint: string, sortedKeys: readonly string[]): string {
+  const h = createHmac("sha256", hmacKey);
+  h.update(CATALOG_VERIFY_CACHE_SCHEMA);
+  h.update("\0");
+  h.update(verifierFingerprint);
+  h.update("\0");
+  for (let i = 0; i < sortedKeys.length; i++) {
+    h.update(sortedKeys[i]!);
+    h.update("\n");
+  }
+  return h.digest("hex");
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length !== 64) return false;
+  return timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+}
+
+function loadDigestCache(
+  cacheFile: string,
+  expectedFingerprint: string,
+  blockedRoots: readonly string[],
+  keyPathOverride?: string,
+): Set<string> {
   const keys = new Set<string>();
+  if (isCachePathBlocked(cacheFile, blockedRoots)) return keys;
   if (!existsSync(cacheFile)) return keys;
   try {
+    const st = lstatSync(cacheFile);
+    if (st.isSymbolicLink() || !st.isFile()) return keys;
+    const hmacKey = readVerifyCacheKey(blockedRoots, keyPathOverride);
+    if (hmacKey === null) return keys;
     const parsed = parseJson(readFileSync(cacheFile, "utf8"));
     if (!parsed.ok) return keys;
     const root = asObj(parsed.value);
     if (root === null) return keys;
     if (asString(objGet(root, "schema")) !== CATALOG_VERIFY_CACHE_SCHEMA) return keys;
     if (asString(objGet(root, "verifier_fingerprint")) !== expectedFingerprint) return keys;
+    const claimedMac = asString(objGet(root, "hmac"));
+    if (claimedMac === null || !/^[0-9a-f]{64}$/.test(claimedMac)) return keys;
     const rawEntries = asArr(objGet(root, "verified_keys"));
     if (rawEntries === null) return keys;
+    const parsedKeys: string[] = [];
     for (let i = 0; i < rawEntries.length; i++) {
       const k = asString(rawEntries[i]!);
-      if (k !== null && /^[0-9a-f]{64}$/.test(k)) {
-        keys.add(k);
-      }
+      if (k === null || !/^[0-9a-f]{64}$/.test(k)) return new Set<string>();
+      parsedKeys.push(k);
+    }
+    const sortedKeys = parsedKeys.slice().sort();
+    const expectedMac = computeCacheMac(hmacKey, expectedFingerprint, sortedKeys);
+    if (!constantTimeHexEqual(expectedMac, claimedMac)) {
+      return new Set<string>();
+    }
+    for (let i = 0; i < sortedKeys.length; i++) {
+      keys.add(sortedKeys[i]!);
     }
   } catch {
     return new Set<string>();
@@ -273,21 +344,34 @@ function loadDigestCache(cacheFile: string, expectedFingerprint: string): Set<st
   return keys;
 }
 
-function saveDigestCache(cacheFile: string, verifierFingerprint: string, keys: ReadonlySet<string>): void {
+function saveDigestCache(
+  cacheFile: string,
+  verifierFingerprint: string,
+  keys: ReadonlySet<string>,
+  blockedRoots: readonly string[],
+  keyPathOverride?: string,
+): void {
+  if (isCachePathBlocked(cacheFile, blockedRoots)) return;
   const dir = dirname(cacheFile);
-  mkdirSync(dir, { recursive: true });
+  if (isCachePathBlocked(dir, blockedRoots)) return;
+  const hmacKey = openVerifyCacheKey(blockedRoots, keyPathOverride);
+  if (hmacKey === null) return;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existsSync(cacheFile) && lstatSync(cacheFile).isSymbolicLink()) return;
   const sorted = Array.from(keys).sort();
+  const mac = computeCacheMac(hmacKey, verifierFingerprint, sorted);
   const body = JSON.stringify(
     {
       schema: CATALOG_VERIFY_CACHE_SCHEMA,
       verifier_fingerprint: verifierFingerprint,
+      hmac: mac,
       verified_keys: sorted,
     },
     null,
     2,
   ) + "\n";
   const tmpFile = `${cacheFile}.${String(process.pid)}.tmp`;
-  writeFileSync(tmpFile, body, "utf8");
+  writeFileSync(tmpFile, body, { encoding: "utf8", mode: 0o600 });
   renameSync(tmpFile, cacheFile);
 }
 
@@ -297,6 +381,7 @@ export type RunCatalogVerifyShardOptions = {
   readonly catalogDir?: string;
   readonly repoRoot?: string;
   readonly cacheDir?: string | null;
+  readonly cacheKeyPath?: string;
   readonly noCache?: boolean;
   readonly runCases?: boolean;
   readonly verifierFingerprintOverride?: string;
@@ -314,9 +399,17 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
   const all = discoverCatalogBundles(catalogDir);
   const items = selectBundleShard(all, opts.shard, opts.shards);
 
-  const useCache = opts.noCache !== true && opts.cacheDir !== undefined && opts.cacheDir !== null && opts.cacheDir.length > 0;
-  const cacheFile = useCache ? join(resolve(opts.cacheDir!), CACHE_FILENAME) : null;
-  const cacheKeys = cacheFile !== null ? loadDigestCache(cacheFile, verifierFingerprint) : new Set<string>();
+  const blockedRoots = buildBlockedCacheRoots(repoRoot, catalogDir);
+  const requestedCacheDir =
+    opts.noCache !== true && opts.cacheDir !== undefined && opts.cacheDir !== null && opts.cacheDir.length > 0
+      ? resolve(opts.cacheDir)
+      : null;
+  const useCache = requestedCacheDir !== null && !isCachePathBlocked(requestedCacheDir, blockedRoots);
+  const cacheFile = useCache ? join(requestedCacheDir, CACHE_FILENAME) : null;
+  const cacheKeys =
+    cacheFile !== null
+      ? loadDigestCache(cacheFile, verifierFingerprint, blockedRoots, opts.cacheKeyPath)
+      : new Set<string>();
   let cacheDirty = false;
 
   const results: CatalogVerifyOutcome[] = [];
@@ -429,7 +522,7 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
   }
 
   if (cacheFile !== null && cacheDirty) {
-    saveDigestCache(cacheFile, verifierFingerprint, cacheKeys);
+    saveDigestCache(cacheFile, verifierFingerprint, cacheKeys, blockedRoots, opts.cacheKeyPath);
   }
 
   return {
