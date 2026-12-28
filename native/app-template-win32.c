@@ -288,6 +288,7 @@ typedef struct {
     uint32_t out_fb_h;
     uint32_t out_scale_num;
     uint32_t out_refresh_mhz;
+    int out_fullscreen;
 } ZLWinCreateReq;
 
 typedef struct {
@@ -593,6 +594,70 @@ static uint16_t current_mods(void) {
     return m;
 }
 
+/* Maps Win32 virtual-key + lParam (scancode/extended bit) to USB HID Usage Page 0x07 (0..255). */
+static uint32_t win32_vk_to_hid(WPARAM vk, LPARAM lParam) {
+    if (vk >= 'A' && vk <= 'Z') return (uint32_t)(0x04U + (vk - 'A'));
+    if (vk >= '1' && vk <= '9') return (uint32_t)(0x1EU + (vk - '1'));
+    if (vk == '0') return 0x27U;
+    if (vk >= VK_F1 && vk <= VK_F12) return (uint32_t)(0x3AU + (vk - VK_F1));
+    if (vk >= VK_NUMPAD1 && vk <= VK_NUMPAD9) return (uint32_t)(0x59U + (vk - VK_NUMPAD1));
+    int ext = ((lParam & (1L << 24)) != 0);
+    switch (vk) {
+    case VK_RETURN:     return ext ? 0x58U : 0x28U;
+    case VK_ESCAPE:     return 0x29U;
+    case VK_BACK:       return 0x2AU;
+    case VK_TAB:        return 0x2BU;
+    case VK_SPACE:      return 0x2CU;
+    case VK_OEM_MINUS:  return 0x2DU;
+    case VK_OEM_PLUS:   return 0x2EU;
+    case VK_OEM_4:      return 0x2FU; /* [ */
+    case VK_OEM_6:      return 0x30U; /* ] */
+    case VK_OEM_5:      return 0x31U; /* \ */
+    case VK_OEM_1:      return 0x33U; /* ; */
+    case VK_OEM_7:      return 0x34U; /* ' */
+    case VK_OEM_3:      return 0x35U; /* ` */
+    case VK_OEM_COMMA:  return 0x36U;
+    case VK_OEM_PERIOD: return 0x37U;
+    case VK_OEM_2:      return 0x38U; /* / */
+    case VK_CAPITAL:    return 0x39U;
+    case VK_SNAPSHOT:   return 0x46U;
+    case VK_SCROLL:     return 0x47U;
+    case VK_PAUSE:      return 0x48U;
+    case VK_INSERT:     return 0x49U;
+    case VK_HOME:       return 0x4AU;
+    case VK_PRIOR:      return 0x4BU; /* Page Up */
+    case VK_DELETE:     return 0x4CU;
+    case VK_END:        return 0x4DU;
+    case VK_NEXT:       return 0x4EU; /* Page Down */
+    case VK_RIGHT:      return 0x4FU;
+    case VK_LEFT:       return 0x50U;
+    case VK_DOWN:       return 0x51U;
+    case VK_UP:         return 0x52U;
+    case VK_NUMLOCK:    return 0x53U;
+    case VK_DIVIDE:     return 0x54U;
+    case VK_MULTIPLY:   return 0x55U;
+    case VK_SUBTRACT:   return 0x56U;
+    case VK_ADD:        return 0x57U;
+    case VK_NUMPAD0:    return 0x62U;
+    case VK_DECIMAL:    return 0x63U;
+    case VK_CONTROL:    return ext ? 0xE4U : 0xE0U;
+    case VK_LCONTROL:   return 0xE0U;
+    case VK_RCONTROL:   return 0xE4U;
+    case VK_SHIFT: {
+        UINT sc = (UINT)((lParam >> 16) & 0xffU);
+        return MapVirtualKeyW(sc, 3 /* MAPVK_VSC_TO_VK_EX */) == VK_RSHIFT ? 0xE5U : 0xE1U;
+    }
+    case VK_LSHIFT:     return 0xE1U;
+    case VK_RSHIFT:     return 0xE5U;
+    case VK_MENU:       return ext ? 0xE6U : 0xE2U;
+    case VK_LMENU:      return 0xE2U;
+    case VK_RMENU:      return 0xE6U;
+    case VK_LWIN:       return 0xE3U;
+    case VK_RWIN:       return 0xE7U;
+    default:            return 0U;
+    }
+}
+
 /* ---- Dedicated Win32 UI thread ---- */
 static void apply_dark_titlebar(HWND hwnd) {
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -689,8 +754,12 @@ static LRESULT CALLBACK zl_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_KILLFOCUS: {
         uint32_t focused = (msg == WM_SETFOCUS) ? 1U : 0U;
         EnterCriticalSection(&g_lock);
-        if (focused) g_win_state_flags |= ZL_STATE_FOCUSED;
-        else g_win_state_flags &= ~ZL_STATE_FOCUSED;
+        if (focused) {
+            g_win_state_flags |= ZL_STATE_FOCUSED;
+        } else {
+            g_win_state_flags &= ~ZL_STATE_FOCUSED;
+            memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+        }
         push_input_locked(ZL_INPUT_WIN_FOCUS, 0U, focused, NULL, 0U);
         LeaveCriticalSection(&g_lock);
         return 0;
@@ -700,13 +769,15 @@ static LRESULT CALLBACK zl_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_SYSKEYDOWN:
     case WM_SYSKEYUP: {
         int down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
-        uint32_t vk = (uint32_t)(wParam & 0xffU);
+        uint32_t hid = win32_vk_to_hid(wParam, lParam);
         uint16_t mods = current_mods();
         if (down && (lParam & (1L << 30))) mods |= ZL_MOD_REPEAT;
         EnterCriticalSection(&g_lock);
-        if (down) g_key_bitmap[vk >> 3] |= (uint8_t)(1U << (vk & 7U));
-        else g_key_bitmap[vk >> 3] &= (uint8_t)~(1U << (vk & 7U));
-        push_input_locked(down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP, mods, vk, NULL, 0U);
+        if (hid > 0U && hid < 256U) {
+            if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1U << (hid & 7U));
+            else g_key_bitmap[hid >> 3] &= (uint8_t)~(1U << (hid & 7U));
+        }
+        push_input_locked(down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP, mods, hid, NULL, 0U);
         LeaveCriticalSection(&g_lock);
         return 0;
     }
@@ -756,6 +827,21 @@ static LRESULT CALLBACK zl_ctrl_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (w) {
             apply_dark_titlebar(w);
+            if (req->flags & ZL_WIN_FLAG_FULLSCREEN) {
+                g_saved_wp.length = sizeof(g_saved_wp);
+                GetWindowPlacement(w, &g_saved_wp);
+                g_saved_style = (DWORD)GetWindowLongPtrW(w, GWL_STYLE);
+                MONITORINFO mi;
+                memset(&mi, 0, sizeof(mi));
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+                    SetWindowLongPtrW(w, GWL_STYLE, (LONG_PTR)(g_saved_style & ~(DWORD)WS_OVERLAPPEDWINDOW));
+                    SetWindowPos(w, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                                 mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+                    req->out_fullscreen = 1;
+                }
+            }
             ShowWindow(w, SW_SHOW);
             UpdateWindow(w);
             RECT cr;
@@ -1043,6 +1129,9 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         if (d.w < 16U || d.w > 16384U || d.h < 16U || d.h > 16384U || (d.flags & ~ZL_WIN_FLAG_ALL) != 0) {
             return ZL_ERR_EINVAL;
         }
+        if ((d.flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_sub_op_mask & ZL_SUBOP_FULLSCREEN)) {
+            return ZL_ERR_EPERM;
+        }
         if (g_win_open) return ZL_ERR_EMFILE;
         if (!ensure_ui_thread()) return ZL_ERR_ENOMEM;
 
@@ -1081,7 +1170,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         g_win_fb_h = req.out_fb_h;
         g_win_scale_num = req.out_scale_num;
         g_win_refresh_mhz = req.out_refresh_mhz;
-        g_win_state_flags = ZL_STATE_FOCUSED;
+        g_win_state_flags = ZL_STATE_FOCUSED | (req.out_fullscreen ? ZL_STATE_FULLSCREEN : 0U);
         g_win_submitted_id = 0;
         g_win_presented_id = 0;
         g_win_dropped_frames = 0;
@@ -1334,10 +1423,10 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
         int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
         uint64_t now = mono_ns();
-        if (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
-            !(wake_in && g_input_queued) &&
-            !(wake_au && any_audio_ready_locked(now)) &&
-            a1 > now) {
+        while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
+               !(wake_in && g_input_queued) &&
+               !(wake_au && any_audio_ready_locked(now)) &&
+               a1 > now) {
             uint64_t target_ns = a1;
             if (wake_au) {
                 for (int i = 0; i < ZL_HANDLE_CAP; i++) {
@@ -1351,11 +1440,13 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 }
             }
             uint64_t wait_ns = target_ns > now ? (target_ns - now) : 0ULL;
+            if (wait_ns == 0) break;
             if (wake_in || (wait_ns >= 2000000ULL)) {
-                DWORD wait_ms = (DWORD)((wait_ns + 999999ULL) / 1000000ULL);
+                DWORD wait_ms = (DWORD)(wait_ns / 1000000ULL);
+                if (wait_ms == 0U) wait_ms = 1U;
                 if (wait_ms > 60000U) wait_ms = 60000U;
                 SleepConditionVariableCS(&g_wake_cv, &g_lock, wait_ms);
-            } else if (wait_ns > 0) {
+            } else {
                 LeaveCriticalSection(&g_lock);
                 HANDLE tmr = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
                 if (!tmr) tmr = CreateWaitableTimerW(NULL, TRUE, NULL);
@@ -1371,6 +1462,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 }
                 EnterCriticalSection(&g_lock);
             }
+            now = mono_ns();
         }
         now = mono_ns();
         uint64_t reason = 0;

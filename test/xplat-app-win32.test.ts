@@ -98,4 +98,11 @@ test("native/app-template-win32.c implements full interactive host-abi-app-v1 GU
   }
   assert.ok(src.includes("GetOpenFileNameW"), "must broker open dialog (slot 45) via System32 comdlg32.dll");
   assert.ok(src.includes("GetSaveFileNameW"), "must broker save dialog (slot 46) via System32 comdlg32.dll");
+
+  // Agent Review regressions (PR #1365): focus-loss key bitmap clear, HID usage mapping,
+  // FULLSCREEN creation enforcement + application, and loop-guarded slot 44 wait!
+  assert.ok(src.includes("win32_vk_to_hid"), "must translate Win32 VK codes to USB HID Usage Page 0x07");
+  assert.ok(src.includes("memset(g_key_bitmap, 0, sizeof(g_key_bitmap));"), "must clear held keys on focus loss");
+  assert.ok(src.includes("req->flags & ZL_WIN_FLAG_FULLSCREEN"), "must apply ZL_WIN_FLAG_FULLSCREEN during window creation");
+  assert.ok(src.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check conditions in a loop on wakeup");
 });
