@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "bmp/pnm_magic_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:483d987271c4f698095add93f670b2ded650cc22b403228489fd9ec13ff07476",
+    "intent.md": "sha256:0f9b9ac344253fe38fb239f3075220eced91a8949234b8eb1a978979c0f6c85e",
+    "tests/public.json": "sha256:d37d19b4d208a08cbf676f33189a782312d8102eb69d9f098321d65f78a5279c",
+    "x86_64/code.hex": "sha256:1e6e04efb6728bd28cfe658a43c2f03689f4a1ec1654f735d6f9caf33e5bc02b",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:d1d2f588180225ed2f5befa522c2a896fc15e86a1ebb4a54377c0149c43ca3b2"
+  },
+  "bundle_digest": "sha256:eff70f172aade11e4f62d111490c03a51b302ee8df667b3da7ba9cede7b629a2",
+  "tests_digest": "sha256:553f7f71616be6da91c74b5fb2be87cd41258d43301d99b80a8db1fafc5fc4e2"
+}

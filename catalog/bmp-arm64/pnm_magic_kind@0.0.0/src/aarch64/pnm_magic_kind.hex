@@ -1,0 +1,26 @@
+; bmp-arm64/pnm_magic_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = Netpbm magic 1..6 for "P1".."P6" followed by ASCII whitespace or '#', else 0
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: 63 02 00 54  ; b.lo ret0
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f 40 01 71  ; cmp w2, #0x50
+0010: 01 02 00 54  ; b.ne ret0
+0014: 02 04 40 39  ; ldrb w2, [x0, #1]
+0018: 42 c4 00 51  ; sub w2, w2, #0x31
+001c: 5f 14 00 71  ; cmp w2, #5
+0020: 88 01 00 54  ; b.hi ret0
+0024: 03 08 40 39  ; ldrb w3, [x0, #2]
+0028: 7f 80 00 71  ; cmp w3, #0x20
+002c: 60 01 00 54  ; b.eq ok
+0030: 7f 28 00 71  ; cmp w3, #0x0a
+0034: 20 01 00 54  ; b.eq ok
+0038: 7f 34 00 71  ; cmp w3, #0x0d
+003c: e0 00 00 54  ; b.eq ok
+0040: 7f 24 00 71  ; cmp w3, #0x09
+0044: a0 00 00 54  ; b.eq ok
+0048: 7f 8c 00 71  ; cmp w3, #0x23
+004c: 60 00 00 54  ; b.eq ok
+0050: 00 00 80 d2  ; ret0: movz x0, #0
+0054: c0 03 5f d6  ; ret
+0058: 40 04 00 11  ; ok: add w0, w2, #1
+005c: c0 03 5f d6  ; ret

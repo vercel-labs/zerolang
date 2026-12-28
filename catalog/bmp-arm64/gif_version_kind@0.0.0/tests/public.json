@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "gif87a_exact",
+      "buffers": {
+        "buf": "474946383761"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "gif87a_longer",
+      "buffers": {
+        "buf": "47494638376101000100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "gif89a_exact",
+      "buffers": {
+        "buf": "474946383961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "gif89a_longer",
+      "buffers": {
+        "buf": "47494638396110001000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "gif88a_invalid",
+      "buffers": {
+        "buf": "474946383861"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "gif89b_invalid",
+      "buffers": {
+        "buf": "474946383962"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "lowercase_invalid",
+      "buffers": {
+        "buf": "676966383961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_5b",
+      "buffers": {
+        "buf": "4749463839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
