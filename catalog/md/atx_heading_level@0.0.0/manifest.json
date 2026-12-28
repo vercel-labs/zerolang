@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "md/atx_heading_level",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:25dbba40341b853faa146bd493e96533940663a04e542e18ab4c80548eacae30",
+    "intent.md": "sha256:0bbcaa55b9363c7b3e6254785e8605aedfb3b15d5e64c6f080d093bb4e45d13b",
+    "tests/public.json": "sha256:94dcc9f0a920d41007660fc916e285bab7ffba646f1f5c8c92e86a16633d8811",
+    "x86_64/code.hex": "sha256:6c9e6f4c21d260362c37ab21f8d8536e31d4f3d05bf8bb7cfeef988084de9963",
+    "x86_64/convention.md": "sha256:94cdba483a00646cbd9185a64264107556c28abcd59eb725251fa06509c784d5",
+    "x86_64/proof-card.md": "sha256:260f5d4e5039f5d53e2affea6a462f09f6e061618043cb6de181f984cf64c291"
+  },
+  "bundle_digest": "sha256:ac975287632f085b0d5d9f4b9391770857079fb50cf1efa38ba21ba5c34a8d57",
+  "tests_digest": "sha256:58283951f1bf15e0195904c5f5ba7aba678068c0442c61f5bb3d435838b14420"
+}

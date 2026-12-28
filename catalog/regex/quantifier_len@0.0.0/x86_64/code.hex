@@ -1,0 +1,50 @@
+; regex/quantifier_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of regex quantifier (*, +, ?, {m}, {m,}, {m,n} with optional ?/+ modifier), or 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 71          ; jz fail
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
+000d: 83 f9 2a       ; cmp ecx, 0x2a
+0010: 74 4d          ; je chk_mod
+0012: 83 f9 2b       ; cmp ecx, 0x2b
+0015: 74 48          ; je chk_mod
+0017: 83 f9 3f       ; cmp ecx, 0x3f
+001a: 74 43          ; je chk_mod
+001c: 83 f9 7b       ; cmp ecx, 0x7b
+001f: 75 55          ; jne fail
+0021: 31 d2          ; xor edx, edx
+0023: 48 39 f0       ; loop: cmp rax, rsi
+0026: 73 4e          ; jae fail
+0028: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+002c: 44 8d 41 d0    ; lea r8d, [rcx - 0x30]
+0030: 41 83 f8 09    ; cmp r8d, 9
+0034: 77 08          ; ja not_dig
+0036: 85 d2          ; test edx, edx
+0038: 75 20          ; jnz next
+003a: ff c2          ; inc edx
+003c: eb 1c          ; jmp next
+003e: 83 f9 2c       ; not_dig: cmp ecx, 0x2c
+0041: 75 09          ; jne chk_rb
+0043: 83 fa 01       ; cmp edx, 1
+0046: 75 2e          ; jne fail
+0048: ff c2          ; inc edx
+004a: eb 0e          ; jmp next
+004c: 83 f9 7d       ; chk_rb: cmp ecx, 0x7d
+004f: 75 25          ; jne fail
+0051: 85 d2          ; test edx, edx
+0053: 74 21          ; jz fail
+0055: 48 ff c0       ; inc rax
+0058: eb 05          ; jmp chk_mod
+005a: 48 ff c0       ; next: inc rax
+005d: eb c4          ; jmp loop
+005f: 48 39 f0       ; chk_mod: cmp rax, rsi
+0062: 73 11          ; jae done
+0064: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+0068: 83 f9 3f       ; cmp ecx, 0x3f
+006b: 74 05          ; je add_mod
+006d: 83 f9 2b       ; cmp ecx, 0x2b
+0070: 75 03          ; jne done
+0072: 48 ff c0       ; add_mod: inc rax
+0075: c3             ; done: ret
+0076: 31 c0          ; fail: xor eax, eax
+0078: c3             ; ret

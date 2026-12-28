@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "needs_esc": 0
+      }
+    },
+    {
+      "name": "plain_ident",
+      "buffers": {
+        "buf": "68656c6c6f5f776f726c642d3132332f70617468"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "needs_esc": 0
+      }
+    },
+    {
+      "name": "has_dot",
+      "buffers": {
+        "buf": "66696c652e747874"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_plus",
+      "buffers": {
+        "buf": "632b2b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_pipe",
+      "buffers": {
+        "buf": "617c62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_bslash",
+      "buffers": {
+        "buf": "615c62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_dollar",
+      "buffers": {
+        "buf": "24313030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_qmark",
+      "buffers": {
+        "buf": "7768793f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    }
+  ]
+}

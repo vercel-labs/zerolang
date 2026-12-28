@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "content_off": -1
+      }
+    },
+    {
+      "name": "bare_gt",
+      "buffers": {
+        "line": "3e"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "content_off": 1
+      }
+    },
+    {
+      "name": "gt_no_space",
+      "buffers": {
+        "line": "3e6869"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "content_off": 1
+      }
+    },
+    {
+      "name": "gt_one_space",
+      "buffers": {
+        "line": "3e206869"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "content_off": 2
+      }
+    },
+    {
+      "name": "gt_two_spaces_strips_one",
+      "buffers": {
+        "line": "3e20206869"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "content_off": 2
+      }
+    },
+    {
+      "name": "indented_3_gt_space",
+      "buffers": {
+        "line": "2020203e206869"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "content_off": 5
+      }
+    },
+    {
+      "name": "four_spaces_rejected",
+      "buffers": {
+        "line": "202020203e20636f6465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "content_off": -1
+      }
+    },
+    {
+      "name": "not_quote",
+      "buffers": {
+        "line": "6869"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "content_off": -1
+      }
+    }
+  ]
+}

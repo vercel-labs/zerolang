@@ -1,0 +1,54 @@
+; md/autolink_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '>' in CommonMark §6.5 URI autolink (<scheme:uri>, 2..32 char scheme), or -1
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 70          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 3c          ; cmp al, 0x3c
+000b: 75 69          ; jne fail
+000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0011: 83 c8 20       ; or eax, 0x20
+0014: 83 e8 61       ; sub eax, 0x61
+0017: 3c 19          ; cmp al, 25
+0019: 77 5b          ; ja fail
+001b: b9 02 00 00 00 ; mov ecx, 2
+0020: 48 39 f1       ; s_loop: cmp rcx, rsi
+0023: 73 51          ; jae fail
+0025: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0029: 3c 3a          ; cmp al, 0x3a
+002b: 74 28          ; je got_col
+002d: 83 f9 21       ; cmp ecx, 33
+0030: 73 44          ; jae fail
+0032: 3c 2b          ; cmp al, 0x2b
+0034: 74 1a          ; je s_next
+0036: 3c 2d          ; cmp al, 0x2d
+0038: 74 16          ; je s_next
+003a: 3c 2e          ; cmp al, 0x2e
+003c: 74 12          ; je s_next
+003e: 8d 50 d0       ; lea edx, [rax - 0x30]
+0041: 83 fa 09       ; cmp edx, 9
+0044: 76 0a          ; jbe s_next
+0046: 83 c8 20       ; or eax, 0x20
+0049: 83 e8 61       ; sub eax, 0x61
+004c: 3c 19          ; cmp al, 25
+004e: 77 26          ; ja fail
+0050: 48 ff c1       ; s_next: inc rcx
+0053: eb cb          ; jmp s_loop
+0055: 83 f9 03       ; got_col: cmp ecx, 3
+0058: 72 1c          ; jb fail
+005a: 48 ff c1       ; u_loop: inc rcx
+005d: 48 39 f1       ; cmp rcx, rsi
+0060: 73 14          ; jae fail
+0062: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0066: 3c 3e          ; cmp al, 0x3e
+0068: 74 12          ; je done
+006a: 3c 20          ; cmp al, 0x20
+006c: 76 08          ; jbe fail
+006e: 3c 3c          ; cmp al, 0x3c
+0070: 74 04          ; je fail
+0072: 3c 7f          ; cmp al, 0x7f
+0074: 75 e4          ; jne u_loop
+0076: 31 c0          ; fail: xor eax, eax
+0078: 48 ff c8       ; dec rax
+007b: c3             ; ret
+007c: 89 c8          ; done: mov eax, ecx
+007e: c3             ; ret

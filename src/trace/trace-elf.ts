@@ -88,6 +88,7 @@ export type TraceElfOptions = {
   readonly maxSteps?: number;
   readonly peeks?: readonly string[];
   readonly stackWords?: number;
+  readonly stackBytes?: number;
   readonly timeoutMs?: number;
   readonly cpuMs?: number;
   readonly rssBytes?: number;
@@ -781,6 +782,7 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     maxSteps: opts.maxSteps,
     peeks,
     stackWords: opts.stackWords,
+    stackBytes: opts.stackBytes,
     verifiedRanges,
     unverified: opts.unverified === true,
     allowNoNamespaces: opts.allowNoNamespaces === true,
