@@ -1,0 +1,10 @@
+; mpack/is_fixint (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = 1 if MessagePack positive fixint (0x00..0x7f) or negative fixint (0xe0..0xff), else 0
+0000: 83 ff 7f          ; cmp edi, 0x7f
+0003: 76 0b             ; jbe ret1
+0005: 81 ff e0 00 00 00 ; cmp edi, 0xe0
+000b: 73 03             ; jae ret1
+000d: 31 c0             ; xor eax, eax
+000f: c3                ; ret
+0010: b8 01 00 00 00    ; ret1: mov eax, 1
+0015: c3                ; ret

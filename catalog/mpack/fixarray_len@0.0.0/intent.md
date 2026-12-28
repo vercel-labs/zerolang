@@ -1,0 +1,6 @@
+# mpack/fixarray_len@0.0.0
+
+Return the inline element count (`0..15`) if MessagePack format byte `b` (`0..255`) is a `fixarray` (`0x90..0x9f`), else `-1`.
+
+- ABI: `rdi = b` (`0..255`) -> `rax = alen` (`-1` or `0..15`).
+- Edge cases: `0x90` -> `0`; `0x93` -> `3`; `0x9f` -> `15`; `0x8f`, `0xa0` -> `-1`.

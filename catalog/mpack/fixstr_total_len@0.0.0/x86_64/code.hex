@@ -1,0 +1,14 @@
+; mpack/fixstr_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total encoded byte length (1..32) of complete MessagePack fixstr at buf, or 0 if not fixstr / truncated
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 15          ; jz ret0
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 2d a0 00 00 00 ; sub eax, 0xa0
+000d: 83 f8 1f       ; cmp eax, 31
+0010: 77 08          ; ja ret0
+0012: ff c0          ; inc eax
+0014: 48 39 f0       ; cmp rax, rsi
+0017: 77 01          ; ja ret0
+0019: c3             ; ret
+001a: 31 c0          ; ret0: xor eax, eax
+001c: c3             ; ret

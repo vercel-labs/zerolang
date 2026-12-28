@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pos_min",
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pos_max",
+      "params": {
+        "b": 127
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "fixmap_80_no",
+      "params": {
+        "b": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "map32_df_no",
+      "params": {
+        "b": 223
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "neg_min",
+      "params": {
+        "b": 224
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "neg_max",
+      "params": {
+        "b": 255
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}
