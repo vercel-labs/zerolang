@@ -177,6 +177,7 @@ export type HostTranscriptV2Entry = {
   readonly args: readonly number[];
   readonly result: number;
   readonly payload_in: PayloadDigestRef | null;
+  readonly payload_out: PayloadDigestRef | null;
   readonly out_hex: string;
 };
 
@@ -619,9 +620,23 @@ function runHeadlessAppInternal(
           );
         }
       }
+      if (e.payload_out !== null) {
+        if (
+          typeof e.payload_out !== "object" ||
+          e.payload_out === undefined ||
+          typeof e.payload_out.sha256 !== "string" ||
+          !Number.isSafeInteger(e.payload_out.bytes) ||
+          e.payload_out.bytes < 0
+        ) {
+          return emptyRes(`replay transcript entry[${String(ei)}] has invalid payload_out`);
+        }
+      }
       prevReplayNs = e.virtual_ns;
       const eOutHex: string = e.out_hex;
-      const eBytes = eOutHex.length + (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
+      const eBytes =
+        eOutHex.length +
+        (e.payload_in === null ? 0 : PAYLOAD_DIGEST_REF_BYTES) +
+        (e.payload_out === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
       replayPreBytes += eBytes;
       if (replayPreBytes > maxTranscriptBytes) {
         return emptyRes(`replay transcript payload exceeds maxTranscriptBytes (${String(replayPreBytes)}/${String(maxTranscriptBytes)} bytes)`);
@@ -973,6 +988,7 @@ function runHeadlessAppInternal(
 
       // Compute payload_in digest for pixel/PCM/title/desc inputs.
       let payloadIn: PayloadDigestRef | null = null;
+      let payloadOut: PayloadDigestRef | null = null;
       let outHex = "";
       let result = 0;
 
@@ -1099,7 +1115,9 @@ function runHeadlessAppInternal(
             const elemCap =
               slotIdx === 39
                 ? Math.min(rawLenArg, XPLAT_GUI_V1_LAYOUT.maxInputPollBatch)
-                : Math.min(rawLenArg, 1048576);
+                : slotIdx === 49
+                  ? Math.min(rawLenArg, GPU_LIMITS.MAX_STREAM_BYTES)
+                  : Math.min(rawLenArg, 1048576);
             maxOutBytes = outArgSpec.fixedBytes > 0 ? elemCap * outArgSpec.fixedBytes : elemCap;
           }
           const outAddr = rawArgs[outArgIdx]!;
@@ -1162,7 +1180,14 @@ function runHeadlessAppInternal(
             const presentCount = rdv.getUint32(12, true);
             gpuFramesRendered = rdv.getUint32(16, true);
             gpuShaderBytes = rdv.getUint32(24, true);
-            if (presentCount > 0) presentedDigests.push(payloadIn);
+            if (presentCount > 0) {
+              if (rec.payload_out === null) {
+                outcome = "replay-mismatch";
+                detail = `replay host_gpu_submit missing rendered frame payload_out at seq ${String(rec.seq)}`;
+                return finalize();
+              }
+              presentedDigests.push(rec.payload_out);
+            }
           }
         }
         entries.push(rec);
@@ -1213,6 +1238,7 @@ function runHeadlessAppInternal(
           args: rawArgs,
           result: 0,
           payload_in: null,
+          payload_out: null,
           out_hex: "",
         });
         outcome = "exited";
@@ -1802,7 +1828,8 @@ function runHeadlessAppInternal(
               gpuShaderBytes = sub.totalShaderBytes;
               if (sub.summary.presentCount > 0) {
                 const swLen = s.gpuBackend.getSwapchainPixels().length;
-                presentedDigests.push({ sha256: sub.swapchainSha256, bytes: swLen });
+                payloadOut = { sha256: sub.swapchainSha256, bytes: swLen };
+                presentedDigests.push(payloadOut);
               }
               const out = new Uint8Array(GPU_WIRE_SIZES.SUBMIT_RESULT);
               const dv = new DataView(out.buffer);
@@ -1874,7 +1901,10 @@ function runHeadlessAppInternal(
         // The entry keeps the payload as a digest reference, not the bytes: charge the hex it
         // does keep plus that reference, so a normal render or audio run is not cut short by
         // bytes the transcript never holds.
-        const entryBytes = outHex.length + (payloadIn === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
+        const entryBytes =
+          outHex.length +
+          (payloadIn === null ? 0 : PAYLOAD_DIGEST_REF_BYTES) +
+          (payloadOut === null ? 0 : PAYLOAD_DIGEST_REF_BYTES);
         if (transcriptBytes + entryBytes > maxTranscriptBytes) {
           outcome = "transcript-cap-exceeded";
           detail = `transcript payload exceeded its budget (${String(transcriptBytes + entryBytes)}/${String(maxTranscriptBytes)} bytes)`;
@@ -1891,6 +1921,7 @@ function runHeadlessAppInternal(
         args: rawArgs,
         result,
         payload_in: payloadIn,
+        payload_out: payloadOut,
         out_hex: outHex,
       });
 

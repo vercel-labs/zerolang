@@ -22,6 +22,7 @@ import {
   HOST_GPU_V1_SLOTS,
   computeGpuV1ExtensionDigest,
   packAppPayloadV1,
+  patchPinnedAppImage,
   replayHeadlessAppV2,
   resolveHostSlotsWithProfiles,
   runHeadlessAppV2,
@@ -505,7 +506,8 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
   for (let i = 36; i < 52; i++) if (hRun.stdout[i] !== 0) nonZeroPx += 1;
   assert.ok(nonZeroPx > 0, "OCEAN_WAVE_3D swapchain readback must be non-blank");
 
-  // Replay round-trip: replayHeadlessAppV2 MUST replay the gpu-v1 transcript bit-for-bit!
+  // Replay round-trip: replayHeadlessAppV2 MUST replay the gpu-v1 transcript bit-for-bit,
+  // including matching rendered-frame presentedDigests (`discussion_r5076974080`)!
   const hReplay = replayHeadlessAppV2(
     {
       coreBytes: gpuCoreBytes,
@@ -521,7 +523,100 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
     assert.equal(hReplay.exitCode, 0);
     assert.equal(hReplay.gpuSubmits, 1);
     assert.equal(hReplay.gpuFramesRendered, 1);
+    assert.deepEqual(hReplay.presentedDigests, hRun.presentedDigests, "replayed GPU presentedDigests must match rendered swapchain digest");
     assert.equal(hReplay.transcript.transcript_sha256, hRun.transcript.transcript_sha256);
+  }
+
+  // Regression (`pullrequestreview-6534201828`): native template patchers MUST refuse GPU_V1 payloads
+  // fail-closed until native templates implement slots 47..50!
+  const dummyTpl = new Uint8Array(256);
+  const badMachO = patchPinnedAppImage("macho64", dummyTpl, packed.payload);
+  assert.equal(badMachO.ok, false);
+  if (!badMachO.ok) assert.equal(badMachO.code, "app-image-gpu-v1-unsupported");
+
+  // Regression (`discussion_r5076974067`): GPU readbacks > 1 MiB (e.g. 1.5 MiB = 0x180000 B)
+  // MUST succeed identically during both recording AND replay!
+  const bigReadLen = 0x180000; // 1.5 MiB (> 1 MiB)
+  const bigBufStream = new GpuCommandStreamBuilder()
+    .createBuffer(1, bigReadLen, GPU_BUF_USAGE.READBACK)
+    .uploadBuffer(1, 0, Uint8Array.from([0xde, 0xad, 0xbe, 0xef]))
+    .build();
+  const bigWords: number[] = [
+    0xf9401413, // 00: ldr x19, [x0, #40] (scratch)
+    0xa9007e7f, // 04: stp xzr, xzr, [x19, #0]
+    0xa9017e7f, // 08: stp xzr, xzr, [x19, #16]
+    0xa9027e7f, // 0c: stp xzr, xzr, [x19, #32]
+    0xa9047e7f, // 10: stp xzr, xzr, [x19, #64]
+    0xa9057e7f, // 14: stp xzr, xzr, [x19, #80]
+    0x52800801, // 18: mov w1, #64
+    0xb9000261, // 1c: str w1, [x19, #0]
+    0xb9000661, // 20: str w1, [x19, #4]
+    0xaa1303e0, // 24: mov x0, x19
+    0x9100c261, // 28: add x1, x19, #0x30
+    0xd2800002, // 2c: mov x2, #0
+    arm64Bl(0x30, slotOffset(33)), // 30: host_win_create -> x20
+    0xaa0003f4, // 34: mov x20, x0
+    0xaa1403e0, // 38: mov x0, x20
+    0x91010261, // 3c: add x1, x19, #0x40
+    arm64Bl(0x40, slotOffset(47)), // 40: host_gpu_init -> x21
+    0xaa0003f5, // 44: mov x21, x0
+    0xd2a00300, // 48: movz x0, #0x18, lsl #16 (0x180000 = 1.5 MiB)
+    arm64Bl(0x4c, slotOffset(4)), // 4c: host_mem_alloc(1.5 MiB) -> x22
+    0xaa0003f6, // 50: mov x22, x0
+    0xf10002df, // 54: cmp x22, #0
+    0x540002ed, // 58: b.le 0xb4 (+23 insns = 0x5c -> 0xb4 = 0x58 + 0x5c)
+    0xaa1503e0, // 5c: mov x0, x21
+    0x90000201, // 60: adrp x1, +0x40000 (rodata)
+    (0xd2800002 | ((bigBufStream.length & 0xffff) << 5)) >>> 0, // 64: movz x2, #bigBufStream.length
+    0x91020263, // 68: add x3, x19, #0x80
+    arm64Bl(0x6c, slotOffset(48)), // 6c: host_gpu_submit
+    0xaa1503e0, // 70: mov x0, x21
+    0xd2800021, // 74: mov x1, #1 (res_id = 1)
+    0xaa1603e2, // 78: mov x2, x22 (1.5 MiB alloc buf)
+    0xd2a00303, // 7c: movz x3, #0x18, lsl #16 (1.5 MiB)
+    arm64Bl(0x80, slotOffset(49)), // 80: host_gpu_readback(1.5 MiB)
+    0xaa1503e0, // 84: mov x0, x21
+    arm64Bl(0x88, slotOffset(50)), // 88: host_gpu_destroy
+    0xaa1403e0, // 8c: mov x0, x20
+    arm64Bl(0x90, slotOffset(34)), // 90: host_win_destroy
+    0xd2800020, // 94: mov x0, #1
+    0xaa1603e1, // 98: mov x1, x22
+    0xd2800082, // 9c: mov x2, #4
+    arm64Bl(0xa0, slotOffset(2)), // a0: host_write(1, x22, 4) -> "deadbeef"
+    0xaa1603e0, // a4: mov x0, x22
+    0xd2a00301, // a8: movz x1, #0x18, lsl #16
+    arm64Bl(0xac, slotOffset(5)), // ac: host_mem_free(x22, 1.5 MiB)
+    0xd2800000, // b0: mov x0, #0
+    arm64Bl(0xb4, slotOffset(0)), // b4: host_exit(0) (also b.le landing -> exits with x0 = err)
+  ];
+  const bigCoreBytes = arm64Le(bigWords);
+  const bigSlots = [...gpuSlotNames, "host_mem_alloc", "host_mem_free"];
+  const bigRec = runHeadlessAppV2({
+    coreBytes: bigCoreBytes,
+    rodataBytes: Array.from(bigBufStream),
+    allowedHostSlots: bigSlots,
+    enableGpuV1: true,
+    maxTranscriptBytes: 16 * 1024 * 1024,
+  });
+  assert.equal(bigRec.ok, true, bigRec.ok ? "" : bigRec.message);
+  if (bigRec.ok) {
+    assert.equal(bigRec.outcome, "exited", bigRec.detail);
+    assert.equal(Buffer.from(bigRec.stdout).toString("hex"), "deadbeef");
+    const bigRep = replayHeadlessAppV2(
+      {
+        coreBytes: bigCoreBytes,
+        rodataBytes: Array.from(bigBufStream),
+        allowedHostSlots: bigSlots,
+        enableGpuV1: true,
+        maxTranscriptBytes: 16 * 1024 * 1024,
+      },
+      bigRec.transcript,
+    );
+    assert.equal(bigRep.ok, true, bigRep.ok ? "" : bigRep.message);
+    if (bigRep.ok) {
+      assert.equal(bigRep.outcome, "exited", `>1 MiB GPU readback replay failed: ${bigRep.detail}`);
+      assert.equal(bigRep.transcript.transcript_sha256, bigRec.transcript.transcript_sha256);
+    }
   }
 
   // 3. End-to-end CLI test (`zero xplat-app-pack --gpu --strict-reads` & `zero xplat-app-run --gpu --strict-reads`)!

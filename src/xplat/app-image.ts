@@ -14,6 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  APP_PAYLOAD_FLAGS,
   verifyAppPayloadV1ForIsa,
   verifyPinnedTemplateImage,
   type AppPayloadVerifyOptions,
@@ -134,6 +135,13 @@ export function patchPinnedElfAppImage(
   if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
+  if ((pv.flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0) {
+    return {
+      ok: false,
+      code: "app-image-gpu-v1-unsupported",
+      message: "native Linux app template does not yet support host-abi-gpu-v1 payloads; use headless mode or payload-only packing",
+    };
+  }
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -305,6 +313,13 @@ export function patchPinnedPeAppImage(
   if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
+  if ((pv.flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0) {
+    return {
+      ok: false,
+      code: "app-image-gpu-v1-unsupported",
+      message: "native Windows app template does not yet support host-abi-gpu-v1 payloads; use headless mode or payload-only packing",
+    };
+  }
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -428,6 +443,13 @@ export function patchPinnedMachOAppImage(
   if (oversizedTemplate !== null) return oversizedTemplate;
   const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64", verifyOpts);
   if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
+  if ((pv.flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0) {
+    return {
+      ok: false,
+      code: "app-image-gpu-v1-unsupported",
+      message: "native macOS app template does not yet support host-abi-gpu-v1 payloads; use headless mode or payload-only packing",
+    };
+  }
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
