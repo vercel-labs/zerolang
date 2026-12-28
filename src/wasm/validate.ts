@@ -199,6 +199,7 @@ type ValidatorCtx = {
   declaredFuncs: Set<number>;
   allowSimd: boolean;
   allowRelaxedSimd: boolean;
+  allowWideArithmetic: boolean;
   allowThreads: boolean;
   allowMemoryGrow: boolean;
   maxStackDepthLimit: number | null;
@@ -1822,6 +1823,24 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
         popExpect(VAL_I32, insn);
         popExpect(tbl.elemType, insn);
         popExpect(VAL_I32, insn);
+      } else if (ctx.allowWideArithmetic && (sub === 19 || sub === 20)) {
+        // Opt-in Wide Arithmetic (i64.add128, i64.sub128): [i64, i64, i64, i64] -> [i64, i64]
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        if (failure === null) {
+          pushVal(VAL_I64, insn);
+          if (failure === null) pushVal(VAL_I64, insn);
+        }
+      } else if (ctx.allowWideArithmetic && (sub === 21 || sub === 22)) {
+        // Opt-in Wide Arithmetic (i64.mul_wide_s, i64.mul_wide_u): [i64, i64] -> [i64, i64]
+        popExpect(VAL_I64, insn);
+        popExpect(VAL_I64, insn);
+        if (failure === null) {
+          pushVal(VAL_I64, insn);
+          if (failure === null) pushVal(VAL_I64, insn);
+        }
       } else {
         fail("wasm-unknown-opcode", `unknown 0xfc sub-opcode ${String(sub)}`, insn);
         break;
@@ -2700,6 +2719,7 @@ export function validateDecodedWasmModule(
     declaredFuncs,
     allowSimd,
     allowRelaxedSimd: options.features?.relaxedSimd === true,
+    allowWideArithmetic: options.features?.wideArithmetic === true,
     allowThreads,
     allowMemoryGrow,
     maxStackDepthLimit: profile !== null ? profile.maxStackDepth : null,

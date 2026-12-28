@@ -97,23 +97,43 @@ test("WasmFeatureSet helpers normalize cleanly and reject non-empty sets", () =>
   assert.deepEqual(wasmFeatureList(both), ["tail-call", "relaxed-simd"]);
   assert.equal(unsupportedWasmFeatureMessage(both), null);
 
+  const wa = normalizeWasmFeatures({ wideArithmetic: true });
+  assert.deepEqual(wasmFeatureList(wa), ["wide-arithmetic"]);
+  assert.equal(unsupportedWasmFeatureMessage(wa), null);
+
+  const all = normalizeWasmFeatures({ tailCall: true, relaxedSimd: true, wideArithmetic: true });
+  assert.deepEqual(wasmFeatureList(all), ["tail-call", "relaxed-simd", "wide-arithmetic"]);
+  assert.equal(unsupportedWasmFeatureMessage(all), null);
+
   // Opcode -> required feature classification
   assert.equal(requiredWasmFeatureForOpcode(0x12, null), "tail-call");
   assert.equal(requiredWasmFeatureForOpcode(0x13, null), "tail-call");
   assert.equal(requiredWasmFeatureForOpcode(0x14, null), null); // call_ref always refused
   assert.equal(requiredWasmFeatureForOpcode(0x15, null), null); // return_call_ref always refused
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 18), null); // unstandardized hole
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 19), "wide-arithmetic");
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 20), "wide-arithmetic");
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 21), "wide-arithmetic");
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 22), "wide-arithmetic");
+  assert.equal(requiredWasmFeatureForOpcode(0xfc, 23), null); // out of range
   assert.equal(requiredWasmFeatureForOpcode(0xfd, 0x100), "relaxed-simd");
   assert.equal(requiredWasmFeatureForOpcode(0xfd, 0x113), "relaxed-simd");
   assert.equal(requiredWasmFeatureForOpcode(0xfd, 0x114), null); // out of range
   assert.equal(requiredWasmFeatureForOpcode(0xfd, 0xff), null); // core SIMD128
 });
 
-test("both decoders, cross-check, validator, verifier, and interpreter refuse 0x12-0x15 and 0xFD 0x100-0x114", () => {
-  const cases: { name: string; insns: number[]; expectedFeature?: "tail-call" | "relaxed-simd"; table?: boolean }[] = [
+test("both decoders, cross-check, validator, verifier, and interpreter refuse 0x12-0x15, 0xFC 18-23, and 0xFD 0x100-0x114", () => {
+  const cases: { name: string; insns: number[]; expectedFeature?: "tail-call" | "relaxed-simd" | "wide-arithmetic"; table?: boolean }[] = [
     { name: "0x12 return_call", insns: [0x12, 0x00], expectedFeature: "tail-call" },
     { name: "0x13 return_call_indirect", insns: [0x41, 0x00, 0x13, 0x00, 0x00], expectedFeature: "tail-call", table: true },
     { name: "0x14 call_ref", insns: [0x14, 0x00] },
     { name: "0x15 return_call_ref", insns: [0x15, 0x00] },
+    { name: "0xfc 18 hole", insns: [0xfc, 18] },
+    { name: "0xfc 19 i64.add128", insns: [0xfc, 19], expectedFeature: "wide-arithmetic" },
+    { name: "0xfc 20 i64.sub128", insns: [0xfc, 20], expectedFeature: "wide-arithmetic" },
+    { name: "0xfc 21 i64.mul_wide_s", insns: [0xfc, 21], expectedFeature: "wide-arithmetic" },
+    { name: "0xfc 22 i64.mul_wide_u", insns: [0xfc, 22], expectedFeature: "wide-arithmetic" },
+    { name: "0xfc 23 out-of-range", insns: [0xfc, 23] },
   ];
   for (let sub = 0x100; sub <= 0x113; sub++) {
     cases.push({
@@ -175,9 +195,10 @@ test("supported opt-in WasmFeatureSet API calls succeed on valid feature-free mo
   const validInsns = [0x41, 0x2a, 0x0b];
 
   for (const features of [
-    { tailCall: true, relaxedSimd: false },
-    { tailCall: false, relaxedSimd: true },
-    { tailCall: true, relaxedSimd: true },
+    { tailCall: true, relaxedSimd: false, wideArithmetic: false },
+    { tailCall: false, relaxedSimd: true, wideArithmetic: false },
+    { tailCall: false, relaxedSimd: false, wideArithmetic: true },
+    { tailCall: true, relaxedSimd: true, wideArithmetic: true },
   ]) {
     assert.equal(decodeWasmInstructions(validInsns, { features }).ok, true);
     assert.equal(decodeWasmModule(validMod, { features }).ok, true);

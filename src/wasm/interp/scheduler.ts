@@ -29,6 +29,7 @@ import {
   type RaceLintReport,
 } from "./race-lint.ts";
 import type { WasmModule } from "./decode.ts";
+import type { WasmFeatureSet } from "../types.ts";
 import {
   DEFAULT_LIMITS,
   WASM_HARD_MAX_MEMORY_BYTES,
@@ -96,6 +97,8 @@ export type SchedulerOptions = {
   onDecision?: (decisionIndex: number, chosenTid: number, runnable: readonly number[]) => void;
   /** Optional callback invoked on every linear-memory access event with the active decision index. */
   onMemoryEvent?: (decisionIndex: number, tid: number, addr: number, width: number, kind: RaceAccessKind) => void;
+  /** Optional opt-in WebAssembly feature authorizations forwarded to worker instantiation. */
+  features?: WasmFeatureSet;
   /** Optional non-memory host imports shared across workers. */
   extraImports?: readonly ImportEntry[];
 };
@@ -366,6 +369,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       imports: allImports,
       hooks: null,
       deferStart: true,
+      features: options.features,
     });
     if (!instRes.ok) {
       return {

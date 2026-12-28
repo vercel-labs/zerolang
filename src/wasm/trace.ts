@@ -733,7 +733,7 @@ export function traceWasmModule(
   };
 
   try {
-  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks, features });
   if (!instRes.ok) {
     const faultSource =
       sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;
@@ -1328,6 +1328,7 @@ export function traceWasmThreadsModule(
     mainThreadNoWait: options.mainThreadNoWait,
     detectRaces: options.detectRaces,
     maxRaceShadowBytes: options.maxRaceShadowBytes,
+    features,
   });
   if (!res.ok) {
     return { ok: false, mode: "cooperative-threads", code: res.code, message: res.message };

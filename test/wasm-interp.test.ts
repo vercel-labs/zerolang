@@ -508,8 +508,12 @@ test("differential check against V8 across all Core, SIMD, NaN, and trap corpus 
   for (const c of corpus) {
     // Run our interpreter
     const features =
-      c.wasmFeatures !== undefined && c.wasmFeatures.includes("tail-call")
-        ? { tailCall: true as const, relaxedSimd: false as const }
+      c.wasmFeatures !== undefined && c.wasmFeatures.length > 0
+        ? {
+            tailCall: c.wasmFeatures.includes("tail-call"),
+            relaxedSimd: c.wasmFeatures.includes("relaxed-simd"),
+            wideArithmetic: c.wasmFeatures.includes("wide-arithmetic"),
+          }
         : undefined;
     const dec = decodeWasmModule(c.wasm, features !== undefined ? { features } : undefined);
     assert.equal(dec.ok, true, `${c.id}: decode failed`);

@@ -735,7 +735,7 @@ export function profileWasmModule(
   const imports: ImportEntry[] | null = wasiRes.imports.length > 0 ? wasiRes.imports : null;
 
   try {
-  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks, features });
   if (!instRes.ok) {
     const startExportName = options.exportName ?? null;
     const startOverhead =

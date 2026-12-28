@@ -62,7 +62,7 @@ export type CorpusCase = {
   expectTrapSet?: readonly string[];
   checkModes?: readonly ValueCheckMode[];
   /** Optional opt-in WebAssembly feature names required for this case (e.g. `["tail-call"]`). */
-  wasmFeatures?: readonly ("tail-call")[];
+  wasmFeatures?: readonly ("tail-call" | "relaxed-simd" | "wide-arithmetic")[];
   /** Optional linear memory dump range `(offset, length)` to compare across engines (via exported helper or runner). */
   notes?: string;
 };

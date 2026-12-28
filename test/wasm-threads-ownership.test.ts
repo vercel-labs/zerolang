@@ -334,7 +334,7 @@ test("P4.4 negative controls: fail closed on shared_ro writes/atomics, atomic_on
       [0x41, 0x00],
     ],
   });
-  const tailDec = decodeWasmModule(Uint8Array.from(tailModBytes), { threads: true, features: { tailCall: true, relaxedSimd: false } });
+  const tailDec = decodeWasmModule(Uint8Array.from(tailModBytes), { threads: true, features: { tailCall: true, relaxedSimd: false, wideArithmetic: false } });
   assert.equal(tailDec.ok, true);
   if (tailDec.ok) {
     const rBadTail = verifyWasmThreadsOwnership(tailDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);

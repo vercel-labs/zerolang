@@ -485,6 +485,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
         ? verifyCatalogBundle(dir, true, {
             tailCall: wasmFeats.includes("tail-call"),
             relaxedSimd: wasmFeats.includes("relaxed-simd"),
+            wideArithmetic: wasmFeats.includes("wide-arithmetic"),
           })
         : verifyCatalogBundle(dir);
       const expectedCode = expectedRefusals.get(id);

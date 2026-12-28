@@ -181,6 +181,7 @@ type WasmSymState = {
   overApproximated: boolean;
   exactSnapshot: { declCount: number; assertCount: number; pathLen: number } | null;
   returned: StackVal | null;
+  returnedValues?: StackVal[] | null;
   nextFillId: number;
   termBudget: { remaining: number };
   termCache: Map<string, string>;
@@ -313,7 +314,14 @@ function internStepState(
     if (shTop === null) return false;
     st.stack[topIdx] = shTop;
   }
-  if (st.returned !== null) {
+  if (st.returnedValues !== undefined && st.returnedValues !== null) {
+    for (let i = 0; i < st.returnedValues.length; i++) {
+      const shRet = internStackVal(st, st.returnedValues[i] as StackVal, prefix);
+      if (shRet === null) return false;
+      st.returnedValues[i] = shRet;
+    }
+    st.returned = st.returnedValues.length > 0 ? (st.returnedValues[0] as StackVal) : null;
+  } else if (st.returned !== null) {
     const shRet = internStackVal(st, st.returned, prefix);
     if (shRet === null) return false;
     st.returned = shRet;
@@ -428,6 +436,9 @@ function cloneState(st: WasmSymState): WasmSymState {
     overApproximated: st.overApproximated,
     exactSnapshot: st.exactSnapshot,
     returned: st.returned,
+    ...(st.returnedValues !== undefined
+      ? { returnedValues: st.returnedValues !== null ? st.returnedValues.slice() : null }
+      : {}),
     nextFillId: st.nextFillId,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
@@ -603,6 +614,10 @@ function applyBranch(st: WasmSymState, depth: number, funcResultCount: number): 
     if (funcResultCount === 1) {
       if (st.stack.length < 1) return false;
       st.returned = st.stack[st.stack.length - 1] as StackVal;
+    } else if (funcResultCount > 1) {
+      if (st.stack.length < funcResultCount) return false;
+      st.returnedValues = st.stack.slice(st.stack.length - funcResultCount);
+      st.returned = st.returnedValues[0] as StackVal;
     }
     st.loc = { kind: "returned" };
     return true;
@@ -1093,6 +1108,12 @@ function stepWasmInsn(
     if (frame === undefined || frame.kind === "func") {
       if (funcResultCount === 1 && s.stack.length >= 1) {
         s.returned = s.stack[s.stack.length - 1] as StackVal;
+      } else if (funcResultCount > 1) {
+        if (s.stack.length < funcResultCount) {
+          return { ok: false, code: "prove-decode-failed", message: "function end with insufficient stack values" };
+        }
+        s.returnedValues = s.stack.slice(s.stack.length - funcResultCount);
+        s.returned = s.returnedValues[0] as StackVal;
       }
       s.loc = { kind: "returned" };
       return { ok: true, next: [s] };
@@ -1106,6 +1127,12 @@ function stepWasmInsn(
     if (funcResultCount === 1) {
       if (s.stack.length < 1) return { ok: false, code: "prove-decode-failed", message: "return with empty stack" };
       s.returned = s.stack[s.stack.length - 1] as StackVal;
+    } else if (funcResultCount > 1) {
+      if (s.stack.length < funcResultCount) {
+        return { ok: false, code: "prove-decode-failed", message: "return with insufficient stack values" };
+      }
+      s.returnedValues = s.stack.slice(s.stack.length - funcResultCount);
+      s.returned = s.returnedValues[0] as StackVal;
     }
     s.loc = { kind: "returned" };
     return { ok: true, next: [s] };
@@ -1723,6 +1750,53 @@ function stepWasmInsn(
     const shared = shareWasmExpr(s, "i64", "(" + (opMap[m] as string) + " " + a.expr + " " + rhs + ")", prefix);
     if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
     s.stack.push({ type: "i64", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
+  // Opt-in WebAssembly Wide Arithmetic proposal (0xfc 19..22):
+  // i64.add128 / i64.sub128: [lhs_lo, lhs_hi, rhs_lo, rhs_hi] -> [res_lo, res_hi]
+  if (m === "i64.add128" || m === "i64.sub128") {
+    const rhsHi = s.stack.pop();
+    const rhsLo = s.stack.pop();
+    const lhsHi = s.stack.pop();
+    const lhsLo = s.stack.pop();
+    if (!lhsLo || !lhsHi || !rhsLo || !rhsHi) {
+      return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    }
+    const bvOp = m === "i64.add128" ? "bvadd" : "bvsub";
+    const lhs128 = "(concat " + lhsHi.expr + " " + lhsLo.expr + ")";
+    const rhs128 = "(concat " + rhsHi.expr + " " + rhsLo.expr + ")";
+    const res128 = shareBySort(s, "(_ BitVec 128)", "(" + bvOp + " " + lhs128 + " " + rhs128 + ")", prefix);
+    if (res128 === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    const resLo = shareWasmExpr(s, "i64", "((_ extract 63 0) " + res128 + ")", prefix);
+    if (resLo === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    const resHi = shareWasmExpr(s, "i64", "((_ extract 127 64) " + res128 + ")", prefix);
+    if (resHi === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    s.stack.push({ type: "i64", expr: resLo });
+    s.stack.push({ type: "i64", expr: resHi });
+    return { ok: true, next: [s] };
+  }
+  // i64.mul_wide_s / i64.mul_wide_u: [lhs, rhs] -> [res_lo, res_hi]
+  if (m === "i64.mul_wide_s" || m === "i64.mul_wide_u") {
+    const rhs = s.stack.pop();
+    const lhs = s.stack.pop();
+    if (!lhs || !rhs) {
+      return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    }
+    const extOp = m === "i64.mul_wide_s" ? "sign_extend" : "zero_extend";
+    const prod128 = shareBySort(
+      s,
+      "(_ BitVec 128)",
+      "(bvmul ((_ " + extOp + " 64) " + lhs.expr + ") ((_ " + extOp + " 64) " + rhs.expr + "))",
+      prefix,
+    );
+    if (prod128 === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    const resLo = shareWasmExpr(s, "i64", "((_ extract 63 0) " + prod128 + ")", prefix);
+    if (resLo === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    const resHi = shareWasmExpr(s, "i64", "((_ extract 127 64) " + prod128 + ")", prefix);
+    if (resHi === null) return { ok: false, code: "prove-term-budget", message: "wasm wide-arithmetic term budget exceeded" };
+    s.stack.push({ type: "i64", expr: resLo });
+    s.stack.push({ type: "i64", expr: resHi });
     return { ok: true, next: [s] };
   }
 
@@ -3475,9 +3549,15 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const r = findResult(ctx.spec, expr.name);
       const retLoc = ctx.retBindings.get(expr.name);
       if (r === null || retLoc === undefined) return null;
-      if (retLoc === "ret0") {
-        if (ctx.curState.returned === null) return null;
-        const rv = ctx.curState.returned;
+      const retIdx = parseCanonicalWasmRetIndex(retLoc);
+      if (retIdx !== null) {
+        const rv =
+          ctx.curState.returnedValues !== undefined && ctx.curState.returnedValues !== null
+            ? (ctx.curState.returnedValues[retIdx] ?? null)
+            : retIdx === 0
+              ? ctx.curState.returned
+              : null;
+        if (rv === null) return null;
         if (!wasmTypeMatchesSpecSort(rv.type, r.sort)) return null;
         if (r.sort === "f32" || r.sort === "f64") return rv.expr;
         const fromW = rv.type === "i32" ? 32 : 64;
@@ -4045,6 +4125,14 @@ function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean
   return wasmType === "i32";
 }
 
+export function parseCanonicalWasmRetIndex(loc: string): number | null {
+  if (!loc.startsWith("ret")) return null;
+  const rest = loc.slice(3);
+  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return null;
+  const idx = Number(rest);
+  return Number.isInteger(idx) && idx >= 0 && idx < MAX_LOCALS ? idx : null;
+}
+
 export function buildWasmBindings(
   spec: RoutineSpec,
   hints: ProofHints | null,
@@ -4151,8 +4239,8 @@ export function buildWasmBindings(
     let chosen: string;
     if (hintLoc !== undefined) {
       chosen = hintLoc;
-    } else if (i === 0 && resultCount === 1) {
-      chosen = "ret0";
+    } else if (i < resultCount) {
+      chosen = "ret" + String(i);
     } else {
       return {
         ok: false,
@@ -4160,22 +4248,31 @@ export function buildWasmBindings(
         message: `result '${r.name}' at index ${String(i)} exceeds wasm function result count (${String(resultCount)}) and has no explicit return binding`,
       };
     }
-    if (chosen === "ret0") {
+    const retIdx = parseCanonicalWasmRetIndex(chosen);
+    if (retIdx !== null) {
       if (resultCount < 1) {
         return {
           ok: false,
           code: "prove-invalid-bindings",
-          message: `result '${r.name}' bound to 'ret0' on a void wasm function`,
+          message: `result '${r.name}' bound to '${chosen}' on a void wasm function`,
         };
       }
-      const retType = resultTypes[0] as WasmSymType;
+      if (retIdx >= resultCount) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${r.name}' bound to out-of-range wasm return slot '${chosen}' (function has ${String(resultCount)} result(s))`,
+        };
+      }
+      const retType = resultTypes[retIdx] as WasmSymType;
       if (!wasmTypeMatchesSpecSort(retType, r.sort)) {
         return {
           ok: false,
           code: "prove-invalid-bindings",
-          message: `result '${r.name}' of sort '${r.sort}' cannot bind wasm 'ret0' of type '${retType}'`,
+          message: `result '${r.name}' of sort '${r.sort}' cannot bind wasm '${chosen}' of type '${retType}'`,
         };
       }
+      chosen = "ret" + String(retIdx);
     } else {
       const idx = parseCanonicalWasmLocalIndex(chosen);
       if (idx === null || idx >= localTypes.length) {
@@ -4509,8 +4606,8 @@ function emitWasmProofVcsImpl(
   }
   const body = resolved.body;
   const funcType = resolved.funcType;
-  if (funcType.results.length > 1) {
-    return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
+  if (funcType.results.length > MAX_LOCALS) {
+    return { ok: false, code: "prove-local-limit", message: `wasm result count exceeds cap of ${String(MAX_LOCALS)}` };
   }
   if ((interferenceHavoc || conditionalMode) && blockingContext !== "worker") {
     for (let i = 0; i < body.insns.length; i++) {
@@ -5932,45 +6029,58 @@ function emitWasmProofVcsImpl(
           if (!pushed.ok) return pushed;
         }
 
-        // 2b. return value divergence
-        if (ex.loc.kind === "returned" && ex.returned !== null) {
-          const rv = stackValBvExpr(ex.returned);
-          const retExprA = renameSmtSymbols(rv.expr, renameA);
-          const retExprB = renameSmtSymbols(rv.expr, renameB);
-          if (retExprA !== retExprB) {
-            const lines: string[] = [
-              ...sharedPrefixLines,
-              "(declare-const wdiv_ret_a " + rv.sort + ")",
-              "(declare-const wdiv_ret_b " + rv.sort + ")",
-              ...sharedAssertLines,
-              "(assert (= wdiv_ret_a " + retExprA + "))",
-              "(assert (= wdiv_ret_b " + retExprB + "))",
-              "(assert (not (= wdiv_ret_a wdiv_ret_b)))",
-              "(check-sat)",
-            ];
-            const pushed = pushDivQuery(
-              "vc_relaxed_div_" + segTag + "_return_" + String(i),
-              lines,
-              {
-                scope,
-                kind: "return",
-                branch: null,
-                returnSort: rv.sort,
-                retSymbolA: "wdiv_ret_a",
-                retSymbolB: "wdiv_ret_b",
-                memAddrSymbol: null,
-                memAddrSort: null,
-                memByteSymbolA: null,
-                memByteSymbolB: null,
-                paramSymbols: segParams,
-                choicesA,
-                choicesB,
-                extraWitnessDecls: extraLoads.decls,
-                extraWitnessAsserts: extraLoads.asserts,
-                extraWitnessInputs: extraLoads.inputs,
-              },
-            );
-            if (!pushed.ok) return pushed;
+        // 2b. return value divergence (check every return slot ret0..retN so multi-value
+        // functions cannot hide hardware-dependent divergence in ret1+)
+        if (ex.loc.kind === "returned") {
+          const retVals: StackVal[] =
+            ex.returnedValues !== undefined && ex.returnedValues !== null
+              ? ex.returnedValues
+              : ex.returned !== null
+                ? [ex.returned]
+                : [];
+          for (let ri = 0; ri < retVals.length; ri++) {
+            const rv = stackValBvExpr(retVals[ri] as StackVal);
+            const retExprA = renameSmtSymbols(rv.expr, renameA);
+            const retExprB = renameSmtSymbols(rv.expr, renameB);
+            if (retExprA !== retExprB) {
+              const lines: string[] = [
+                ...sharedPrefixLines,
+                "(declare-const wdiv_ret_a " + rv.sort + ")",
+                "(declare-const wdiv_ret_b " + rv.sort + ")",
+                ...sharedAssertLines,
+                "(assert (= wdiv_ret_a " + retExprA + "))",
+                "(assert (= wdiv_ret_b " + retExprB + "))",
+                "(assert (not (= wdiv_ret_a wdiv_ret_b)))",
+                "(check-sat)",
+              ];
+              const qName =
+                ri === 0
+                  ? "vc_relaxed_div_" + segTag + "_return_" + String(i)
+                  : "vc_relaxed_div_" + segTag + "_return_" + String(i) + "_ret" + String(ri);
+              const pushed = pushDivQuery(
+                qName,
+                lines,
+                {
+                  scope,
+                  kind: "return",
+                  branch: null,
+                  returnSort: rv.sort,
+                  retSymbolA: "wdiv_ret_a",
+                  retSymbolB: "wdiv_ret_b",
+                  memAddrSymbol: null,
+                  memAddrSort: null,
+                  memByteSymbolA: null,
+                  memByteSymbolB: null,
+                  paramSymbols: segParams,
+                  choicesA,
+                  choicesB,
+                  extraWitnessDecls: extraLoads.decls,
+                  extraWitnessAsserts: extraLoads.asserts,
+                  extraWitnessInputs: extraLoads.inputs,
+                },
+              );
+              if (!pushed.ok) return pushed;
+            }
           }
         }
 

@@ -420,6 +420,17 @@ function buildFeTable(): (OpSpec | null)[] {
 }
 
 /**
+ * Independent oracle table for the WebAssembly Wide Arithmetic proposal (Phase 4:
+ * `0xfc 19..22`, `0x13..0x16`). Enabled only when `features.wideArithmetic === true`.
+ */
+const FC_WIDE_ARITH_SPEC: readonly OpSpec[] = [
+  { name: "i64.add128", imm: "none" },
+  { name: "i64.sub128", imm: "none" },
+  { name: "i64.mul_wide_s", imm: "none" },
+  { name: "i64.mul_wide_u", imm: "none" },
+];
+
+/**
  * Independent oracle table for W3C WebAssembly Core 3.0 (11 Dec 2026 CRD) Relaxed SIMD
  * (`0xfd 0x100..0x113`). Enabled only when `features.relaxedSimd === true`.
  */
@@ -952,6 +963,7 @@ function stepOneInsn(
   allowThreads: boolean = false,
   allowTailCall: boolean = false,
   allowRelaxedSimd: boolean = false,
+  allowWideArithmetic: boolean = false,
 ): Step<WasmOracleInsn> {
   const opStep = stepU8(bytes, pos, end);
   if (opStep.ok === false) return opStep;
@@ -967,7 +979,11 @@ function stepOneInsn(
   } else if (op === 0xfc) {
     const sub = stepVarU32(bytes, opStep.next, end);
     if (sub.ok === false) return sub;
-    spec = sub.value < FC_SPEC.length ? (FC_SPEC[sub.value] as OpSpec | null) : null;
+    spec = sub.value < FC_SPEC.length
+      ? (FC_SPEC[sub.value] as OpSpec | null)
+      : (allowWideArithmetic && sub.value >= 19 && sub.value <= 22
+        ? (FC_WIDE_ARITH_SPEC[sub.value - 19] as OpSpec)
+        : null);
     immStart = sub.next;
     if (spec === null) {
       return err(bytes, "oracle-unknown-op", pos, `unknown 0xfc sub-opcode ${String(sub.value)} at ${String(pos)}`, sub.next - pos);
@@ -1030,12 +1046,13 @@ function stepExpr(
   allowThreads: boolean = false,
   allowTailCall: boolean = false,
   allowRelaxedSimd: boolean = false,
+  allowWideArithmetic: boolean = false,
 ): Step<WasmOracleInsn[]> {
   const insns: WasmOracleInsn[] = [];
   const stack: string[] = [];
   let cur = pos;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
     if (one.ok === false) return one;
     const insn = one.value;
     insns.push(insn);
@@ -1082,6 +1099,7 @@ export function decodeWasmInstructionsWithOracle(
   const allowThreads = options.threads ?? false;
   const allowTailCall = options.features?.tailCall === true;
   const allowRelaxedSimd = options.features?.relaxedSimd === true;
+  const allowWideArithmetic = options.features?.wideArithmetic === true;
   const start = options.startOffset ?? 0;
   const end = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
@@ -1095,7 +1113,7 @@ export function decodeWasmInstructionsWithOracle(
     return err(bytes, "oracle-bad-range", 0, `bad slice [${String(start)}, ${String(end)})`, 0);
   }
   if (requireEnd) {
-    const expr = stepExpr(bytes, start, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd);
+    const expr = stepExpr(bytes, start, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
     if (expr.ok === false) return expr;
     if (expr.next !== end) {
       return err(bytes, "oracle-trailing", expr.next, `trailing bytes after end at ${String(expr.next)}`);
@@ -1105,7 +1123,7 @@ export function decodeWasmInstructionsWithOracle(
   const insns: WasmOracleInsn[] = [];
   let cur = start;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
     if (one.ok === false) return one;
     insns.push(one.value);
     cur = one.next;
@@ -1127,6 +1145,7 @@ export function decodeWasmModuleWithOracle(
   const allowThreads = options.threads ?? false;
   const allowTailCall = options.features?.tailCall === true;
   const allowRelaxedSimd = options.features?.relaxedSimd === true;
+  const allowWideArithmetic = options.features?.wideArithmetic === true;
   if (bytes.length < 8) {
     return err(bytes, "oracle-truncated", 0, `module shorter than 8 bytes`, bytes.length);
   }
@@ -1455,7 +1474,7 @@ export function decodeWasmModuleWithOracle(
           bCur = vtB.next;
         }
         const insnsStart = bCur;
-        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64, allowThreads, allowTailCall, allowRelaxedSimd);
+        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
         if (expr.ok === false) return expr;
         if (expr.next !== bodyEnd) {
           return err(bytes, "oracle-trailing", expr.next, `trailing bytes in func ${String(i)}`);

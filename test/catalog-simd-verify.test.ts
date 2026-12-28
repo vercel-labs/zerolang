@@ -238,6 +238,7 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
         const report = verifyCatalogBundle(full, true, {
           tailCall: contractJson.wasm_features.includes("tail-call"),
           relaxedSimd: contractJson.wasm_features.includes("relaxed-simd"),
+          wideArithmetic: contractJson.wasm_features.includes("wide-arithmetic"),
         });
         assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
         verified += 1;

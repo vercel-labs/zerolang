@@ -3794,6 +3794,7 @@ function verifyFunctionBody(
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
   allowBoundedMemoryGrow: boolean = false,
   allowRelaxedSimd: boolean = false,
+  allowWideArithmetic: boolean = false,
   structBounds: WasmStructBoundsSpec | null = null,
   forbidMemoryGrow: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
@@ -6434,6 +6435,24 @@ const MAX_LOOP_BACK_EDGES = 256;
           } else {
             push(VAL_I32, makeConst(tbl.min), insn);
           }
+        } else if (allowWideArithmetic && (sub === 19 || sub === 20)) {
+          // Opt-in Wide Arithmetic (i64.add128, i64.sub128): pure non-trapping [i64, i64, i64, i64] -> [i64, i64]
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          if (failure === null) {
+            push(VAL_I64, makeTop(64), insn);
+            if (failure === null) push(VAL_I64, makeTop(64), insn);
+          }
+        } else if (allowWideArithmetic && (sub === 21 || sub === 22)) {
+          // Opt-in Wide Arithmetic (i64.mul_wide_s, i64.mul_wide_u): pure non-trapping [i64, i64] -> [i64, i64]
+          popExpect(VAL_I64, insn);
+          popExpect(VAL_I64, insn);
+          if (failure === null) {
+            push(VAL_I64, makeTop(64), insn);
+            if (failure === null) push(VAL_I64, makeTop(64), insn);
+          }
         } else {
           fail("opcode-not-allowed", `0xfc opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
           break;
@@ -7266,6 +7285,7 @@ export function verifyWasmLeaf(
     null,
     options.allowBoundedMemoryGrow === true,
     features.relaxedSimd,
+    features.wideArithmetic,
     structBounds,
   );
   const leafAssumptions: WasmLeafAssumptions | undefined =
@@ -8537,6 +8557,7 @@ export function verifyWasmModuleLeaf(
       patchEntryPrecond,
       options.allowBoundedMemoryGrow === true,
       features.relaxedSimd,
+      features.wideArithmetic,
       structBounds,
       allowUnboundedMemory,
     );
@@ -9399,6 +9420,7 @@ export function verifyWasmModuleLeaf(
       fnEntryPrecondition,
       options.allowBoundedMemoryGrow === true,
       features.relaxedSimd,
+      features.wideArithmetic,
       applyStructBounds,
       allowUnboundedMemory,
     );

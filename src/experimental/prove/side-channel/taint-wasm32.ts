@@ -1520,25 +1520,30 @@ function verifySideChannelWasmImpl(
   }
   const { paramBindings, retBindings } = bindings;
 
-  // Resolve the exact `spec.returns` entry bound to `ret0` (and any `localK`-bound results).
-  let ret0ResultName: string | null = null;
+  // Resolve the exact `spec.returns` entries bound to `ret0..retN` (and any `localK`-bound results).
+  const stackReturnNames = new Map<number, string>();
   const localReturnNames = new Map<number, string>();
   for (const [rName, rLoc] of retBindings.entries()) {
-    if (rLoc === "ret0") {
-      ret0ResultName = rName;
+    if (rLoc.startsWith("ret")) {
+      const rest = rLoc.slice(3);
+      const ri = /^(?:0|[1-9][0-9]*)$/.test(rest) ? Number(rest) : -1;
+      if (ri >= 0) stackReturnNames.set(ri, rName);
     } else {
       const li = parseCanonicalWasmLocalIndex(rLoc);
       if (li !== null) localReturnNames.set(li, rName);
     }
   }
-  if (funcType.results.length === 1 && ret0ResultName === null) {
-    return fail(
-      "ct-binding-mismatch",
-      insns[0] as WasmInsn,
-      "entry-binding",
-      "ret0",
-      "wasm32 function returns a value on the operand stack (ret0) but spec.returns declares no result bound to 'ret0'",
-    );
+  for (let ri = 0; ri < funcType.results.length; ri++) {
+    if (!stackReturnNames.has(ri)) {
+      const slot = "ret" + String(ri);
+      return fail(
+        "ct-binding-mismatch",
+        insns[0] as WasmInsn,
+        "entry-binding",
+        slot,
+        `wasm32 function returns a value on the operand stack (${slot}) but spec.returns declares no result bound to '${slot}'`,
+      );
+    }
   }
 
   const cfg = buildWasmCfg(insns, funcType, mod.types);
@@ -1705,26 +1710,29 @@ function verifySideChannelWasmImpl(
 
     if (checked.returned !== null) {
       const retSt = checked.returned;
-      // 1. Check stack return value (`ret0`) classification via validated `retBindings`
-      if (funcType.results.length === 1) {
-        if (ret0ResultName === null) {
+      // 1. Check stack return values (`ret0..retN`) classification via validated `retBindings`
+      for (let ri = 0; ri < funcType.results.length; ri++) {
+        const slot = "ret" + String(ri);
+        const rName = stackReturnNames.get(ri);
+        if (rName === undefined) {
           return fail(
             "ct-binding-mismatch",
             ins,
             "secret-erasure",
-            "ret0",
-            `wasm32 function returns a value on ret0 with no bound declaration in spec.returns at offset 0x${ins.offset.toString(16)}`,
+            slot,
+            `wasm32 function returns a value on ${slot} with no bound declaration in spec.returns at offset 0x${ins.offset.toString(16)}`,
           );
         }
-        const cls = lookupReturnClassification(secrets, ret0ResultName).classification;
-        const retTaint = retSt.stackLen > 0 ? (retSt.stack[retSt.stackLen - 1] as number) : 0;
+        const cls = lookupReturnClassification(secrets, rName).classification;
+        const stackIdx = retSt.stackLen - funcType.results.length + ri;
+        const retTaint = stackIdx >= 0 && stackIdx < retSt.stackLen ? (retSt.stack[stackIdx] as number) : 0;
         if (cls === "public" && retTaint !== 0) {
           return fail(
             "ct-secret-return-leak",
             ins,
             "secret-erasure",
-            "ret0",
-            `public wasm32 return '${ret0ResultName}' (ret0) holds secret taint at offset 0x${ins.offset.toString(16)}`,
+            slot,
+            `public wasm32 return '${rName}' (${slot}) holds secret taint at offset 0x${ins.offset.toString(16)}`,
           );
         }
       }
