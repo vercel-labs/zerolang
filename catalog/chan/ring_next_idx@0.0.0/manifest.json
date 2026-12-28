@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "chan/ring_next_idx",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ceb757aa051a4b4929b30ffc05a2ce445c054e1d38f1390593b31a878596c86f",
+    "intent.md": "sha256:1424307a3c276c3b75cad1e7c5479f9e97a07102b7080fd8b9d283a585b9e138",
+    "tests/public.json": "sha256:e841065a24e1c3e8678314cb418becfc23ab57681f606977961d1d3245fe3c23",
+    "x86_64/code.hex": "sha256:8152841a074962b395e3b583bc93da73caa4990b0f64bf63d59564ca8afaa87b",
+    "x86_64/convention.md": "sha256:512276f90f1904f64642d89061afe9f9ebcd0e19ec1ba58df5f614d6d27667d8",
+    "x86_64/proof-card.md": "sha256:dad7cbe2fad50bffe5b73561d297aa6a2510e46088654c448259dbfefa725f8a"
+  },
+  "bundle_digest": "sha256:f97922ca841239dde4541f1ef1b641c0dd0e07872415728ea3e780cbac1eb4c2",
+  "tests_digest": "sha256:224b91e6e63ce168ab01e71c103c554382644cd82b285f6ee9f710bada5fd7cd"
+}

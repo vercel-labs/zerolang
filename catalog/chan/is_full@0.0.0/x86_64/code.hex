@@ -1,0 +1,12 @@
+; chan/is_full (linux-x86_64, zerolang-leaf-v1)
+; rdi = head (u32), rsi = tail (u32), rdx = cap (u32) -> rax = 1 if cap > 0 and ((tail - head) mod 2^32) >= cap, else 0
+0000: 85 d2          ; test edx, edx
+0002: 74 0e          ; je ret0
+0004: 89 f0          ; mov eax, esi
+0006: 29 f8          ; sub eax, edi
+0008: 39 d0          ; cmp eax, edx
+000a: 72 06          ; jb ret0
+000c: b8 01 00 00 00 ; mov eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret

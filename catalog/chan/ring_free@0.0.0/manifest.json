@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "chan/ring_free",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5b66d627feee87fc5a8d2acf0c7edc4eeb92b3e8814a0e3c073ec8b1169f8f3c",
+    "intent.md": "sha256:a1357a3f2a030224b34a302bb67e9802299316a34522404f8b64b7b60fb48412",
+    "tests/public.json": "sha256:cd9188a5798f2ad157591cf9ea6dd39ce87e071d48e831299a720902278c1781",
+    "x86_64/code.hex": "sha256:406294d78231ced073faa9965facbf8bdcb1f449df87677a5e41b9d04d565c5c",
+    "x86_64/convention.md": "sha256:9c39586c5783725383852ca5df141ab1a802adfc740028c136dd1360c60f2ea8",
+    "x86_64/proof-card.md": "sha256:79de0d14a418b5b93d22b46bc26987fb62bd78f58c3915d6fa60fef34f4f8139"
+  },
+  "bundle_digest": "sha256:6fa0901f06dd9ffb6d37e67f8659a5b3b15ebf349a92a80d346c05f702fd5251",
+  "tests_digest": "sha256:f279298f3560133462ef7a0370cf1b38c73731c4a07432a88d07fdeae11dd447"
+}

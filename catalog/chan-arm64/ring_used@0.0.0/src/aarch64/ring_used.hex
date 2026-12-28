@@ -1,0 +1,11 @@
+; chan-arm64/ring_used (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = head (u32), x1 = tail (u32), x2 = cap (u32) -> x0 = wrap-safe (tail - head) mod 2^32 if <= cap and <= 0x7fffffff, else -1
+0000: 23 00 00 4b  ; sub w3, w1, w0
+0004: 7f 00 02 6b  ; cmp w3, w2
+0008: a8 00 00 54  ; b.hi fail
+000c: 7f 00 01 72  ; tst w3, #0x80000000
+0010: 61 00 00 54  ; b.ne fail
+0014: 60 78 00 12  ; and w0, w3, #0x7fffffff
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 92  ; fail: movn x0, #0
+0020: c0 03 5f d6  ; ret
