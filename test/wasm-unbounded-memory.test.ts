@@ -300,6 +300,51 @@ test("CLI: --max-module-bytes raises 1 MiB module cap across validate-wasm, veri
     assert.equal(okCov.status, 0, okCov.stderr + okCov.stdout);
     assert.equal((JSON.parse(okCov.stdout) as { ok: boolean }).ok, true);
 
+    // 2b. --scope paths on both validate-wasm and verify-wasm-leaf must honor raised AND lowered --max-module-bytes!
+    const scopedValOk = runCli([
+      "validate-wasm",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedValOk.status, 0, scopedValOk.stderr + scopedValOk.stdout);
+    assert.equal((JSON.parse(scopedValOk.stdout) as { ok: boolean }).ok, true);
+
+    const scopedValSmall = runCli([
+      "validate-wasm",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "64",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedValSmall.status, 1, scopedValSmall.stderr + scopedValSmall.stdout);
+    assert.equal((JSON.parse(scopedValSmall.stdout) as { code: string }).code, "module-too-large");
+
+    const scopedVerOk = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "2097152",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedVerOk.status, 0, scopedVerOk.stderr + scopedVerOk.stdout);
+    assert.equal((JSON.parse(scopedVerOk.stdout) as { ok: boolean }).ok, true);
+
+    const scopedVerSmall = runCli([
+      "verify-wasm-leaf",
+      "--wasm", bigPath,
+      "--target", "wasm32-wasi",
+      "--allow-unbounded-memory",
+      "--max-module-bytes", "64",
+      "--scope", "add_u32",
+    ]);
+    assert.equal(scopedVerSmall.status, 1, scopedVerSmall.stderr + scopedVerSmall.stdout);
+    assert.equal((JSON.parse(scopedVerSmall.stdout) as { code: string }).code, "module-too-large");
+
     // 3. Invalid --max-module-bytes bounds fail closed with usage exit 2.
     assert.equal(runCli(["validate-wasm", "--wasm", bigPath, "--max-module-bytes", "0"]).status, 2);
     assert.equal(runCli(["validate-wasm", "--wasm", bigPath, "--max-module-bytes", "20000000"]).status, 2);
