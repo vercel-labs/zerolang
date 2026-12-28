@@ -45,6 +45,9 @@ const MAX_TIMEOUT_MS = 300_000;
 const MAX_CHECKER_FILE_BYTES = 256 * 1024 * 1024;
 const MAX_STAGED_INPUT_BYTES = 32 * 1024 * 1024;
 const HASH_CHUNK_BYTES = 65_536;
+const HOST_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const HOST_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const HOST_O_DIRECTORY: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
 
 export type CertifiedCheckerSpec = {
   readonly checkerId: string;
@@ -135,8 +138,7 @@ function readAndHashRegularNoFollow(
     };
   }
 
-  const flags =
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const flags = constants.O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
   let fd: number;
   try {
     fd = openSync(path, flags);
@@ -221,8 +223,7 @@ function isInsideRoot(targetRealPath: string, rootPath: string): boolean {
 }
 
 function writeExclusiveNoFollow(path: string, data: Buffer): void {
-  const flags =
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | HOST_O_NOFOLLOW;
   const fd = openSync(path, flags, 0o400);
   try {
     let offset = 0;
@@ -423,10 +424,7 @@ export function runExternalProofChecker(
   let stageDirFd: number | null = null;
   try {
     chmodSync(stageDir, 0o700);
-    stageDirFd = openSync(
-      stageDir,
-      constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0),
-    );
+    stageDirFd = openSync(stageDir, constants.O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW);
     const stageStat = fstatSync(stageDirFd);
     if (!stageStat.isDirectory() || (stageStat.mode & 0o077) !== 0) {
       return {
