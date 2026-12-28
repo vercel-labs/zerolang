@@ -191,6 +191,12 @@ export type WasiHostOptions = {
   readonly outputDir?: string | null;
   /** Explicit opt-in WASI capability grants (`fs-write`, `poll`). Empty by default. */
   readonly grants?: readonly WasiCapabilityGrant[];
+  /**
+   * Enables deterministic emulator-only WASI preview1 runtime imports (`sched_yield` as a
+   * no-op and `poll_oneoff` for virtual clocks / in-memory fd readiness) in `zero trace`.
+   * Kept false by default so strict WASI hosts and verifier checks remain unchanged.
+   */
+  readonly allowTraceRuntimeImports?: boolean;
   readonly stdoutCap?: number;
   readonly stderrCap?: number;
   /**
@@ -777,6 +783,7 @@ export class WasiPreview1Host {
   private outputDirDev: number = -1;
   private outputDirIno: number = -1;
   private readonly grants: readonly WasiCapabilityGrant[];
+  private readonly allowTraceRuntimeImports: boolean;
   private outputNextIno: number = 100_000;
   private outputTotalBytes: number = 0;
   private outputInodes: number = 0;
@@ -818,6 +825,7 @@ export class WasiPreview1Host {
       }
     }
     this.grants = dedupGrants;
+    this.allowTraceRuntimeImports = opts.allowTraceRuntimeImports === true;
 
     this.fds.set(0, { kind: "stdin" });
     this.fds.set(1, { kind: "stdout" });
@@ -1993,7 +2001,19 @@ export class WasiPreview1Host {
       };
     }
 
-    if (name === "poll_oneoff" && this.hasGrant("poll")) {
+    if (name === "sched_yield" && this.allowTraceRuntimeImports) {
+      return {
+        params: [],
+        results: [VAL_I32],
+        call: (_args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 1, "sched_yield");
+          if (stop !== null) return stop;
+          return okErrno(WASI_ESUCCESS);
+        },
+      };
+    }
+
+    if (name === "poll_oneoff" && (this.hasGrant("poll") || this.allowTraceRuntimeImports)) {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
@@ -2149,11 +2169,50 @@ export type BuildWasiImportsResult =
   | { readonly ok: true; readonly host: WasiPreview1Host | null; readonly imports: ImportEntry[] }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
+function checkTraceRuntimeWasiImport(
+  moduleName: string,
+  fieldName: string,
+  funcType: WasmFuncType,
+): { ok: true } | { ok: false; code: string; message: string } | null {
+  if (moduleName !== WASI_PREVIEW1_MODULE) return null;
+  if (fieldName === "sched_yield") {
+    if (funcType.params.length === 0 && funcType.results.length === 1 && funcType.results[0] === "i32") {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      code: "import-signature-mismatch",
+      message: `${moduleName}.${fieldName} signature does not match WASI preview1`,
+    };
+  }
+  if (fieldName === "poll_oneoff") {
+    if (
+      funcType.params.length === 4 &&
+      funcType.params[0] === "i32" &&
+      funcType.params[1] === "i32" &&
+      funcType.params[2] === "i32" &&
+      funcType.params[3] === "i32" &&
+      funcType.results.length === 1 &&
+      funcType.results[0] === "i32"
+    ) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      code: "import-signature-mismatch",
+      message: `${moduleName}.${fieldName} signature does not match WASI preview1`,
+    };
+  }
+  return null;
+}
+
 /**
  * Inspects a decoded WebAssembly module's imports and binds ONLY the exact allowlisted
  * `wasi_snapshot_preview1` functions it declares (plus any explicitly granted opt-in
- * `fs-write` / `poll` capabilities). Fails closed on any unlisted or ungranted function,
- * signature mismatch, or ungranted `--output-dir`, and returns `host: null` for non-WASI modules.
+ * `fs-write` / `poll` capabilities, and `sched_yield` / `poll_oneoff` when
+ * `allowTraceRuntimeImports` is set by `zero trace`). Fails closed on any unlisted or
+ * ungranted function, signature mismatch, or ungranted `--output-dir`, and returns
+ * `host: null` for non-WASI modules.
  */
 export function buildWasiPreview1Imports(
   mod: WasmModule,
@@ -2212,10 +2271,21 @@ export function buildWasiPreview1Imports(
         detail: `${imp.module}.${imp.name} has no resolved function type`,
       };
     }
-    const checked = checkWasiImport(imp.module, imp.name, funcType, opts.grants);
-    if (checked.ok === false) {
-      host.closeAll();
-      return { ok: false, code: checked.code, detail: checked.message };
+    const traceRuntimeCheck =
+      opts.allowTraceRuntimeImports === true
+        ? checkTraceRuntimeWasiImport(imp.module, imp.name, funcType)
+        : null;
+    if (traceRuntimeCheck !== null) {
+      if (traceRuntimeCheck.ok === false) {
+        host.closeAll();
+        return { ok: false, code: traceRuntimeCheck.code, detail: traceRuntimeCheck.message };
+      }
+    } else {
+      const checked = checkWasiImport(imp.module, imp.name, funcType, opts.grants);
+      if (checked.ok === false) {
+        host.closeAll();
+        return { ok: false, code: checked.code, detail: checked.message };
+      }
     }
     if (seenNames.has(imp.name)) continue;
     const fn = host.makeHostFunc(imp.name);
