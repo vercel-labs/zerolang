@@ -1,0 +1,52 @@
+; mpack-arm64/kind_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = MessagePack format family: 0=never-used, 1=nil, 2=bool, 3=int, 4=float, 5=str, 6=bin, 7=array, 8=map, 9=ext
+0000: 1f fc 01 71  ; cmp w0, #0x7f
+0004: a9 03 00 54  ; b.ls ret3
+0008: 1f 3c 02 71  ; cmp w0, #0x8f
+000c: 69 05 00 54  ; b.ls ret8
+0010: 1f 7c 02 71  ; cmp w0, #0x9f
+0014: e9 04 00 54  ; b.ls ret7
+0018: 1f fc 02 71  ; cmp w0, #0xbf
+001c: 29 04 00 54  ; b.ls ret5
+0020: 1f 00 03 71  ; cmp w0, #0xc0
+0024: 29 03 00 54  ; b.ls ret1
+0028: 1f 04 03 71  ; cmp w0, #0xc1
+002c: a9 02 00 54  ; b.ls ret0
+0030: 1f 0c 03 71  ; cmp w0, #0xc3
+0034: e9 02 00 54  ; b.ls ret2
+0038: 1f 18 03 71  ; cmp w0, #0xc6
+003c: 69 03 00 54  ; b.ls ret6
+0040: 1f 24 03 71  ; cmp w0, #0xc9
+0044: e9 03 00 54  ; b.ls ret9
+0048: 1f 2c 03 71  ; cmp w0, #0xcb
+004c: 69 02 00 54  ; b.ls ret4
+0050: 1f 4c 03 71  ; cmp w0, #0xd3
+0054: 29 01 00 54  ; b.ls ret3
+0058: 1f 60 03 71  ; cmp w0, #0xd8
+005c: 29 03 00 54  ; b.ls ret9
+0060: 1f 6c 03 71  ; cmp w0, #0xdb
+0064: e9 01 00 54  ; b.ls ret5
+0068: 1f 74 03 71  ; cmp w0, #0xdd
+006c: 29 02 00 54  ; b.ls ret7
+0070: 1f 7c 03 71  ; cmp w0, #0xdf
+0074: 29 02 00 54  ; b.ls ret8
+0078: 60 00 80 d2  ; ret3: movz x0, #3
+007c: c0 03 5f d6  ; ret
+0080: 00 00 80 d2  ; ret0: movz x0, #0
+0084: c0 03 5f d6  ; ret
+0088: 20 00 80 d2  ; ret1: movz x0, #1
+008c: c0 03 5f d6  ; ret
+0090: 40 00 80 d2  ; ret2: movz x0, #2
+0094: c0 03 5f d6  ; ret
+0098: 80 00 80 d2  ; ret4: movz x0, #4
+009c: c0 03 5f d6  ; ret
+00a0: a0 00 80 d2  ; ret5: movz x0, #5
+00a4: c0 03 5f d6  ; ret
+00a8: c0 00 80 d2  ; ret6: movz x0, #6
+00ac: c0 03 5f d6  ; ret
+00b0: e0 00 80 d2  ; ret7: movz x0, #7
+00b4: c0 03 5f d6  ; ret
+00b8: 00 01 80 d2  ; ret8: movz x0, #8
+00bc: c0 03 5f d6  ; ret
+00c0: 20 01 80 d2  ; ret9: movz x0, #9
+00c4: c0 03 5f d6  ; ret

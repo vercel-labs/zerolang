@@ -1,0 +1,9 @@
+; mpack-arm64/fixarray_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = element count (0..15) if MessagePack fixarray (0x90..0x9f), else -1
+0000: 01 40 02 51  ; sub w1, w0, #0x90
+0004: 3f 3c 00 71  ; cmp w1, #15
+0008: 68 00 00 54  ; b.hi fail
+000c: e0 03 01 aa  ; mov x0, x1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 92  ; fail: movn x0, #0
+0018: c0 03 5f d6  ; ret

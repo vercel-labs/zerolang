@@ -1,0 +1,9 @@
+; mpack/fixstr_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = payload byte length (0..31) if MessagePack fixstr (0xa0..0xbf), else -1
+0000: 8d 87 60 ff ff ff ; lea eax, [rdi - 0xa0]
+0006: 83 f8 1f          ; cmp eax, 31
+0009: 77 01             ; ja fail
+000b: c3                ; ret
+000c: 31 c0             ; fail: xor eax, eax
+000e: 48 ff c8          ; dec rax
+0011: c3                ; ret
