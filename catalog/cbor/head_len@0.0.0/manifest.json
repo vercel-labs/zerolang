@@ -3,13 +3,13 @@
   "id": "cbor/head_len",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:5a21895045951cb6d354dcd14c87f7b355ebfed39e0afb92725fed2e7492b665",
+    "contract.json": "sha256:e0d335a2f93f71badc44b97b6fbd2508f2586c16b29eb69e20e9a6b3cffa049a",
     "intent.md": "sha256:9795c6f4d7ec8010522b41f11adad17d69777ae9e2ebdc454dc39f6182d8e1f1",
-    "tests/public.json": "sha256:535038fd283e856cdb64b6431a4d63fb2bfca9304fdfe96664d9abefbb8500ef",
-    "x86_64/code.hex": "sha256:0971d9aa81636d5936dbfcdfeb5e56e16ab714b763e1e3e20c506f901b6c0242",
+    "tests/public.json": "sha256:6e860acdf34109902486d43e54f71a4bcda0d0901067a5081ca8e66d6b64a0a2",
+    "x86_64/code.hex": "sha256:17fab735b127b8763e831c1df69acee0b081eaa2de4d13bed9737f9b23502edc",
     "x86_64/convention.md": "sha256:167bc57a9a21fea1fbab6beff03d8331e02437a0fa04e6872506955b7e84943a",
-    "x86_64/proof-card.md": "sha256:18c965ca1a2f2b11769eae61d143041a6ce8148789caaf3dcd7250c44be54349"
+    "x86_64/proof-card.md": "sha256:3a016df160a8e451fd49e15636ad7d1263b0a9fe8b0dbf388886316a88e1533c"
   },
-  "bundle_digest": "sha256:52164d59ba4d7b99853c5103d6fa528b1b00149f450a7c04f9adc5ce5eb3c619",
-  "tests_digest": "sha256:f2784286d3024aa3ae02dcb22aef889ae2a576ae7b7c242080ced62a9a91a699"
+  "bundle_digest": "sha256:692c2d4dca281425259f3961cf51b80b39555fdd495abb557aa73d8419093162",
+  "tests_digest": "sha256:a3420e9d24986a4186b8b3498db53fdb0018038206ee33a2f43243e4f86cc786"
 }

@@ -1,7 +1,7 @@
 ; cbor/head_len (linux-x86_64, zerolang-leaf-v1)
-; rdi = buf, rsi = len -> rax = total byte length (1, 2, 3, 5, or 9) of well-formed RFC 8949 CBOR head at buf, or 0 if truncated/ill-formed
+; rdi = buf, rsi = len -> rax = total byte length (1, 2, 3, 5, or 9) of well-formed RFC 8949 CBOR head at buf (rejecting f8 00..1f simple values), or 0
 0000: 48 85 f6       ; test rsi, rsi
-0003: 74 5b          ; jz ret0
+0003: 74 6e          ; jz ret0
 0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
 0008: 89 c2          ; mov edx, eax
 000a: 83 e2 1f       ; and edx, 0x1f
@@ -10,30 +10,37 @@
 0012: 83 fa 18       ; cmp edx, 24
 0015: 74 29          ; je set2
 0017: 83 fa 19       ; cmp edx, 25
-001a: 74 2b          ; je set3
+001a: 74 3e          ; je set3
 001c: 83 fa 1a       ; cmp edx, 26
-001f: 74 2d          ; je set5
+001f: 74 40          ; je set5
 0021: 83 fa 1b       ; cmp edx, 27
-0024: 74 2f          ; je set9
+0024: 74 42          ; je set9
 0026: 83 fa 1f       ; cmp edx, 31
-0029: 75 35          ; jne ret0
+0029: 75 48          ; jne ret0
 002b: c1 e8 05       ; shr eax, 5
 002e: 3c 07          ; cmp al, 7
 0030: 74 07          ; je set1
 0032: 83 e8 02       ; sub eax, 2
 0035: 3c 03          ; cmp al, 3
-0037: 77 27          ; ja ret0
+0037: 77 3a          ; ja ret0
 0039: b8 01 00 00 00 ; set1: mov eax, 1
-003e: eb 1a          ; jmp chk_len
-0040: b8 02 00 00 00 ; set2: mov eax, 2
-0045: eb 13          ; jmp chk_len
-0047: b8 03 00 00 00 ; set3: mov eax, 3
-004c: eb 0c          ; jmp chk_len
-004e: b8 05 00 00 00 ; set5: mov eax, 5
-0053: eb 05          ; jmp chk_len
-0055: b8 09 00 00 00 ; set9: mov eax, 9
-005a: 48 39 f0       ; chk_len: cmp rax, rsi
-005d: 77 01          ; ja ret0
-005f: c3             ; ret
-0060: 31 c0          ; ret0: xor eax, eax
-0062: c3             ; ret
+003e: eb 2d          ; jmp chk_len
+0040: 48 83 fe 02    ; set2: cmp rsi, 2
+0044: 72 2d          ; jb ret0
+0046: 3c f8          ; cmp al, 0xf8
+0048: 75 09          ; jne set2_ok
+004a: 0f b6 57 01    ; movzx edx, byte ptr [rdi + 1]
+004e: 83 fa 20       ; cmp edx, 0x20
+0051: 72 20          ; jb ret0
+0053: b8 02 00 00 00 ; set2_ok: mov eax, 2
+0058: eb 13          ; jmp chk_len
+005a: b8 03 00 00 00 ; set3: mov eax, 3
+005f: eb 0c          ; jmp chk_len
+0061: b8 05 00 00 00 ; set5: mov eax, 5
+0066: eb 05          ; jmp chk_len
+0068: b8 09 00 00 00 ; set9: mov eax, 9
+006d: 48 39 f0       ; chk_len: cmp rax, rsi
+0070: 77 01          ; ja ret0
+0072: c3             ; ret
+0073: 31 c0          ; ret0: xor eax, eax
+0075: c3             ; ret

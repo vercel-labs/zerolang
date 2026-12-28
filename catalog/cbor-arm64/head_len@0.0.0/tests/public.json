@@ -204,6 +204,74 @@
       "returns": {
         "hlen": 1
       }
+    },
+    {
+      "name": "illformed_simple_f8_00",
+      "buffers": {
+        "buf": "f800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "illformed_simple_f8_1f",
+      "buffers": {
+        "buf": "f81f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "valid_simple_f8_20",
+      "buffers": {
+        "buf": "f820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 2
+      }
+    },
+    {
+      "name": "valid_simple_f8_ff",
+      "buffers": {
+        "buf": "f8ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 2
+      }
     }
   ]
 }
