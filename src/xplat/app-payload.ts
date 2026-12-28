@@ -32,9 +32,11 @@ export const APP_SUB_OP_BITS = {
   ALL_MASK: 0x0f,
 } as const;
 
+export type AppPayloadIsa = "aarch64" | "x86_64";
+
 export type PackAppPayloadOptions = {
   /** Target guest ISA (`"aarch64"` default for macOS; `"x86_64"` for Linux/Win64). */
-  readonly isa?: "aarch64" | "x86_64";
+  readonly isa?: AppPayloadIsa;
   readonly coreBytes: readonly number[];
   readonly rodataBytes?: readonly number[];
   readonly allowedSlotIndices: readonly number[];
@@ -82,6 +84,54 @@ function validateByteArray(bytes: readonly number[], label: string): Uint8Array 
     out[i] = v;
   }
   return out;
+}
+
+function allowedSlotNamesFromMask(
+  slotMaskLo: number,
+  slotMaskHi: number,
+): { readonly ok: true; readonly slotNames: readonly string[] } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const slotNames: string[] = [];
+  for (let idx = 0; idx < 64; idx++) {
+    const bit = idx < 32 ? ((slotMaskLo >>> idx) & 1) : ((slotMaskHi >>> (idx - 32)) & 1);
+    if (bit === 0) continue;
+    if (idx >= HOST_ABI_SLOTS.length) {
+      return {
+        ok: false,
+        code: "app-payload-reserved-slot",
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(HOST_ABI_SLOTS.length - 1)}`,
+      };
+    }
+    slotNames.push(HOST_ABI_SLOTS[idx]!.name);
+  }
+  return { ok: true, slotNames };
+}
+
+/**
+ * Shared fail-closed static code-safety and host-slot verification enforced by both
+ * `packAppPayloadV1` and every pinned OS app-image patcher before any runtime pin is minted.
+ */
+export function verifyAppPayloadCodeSafety(opts: {
+  readonly isa: AppPayloadIsa;
+  readonly coreBytes: Uint8Array;
+  readonly rodataLength: number;
+  readonly allowedHostSlots: readonly string[];
+}): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const ws = verifyWriteSafety({
+    isa: opts.isa,
+    bytes: Array.from(opts.coreBytes),
+    allowedHostSlots: opts.allowedHostSlots,
+    entryMode: "core-program",
+    rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
+    rodataLimitBytes: opts.rodataLength,
+  });
+  if (!ws.ok) {
+    return {
+      ok: false,
+      code: ws.code,
+      message: `guest core failed verification at 0x${ws.offset.toString(16)}: ${ws.message}`,
+    };
+  }
+  return { ok: true };
 }
 
 /**
@@ -134,21 +184,13 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
 
   // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
   // Uses exact `xplat-gui-v1` rodata placement (`core + 0x40000`) and actual mapped rodata byte length.
-  const ws = verifyWriteSafety({
+  const safety = verifyAppPayloadCodeSafety({
     isa: opts.isa ?? "aarch64",
-    bytes: Array.from(core),
+    coreBytes: core,
+    rodataLength: rodata.length,
     allowedHostSlots: baseSlotNames,
-    entryMode: "core-program",
-    rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
-    rodataLimitBytes: rodata.length,
   });
-  if (!ws.ok) {
-    return {
-      ok: false,
-      code: ws.code,
-      message: `guest core failed verification at 0x${ws.offset.toString(16)}: ${ws.message}`,
-    };
-  }
+  if (!safety.ok) return safety;
 
   const subOps = (opts.allowedSubOpMask ?? 0) >>> 0;
   if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
@@ -249,6 +291,26 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
     bodySha256: "sha256:" + actualDigest.toString("hex"),
     payloadSha256: "sha256:" + sha256Hex(bytes),
   };
+}
+
+/**
+ * Full fail-closed verification of a `ZLAPPV1` payload for a target ISA: validates header,
+ * bounds, body SHA-256, active slot mask, AND runs the same static code-safety and host-slot
+ * verification enforced by `packAppPayloadV1`.
+ */
+export function verifyAppPayloadV1ForIsa(bytes: Uint8Array, isa: AppPayloadIsa): VerifyAppPayloadResult {
+  const pv = verifyAppPayloadV1(bytes);
+  if (!pv.ok) return pv;
+  const slots = allowedSlotNamesFromMask(pv.slotMaskLo, pv.slotMaskHi);
+  if (!slots.ok) return slots;
+  const safety = verifyAppPayloadCodeSafety({
+    isa,
+    coreBytes: pv.coreBytes,
+    rodataLength: pv.rodataBytes.length,
+    allowedHostSlots: slots.slotNames,
+  });
+  if (!safety.ok) return safety;
+  return pv;
 }
 
 /**
