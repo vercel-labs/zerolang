@@ -6,29 +6,30 @@ import {
   type ArrayReductionCertificate,
 } from "../../src/experimental/prove/array-row-check.ts";
 
-test("verifyArrayReductionCertificate certifies valid read-over-write (row_eq + row_neq) and Ackermann congruence reduction", () => {
+test("verifyArrayReductionCertificate certifies sound read-over-write (row_eq + row_neq + row_ite) and Ackermann congruence reduction", () => {
   const cert: ArrayReductionCertificate = {
     originalSmt2:
-      "(and (= (select (store mem addr1 val1) addr1) val1) (= (select (store mem addr1 val1) addr2) (select mem addr3)))",
+      "(and (= (select (store mem addr1 val1) addr1) val1) (= (select (store mem #x00 val1) #x04) (select (store mem addr1 val1) addr2)))",
     steps: [
       { kind: "row_eq", target: "(select (store mem addr1 val1) addr1)", result: "val1" },
-      { kind: "row_neq", target: "(select (store mem addr1 val1) addr2)", result: "(select mem addr2)" },
-      { kind: "ackermann", baseArray: "mem", index: "addr2", freshSymbol: "mem_r0" },
-      { kind: "ackermann", baseArray: "mem", index: "addr3", freshSymbol: "mem_r1" },
+      { kind: "row_neq", target: "(select (store mem #x00 val1) #x04)", result: "(select mem #x04)" },
+      {
+        kind: "row_ite",
+        target: "(select (store mem addr1 val1) addr2)",
+        result: "(ite (= addr1 addr2) val1 (select mem addr2))",
+      },
+      { kind: "ackermann", baseArray: "mem", index: "#x04", freshSymbol: "mem_r0" },
+      { kind: "ackermann", baseArray: "mem", index: "addr2", freshSymbol: "mem_r1" },
     ],
-    reducedSmt2: "(and (= val1 val1) (= mem_r0 mem_r1))",
-    claimedObligations: [
-      "(= addr1 addr1)",
-      "(not (= addr1 addr2))",
-      "(=> (= addr2 addr3) (= mem_r0 mem_r1))",
-    ],
+    reducedSmt2: "(and (= val1 val1) (= mem_r0 (ite (= addr1 addr2) val1 mem_r1)))",
+    claimedObligations: ["(=> (= #x04 addr2) (= mem_r0 mem_r1))"],
   };
 
   const res = verifyArrayReductionCertificate(cert);
   assert.equal(res.ok, true, res.ok ? "" : res.message);
   if (res.ok) {
-    assert.equal(res.stepsVerified, 4);
-    assert.equal(res.requiredObligations.length, 3);
+    assert.equal(res.stepsVerified, 5);
+    assert.equal(res.requiredObligations.length, 1);
     assert.match(res.certificateSha256, /^sha256:[0-9a-f]{64}$/);
   }
 });
@@ -86,4 +87,36 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
   });
   assert.equal(mismatch.ok, false);
   if (!mismatch.ok) assert.equal(mismatch.code, "array-reduced-mismatch");
+
+  // 6. Unsound symbolic `row_eq` on distinct symbolic indices (`addr1` vs `addr2`) MUST fail closed
+  // (assuming `(= addr1 addr2)` silently drops the `addr1 != addr2` branch!).
+  const unsoundRowEq = verifyArrayReductionCertificate({
+    originalSmt2: "(= (select (store mem addr1 val1) addr2) val1)",
+    steps: [{ kind: "row_eq", target: "(select (store mem addr1 val1) addr2)", result: "val1" }],
+    reducedSmt2: "(= val1 val1)",
+    claimedObligations: ["(= addr1 addr2)"],
+  });
+  assert.equal(unsoundRowEq.ok, false);
+
+  // 7. Unsound symbolic `row_neq` on symbolic indices (`addr1` vs `addr2`) MUST fail closed
+  // (must use unconditional `row_ite` when indices are not provably distinct constants!).
+  const unsoundRowNeq = verifyArrayReductionCertificate({
+    originalSmt2: "(= (select (store mem addr1 val1) addr2) #x00)",
+    steps: [
+      { kind: "row_neq", target: "(select (store mem addr1 val1) addr2)", result: "(select mem addr2)" },
+      { kind: "ackermann", baseArray: "mem", index: "addr2", freshSymbol: "s0" },
+    ],
+    reducedSmt2: "(= s0 #x00)",
+    claimedObligations: ["(not (= addr1 addr2))"],
+  });
+  assert.equal(unsoundRowNeq.ok, false);
+
+  // 8. Quoted SMT-LIB array op `|select|` MUST NOT escape residual-op detection.
+  const quotedSelect = verifyArrayReductionCertificate({
+    originalSmt2: "(= (|select| mem i) #x00)",
+    steps: [],
+    reducedSmt2: "(= (|select| mem i) #x00)",
+    claimedObligations: [],
+  });
+  assert.equal(quotedSelect.ok, false);
 });
