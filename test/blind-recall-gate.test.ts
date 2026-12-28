@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   BUILTIN_HELD_OUT_SOUNDNESS_CASES,
+  digestHeldOutArtifact,
   evaluateBlindRecallGate,
 } from "../src/verify/blind-recall-gate.ts";
 import { evaluateProfilePromotion } from "../src/verify/profile-promotion.ts";
@@ -107,4 +108,49 @@ test("evaluateBlindRecallGate negative controls fail on missed detection, bad co
     },
   );
   assert.equal(throwsRes.ok, false);
+});
+
+test("BUILTIN_HELD_OUT_SOUNDNESS_CASES are disjoint from existing regression fixtures and overlap fails closed", () => {
+  const existingRegressionDigests = new Set<string>([
+    // Regression fixtures from test/fp-env.test.ts and test/certified-fragments.test.ts
+    digestHeldOutArtifact([0xeb, 0x01, 0xb8, 0x0f, 0xae, 0x17, 0xc3]),
+    digestHeldOutArtifact([0x00, 0x00, 0x5f, 0xd6]),
+    digestHeldOutArtifact([0x48, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc3]),
+    digestHeldOutArtifact([0x0f, 0xae, 0x17, 0xc3]),
+    digestHeldOutArtifact([0x00, 0x44, 0x1b, 0xd5, 0xc0, 0x03, 0x5f, 0xd6]),
+    digestHeldOutArtifact([0xe8, 0x40, 0x00, 0x00, 0x00, 0xc3]),
+    digestHeldOutArtifact([0x10, 0x00, 0x00, 0x14]),
+  ]);
+
+  // Positive: built-in held-out controls are strictly disjoint from known regression fixtures.
+  const disjoint = evaluateBlindRecallGate(BUILTIN_HELD_OUT_SOUNDNESS_CASES, {
+    frozen_generator_commit: FROZEN_SHA,
+    separate_from_regressions: true,
+    min_recall_rate: 1.0,
+    excluded_regression_digests: existingRegressionDigests,
+  });
+  assert.equal(disjoint.ok, true, JSON.stringify(disjoint.violations));
+  assert.equal(disjoint.blind_recall_rate, 1.0);
+
+  // Negative: replaying a known regression fixture MUST fail closed and NOT count toward recall.
+  const replayed = evaluateBlindRecallGate(
+    [
+      {
+        id: "replayed-regression",
+        category: "fp_env",
+        description: "Replays existing fp-env regression fixture",
+        artifact_sha256: digestHeldOutArtifact([0x00, 0x00, 0x5f, 0xd6]),
+        runFirstAttempt: () => true,
+      },
+    ],
+    {
+      frozen_generator_commit: FROZEN_SHA,
+      separate_from_regressions: true,
+      min_recall_rate: 0.5,
+      excluded_regression_digests: existingRegressionDigests,
+    },
+  );
+  assert.equal(replayed.ok, false);
+  assert.equal(replayed.evidence.first_attempt_detected, 0);
+  assert.ok(replayed.violations.some((v) => v.includes("replays a known regression fixture")));
 });
