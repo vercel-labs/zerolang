@@ -1,0 +1,32 @@
+; macho/magic_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = Mach-O/Fat magic class if len >= 8: 1=MH32 LE, 2=MH32 BE, 3=MH64 LE, 4=MH64 BE, 5=FAT32, 6=FAT64, else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 2e          ; jb ret0
+0006: 31 d2          ; xor edx, edx
+0008: 8b 07          ; mov eax, dword ptr [rdi]
+000a: 3d ce fa ed fe ; cmp eax, 0xfeedface
+000f: 74 26          ; je ret1
+0011: 3d fe ed fa ce ; cmp eax, 0xcefaedfe
+0016: 74 23          ; je ret2
+0018: 3d cf fa ed fe ; cmp eax, 0xfeedfacf
+001d: 74 20          ; je ret3
+001f: 3d fe ed fa cf ; cmp eax, 0xcffaedfe
+0024: 74 1d          ; je ret4
+0026: 3d ca fe ba be ; cmp eax, 0xbebafeca
+002b: 74 1a          ; je ret5
+002d: 3d ca fe ba bf ; cmp eax, 0xbfbafeca
+0032: 74 17          ; je ret6
+0034: 31 c0          ; ret0: xor eax, eax
+0036: c3             ; ret
+0037: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+003a: c3             ; ret
+003b: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+003e: c3             ; ret
+003f: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+0042: c3             ; ret
+0043: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+0046: c3             ; ret
+0047: 8d 42 05       ; ret5: lea eax, [rdx + 5]
+004a: c3             ; ret
+004b: 8d 42 06       ; ret6: lea eax, [rdx + 6]
+004e: c3             ; ret

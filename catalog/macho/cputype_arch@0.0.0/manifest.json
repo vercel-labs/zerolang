@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "macho/cputype_arch",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8be1ec497e4cb4b021b8eb0a23e0e1bf360d64bf9549c9f420d2f3f9dc855d34",
+    "intent.md": "sha256:d35cf7c789aabe9eee43a78b3125ee9b5885737cb534787db30171c8792bcc58",
+    "tests/public.json": "sha256:c9583104a0542b7bffeb6229a3f39fd62fe175f269ef4990a8fbc8c551f29ba4",
+    "x86_64/code.hex": "sha256:4d234d0e3f97e11587974a7f4f1202a08769341b92adde1ed0265be68df72339",
+    "x86_64/convention.md": "sha256:22278ca18667de42b518557eccc4cbf172d0d530736d6ff3c8457e52607b03ad",
+    "x86_64/proof-card.md": "sha256:54e7f54167f04af1920132914269864ba7362ad34e7420f00c76a1e42e7d14cf"
+  },
+  "bundle_digest": "sha256:0d49ad3f1b8561ee65d08b140abfab73f826186b767552051fe9ab964d6bf6b2",
+  "tests_digest": "sha256:e7030c9aede1423afbe75dbf899df5811d3146adb3bbe11216505327a3fe7f60"
+}

@@ -1,0 +1,25 @@
+; macho/cputype_arch (linux-x86_64, zerolang-leaf-v1)
+; rdi = ct (u32) -> rax = Mach-O cpu_type_t class: 1=x86 (7), 2=x86_64 (0x01000007), 3=ARM (12), 4=ARM64 (0x0100000c), 5=ARM64_32 (0x0200000c), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 83 ff 07          ; cmp edi, 7
+0005: 74 20             ; je ret1
+0007: 81 ff 07 00 00 01 ; cmp edi, 0x01000007
+000d: 74 1c             ; je ret2
+000f: 83 ff 0c          ; cmp edi, 12
+0012: 74 1b             ; je ret3
+0014: 81 ff 0c 00 00 01 ; cmp edi, 0x0100000c
+001a: 74 17             ; je ret4
+001c: 81 ff 0c 00 00 02 ; cmp edi, 0x0200000c
+0022: 74 13             ; je ret5
+0024: 31 c0             ; ret0: xor eax, eax
+0026: c3                ; ret
+0027: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+002a: c3                ; ret
+002b: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+002e: c3                ; ret
+002f: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0032: c3                ; ret
+0033: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0036: c3                ; ret
+0037: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+003a: c3                ; ret

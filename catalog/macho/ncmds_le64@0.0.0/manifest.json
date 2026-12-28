@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "macho/ncmds_le64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2730e23cd1c2818fcf58ca61da1f28a4f546c8ebfac8ed1b63948dfc74e13833",
+    "intent.md": "sha256:136779aa67a0f0f2ef4eb6167f2df97569d943e1e4e0c8d6949ce22c2f50c5c0",
+    "tests/public.json": "sha256:c9d8e002141c602f5265fabf7773d59480109cea5b6777a621958c7fef1bb8e1",
+    "x86_64/code.hex": "sha256:577bccd26af0397030f4fc5a50415b5520af49f88dd66844a8e023f6aeb622e7",
+    "x86_64/convention.md": "sha256:64fea7a9befdd57a5f6af65f6a15949fa861a2f461c3480f079eb0e8c054616f",
+    "x86_64/proof-card.md": "sha256:6dccf5bc6ba27092d3f8731ab2a0cf6e16f2c52ba4447baaef238949c9dd61a2"
+  },
+  "bundle_digest": "sha256:d5f5b0d3a09e66a35d96979fa52bf94dce7122aee91723df993033a39c4a1abf",
+  "tests_digest": "sha256:0ad1a35ed41bfdbdc96c98cd9a6df35c2f3be9ac1f3c7966a00b71d192672f83"
+}

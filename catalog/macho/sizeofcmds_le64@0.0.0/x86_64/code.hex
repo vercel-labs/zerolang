@@ -1,0 +1,12 @@
+; macho/sizeofcmds_le64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u32le sizeofcmds at buf[20..24] if len >= 32 and MH_MAGIC_64 (0xfeedfacf), else -1
+0000: 48 83 fe 20    ; cmp rsi, 32
+0004: 72 0d          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d cf fa ed fe ; cmp eax, 0xfeedfacf
+000d: 75 04          ; jne fail
+000f: 8b 47 14       ; mov eax, dword ptr [rdi + 20]
+0012: c3             ; ret
+0013: 31 c0          ; fail: xor eax, eax
+0015: 48 ff c8       ; dec rax
+0018: c3             ; ret

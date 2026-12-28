@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "x86",
+      "params": {
+        "ct": 7
+      },
+      "returns": {
+        "arch": 1
+      }
+    },
+    {
+      "name": "x86_64",
+      "params": {
+        "ct": 16777223
+      },
+      "returns": {
+        "arch": 2
+      }
+    },
+    {
+      "name": "arm",
+      "params": {
+        "ct": 12
+      },
+      "returns": {
+        "arch": 3
+      }
+    },
+    {
+      "name": "arm64",
+      "params": {
+        "ct": 16777228
+      },
+      "returns": {
+        "arch": 4
+      }
+    },
+    {
+      "name": "arm64_32",
+      "params": {
+        "ct": 33554444
+      },
+      "returns": {
+        "arch": 5
+      }
+    },
+    {
+      "name": "ppc_other",
+      "params": {
+        "ct": 18
+      },
+      "returns": {
+        "arch": 0
+      }
+    }
+  ]
+}
