@@ -1,0 +1,38 @@
+; jpeg-arm64/marker_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..255) -> x0 = JPEG marker family: 1=SOI/EOI, 2=SOF0..15, 3=DHT/DQT, 4=SOS, 5=APP0..15, 6=COM, else 0
+0000: 1f 60 03 71  ; cmp w0, #0xd8
+0004: e0 02 00 54  ; b.eq ret1
+0008: 1f 64 03 71  ; cmp w0, #0xd9
+000c: a0 02 00 54  ; b.eq ret1
+0010: 1f 10 03 71  ; cmp w0, #0xc4
+0014: e0 02 00 54  ; b.eq ret3
+0018: 1f 6c 03 71  ; cmp w0, #0xdb
+001c: a0 02 00 54  ; b.eq ret3
+0020: 1f 68 03 71  ; cmp w0, #0xda
+0024: a0 02 00 54  ; b.eq ret4
+0028: 1f f8 03 71  ; cmp w0, #0xfe
+002c: e0 02 00 54  ; b.eq ret6
+0030: 01 80 03 51  ; sub w1, w0, #0xe0
+0034: 3f 3c 00 71  ; cmp w1, #15
+0038: 49 02 00 54  ; b.ls ret5
+003c: 01 00 03 51  ; sub w1, w0, #0xc0
+0040: 3f 3c 00 71  ; cmp w1, #15
+0044: a8 00 00 54  ; b.hi ret0
+0048: 3f 20 00 71  ; cmp w1, #8
+004c: 60 00 00 54  ; b.eq ret0
+0050: 3f 30 00 71  ; cmp w1, #12
+0054: a1 00 00 54  ; b.ne ret2
+0058: 00 00 80 d2  ; ret0: movz x0, #0
+005c: c0 03 5f d6  ; ret
+0060: 20 00 80 d2  ; ret1: movz x0, #1
+0064: c0 03 5f d6  ; ret
+0068: 40 00 80 d2  ; ret2: movz x0, #2
+006c: c0 03 5f d6  ; ret
+0070: 60 00 80 d2  ; ret3: movz x0, #3
+0074: c0 03 5f d6  ; ret
+0078: 80 00 80 d2  ; ret4: movz x0, #4
+007c: c0 03 5f d6  ; ret
+0080: a0 00 80 d2  ; ret5: movz x0, #5
+0084: c0 03 5f d6  ; ret
+0088: c0 00 80 d2  ; ret6: movz x0, #6
+008c: c0 03 5f d6  ; ret

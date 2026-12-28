@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "jpeg/is_jfif_app0",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6da6c75b197d06c84ac7b290008b3691d3772539dc43d275dec1ab17f76d1651",
+    "intent.md": "sha256:6099c1903b9a111fcface7082737b7ab4e35fda2d5fb32efef90337a2dabf8c3",
+    "tests/public.json": "sha256:505b97e3e09c5fd92738c512b7ac050fc398bd8dc86e29a8896e2479fc9a5299",
+    "x86_64/code.hex": "sha256:dd68f9a9686cb6e67f44e7470c88c6dc3badb0c63031985638ea542b1b78a3cc",
+    "x86_64/convention.md": "sha256:16a1b838e4dc524964ee679898fdcbee4fc05454f323192172329c7bbb4450a5",
+    "x86_64/proof-card.md": "sha256:2294ffada90b4435fb4c71e2768b5a4897bc7d8d987d3e4f98a7b4d77abee4ca"
+  },
+  "bundle_digest": "sha256:3c0b0a0f2f282e38123879b7c6027dfcd9f77a543c1e4d60260c27cf5e0dcbc8",
+  "tests_digest": "sha256:f325a7e75f97910591d5ffcf6250ccd0050c8a41980ab20e22d9b8e3a83c1591"
+}

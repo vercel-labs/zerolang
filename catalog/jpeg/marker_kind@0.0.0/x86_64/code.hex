@@ -1,0 +1,39 @@
+; jpeg/marker_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..255) -> rax = JPEG marker family: 1=SOI/EOI, 2=SOF0..15, 3=DHT/DQT, 4=SOS, 5=APP0..15, 6=COM, else 0
+0000: 31 d2             ; xor edx, edx
+0002: 81 ff d8 00 00 00 ; cmp edi, 0xd8
+0008: 74 4b             ; je ret1
+000a: 81 ff d9 00 00 00 ; cmp edi, 0xd9
+0010: 74 43             ; je ret1
+0012: 81 ff c4 00 00 00 ; cmp edi, 0xc4
+0018: 74 43             ; je ret3
+001a: 81 ff db 00 00 00 ; cmp edi, 0xdb
+0020: 74 3b             ; je ret3
+0022: 81 ff da 00 00 00 ; cmp edi, 0xda
+0028: 74 37             ; je ret4
+002a: 81 ff fe 00 00 00 ; cmp edi, 0xfe
+0030: 74 37             ; je ret6
+0032: 8d 87 20 ff ff ff ; lea eax, [rdi - 0xe0]
+0038: 83 f8 0f          ; cmp eax, 15
+003b: 76 28             ; jbe ret5
+003d: 8d 87 40 ff ff ff ; lea eax, [rdi - 0xc0]
+0043: 83 f8 0f          ; cmp eax, 15
+0046: 77 0a             ; ja ret0
+0048: 83 f8 08          ; cmp eax, 8
+004b: 74 05             ; je ret0
+004d: 83 f8 0c          ; cmp eax, 12
+0050: 75 07             ; jne ret2
+0052: 31 c0             ; ret0: xor eax, eax
+0054: c3                ; ret
+0055: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0058: c3                ; ret
+0059: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+005c: c3                ; ret
+005d: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0060: c3                ; ret
+0061: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0064: c3                ; ret
+0065: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0068: c3                ; ret
+0069: 8d 42 06          ; ret6: lea eax, [rdx + 6]
+006c: c3                ; ret

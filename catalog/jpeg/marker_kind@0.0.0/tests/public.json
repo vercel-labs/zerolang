@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "soi_d8",
+      "params": {
+        "m": 216
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "sof0_c0",
+      "params": {
+        "m": 192
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "sof2_c2",
+      "params": {
+        "m": 194
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "dht_c4",
+      "params": {
+        "m": 196
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "jpg_c8_other",
+      "params": {
+        "m": 200
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "dac_cc_other",
+      "params": {
+        "m": 204
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "dqt_db",
+      "params": {
+        "m": 219
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "sos_da",
+      "params": {
+        "m": 218
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "app1_e1",
+      "params": {
+        "m": 225
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "com_fe",
+      "params": {
+        "m": 254
+      },
+      "returns": {
+        "kind": 6
+      }
+    }
+  ]
+}

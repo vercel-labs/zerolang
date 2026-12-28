@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "stuffed_00",
+      "params": {
+        "m": 0
+      },
+      "returns": {
+        "standalone": 0
+      }
+    },
+    {
+      "name": "tem_01",
+      "params": {
+        "m": 1
+      },
+      "returns": {
+        "standalone": 1
+      }
+    },
+    {
+      "name": "rst0_d0",
+      "params": {
+        "m": 208
+      },
+      "returns": {
+        "standalone": 1
+      }
+    },
+    {
+      "name": "soi_d8",
+      "params": {
+        "m": 216
+      },
+      "returns": {
+        "standalone": 1
+      }
+    },
+    {
+      "name": "eoi_d9",
+      "params": {
+        "m": 217
+      },
+      "returns": {
+        "standalone": 1
+      }
+    },
+    {
+      "name": "sos_da_not_standalone",
+      "params": {
+        "m": 218
+      },
+      "returns": {
+        "standalone": 0
+      }
+    },
+    {
+      "name": "app0_e0",
+      "params": {
+        "m": 224
+      },
+      "returns": {
+        "standalone": 0
+      }
+    }
+  ]
+}

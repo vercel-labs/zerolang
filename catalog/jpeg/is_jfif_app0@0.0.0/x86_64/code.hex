@@ -1,0 +1,17 @@
+; jpeg/is_jfif_app0 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 16 and buf begins with JPEG SOI + APP0 ("JFIF\0"), else 0
+0000: 48 83 fe 10    ; cmp rsi, 16
+0004: 72 21          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d ff d8 ff e0 ; cmp eax, 0xe0ffd8ff
+000d: 75 18          ; jne ret0
+000f: 8b 47 06       ; mov eax, dword ptr [rdi + 6]
+0012: 3d 4a 46 49 46 ; cmp eax, 0x4649464a
+0017: 75 0e          ; jne ret0
+0019: 0f b6 47 0a    ; movzx eax, byte ptr [rdi + 10]
+001d: 85 c0          ; test eax, eax
+001f: 75 06          ; jnz ret0
+0021: b8 01 00 00 00 ; mov eax, 1
+0026: c3             ; ret
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret
