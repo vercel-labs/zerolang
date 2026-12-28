@@ -1991,7 +1991,14 @@ int main(int argc, char **argv) {
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
-  int namespaces = (syscall(SYS_unshare, ns_flags) == 0);
+  /* When --allow-no-namespaces is passed, avoid entering an AppArmor-restricted unmapped userns
+   * (where unshare succeeds but uid_map/execveat(memfd) fail with EACCES). In dynamic-pie mode on
+   * kernels without Landlock, still attempt unshare so RO chroot isolation can succeed. */
+  int dyn_landlock_avail =
+      dynamic_pie_mode &&
+      syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 1;
+  int want_ns = (!allow_no_namespaces || needs_net || (dynamic_pie_mode && !dyn_landlock_avail));
+  int namespaces = want_ns ? (syscall(SYS_unshare, ns_flags) == 0) : 0;
   int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
   if (!namespaces && !allow_no_namespaces) {
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");

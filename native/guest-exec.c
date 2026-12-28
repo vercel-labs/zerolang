@@ -7677,7 +7677,16 @@ int main(int argc, char **argv) {
   int split_pid_ns = net_cfg.mode == GUEST_NET_LOOPBACK_PORT;
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
                            (split_pid_ns ? 0UL : (unsigned long)CLONE_NEWPID);
-  long ns = syscall(SYS_unshare, ns_flags);
+  /* When --allow-no-namespaces is passed in dynamic-pie mode on kernels with Landlock (such as
+   * Ubuntu 24.04/26.04 where AppArmor allows unshare(CLONE_NEWUSER) but denies uid_map/execveat
+   * inside unprivileged userns), skip unshare and rely on Landlock RO-lib isolation instead of
+   * entering an unmapped userns where execveat(memfd) fails with EACCES. */
+  int is_dyn_pie = elf_mode_dynamic_pie;
+  int dyn_landlock_avail =
+      is_dyn_pie &&
+      syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 1;
+  int want_ns = require_namespaces || net_cfg.mode != GUEST_NET_NONE || !is_dyn_pie || !dyn_landlock_avail;
+  long ns = want_ns ? syscall(SYS_unshare, ns_flags) : -1;
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
     if (host_listen_fd >= 0) close(host_listen_fd);
