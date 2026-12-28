@@ -856,8 +856,32 @@ test("CLI: coverage --elf supports --max-leaf-bytes and --elf-calls with fail-cl
     });
     assert.equal(callAuto.ok, true, callAuto.ok ? "" : callAuto.message);
 
-    // CLI rejects out-of-range --max-leaf-bytes and empty --elf-calls with exit 2.
+    // CLI rejects out-of-range --max-leaf-bytes, empty --elf-calls, and --elf-calls in isolated leaf mode with exit 2.
     assert.equal(runCli(["coverage", "--elf", bigPath, "--symbol", "big_leaf", "--max-leaf-bytes", "999999"]).status, 2);
     assert.equal(runCli(["coverage", "--elf", bigPath, "--symbol", "big_leaf", "--elf-calls", ""]).status, 2);
+    assert.equal(
+      runCli(["coverage", "--elf", bigPath, "--symbol", "caller_fn", "--elf-calls", "auto", "--stdin-hex", ""]).status,
+      2,
+    );
+
+    // Live leaf collection with --max-leaf-bytes 8192 succeeds end-to-end on Linux x86-64.
+    if (process.platform === "linux" && process.arch === "x64") {
+      const liveBig = runCli([
+        "coverage",
+        "--elf", bigPath,
+        "--symbol", "big_leaf",
+        "--abi", "sysv",
+        "--signature", "buf-len-to-u64",
+        "--profile", "zerolang-func-v2",
+        "--max-leaf-bytes", "8192",
+        "--stdin-hex", "",
+        "--allow-no-namespaces",
+        "--format", "json",
+      ]);
+      assert.equal(liveBig.status, 0, liveBig.stderr + liveBig.stdout);
+      const liveJson = JSON.parse(liveBig.stdout) as { ok: boolean; summary: { instructions: { covered: number; total: number } } };
+      assert.equal(liveJson.ok, true);
+      assert.equal(liveJson.summary.instructions.covered, liveJson.summary.instructions.total);
+    }
   });
 });

@@ -215,6 +215,7 @@ export type ForeignRunLeafContext = {
   callerStackBytes: number;
   u64Arg?: ForeignU64Arg;
   abiCtx: ForeignAbiVerifyContext;
+  maxLeafBytes?: number;
   subject: ForeignSymbolSubject;
   provenance: ElfSymbolProvenance;
 };
@@ -777,11 +778,11 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    const profile =
+    const baseProfile =
       req.profileId !== undefined && req.profileId !== ""
         ? profileByIdForArch(arch, req.profileId)
         : defaultProfileForArch(arch);
-    if (profile === null) {
+    if (baseProfile === null) {
       return {
         run: emptyRun(),
         error: "unknown-profile",
@@ -789,6 +790,20 @@ export function runGuest(req: GuestRequest): RunReply {
         verified: false,
         verification: null,
       };
+    }
+    let profile = baseProfile;
+    if (req.foreign?.maxLeafBytes !== undefined) {
+      const cap = req.foreign.maxLeafBytes;
+      if (!Number.isSafeInteger(cap) || cap < 1 || cap > 65536) {
+        return {
+          run: emptyRun(),
+          error: "usage",
+          detail: "foreign maxLeafBytes must be an integer between 1 and 65536",
+          verified: false,
+          verification: null,
+        };
+      }
+      profile = { ...baseProfile, maxLeafBytes: cap };
     }
     if (req.code.length > profile.maxLeafBytes) {
       const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";

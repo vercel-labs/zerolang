@@ -2127,6 +2127,12 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     allowSyscalls = syscallCheck.normalized;
   }
 
+  if (elfCalls !== null && !runElfMode && counterInputs.length === 0) {
+    return usageErr(
+      "--elf-calls requires --run-elf (or offline --merge counter files) because isolated leaf execution does not load external callees",
+    );
+  }
+
   const readRes = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
   if (readRes.ok === false) {
     if (readRes.kind === "too-large") {
@@ -2355,6 +2361,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
             signatureId: built.signatureId,
             callerStackBytes: built.callerStackBytes,
             abiCtx: built.abiCtx,
+            maxLeafBytes: maxLeafBytes ?? undefined,
             u64Arg: tc.u64Arg,
           },
         });
