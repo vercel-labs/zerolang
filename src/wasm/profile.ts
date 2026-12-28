@@ -366,6 +366,7 @@ export type WasmProfileOptions = {
   maxCallDepth?: number;
   argv?: readonly string[];
   fixtureDir?: string | null;
+  allowRuntimeWasi?: boolean;
   wasiTestSeed?: number | null;
   stdoutCap?: number;
   stderrCap?: number;
@@ -724,6 +725,8 @@ export function profileWasmModule(
     argv: options.argv,
     stdin: stdinBytesForWasi,
     fixtureDir: options.fixtureDir ?? null,
+    allowTraceRuntimeImports: options.allowRuntimeWasi === true,
+    allowFuzzRuntimeImports: options.allowRuntimeWasi === true,
     testSeed: options.wasiTestSeed ?? null,
     stdoutCap: clampProfileWasiCap(options.stdoutCap, maxReportBytes),
     stderrCap: clampProfileWasiCap(options.stderrCap, maxReportBytes),

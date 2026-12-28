@@ -5191,6 +5191,16 @@ function wasmProfileCommand(args: Args): number {
 
   const argvValues = flagValues(args, "argv");
   const fixtureDir = flagValue(args, "fixture-dir");
+  const allowRuntimeWasi = hasFlag(args, "allow-runtime-wasi");
+  let maxModuleBytes = MAX_DECODE_MODULE_BYTES;
+  const maxModText = flagValue(args, "max-module-bytes");
+  if (maxModText !== null) {
+    const parsed = offsetNumber(maxModText);
+    if (parsed === null || parsed < 1 || parsed > MAX_DECODE_MODULE_BYTES) {
+      return usageError(`invalid --max-module-bytes value: ${maxModText} (must be 1..${String(MAX_DECODE_MODULE_BYTES)} bytes)`);
+    }
+    maxModuleBytes = parsed;
+  }
   let wasiTestSeed: number | null = null;
   const seedText = flagValue(args, "wasi-test-seed");
   if (seedText !== null) {
@@ -5213,7 +5223,7 @@ function wasmProfileCommand(args: Args): number {
     stderrCap = parsed;
   }
 
-  const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+  const read = readWasmFileBounded(wasmPath, maxModuleBytes);
   if (read.ok === false) {
     if (read.kind === "too-large") {
       emit(JSON.stringify({ ok: false, code: "decode-error", detail: "module exceeds decode byte limit" }, null, 2));
@@ -5273,6 +5283,7 @@ function wasmProfileCommand(args: Args): number {
     features: parsedWasmFeatures.features,
     argv: argvValues,
     fixtureDir,
+    allowRuntimeWasi,
     wasiTestSeed,
     stdoutCap,
     stderrCap,
