@@ -475,6 +475,14 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
   const common = commonProfileRefusal(insn, profileId);
   if (common !== null) return common;
   const isLeafV1 = parsed.base === "zerolang-leaf-v1" || parsed.base === "zerolang-catalog-v1";
+  if (isLeafV1 && insn.opClass === "nop" && insn.bytesHex === "66 90") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "66 90 (two-byte nop) is not part of the v1 leaf allowlist",
+      requiredProfile: "zerolang-func-v2",
+    };
+  }
   if (insn.opClass === "syscall") {
     return {
       ok: false,
