@@ -1,0 +1,11 @@
+; smtp/is_dot_stuffed (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 2 and buf[0..2] == ".." (RFC 5321 §4.5.2 transparency dot-stuffing), else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 10          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 2e 2e 00 00 ; cmp eax, 0x2e2e
+000e: 75 06          ; jne ret0
+0010: b8 01 00 00 00 ; mov eax, 1
+0015: c3             ; ret
+0016: 31 c0          ; ret0: xor eax, eax
+0018: c3             ; ret

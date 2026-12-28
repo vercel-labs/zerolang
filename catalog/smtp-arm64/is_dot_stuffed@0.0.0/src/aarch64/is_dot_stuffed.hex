@@ -1,0 +1,12 @@
+; smtp-arm64/is_dot_stuffed (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 2 and buf[0..2] == ".." (RFC 5321 §4.5.2 transparency dot-stuffing), else 0
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: e3 00 00 54  ; b.lo ret0
+0008: 02 00 40 79  ; ldrh w2, [x0, #0]
+000c: c3 c5 85 52  ; movz w3, #0x2e2e
+0010: 5f 00 03 6b  ; cmp w2, w3
+0014: 61 00 00 54  ; b.ne ret0
+0018: 20 00 80 d2  ; movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

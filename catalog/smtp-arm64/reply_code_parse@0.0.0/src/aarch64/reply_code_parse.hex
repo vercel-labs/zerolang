@@ -1,0 +1,32 @@
+; smtp-arm64/reply_code_parse (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = parsed RFC 5321 SMTP 3-digit reply code (200..559) followed by SP/'-'/CR, or -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: 63 03 00 54  ; b.lo fail
+0008: 02 0c 40 39  ; ldrb w2, [x0, #3]
+000c: 5f 80 00 71  ; cmp w2, #0x20
+0010: a0 00 00 54  ; b.eq sep_ok
+0014: 5f b4 00 71  ; cmp w2, #0x2d
+0018: 60 00 00 54  ; b.eq sep_ok
+001c: 5f 34 00 71  ; cmp w2, #0x0d
+0020: 81 02 00 54  ; b.ne fail
+0024: 02 00 40 39  ; sep_ok: ldrb w2, [x0, #0]
+0028: 42 c0 00 51  ; sub w2, w2, #0x30
+002c: 5f 08 00 71  ; cmp w2, #2
+0030: 03 02 00 54  ; b.lo fail
+0034: 5f 14 00 71  ; cmp w2, #5
+0038: c8 01 00 54  ; b.hi fail
+003c: 03 04 40 39  ; ldrb w3, [x0, #1]
+0040: 63 c0 00 51  ; sub w3, w3, #0x30
+0044: 7f 14 00 71  ; cmp w3, #5
+0048: 48 01 00 54  ; b.hi fail
+004c: 42 08 02 0b  ; add w2, w2, w2, lsl #2
+0050: 62 04 02 0b  ; add w2, w3, w2, lsl #1
+0054: 03 08 40 39  ; ldrb w3, [x0, #2]
+0058: 63 c0 00 51  ; sub w3, w3, #0x30
+005c: 7f 24 00 71  ; cmp w3, #9
+0060: 88 00 00 54  ; b.hi fail
+0064: 42 08 02 0b  ; add w2, w2, w2, lsl #2
+0068: 60 04 02 0b  ; add w0, w3, w2, lsl #1
+006c: c0 03 5f d6  ; ret
+0070: 00 00 80 92  ; fail: movn x0, #0
+0074: c0 03 5f d6  ; ret

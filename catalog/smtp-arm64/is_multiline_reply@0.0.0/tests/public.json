@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "323530"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "cont": 0
+      }
+    },
+    {
+      "name": "ehlo_multi",
+      "buffers": {
+        "buf": "3235302d5354415254544c530d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "cont": 1
+      }
+    },
+    {
+      "name": "final_line",
+      "buffers": {
+        "buf": "323530204f4b0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "cont": 0
+      }
+    },
+    {
+      "name": "err_multi",
+      "buffers": {
+        "buf": "3535302d5573657220756e6b6e6f776e0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "cont": 1
+      }
+    },
+    {
+      "name": "bad_digit",
+      "buffers": {
+        "buf": "3236302d6261640d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "cont": 0
+      }
+    }
+  ]
+}

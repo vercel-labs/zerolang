@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "smtp/is_dot_stuffed",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d752a9c783f3d396d72ff5e872140821b517f0d448cf5db8c2c81824b9a2d22e",
+    "intent.md": "sha256:a2edbd3f140c24d7d97adfe4a845f81e747936d1b00030f59273cc5d4b3fe43f",
+    "tests/public.json": "sha256:46439cb084028715097cc229c66971534e701700c0136d757e99749beb8862a8",
+    "x86_64/code.hex": "sha256:b8e4dc85bd3fe39da6a9f6b07fa5d3c43afc7318aaa01c14cb49f926f0118e30",
+    "x86_64/convention.md": "sha256:ba86ddc5aec33f2388f7eb5f6d7027ef13fc91e3930e8854aea35144bd48cdb9",
+    "x86_64/proof-card.md": "sha256:2ff2993d1013b529a59558e5307522b1684c2a34c1d8ff72db4e3b300faa77f4"
+  },
+  "bundle_digest": "sha256:ba995c0963f64229bfad4d2d6324745f59bdef918835ba24415b14ec77cc49e0",
+  "tests_digest": "sha256:ade974ba2d3cc0a9cf2ac291faacc0cc10a2a86ee0ee05660be53962c96113d1"
+}

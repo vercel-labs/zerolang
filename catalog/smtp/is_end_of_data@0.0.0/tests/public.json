@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exact_eod",
+      "buffers": {
+        "buf": "2e0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "eod": 1
+      }
+    },
+    {
+      "name": "lf_only",
+      "buffers": {
+        "buf": "2e0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "eod": 0
+      }
+    },
+    {
+      "name": "dot_stuffed",
+      "buffers": {
+        "buf": "2e2e0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "eod": 0
+      }
+    },
+    {
+      "name": "trailing_sp",
+      "buffers": {
+        "buf": "2e0d0a20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "eod": 0
+      }
+    },
+    {
+      "name": "wrong_char",
+      "buffers": {
+        "buf": "780d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "eod": 0
+      }
+    }
+  ]
+}

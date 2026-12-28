@@ -1,0 +1,9 @@
+; smtp-arm64/is_transient_err (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = 1 if RFC 5321 4yz transient negative SMTP reply code (400..499), else 0
+0000: 01 40 06 51  ; sub w1, w0, #400
+0004: 3f 8c 01 71  ; cmp w1, #99
+0008: 68 00 00 54  ; b.hi ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

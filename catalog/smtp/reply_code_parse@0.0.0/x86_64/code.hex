@@ -1,0 +1,39 @@
+; smtp/reply_code_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = parsed RFC 5321 SMTP 3-digit reply code (200..559) followed by SP/'-'/CR, or -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 4f       ; jb fail
+0006: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
+000a: 3c 20       ; cmp al, 0x20
+000c: 74 08       ; je sep_ok
+000e: 3c 2d       ; cmp al, 0x2d
+0010: 74 04       ; je sep_ok
+0012: 3c 0d       ; cmp al, 0x0d
+0014: 75 3f       ; jne fail
+0016: 0f b6 07    ; sep_ok: movzx eax, byte ptr [rdi]
+0019: 83 e8 30    ; sub eax, 0x30
+001c: 83 f8 02    ; cmp eax, 2
+001f: 72 34       ; jb fail
+0021: 83 f8 05    ; cmp eax, 5
+0024: 77 2f       ; ja fail
+0026: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
+002a: 83 ea 30    ; sub edx, 0x30
+002d: 83 fa 05    ; cmp edx, 5
+0030: 77 23       ; ja fail
+0032: d1 e0       ; shl eax, 1
+0034: 89 c1       ; mov ecx, eax
+0036: c1 e0 02    ; shl eax, 2
+0039: 01 c1       ; add ecx, eax
+003b: 01 d1       ; add ecx, edx
+003d: 0f b6 57 02 ; movzx edx, byte ptr [rdi + 2]
+0041: 83 ea 30    ; sub edx, 0x30
+0044: 83 fa 09    ; cmp edx, 9
+0047: 77 0c       ; ja fail
+0049: d1 e1       ; shl ecx, 1
+004b: 89 c8       ; mov eax, ecx
+004d: c1 e1 02    ; shl ecx, 2
+0050: 01 c8       ; add eax, ecx
+0052: 01 d0       ; add eax, edx
+0054: c3          ; ret
+0055: 31 c0       ; fail: xor eax, eax
+0057: 48 ff c8    ; dec rax
+005a: c3          ; ret

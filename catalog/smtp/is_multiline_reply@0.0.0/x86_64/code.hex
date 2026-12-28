@@ -1,0 +1,23 @@
+; smtp/is_multiline_reply (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 4 and buf[0..4] is a valid RFC 5321 multiline reply prefix (200..559 + '-'), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 2b          ; jb ret0
+0006: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+000a: 3c 2d          ; cmp al, 0x2d
+000c: 75 23          ; jne ret0
+000e: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0011: 2c 32          ; sub al, 0x32
+0013: 3c 03          ; cmp al, 3
+0015: 77 1a          ; ja ret0
+0017: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+001b: 2c 30          ; sub al, 0x30
+001d: 3c 05          ; cmp al, 5
+001f: 77 10          ; ja ret0
+0021: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0025: 2c 30          ; sub al, 0x30
+0027: 3c 09          ; cmp al, 9
+0029: 77 06          ; ja ret0
+002b: b8 01 00 00 00 ; mov eax, 1
+0030: c3             ; ret
+0031: 31 c0          ; ret0: xor eax, eax
+0033: c3             ; ret
