@@ -559,7 +559,7 @@ export function findLinkedCatalogSpans(
           length: needle.length,
           bundleId: `${entry.id}@${entry.version}`,
         });
-        break;
+        i += needle.length - 1;
       }
     }
   }
@@ -624,65 +624,69 @@ export function attributePlacedProjectCatalogSpans(
 }
 
 /**
- * Traces execution of `codeBytes` on `stdinHex` via `runGuest(trace: true)` and counts ONLY
- * linked catalog spans whose offsets were actually executed (`step.offset in [offset, offset+length)`).
+ * Traces execution of `codeBytes` across one or more `stdinHexes` via `runGuest(trace: true)`
+ * and counts ONLY linked catalog spans whose offsets were actually executed on at least one
+ * vector (`step.offset in [offset, offset+length)`). Stops early once all spans have been hit.
  * Dead-linked catalog bytes (e.g. placed after `ret` or in an untaken branch) return `0`.
  */
 export function measureExecutedCatalogBytes(
   target: "linux-x86_64" | "linux-aarch64",
   profile: string,
   codeBytes: readonly number[],
-  stdinHex: string,
+  stdinHexes: string | readonly string[],
   spans: readonly LinkedCatalogSpan[],
 ): { executedBytes: number; executedSpanCount: number; hostUnavailable: boolean } {
-  if (spans.length === 0 || codeBytes.length === 0) {
+  const inputs: readonly string[] = typeof stdinHexes === "string" ? [stdinHexes] : stdinHexes;
+  if (spans.length === 0 || codeBytes.length === 0 || inputs.length === 0) {
     return { executedBytes: 0, executedSpanCount: 0, hostUnavailable: false };
   }
-  const reply = runGuest({
-    code: Uint8Array.from(codeBytes),
-    stdin: Buffer.from(stdinHex, "hex"),
-    limits: DEFAULT_LIMITS,
-    trace: true,
-    maxSteps: 16384,
-    unverified: false,
-    requireNamespaces: false,
-    targetArch: target,
-    profileId: profile,
-  });
-  if (reply.error !== "") {
-    return {
-      executedBytes: 0,
-      executedSpanCount: 0,
-      hostUnavailable: isHostUnavailableError(reply.error),
-    };
-  }
-  if (!reply.run.ok || reply.run.outcome !== "returned") {
-    return { executedBytes: 0, executedSpanCount: 0, hostUnavailable: false };
-  }
-  const executedOffsets = new Set<number>();
-  for (let i = 0; i < reply.run.trace.length; i++) {
-    const step = reply.run.trace[i];
-    if (step !== undefined && typeof step.offset === "number") {
-      executedOffsets.add(step.offset);
+  const code = Uint8Array.from(codeBytes);
+  const hitSpans = new Uint8Array(spans.length);
+  let hitCount = 0;
+
+  for (let vi = 0; vi < inputs.length && hitCount < spans.length; vi++) {
+    const reply = runGuest({
+      code,
+      stdin: Buffer.from(inputs[vi]!, "hex"),
+      limits: DEFAULT_LIMITS,
+      trace: true,
+      maxSteps: 16384,
+      unverified: false,
+      requireNamespaces: false,
+      targetArch: target,
+      profileId: profile,
+    });
+    if (reply.error !== "") {
+      if (isHostUnavailableError(reply.error)) {
+        return { executedBytes: 0, executedSpanCount: 0, hostUnavailable: true };
+      }
+      continue;
     }
-  }
-  let executedBytes = 0;
-  let executedSpanCount = 0;
-  for (let si = 0; si < spans.length; si++) {
-    const s = spans[si]!;
-    let hit = false;
-    for (const off of executedOffsets) {
-      if (off >= s.offset && off < s.offset + s.length) {
-        hit = true;
-        break;
+    if (!reply.run.ok || reply.run.outcome !== "returned") {
+      continue;
+    }
+    for (let i = 0; i < reply.run.trace.length; i++) {
+      const step = reply.run.trace[i];
+      if (step === undefined || typeof step.offset !== "number") continue;
+      const off = step.offset;
+      for (let si = 0; si < spans.length; si++) {
+        if (hitSpans[si] !== 0) continue;
+        const s = spans[si]!;
+        if (off >= s.offset && off < s.offset + s.length) {
+          hitSpans[si] = 1;
+          hitCount += 1;
+        }
       }
     }
-    if (hit) {
-      executedBytes += s.length;
-      executedSpanCount += 1;
+  }
+
+  let executedBytes = 0;
+  for (let si = 0; si < spans.length; si++) {
+    if (hitSpans[si] !== 0) {
+      executedBytes += spans[si]!.length;
     }
   }
-  return { executedBytes, executedSpanCount, hostUnavailable: false };
+  return { executedBytes, executedSpanCount: hitCount, hostUnavailable: false };
 }
 
 function isPathInsideRepo(candidate: string): boolean {
@@ -929,13 +933,12 @@ async function runSingleLiveSession(
           } else {
             status = "green";
             const vectors = hiddenOracleVectors(task.id);
-            const traceVec = vectors.find((v) => v.stdinHex.length > 0) ?? vectors[0];
-            if (linkedSpans.length > 0 && traceVec !== undefined) {
+            if (linkedSpans.length > 0 && vectors.length > 0) {
               const traced = measureExecutedCatalogBytes(
                 task.target,
                 task.profile,
                 parsedLeaf.bytes,
-                traceVec.stdinHex,
+                vectors.map((v) => v.stdinHex),
                 linkedSpans,
               );
               if (traced.hostUnavailable) {

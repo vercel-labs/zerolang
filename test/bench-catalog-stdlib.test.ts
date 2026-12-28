@@ -604,6 +604,27 @@ test("Phase 0 harness: execution trace distinguishes dead-linked vs executed cat
   assert.equal(liveTraced.hostUnavailable, false);
   assert.equal(liveTraced.executedBytes, 16, "executed catalog span must be attributed");
 
+  // Duplicate routine copy: test rsi, rsi; jz +16 skips first copy when len == 0 and executes second copy.
+  const dupLeaf = [0x48, 0x85, 0xf6, 0x74, 0x10, ...nop16, ...nop16, 0x31, 0xc0, 0xc3];
+  const dupSpans = findLinkedCatalogSpans(dupLeaf, entryStub, "linux-x86_64");
+  assert.equal(dupSpans.length, 2, "must record all non-overlapping occurrences of a catalog routine");
+  assert.equal(dupSpans[0]!.offset, 5);
+  assert.equal(dupSpans[1]!.offset, 21);
+  const dupTraced = measureExecutedCatalogBytes("linux-x86_64", "zerolang-leaf-v1", dupLeaf, "", dupSpans);
+  assert.equal(dupTraced.hostUnavailable, false);
+  assert.equal(dupTraced.executedBytes, 16, "later executed copy must be credited");
+  assert.equal(dupTraced.executedSpanCount, 1);
+
+  // Input-dependent execution: cmp rsi, 2; jb +16 skips catalog routine on short inputs, executes on len >= 2.
+  const branchLeaf = [0x48, 0x83, 0xfe, 0x02, 0x72, 0x10, ...nop16, 0x31, 0xc0, 0xc3];
+  const branchSpans = findLinkedCatalogSpans(branchLeaf, entryStub, "linux-x86_64");
+  assert.equal(branchSpans.length, 1);
+  const shortOnly = measureExecutedCatalogBytes("linux-x86_64", "zerolang-leaf-v1", branchLeaf, ["", "01"], branchSpans);
+  assert.equal(shortOnly.executedBytes, 0);
+  const allVecs = measureExecutedCatalogBytes("linux-x86_64", "zerolang-leaf-v1", branchLeaf, ["", "01", "0102"], branchSpans);
+  assert.equal(allVecs.hostUnavailable, false);
+  assert.equal(allVecs.executedBytes, 16, "tracing union across oracle vectors must credit input-dependent execution");
+
   // Verify project.json placed-range attribution against real sealed catalog bundle digest (positive + tampered negative).
   const tmp = mkdtempSync(join(tmpdir(), "zl-p0-proj-"));
   try {
