@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "bgp-arm64/has_marker",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:907f8e6e327def48d80a8e7b53c01d7324587c88b89a03c76178dde9f7fadd39",
+    "contract.json": "sha256:708d1275eb40526c9fdb7ee94cab80af3d25f73a11f8a0e105cc18261a92890b",
+    "intent.md": "sha256:dcadb7312cbecae174bfecc4f132eea0a7acaa8488c6a9ae1556f5adc4d5f49e",
+    "src/aarch64/has_marker.hex": "sha256:056c3b2fed3e1dff7f7ab705d0c85d914730a931cbce4ad79e12c9e37c6e03c0",
+    "tests/public.json": "sha256:f5a4ba130e1cbfc21d06d5c4898fa38ab14bda4893100b3b2b8a19faa83cbd31"
+  },
+  "bundle_digest": "sha256:65421a5c4bbd243cefab518c13e6b62b8a2b79f91d4fc97bc6075052acd29808",
+  "tests_digest": "sha256:d9239343b15e65e0fac1b4b53eec6c80e7da815acfe972da40f41f34c106ad38"
+}

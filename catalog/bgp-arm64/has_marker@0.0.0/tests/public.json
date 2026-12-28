@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "keepalive_19b",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffff001304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "open_longer",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffff001d0100000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 29
+        },
+        "len": 29
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "bit_clear_b0",
+      "buffers": {
+        "buf": "feffffffffffffffffffffffffffffff001304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "bit_clear_b7",
+      "buffers": {
+        "buf": "ffffffffffffff7fffffffffffffffff001304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "bit_clear_b15",
+      "buffers": {
+        "buf": "fffffffffffffffffffffffffffffffd001304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_18b",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffff0013"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

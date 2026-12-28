@@ -1,0 +1,15 @@
+; bgp/msg_len_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 4271 §4.1 BGP BE u16 message length at buf[16..18] if len >= 19 and 19 <= msg_len <= 4096, else 0
+0000: 48 83 fe 13    ; cmp rsi, 19
+0004: 72 1a          ; jb ret0
+0006: 0f b6 47 10    ; movzx eax, byte ptr [rdi + 16]
+000a: c1 e0 08       ; shl eax, 8
+000d: 0f b6 57 11    ; movzx edx, byte ptr [rdi + 17]
+0011: 01 d0          ; add eax, edx
+0013: 83 f8 13       ; cmp eax, 19
+0016: 72 08          ; jb ret0
+0018: 3d 00 10 00 00 ; cmp eax, 4096
+001d: 77 01          ; ja ret0
+001f: c3             ; ret
+0020: 31 c0          ; ret0: xor eax, eax
+0022: c3             ; ret
