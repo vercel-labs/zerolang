@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_23",
+      "buffers": {
+        "buf": "4d3cb2a1000000000000000000000000ffff0000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "nano": 0
+      }
+    },
+    {
+      "name": "le_ns",
+      "buffers": {
+        "buf": "4d3cb2a1000000000000000000000000ffff000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "nano": 1
+      }
+    },
+    {
+      "name": "be_ns",
+      "buffers": {
+        "buf": "a1b23c4d000000000000000000000000ffff000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "nano": 1
+      }
+    },
+    {
+      "name": "le_us_not_nano",
+      "buffers": {
+        "buf": "d4c3b2a1000000000000000000000000ffff000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "nano": 0
+      }
+    },
+    {
+      "name": "be_us_not_nano",
+      "buffers": {
+        "buf": "a1b2c3d4000000000000000000000000ffff000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "nano": 0
+      }
+    }
+  ]
+}

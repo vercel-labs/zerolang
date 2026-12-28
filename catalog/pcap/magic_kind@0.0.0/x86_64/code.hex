@@ -1,0 +1,24 @@
+; pcap/magic_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = classic PCAP magic class if len >= 24: 1=LE us, 2=BE us, 3=LE ns, 4=BE ns, else 0
+0000: 48 83 fe 18    ; cmp rsi, 24
+0004: 72 20          ; jb ret0
+0006: 31 d2          ; xor edx, edx
+0008: 8b 07          ; mov eax, dword ptr [rdi]
+000a: 3d d4 c3 b2 a1 ; cmp eax, 0xa1b2c3d4
+000f: 74 18          ; je ret1
+0011: 3d a1 b2 c3 d4 ; cmp eax, 0xd4c3b2a1
+0016: 74 15          ; je ret2
+0018: 3d 4d 3c b2 a1 ; cmp eax, 0xa1b23c4d
+001d: 74 12          ; je ret3
+001f: 3d a1 b2 3c 4d ; cmp eax, 0x4d3cb2a1
+0024: 74 0f          ; je ret4
+0026: 31 c0          ; ret0: xor eax, eax
+0028: c3             ; ret
+0029: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+002c: c3             ; ret
+002d: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+0030: c3             ; ret
+0031: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+0034: c3             ; ret
+0035: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+0038: c3             ; ret

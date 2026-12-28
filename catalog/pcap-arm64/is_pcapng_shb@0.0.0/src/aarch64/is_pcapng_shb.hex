@@ -1,0 +1,22 @@
+; pcap-arm64/is_pcapng_shb (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 28 and buf is a PCAPNG Section Header Block (0x0a0d0d0a + BOM 0x1a2b3c4d/0x4d3c2b1a at +8), else 0
+0000: 3f 70 00 f1  ; cmp x1, #28
+0004: 23 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 43 a1 81 52  ; movz w3, #0x0d0a
+0010: a3 41 a1 72  ; movk w3, #0x0a0d, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 81 01 00 54  ; b.ne ret0
+001c: 02 08 40 b9  ; ldr w2, [x0, #8]
+0020: a3 89 87 52  ; movz w3, #0x3c4d
+0024: 63 45 a3 72  ; movk w3, #0x1a2b, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: a0 00 00 54  ; b.eq ret1
+0030: 43 63 85 52  ; movz w3, #0x2b1a
+0034: 83 a7 a9 72  ; movk w3, #0x4d3c, lsl #16
+0038: 5f 00 03 6b  ; cmp w2, w3
+003c: 61 00 00 54  ; b.ne ret0
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 00 00 80 d2  ; ret0: movz x0, #0
+004c: c0 03 5f d6  ; ret

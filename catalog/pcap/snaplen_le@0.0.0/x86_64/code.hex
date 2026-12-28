@@ -1,0 +1,14 @@
+; pcap/snaplen_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u32le snaplen at buf[16..20] if len >= 24 and LE classic PCAP magic (us or ns), else -1
+0000: 48 83 fe 18    ; cmp rsi, 24
+0004: 72 14          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d d4 c3 b2 a1 ; cmp eax, 0xa1b2c3d4
+000d: 74 07          ; je read_snap
+000f: 3d 4d 3c b2 a1 ; cmp eax, 0xa1b23c4d
+0014: 75 04          ; jne fail
+0016: 8b 47 10       ; read_snap: mov eax, dword ptr [rdi + 16]
+0019: c3             ; ret
+001a: 31 c0          ; fail: xor eax, eax
+001c: 48 ff c8       ; dec rax
+001f: c3             ; ret

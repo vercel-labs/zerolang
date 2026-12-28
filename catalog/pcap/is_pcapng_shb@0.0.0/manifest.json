@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pcap/is_pcapng_shb",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a5fd757b82b69a14019ca3d13b39eff59230407cb1f93f136ae6fd5581a4f0ea",
+    "intent.md": "sha256:c363fff8f4d1a04c95df7967515aeac1b2d48bc406bd98926ee5e5b49c4a3646",
+    "tests/public.json": "sha256:02017bfbacd46caba2964a4ee44b8fb258547c312b788d73d4f4588686619387",
+    "x86_64/code.hex": "sha256:ef852b06595049c0ab79388719608c3259ac7b3011af27452b99f85713a67030",
+    "x86_64/convention.md": "sha256:18775d86c30d72210c774463a207972772335456999b7f6744d7f810c2c08378",
+    "x86_64/proof-card.md": "sha256:a02c00bf95aae6c5bfdd7afb024df014a7bd88671eb482a69c0ca6de824260df"
+  },
+  "bundle_digest": "sha256:800f5b45d664eba1dbd7542f20a02cbae2cfe725d67c11b8661372e757410c98",
+  "tests_digest": "sha256:56dec12df66e894554e67e9ea6b2fed878fa33e5b534de3d4130fbc0901c14db"
+}

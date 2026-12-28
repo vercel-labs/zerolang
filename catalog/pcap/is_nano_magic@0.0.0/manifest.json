@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pcap/is_nano_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b7def77e960b58b2d6886033aeb8bad3e0ce93fc286eb7c65c8e6b960fc6664b",
+    "intent.md": "sha256:fcb6455d9bbf7d314317ecd0fdccc0deb53572edeb51b77a5fb008c404c6a874",
+    "tests/public.json": "sha256:bb70bcfbb189ade605b5a1c79232a607c7013b8f9e32cc55377fd9ea581e25a0",
+    "x86_64/code.hex": "sha256:8f16d6a8af19ccaac72c8f40e07487181beaa4cce5f79d69643eab29bc79c574",
+    "x86_64/convention.md": "sha256:761bc7db6269baa3de0f930a91ecd0f4800e1de23753b8a3a636e7519dc802fe",
+    "x86_64/proof-card.md": "sha256:05f6ae631bf94139465074f228b264bcc1c5762d25661e70b8bb77d695bca015"
+  },
+  "bundle_digest": "sha256:a9a56962b8d3115a04e38b8f07825212fc79b048f6efcef2b4afbe4a3d691fed",
+  "tests_digest": "sha256:748a304f1533242d5a750e36eab459c179dc25ca068797b010fe5f7ea16370d2"
+}

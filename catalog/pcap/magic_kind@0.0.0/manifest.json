@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pcap/magic_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:51932270a9ef30f303f506030ed9c943bd4eb1242e2da68df077869d11f50083",
+    "intent.md": "sha256:3d138322e91fe61a5f4648ae85b16d7b243fe626ba5461b049668a98dd75447d",
+    "tests/public.json": "sha256:af6907772dcf4e68c40fb1df77fbea007ebb1d7bbe2c3ca2489f2fe007f2f0ee",
+    "x86_64/code.hex": "sha256:b49d3d1059d7fa97d9579d6ce741ac55baf8235a1ca47c42b6db5a9f9e2b7867",
+    "x86_64/convention.md": "sha256:8429494757be00d16c3cfda75b3d9ac43e41c7c61e2f44c7424534410972367e",
+    "x86_64/proof-card.md": "sha256:483b61bfcc485824feb1c121ae8fac37ba4e0a600f6ba78a8dbd1ac543110d6d"
+  },
+  "bundle_digest": "sha256:db896f0543513b4c4dafb050eecac9c114b13b004b1ee1f86a1b5d00a04ae708",
+  "tests_digest": "sha256:0e0962f7573abd066e8518b2fe8f34c298a28c96234ed76d6b68b07a00c553ed"
+}
