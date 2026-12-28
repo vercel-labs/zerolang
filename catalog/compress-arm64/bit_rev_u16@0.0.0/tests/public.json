@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nbits_0_err",
+      "params": {
+        "val": 5,
+        "nbits": 0
+      },
+      "returns": {
+        "reversed": -1
+      }
+    },
+    {
+      "name": "nbits_16_err",
+      "params": {
+        "val": 5,
+        "nbits": 16
+      },
+      "returns": {
+        "reversed": -1
+      }
+    },
+    {
+      "name": "1bit_0",
+      "params": {
+        "val": 0,
+        "nbits": 1
+      },
+      "returns": {
+        "reversed": 0
+      }
+    },
+    {
+      "name": "1bit_1",
+      "params": {
+        "val": 1,
+        "nbits": 1
+      },
+      "returns": {
+        "reversed": 1
+      }
+    },
+    {
+      "name": "7bit_sym257",
+      "params": {
+        "val": 64,
+        "nbits": 7
+      },
+      "returns": {
+        "reversed": 1
+      }
+    },
+    {
+      "name": "8bit_0x0c",
+      "params": {
+        "val": 12,
+        "nbits": 8
+      },
+      "returns": {
+        "reversed": 48
+      }
+    },
+    {
+      "name": "9bit_0x190_rev",
+      "params": {
+        "val": 19,
+        "nbits": 9
+      },
+      "returns": {
+        "reversed": 400
+      }
+    },
+    {
+      "name": "15bit_max",
+      "params": {
+        "val": 32767,
+        "nbits": 15
+      },
+      "returns": {
+        "reversed": 32767
+      }
+    },
+    {
+      "name": "15bit_lsb",
+      "params": {
+        "val": 1,
+        "nbits": 15
+      },
+      "returns": {
+        "reversed": 16384
+      }
+    }
+  ]
+}

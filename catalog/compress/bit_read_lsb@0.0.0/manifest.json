@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress/bit_read_lsb",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:fe161da10ac717b887969a0809089d5e0bf1e47bf08fbed96b520373a575ebf2",
+    "intent.md": "sha256:742f5af94f14fc4a9c1034ef4ac4e6a5aec7f64c49e33de73a0efa78bf09685d",
+    "src/x86_64/bit_read_lsb.hex": "sha256:cf95f80b04026a855b1c61c111133b7526b5ea470db58d1b9ed818d2dc146f85",
+    "tests/public.json": "sha256:ad300588d6cd6bbb4cefeafab4e83a6d3e72838032bde5675f27654fe158cda5",
+    "x86_64/convention.md": "sha256:89f9fe3888661447402db95b24290048a9ace11321e402be177f96b6168311a2",
+    "x86_64/proof-card.md": "sha256:c53c6d19a3acd0aaea5761ff2d9d2b967d5e373d66a12ab2ac176986499fa2e4"
+  },
+  "bundle_digest": "sha256:6d0d50931e1170b9aa9583dd2ed751337acc8562ebad8ce7231a889dd3b6c31c",
+  "tests_digest": "sha256:52837a37309be87f735bdec9456f78ff2da5e8a14520f84c3cf9dc7ee63631f4"
+}

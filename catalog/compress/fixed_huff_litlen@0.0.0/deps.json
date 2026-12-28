@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-deps-v1",
+  "deps": [
+    {
+      "id": "compress/bit_rev_u16",
+      "version": "0.0.0",
+      "bundle_digest": "sha256:b054026951778f85526d3922bab53c2569537b1644d50abba442520cbb2561f0",
+      "slot_index": 0
+    }
+  ]
+}

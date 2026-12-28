@@ -1,0 +1,32 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 49 89 c8              ; mov r8, rcx
+000a: 49 83 f8 18           ; cmp r8, 24
+000e: 77 56                 ; ja done
+0010: 4e 8d 0c 02           ; lea r9, [rdx+r8]
+0014: 49 39 d1              ; cmp r9, rdx
+0017: 72 4d                 ; jb done
+0019: 49 89 f2              ; mov r10, rsi
+001c: 49 c1 e2 03           ; shl r10, 3
+0020: 4d 39 d1              ; cmp r9, r10
+0023: 77 41                 ; ja done
+0025: 31 c0                 ; xor eax, eax
+0027: 45 31 c9              ; xor r9d, r9d
+002a: 4d 39 c1              ; loop: cmp r9, r8
+002d: 73 37                 ; jae done
+002f: 4e 8d 14 0a           ; lea r10, [rdx+r9]
+0033: 4d 89 d3              ; mov r11, r10
+0036: 49 c1 eb 03           ; shr r11, 3
+003a: 41 81 e3 ff 0f 00 00  ; and r11d, 0xfff
+0041: 49 39 f3              ; cmp r11, rsi
+0044: 73 20                 ; jae done
+0046: 46 0f b6 1c 1f        ; movzx r11d, byte [rdi+r11]
+004b: 44 89 d1              ; mov ecx, r10d
+004e: 83 e1 07              ; and ecx, 7
+0051: 41 d3 eb              ; shr r11d, cl
+0054: 41 83 e3 01           ; and r11d, 1
+0058: 44 89 c9              ; mov ecx, r9d
+005b: 41 d3 e3              ; shl r11d, cl
+005e: 4c 09 d8              ; or rax, r11
+0061: 49 ff c1              ; inc r9
+0064: eb c4                 ; jmp loop
+0066: c3                    ; done: ret

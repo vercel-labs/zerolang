@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/lz77_copy_backref",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:623b3b4dd7a982f042c8c4a9e14d34cb8c116b6a2ce03d4d17e52b5fcbb9eda7",
+    "aarch64/proof-card.md": "sha256:a6594ae982120fdd94db03d5c204c53359fe000821cb54ac3c8554e3cb45db0c",
+    "contract.json": "sha256:e349a79bd3ead37da6ecc254943d1b267e5fba9baa6981237a5b62a329b5eee8",
+    "intent.md": "sha256:8f9b9f1ba180e0829e36e0bee72d3654468ac815089de9c0b8028da9002e1b42",
+    "src/aarch64/lz77_copy_backref.hex": "sha256:b3bb2e30c6c2614b3c2db19eada34e4444fe8a5d407b86c813f72a701b9d4a9b",
+    "tests/public.json": "sha256:a0a17ac962f1701f541e261bd2939b922cabc9ec036f8d24a2fcb4ce3a73e224"
+  },
+  "bundle_digest": "sha256:ac0cd050f21d9ed1f734843c918be0e34fbf34d32949cb7e07d037d2fa137511",
+  "tests_digest": "sha256:8bf521760b672dd4532fa95b4d498486835b2eba560e63143651ae859e977b72"
+}
