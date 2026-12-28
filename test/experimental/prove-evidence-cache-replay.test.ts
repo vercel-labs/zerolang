@@ -274,3 +274,67 @@ test("evidence cache and graduation fail closed on certifiedPath verdict cache, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("evidence cache rejects entries exceeding maxBytes without evicting existing entries and replays valid >1 MiB bundles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-ev-cache-budget-"));
+  try {
+    const req = makeReplayReq();
+    const replayer = createLratBundleReplayer(new Map([[SAMPLE_VC_DIGEST, SAMPLE_DIMACS]]));
+
+    // 1. Store an initial valid small entry.
+    const smallBundle = makeValidBundle();
+    const wSmall = writeEvidenceCacheEntry(dir, smallBundle);
+    assert.equal(wSmall.written, true);
+    if (!wSmall.written) return;
+
+    // 2. Attempting to write a bundle larger than `maxBytes` MUST fail without storing it
+    //    or evicting the existing entry.
+    const mediumLrat = `c ${"a".repeat(2048)}\n${SAMPLE_LRAT}`;
+    const mediumBundle = createEvidenceCacheBundle({
+      statement_id: STATEMENT_ID,
+      verifier_build_fingerprint: BUILD_FP,
+      tools_lock_sha256: TOOLS_LOCK,
+      vc_digests: [SAMPLE_VC_DIGEST],
+      certificate_kind: "lrat",
+      certificate_payload: encodeLratCertificatePayload(new Map([[SAMPLE_VC_DIGEST, mediumLrat]])),
+    });
+    const budget = wSmall.bytes + 64; // fits smallBundle, smaller than mediumBundle
+    const wOver = writeEvidenceCacheEntry(dir, mediumBundle, budget);
+    assert.equal(wOver.written, false, "entry larger than maxBytes budget must be refused");
+
+    const wZero = writeEvidenceCacheEntry(dir, smallBundle, 0);
+    assert.equal(wZero.written, false, "non-positive maxBytes must be refused");
+
+    // Existing entry must still be present and replay cleanly; oversized entry must not exist.
+    const rSmall = readAndReplayEvidenceCacheEntry(dir, smallBundle.bundle_sha256, req, replayer);
+    assert.equal(rSmall.ok, true, rSmall.ok ? "" : rSmall.message);
+    const rOver = readAndReplayEvidenceCacheEntry(dir, mediumBundle.bundle_sha256, req, replayer);
+    assert.equal(rOver.ok, false);
+    if (!rOver.ok) assert.equal(rOver.code, "cache-miss");
+
+    // 3. Valid evidence bundle > 1 MiB (exceeding default 1 MiB MAX_JSON_CHARS) MUST write
+    //    and replay cleanly from disk end-to-end.
+    const largeLrat = `c ${"z".repeat(1_200_000)}\n${SAMPLE_LRAT}`;
+    const largeBundle = createEvidenceCacheBundle({
+      statement_id: STATEMENT_ID,
+      verifier_build_fingerprint: BUILD_FP,
+      tools_lock_sha256: TOOLS_LOCK,
+      vc_digests: [SAMPLE_VC_DIGEST],
+      certificate_kind: "lrat",
+      certificate_payload: encodeLratCertificatePayload(new Map([[SAMPLE_VC_DIGEST, largeLrat]])),
+    });
+    const wLarge = writeEvidenceCacheEntry(dir, largeBundle);
+    assert.equal(wLarge.written, true, wLarge.written ? "" : wLarge.reason);
+    if (wLarge.written) {
+      assert.ok(wLarge.bytes > 1_048_576, `expected > 1 MiB bundle, got ${String(wLarge.bytes)}`);
+    }
+    const rLarge = readAndReplayEvidenceCacheEntry(dir, largeBundle.bundle_sha256, req, replayer);
+    assert.equal(rLarge.ok, true, rLarge.ok ? "" : rLarge.message);
+    if (rLarge.ok) {
+      assert.equal(rLarge.provenance, "cache_replayed_verified");
+      assert.equal(rLarge.bundle_sha256, largeBundle.bundle_sha256);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

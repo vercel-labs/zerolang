@@ -193,7 +193,7 @@ function asStringField(obj: JsonObject, key: string): string | null {
 }
 
 function decodeEvidenceCacheBundleJson(rawText: string): EvidenceCacheBundle | null {
-  const jp = parseJson(rawText);
+  const jp = parseJson(rawText, EVIDENCE_CACHE_MAX_ENTRY_BYTES);
   if (!jp.ok) return null;
   const obj = asObj(jp.value);
   if (obj === null) return null;
@@ -300,10 +300,17 @@ export function writeEvidenceCacheEntry(
   if (!isSafeDirectory(cacheDir, true)) {
     return { written: false, reason: "cacheDir is missing, not a directory, or a symlink" };
   }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    return { written: false, reason: `invalid cache maxBytes budget (${String(maxBytes)})` };
+  }
   const serialized = JSON.stringify(bundle);
   const byteLen = Buffer.byteLength(serialized, "utf8");
-  if (byteLen <= 0 || byteLen > EVIDENCE_CACHE_MAX_ENTRY_BYTES) {
-    return { written: false, reason: `serialized evidence bundle exceeds max bytes (${String(byteLen)})` };
+  const effectiveMaxEntryBytes = Math.min(EVIDENCE_CACHE_MAX_ENTRY_BYTES, maxBytes);
+  if (byteLen <= 0 || byteLen > effectiveMaxEntryBytes) {
+    return {
+      written: false,
+      reason: `serialized evidence bundle (${String(byteLen)} bytes) exceeds max allowed bytes (${String(effectiveMaxEntryBytes)})`,
+    };
   }
   const fileName = evidenceFileName(bundle.bundle_sha256);
   const targetPath = join(cacheDir, fileName);
@@ -469,7 +476,7 @@ export function createLratBundleReplayer(
     if (certificate_kind !== "lrat") {
       return { ok: false, detail: `expected certificate_kind 'lrat', got '${certificate_kind}'` };
     }
-    const jp = parseJson(certificate_payload);
+    const jp = parseJson(certificate_payload, EVIDENCE_CACHE_MAX_ENTRY_BYTES);
     if (!jp.ok) {
       return { ok: false, detail: "LRAT certificate payload must be valid JSON" };
     }

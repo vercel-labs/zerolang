@@ -66,9 +66,13 @@ function parseString(cur: Cursor): { ok: true; value: string } | { ok: false; me
   }
   cur.pos += 1;
   let out = "";
+  let chunkStart = cur.pos;
   while (cur.pos < cur.text.length) {
     const c = cur.text.charCodeAt(cur.pos);
     if (c === 0x22) {
+      if (cur.pos > chunkStart) {
+        out += cur.text.slice(chunkStart, cur.pos);
+      }
       cur.pos += 1;
       return { ok: true, value: out };
     }
@@ -76,6 +80,9 @@ function parseString(cur: Cursor): { ok: true; value: string } | { ok: false; me
       return { ok: false, message: "unescaped control character in string", offset: cur.pos };
     }
     if (c === 0x5c) {
+      if (cur.pos > chunkStart) {
+        out += cur.text.slice(chunkStart, cur.pos);
+      }
       cur.pos += 1;
       if (cur.pos >= cur.text.length) {
         return { ok: false, message: "unterminated escape sequence", offset: cur.pos };
@@ -99,9 +106,9 @@ function parseString(cur: Cursor): { ok: true; value: string } | { ok: false; me
       } else {
         return { ok: false, message: "invalid string escape", offset: cur.pos - 1 };
       }
+      chunkStart = cur.pos;
       continue;
     }
-    out += cur.text.charAt(cur.pos);
     cur.pos += 1;
   }
   return { ok: false, message: "unterminated string", offset: start };
@@ -268,9 +275,10 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
   return { ok: false, message: "unexpected token in JSON", offset: cur.pos };
 }
 
-export function parseJson(text: string): JsonParseResult {
-  if (text.length > MAX_JSON_CHARS) {
-    return { ok: false, message: `JSON input exceeds ${String(MAX_JSON_CHARS)} characters`, offset: 0 };
+export function parseJson(text: string, maxChars: number = MAX_JSON_CHARS): JsonParseResult {
+  const limit = Number.isSafeInteger(maxChars) && maxChars > 0 ? maxChars : MAX_JSON_CHARS;
+  if (text.length > limit) {
+    return { ok: false, message: `JSON input exceeds ${String(limit)} characters`, offset: 0 };
   }
   const cur: Cursor = { text, pos: 0 };
   const result = parseValue(cur, 0);
