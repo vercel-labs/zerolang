@@ -342,6 +342,7 @@ export function runWasmPublicCases(
         nsPerStep: 100,
         aggregateFuel: remainingFuel,
         timeoutMs: remainingWallMs,
+        features: contractFeatures,
       });
       if (!runRes.ok) {
         failed += 1;

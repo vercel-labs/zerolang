@@ -887,3 +887,186 @@ test("CLI tools (validate-wasm, verify-wasm-leaf, trace, disassemble, prove) enf
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 7. Security & review regressions: multi-value relaxed-SIMD ret1 divergence
+//    and cooperative-thread (`--workers`) feature forwarding
+// ---------------------------------------------------------------------------
+
+test("multi-value relaxed-SIMD parameter-independence check catches divergence hidden in ret1+ and proves independent ret1", { skip: !HAS_Z3 }, () => {
+  const RELAXED_FEATURES: WasmFeatureSet = { tailCall: false, relaxedSimd: true, wideArithmetic: false };
+  // (param idx: i32) -> (result r0: i32, r1: i32):
+  //   r0 = 0 (always identical across engines)
+  //   r1 = i8x16.extract_lane_u 0 (i8x16.relaxed_swizzle(i8x16.splat(42), i8x16.splat(idx)))
+  // When 16 <= (idx & 0xff) <= 127, r1 diverges between 0 (ARM64 TBL) and 42 (x86 PSHUFB-masked).
+  const mod = buildModule([
+    {
+      params: [I32],
+      results: [I32, I32],
+      body: [
+        0x41, 0x00,             // i32.const 0 (ret0)
+        0x41, 0x2a,             // i32.const 42
+        0xfd, 0x0f,             // i8x16.splat
+        0x20, 0x00,             // local.get 0 (idx)
+        0xfd, 0x0f,             // i8x16.splat
+        0xfd, 0x80, 0x02,       // i8x16.relaxed_swizzle (0x100)
+        0xfd, 0x16, 0x00,       // i8x16.extract_lane_u 0 (ret1)
+      ],
+      exportName: "ret1_div",
+    },
+  ]);
+
+  // Spec asserts only r0 == 0 (trivially true on every engine), leaving r1 unconstrained:
+  // without checking ret1 in relaxed divergence queries, this would falsely pass!
+  const leakySpecObj = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "idx", kind: "int", sort: "u32" }],
+    returns: [
+      { name: "r0", sort: "u32" },
+      { name: "r1", sort: "u32" },
+    ],
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "r0" }, b: { op: "lit", sort: "u32", v: 0 } },
+    ],
+  };
+  const parsedLeaky = parseAndValidateSpec(JSON.stringify(leakySpecObj), null);
+  assert.equal(parsedLeaky.ok, true, parsedLeaky.ok ? "" : parsedLeaky.message);
+  if (!parsedLeaky.ok) return;
+
+  // Direct VC check: must emit a ret1 return-divergence query and Z3 must find a diverging witness (sat)
+  const emittedLeaky = emitWasm32ProofVcs(Array.from(mod), "ret1_div", parsedLeaky.spec, null, false, {
+    features: RELAXED_FEATURES,
+  });
+  assert.equal(emittedLeaky.ok, true, emittedLeaky.ok ? "" : emittedLeaky.message);
+  if (!emittedLeaky.ok) return;
+  const divQueries = emittedLeaky.relaxedDivergencePlan?.queries ?? [];
+  const ret1Query = divQueries.find((q) => q.name.includes("_ret1"));
+  assert.ok(ret1Query !== undefined, "expected relaxed divergence query covering ret1");
+  assert.equal(runZ3(ret1Query.smt2), "sat", "ret1 divergence MUST be satisfiable across hardware choices");
+
+  // End-to-end CLI check: `zero prove` fails closed on ret1-only divergence, and PROVES when idx < 16
+  const tmp = mkdtempSync(join(tmpdir(), "zl-wide-ret1-div-"));
+  try {
+    const hexPath = join(tmp, "ret1_div.hex");
+    const leakySpecPath = join(tmp, "leaky.spec.json");
+    const safeSpecPath = join(tmp, "safe.spec.json");
+    writeFileSync(hexPath, toHexLines(Array.from(mod)));
+    writeFileSync(leakySpecPath, JSON.stringify(leakySpecObj, null, 2));
+    writeFileSync(
+      safeSpecPath,
+      JSON.stringify(
+        {
+          ...leakySpecObj,
+          requires: [{ op: "ult", a: { op: "param", name: "idx" }, b: { op: "lit", sort: "u32", v: 16 } }],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "r0" }, b: { op: "lit", sort: "u32", v: 0 } },
+            { op: "eq", a: { op: "result", name: "r1" }, b: { op: "lit", sort: "u32", v: 42 } },
+          ],
+        },
+        null,
+        2,
+      ),
+    );
+
+    const cliLeaky = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm-features", "relaxed-simd",
+      "--hex", hexPath,
+      "--func", "ret1_div",
+      "--spec", leakySpecPath,
+    ]);
+    assert.notEqual(cliLeaky.status, 0, "prove CLI must fail closed when only ret1 diverges across engines");
+    const leakyJson = JSON.parse(cliLeaky.stdout) as { ok: boolean; verdict?: string; code?: string };
+    assert.equal(leakyJson.ok, false);
+    assert.notEqual(leakyJson.verdict, "PROVED");
+
+    const cliSafe = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm-features", "relaxed-simd",
+      "--hex", hexPath,
+      "--func", "ret1_div",
+      "--spec", safeSpecPath,
+    ]);
+    assert.equal(cliSafe.status, 0, cliSafe.stdout + cliSafe.stderr);
+    const safeJson = JSON.parse(cliSafe.stdout) as { ok: boolean; verdict: string };
+    assert.equal(safeJson.ok, true);
+    assert.equal(safeJson.verdict, "PROVED");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("cooperative-thread trace (--workers) forwards --wasm-features wide-arithmetic to worker instantiation", () => {
+  // Minimal threads module importing shared env.memory (limits 0x03, min=1, max=1) with a worker
+  // `(param i32) -> (result i64 i64)` computing `i64.add128(0xffffffff_ffffffff, 0, tid, 0)`.
+  const importSec = section(2, [
+    0x01,
+    ...encodeStr("env"),
+    ...encodeStr("memory"),
+    0x02, // memory import
+    0x03, 0x01, 0x01, // shared, min=1, max=1
+  ]);
+  const typeSec = section(1, [0x01, 0x60, 0x01, I32, 0x02, I64, I64]);
+  const funcSec = section(3, [0x01, 0x00]);
+  const exportSec = section(7, [0x01, ...encodeStr("worker"), 0x00, 0x00]);
+  const body = [
+    0x00,             // 0 locals
+    0x42, 0x7f,       // i64.const -1 (0xffffffff_ffffffff)
+    0x42, 0x00,       // i64.const 0
+    0x20, 0x00,       // local.get 0 (tid: i32)
+    0xad,             // i64.extend_i32_u
+    0x42, 0x00,       // i64.const 0
+    0xfc, 19,         // i64.add128
+    0x0b,             // end
+  ];
+  const codeSec = section(10, [0x01, ...encodeU32Leb(body.length), ...body]);
+  const threadsMod = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec,
+    ...importSec,
+    ...funcSec,
+    ...exportSec,
+    ...codeSec,
+  ]);
+
+  const tmp = mkdtempSync(join(tmpdir(), "zl-wide-workers-"));
+  try {
+    const wasmPath = join(tmp, "wide_workers.wasm");
+    writeFileSync(wasmPath, threadsMod);
+
+    // Without --wasm-features wide-arithmetic -> must fail closed
+    const off = runCli(["trace", "--wasm", wasmPath, "--workers", "2", "--invoke", "worker", "--arg", "i32:1"]);
+    assert.equal(off.status, 1);
+
+    // With --wasm-features wide-arithmetic -> workers instantiate, validate, and execute cleanly
+    const on = runCli([
+      "trace", "--wasm", wasmPath,
+      "--workers", "2",
+      "--invoke", "worker",
+      "--arg", "i32:1",
+      "--wasm-features", "wide-arithmetic",
+    ]);
+    assert.equal(on.status, 0, on.stdout + on.stderr);
+    const out = JSON.parse(on.stdout) as {
+      ok: boolean;
+      status: string;
+      workers: { tid: number; status: string; values: { dec: string }[] }[];
+    };
+    assert.equal(out.ok, true);
+    assert.equal(out.status, "completed");
+    assert.equal(out.workers.length, 2);
+    // Both workers compute 0xffffffff_ffffffff + 1 = (0, 1)
+    for (let w = 0; w < 2; w++) {
+      assert.equal(out.workers[w]!.status, "returned");
+      assert.equal(out.workers[w]!.values[0]!.dec, "0");
+      assert.equal(out.workers[w]!.values[1]!.dec, "1");
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

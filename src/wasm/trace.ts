@@ -1328,6 +1328,7 @@ export function traceWasmThreadsModule(
     mainThreadNoWait: options.mainThreadNoWait,
     detectRaces: options.detectRaces,
     maxRaceShadowBytes: options.maxRaceShadowBytes,
+    features,
   });
   if (!res.ok) {
     return { ok: false, mode: "cooperative-threads", code: res.code, message: res.message };

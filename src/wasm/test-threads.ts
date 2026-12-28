@@ -363,6 +363,7 @@ export function runWasmThreadsDeterminismTest(
       mainThreadNoWait: options.mainThreadNoWait,
       detectRaces: options.detectRaces,
       maxRaceShadowBytes: options.maxRaceShadowBytes,
+      features,
     });
 
     if (!res.ok) {
@@ -626,6 +627,7 @@ export function runWasmThreadsDporTest(
       mainThreadNoWait: options.mainThreadNoWait,
       detectRaces: true,
       maxRaceShadowBytes: options.maxRaceShadowBytes,
+      features,
     },
     maxSchedules,
     memDump: options.memDump ?? null,

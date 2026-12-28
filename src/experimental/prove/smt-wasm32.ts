@@ -6029,45 +6029,58 @@ function emitWasmProofVcsImpl(
           if (!pushed.ok) return pushed;
         }
 
-        // 2b. return value divergence
-        if (ex.loc.kind === "returned" && ex.returned !== null) {
-          const rv = stackValBvExpr(ex.returned);
-          const retExprA = renameSmtSymbols(rv.expr, renameA);
-          const retExprB = renameSmtSymbols(rv.expr, renameB);
-          if (retExprA !== retExprB) {
-            const lines: string[] = [
-              ...sharedPrefixLines,
-              "(declare-const wdiv_ret_a " + rv.sort + ")",
-              "(declare-const wdiv_ret_b " + rv.sort + ")",
-              ...sharedAssertLines,
-              "(assert (= wdiv_ret_a " + retExprA + "))",
-              "(assert (= wdiv_ret_b " + retExprB + "))",
-              "(assert (not (= wdiv_ret_a wdiv_ret_b)))",
-              "(check-sat)",
-            ];
-            const pushed = pushDivQuery(
-              "vc_relaxed_div_" + segTag + "_return_" + String(i),
-              lines,
-              {
-                scope,
-                kind: "return",
-                branch: null,
-                returnSort: rv.sort,
-                retSymbolA: "wdiv_ret_a",
-                retSymbolB: "wdiv_ret_b",
-                memAddrSymbol: null,
-                memAddrSort: null,
-                memByteSymbolA: null,
-                memByteSymbolB: null,
-                paramSymbols: segParams,
-                choicesA,
-                choicesB,
-                extraWitnessDecls: extraLoads.decls,
-                extraWitnessAsserts: extraLoads.asserts,
-                extraWitnessInputs: extraLoads.inputs,
-              },
-            );
-            if (!pushed.ok) return pushed;
+        // 2b. return value divergence (check every return slot ret0..retN so multi-value
+        // functions cannot hide hardware-dependent divergence in ret1+)
+        if (ex.loc.kind === "returned") {
+          const retVals: StackVal[] =
+            ex.returnedValues !== undefined && ex.returnedValues !== null
+              ? ex.returnedValues
+              : ex.returned !== null
+                ? [ex.returned]
+                : [];
+          for (let ri = 0; ri < retVals.length; ri++) {
+            const rv = stackValBvExpr(retVals[ri] as StackVal);
+            const retExprA = renameSmtSymbols(rv.expr, renameA);
+            const retExprB = renameSmtSymbols(rv.expr, renameB);
+            if (retExprA !== retExprB) {
+              const lines: string[] = [
+                ...sharedPrefixLines,
+                "(declare-const wdiv_ret_a " + rv.sort + ")",
+                "(declare-const wdiv_ret_b " + rv.sort + ")",
+                ...sharedAssertLines,
+                "(assert (= wdiv_ret_a " + retExprA + "))",
+                "(assert (= wdiv_ret_b " + retExprB + "))",
+                "(assert (not (= wdiv_ret_a wdiv_ret_b)))",
+                "(check-sat)",
+              ];
+              const qName =
+                ri === 0
+                  ? "vc_relaxed_div_" + segTag + "_return_" + String(i)
+                  : "vc_relaxed_div_" + segTag + "_return_" + String(i) + "_ret" + String(ri);
+              const pushed = pushDivQuery(
+                qName,
+                lines,
+                {
+                  scope,
+                  kind: "return",
+                  branch: null,
+                  returnSort: rv.sort,
+                  retSymbolA: "wdiv_ret_a",
+                  retSymbolB: "wdiv_ret_b",
+                  memAddrSymbol: null,
+                  memAddrSort: null,
+                  memByteSymbolA: null,
+                  memByteSymbolB: null,
+                  paramSymbols: segParams,
+                  choicesA,
+                  choicesB,
+                  extraWitnessDecls: extraLoads.decls,
+                  extraWitnessAsserts: extraLoads.asserts,
+                  extraWitnessInputs: extraLoads.inputs,
+                },
+              );
+              if (!pushed.ok) return pushed;
+            }
           }
         }
 
