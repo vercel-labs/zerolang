@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "tap-arm64/assert_in_range_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:92c1dc7fc04ec912403cf1b9c05c43b4cd2072b705baa6234fe1d96c5dddab71",
+    "aarch64/proof-card.md": "sha256:e1ae1ec2e7d367dab349b37d3cd8c69275773c4b97caf260561eea03d8416b16",
+    "contract.json": "sha256:eb34e06d4dd941098e8834c2d029cb07b3086749d5449baf792b6c04326f1f56",
+    "intent.md": "sha256:31f8b645bfcdeb6e518ed7f72aca3626969349363bb2c0f153b3953a49285180",
+    "src/aarch64/assert_in_range_u64.hex": "sha256:e1649ad06d4139a04654da1ded234a3dc68b6c4b18c5f8e071e59f5a3776b427",
+    "tests/public.json": "sha256:c5cccf50b2c6fbe27a89cff0168575113c0f9b11a99fb916fdb132415ba2efbd"
+  },
+  "bundle_digest": "sha256:cd1969811678821b3810fd520f9bb3cd5ce727add85c6377ce2b4bc9f732b874",
+  "tests_digest": "sha256:0913a5c99b3d4253c46f926e63d07d73fa9c6d1322352f57e7b399fd2bbdf5f8"
+}

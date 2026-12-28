@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_A",
+      "params": {
+        "cp": 65
+      },
+      "returns": {
+        "units": 1
+      }
+    },
+    {
+      "name": "max_pre_surr",
+      "params": {
+        "cp": 55295
+      },
+      "returns": {
+        "units": 1
+      }
+    },
+    {
+      "name": "surrogate_d800",
+      "params": {
+        "cp": 55296
+      },
+      "returns": {
+        "units": 0
+      }
+    },
+    {
+      "name": "bmp_max_ffff",
+      "params": {
+        "cp": 65535
+      },
+      "returns": {
+        "units": 1
+      }
+    },
+    {
+      "name": "emoji_1f600",
+      "params": {
+        "cp": 128512
+      },
+      "returns": {
+        "units": 2
+      }
+    },
+    {
+      "name": "max_10ffff",
+      "params": {
+        "cp": 1114111
+      },
+      "returns": {
+        "units": 2
+      }
+    },
+    {
+      "name": "above_110000",
+      "params": {
+        "cp": 1114112
+      },
+      "returns": {
+        "units": 0
+      }
+    }
+  ]
+}

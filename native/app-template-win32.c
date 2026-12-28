@@ -1,18 +1,23 @@
 /*
- * zerolang Windows x86-64 (win32-x86_64) `host-abi-app-v1` host runtime template.
+ * zerolang Windows x86-64 (win32-x86_64) `host-abi-app-v1` interactive host runtime template.
  *
  * Strictly zero third-party dependencies: standard Win32 API only
- * (kernel32.lib, user32.lib, gdi32.lib).
+ * (kernel32.lib, user32.lib, gdi32.lib; dwmapi.dll and comdlg32.dll loaded via
+ * `LOAD_LIBRARY_SEARCH_SYSTEM32` after `SetDefaultDllDirectories`).
  * - Executes ONLY an embedded PE section payload (`.zlpay`) whose SHA-256 matches the
  *   pinned 32-byte `.zlpin` section. No `--payload` external file execution.
  * - Runs the EXACT SAME OS-free SysV x86-64 guest core bytes as Linux by bridging SysV
  *   guest registers (`rdi, rsi, rdx, rcx`) <-> Win64 host calls across an isolated
  *   192 KiB guest stack <-> 1 MiB host stack trampoline with safe normal return.
  * - Enforces single fixed `xplat-gui-v1` virtual layout with `PAGE_NOACCESS` guard pages,
- *   W^X `VirtualProtect` (`PAGE_EXECUTE_READ` / `PAGE_READONLY`), RO `HostContext` (256 B,
- *   `HostAppInfo` at `+64`), Per-Monitor DPI v2, high-res waitable timers with immediate
- *   `audio_ready`/`input_ready` checks, live `g_allocs[]` table (`<= 64 MiB`), and atomic
- *   save files checking `FlushFileBuffers` + `CloseHandle` before `MoveFileExW`.
+ *   W^X `VirtualProtect` (`PAGE_EXECUTE_READ` / `PAGE_READONLY`), RO `HostContext` (4 KiB,
+ *   `HostAppInfo` at `+64`), Per-Monitor DPI v2, dedicated Win32 UI thread (`CreateWindowExW`,
+ *   immersive dark titlebar, `StretchDIBits` presentation, full keyboard/mouse/resize/close
+ *   input ring), high-res waitable timers + condition variable wakeups with immediate
+ *   `audio_ready`/`input_ready`/`close_req` checks, overflow-safe Null Audio Sink, brokered
+ *   open/save file dialogs with checked atomic `FlushFileBuffers` + `CloseHandle` +
+ *   `MoveFileExW`, live `g_allocs[]` table (`<= 64 MiB`), non-wrapping handle retirement,
+ *   and strict guest-memory bounds validation on every host call pointer argument.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -24,23 +29,89 @@
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+#ifndef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+#define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((HANDLE)(intptr_t)-4)
+#endif
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 
-#define ZL_PAGE_SIZE        4096ULL
-#define ZL_THUNKS_BYTES     4096ULL
-#define ZL_CORE_MAX_BYTES   0x40000ULL   /* 256 KiB */
-#define ZL_RODATA_MAX_BYTES 0x100000ULL  /* 1 MiB */
-#define ZL_SCRATCH_BYTES    0x10000ULL   /* 64 KiB, the length the verifier substitutes for HostContext+48 */
-#define ZL_GUEST_STACK_SIZE (192ULL * 1024ULL)
-#define ZL_HOST_STACK_SIZE  (1024ULL * 1024ULL)
-#define ZL_MAX_SLOTS        47
-#define ZL_ALLOC_CAP        128
-#define ZL_ALLOC_BUDGET     (64ULL * 1024ULL * 1024ULL)
-#define ZL_HANDLE_CAP       64
-#define ZL_PAYLOAD_HDR_SIZE 72ULL
+#define ZL_PAGE_SIZE         4096ULL
+#define ZL_THUNKS_BYTES      4096ULL
+#define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
+#define ZL_RODATA_MAX_BYTES  0x100000ULL  /* 1 MiB */
+#define ZL_SCRATCH_BYTES     0x10000ULL   /* 64 KiB, the length the verifier substitutes for HostContext+48 */
+#define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
+#define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)
+#define ZL_MAX_SLOTS         47
+#define ZL_ALLOC_CAP         128
+#define ZL_ALLOC_BUDGET      (64ULL * 1024ULL * 1024ULL)
+#define ZL_HANDLE_CAP        256
+#define ZL_INPUT_CAP         256U
+#define ZL_IO_MAX_BYTES      (16ULL * 1024ULL * 1024ULL)
+#define ZL_MAX_TITLE_BYTES   256U
+#define ZL_PAYLOAD_HDR_SIZE  72ULL
 #define ZL_PAYLOAD_MAX_BYTES (ZL_PAYLOAD_HDR_SIZE + ZL_CORE_MAX_BYTES + ZL_RODATA_MAX_BYTES)
-#define ZL_PAYLOAD_FLAG_FTZ 1U
+#define ZL_PAYLOAD_FLAG_FTZ  1U
 
-#define ZL_MAX_FB_BYTES     (64ULL * 1024ULL * 1024ULL)
+#define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
+
+/* Portable negative errno codes matching `app-template-macos.m` & `app-template-linux.c`. */
+#define ZL_ERR_EPERM         (-1LL)
+#define ZL_ERR_EIO           (-5LL)
+#define ZL_ERR_EBADF         (-9LL)
+#define ZL_ERR_ENOMEM        (-12LL)
+#define ZL_ERR_EFAULT        (-14LL)
+#define ZL_ERR_EINVAL        (-22LL)
+#define ZL_ERR_EMFILE        (-24LL)
+#define ZL_ERR_ENOSYS        (-38LL)
+#define ZL_ERR_ECANCELED     (-125LL)
+
+/* Window / sub-op / state / present / input / audio / timer constants (`src/xplat/app-v1.ts`). */
+#define ZL_WIN_FLAG_RESIZABLE   (1U << 0)
+#define ZL_WIN_FLAG_FULLSCREEN  (1U << 1)
+#define ZL_WIN_FLAG_ALL         (ZL_WIN_FLAG_RESIZABLE | ZL_WIN_FLAG_FULLSCREEN)
+
+#define ZL_SUBOP_CURSOR_SHAPE   (1U << 0)
+#define ZL_SUBOP_FULLSCREEN     (1U << 1)
+#define ZL_SUBOP_CURSOR_LOCK    (1U << 2)
+#define ZL_SUBOP_CLOSE_ACK      (1U << 3)
+#define ZL_SUBOP_ALL            0x0fU
+
+#define ZL_STATE_FOCUSED        (1U << 0)
+#define ZL_STATE_MINIMIZED      (1U << 1)
+#define ZL_STATE_FULLSCREEN     (1U << 2)
+#define ZL_STATE_RESIZED        (1U << 3)
+#define ZL_STATE_CLOSE_REQ      (1U << 4)
+#define ZL_STATE_OCCLUDED       (1U << 5)
+#define ZL_STATE_OVERFLOW       (1U << 6)
+
+#define ZL_PRESENT_WAIT_VSYNC   (1U << 0)
+#define ZL_PRESENT_SCALE_INT    (1U << 2)
+#define ZL_PRESENT_ALL_MASK     0x1fU
+
+#define ZL_INPUT_KEY_DOWN       1U
+#define ZL_INPUT_KEY_UP         2U
+#define ZL_INPUT_MOUSE_MOVE     4U
+#define ZL_INPUT_MOUSE_MOVE_REL 5U
+#define ZL_INPUT_MOUSE_BUTTON   6U
+#define ZL_INPUT_MOUSE_WHEEL    7U
+#define ZL_INPUT_WIN_RESIZE     8U
+#define ZL_INPUT_WIN_CLOSE      9U
+#define ZL_INPUT_WIN_FOCUS      10U
+#define ZL_MOD_SHIFT            (1U << 0)
+#define ZL_MOD_CTRL             (1U << 1)
+#define ZL_MOD_ALT              (1U << 2)
+#define ZL_MOD_META             (1U << 3)
+#define ZL_MOD_REPEAT           (1U << 4)
+#define ZL_MOD_LOST             (1U << 5)
+
+#define ZL_AUDIO_FMT_S16_LE     1U
+#define ZL_AUDIO_FMT_F32_LE     2U
+#define ZL_AUDIO_NO_DEVICE      (1U << 0)
 
 /* Shared `app-v1` timer bits (`native/app-template-macos.m`): request bits and reason bits
  * are separate masks, so a request for input is not the same value as an input wake reason. */
@@ -57,6 +128,14 @@
 #define ZL_HTAG_AUDIO       6U
 #define ZL_HTAG_SAVE_FILE   9U
 
+/* Dedicated UI thread control messages. */
+#define WM_ZL_CREATE_WIN    (WM_APP + 1)
+#define WM_ZL_DESTROY_WIN   (WM_APP + 2)
+#define WM_ZL_PRESENT       (WM_APP + 3)
+#define WM_ZL_SET_TITLE     (WM_APP + 4)
+#define WM_ZL_SET_MODE      (WM_APP + 5)
+#define WM_ZL_DIALOG        (WM_APP + 6)
+
 #pragma pack(push, 1)
 typedef struct {
     char magic[8];
@@ -70,7 +149,108 @@ typedef struct {
     uint32_t reserved;
     uint8_t body_sha256[32];
 } ZLPayloadHeader;
+
+typedef struct {
+    uint32_t w;
+    uint32_t h;
+    uint32_t flags;
+    uint32_t min_w;
+    uint32_t min_h;
+    uint32_t max_w;
+    uint32_t max_h;
+    uint32_t reserved[5];
+} ZLWinDesc;
+
+typedef struct {
+    uint32_t fb_w_px;
+    uint32_t fb_h_px;
+    uint32_t logical_w;
+    uint32_t logical_h;
+    uint32_t scale_num;
+    uint32_t refresh_mHz;
+    uint32_t state_flags;
+    uint32_t win_gen;
+    uint32_t last_submitted_id;
+    uint32_t last_presented_id;
+    uint32_t dropped_frames;
+    uint32_t reserved0;
+    uint64_t last_present_ns;
+    uint32_t vblank_period_ns;
+    uint32_t reserved1;
+    uint8_t  key_bitmap[32];
+} ZLWinInfo;
+
+typedef struct {
+    uint32_t w;
+    uint32_t h;
+    uint32_t stride;
+    uint32_t flags;
+    uint32_t dmg_x;
+    uint32_t dmg_y;
+    uint32_t dmg_w;
+    uint32_t dmg_h;
+} ZLPresentDesc;
+
+typedef struct {
+    uint16_t kind;
+    uint16_t mods;
+    uint32_t code;
+    uint64_t timestamp_ns;
+    uint8_t  payload[16];
+} ZLInputEvent;
+
+typedef struct {
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t fmt;
+    uint32_t buf_frames;
+    uint32_t flags;
+    uint32_t reserved;
+} ZLAudioDesc;
+
+typedef struct {
+    uint32_t queued_frames;
+    uint32_t cap_and_flags;
+    uint32_t underruns;
+    uint32_t sample_rate;
+    uint64_t played_frames;
+    uint64_t device_latency_ns;
+} ZLAudioStatus;
 #pragma pack(pop)
+
+/* Minimal local OPENFILENAMEW definition so comdlg32.dll is loaded strictly from System32. */
+typedef struct {
+    DWORD        lStructSize;
+    HWND         hwndOwner;
+    HINSTANCE    hInstance;
+    LPCWSTR      lpstrFilter;
+    LPWSTR       lpstrCustomFilter;
+    DWORD        nMaxCustFilter;
+    DWORD        nFilterIndex;
+    LPWSTR       lpstrFile;
+    DWORD        nMaxFile;
+    LPWSTR       lpstrFileTitle;
+    DWORD        nMaxFileTitle;
+    LPCWSTR      lpstrInitialDir;
+    LPCWSTR      lpstrTitle;
+    DWORD        Flags;
+    WORD         nFileOffset;
+    WORD         nFileExtension;
+    LPCWSTR      lpstrDefExt;
+    LPARAM       lCustData;
+    void        *lpfnHook;
+    LPCWSTR      lpTemplateName;
+    void        *pvReserved;
+    DWORD        dwReserved;
+    DWORD        FlagsEx;
+} ZLOpenFileNameW;
+
+typedef BOOL (WINAPI *PFN_GetOpenFileNameW)(ZLOpenFileNameW *);
+typedef BOOL (WINAPI *PFN_GetSaveFileNameW)(ZLOpenFileNameW *);
+typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+typedef UINT (WINAPI *PFN_GetDpiForWindow)(HWND);
+typedef BOOL (WINAPI *PFN_SetProcessDpiAwarenessContext)(HANDLE);
+typedef BOOL (WINAPI *PFN_SetDefaultDllDirectories)(DWORD);
 
 typedef struct {
     uint64_t base;
@@ -80,6 +260,7 @@ typedef struct {
 
 typedef struct {
     int used;
+    int retired;
     uint32_t tag;
     uint32_t gen;
     HANDLE hfile;
@@ -90,9 +271,37 @@ typedef struct {
     uint32_t win_h;
     uint32_t audio_cap_frames;
     uint32_t audio_queued_frames;
+    uint32_t audio_bytes_per_frame;
     uint32_t audio_rate;
+    uint32_t audio_underruns;
+    uint64_t audio_played_frames;
     uint64_t audio_last_ns;
 } ZLHandle;
+
+typedef struct {
+    uint32_t w;
+    uint32_t h;
+    uint32_t flags;
+    wchar_t title[ZL_MAX_TITLE_BYTES + 1];
+    HWND out_hwnd;
+    uint32_t out_fb_w;
+    uint32_t out_fb_h;
+    uint32_t out_scale_num;
+    uint32_t out_refresh_mhz;
+    int out_fullscreen;
+} ZLWinCreateReq;
+
+typedef struct {
+    int is_save;
+    wchar_t path[MAX_PATH];
+    int accepted;
+} ZLDialogReq;
+
+typedef struct {
+    uint32_t op;
+    uint32_t val;
+    int ok;
+} ZLModeReq;
 
 /* Embedded pinned payload sections (non-zero sentinels ensure initialized PE data on disk;
  * `volatile` prevents -O2 from constant-folding patched section bytes). */
@@ -199,11 +408,52 @@ static int is_unpinned32(const uint8_t a[32]) {
 uint64_t g_host_stack_top = 0;
 uint64_t g_saved_host_rsp = 0;
 static uint64_t g_slot_mask = 0;
+static uint32_t g_sub_op_mask = 0;
 static LARGE_INTEGER g_qpc_freq;
+
+/* Mapped guest address bounds for strict pointer validation before host dereference. */
+static uint64_t g_rodata_base = 0;
+static uint64_t g_rodata_len = 0;
+static uint64_t g_scratch_base = 0;
+static uint64_t g_gstack_base = 0;
+static uint64_t g_ctx_base = 0;
+
 static ZLAllocRec g_allocs[ZL_ALLOC_CAP];
 static uint64_t g_alloc_bytes = 0;
 static ZLHandle g_handles[ZL_HANDLE_CAP];
+
+static CRITICAL_SECTION g_lock;
+static CONDITION_VARIABLE g_wake_cv;
+
+/* Dedicated UI thread & window / presentation / input state (protected by g_lock). */
+static HANDLE g_ui_thread = NULL;
+static DWORD g_ui_tid = 0;
+static HWND g_ui_ctrl_hwnd = NULL;
+static HANDLE g_ui_ready_evt = NULL;
+static HWND g_win_hwnd = NULL;
+static int g_win_open = 0;
+static int g_audio_open = 0;
+static uint32_t g_win_logical_w = 0, g_win_logical_h = 0;
+static uint32_t g_win_fb_w = 0, g_win_fb_h = 0;
+static uint32_t g_win_scale_num = 1000U;
+static uint32_t g_win_refresh_mhz = 60000U;
+static uint32_t g_win_state_flags = ZL_STATE_FOCUSED;
+static uint32_t g_win_submitted_id = 0;
+static uint32_t g_win_presented_id = 0;
+static uint32_t g_win_dropped_frames = 0;
+static uint64_t g_win_last_present_ns = 0;
+static uint8_t  g_key_bitmap[32];
+static ZLInputEvent g_input_ring[ZL_INPUT_CAP];
+static uint32_t g_input_head = 0, g_input_count = 0;
 static int g_input_queued = 0;
+
+static uint8_t *g_stage_pixels = NULL;
+static uint32_t g_stage_w = 0, g_stage_h = 0, g_stage_stride = 0, g_stage_flags = 0;
+static uint32_t g_stage_sid = 0;
+static size_t   g_stage_cap = 0;
+static WINDOWPLACEMENT g_saved_wp;
+static DWORD g_saved_style = 0;
+static uint32_t g_save_seq = 0;
 
 static uint64_t mono_ns(void) {
     LARGE_INTEGER c;
@@ -213,29 +463,96 @@ static uint64_t mono_ns(void) {
     return sec * 1000000000ULL + (rem * 1000000000ULL) / (uint64_t)g_qpc_freq.QuadPart;
 }
 
-static ZLHandle *resolve_handle(uint32_t h, uint32_t expect_tag) {
+/* ---- Strict guest memory range validation ---- */
+static int range_in(uint64_t addr, uint64_t len, uint64_t base, uint64_t size) {
+    if (size == 0 || addr < base) return 0;
+    if (addr > UINT64_MAX - len) return 0;
+    return (addr - base) <= size && len <= (size - (addr - base));
+}
+
+static int guest_range_writable(uint64_t addr, uint64_t len) {
+    if (len == 0) return 1;
+    if (addr == 0 || addr > UINT64_MAX - len) return 0;
+    if (range_in(addr, len, g_scratch_base, ZL_SCRATCH_BYTES)) return 1;
+    if (range_in(addr, len, g_gstack_base, ZL_GUEST_STACK_SIZE)) return 1;
+    for (int i = 0; i < ZL_ALLOC_CAP; i++) {
+        if (g_allocs[i].live && range_in(addr, len, g_allocs[i].base, g_allocs[i].len)) return 1;
+    }
+    return 0;
+}
+
+static int guest_range_readable(uint64_t addr, uint64_t len) {
+    if (guest_range_writable(addr, len)) return 1;
+    if (len > 0 && range_in(addr, len, g_rodata_base, g_rodata_len)) return 1;
+    if (len > 0 && range_in(addr, len, g_ctx_base, 128ULL)) return 1;
+    return 0;
+}
+
+/* ---- Handle table with non-wrapping generation retirement ---- */
+static ZLHandle *resolve_handle(uint64_t raw_h, uint32_t expect_tag) {
+    if ((raw_h & 0xffffffff00000000ULL) != 0) return NULL;
+    uint32_t h = (uint32_t)raw_h;
     uint32_t idx = h & 0xffffU;
     uint32_t gen = (h >> 16) & 0xffU;
     uint32_t tag = (h >> 24) & 0x7fU;
-    if (idx >= ZL_HANDLE_CAP) return NULL;
+    if (idx >= ZL_HANDLE_CAP || gen == 0) return NULL;
     ZLHandle *s = &g_handles[idx];
-    if (!s->used || s->gen != gen || s->tag != tag) return NULL;
+    if (!s->used || s->retired || s->gen != gen || s->tag != tag) return NULL;
     if (expect_tag != 0 && s->tag != expect_tag) return NULL;
     return s;
 }
 
+static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
+    for (uint32_t i = 3U; i < ZL_HANDLE_CAP; i++) {
+        ZLHandle *s = &g_handles[i];
+        if (!s->used && !s->retired) {
+            uint32_t next_gen = s->gen + 1U;
+            if (next_gen > 255U) {
+                s->retired = 1;
+                continue;
+            }
+            memset(s, 0, sizeof(*s));
+            s->used = 1;
+            s->tag = tag;
+            s->gen = next_gen;
+            if (out_slot) *out_slot = s;
+            uint32_t packed = ((tag & 0x7fU) << 24) | ((next_gen & 0xffU) << 16) | (i & 0xffffU);
+            return (int64_t)(uint64_t)packed;
+        }
+    }
+    return ZL_ERR_EMFILE;
+}
+
+static void retire_handle_slot(ZLHandle *s) {
+    uint32_t gen = s->gen;
+    int retired = (gen >= 255U) ? 1 : 0;
+    memset(s, 0, sizeof(*s));
+    s->gen = gen;
+    s->retired = retired;
+}
+
+/* ---- Overflow-safe Null Audio Sink drain ---- */
 static void drain_audio(ZLHandle *a, uint64_t now_ns) {
     if (!a || !a->used || a->tag != ZL_HTAG_AUDIO || a->audio_rate == 0) return;
     if (now_ns <= a->audio_last_ns) return;
-    uint64_t drained = ((now_ns - a->audio_last_ns) * (uint64_t)a->audio_rate) / 1000000000ULL;
+    uint64_t dt_ns = now_ns - a->audio_last_ns;
+    uint64_t rate = (uint64_t)a->audio_rate;
+    uint64_t whole_s = dt_ns / 1000000000ULL;
+    uint64_t rem_ns  = dt_ns % 1000000000ULL;
+    uint64_t drained = (whole_s > (uint64_t)a->audio_queued_frames)
+        ? (uint64_t)a->audio_queued_frames
+        : (whole_s * rate + (rem_ns * rate) / 1000000000ULL);
     if (drained > 0) {
-        a->audio_queued_frames = (drained >= a->audio_queued_frames)
-            ? 0U : (uint32_t)(a->audio_queued_frames - drained);
+        uint32_t take = (drained >= (uint64_t)a->audio_queued_frames)
+            ? a->audio_queued_frames
+            : (uint32_t)drained;
+        a->audio_queued_frames -= take;
+        a->audio_played_frames += (uint64_t)take;
         a->audio_last_ns = now_ns;
     }
 }
 
-static int any_audio_ready(uint64_t now_ns) {
+static int any_audio_ready_locked(uint64_t now_ns) {
     for (int i = 0; i < ZL_HANDLE_CAP; i++) {
         if (g_handles[i].used && g_handles[i].tag == ZL_HTAG_AUDIO) {
             drain_audio(&g_handles[i], now_ns);
@@ -247,9 +564,440 @@ static int any_audio_ready(uint64_t now_ns) {
     return 0;
 }
 
+/* ---- Input ring helper (caller holds g_lock) ---- */
+static void push_input_locked(uint16_t kind, uint16_t mods, uint32_t code, const void *payload, size_t plen) {
+    if (g_input_count >= ZL_INPUT_CAP) {
+        g_win_state_flags |= ZL_STATE_OVERFLOW;
+        return;
+    }
+    uint32_t tail = (g_input_head + g_input_count) % ZL_INPUT_CAP;
+    ZLInputEvent *ev = &g_input_ring[tail];
+    memset(ev, 0, sizeof(*ev));
+    ev->kind = kind;
+    ev->mods = mods;
+    ev->code = code;
+    ev->timestamp_ns = mono_ns();
+    if (payload && plen > 0) {
+        memcpy(ev->payload, payload, plen > 16U ? 16U : plen);
+    }
+    g_input_count++;
+    g_input_queued = 1;
+    WakeAllConditionVariable(&g_wake_cv);
+}
+
+static uint16_t current_mods(void) {
+    uint16_t m = 0;
+    if (GetKeyState(VK_SHIFT) & 0x8000) m |= ZL_MOD_SHIFT;
+    if (GetKeyState(VK_CONTROL) & 0x8000) m |= ZL_MOD_CTRL;
+    if (GetKeyState(VK_MENU) & 0x8000) m |= ZL_MOD_ALT;
+    if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) m |= ZL_MOD_META;
+    return m;
+}
+
+/* Maps Win32 virtual-key + lParam (scancode/extended bit) to USB HID Usage Page 0x07 (0..255). */
+static uint32_t win32_vk_to_hid(WPARAM vk, LPARAM lParam) {
+    if (vk >= 'A' && vk <= 'Z') return (uint32_t)(0x04U + (vk - 'A'));
+    if (vk >= '1' && vk <= '9') return (uint32_t)(0x1EU + (vk - '1'));
+    if (vk == '0') return 0x27U;
+    if (vk >= VK_F1 && vk <= VK_F12) return (uint32_t)(0x3AU + (vk - VK_F1));
+    if (vk >= VK_NUMPAD1 && vk <= VK_NUMPAD9) return (uint32_t)(0x59U + (vk - VK_NUMPAD1));
+    int ext = ((lParam & (1L << 24)) != 0);
+    switch (vk) {
+    case VK_RETURN:     return ext ? 0x58U : 0x28U;
+    case VK_ESCAPE:     return 0x29U;
+    case VK_BACK:       return 0x2AU;
+    case VK_TAB:        return 0x2BU;
+    case VK_SPACE:      return 0x2CU;
+    case VK_OEM_MINUS:  return 0x2DU;
+    case VK_OEM_PLUS:   return 0x2EU;
+    case VK_OEM_4:      return 0x2FU; /* [ */
+    case VK_OEM_6:      return 0x30U; /* ] */
+    case VK_OEM_5:      return 0x31U; /* \ */
+    case VK_OEM_1:      return 0x33U; /* ; */
+    case VK_OEM_7:      return 0x34U; /* ' */
+    case VK_OEM_3:      return 0x35U; /* ` */
+    case VK_OEM_COMMA:  return 0x36U;
+    case VK_OEM_PERIOD: return 0x37U;
+    case VK_OEM_2:      return 0x38U; /* / */
+    case VK_CAPITAL:    return 0x39U;
+    case VK_SNAPSHOT:   return 0x46U;
+    case VK_SCROLL:     return 0x47U;
+    case VK_PAUSE:      return 0x48U;
+    case VK_INSERT:     return 0x49U;
+    case VK_HOME:       return 0x4AU;
+    case VK_PRIOR:      return 0x4BU; /* Page Up */
+    case VK_DELETE:     return 0x4CU;
+    case VK_END:        return 0x4DU;
+    case VK_NEXT:       return 0x4EU; /* Page Down */
+    case VK_RIGHT:      return 0x4FU;
+    case VK_LEFT:       return 0x50U;
+    case VK_DOWN:       return 0x51U;
+    case VK_UP:         return 0x52U;
+    case VK_NUMLOCK:    return 0x53U;
+    case VK_DIVIDE:     return 0x54U;
+    case VK_MULTIPLY:   return 0x55U;
+    case VK_SUBTRACT:   return 0x56U;
+    case VK_ADD:        return 0x57U;
+    case VK_NUMPAD0:    return 0x62U;
+    case VK_DECIMAL:    return 0x63U;
+    case VK_CONTROL:    return ext ? 0xE4U : 0xE0U;
+    case VK_LCONTROL:   return 0xE0U;
+    case VK_RCONTROL:   return 0xE4U;
+    case VK_SHIFT: {
+        UINT sc = (UINT)((lParam >> 16) & 0xffU);
+        return MapVirtualKeyW(sc, 3 /* MAPVK_VSC_TO_VK_EX */) == VK_RSHIFT ? 0xE5U : 0xE1U;
+    }
+    case VK_LSHIFT:     return 0xE1U;
+    case VK_RSHIFT:     return 0xE5U;
+    case VK_MENU:       return ext ? 0xE6U : 0xE2U;
+    case VK_LMENU:      return 0xE2U;
+    case VK_RMENU:      return 0xE6U;
+    case VK_LWIN:       return 0xE3U;
+    case VK_RWIN:       return 0xE7U;
+    default:            return 0U;
+    }
+}
+
+/* ---- Dedicated Win32 UI thread ---- */
+static void apply_dark_titlebar(HWND hwnd) {
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    PFN_DwmSetWindowAttribute pDwm = (PFN_DwmSetWindowAttribute)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (pDwm) {
+        BOOL dark = TRUE;
+        pDwm(hwnd, 20U /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    }
+    FreeLibrary(dwm);
+}
+
+static uint32_t query_window_dpi_scale(HWND hwnd) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        PFN_GetDpiForWindow pDpi = (PFN_GetDpiForWindow)(void *)GetProcAddress(u32, "GetDpiForWindow");
+        if (pDpi && hwnd) {
+            UINT dpi = pDpi(hwnd);
+            if (dpi >= 48U && dpi <= 960U) {
+                return (uint32_t)((dpi * 1000U + 48U) / 96U);
+            }
+        }
+    }
+    return 1000U;
+}
+
+static uint32_t query_refresh_mhz(void) {
+    DEVMODEW dm;
+    memset(&dm, 0, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 0) {
+        return (uint32_t)dm.dmDisplayFrequency * 1000U;
+    }
+    return 60000U;
+}
+
+static LRESULT CALLBACK zl_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int cw = rc.right - rc.left;
+        int ch = rc.bottom - rc.top;
+        EnterCriticalSection(&g_lock);
+        if (g_stage_pixels && g_stage_w > 0 && g_stage_h > 0 && cw > 0 && ch > 0) {
+            BITMAPINFO bmi;
+            memset(&bmi, 0, sizeof(bmi));
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = (LONG)(g_stage_stride / 4U);
+            bmi.bmiHeader.biHeight = -(LONG)g_stage_h; /* top-down BGRA8 */
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            SetStretchBltMode(hdc, (g_stage_flags & ZL_PRESENT_SCALE_INT) ? COLORONCOLOR : HALFTONE);
+            StretchDIBits(hdc, 0, 0, cw, ch, 0, 0, (int)g_stage_w, (int)g_stage_h,
+                          g_stage_pixels, &bmi, DIB_RGB_COLORS, SRCCOPY);
+            g_win_presented_id = g_stage_sid;
+            g_win_last_present_ns = mono_ns();
+        }
+        LeaveCriticalSection(&g_lock);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SIZE: {
+        uint32_t nw = (uint32_t)LOWORD(lParam);
+        uint32_t nh = (uint32_t)HIWORD(lParam);
+        uint32_t sc = query_window_dpi_scale(hwnd);
+        EnterCriticalSection(&g_lock);
+        g_win_fb_w = nw;
+        g_win_fb_h = nh;
+        g_win_scale_num = sc;
+        g_win_logical_w = (nw * 1000U) / (sc ? sc : 1000U);
+        g_win_logical_h = (nh * 1000U) / (sc ? sc : 1000U);
+        if (wParam == SIZE_MINIMIZED) g_win_state_flags |= ZL_STATE_MINIMIZED;
+        else g_win_state_flags &= ~ZL_STATE_MINIMIZED;
+        g_win_state_flags |= ZL_STATE_RESIZED;
+        uint32_t p[4] = { nw, nh, sc, 0U };
+        push_input_locked(ZL_INPUT_WIN_RESIZE, 0U, 0U, p, sizeof(p));
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    case WM_CLOSE: {
+        EnterCriticalSection(&g_lock);
+        g_win_state_flags |= ZL_STATE_CLOSE_REQ;
+        push_input_locked(ZL_INPUT_WIN_CLOSE, 0U, 0U, NULL, 0U);
+        LeaveCriticalSection(&g_lock);
+        return 0; /* Guest acknowledges close via host_win_destroy or host_exit. */
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+        uint32_t focused = (msg == WM_SETFOCUS) ? 1U : 0U;
+        EnterCriticalSection(&g_lock);
+        if (focused) {
+            g_win_state_flags |= ZL_STATE_FOCUSED;
+        } else {
+            g_win_state_flags &= ~ZL_STATE_FOCUSED;
+            memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+        }
+        push_input_locked(ZL_INPUT_WIN_FOCUS, 0U, focused, NULL, 0U);
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP: {
+        int down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+        uint32_t hid = win32_vk_to_hid(wParam, lParam);
+        uint16_t mods = current_mods();
+        if (down && (lParam & (1L << 30))) mods |= ZL_MOD_REPEAT;
+        EnterCriticalSection(&g_lock);
+        if (hid > 0U && hid < 256U) {
+            if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1U << (hid & 7U));
+            else g_key_bitmap[hid >> 3] &= (uint8_t)~(1U << (hid & 7U));
+        }
+        push_input_locked(down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP, mods, hid, NULL, 0U);
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        int32_t xy[2] = { (int32_t)(short)LOWORD(lParam), (int32_t)(short)HIWORD(lParam) };
+        EnterCriticalSection(&g_lock);
+        push_input_locked(ZL_INPUT_MOUSE_MOVE, current_mods(), 0U, xy, sizeof(xy));
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP:
+    case WM_MBUTTONDOWN: case WM_MBUTTONUP: {
+        uint32_t btn = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) ? 0U
+                     : (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) ? 1U : 2U;
+        uint32_t down = (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN) ? 1U : 0U;
+        int32_t p[3] = { (int32_t)(short)LOWORD(lParam), (int32_t)(short)HIWORD(lParam), (int32_t)down };
+        EnterCriticalSection(&g_lock);
+        push_input_locked(ZL_INPUT_MOUSE_BUTTON, current_mods(), btn, p, sizeof(p));
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        int32_t dy = (int32_t)(short)HIWORD(wParam);
+        int32_t p[2] = { 0, dy };
+        EnterCriticalSection(&g_lock);
+        push_input_locked(ZL_INPUT_MOUSE_WHEEL, current_mods(), 0U, p, sizeof(p));
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    default:
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+static LRESULT CALLBACK zl_ctrl_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_ZL_CREATE_WIN: {
+        ZLWinCreateReq *req = (ZLWinCreateReq *)(uintptr_t)lParam;
+        DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        if (req->flags & ZL_WIN_FLAG_RESIZABLE) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+        RECT rc = { 0, 0, (LONG)req->w, (LONG)req->h };
+        AdjustWindowRectEx(&rc, style, FALSE, 0);
+        HWND w = CreateWindowExW(
+            0, L"ZerolangAppWindow", req->title, style,
+            CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+            NULL, NULL, GetModuleHandleW(NULL), NULL);
+        if (w) {
+            apply_dark_titlebar(w);
+            if (req->flags & ZL_WIN_FLAG_FULLSCREEN) {
+                g_saved_wp.length = sizeof(g_saved_wp);
+                GetWindowPlacement(w, &g_saved_wp);
+                g_saved_style = (DWORD)GetWindowLongPtrW(w, GWL_STYLE);
+                MONITORINFO mi;
+                memset(&mi, 0, sizeof(mi));
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+                    SetWindowLongPtrW(w, GWL_STYLE, (LONG_PTR)(g_saved_style & ~(DWORD)WS_OVERLAPPEDWINDOW));
+                    SetWindowPos(w, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                                 mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+                    req->out_fullscreen = 1;
+                }
+            }
+            ShowWindow(w, SW_SHOW);
+            UpdateWindow(w);
+            RECT cr;
+            GetClientRect(w, &cr);
+            req->out_hwnd = w;
+            req->out_fb_w = (uint32_t)(cr.right > cr.left ? cr.right - cr.left : (LONG)req->w);
+            req->out_fb_h = (uint32_t)(cr.bottom > cr.top ? cr.bottom - cr.top : (LONG)req->h);
+            req->out_scale_num = query_window_dpi_scale(w);
+            req->out_refresh_mhz = query_refresh_mhz();
+            g_win_hwnd = w;
+        }
+        return 0;
+    }
+    case WM_ZL_DESTROY_WIN: {
+        if (g_win_hwnd) {
+            ClipCursor(NULL);
+            DestroyWindow(g_win_hwnd);
+            g_win_hwnd = NULL;
+        }
+        return 0;
+    }
+    case WM_ZL_PRESENT: {
+        if (g_win_hwnd) {
+            InvalidateRect(g_win_hwnd, NULL, FALSE);
+            UpdateWindow(g_win_hwnd);
+        }
+        return 0;
+    }
+    case WM_ZL_SET_TITLE: {
+        wchar_t *t = (wchar_t *)(uintptr_t)lParam;
+        if (g_win_hwnd && t) SetWindowTextW(g_win_hwnd, t);
+        return 0;
+    }
+    case WM_ZL_SET_MODE: {
+        ZLModeReq *req = (ZLModeReq *)(uintptr_t)lParam;
+        req->ok = 1;
+        if (!g_win_hwnd) { req->ok = 0; return 0; }
+        if (req->op == 2U) { /* FULLSCREEN */
+            EnterCriticalSection(&g_lock);
+            int is_fs = (g_win_state_flags & ZL_STATE_FULLSCREEN) != 0;
+            LeaveCriticalSection(&g_lock);
+            if (req->val && !is_fs) {
+                g_saved_wp.length = sizeof(g_saved_wp);
+                GetWindowPlacement(g_win_hwnd, &g_saved_wp);
+                g_saved_style = (DWORD)GetWindowLongPtrW(g_win_hwnd, GWL_STYLE);
+                MONITORINFO mi;
+                memset(&mi, 0, sizeof(mi));
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(MonitorFromWindow(g_win_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+                    SetWindowLongPtrW(g_win_hwnd, GWL_STYLE, (LONG_PTR)(g_saved_style & ~(DWORD)WS_OVERLAPPEDWINDOW));
+                    SetWindowPos(g_win_hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                                 mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+                    EnterCriticalSection(&g_lock);
+                    g_win_state_flags |= ZL_STATE_FULLSCREEN;
+                    LeaveCriticalSection(&g_lock);
+                }
+            } else if (!req->val && is_fs) {
+                SetWindowLongPtrW(g_win_hwnd, GWL_STYLE, (LONG_PTR)g_saved_style);
+                SetWindowPlacement(g_win_hwnd, &g_saved_wp);
+                SetWindowPos(g_win_hwnd, NULL, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+                EnterCriticalSection(&g_lock);
+                g_win_state_flags &= ~ZL_STATE_FULLSCREEN;
+                LeaveCriticalSection(&g_lock);
+            }
+        } else if (req->op == 3U) { /* CURSOR_LOCK */
+            if (req->val) {
+                RECT cr;
+                GetClientRect(g_win_hwnd, &cr);
+                ClientToScreen(g_win_hwnd, (POINT *)&cr.left);
+                ClientToScreen(g_win_hwnd, (POINT *)&cr.right);
+                ClipCursor(&cr);
+            } else {
+                ClipCursor(NULL);
+            }
+        } else if (req->op == 4U) { /* CLOSE_ACK */
+            EnterCriticalSection(&g_lock);
+            g_win_state_flags &= ~ZL_STATE_CLOSE_REQ;
+            LeaveCriticalSection(&g_lock);
+        }
+        return 0;
+    }
+    case WM_ZL_DIALOG: {
+        ZLDialogReq *req = (ZLDialogReq *)(uintptr_t)lParam;
+        req->accepted = 0;
+        HMODULE cd = LoadLibraryExW(L"comdlg32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!cd) return 0;
+        ZLOpenFileNameW ofn;
+        memset(&ofn, 0, sizeof(ofn));
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = g_win_hwnd;
+        ofn.lpstrFile = req->path;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = req->is_save ? (0x00000002U | 0x00000800U) : (0x00001000U | 0x00000800U);
+        if (!req->is_save) {
+            PFN_GetOpenFileNameW pOpen = (PFN_GetOpenFileNameW)(void *)GetProcAddress(cd, "GetOpenFileNameW");
+            if (pOpen && pOpen(&ofn)) req->accepted = 1;
+        } else {
+            PFN_GetSaveFileNameW pSave = (PFN_GetSaveFileNameW)(void *)GetProcAddress(cd, "GetSaveFileNameW");
+            if (pSave && pSave(&ofn)) req->accepted = 1;
+        }
+        FreeLibrary(cd);
+        return 0;
+    }
+    default:
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+static DWORD WINAPI zl_ui_thread_main(LPVOID param) {
+    (void)param;
+    HINSTANCE hinst = GetModuleHandleW(NULL);
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = zl_wnd_proc;
+    wc.hInstance = hinst;
+    wc.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512) /* IDC_ARROW */);
+    wc.lpszClassName = L"ZerolangAppWindow";
+    RegisterClassExW(&wc);
+
+    WNDCLASSEXW cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.cbSize = sizeof(cc);
+    cc.lpfnWndProc = zl_ctrl_proc;
+    cc.hInstance = hinst;
+    cc.lpszClassName = L"ZerolangCtrlWindow";
+    RegisterClassExW(&cc);
+
+    g_ui_ctrl_hwnd = CreateWindowExW(0, L"ZerolangCtrlWindow", L"", 0, 0, 0, 0, 0,
+                                     HWND_MESSAGE, NULL, hinst, NULL);
+    SetEvent(g_ui_ready_evt);
+
+    MSG m;
+    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    return 0;
+}
+
+static int ensure_ui_thread(void) {
+    if (g_ui_ctrl_hwnd) return 1;
+    if (!g_ui_ready_evt) g_ui_ready_evt = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!g_ui_ready_evt) return 0;
+    if (!g_ui_thread) {
+        g_ui_thread = CreateThread(NULL, 0, zl_ui_thread_main, NULL, 0, &g_ui_tid);
+        if (!g_ui_thread) return 0;
+        WaitForSingleObject(g_ui_ready_evt, 5000U);
+    }
+    return g_ui_ctrl_hwnd != NULL;
+}
+
 /* ---- Host dispatch (executed on isolated 1 MiB host stack in Win64 ABI) ---- */
 int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
-    (void)a3;
     if (slot >= ZL_MAX_SLOTS || ((g_slot_mask >> slot) & 1ULL) == 0) {
         ExitProcess(132);
     }
@@ -257,10 +1005,22 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
     case 0: /* host_exit(code) */
         ExitProcess((UINT)(a0 & 0xffU));
     case 1: { /* host_read(fd, buf, len) */
-        if (a0 != 0) return -9; /* -EBADF */
-        HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+        HANDLE h = INVALID_HANDLE_VALUE;
+        if (a0 == 0) {
+            h = GetStdHandle(STD_INPUT_HANDLE);
+        } else {
+            ZLHandle *s = resolve_handle(a0, ZL_HTAG_FD);
+            if (!s || !s->hfile || s->hfile == INVALID_HANDLE_VALUE) return ZL_ERR_EBADF;
+            h = s->hfile;
+        }
+        if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+        if (!guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
+        if (a2 == 0) return 0;
         DWORD got = 0;
-        if (!ReadFile(h, (LPVOID)(uintptr_t)a1, (DWORD)a2, &got, NULL)) return -5;
+        if (!ReadFile(h, (LPVOID)(uintptr_t)a1, (DWORD)a2, &got, NULL)) {
+            if (GetLastError() == ERROR_BROKEN_PIPE) return 0;
+            return ZL_ERR_EIO;
+        }
         return (int64_t)got;
     }
     case 2: { /* host_write(fd, buf, len) */
@@ -268,47 +1028,50 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         if (a0 == 1) h = GetStdHandle(STD_OUTPUT_HANDLE);
         else if (a0 == 2) h = GetStdHandle(STD_ERROR_HANDLE);
         else {
-            ZLHandle *s = resolve_handle((uint32_t)a0, ZL_HTAG_SAVE_FILE);
-            if (!s) return -9;
+            ZLHandle *s = resolve_handle(a0, ZL_HTAG_SAVE_FILE);
+            if (!s || !s->hfile || s->hfile == INVALID_HANDLE_VALUE) return ZL_ERR_EBADF;
             h = s->hfile;
         }
+        if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+        if (!guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+        if (a2 == 0) return 0;
         DWORD wrote = 0;
-        if (!WriteFile(h, (LPCVOID)(uintptr_t)a1, (DWORD)a2, &wrote, NULL)) return -5;
+        if (!WriteFile(h, (LPCVOID)(uintptr_t)a1, (DWORD)a2, &wrote, NULL)) return ZL_ERR_EIO;
         return (int64_t)wrote;
     }
-    case 3: { /* host_close(h) */
-        ZLHandle *s = resolve_handle((uint32_t)a0, 0);
-        if (!s) return -9;
+    case 3: { /* host_close(h): strictly permits FILE/SAVE_FILE handles (refuses WINDOW/AUDIO/stdio). */
+        ZLHandle *s = resolve_handle(a0, 0);
+        if (!s || (s->tag != ZL_HTAG_FD && s->tag != ZL_HTAG_SAVE_FILE)) return ZL_ERR_EBADF;
         int64_t rc = 0;
         if (s->tag == ZL_HTAG_SAVE_FILE) {
             BOOL fl = FlushFileBuffers(s->hfile);
             BOOL cl = CloseHandle(s->hfile);
             if (!fl || !cl) {
                 DeleteFileW(s->tmp_path);
-                rc = -5; /* -EIO */
+                rc = ZL_ERR_EIO;
             } else if (!MoveFileExW(s->tmp_path, s->dst_path, MOVEFILE_REPLACE_EXISTING)) {
                 DeleteFileW(s->tmp_path);
-                rc = -5;
+                rc = ZL_ERR_EIO;
             }
-        } else if (s->tag == ZL_HTAG_FD) {
-            if (!CloseHandle(s->hfile)) rc = -5;
-        } else if (s->tag == ZL_HTAG_WINDOW && s->hwnd) {
-            DestroyWindow(s->hwnd);
+        } else {
+            if (!CloseHandle(s->hfile)) rc = ZL_ERR_EIO;
         }
-        memset(s, 0, sizeof(*s));
+        retire_handle_slot(s);
         return rc;
     }
     case 4: { /* host_mem_alloc(len) */
-        if (a0 == 0 || a0 > ZL_ALLOC_BUDGET) return -22; /* -EINVAL */
+        if (a0 == 0 || a0 > ZL_ALLOC_BUDGET) return ZL_ERR_EINVAL;
         uint64_t pg_len = (a0 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
-        if (g_alloc_bytes + pg_len > ZL_ALLOC_BUDGET) return -12; /* -ENOMEM */
+        if (pg_len == 0 || g_alloc_bytes > ZL_ALLOC_BUDGET || pg_len > ZL_ALLOC_BUDGET - g_alloc_bytes) {
+            return ZL_ERR_ENOMEM;
+        }
         int free_i = -1;
         for (int i = 0; i < ZL_ALLOC_CAP; i++) {
             if (!g_allocs[i].live) { free_i = i; break; }
         }
-        if (free_i < 0) return -12;
+        if (free_i < 0) return ZL_ERR_ENOMEM;
         void *p = VirtualAlloc(NULL, (SIZE_T)pg_len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!p) return -12;
+        if (!p) return ZL_ERR_ENOMEM;
         g_allocs[free_i].base = (uint64_t)(uintptr_t)p;
         g_allocs[free_i].len = pg_len;
         g_allocs[free_i].live = 1;
@@ -316,50 +1079,453 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         return (int64_t)(uintptr_t)p;
     }
     case 5: { /* host_mem_free(ptr, len) */
+        if (a0 == 0 || a1 == 0 || a1 > ZL_ALLOC_BUDGET) return ZL_ERR_EINVAL;
         for (int i = 0; i < ZL_ALLOC_CAP; i++) {
             if (g_allocs[i].live && g_allocs[i].base == a0) {
                 uint64_t pg_len = (a1 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
-                if (pg_len != g_allocs[i].len) return -22;
+                if (pg_len != g_allocs[i].len) return ZL_ERR_EINVAL;
                 VirtualFree((LPVOID)(uintptr_t)g_allocs[i].base, 0, MEM_RELEASE);
                 g_alloc_bytes -= g_allocs[i].len;
+                g_allocs[i].base = 0;
+                g_allocs[i].len = 0;
                 g_allocs[i].live = 0;
                 return 0;
             }
         }
-        return -22;
+        return ZL_ERR_EINVAL;
     }
-    case 6: /* host_clock_ns() */
+    case 6: /* host_clock_mono_ns() */
         return (int64_t)mono_ns();
+    case 7: { /* host_clock_wall_ns() */
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        uint64_t t100 = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+        const uint64_t epoch_diff = 116444736000000000ULL;
+        return t100 >= epoch_diff ? (int64_t)((t100 - epoch_diff) * 100ULL) : 0LL;
+    }
+    case 8: { /* host_sleep_ns(ns) */
+        if (a0 == 0) return 0;
+        uint64_t clamped = a0 > 3600000000000ULL ? 3600000000000ULL : a0;
+        HANDLE tmr = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!tmr) tmr = CreateWaitableTimerW(NULL, TRUE, NULL);
+        if (tmr) {
+            LARGE_INTEGER due;
+            uint64_t d100 = clamped / 100ULL;
+            if (d100 == 0) d100 = 1ULL;
+            due.QuadPart = -(LONGLONG)d100;
+            if (SetWaitableTimer(tmr, &due, 0, NULL, NULL, FALSE)) {
+                WaitForSingleObject(tmr, INFINITE);
+            }
+            CloseHandle(tmr);
+        }
+        return 0;
+    }
+    case 33: { /* host_win_create(desc[48], title, title_len) */
+        if (!guest_range_readable(a0, sizeof(ZLWinDesc))) return ZL_ERR_EFAULT;
+        if (a2 > ZL_MAX_TITLE_BYTES) return ZL_ERR_EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+        ZLWinDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+        if (d.w < 16U || d.w > 16384U || d.h < 16U || d.h > 16384U || (d.flags & ~ZL_WIN_FLAG_ALL) != 0) {
+            return ZL_ERR_EINVAL;
+        }
+        if ((d.flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_sub_op_mask & ZL_SUBOP_FULLSCREEN)) {
+            return ZL_ERR_EPERM;
+        }
+        if (g_win_open) return ZL_ERR_EMFILE;
+        if (!ensure_ui_thread()) return ZL_ERR_ENOMEM;
+
+        ZLWinCreateReq req;
+        memset(&req, 0, sizeof(req));
+        req.w = d.w;
+        req.h = d.h;
+        req.flags = d.flags;
+        if (a2 > 0) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)(uintptr_t)a1, (int)a2,
+                                        req.title, (int)ZL_MAX_TITLE_BYTES);
+            if (n > 0) req.title[n] = L'\0';
+            else wcscpy(req.title, L"zerolang");
+        } else {
+            wcscpy(req.title, L"zerolang");
+        }
+
+        SendMessageW(g_ui_ctrl_hwnd, WM_ZL_CREATE_WIN, 0, (LPARAM)(uintptr_t)&req);
+        if (!req.out_hwnd) return ZL_ERR_ENOMEM;
+
+        EnterCriticalSection(&g_lock);
+        ZLHandle *slot_ptr = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_WINDOW, &slot_ptr);
+        if (h < 0) {
+            LeaveCriticalSection(&g_lock);
+            SendMessageW(g_ui_ctrl_hwnd, WM_ZL_DESTROY_WIN, 0, 0);
+            return h;
+        }
+        slot_ptr->hwnd = req.out_hwnd;
+        slot_ptr->win_w = d.w;
+        slot_ptr->win_h = d.h;
+        g_win_open = 1;
+        g_win_logical_w = d.w;
+        g_win_logical_h = d.h;
+        g_win_fb_w = req.out_fb_w;
+        g_win_fb_h = req.out_fb_h;
+        g_win_scale_num = req.out_scale_num;
+        g_win_refresh_mhz = req.out_refresh_mhz;
+        g_win_state_flags = ZL_STATE_FOCUSED | (req.out_fullscreen ? ZL_STATE_FULLSCREEN : 0U);
+        g_win_submitted_id = 0;
+        g_win_presented_id = 0;
+        g_win_dropped_frames = 0;
+        g_win_last_present_ns = 0;
+        g_input_head = 0;
+        g_input_count = 0;
+        g_input_queued = 0;
+        memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+        LeaveCriticalSection(&g_lock);
+        return h;
+    }
+    case 34: { /* host_win_destroy(win_h) */
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        g_win_open = 0;
+        retire_handle_slot(s);
+        LeaveCriticalSection(&g_lock);
+        if (g_ui_ctrl_hwnd) SendMessageW(g_ui_ctrl_hwnd, WM_ZL_DESTROY_WIN, 0, 0);
+        return 0;
+    }
+    case 35: { /* host_win_info(win_h, out[96]) */
+        if (!guest_range_writable(a1, sizeof(ZLWinInfo))) return ZL_ERR_EFAULT;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        ZLWinInfo out;
+        memset(&out, 0, sizeof(out));
+        out.fb_w_px = g_win_fb_w;
+        out.fb_h_px = g_win_fb_h;
+        out.logical_w = g_win_logical_w;
+        out.logical_h = g_win_logical_h;
+        out.scale_num = g_win_scale_num;
+        out.refresh_mHz = g_win_refresh_mhz;
+        out.state_flags = g_win_state_flags;
+        out.win_gen = s->gen;
+        out.last_submitted_id = g_win_submitted_id;
+        out.last_presented_id = g_win_presented_id;
+        out.dropped_frames = g_win_dropped_frames;
+        out.last_present_ns = g_win_last_present_ns;
+        out.vblank_period_ns = g_win_refresh_mhz > 0 ? (uint32_t)(1000000000000ULL / g_win_refresh_mhz) : 16666667U;
+        memcpy(out.key_bitmap, g_key_bitmap, 32U);
+        g_win_state_flags &= ~ZL_STATE_RESIZED;
+        LeaveCriticalSection(&g_lock);
+        memcpy((void *)(uintptr_t)a1, &out, sizeof(out));
+        return 0;
+    }
+    case 36: { /* host_win_present(win_h, desc[32], pixels, pixel_bytes) */
+        if (!guest_range_readable(a1, sizeof(ZLPresentDesc))) return ZL_ERR_EFAULT;
+        ZLPresentDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a1, sizeof(d));
+        if (d.w == 0 || d.h == 0 || d.w > 16384U || d.h > 16384U ||
+            d.stride < d.w * 4U || (d.stride & 3U) != 0 || (d.flags & ~ZL_PRESENT_ALL_MASK) != 0) {
+            return ZL_ERR_EINVAL;
+        }
+        uint64_t need = (uint64_t)d.stride * (uint64_t)d.h;
+        if (need > ZL_MAX_FB_BYTES || need > a3) return ZL_ERR_EINVAL;
+        if (!guest_range_readable(a2, need)) return ZL_ERR_EFAULT;
+
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        if ((size_t)need > g_stage_cap) {
+            uint8_t *nb = (uint8_t *)realloc(g_stage_pixels, (size_t)need);
+            if (!nb) {
+                LeaveCriticalSection(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
+            g_stage_pixels = nb;
+            g_stage_cap = (size_t)need;
+        }
+        memcpy(g_stage_pixels, (const void *)(uintptr_t)a2, (size_t)need);
+        g_stage_w = d.w;
+        g_stage_h = d.h;
+        g_stage_stride = d.stride;
+        g_stage_flags = d.flags;
+        uint32_t sid = ++g_win_submitted_id;
+        g_stage_sid = sid;
+        LeaveCriticalSection(&g_lock);
+
+        if (g_ui_ctrl_hwnd) {
+            if (d.flags & ZL_PRESENT_WAIT_VSYNC) {
+                SendMessageW(g_ui_ctrl_hwnd, WM_ZL_PRESENT, 0, 0);
+            } else {
+                PostMessageW(g_ui_ctrl_hwnd, WM_ZL_PRESENT, 0, 0);
+            }
+        }
+        return 0;
+    }
+    case 37: { /* host_win_set_title(win_h, title, title_len) */
+        if (a2 > ZL_MAX_TITLE_BYTES) return ZL_ERR_EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        LeaveCriticalSection(&g_lock);
+        if (!s) return ZL_ERR_EBADF;
+        wchar_t title[ZL_MAX_TITLE_BYTES + 1];
+        memset(title, 0, sizeof(title));
+        if (a2 > 0) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)(uintptr_t)a1, (int)a2,
+                                        title, (int)ZL_MAX_TITLE_BYTES);
+            if (n > 0) title[n] = L'\0';
+        }
+        if (g_ui_ctrl_hwnd) SendMessageW(g_ui_ctrl_hwnd, WM_ZL_SET_TITLE, 0, (LPARAM)(uintptr_t)title);
+        return 0;
+    }
+    case 38: { /* host_win_set_mode(win_h, mode_op, val) */
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        LeaveCriticalSection(&g_lock);
+        if (!s) return ZL_ERR_EBADF;
+        uint32_t bit = 0;
+        if (a1 == 1ULL) bit = ZL_SUBOP_CURSOR_SHAPE;
+        else if (a1 == 2ULL) bit = ZL_SUBOP_FULLSCREEN;
+        else if (a1 == 3ULL) bit = ZL_SUBOP_CURSOR_LOCK;
+        else if (a1 == 4ULL) bit = ZL_SUBOP_CLOSE_ACK;
+        else return ZL_ERR_EINVAL;
+        if ((g_sub_op_mask & bit) == 0) return ZL_ERR_EPERM;
+        ZLModeReq req;
+        req.op = (uint32_t)a1;
+        req.val = (uint32_t)a2;
+        req.ok = 0;
+        if (g_ui_ctrl_hwnd) SendMessageW(g_ui_ctrl_hwnd, WM_ZL_SET_MODE, 0, (LPARAM)(uintptr_t)&req);
+        return req.ok ? 0 : ZL_ERR_EINVAL;
+    }
+    case 39: { /* host_input_poll(win_h, out, max) */
+        uint32_t max_n = a2 > (uint64_t)ZL_INPUT_CAP ? ZL_INPUT_CAP : (uint32_t)a2;
+        if (max_n > 0 && !guest_range_writable(a1, (uint64_t)max_n * sizeof(ZLInputEvent))) return ZL_ERR_EFAULT;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        uint32_t n = g_input_count < max_n ? g_input_count : max_n;
+        uint16_t lost = (g_win_state_flags & ZL_STATE_OVERFLOW) ? (uint16_t)ZL_MOD_LOST : 0U;
+        ZLInputEvent *out = (ZLInputEvent *)(uintptr_t)a1;
+        for (uint32_t i = 0; i < n; i++) {
+            out[i] = g_input_ring[g_input_head];
+            out[i].mods |= lost;
+            g_input_head = (g_input_head + 1U) % ZL_INPUT_CAP;
+            g_input_count--;
+        }
+        if (n > 0) g_win_state_flags &= ~ZL_STATE_OVERFLOW;
+        if (g_input_count == 0) g_input_queued = 0;
+        LeaveCriticalSection(&g_lock);
+        return (int64_t)n;
+    }
+    case 40: { /* host_audio_open(desc[24]) */
+        if (!guest_range_readable(a0, sizeof(ZLAudioDesc))) return ZL_ERR_EFAULT;
+        ZLAudioDesc d;
+        memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+        if (d.sample_rate < 8000U || d.sample_rate > 192000U || d.channels != 2U ||
+            (d.fmt != ZL_AUDIO_FMT_S16_LE && d.fmt != ZL_AUDIO_FMT_F32_LE) ||
+            d.buf_frames < 64U || d.buf_frames > 65536U || d.reserved != 0) {
+            return ZL_ERR_EINVAL;
+        }
+        EnterCriticalSection(&g_lock);
+        if (g_audio_open) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EMFILE;
+        }
+        ZLHandle *slot_ptr = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_AUDIO, &slot_ptr);
+        if (h < 0) {
+            LeaveCriticalSection(&g_lock);
+            return h;
+        }
+        slot_ptr->audio_rate = d.sample_rate;
+        slot_ptr->audio_bytes_per_frame = d.channels * (d.fmt == ZL_AUDIO_FMT_F32_LE ? 4U : 2U);
+        slot_ptr->audio_cap_frames = d.buf_frames;
+        slot_ptr->audio_queued_frames = 0;
+        slot_ptr->audio_underruns = 0;
+        slot_ptr->audio_played_frames = 0;
+        slot_ptr->audio_last_ns = mono_ns();
+        g_audio_open = 1;
+        LeaveCriticalSection(&g_lock);
+        return h;
+    }
+    case 41: { /* host_audio_write(audio_h, samples, byte_len) */
+        if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+        if (a2 > 0 && !guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s || s->audio_bytes_per_frame == 0) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        uint64_t now = mono_ns();
+        drain_audio(s, now);
+        uint32_t req_frames = (uint32_t)(a2 / (uint64_t)s->audio_bytes_per_frame);
+        uint32_t avail = s->audio_cap_frames > s->audio_queued_frames
+            ? (s->audio_cap_frames - s->audio_queued_frames) : 0U;
+        uint32_t take = req_frames < avail ? req_frames : avail;
+        if (s->audio_queued_frames == 0 && take > 0) s->audio_last_ns = now;
+        s->audio_queued_frames += take;
+        int64_t accepted = (int64_t)take * (int64_t)s->audio_bytes_per_frame;
+        LeaveCriticalSection(&g_lock);
+        return accepted;
+    }
+    case 42: { /* host_audio_status(audio_h, out[32]) */
+        if (!guest_range_writable(a1, sizeof(ZLAudioStatus))) return ZL_ERR_EFAULT;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        drain_audio(s, mono_ns());
+        ZLAudioStatus out;
+        out.queued_frames = s->audio_queued_frames;
+        out.cap_and_flags = (s->audio_cap_frames & 0x00ffffffU) | (ZL_AUDIO_NO_DEVICE << 24);
+        out.underruns = s->audio_underruns;
+        out.sample_rate = s->audio_rate;
+        out.played_frames = s->audio_played_frames;
+        out.device_latency_ns = 0ULL;
+        LeaveCriticalSection(&g_lock);
+        memcpy((void *)(uintptr_t)a1, &out, sizeof(out));
+        return 0;
+    }
+    case 43: { /* host_audio_close(audio_h) */
+        EnterCriticalSection(&g_lock);
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_AUDIO);
+        if (!s) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
+        g_audio_open = 0;
+        retire_handle_slot(s);
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
     case 44: { /* host_timer_wait_until(win_h, deadline_ns, flags) */
-        if (a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) return -22; /* -EINVAL */
-        ZLHandle *win = resolve_handle((uint32_t)a0, ZL_HTAG_WINDOW);
-        if (!win || !win->hwnd) return -9; /* -EBADF */
+        if (a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) return ZL_ERR_EINVAL;
+        EnterCriticalSection(&g_lock);
+        ZLHandle *win = resolve_handle(a0, ZL_HTAG_WINDOW);
+        if (!win || !win->hwnd) {
+            LeaveCriticalSection(&g_lock);
+            return ZL_ERR_EBADF;
+        }
         int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
         int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
         uint64_t now = mono_ns();
-        if (!(wake_in && g_input_queued) && !(wake_au && any_audio_ready(now)) && a1 > now) {
-            HANDLE tmr = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-            if (!tmr) tmr = CreateWaitableTimerW(NULL, TRUE, NULL);
-            if (tmr) {
-                LARGE_INTEGER due;
-                uint64_t delta_100ns = (a1 - now) / 100ULL;
-                if (delta_100ns == 0) delta_100ns = 1;
-                due.QuadPart = -(LONGLONG)delta_100ns;
-                if (SetWaitableTimer(tmr, &due, 0, NULL, NULL, FALSE)) {
-                    WaitForSingleObject(tmr, INFINITE);
+        while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
+               !(wake_in && g_input_queued) &&
+               !(wake_au && any_audio_ready_locked(now)) &&
+               a1 > now) {
+            uint64_t target_ns = a1;
+            if (wake_au) {
+                for (int i = 0; i < ZL_HANDLE_CAP; i++) {
+                    if (g_handles[i].used && g_handles[i].tag == ZL_HTAG_AUDIO &&
+                        g_handles[i].audio_rate > 0 &&
+                        g_handles[i].audio_queued_frames > g_handles[i].audio_cap_frames / 2U) {
+                        uint32_t to_drain = g_handles[i].audio_queued_frames - (g_handles[i].audio_cap_frames / 2U);
+                        uint64_t dns = ((uint64_t)to_drain * 1000000000ULL + g_handles[i].audio_rate - 1ULL) / g_handles[i].audio_rate;
+                        if (dns <= UINT64_MAX - now && now + dns < target_ns) target_ns = now + dns;
+                    }
                 }
-                CloseHandle(tmr);
             }
+            uint64_t wait_ns = target_ns > now ? (target_ns - now) : 0ULL;
+            if (wait_ns == 0) break;
+            if (wake_in || (wait_ns >= 2000000ULL)) {
+                DWORD wait_ms = (DWORD)(wait_ns / 1000000ULL);
+                if (wait_ms == 0U) wait_ms = 1U;
+                if (wait_ms > 60000U) wait_ms = 60000U;
+                SleepConditionVariableCS(&g_wake_cv, &g_lock, wait_ms);
+            } else {
+                LeaveCriticalSection(&g_lock);
+                HANDLE tmr = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+                if (!tmr) tmr = CreateWaitableTimerW(NULL, TRUE, NULL);
+                if (tmr) {
+                    LARGE_INTEGER due;
+                    uint64_t delta_100ns = wait_ns / 100ULL;
+                    if (delta_100ns == 0) delta_100ns = 1ULL;
+                    due.QuadPart = -(LONGLONG)delta_100ns;
+                    if (SetWaitableTimer(tmr, &due, 0, NULL, NULL, FALSE)) {
+                        WaitForSingleObject(tmr, INFINITE);
+                    }
+                    CloseHandle(tmr);
+                }
+                EnterCriticalSection(&g_lock);
+            }
+            now = mono_ns();
         }
         now = mono_ns();
         uint64_t reason = 0;
+        if (g_win_state_flags & ZL_STATE_CLOSE_REQ) reason |= ZL_WAKE_CLOSE;
         if (wake_in && g_input_queued) reason |= ZL_WAKE_INPUT;
-        if (wake_au && any_audio_ready(now)) reason |= ZL_WAKE_AUDIO;
+        if (wake_au && any_audio_ready_locked(now)) reason |= ZL_WAKE_AUDIO;
         if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
+        LeaveCriticalSection(&g_lock);
         return (int64_t)reason;
     }
+    case 45: /* host_dialog_open(win_h, filter_ptr, filter_len) */
+    case 46: { /* host_dialog_save(win_h, filter_ptr, filter_len) */
+        EnterCriticalSection(&g_lock);
+        ZLHandle *win = resolve_handle(a0, ZL_HTAG_WINDOW);
+        LeaveCriticalSection(&g_lock);
+        if (!win || !g_ui_ctrl_hwnd) return ZL_ERR_EBADF;
+
+        ZLDialogReq req;
+        memset(&req, 0, sizeof(req));
+        req.is_save = (slot == 46);
+        SendMessageW(g_ui_ctrl_hwnd, WM_ZL_DIALOG, 0, (LPARAM)(uintptr_t)&req);
+        if (!req.accepted || req.path[0] == L'\0') return ZL_ERR_ECANCELED;
+
+        if (slot == 45) {
+            HANDLE hf = CreateFileW(req.path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hf == INVALID_HANDLE_VALUE) return ZL_ERR_EIO;
+            EnterCriticalSection(&g_lock);
+            ZLHandle *s = NULL;
+            int64_t h = alloc_handle(ZL_HTAG_FD, &s);
+            if (h < 0) {
+                LeaveCriticalSection(&g_lock);
+                CloseHandle(hf);
+                return h;
+            }
+            s->hfile = hf;
+            LeaveCriticalSection(&g_lock);
+            return h;
+        } else {
+            wchar_t tmp[MAX_PATH];
+            int wn = _snwprintf(tmp, MAX_PATH, L"%ls.zltmp.%lu.%u",
+                                req.path, (unsigned long)GetCurrentProcessId(), ++g_save_seq);
+            if (wn <= 0 || wn >= MAX_PATH) return ZL_ERR_EINVAL;
+            HANDLE hf = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hf == INVALID_HANDLE_VALUE) return ZL_ERR_EIO;
+            EnterCriticalSection(&g_lock);
+            ZLHandle *s = NULL;
+            int64_t h = alloc_handle(ZL_HTAG_SAVE_FILE, &s);
+            if (h < 0) {
+                LeaveCriticalSection(&g_lock);
+                CloseHandle(hf);
+                DeleteFileW(tmp);
+                return h;
+            }
+            s->hfile = hf;
+            wcsncpy(s->tmp_path, tmp, MAX_PATH - 1);
+            wcsncpy(s->dst_path, req.path, MAX_PATH - 1);
+            LeaveCriticalSection(&g_lock);
+            return h;
+        }
+    }
     default:
-        return -38; /* -ENOSYS */
+        return ZL_ERR_ENOSYS;
     }
 }
 
@@ -386,6 +1552,7 @@ __asm__(
     "  movq %rsi, %r8\n"
     "  movq %rdi, %rdx\n"
     "  movq %r11, %rcx\n"
+    "  cld\n"
     "  call zl_host_dispatch\n"
     "  movq %rbx, %rsp\n"           /* restore guest rsp */
     "  popq %r15\n"
@@ -477,8 +1644,25 @@ static void emit_x64_thunk(uint8_t *dst, int slot, int enabled) {
     dst[13] = 0xE0;
 }
 
+static void init_win32_hardening(void) {
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (k32) {
+        PFN_SetDefaultDllDirectories pDll =
+            (PFN_SetDefaultDllDirectories)(void *)GetProcAddress(k32, "SetDefaultDllDirectories");
+        if (pDll) pDll(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        PFN_SetProcessDpiAwarenessContext pDpi =
+            (PFN_SetProcessDpiAwarenessContext)(void *)GetProcAddress(u32, "SetProcessDpiAwarenessContext");
+        if (pDpi) pDpi(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
 int main(void) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    init_win32_hardening();
+    InitializeCriticalSection(&g_lock);
+    InitializeConditionVariable(&g_wake_cv);
     QueryPerformanceFrequency(&g_qpc_freq);
 
     /* 1. Fail-closed verification of pinned embedded PE payload ONLY. */
@@ -505,6 +1689,8 @@ int main(void) {
     ZLPayloadHeader hdr;
     memcpy(&hdr, pay_buf, sizeof(hdr));
     if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 || hdr.version != 1U ||
+        (hdr.flags & ~ZL_PAYLOAD_FLAG_FTZ) != 0 || hdr.reserved != 0 ||
+        (hdr.slot_mask_hi & ~0x7fffU) != 0 || (hdr.sub_op_mask & ~ZL_SUBOP_ALL) != 0 ||
         hdr.core_len == 0 || hdr.core_len > ZL_CORE_MAX_BYTES ||
         hdr.rodata_len > ZL_RODATA_MAX_BYTES ||
         ZL_PAYLOAD_HDR_SIZE + (uint64_t)hdr.core_len + (uint64_t)hdr.rodata_len != pay_len) {
@@ -520,6 +1706,7 @@ int main(void) {
         return 2;
     }
     g_slot_mask = ((uint64_t)hdr.slot_mask_hi << 32) | (uint64_t)hdr.slot_mask_lo;
+    g_sub_op_mask = hdr.sub_op_mask;
 
     /* 2. Reserve contiguous fixed `xplat-gui-v1` virtual layout with PAGE_NOACCESS guards. */
     SIZE_T total_span = (SIZE_T)(ZL_PAGE_SIZE + ZL_THUNKS_BYTES + ZL_CORE_MAX_BYTES +
@@ -567,21 +1754,27 @@ int main(void) {
         return 3;
     }
 
+    g_rodata_base = (uint64_t)(uintptr_t)rodata_va;
+    g_rodata_len = (uint64_t)hdr.rodata_len;
+    g_scratch_base = (uint64_t)(uintptr_t)scratch_va;
+    g_gstack_base = (uint64_t)(uintptr_t)(gstack + ZL_PAGE_SIZE);
+    g_ctx_base = (uint64_t)(uintptr_t)ctx_page;
+
     /* Exact shared HOST_CONTEXT_LAYOUT (`src/xplat/host-abi.ts`):
      * +0 abi_version (u32), +4 flags (u32; bit 0 = FTZ_ACTIVE), +8 argc, +16 argv,
      * +24 envc, +32 envp, +40 scratch_ptr, +48 scratch_len, +56 reserved (0). */
     uint32_t ftz = (hdr.flags & ZL_PAYLOAD_FLAG_FTZ) ? 1U : 0U;
     uint32_t *ctx32 = (uint32_t *)ctx_page;
     uint64_t *ctx64 = (uint64_t *)ctx_page;
-    ctx32[0] = 1U;                            /* +0: abi_version */
-    ctx32[1] = ftz;                           /* +4: flags (bit 0 = FTZ_ACTIVE) */
-    ctx64[1] = 0ULL;                          /* +8: argc */
-    ctx64[2] = 0ULL;                          /* +16: argv_ptr */
-    ctx64[3] = 0ULL;                          /* +24: envc */
-    ctx64[4] = 0ULL;                          /* +32: envp_ptr */
+    ctx32[0] = 1U;                              /* +0: abi_version */
+    ctx32[1] = ftz;                             /* +4: flags (bit 0 = FTZ_ACTIVE) */
+    ctx64[1] = 0ULL;                            /* +8: argc */
+    ctx64[2] = 0ULL;                            /* +16: argv_ptr */
+    ctx64[3] = 0ULL;                            /* +24: envc */
+    ctx64[4] = 0ULL;                            /* +32: envp_ptr */
     ctx64[5] = (uint64_t)(uintptr_t)scratch_va; /* +40: scratch_ptr */
-    ctx64[6] = ZL_SCRATCH_BYTES;              /* +48: scratch_len */
-    ctx64[7] = 0ULL;                          /* +56: reserved */
+    ctx64[6] = ZL_SCRATCH_BYTES;                /* +48: scratch_len */
+    ctx64[7] = 0ULL;                            /* +56: reserved */
     /* HostAppInfo at +64 (shared `app-v1` layout, `native/app-template-macos.m`):
      * +64 app_version, +68 max_windows, +72 max_audios, +80 max_framebuffer_bytes,
      * +88 actual_rodata, +96 actual_code. Bytes +76..+79 stay zero, and +128 is where
@@ -602,5 +1795,10 @@ int main(void) {
     void *guest_sp = (void *)(gstack + ZL_PAGE_SIZE + ZL_GUEST_STACK_SIZE);
 
     int ret = zl_enter_guest_x64(core_va, ctx_page, guest_sp, ftz);
+    if (g_ui_thread) {
+        PostThreadMessageW(g_ui_tid, WM_QUIT, 0, 0);
+        WaitForSingleObject(g_ui_thread, 2000U);
+        CloseHandle(g_ui_thread);
+    }
     return ret & 0xff;
 }

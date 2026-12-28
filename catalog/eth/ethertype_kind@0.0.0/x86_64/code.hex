@@ -1,0 +1,29 @@
+; eth/ethertype_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = et (0..65535) -> rax = IEEE 802.3 EtherType class: 1=IPv4(0x0800), 2=ARP(0x0806), 3=802.1Q(0x8100), 4=IPv6(0x86dd), 5=802.1ad(0x88a8), 6=MPLS(0x8847), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 81 ff 00 08 00 00 ; cmp edi, 0x0800
+0008: 74 2b             ; je ret1
+000a: 81 ff 06 08 00 00 ; cmp edi, 0x0806
+0010: 74 27             ; je ret2
+0012: 81 ff 00 81 00 00 ; cmp edi, 0x8100
+0018: 74 23             ; je ret3
+001a: 81 ff dd 86 00 00 ; cmp edi, 0x86dd
+0020: 74 1f             ; je ret4
+0022: 81 ff a8 88 00 00 ; cmp edi, 0x88a8
+0028: 74 1b             ; je ret5
+002a: 81 ff 47 88 00 00 ; cmp edi, 0x8847
+0030: 74 17             ; je ret6
+0032: 31 c0             ; ret0: xor eax, eax
+0034: c3                ; ret
+0035: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0038: c3                ; ret
+0039: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+003c: c3                ; ret
+003d: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0040: c3                ; ret
+0041: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0044: c3                ; ret
+0045: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0048: c3                ; ret
+0049: 8d 42 06          ; ret6: lea eax, [rdx + 6]
+004c: c3                ; ret

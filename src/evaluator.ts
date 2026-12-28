@@ -134,9 +134,16 @@ import {
   type ResolvedElfSymbol,
 } from "./foreign/elf-symbols.ts";
 import { resolveForeignAbiContext } from "./foreign/abi.ts";
+import {
+  DEFAULT_INSPECT_MAX_LEAF_BYTES,
+  DEFAULT_INSPECT_MAX_SYMBOLS,
+  MAX_INSPECT_LEAF_BYTES,
+  MAX_INSPECT_SYMBOLS,
+  inspectForeignElf,
+} from "./foreign/inspect-elf.ts";
 import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
-import { sha256TextHex } from "./foreign/subject.ts";
+import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.20.0";
@@ -851,7 +858,7 @@ function symbolsCommand(args: readonly string[]): number {
 
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const body = mod.codes[ci]!;
-      const funcIndex = body.funcIndex;
+      const funcIndex = importedFuncCount + ci;
       const expNamesRaw = exportsByFunc.get(funcIndex) ?? [];
       const primaryName = expNamesRaw.length > 0 ? (expNamesRaw[0] as string) : `func_${String(funcIndex)}`;
       if (matchArg !== null && matchArg.length > 0) {
@@ -1090,6 +1097,139 @@ function syscallsInventoryCommand(args: readonly string[]): number {
 
   const report = buildForeignSyscallInventory(read.bytes, matchArg);
   if (report.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
+function inspectElfCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const targetArg = flagValue(args, "--target");
+  const matchArg = flagValue(args, "--match");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const abiArg = flagValue(args, "--abi");
+  const profileArg = flagValue(args, "--profile");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
+  const maxLeafBytesArg = flagValue(args, "--max-leaf-bytes");
+  const maxSymbolsArg = flagValue(args, "--max-symbols");
+  const noLeafAudit = args.indexOf("--no-leaf-audit") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("inspect-elf needs --elf <path>");
+  }
+  if (symbolVaArg !== null && symbolArg === null) {
+    return usageError("--symbol-va requires --symbol <name>");
+  }
+  if (symbolArg !== null && matchArg !== null) {
+    return usageError("--symbol and --match cannot be combined");
+  }
+  if (noLeafAudit && symbolArg !== null) {
+    return usageError("--no-leaf-audit cannot be combined with --symbol");
+  }
+
+  let expectedTarget: ForeignTargetId | null = null;
+  if (targetArg !== null) {
+    if (targetArg !== "linux-x86_64" && targetArg !== "linux-aarch64") {
+      return usageError(`inspect-elf --target must be linux-x86_64 or linux-aarch64 (got "${targetArg}")`);
+    }
+    expectedTarget = targetArg;
+  }
+
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    symbolVa = parseNonNegativeInt(symbolVaArg);
+    if (symbolVa === null) {
+      return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    }
+  }
+
+  let callerStackBytes = 0;
+  if (callerStackBytesArg !== null) {
+    const parsed = parseNonNegativeInt(callerStackBytesArg);
+    if (parsed === null) {
+      return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+    }
+    callerStackBytes = parsed;
+  }
+
+  let maxLeafBytes = DEFAULT_INSPECT_MAX_LEAF_BYTES;
+  if (maxLeafBytesArg !== null) {
+    const parsed = parseNonNegativeInt(maxLeafBytesArg);
+    if (parsed === null || parsed < 1 || parsed > MAX_INSPECT_LEAF_BYTES) {
+      return usageError(
+        `--max-leaf-bytes must be an integer between 1 and ${String(MAX_INSPECT_LEAF_BYTES)}`,
+      );
+    }
+    maxLeafBytes = parsed;
+  }
+
+  let maxSymbols = noLeafAudit ? 0 : DEFAULT_INSPECT_MAX_SYMBOLS;
+  if (maxSymbolsArg !== null) {
+    if (noLeafAudit) {
+      return usageError("--no-leaf-audit cannot be combined with --max-symbols");
+    }
+    const parsed = parseNonNegativeInt(maxSymbolsArg);
+    if (parsed === null || parsed < 0 || parsed > MAX_INSPECT_SYMBOLS) {
+      return usageError(
+        `--max-symbols must be an integer between 0 and ${String(MAX_INSPECT_SYMBOLS)}`,
+      );
+    }
+    maxSymbols = parsed;
+  }
+
+  const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+
+  let resolvedProfile: LeafProfile | null = null;
+  if (profileArg !== null) {
+    const wasmProfile = wasmProfileById(profileArg);
+    if (wasmProfile !== null) {
+      return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ELF64`);
+    }
+    const prelim = parseForeignElf(read.bytes);
+    const targetForProfile = expectedTarget ?? (prelim.ok ? prelim.elf.target : DEFAULT_ARCH_ID);
+    const arch = archById(targetForProfile) ?? DEFAULT_ARCH;
+    const found = profileByIdForArch(arch, profileArg);
+    if (found === null) {
+      return usageError(`unknown profile "${profileArg}" for target ${arch.id}`);
+    }
+    resolvedProfile = found;
+  }
+
+  const report = inspectForeignElf(read.bytes, {
+    expectedTarget,
+    match: matchArg,
+    symbol: symbolArg,
+    symbolVa,
+    abi: abiArg,
+    profile: resolvedProfile,
+    callerStackBytes,
+    maxLeafBytes,
+    maxSymbols,
+  });
+  if (report.ok === false) {
+    if (report.code === "invalid-abi") {
+      return usageError(report.message);
+    }
     process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
     return EXIT_REJECTED;
   }
@@ -3869,6 +4009,9 @@ export function runEvaluator(argv: readonly string[]): number {
   }
   if (command === "syscalls-inventory") {
     return syscallsInventoryCommand(args.slice(1));
+  }
+  if (command === "inspect-elf") {
+    return inspectElfCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {

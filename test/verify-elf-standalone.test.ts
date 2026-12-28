@@ -522,3 +522,65 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("verify-elf accepts ELFOSABI_GNU (3) and read-only PT_GNU_EH_FRAME while refusing non-Linux OS ABI and malformed/writable/duplicate PT_GNU_EH_FRAME", () => {
+  const buildWithEh = (opts: {
+    osabi?: number;
+    ehFlags?: number;
+    ehOff?: number;
+    ehFilesz?: number;
+    ehMemsz?: number;
+    duplicateEh?: boolean;
+  } = {}): number[] => {
+    const code = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05]; // exit_group(0)
+    const phCount = opts.duplicateEh ? 4 : 3;
+    const img = new Array<number>(0x2000).fill(0);
+    img[0] = 0x7f; img[1] = 0x45; img[2] = 0x4c; img[3] = 0x46;
+    img[4] = 2; img[5] = 1; img[6] = 1; img[7] = opts.osabi ?? 3; // ELFOSABI_GNU
+    const w16 = (off: number, v: number) => { img[off] = v & 0xff; img[off + 1] = (v >>> 8) & 0xff; };
+    const w32 = (off: number, v: number) => {
+      img[off] = v & 0xff; img[off + 1] = (v >>> 8) & 0xff;
+      img[off + 2] = (v >>> 16) & 0xff; img[off + 3] = (v >>> 24) & 0xff;
+    };
+    const w64 = (off: number, v: number) => { w32(off, v >>> 0); w32(off + 4, Math.floor(v / 0x100000000) >>> 0); };
+    w16(16, 2); w16(18, 62); w32(20, 1);
+    w64(24, 0x401000); w64(32, 64); w16(52, 64); w16(54, 56); w16(56, phCount);
+    const wp = (idx: number, type: number, flags: number, off: number, va: number, fsz: number, msz: number, align: number) => {
+      const b = 64 + idx * 56;
+      w32(b, type); w32(b + 4, flags); w64(b + 8, off); w64(b + 16, va);
+      w64(b + 24, va); w64(b + 32, fsz); w64(b + 40, msz); w64(b + 48, align);
+    };
+    wp(0, 1, 5, 0x1000, 0x401000, code.length, code.length, 0x1000);
+    wp(1, 0x6474e551, 6, 0, 0, 0, 0, 16); // PT_GNU_STACK NX
+    const ehOff = opts.ehOff ?? 0x1800;
+    const ehFsz = opts.ehFilesz ?? 16;
+    const ehMsz = opts.ehMemsz ?? ehFsz;
+    wp(2, 0x6474e550, opts.ehFlags ?? 4, ehOff, 0x401800, ehFsz, ehMsz, 4); // PT_GNU_EH_FRAME
+    if (opts.duplicateEh) {
+      wp(3, 0x6474e550, 4, 0x1810, 0x401810, 16, 16, 4);
+    }
+    for (let i = 0; i < code.length; i++) img[0x1000 + i] = code[i] as number;
+    return img;
+  };
+
+  // Positive: ELFOSABI_GNU (3) + valid read-only PT_GNU_EH_FRAME verifies cleanly.
+  const okRes = verifyStandaloneElf(buildWithEh(), { allowSyscalls: "exit_group" });
+  assert.equal(okRes.status, "ok", okRes.status === "ok" ? "" : JSON.stringify(okRes));
+
+  // Negatives: unknown OS ABI (9 = FreeBSD), writable/executable/OOB/mismatched/duplicate PT_GNU_EH_FRAME fail closed.
+  const badOsabi = verifyStandaloneElf(buildWithEh({ osabi: 9 }), { allowSyscalls: "exit_group" });
+  assert.equal(badOsabi.status, "refused");
+  if (badOsabi.status === "refused") assert.equal(badOsabi.report.code, "elf-malformed");
+
+  for (const [label, opts] of [
+    ["writable PT_GNU_EH_FRAME", { ehFlags: 6 }],
+    ["executable PT_GNU_EH_FRAME", { ehFlags: 5 }],
+    ["file/mem size mismatch PT_GNU_EH_FRAME", { ehFilesz: 16, ehMemsz: 32 }],
+    ["OOB PT_GNU_EH_FRAME", { ehOff: 0x1ff8, ehFilesz: 32 }],
+    ["duplicate PT_GNU_EH_FRAME", { duplicateEh: true }],
+  ] as const) {
+    const r = verifyStandaloneElf(buildWithEh(opts), { allowSyscalls: "exit_group" });
+    assert.equal(r.status, "refused", `${label} must be refused`);
+    if (r.status === "refused") assert.equal(r.report.code, "elf-program-header", label);
+  }
+});

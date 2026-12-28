@@ -1,0 +1,5 @@
+; chan-arm64/ring_next_idx (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = idx (u32), x1 = mask (u32) -> x0 = (idx + 1) & mask (u32)
+0000: 00 04 00 11  ; add w0, w0, #1
+0004: 00 00 01 0a  ; and w0, w0, w1
+0008: c0 03 5f d6  ; ret

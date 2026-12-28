@@ -1,0 +1,15 @@
+; tcp/data_offset_bytes (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 9293 §3.1 TCP header length in bytes (20..60 and <= len), or -1
+0000: 48 83 fe 14 ; cmp rsi, 20
+0004: 72 15       ; jb fail
+0006: 0f b6 47 0c ; movzx eax, byte ptr [rdi + 12]
+000a: c1 e8 04    ; shr eax, 4
+000d: 83 f8 05    ; cmp eax, 5
+0010: 72 09       ; jb fail
+0012: c1 e0 02    ; shl eax, 2
+0015: 48 39 f0    ; cmp rax, rsi
+0018: 77 01       ; ja fail
+001a: c3          ; ret
+001b: 31 c0       ; fail: xor eax, eax
+001d: 48 ff c8    ; dec rax
+0020: c3          ; ret

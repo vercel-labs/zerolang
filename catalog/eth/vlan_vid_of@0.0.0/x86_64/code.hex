@@ -1,0 +1,5 @@
+; eth/vlan_vid_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = tci (0..65535) -> rax = 12-bit IEEE 802.1Q VLAN Identifier (tci & 0x0fff)
+0000: 89 f8          ; mov eax, edi
+0002: 25 ff 0f 00 00 ; and eax, 0x0fff
+0007: c3             ; ret

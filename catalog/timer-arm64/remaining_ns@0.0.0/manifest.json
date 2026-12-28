@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "timer-arm64/remaining_ns",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:15876f61f8c7e113a37dfc41321080c17d7ba97f071c2ffb3c183e8059b3aff5",
+    "aarch64/proof-card.md": "sha256:87a4808587369a9d145429b75d197b26452de40358813f03db317760c5d64a83",
+    "contract.json": "sha256:64793cbff8ee185362905ad9355789c92ea081d50680c5b6c0924a50ce1789b4",
+    "intent.md": "sha256:594742ffe818f5b39af1e1a3429fd7a3a79fd9fbf6d3c055e5b6b54019dd3d79",
+    "src/aarch64/remaining_ns.hex": "sha256:85cc8bde153f571de39d838b14b7cf2ae4107a3bdd36b99150d5f658dced3e06",
+    "tests/public.json": "sha256:abe68077cf326456587c6b75d6691e353b6ac20cac440d06db31417be0f1a421"
+  },
+  "bundle_digest": "sha256:09b089d1eaa6efddff0ffbbbc96b62bc2128aa6ea33570c4bf997fa16479c1d7",
+  "tests_digest": "sha256:7f380062ad806986f4932f72894d5855d4bc4cdbf73be4fbdb780ca9732e3051"
+}

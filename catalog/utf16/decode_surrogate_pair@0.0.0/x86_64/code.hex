@@ -1,0 +1,15 @@
+; utf16/decode_surrogate_pair (linux-x86_64, zerolang-leaf-v1)
+; rdi = hi (0..65535), rsi = lo (0..65535) -> rax = decoded Unicode scalar value (0x10000..0x10ffff) if valid surrogate pair, else -1
+0000: 8d 87 00 28 ff ff ; lea eax, [rdi - 0xd800]
+0006: 3d ff 03 00 00    ; cmp eax, 0x03ff
+000b: 77 19             ; ja fail
+000d: 8d 96 00 24 ff ff ; lea edx, [rsi - 0xdc00]
+0013: 81 fa ff 03 00 00 ; cmp edx, 0x03ff
+0019: 77 0b             ; ja fail
+001b: c1 e0 0a          ; shl eax, 10
+001e: 01 d0             ; add eax, edx
+0020: 05 00 00 01 00    ; add eax, 0x10000
+0025: c3                ; ret
+0026: 31 c0             ; fail: xor eax, eax
+0028: 48 ff c8          ; dec rax
+002b: c3                ; ret

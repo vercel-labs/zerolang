@@ -1,0 +1,8 @@
+; tap/assert_eq_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = actual (u64), rsi = expected (u64) -> rax = 1 if actual == expected, else 0
+0000: 48 39 f7       ; cmp rdi, rsi
+0003: 75 06          ; jne ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

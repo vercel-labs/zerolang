@@ -1,0 +1,10 @@
+; chan/is_closed_empty (linux-x86_64, zerolang-leaf-v1)
+; rdi = head (u32), rsi = tail (u32), rdx = closed (u32) -> rax = 1 if closed != 0 and head == tail, else 0
+0000: 85 d2          ; test edx, edx
+0002: 74 0a          ; je ret0
+0004: 39 f7          ; cmp edi, esi
+0006: 75 06          ; jne ret0
+0008: b8 01 00 00 00 ; mov eax, 1
+000d: c3             ; ret
+000e: 31 c0          ; ret0: xor eax, eax
+0010: c3             ; ret

@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "v": 0
+      },
+      "returns": {
+        "digits": 1
+      }
+    },
+    {
+      "name": "nine",
+      "params": {
+        "v": 9
+      },
+      "returns": {
+        "digits": 1
+      }
+    },
+    {
+      "name": "ten",
+      "params": {
+        "v": 10
+      },
+      "returns": {
+        "digits": 2
+      }
+    },
+    {
+      "name": "thousand",
+      "params": {
+        "v": 1000
+      },
+      "returns": {
+        "digits": 4
+      }
+    },
+    {
+      "name": "million",
+      "params": {
+        "v": 1000000
+      },
+      "returns": {
+        "digits": 7
+      }
+    },
+    {
+      "name": "max_9_digits",
+      "params": {
+        "v": 999999999
+      },
+      "returns": {
+        "digits": 9
+      }
+    },
+    {
+      "name": "billion",
+      "params": {
+        "v": 1000000000
+      },
+      "returns": {
+        "digits": 10
+      }
+    },
+    {
+      "name": "u32_max",
+      "params": {
+        "v": 4294967295
+      },
+      "returns": {
+        "digits": 10
+      }
+    }
+  ]
+}

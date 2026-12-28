@@ -11,6 +11,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
   ["syscalls-inventory", ["elf", "match", "compact", "no-compact"]],
+  ["inspect-elf", ["elf", "target", "match", "symbol", "symbol-va", "abi", "profile", "caller-stack-bytes", "max-leaf-bytes", "max-symbols", "no-leaf-audit", "compact", "no-compact"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-func-bytes", "max-module-bytes", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],
   ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "max-image-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-module-bytes", "host-imports-file", "wasm-features", "scope"]],

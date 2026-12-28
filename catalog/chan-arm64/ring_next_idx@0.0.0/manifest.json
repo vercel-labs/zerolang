@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "chan-arm64/ring_next_idx",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:e7d1c5797a431016bdf3d4cf5841c03f6384c28f7e2b32b59e10bbda8c2f36d3",
+    "aarch64/proof-card.md": "sha256:39fc11472ac9bdd2e335d69f24e45c478ee9efc34eef96ef0805f26c8db85a53",
+    "contract.json": "sha256:878a2d1b793c650ce9229c29e73dc3ffc37ca6a227d4f118c561e04fad6df9fc",
+    "intent.md": "sha256:94e2752e2307221cea3d17f177f94ac68f7649771c88bc926acd9f8e4f803076",
+    "src/aarch64/ring_next_idx.hex": "sha256:3aa04d16b7e752fb338fd6e183b610011e6bbea727a8467a2719e9f2f75d8dc5",
+    "tests/public.json": "sha256:e841065a24e1c3e8678314cb418becfc23ab57681f606977961d1d3245fe3c23"
+  },
+  "bundle_digest": "sha256:9bd647154086f8874366facd93eef418406440805000b28e03053313282d4328",
+  "tests_digest": "sha256:224b91e6e63ce168ab01e71c103c554382644cd82b285f6ee9f710bada5fd7cd"
+}

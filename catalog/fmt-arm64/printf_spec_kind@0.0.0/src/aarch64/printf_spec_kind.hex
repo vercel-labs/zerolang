@@ -1,0 +1,40 @@
+; fmt-arm64/printf_spec_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = printf conversion class: 1=signed(d,i), 2=unsigned(u,o,x,X), 3=float(e,E,f,F,g,G), 4=text(s,c), 5=ptr(p), 6=pct(%), else 0
+0000: 1f 90 01 71  ; cmp w0, #0x64
+0004: 20 03 00 54  ; b.eq ret1
+0008: 1f a4 01 71  ; cmp w0, #0x69
+000c: e0 02 00 54  ; b.eq ret1
+0010: 1f d4 01 71  ; cmp w0, #0x75
+0014: e0 02 00 54  ; b.eq ret2
+0018: 1f bc 01 71  ; cmp w0, #0x6f
+001c: a0 02 00 54  ; b.eq ret2
+0020: 1f e0 01 71  ; cmp w0, #0x78
+0024: 60 02 00 54  ; b.eq ret2
+0028: 1f 60 01 71  ; cmp w0, #0x58
+002c: 20 02 00 54  ; b.eq ret2
+0030: 1f cc 01 71  ; cmp w0, #0x73
+0034: 60 02 00 54  ; b.eq ret4
+0038: 1f 8c 01 71  ; cmp w0, #0x63
+003c: 20 02 00 54  ; b.eq ret4
+0040: 1f c0 01 71  ; cmp w0, #0x70
+0044: 20 02 00 54  ; b.eq ret5
+0048: 1f 94 00 71  ; cmp w0, #0x25
+004c: 20 02 00 54  ; b.eq ret6
+0050: 01 00 1b 32  ; orr w1, w0, #0x20
+0054: 21 94 01 51  ; sub w1, w1, #0x65
+0058: 3f 08 00 71  ; cmp w1, #2
+005c: e9 00 00 54  ; b.ls ret3
+0060: 00 00 80 d2  ; ret0: movz x0, #0
+0064: c0 03 5f d6  ; ret
+0068: 20 00 80 d2  ; ret1: movz x0, #1
+006c: c0 03 5f d6  ; ret
+0070: 40 00 80 d2  ; ret2: movz x0, #2
+0074: c0 03 5f d6  ; ret
+0078: 60 00 80 d2  ; ret3: movz x0, #3
+007c: c0 03 5f d6  ; ret
+0080: 80 00 80 d2  ; ret4: movz x0, #4
+0084: c0 03 5f d6  ; ret
+0088: a0 00 80 d2  ; ret5: movz x0, #5
+008c: c0 03 5f d6  ; ret
+0090: c0 00 80 d2  ; ret6: movz x0, #6
+0094: c0 03 5f d6  ; ret

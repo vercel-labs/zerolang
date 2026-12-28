@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bin_1",
+      "params": {
+        "ch": 49,
+        "radix": 2
+      },
+      "returns": {
+        "val": 1
+      }
+    },
+    {
+      "name": "bin_2_invalid",
+      "params": {
+        "ch": 50,
+        "radix": 2
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "dec_9",
+      "params": {
+        "ch": 57,
+        "radix": 10
+      },
+      "returns": {
+        "val": 9
+      }
+    },
+    {
+      "name": "hex_F",
+      "params": {
+        "ch": 70,
+        "radix": 16
+      },
+      "returns": {
+        "val": 15
+      }
+    },
+    {
+      "name": "hex_g_invalid",
+      "params": {
+        "ch": 103,
+        "radix": 16
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "b36_z",
+      "params": {
+        "ch": 122,
+        "radix": 36
+      },
+      "returns": {
+        "val": 35
+      }
+    },
+    {
+      "name": "radix_1_invalid",
+      "params": {
+        "ch": 48,
+        "radix": 1
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "radix_37_invalid",
+      "params": {
+        "ch": 48,
+        "radix": 37
+      },
+      "returns": {
+        "val": -1
+      }
+    }
+  ]
+}

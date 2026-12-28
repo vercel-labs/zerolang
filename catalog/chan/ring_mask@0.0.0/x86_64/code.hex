@@ -1,0 +1,14 @@
+; chan/ring_mask (linux-x86_64, zerolang-leaf-v1)
+; rdi = cap (u32) -> rax = cap - 1 (0..0x7fffffff) if cap is a power of two in 1..0x80000000, else -1
+0000: 85 ff          ; test edi, edi
+0002: 74 14          ; je fail
+0004: 8d 47 ff       ; lea eax, [rdi - 1]
+0007: a9 00 00 00 80 ; test eax, 0x80000000
+000c: 75 0a          ; jne fail
+000e: 85 f8          ; test eax, edi
+0010: 75 06          ; jne fail
+0012: 25 ff ff ff 7f ; and eax, 0x7fffffff
+0017: c3             ; ret
+0018: 31 c0          ; fail: xor eax, eax
+001a: 48 ff c8       ; dec rax
+001d: c3             ; ret

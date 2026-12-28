@@ -1,0 +1,14 @@
+; tcp-arm64/data_offset_bytes (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RFC 9293 §3.1 TCP header length in bytes (20..60 and <= len), or -1
+0000: 3f 50 00 f1  ; cmp x1, #20
+0004: 23 01 00 54  ; b.lo fail
+0008: 02 30 40 39  ; ldrb w2, [x0, #12]
+000c: 42 7c 04 53  ; lsr w2, w2, #4
+0010: 5f 14 00 71  ; cmp w2, #5
+0014: a3 00 00 54  ; b.lo fail
+0018: 40 74 1e 53  ; lsl w0, w2, #2
+001c: 1f 00 01 eb  ; cmp x0, x1
+0020: 48 00 00 54  ; b.hi fail
+0024: c0 03 5f d6  ; ret
+0028: 00 00 80 92  ; fail: movn x0, #0
+002c: c0 03 5f d6  ; ret

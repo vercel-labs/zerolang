@@ -1,0 +1,10 @@
+; tcp/flags_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 6-bit RFC 9293 TCP control flags (buf[13] & 0x3f, 0..63) if len >= 20, else -1
+0000: 48 83 fe 14 ; cmp rsi, 20
+0004: 72 08       ; jb fail
+0006: 0f b6 47 0d ; movzx eax, byte ptr [rdi + 13]
+000a: 83 e0 3f    ; and eax, 0x3f
+000d: c3          ; ret
+000e: 31 c0       ; fail: xor eax, eax
+0010: 48 ff c8    ; dec rax
+0013: c3          ; ret

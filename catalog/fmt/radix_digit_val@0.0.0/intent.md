@@ -1,0 +1,6 @@
+# fmt/radix_digit_val@0.0.0
+
+Decode ASCII digit `ch` (`0..255`) in base `radix` (`2..36`, case-insensitive `'0'..'9'`, `'a'..'z'`, `'A'..'Z'`), returning `0..35` (`< radix`) or `-1`.
+
+- ABI: `rdi = ch`, `rsi = radix` (`0..255`) -> `rax = val` (`-1 | 0..35`).
+- Edge cases: `('1', 2)`->`1`; `('2', 2)`->`-1`; `('F', 16)`->`15`; `('z', 36)`->`35`; invalid radix (`1`, `37`) or punctuation -> `-1`.

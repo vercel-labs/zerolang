@@ -4857,17 +4857,25 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       if (op2 === 0x6e || op2 === 0x7e) {
         return shape(true, true, false, true, false, false, false, true);
       }
+      if (op2 === 0x71 || op2 === 0x72 || op2 === 0x73) {
+        return shape(true, false, false, false, false, false, false, true);
+      }
       if (
-        op2 === 0x10 || op2 === 0x11 || op2 === 0x12 || op2 === 0x13 || op2 === 0x16 || op2 === 0x17 ||
+        (op2 >= 0x10 && op2 <= 0x17) ||
         op2 === 0x28 || op2 === 0x29 || op2 === 0x2e || op2 === 0x2f ||
-        op2 === 0x14 || op2 === 0x15 || op2 === 0x50 || op2 === 0x51 ||
-        op2 === 0x54 || op2 === 0x55 || op2 === 0x56 || op2 === 0x57 ||
-        op2 === 0x58 || op2 === 0x59 || op2 === 0x5a || op2 === 0x5c ||
-        op2 === 0x5d || op2 === 0x5e || op2 === 0x5f || op2 === 0xc2 || op2 === 0xc4 || op2 === 0xc6 ||
-        op2 === 0x5b || op2 === 0x67 || op2 === 0x6b || op2 === 0x6c || op2 === 0x6f || op2 === 0x70 ||
-        op2 === 0x71 || op2 === 0x73 || op2 === 0x74 || op2 === 0x7f || op2 === 0xd4 ||
-        op2 === 0xd6 || op2 === 0xd7 || op2 === 0xdb || op2 === 0xeb || op2 === 0xef ||
-        op2 === 0xf6 || op2 === 0xfa || op2 === 0xfe
+        op2 === 0x50 || op2 === 0x51 ||
+        (op2 >= 0x54 && op2 <= 0x5f) ||
+        (op2 >= 0x60 && op2 <= 0x6d) ||
+        op2 === 0x6f || op2 === 0x70 ||
+        (op2 >= 0x74 && op2 <= 0x76) ||
+        op2 === 0x7f ||
+        op2 === 0xc2 || op2 === 0xc4 || op2 === 0xc6 ||
+        (op2 >= 0xd1 && op2 <= 0xdf) ||
+        op2 === 0xe1 || op2 === 0xe2 ||
+        (op2 >= 0xe8 && op2 <= 0xef) ||
+        (op2 >= 0xf1 && op2 <= 0xf4) ||
+        op2 === 0xf6 ||
+        (op2 >= 0xf8 && op2 <= 0xfe)
       ) {
         return shape(true, true, false, false, false, false, false, true);
       }

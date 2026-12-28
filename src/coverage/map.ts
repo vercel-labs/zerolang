@@ -921,12 +921,17 @@ export function buildWasmCoverageMap(
     }
   }
 
+  let importedFuncCount = 0;
+  for (let i = 0; i < primary.module.imports.length; i++) {
+    if (primary.module.imports[i]!.desc.kind === "func") importedFuncCount += 1;
+  }
+
   // Assign globally unique display names per wasm function index so an export named `func_1`
   // (or two exports whose sanitized names collide) can NEVER merge two functions' entry counters.
   const candidateCounts = new Map<string, number>();
   const defaultFuncNames = new Set<string>();
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
-    const fnIdx = primary.module.codes[ci]!.funcIndex;
+    const fnIdx = importedFuncCount + ci;
     defaultFuncNames.add("func_" + String(fnIdx));
     const cand = exportNameByFunc.get(fnIdx) ?? ("func_" + String(fnIdx));
     candidateCounts.set(cand, (candidateCounts.get(cand) ?? 0) + 1);
@@ -934,7 +939,7 @@ export function buildWasmCoverageMap(
   const uniqueNameByFunc = new Map<number, string>();
   const usedNames = new Set<string>();
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
-    const fnIdx = primary.module.codes[ci]!.funcIndex;
+    const fnIdx = importedFuncCount + ci;
     const rawExp = exportNameByFunc.get(fnIdx);
     const defaultName = "func_" + String(fnIdx);
     const cand = rawExp ?? defaultName;
@@ -951,7 +956,8 @@ export function buildWasmCoverageMap(
   const routines: MappedRoutine[] = [];
   for (let ci = 0; ci < primary.module.codes.length; ci++) {
     const pBody = primary.module.codes[ci]!;
-    if (selectedFuncIndex !== null && pBody.funcIndex !== selectedFuncIndex) {
+    const globalFuncIndex = importedFuncCount + ci;
+    if (selectedFuncIndex !== null && globalFuncIndex !== selectedFuncIndex) {
       continue;
     }
     const iBody = interp.module.codes[ci]!;
@@ -959,12 +965,12 @@ export function buildWasmCoverageMap(
       return {
         ok: false,
         code: "cov-decoder-mismatch",
-        message: "wasm decoders disagree on instruction count in function " + String(pBody.funcIndex),
+        message: "wasm decoders disagree on instruction count in function " + String(globalFuncIndex),
         offset: pBody.bodyOffset,
       };
     }
 
-    const routineName = uniqueNameByFunc.get(pBody.funcIndex) ?? ("func_" + String(pBody.funcIndex));
+    const routineName = uniqueNameByFunc.get(globalFuncIndex) ?? ("func_" + String(globalFuncIndex));
     const flatInsns: { image_offset: number; offset: number; length: number; bytes_hex: string; mnemonic: string }[] = [];
     const execPrimary: PrimaryWasmInsn[] = [];
 
@@ -1102,7 +1108,7 @@ export function buildWasmCoverageMap(
       used_length: execBytes,
       capacity: pBody.bodySize,
       entry_image_offset: pBody.instructionsOffset,
-      wasm_func_index: pBody.funcIndex,
+      wasm_func_index: globalFuncIndex,
       start_line: framed.startLine,
       end_line: framed.endLine,
       catalog_pin: null,

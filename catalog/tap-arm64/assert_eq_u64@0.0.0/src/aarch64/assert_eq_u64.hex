@@ -1,0 +1,8 @@
+; tap-arm64/assert_eq_u64 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = actual (u64), x1 = expected (u64) -> x0 = 1 if actual == expected, else 0
+0000: 1f 00 01 eb  ; cmp x0, x1
+0004: 61 00 00 54  ; b.ne ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret
