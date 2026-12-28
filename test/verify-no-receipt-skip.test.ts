@@ -7,10 +7,32 @@ import { test } from "node:test";
 import { digestBuffer, digestText, sealReceipt, RECEIPT_SCHEMA, type Receipt } from "../src/receipt/receipt.ts";
 import { inspectImageEnvelope } from "../src/verify/elf.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
-import { KEY_FILE, runCli } from "./harness.ts";
+import { runEvaluator } from "../src/evaluator.ts";
+import { KEY_FILE, packageJson, runCli } from "./harness.ts";
 
 function parseJson(result: { stdout: string; stderr: string }): Record<string, unknown> {
   return JSON.parse(result.stdout) as Record<string, unknown>;
+}
+
+/**
+ * The version the evaluator reports, read from the evaluator itself: `authenticatedRangeRecords`
+ * compares a receipt's `verifier.version` against it before any range is skipped.
+ */
+function evaluatorVersion(): string {
+  const origOut = process.stdout.write.bind(process.stdout);
+  let out = "";
+  process.stdout.write = ((chunk: string | Uint8Array): boolean => {
+    out += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+    return true;
+  }) as typeof process.stdout.write;
+  let status = -1;
+  try {
+    status = runEvaluator([process.execPath, "src/cli.ts", "--version", "--json"]);
+  } finally {
+    process.stdout.write = origOut;
+  }
+  assert.equal(status, 0);
+  return (JSON.parse(out) as { version: string }).version;
 }
 
 /**
@@ -143,6 +165,30 @@ test("default zero verify --project verifies ranges fresh and requires --trust-l
     assert.equal(fpMismatch.ok, true);
     assert.equal(fpMismatch.cached_ranges, 0);
     assert.equal(fpMismatch.verified_ranges, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The evaluator's own version is what a receipt records (`zero verify` passes it as
+ * `verifierVersion`), and `authenticatedRangeRecords` skips a range only when the receipt's
+ * `verifier.version` equals it. An evaluator that reported another version would stop reusing
+ * the receipts this CLI publishes, so `--trust-local-receipt` would silently verify every range
+ * fresh.
+ */
+test("the evaluator reports the version this CLI records, so --trust-local-receipt keeps its shortcut", () => {
+  assert.equal(evaluatorVersion(), packageJson().version);
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-version-receipt-"));
+  try {
+    const projDir = join(dir, "proj");
+    assert.equal(runCli(["new", projDir, "--template", "elf64-pie"]).status, 0);
+    const optIn = runCli(["verify", "--project", projDir, "--trust-local-receipt"]);
+    assert.equal(optIn.status, 0, optIn.stdout + optIn.stderr);
+    const optJson = parseJson(optIn);
+    assert.equal(optJson.receipt_shortcut, "local_self_signed");
+    assert.equal(optJson.cached_ranges, 1);
+    assert.equal(optJson.verified_ranges, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
