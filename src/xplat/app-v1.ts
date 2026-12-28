@@ -18,6 +18,11 @@ import {
   type HostSlotSpec,
   type ResolvedHostSlotsResult,
 } from "./host-abi.ts";
+import {
+  GPU_V1_PROFILE_ID,
+  GPU_V1_SLOT_END,
+  HOST_GPU_V1_SLOTS,
+} from "./gpu-v1.ts";
 
 export const APP_V1_PROFILE_ID = "host-abi-app-v1-draft";
 export const APP_V1_SLOT_START = 33;
@@ -393,12 +398,30 @@ for (let i = 0; i < HOST_APP_V1_SLOTS.length; i++) {
   APP_V1_SLOT_BY_INDEX.set(s.index, s);
 }
 
+const GPU_V1_SLOT_BY_NAME = new Map<string, HostSlotSpec>();
+const GPU_V1_SLOT_BY_INDEX = new Map<number, HostSlotSpec>();
+for (let i = 0; i < HOST_GPU_V1_SLOTS.length; i++) {
+  const s = HOST_GPU_V1_SLOTS[i]!;
+  GPU_V1_SLOT_BY_NAME.set(s.name, s);
+  GPU_V1_SLOT_BY_INDEX.set(s.index, s);
+}
+
 /** Returns true iff `activeProfiles` opts into `app-v1`. */
 export function hasAppV1Profile(activeProfiles?: readonly string[]): boolean {
   if (activeProfiles === undefined || activeProfiles.length === 0) return false;
   for (let i = 0; i < activeProfiles.length; i++) {
     const p = activeProfiles[i]!;
     if (p === APP_V1_PROFILE_ID || p === "app-v1") return true;
+  }
+  return false;
+}
+
+/** Returns true iff `activeProfiles` opts into `gpu-v1` (which requires `app-v1`). */
+export function hasGpuV1Profile(activeProfiles?: readonly string[]): boolean {
+  if (activeProfiles === undefined || activeProfiles.length === 0) return false;
+  for (let i = 0; i < activeProfiles.length; i++) {
+    const p = activeProfiles[i]!;
+    if (p === GPU_V1_PROFILE_ID || p === "gpu-v1") return true;
   }
   return false;
 }
@@ -452,6 +475,14 @@ export function resolveHostSlotsWithProfiles(
   activeProfiles?: readonly string[],
 ): ResolvedHostSlotsResult {
   const allowAppV1 = hasAppV1Profile(activeProfiles);
+  const allowGpuV1 = hasGpuV1Profile(activeProfiles);
+  if (allowGpuV1 && !allowAppV1) {
+    return {
+      ok: false,
+      code: "host-slot-profile-required",
+      message: `profile '${GPU_V1_PROFILE_ID}' requires prerequisite profile '${APP_V1_PROFILE_ID}'`,
+    };
+  }
   const byName = new Map<string, HostSlotSpec>();
   for (let i = 0; i < HOST_ABI_SLOTS.length; i++) {
     const s = HOST_ABI_SLOTS[i]!;
@@ -460,6 +491,12 @@ export function resolveHostSlotsWithProfiles(
   if (allowAppV1) {
     for (let i = 0; i < HOST_APP_V1_SLOTS.length; i++) {
       const s = HOST_APP_V1_SLOTS[i]!;
+      byName.set(s.name, s);
+    }
+  }
+  if (allowGpuV1) {
+    for (let i = 0; i < HOST_GPU_V1_SLOTS.length; i++) {
+      const s = HOST_GPU_V1_SLOTS[i]!;
       byName.set(s.name, s);
     }
   }
@@ -475,6 +512,13 @@ export function resolveHostSlotsWithProfiles(
           ok: false,
           code: "host-slot-profile-required",
           message: `host slot '${raw}' requires opt-in profile '${APP_V1_PROFILE_ID}'`,
+        };
+      }
+      if (!allowGpuV1 && GPU_V1_SLOT_BY_NAME.has(raw)) {
+        return {
+          ok: false,
+          code: "host-slot-profile-required",
+          message: `host slot '${raw}' requires opt-in profile '${GPU_V1_PROFILE_ID}'`,
         };
       }
       return {
@@ -496,7 +540,8 @@ export function resolveHostSlotsWithProfiles(
   };
 }
 
-/** Active slot ceiling given opted-in profiles (`33` for base v1, `47` when `app-v1` is active). */
+/** Active slot ceiling given opted-in profiles (`33` base v1, `47` `app-v1`, `51` `app-v1`+`gpu-v1`). */
 export function activeSlotCountForProfiles(activeProfiles?: readonly string[]): number {
+  if (hasAppV1Profile(activeProfiles) && hasGpuV1Profile(activeProfiles)) return GPU_V1_SLOT_END;
   return hasAppV1Profile(activeProfiles) ? APP_V1_SLOT_END : HOST_ACTIVE_SLOT_COUNT;
 }

@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 
 import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
+import { GPU_V1_PROFILE_ID, GPU_V1_SLOT_END, HOST_GPU_V1_SLOTS } from "./gpu-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
@@ -20,10 +21,14 @@ export const APP_PAYLOAD_VERSION = 1;
 export const APP_PAYLOAD_HEADER_BYTES = 72;
 export const APP_PAYLOAD_MAX_CORE_BYTES = 0x40000; // 256 KiB
 export const APP_PAYLOAD_MAX_RODATA_BYTES = 0x100000; // 1 MiB
-export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // slots 0..46; 47..63 forbidden
+export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // app-v1 slots 0..46; 47..63 forbidden without GPU_V1
+export const APP_PAYLOAD_GPU_ACTIVE_SLOTS = GPU_V1_SLOT_END; // 51 (slots 0..50 when GPU_V1 opted in)
 
 export const APP_PAYLOAD_FLAGS = {
   FTZ_DAZ: 1 << 0,
+  GPU_V1: 1 << 1,
+  GPU_SHADER_UNVERIFIED: 1 << 2,
+  ALL_MASK: (1 << 0) | (1 << 1) | (1 << 2),
 } as const;
 
 export const APP_SUB_OP_BITS = {
@@ -52,6 +57,8 @@ export type PackAppPayloadOptions = {
   readonly allowedSubOpMask?: number;
   readonly ftzDaz?: boolean;
   readonly strictReadSafety?: boolean;
+  readonly enableGpuV1?: boolean;
+  readonly allowUnverifiedShaders?: boolean;
   readonly placements?: readonly ComposedPlacement[];
 };
 
@@ -67,6 +74,8 @@ export type PackAppPayloadResult =
       readonly catalogBytes: number;
       readonly shaderBytes: number;
       readonly strictReads: boolean;
+      readonly gpuV1: boolean;
+      readonly gpuShaderUnverified: boolean;
     }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
@@ -104,8 +113,10 @@ function validateByteArray(bytes: readonly number[], label: string): Uint8Array 
 function allowedSlotNamesFromMask(
   slotMaskLo: number,
   slotMaskHi: number,
+  allowGpuV1: boolean,
 ): { readonly ok: true; readonly slotNames: readonly string[] } | { readonly ok: false; readonly code: string; readonly message: string } {
   const slotNames: string[] = [];
+  const maxActive = allowGpuV1 ? APP_PAYLOAD_GPU_ACTIVE_SLOTS : APP_PAYLOAD_ACTIVE_SLOTS;
   for (let idx = 0; idx < 64; idx++) {
     const bit = idx < 32 ? ((slotMaskLo >>> idx) & 1) : ((slotMaskHi >>> (idx - 32)) & 1);
     if (bit === 0) continue;
@@ -113,11 +124,13 @@ function allowedSlotNamesFromMask(
       slotNames.push(HOST_ABI_SLOTS[idx]!.name);
     } else if (idx - HOST_ABI_SLOTS.length < HOST_APP_V1_SLOTS.length) {
       slotNames.push(HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name);
+    } else if (allowGpuV1 && idx < APP_PAYLOAD_GPU_ACTIVE_SLOTS) {
+      slotNames.push(HOST_GPU_V1_SLOTS[idx - APP_PAYLOAD_ACTIVE_SLOTS]!.name);
     } else {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(maxActive - 1)}`,
       };
     }
   }
@@ -144,16 +157,19 @@ export function verifyAppPayloadCodeSafety(opts: {
   readonly rodataLength: number;
   readonly allowedHostSlots: readonly string[];
   readonly strictReadSafety?: boolean;
+  readonly enableGpuV1?: boolean;
   readonly placements?: readonly ComposedPlacement[];
 }): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
   const bytes = Array.from(opts.coreBytes);
   const appContextBytes = HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes;
+  const activeProfiles =
+    opts.enableGpuV1 === true ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
   if (opts.placements !== undefined && opts.placements.length > 0) {
     const comp = verifyComposedCore({
       isa: opts.isa,
       bytes,
       allowedHostSlots: opts.allowedHostSlots,
-      activeProfiles: [APP_V1_PROFILE_ID],
+      activeProfiles,
       placements: opts.placements,
       entryMode: "core-program",
       strictReadSafety: opts.strictReadSafety === true,
@@ -174,7 +190,7 @@ export function verifyAppPayloadCodeSafety(opts: {
     isa: opts.isa,
     bytes,
     allowedHostSlots: opts.allowedHostSlots,
-    activeProfiles: [APP_V1_PROFILE_ID],
+    activeProfiles,
     entryMode: "core-program",
     strictReadSafety: opts.strictReadSafety === true,
     contextBytes: appContextBytes,
@@ -219,22 +235,35 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     };
   }
 
+  const enableGpuV1 = opts.enableGpuV1 === true;
+  const allowUnverifiedShaders = opts.allowUnverifiedShaders === true;
+  if (allowUnverifiedShaders && !enableGpuV1) {
+    return {
+      ok: false,
+      code: "app-payload-reserved-bits",
+      message: "allowUnverifiedShaders requires enableGpuV1",
+    };
+  }
+  const maxActiveSlots = enableGpuV1 ? APP_PAYLOAD_GPU_ACTIVE_SLOTS : APP_PAYLOAD_ACTIVE_SLOTS;
+
   let maskLo = 0;
   let maskHi = 0;
   const baseSlotNames: string[] = [];
   for (let i = 0; i < opts.allowedSlotIndices.length; i++) {
     const idx = opts.allowedSlotIndices[i]!;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= APP_PAYLOAD_ACTIVE_SLOTS) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= maxActiveSlots) {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(maxActiveSlots - 1)}`,
       };
     }
     baseSlotNames.push(
       idx < HOST_ABI_SLOTS.length
         ? HOST_ABI_SLOTS[idx]!.name
-        : HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name,
+        : idx < APP_PAYLOAD_ACTIVE_SLOTS
+          ? HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name
+          : HOST_GPU_V1_SLOTS[idx - APP_PAYLOAD_ACTIVE_SLOTS]!.name,
     );
     if (idx < 32) {
       maskLo = (maskLo | (1 << idx)) >>> 0;
@@ -252,6 +281,7 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     rodataLength: rodata.length,
     allowedHostSlots: baseSlotNames,
     strictReadSafety: strictReads,
+    enableGpuV1,
     placements: opts.placements,
   });
   if (!safety.ok) return safety;
@@ -267,7 +297,9 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     };
   }
 
-  const flags = opts.ftzDaz === false ? 0 : APP_PAYLOAD_FLAGS.FTZ_DAZ;
+  let flags = opts.ftzDaz === false ? 0 : APP_PAYLOAD_FLAGS.FTZ_DAZ;
+  if (enableGpuV1) flags |= APP_PAYLOAD_FLAGS.GPU_V1;
+  if (allowUnverifiedShaders) flags |= APP_PAYLOAD_FLAGS.GPU_SHADER_UNVERIFIED;
   const body = new Uint8Array(core.length + rodata.length);
   body.set(core, 0);
   body.set(rodata, core.length);
@@ -300,6 +332,8 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     catalogBytes,
     shaderBytes: 0,
     strictReads,
+    gpuV1: enableGpuV1,
+    gpuShaderUnverified: allowUnverifiedShaders,
   };
 }
 
@@ -326,12 +360,23 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
   if (version !== APP_PAYLOAD_VERSION) {
     return { ok: false, code: "app-payload-bad-version", message: `unsupported payload version ${String(version)}` };
   }
-  if ((flags & ~APP_PAYLOAD_FLAGS.FTZ_DAZ) !== 0 || reserved !== 0) {
+  if ((flags & ~APP_PAYLOAD_FLAGS.ALL_MASK) !== 0 || reserved !== 0) {
     return { ok: false, code: "app-payload-reserved-bits", message: "reserved header flags or fields are non-zero" };
   }
-  // Bits 47..63 live in maskHi bits 15..31 (`~0x7fff`).
-  if ((maskHi & ~0x7fff) !== 0) {
-    return { ok: false, code: "app-payload-reserved-slot", message: "slot mask enables reserved slot >= 47" };
+  const hasGpuV1 = (flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0;
+  const hasUnverifiedShader = (flags & APP_PAYLOAD_FLAGS.GPU_SHADER_UNVERIFIED) !== 0;
+  if (hasUnverifiedShader && !hasGpuV1) {
+    return { ok: false, code: "app-payload-reserved-bits", message: "GPU_SHADER_UNVERIFIED flag requires GPU_V1 flag" };
+  }
+  // Without GPU_V1: bits 47..63 (maskHi & ~0x7fff) are forbidden.
+  // With GPU_V1: bits 51..63 (maskHi & ~0x7ffff) are forbidden.
+  const allowedHiMask = hasGpuV1 ? 0x7ffff : 0x7fff;
+  if ((maskHi & ~allowedHiMask) !== 0) {
+    return {
+      ok: false,
+      code: "app-payload-reserved-slot",
+      message: hasGpuV1 ? "slot mask enables reserved slot >= 51" : "slot mask enables reserved slot >= 47",
+    };
   }
   if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {
     return { ok: false, code: "app-payload-invalid-subops", message: "sub-op mask sets reserved bits" };
@@ -375,7 +420,8 @@ export function verifyAppPayloadV1ForIsa(
 ): VerifyAppPayloadResult {
   const pv = verifyAppPayloadV1(bytes);
   if (!pv.ok) return pv;
-  const slots = allowedSlotNamesFromMask(pv.slotMaskLo, pv.slotMaskHi);
+  const enableGpuV1 = (pv.flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0;
+  const slots = allowedSlotNamesFromMask(pv.slotMaskLo, pv.slotMaskHi, enableGpuV1);
   if (!slots.ok) return slots;
   const safety = verifyAppPayloadCodeSafety({
     isa,
@@ -383,6 +429,7 @@ export function verifyAppPayloadV1ForIsa(
     rodataLength: pv.rodataBytes.length,
     allowedHostSlots: slots.slotNames,
     strictReadSafety: opts?.strictReadSafety === true,
+    enableGpuV1,
     placements: opts?.placements,
   });
   if (!safety.ok) return safety;

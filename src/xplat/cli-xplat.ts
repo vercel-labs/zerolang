@@ -67,6 +67,7 @@ import {
   HOST_APP_SUB_OP_NAMES,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
+import { GPU_V1_PROFILE_ID } from "./gpu-v1.ts";
 import { runHeadlessAppV2 } from "./headless-app.ts";
 import { resolveXplatCapabilityPolicy } from "./capability-policy.ts";
 import {
@@ -180,6 +181,8 @@ const XPLAT_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--strict-reads",
   "--json",
   "--ftz-daz",
+  "--gpu",
+  "--allow-unverified-shaders",
   "--verify-image",
 ]);
 
@@ -1951,12 +1954,14 @@ function parseAppSubOpsMask(
 
 function parseAppSlots(
   raw: string | null,
+  enableGpuV1: boolean = false,
 ):
   | { readonly ok: true; readonly names: readonly string[]; readonly indices: readonly number[] }
   | { readonly ok: false; readonly code: string; readonly message: string } {
   const defaultNames = ["host_exit", "host_read", "host_write"];
   const requested = raw === null || raw.trim().length === 0 ? defaultNames : parseSlotsList(raw);
-  const res = resolveHostSlotsWithProfiles(requested, [APP_V1_PROFILE_ID]);
+  const profiles = enableGpuV1 ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
+  const res = resolveHostSlotsWithProfiles(requested, profiles);
   if (!res.ok) {
     return { ok: false, code: res.code, message: res.message };
   }
@@ -2067,6 +2072,8 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Set FTZ/DAZ deterministic floating-point flag in payload header",
+        "--gpu                     Opt into host-abi-gpu-v1 profile (slots 47..50)",
+        "--allow-unverified-shaders Opt into custom unverified GPU shaders (requires --gpu)",
         "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
         "--verify-image            Re-derive patched output byte-for-byte via verifyPinnedAppImage",
         "--compact / --no-compact  Toggle compact JSON",
@@ -2085,6 +2092,8 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     "--rodata-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--gpu",
+    "--allow-unverified-shaders",
     "--strict-reads",
     "--verify-image",
     "--compact",
@@ -2131,7 +2140,13 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     }
   }
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  const enableGpuV1 = p.parsed.booleans.has("--gpu");
+  const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
+  if (allowUnverifiedShaders && !enableGpuV1) {
+    return usageErr("--allow-unverified-shaders requires --gpu");
+  }
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2175,6 +2190,8 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableGpuV1,
+    allowUnverifiedShaders,
   });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2191,13 +2208,15 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     if (receiptPath !== null) {
       const receipt = JSON.stringify({
         schema: "zerolang-app-receipt-v1",
-        profile: "app-v1",
+        profile: enableGpuV1 ? "app-v1+gpu-v1" : "app-v1",
         target: spec.target,
         isa: spec.isa,
         mode: "payload",
         format: "zlappv1",
         strict_reads: strictReads,
         ftz_daz: ftzDaz,
+        gpu_v1: enableGpuV1,
+        gpu_shader_unverified: allowUnverifiedShaders,
         slots: slotsRes.names,
         sub_ops_mask: subOpsRes.mask,
         authored_core_bytes: packed.authoredCoreBytes,
@@ -2244,6 +2263,8 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       slots: slotsRes.names,
       sub_ops_mask: subOpsRes.mask,
       ftz_daz: ftzDaz,
+      gpu_v1: enableGpuV1,
+      gpu_shader_unverified: allowUnverifiedShaders,
       strict_reads: strictReads,
       payload_sha256: packed.payloadSha256,
       body_sha256: packed.bodySha256,
@@ -2297,13 +2318,15 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   if (receiptPath !== null) {
     const receipt = JSON.stringify({
       schema: "zerolang-app-receipt-v1",
-      profile: "app-v1",
+      profile: enableGpuV1 ? "app-v1+gpu-v1" : "app-v1",
       target: spec.target,
       isa: spec.isa,
       mode: "pinned-image",
       format: patched.format,
       strict_reads: strictReads,
       ftz_daz: ftzDaz,
+      gpu_v1: enableGpuV1,
+      gpu_shader_unverified: allowUnverifiedShaders,
       slots: slotsRes.names,
       sub_ops_mask: subOpsRes.mask,
       authored_core_bytes: packed.authoredCoreBytes,
@@ -2352,6 +2375,8 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     slots: slotsRes.names,
     sub_ops_mask: subOpsRes.mask,
     ftz_daz: ftzDaz,
+    gpu_v1: enableGpuV1,
+    gpu_shader_unverified: allowUnverifiedShaders,
     strict_reads: strictReads,
     payload_sha256: patched.payloadSha256,
     body_sha256: packed.bodySha256,
@@ -2378,6 +2403,8 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
         "--rodata-hex <hex>                    Optional inline hex rodata bytes",
         "--sub-ops <mask|csv>                  Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                             Expect FTZ/DAZ deterministic floating-point flag in payload header",
+        "--gpu                                 Expect host-abi-gpu-v1 profile (slots 47..50)",
+        "--allow-unverified-shaders            Expect custom unverified GPU shaders opt-in (requires --gpu)",
         "--strict-reads                        Enable Phase 3 strict full read safety",
         "--expected-template-sha256 <sha256>   Optional pinned SHA-256 digest (sha256:<64 hex>) for --template",
         "--compact / --no-compact              Toggle compact JSON",
@@ -2395,6 +2422,8 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     "--rodata-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--gpu",
+    "--allow-unverified-shaders",
     "--strict-reads",
     "--expected-template-sha256",
     "--compact",
@@ -2421,7 +2450,13 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     return usageErr(`invalid --expected-template-sha256 '${expectedTplPin}' (expected sha256:<64 lowercase hex>)`);
   }
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  const enableGpuV1 = p.parsed.booleans.has("--gpu");
+  const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
+  if (allowUnverifiedShaders && !enableGpuV1) {
+    return usageErr("--allow-unverified-shaders requires --gpu");
+  }
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2485,6 +2520,8 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableGpuV1,
+    allowUnverifiedShaders,
   });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2545,6 +2582,8 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     slots: slotsRes.names,
     sub_ops_mask: subOpsRes.mask,
     ftz_daz: ftzDaz,
+    gpu_v1: enableGpuV1,
+    gpu_shader_unverified: allowUnverifiedShaders,
     strict_reads: strictReads,
     payload_sha256: packed.payloadSha256,
     body_sha256: packed.bodySha256,
@@ -2574,6 +2613,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
         "--stdin-hex <hex>         Hex stdin payload",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Enable FTZ/DAZ deterministic floating-point mode",
+        "--gpu                     Opt into host-abi-gpu-v1 profile (slots 47..50)",
+        "--allow-unverified-shaders Opt into custom unverified GPU shaders (requires --gpu)",
         "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
         "--timeout-ms <ms>         Native execution timeout in milliseconds (100..60000, default: 5000)",
         "--max-steps <n>           Headless Replay v2 instruction step cap (1..20000000, default: 2000000)",
@@ -2595,6 +2636,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     "--stdin-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--gpu",
+    "--allow-unverified-shaders",
     "--strict-reads",
     "--timeout-ms",
     "--max-steps",
@@ -2645,7 +2688,13 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
   const stdinRes = parseAppStdinBytes(p.parsed);
   if (!stdinRes.ok) return usageErr(stdinRes.message);
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  const enableGpuV1 = p.parsed.booleans.has("--gpu");
+  const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
+  if (allowUnverifiedShaders && !enableGpuV1) {
+    return usageErr("--allow-unverified-shaders requires --gpu");
+  }
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2708,6 +2757,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableGpuV1,
+    allowUnverifiedShaders,
   });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2736,6 +2787,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       allowedSubOps: subOpsRes.names,
       stdin: stdinRes.bytes,
       fpMode: ftzDaz ? "ftz-daz" : "ieee-default",
+      enableGpuV1,
+      allowUnverifiedShaders,
       maxSteps,
     });
     if (!hRun.ok) {
@@ -2770,6 +2823,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       target: spec.target,
       mode: "headless",
       strict_reads: strictReads,
+      gpu_v1: enableGpuV1,
+      gpu_shader_unverified: allowUnverifiedShaders,
       outcome: hRun.outcome,
       exit: hRun.exitCode,
       signal: hRun.signal,
@@ -2779,6 +2834,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       stderr: stderrBuf.toString("utf8"),
       frames: hRun.framesPresented,
       audio_writes: hRun.audioWrites,
+      gpu_submits: hRun.gpuSubmits,
+      gpu_frames: hRun.gpuFramesRendered,
+      shader_bytes: hRun.gpuShaderBytes,
       payload_sha256: packed.payloadSha256,
       transcript_sha256: hRun.transcript.transcript_sha256,
       detail: hRun.detail,
