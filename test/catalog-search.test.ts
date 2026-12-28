@@ -722,3 +722,76 @@ test("canonical ID abbreviations keep cli/opt_split_eq ranked #1 on Q06 even whe
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("exact id/name matches always outrank alias+IDF matches even when catalog size crosses 2000 bundles", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-search-exact-tier-"));
+  try {
+    mkdirSync(join(tmp, "core-wasm"), { recursive: true });
+    cpSync(join(ROOT, "catalog/core-wasm/memcmp@0.0.0"), join(tmp, "core-wasm/memcmp@0.0.0"), { recursive: true });
+    cpSync(join(ROOT, "catalog/core-wasm/memcmp_simd128@0.0.0"), join(tmp, "core-wasm/memcmp_simd128@0.0.0"), {
+      recursive: true,
+    });
+
+    // Pad past the old N >= 1861 IDF crossover where alias (60) + 6*idf + 0.5 exceeded 100.
+    const fillerDomain = join(tmp, "pad");
+    mkdirSync(fillerDomain, { recursive: true });
+    const manifestTemplate = (i: number): string =>
+      JSON.stringify({
+        schema: "zerolang-manifest-v1",
+        id: `pad/noop_${String(i)}`,
+        version: "0.0.0",
+        files: {
+          "contract.json": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "intent.md": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "x86_64/code.hex": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        },
+        bundle_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      });
+    const contractTemplate = (i: number): string =>
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: `pad/noop_${String(i)}`,
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        code_bytes: 3,
+      });
+    for (let i = 0; i < 2000; i++) {
+      const fdir = join(fillerDomain, `noop_${String(i)}@0.0.0`);
+      mkdirSync(join(fdir, "x86_64"), { recursive: true });
+      writeFileSync(join(fdir, "x86_64", "code.hex"), "31 c0 c3\n");
+      writeFileSync(join(fdir, "manifest.json"), manifestTemplate(i));
+      writeFileSync(join(fdir, "contract.json"), contractTemplate(i));
+      writeFileSync(join(fdir, "intent.md"), `# pad/noop_${String(i)}@0.0.0\n\nFiller routine.\n`);
+    }
+
+    const byName = searchCatalog({ catalogDir: tmp, target: "wasm32-browser", query: "memcmp", limit: 5 });
+    assert.equal(byName.ok, true);
+    assert.equal(byName.matches.length, 2);
+    assert.equal(
+      byName.matches[0]?.id,
+      "core-wasm/memcmp",
+      `expected exact name core-wasm/memcmp #1, got ${JSON.stringify(byName.matches.map((m) => [m.id, m.score]))}`,
+    );
+    assert.equal(byName.matches[1]?.id, "core-wasm/memcmp_simd128");
+    assert.ok(
+      (byName.matches[1]?.score ?? 0) > 100,
+      `regression guard: expected alias+IDF score > 100 at N>=2000, got ${String(byName.matches[1]?.score)}`,
+    );
+
+    const byId = searchCatalog({ catalogDir: tmp, target: "wasm32-browser", query: "core-wasm/memcmp", limit: 5 });
+    assert.equal(byId.ok, true);
+    assert.equal(byId.matches[0]?.id, "core-wasm/memcmp");
+
+    const bySimdName = searchCatalog({
+      catalogDir: tmp,
+      target: "wasm32-browser",
+      query: "memcmp_simd128",
+      limit: 5,
+    });
+    assert.equal(bySimdName.ok, true);
+    assert.equal(bySimdName.matches[0]?.id, "core-wasm/memcmp_simd128");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

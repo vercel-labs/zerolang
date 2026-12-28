@@ -78,6 +78,7 @@ import {
 } from "./wasm/trace.ts";
 import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import {
+  WASM_HARD_MAX_MODULE_BYTES,
   WASM_MAX_MODULE_BYTES,
   parseWasmFeaturesFlags,
   parseWasmFeaturesFromArgv,
@@ -3154,6 +3155,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
   const maxFuncBytesArg = flagValue(args, "--max-func-bytes");
+  const maxModuleBytesArg = flagValue(args, "--max-module-bytes");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
   const recursionArg = flagValue(args, "--recursion");
@@ -3196,6 +3198,15 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
       );
     }
     profile = { ...profile, maxSlotBytes: parsedMax };
+  }
+  if (maxModuleBytesArg !== null) {
+    const parsedMaxMod = parseNonNegativeInt(maxModuleBytesArg);
+    if (parsedMaxMod === null || parsedMaxMod < 1 || parsedMaxMod > WASM_HARD_MAX_MODULE_BYTES) {
+      return usageError(
+        `--max-module-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_MODULE_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxModuleBytes: parsedMaxMod };
   }
   const isWasm64 = profile.memory.addressType === "i64";
 
@@ -3310,7 +3321,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     const wasmCacheDirArg = flagValue(args, "--cache-dir");
     const wasmFull = args.indexOf("--full") >= 0;
     const wasmVerifyCache =
-      allowUnboundedMemory || maxFuncBytesArg !== null
+      allowUnboundedMemory || maxFuncBytesArg !== null || maxModuleBytesArg !== null
         ? null
         : createVerifyCacheCapability({
           command: "verify-wasm-leaf",
@@ -3401,6 +3412,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const noSimd = args.includes("--no-simd");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
+  const maxModuleBytesArg = flagValue(args, "--max-module-bytes");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
@@ -3433,7 +3445,16 @@ function validateWasmCommand(args: readonly string[]): number {
     profile = resolved;
   }
 
-  const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  let maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  if (maxModuleBytesArg !== null) {
+    const parsedMaxMod = parseNonNegativeInt(maxModuleBytesArg);
+    if (parsedMaxMod === null || parsedMaxMod < 1 || parsedMaxMod > WASM_HARD_MAX_MODULE_BYTES) {
+      return usageError(
+        `--max-module-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_MODULE_BYTES)}`,
+      );
+    }
+    maxModuleBytes = parsedMaxMod;
+  }
   let rawBytes: number[];
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, maxModuleBytes);

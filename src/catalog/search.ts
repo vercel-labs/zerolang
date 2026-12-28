@@ -597,6 +597,13 @@ const QUERY_TO_ID_ABBREV: ReadonlyMap<string, string> = new Map<string, string>(
   ["header", "hdr"],
 ]);
 
+function exactMatchTier(bundle: IndexedBundle, qNorm: string): number {
+  if (qNorm.length === 0) return 0;
+  if (qNorm === bundle.id.toLowerCase()) return 2;
+  if (qNorm === bundle.name.toLowerCase()) return 1;
+  return 0;
+}
+
 function scoreBundle(
   bundle: IndexedBundle,
   queryRaw: string,
@@ -609,7 +616,7 @@ function scoreBundle(
   const qNorm = queryRaw.trim().toLowerCase();
   if (qNorm.length === 0) return 1;
 
-  if (qNorm === bundle.id.toLowerCase() || qNorm === bundle.name.toLowerCase()) {
+  if (exactMatchTier(bundle, qNorm) > 0) {
     return 100;
   }
 
@@ -756,7 +763,8 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     }
   }
 
-  type ScoredCandidate = { match: CatalogSearchMatch; bundleDir: string };
+  type ScoredCandidate = { match: CatalogSearchMatch; bundleDir: string; rankTier: number };
+  const qNorm = queryRaw.trim().toLowerCase();
   const scored: ScoredCandidate[] = [];
   for (let i = 0; i < eligible.length; i++) {
     const b = eligible[i] as IndexedBundle;
@@ -764,6 +772,7 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     if (score <= 0) continue;
     scored.push({
       bundleDir: b.bundleDir,
+      rankTier: exactMatchTier(b, qNorm),
       match: {
         id: b.id,
         version: b.version,
@@ -778,6 +787,7 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
   }
 
   scored.sort((a, b) => {
+    if (b.rankTier !== a.rankTier) return b.rankTier - a.rankTier;
     if (b.match.score !== a.match.score) return b.match.score - a.match.score;
     if (a.match.code_bytes !== b.match.code_bytes) return a.match.code_bytes - b.match.code_bytes;
     return a.match.id < b.match.id ? -1 : a.match.id > b.match.id ? 1 : 0;
