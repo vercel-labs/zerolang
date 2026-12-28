@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_12b",
+      "buffers": {
+        "buf": "747463660001000000000002"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "valid_v2",
+      "buffers": {
+        "buf": "74746366000200000000000300000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "too_short_11b",
+      "buffers": {
+        "buf": "7474636600010000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_case",
+      "buffers": {
+        "buf": "545443460001000000000002"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "sfnt_not_ttc",
+      "buffers": {
+        "buf": "00010000000a008000030020"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

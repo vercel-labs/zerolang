@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "font-arm64/sfnt_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:40fdb95d1f9376bb20c63864d1e59b47808555a010a2de68a814335cb127f155",
+    "contract.json": "sha256:8fb11f310e4da9a32b774e24fd2b1febc79a5530db88fb0d24b3b3729f04ae1f",
+    "intent.md": "sha256:b26a4ebf13d983b402b5c1c2e04e7ab6da0dcb321ffbf141ea0c51cbc61e8168",
+    "src/aarch64/sfnt_kind.hex": "sha256:f50e624426f519eecf7f658e127b3dcdacf9c9ed34002e3018330ce848b13d43",
+    "tests/public.json": "sha256:0293d6b6e1e6cb6f5fa799101c2562b28371ecd62bf7ca827aea0f42f7decbc0"
+  },
+  "bundle_digest": "sha256:38e36aa33bd3ffa37e69817761401bc19f824d3a3cd0477eed33ecfdc9df78ac",
+  "tests_digest": "sha256:4b8f54ec3f2126c707a1f8b5c5a589e0ded880bfabc09bd843fcea1503d2d9e9"
+}

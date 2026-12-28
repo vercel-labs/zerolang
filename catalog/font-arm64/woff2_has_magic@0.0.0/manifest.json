@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "font-arm64/woff2_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:13f484161ea5a2b0498eec83b6fe7d4653822a15dbf169fbee72899786b434f5",
+    "contract.json": "sha256:f09bf97f08adedd83af2e11c12e328c62b085bbd0e759e6f20c5777efa3a773b",
+    "intent.md": "sha256:3ad615073d6a67426418bf91e6d00df33601336df5aa3011aa59fc3eb5edd4af",
+    "src/aarch64/woff2_has_magic.hex": "sha256:2c943c00aa25b15ae99b36768f69079356a921e83d91d9252fcb80f9795b6b28",
+    "tests/public.json": "sha256:a63b46cdb5be05f8bc65adc6e2f98df4e3f83aebe8d3fe6c953a8395e33109ad"
+  },
+  "bundle_digest": "sha256:5cf2fe534864c9cc7d78acfcd4573fc3342e3a11323330c16763093b2812c3ba",
+  "tests_digest": "sha256:4201bde519b7104e6b1a593d0b865b4a31412945afc25a131239b742441ed507"
+}

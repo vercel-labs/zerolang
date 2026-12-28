@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "font-arm64/ttc_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:aa499c6735a7f1113aceff2600d9a467394342c0098c3fd467a3db920e1eec86",
+    "contract.json": "sha256:7d1f528b9adf182914c059446289ffeab0497c60bd410408886813a090b1f021",
+    "intent.md": "sha256:ecb500f8223e9baae463e216d176499aef56179bacbb44436eacb38ac535b80d",
+    "src/aarch64/ttc_has_magic.hex": "sha256:81a54e4066e9b785301cb4605b61cc844fcd80fd8f2761935fb6d4d80d99c29e",
+    "tests/public.json": "sha256:83242d27eb8ac6952b53d4347bef58f56ba1bacded0e6560d8f16ff24bdfc7b8"
+  },
+  "bundle_digest": "sha256:8d2eb29d884c380957ae7af40173e60fac3a091ba81ebab2e39d6638e1698746",
+  "tests_digest": "sha256:90444940dcf51242c4b55f8039336b643ef4ac78bbd24c285022ba1502611fa9"
+}
