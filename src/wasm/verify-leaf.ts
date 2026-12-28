@@ -68,6 +68,7 @@ export { parseWasmRecursionFlag };
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
   WASM_END_BYTE,
+  WASM_HARD_MAX_MODULE_BYTES,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
   normalizeWasmFeatures,
@@ -7593,11 +7594,13 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
+  const effectiveMaxModuleBytes =
+    profile.maxModuleBytes > WASM_HARD_MAX_MODULE_BYTES ? WASM_HARD_MAX_MODULE_BYTES : profile.maxModuleBytes;
+  if (moduleBytes.length > effectiveMaxModuleBytes) {
     return {
       ...base,
       code: "module-too-large",
-      message: `module (${String(moduleBytes.length)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
+      message: `module (${String(moduleBytes.length)} bytes) exceeds cap of ${String(effectiveMaxModuleBytes)} bytes`,
       offset: 0,
       violatedInvariant: "capacity",
     };
@@ -7607,6 +7610,7 @@ export function verifyWasmModuleLeaf(
   const bypassCacheForPatchOrBounds =
     patchMode ||
     options.allowUnboundedMemory === true ||
+    profile.maxModuleBytes !== WASM_MAX_MODULE_BYTES ||
     structBounds !== null ||
     (options.allowedImports !== undefined && options.allowedImports.length > 0) ||
     (options.callContext !== undefined && options.callContext !== null);
