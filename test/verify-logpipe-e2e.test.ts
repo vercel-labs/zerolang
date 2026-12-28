@@ -73,7 +73,7 @@ function makeLogpipeCallerContract(target: "linux-x86_64" | "linux-aarch64", isa
           kind: "ptr",
           access: "read",
           regions: ["buf"],
-          span_bytes: { op: "const", value: 16 },
+          span_bytes: { op: "const", value: 4096 },
           align: 8,
           nullable: false,
         },
@@ -100,6 +100,38 @@ function makeLogpipeCallerContract(target: "linux-x86_64" | "linux-aarch64", isa
   };
 }
 
+function makeVerifiedWorkerTarget(target: "linux-x86_64" | "linux-aarch64", entryVa: number): CallTarget {
+  const isX64 = target === "linux-x86_64";
+  return {
+    rangeId: "verified_worker",
+    entryVa,
+    allowedOffsets: [0],
+    contract: {
+      schema: "zerolang-contract-v1",
+      id: "test/verified_worker",
+      version: "0.0.0",
+      target,
+      isa_profile: isX64 ? "zerolang-catalog-v1" : "zerolang-leaf-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + "1".repeat(64),
+      code_bytes: 16,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [{ reg: isX64 ? "rdi" : "x0", name: "arg", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        returns: [],
+        clobbers: isX64 ? ["rax", "flags"] : ["x0", "flags"],
+        preserves: isX64 ? ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"] : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+        stack_bytes: 0,
+        stack_align: isX64 ? 8 : 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    },
+    callees: [],
+  };
+}
+
 test("x86-64 logpipe-style routine combines +atomic (lock xadd/cmpxchg/pause), +io (openat/close), +mmap (mmap/munmap), and +threads (spawn_worker/futex_wake) with least-privilege negative checks", () => {
   const BASE_VA = 0x10000;
   const targets: CallTarget[] = [
@@ -109,6 +141,7 @@ test("x86-64 logpipe-style routine combines +atomic (lock xadd/cmpxchg/pause), +
     { rangeId: "munmap", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/munmap@0.0.0"), callees: [] },
     { rangeId: "spawn_worker", entryVa: BASE_VA + 0xa00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/spawn_worker@0.0.0"), callees: [] },
     { rangeId: "futex_wake", entryVa: BASE_VA + 0xc00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/futex_wake@0.0.0"), callees: [] },
+    makeVerifiedWorkerTarget("linux-x86_64", 0x1000),
   ];
   const callCtx: CallContext = { callerRangeId: "logpipe", callerVa: BASE_VA, targets };
 
@@ -205,6 +238,7 @@ test("AArch64 logpipe-style routine combines +atomic+lse, +io, +mmap, and +threa
     { rangeId: "mmap", entryVa: BASE_VA + 0x400, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/mmap@0.0.0"), callees: [] },
     { rangeId: "spawn_worker", entryVa: BASE_VA + 0x600, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/spawn_worker@0.0.0"), callees: [] },
     { rangeId: "futex_wake", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/futex_wake@0.0.0"), callees: [] },
+    makeVerifiedWorkerTarget("linux-aarch64", 0x1000),
   ];
   const callCtx: CallContext = { callerRangeId: "logpipe-arm64", callerVa: BASE_VA, targets };
 

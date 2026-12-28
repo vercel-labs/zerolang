@@ -9197,6 +9197,16 @@ export function emitX64ProofVcs(
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i] as DecodedInsn;
+    if (ins.segPrefix !== undefined) {
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: `segment-prefixed instruction (${ins.segPrefix}: ${ins.opName}) at offset 0x${ins.offset.toString(16)} is not modeled in the flat memory prover`,
+      };
+    }
+  }
   let smtJtCtx: X64SmtJumpTableCtx | null = null;
   const roTables: { va: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
@@ -11240,6 +11250,12 @@ export function collectCalleeClobberRegs(
   const clobberSet = new Set<string>();
   for (let i = 0; i < dec.insns.length; i++) {
     const ins = dec.insns[i] as DecodedInsn;
+    if (ins.segPrefix !== undefined) {
+      return {
+        ok: false,
+        message: `segment-prefixed instruction (${ins.segPrefix}: ${ins.opName}) at offset 0x${ins.offset.toString(16)} is not modeled`,
+      };
+    }
     for (let j = 0; j < ins.writesRegs.length; j++) {
       const w = ins.writesRegs[j] as string;
       if (w !== "rsp") clobberSet.add(w);
@@ -11572,6 +11588,13 @@ export function emitX64DiffCheckSmt2(
   }
   const lifted = liftedRes.lifted[0] as LiftedInsn;
   const di = decoded.insns[0]!;
+  if (di.segPrefix !== undefined) {
+    return {
+      ok: false,
+      code: "prove-unmodeled-insn",
+      message: `segment-prefixed instruction (${di.segPrefix}: ${di.opName}) is not modeled`,
+    };
+  }
   const isAvx512 =
     pre.zmm !== undefined ||
     pre.k !== undefined ||

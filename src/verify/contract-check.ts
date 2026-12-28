@@ -12,13 +12,14 @@
  * non-negative values below 2^32, so a parameter whose declared range reaches below zero
  * is refused, and a declared return range that reaches below zero is not range-checked.
  */
-import type {
-  ContractParam,
-  ContractReturn,
-  IntLimit,
-  PtrReturn,
-  RoutineContract,
-  SpanExpr,
+import {
+  findShadowedParamRegister,
+  type ContractParam,
+  type ContractReturn,
+  type IntLimit,
+  type PtrReturn,
+  type RoutineContract,
+  type SpanExpr,
 } from "../catalog/schema.ts";
 import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
 import { profileAllowsVector } from "./isa-policy.ts";
@@ -850,13 +851,18 @@ function returnValue(state: FlowState, reg: string, arch: ArchDescriptor = DEFAU
   return state.regs[index] as RegVal;
 }
 
-function paramRegFor(contract: RoutineContract, name: string): string {
-  for (const param of contract.abi.params) {
-    if (param.name === name) {
-      return param.reg;
-    }
+function resolveParamReg(
+  contract: RoutineContract,
+  refReg: string,
+  expectedKind: "int" | "ptr",
+): string | null {
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const param = contract.abi.params[i]!;
+    if (param.reg !== refReg) continue;
+    if (expectedKind === "int" && param.kind === "int") return param.reg;
+    if (expectedKind === "ptr" && (param.kind === "ptr" || param.kind === "struct_ptr")) return param.reg;
   }
-  return name;
+  return null;
 }
 
 /**
@@ -871,6 +877,15 @@ export function checkReturnValue(
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
+  const shadowed = findShadowedParamRegister(contract);
+  if (shadowed !== null) {
+    return refuse(
+      "contract-violation",
+      insn,
+      "parameter naming",
+      `parameter ${shadowed.paramName} (${shadowed.paramReg}) shadows an architectural register name`,
+    );
+  }
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   if (ret.kind === "f32" || ret.kind === "f64" || ret.kind === "vec4f") {
     if (!profileAllowsVector(profile.id)) {
@@ -984,7 +999,15 @@ export function checkReturnValue(
       );
     }
     if (ret.max_param !== undefined) {
-      const paramReg = paramRegFor(contract, ret.max_param);
+      const paramReg = resolveParamReg(contract, ret.max_param, "int");
+      if (paramReg === null) {
+        return refuse(
+          "contract-violation",
+          insn,
+          "return value",
+          `return ${ret.name} (${ret.reg}) max_param ${ret.max_param} does not reference a declared integer parameter register`,
+        );
+      }
       const paramMin = intParamEntryMin(contract, paramReg);
       const lengthVar = contractLengthVar(contract);
       const isLenParam = lengthVar !== null && lengthVar === paramReg;
@@ -1030,7 +1053,15 @@ export function checkReturnValue(
     );
   }
   if (ret.kind === "ptr_alias") {
-    const paramReg = paramRegFor(contract, ret.same_as_param);
+    const paramReg = resolveParamReg(contract, ret.same_as_param, "ptr");
+    if (paramReg === null) {
+      return refuse(
+        "contract-violation",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) same_as_param ${ret.same_as_param} does not reference a declared pointer parameter register`,
+      );
+    }
     const entry = contractEntryState(contract, profile);
     const aliased = entry.ok ? returnValue(entry.state, paramReg, arch) : topVal();
     if (

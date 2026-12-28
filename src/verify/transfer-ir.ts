@@ -16,7 +16,7 @@
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn, MemAccess, SubRegKind } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
-import { applyCallContract, type CallTarget } from "./calls.ts";
+import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
 import { andMaskRounding, pow2AlignOfConst } from "./align.ts";
 import {
@@ -690,6 +690,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
     allowedSyscalls: AllowedRangeSyscalls | null = null,
+    callSiteEnv: CallSiteVerifyEnv | null = null,
   ): Transition {
     const arch = archById(profile.target) ?? DEFAULT_ARCH;
     const lifted = byOffset.get(insn.offset);
@@ -702,7 +703,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
       if (target === undefined) {
         return { ok: false, violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target") };
       }
-      const called = applyCallContract(state, insn, target, profile, callerContract);
+      const called = applyCallContract(state, insn, target, profile, callerContract, callSiteEnv);
       if (called.ok === false) return { ok: false, violation: called.violation };
       let callMask = regMask(insn.writesRegs, arch);
       for (const reg of target.contract.abi.clobbers) {
@@ -1429,6 +1430,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
     allowedSyscalls: AllowedRangeSyscalls | null = null,
+    callSiteEnv: CallSiteVerifyEnv | null = null,
   ): Transition {
     const arch = archById(profile.target) ?? DEFAULT_ARCH;
     const lifted = byOffset.get(insn.offset);
@@ -1441,7 +1443,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
       if (target === undefined) {
         return { ok: false, violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target") };
       }
-      const called = applyCallContract(state, insn, target, profile, callerContract);
+      const called = applyCallContract(state, insn, target, profile, callerContract, callSiteEnv);
       if (called.ok === false) return { ok: false, violation: called.violation };
       let callMask = regMask(insn.writesRegs, arch);
       for (const reg of target.contract.abi.clobbers) {

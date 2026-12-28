@@ -9,7 +9,7 @@
 import type { RoutineContract } from "../catalog/schema.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
-import { applyCallContract, type CallTarget } from "./calls.ts";
+import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
 import { andMaskRounding, defaultEntryStackResidue } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
@@ -111,6 +111,7 @@ export type StepInsnFn = (
   callerContract?: RoutineContract | null,
   walkHints?: WalkHintTable | null,
   allowedSyscalls?: AllowedRangeSyscalls | null,
+  callSiteEnv?: CallSiteVerifyEnv | null,
 ) => Transition;
 
 const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
@@ -2963,6 +2964,7 @@ export function applyInsn(
   callerContract: RoutineContract | null = null,
   walkHints: WalkHintTable | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): Transition {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -2974,7 +2976,7 @@ export function applyInsn(
         violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target"),
       };
     }
-    const called = applyCallContract(state, insn, target, profile, callerContract);
+    const called = applyCallContract(state, insn, target, profile, callerContract, callSiteEnv);
     if (called.ok === false) {
       return { ok: false, violation: called.violation };
     }

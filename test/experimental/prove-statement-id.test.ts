@@ -4,8 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { resolveSolver } from "../../src/experimental/prove/solver.ts";
 import { computeStatementId } from "../../src/experimental/prove/statement.ts";
 import { runCli } from "../harness.ts";
+
+function requireZ3OrSkip(t: { skip(msg?: string): void }): boolean {
+  const solver = resolveSolver("z3");
+  if (!solver.ok) {
+    if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+      assert.fail(`z3 solver required by ZERO_REQUIRE_Z3=1: ${solver.code}: ${solver.message}`);
+    }
+    t.skip("z3 solver not available (set ZERO_REQUIRE_Z3=1 to fail instead of skipping)");
+    return false;
+  }
+  return true;
+}
 
 test("computeStatementId is deterministic across fragment_exits ordering and sensitive to every statement field", () => {
   const shaA = "sha256:" + "a".repeat(64);
@@ -39,9 +52,15 @@ test("computeStatementId is deterministic across fragment_exits ordering and sen
   assert.notEqual(computeStatementId({ ...base, hints_sha256: shaB }), id1);
   assert.notEqual(computeStatementId({ ...base, wasm_func_index: 0 }), id1);
   assert.notEqual(computeStatementId({ ...base, fragment_exits: [16, 48] }), id1);
-  // Conditional assumptions, CT models, concurrency models, and image slice bounds MUST NOT alias statement_id.
+  // Conditional assumptions, CT models, concurrency models, blocking context, and image slice bounds MUST NOT alias statement_id.
   assert.notEqual(computeStatementId({ ...base, side_channel_model: "x86_64-doitm-v1" }), id1);
   assert.notEqual(computeStatementId({ ...base, concurrency_model: "disjoint-regions" }), id1);
+  const idWorker = computeStatementId({ ...base, concurrency_model: "interference-havoc", blocking_context: "worker" });
+  const idMain = computeStatementId({ ...base, concurrency_model: "interference-havoc", blocking_context: "main" });
+  const idNullCtx = computeStatementId({ ...base, concurrency_model: "interference-havoc", blocking_context: null });
+  assert.notEqual(idWorker, idMain, "worker and main blocking_context must produce distinct statement_id values");
+  assert.notEqual(idWorker, idNullCtx, "worker blocking_context must not alias null blocking_context");
+  assert.notEqual(idMain, idNullCtx, "main blocking_context must not alias null blocking_context");
   assert.notEqual(computeStatementId({ ...base, slice_offset: 64 }), id1);
   assert.notEqual(
     computeStatementId({ ...base, assumed_callees: [{ func_index: 1, spec_sha256: shaA, hints_sha256: null }] }),
@@ -139,6 +158,171 @@ test("CLI: verify-receipt emits statement_id and enforces --expected-statement-i
       "--expected-statement-id", j1.statement_id as string,
     ]);
     assert.equal(vDup.status, 2, "duplicate --expected-statement-id must exit 2");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("CLI: worker-context shared-memory wait receipt cannot match a main-context statement_id", (t) => {
+  if (!requireZ3OrSkip(t)) return;
+  const work = mkdtempSync(join(tmpdir(), "zerolang-stmt-bc-"));
+  try {
+    // Minimal wasm32-threads shared-memory module with memory.atomic.wait32 (0xfe 0x01):
+    // Proved under --blocking-context worker, refused under --blocking-context main.
+    const wasmBytes = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // type section: (i32) -> i32
+      0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+      // func section: 1 func of type 0
+      0x03, 0x02, 0x01, 0x00,
+      // memory section: shared memory min=1 max=1 (flags=0x03)
+      0x05, 0x04, 0x01, 0x03, 0x01, 0x01,
+      // export section: export "f" func 0 and "memory" mem 0
+      0x07, 0x0e, 0x02,
+      0x01, 0x66, 0x00, 0x00,
+      0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+      // code section: local.get 0; i32.const 0; i64.const 1000; memory.atomic.wait32 align=2 off=0; end
+      0x0a, 0x0f, 0x01, 0x0d, 0x00,
+      0x20, 0x00,
+      0x41, 0x00,
+      0x42, 0xe8, 0x07,
+      0xfe, 0x01, 0x02, 0x00,
+      0x0b,
+    ]);
+    const wasmPath = join(work, "wait.wasm");
+    const specPath = join(work, "wait.spec.json");
+    const recPath = join(work, "wait-worker.receipt.json");
+    writeFileSync(wasmPath, wasmBytes);
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [
+          { op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u32", v: "65532" } },
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u32", v: "3" } },
+            b: { op: "lit", sort: "u32", v: "0" },
+          },
+        ],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "2" } }],
+      }),
+      "utf8",
+    );
+
+    // Main-context proof of shared-memory wait must be refused.
+    const proveMain = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads",
+      "--wasm", wasmPath,
+      "--func", "f",
+      "--spec", specPath,
+      "--solver", "z3",
+      "--concurrency-model", "interference-havoc",
+      "--blocking-context", "main",
+      "--no-cache",
+    ]);
+    assert.notEqual(proveMain.status, 0, "main-context shared-memory wait must be refused");
+
+    // Worker-context proof succeeds.
+    const proveWorker = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads",
+      "--wasm", wasmPath,
+      "--func", "f",
+      "--spec", specPath,
+      "--solver", "z3",
+      "--concurrency-model", "interference-havoc",
+      "--blocking-context", "worker",
+      "--no-cache",
+    ]);
+    assert.equal(proveWorker.status, 0, proveWorker.stdout + proveWorker.stderr);
+    writeFileSync(recPath, proveWorker.stdout, "utf8");
+    const recJson = JSON.parse(proveWorker.stdout) as {
+      profile: string;
+      proof_mode: string;
+      code_sha256: string;
+      spec_sha256: string;
+      concurrency_model: string;
+      blocking_context: string;
+      subject: {
+        image_sha256: string | null;
+        slice_offset: number | null;
+        slice_length: number | null;
+        wasm_func_index: number | null;
+        fragment_exits: number[];
+      };
+    };
+    assert.equal(recJson.blocking_context, "worker");
+
+    const workerStmtId = computeStatementId({
+      target: "wasm32-threads",
+      profile: recJson.profile,
+      proof_mode: recJson.proof_mode,
+      code_sha256: recJson.code_sha256,
+      rodata_sha256: null,
+      contract_sha256: null,
+      spec_sha256: recJson.spec_sha256,
+      hints_sha256: null,
+      wasm_func_index: recJson.subject.wasm_func_index,
+      fragment_exits: recJson.subject.fragment_exits,
+      image_sha256: recJson.subject.image_sha256,
+      slice_offset: recJson.subject.slice_offset,
+      slice_length: recJson.subject.slice_length,
+      side_channel_model: null,
+      concurrency_model: recJson.concurrency_model,
+      blocking_context: "worker",
+      ownership_partition_sha256: null,
+      rely_guarantee_sha256: null,
+      assumed_callees: [],
+    });
+    const mainStmtId = computeStatementId({
+      target: "wasm32-threads",
+      profile: recJson.profile,
+      proof_mode: recJson.proof_mode,
+      code_sha256: recJson.code_sha256,
+      rodata_sha256: null,
+      contract_sha256: null,
+      spec_sha256: recJson.spec_sha256,
+      hints_sha256: null,
+      wasm_func_index: recJson.subject.wasm_func_index,
+      fragment_exits: recJson.subject.fragment_exits,
+      image_sha256: recJson.subject.image_sha256,
+      slice_offset: recJson.subject.slice_offset,
+      slice_length: recJson.subject.slice_length,
+      side_channel_model: null,
+      concurrency_model: recJson.concurrency_model,
+      blocking_context: "main",
+      ownership_partition_sha256: null,
+      rely_guarantee_sha256: null,
+      assumed_callees: [],
+    });
+    assert.notEqual(workerStmtId, mainStmtId);
+
+    // Worker receipt passes with worker statement_id...
+    const vWorker = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--wasm", wasmPath,
+      "--spec", specPath,
+      "--expected-statement-id", workerStmtId,
+    ]);
+    assert.equal(vWorker.status, 0, vWorker.stdout + vWorker.stderr);
+
+    // ...and FAILS CLOSED when checked against the main-context statement_id!
+    const vMain = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--wasm", wasmPath,
+      "--spec", specPath,
+      "--expected-statement-id", mainStmtId,
+    ]);
+    assert.equal(vMain.status, 1, "worker-context receipt must not match main-context statement_id");
+    const jMain = JSON.parse(vMain.stdout) as { ok: boolean; code: string };
+    assert.equal(jMain.ok, false);
+    assert.equal(jMain.code, "verify-receipt-statement-mismatch");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -407,6 +407,37 @@ function isRegKmask(value: string | null): value is string {
   return value !== null && /^k[0-7]$/.test(value);
 }
 
+/**
+ * Returns true if `name` matches any architectural register identifier on `arch`
+ * (GPR, vector, or opmask), so parameter names can never shadow register references
+ * such as `same_as_param` or `max_param`.
+ */
+export function isArchGprName(name: string, arch: ArchDescriptor = DEFAULT_ARCH): boolean {
+  return isReg64(name, arch);
+}
+
+/**
+ * Returns the first parameter whose `name` shadows another architectural GPR or another
+ * declared parameter register on the contract's target architecture, or `null` otherwise.
+ */
+export function findShadowedParamRegister(
+  contract: RoutineContract,
+): { readonly paramReg: string; readonly paramName: string } | null {
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const p = contract.abi.params[i]!;
+    if (p.name !== p.reg && isArchGprName(p.name, arch)) {
+      return { paramReg: p.reg, paramName: p.name };
+    }
+    for (let j = 0; j < contract.abi.params.length; j++) {
+      if (i !== j && contract.abi.params[j]!.reg === p.name) {
+        return { paramReg: p.reg, paramName: p.name };
+      }
+    }
+  }
+  return null;
+}
+
 function parseIntLimit(val: JsonValue | null): IntLimit | null {
   const num = asSafeInt(val);
   if (num !== null) {
@@ -739,6 +770,13 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         if (seenParamNames.indexOf(name) >= 0) {
           errors.push({ path: pPath + ".name", message: "duplicate parameter name " + name });
+          continue;
+        }
+        if (name !== reg && isArchGprName(name, arch)) {
+          errors.push({
+            path: pPath + ".name",
+            message: "param name " + name + " shadows another register name for " + arch.id,
+          });
           continue;
         }
         seenParamNames.push(name);
