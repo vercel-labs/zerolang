@@ -1,0 +1,27 @@
+; riff/form_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RIFF form type if len >= 12 and buf[0..4] == "RIFF": 1="WAVE", 2="AVI ", 3="WEBP", 4="RMID", else 0
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 72 2a          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 52 49 46 46 ; cmp eax, 0x46464952
+000d: 75 21          ; jne ret0
+000f: 31 d2          ; xor edx, edx
+0011: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
+0014: 3d 57 41 56 45 ; cmp eax, 0x45564157
+0019: 74 18          ; je ret1
+001b: 3d 41 56 49 20 ; cmp eax, 0x20495641
+0020: 74 15          ; je ret2
+0022: 3d 57 45 42 50 ; cmp eax, 0x50424557
+0027: 74 12          ; je ret3
+0029: 3d 52 4d 49 44 ; cmp eax, 0x44494d52
+002e: 74 0f          ; je ret4
+0030: 31 c0          ; ret0: xor eax, eax
+0032: c3             ; ret
+0033: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+0036: c3             ; ret
+0037: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+003a: c3             ; ret
+003b: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+003e: c3             ; ret
+003f: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+0042: c3             ; ret

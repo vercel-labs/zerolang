@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "riff-arm64/is_wave_file",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:bafec608fd3fadd88b0de4d4dc99389ac45e3d15276e234062e2405ce963d17d",
+    "aarch64/proof-card.md": "sha256:5a325d2685fc90ad849000615b1107c02b88beca6a4217259c1528266562ea68",
+    "contract.json": "sha256:7941ab05d8822dc16bf5e3b7419c1814bd71c080e6519c254c5b6c6ddeeecdb9",
+    "intent.md": "sha256:d4b9e9072bbc0b8a0fa586ed4239586d6ebcf9e0e81ba81739960df77ed990d8",
+    "src/aarch64/is_wave_file.hex": "sha256:8ddc28b3afe767c5b7fabfe559bdaa3b481d18d1538322827524fe953de470d8",
+    "tests/public.json": "sha256:b50c29c46d5dd287a0d978dd3b6ac4c7f88aa1cd06059288ad11d3c202c5770c"
+  },
+  "bundle_digest": "sha256:f9d848b9fcce5c95174427ab33dfd1681420a183fd61ccde28df9024471941f8",
+  "tests_digest": "sha256:d932b5c8ef1d6d5d4ece863dfed87b22e2077974155bf9f6a0b5f144a6a6c9cf"
+}

@@ -1,0 +1,25 @@
+; riff-arm64/wave_fmt_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (0..65535) -> x0 = WAVE wFormatTag class: 1=PCM (1), 2=IEEE Float (3), 3=A-law (6), 4=mu-law (7), 5=EXTENSIBLE (0xfffe), else 0
+0000: 1f 04 00 71  ; cmp w0, #1
+0004: 80 01 00 54  ; b.eq ret1
+0008: 1f 0c 00 71  ; cmp w0, #3
+000c: 80 01 00 54  ; b.eq ret2
+0010: 1f 18 00 71  ; cmp w0, #6
+0014: 80 01 00 54  ; b.eq ret3
+0018: 1f 1c 00 71  ; cmp w0, #7
+001c: 80 01 00 54  ; b.eq ret4
+0020: c1 ff 9f 52  ; movz w1, #0xfffe
+0024: 1f 00 01 6b  ; cmp w0, w1
+0028: 60 01 00 54  ; b.eq ret5
+002c: 00 00 80 d2  ; ret0: movz x0, #0
+0030: c0 03 5f d6  ; ret
+0034: 20 00 80 d2  ; ret1: movz x0, #1
+0038: c0 03 5f d6  ; ret
+003c: 40 00 80 d2  ; ret2: movz x0, #2
+0040: c0 03 5f d6  ; ret
+0044: 60 00 80 d2  ; ret3: movz x0, #3
+0048: c0 03 5f d6  ; ret
+004c: 80 00 80 d2  ; ret4: movz x0, #4
+0050: c0 03 5f d6  ; ret
+0054: a0 00 80 d2  ; ret5: movz x0, #5
+0058: c0 03 5f d6  ; ret

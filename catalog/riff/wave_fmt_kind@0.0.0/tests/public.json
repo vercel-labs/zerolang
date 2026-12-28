@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unknown_0",
+      "params": {
+        "tag": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "pcm_1",
+      "params": {
+        "tag": 1
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "ieee_float_3",
+      "params": {
+        "tag": 3
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "alaw_6",
+      "params": {
+        "tag": 6
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "mulaw_7",
+      "params": {
+        "tag": 7
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "extensible_fffe",
+      "params": {
+        "tag": 65534
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "adpcm_2_other",
+      "params": {
+        "tag": 2
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

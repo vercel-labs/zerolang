@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_7",
+      "buffers": {
+        "buf": "666d7420000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "fmt_16",
+      "buffers": {
+        "buf": "666d742010000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "total": 24
+      }
+    },
+    {
+      "name": "odd_data_5",
+      "buffers": {
+        "buf": "6461746105000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "total": 14
+      }
+    },
+    {
+      "name": "zero_len",
+      "buffers": {
+        "buf": "4a554e4b00000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "total": 8
+      }
+    },
+    {
+      "name": "overflow_rejected",
+      "buffers": {
+        "buf": "64617461f1ffff7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "total": -1
+      }
+    }
+  ]
+}

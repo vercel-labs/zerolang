@@ -1,0 +1,14 @@
+; riff/is_wave_file (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 12, buf[0..4] == "RIFF", and buf[8..12] == "WAVE", else 0
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 72 19          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 52 49 46 46 ; cmp eax, 0x46464952
+000d: 75 10          ; jne ret0
+000f: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
+0012: 3d 57 41 56 45 ; cmp eax, 0x45564157
+0017: 75 06          ; jne ret0
+0019: b8 01 00 00 00 ; mov eax, 1
+001e: c3             ; ret
+001f: 31 c0          ; ret0: xor eax, eax
+0021: c3             ; ret

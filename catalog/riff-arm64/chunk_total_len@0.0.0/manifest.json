@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "riff-arm64/chunk_total_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:5d09752e70fb6a266890a7dc1e3543120c61b4bdf7ad614bd2ab3353ddd6439d",
+    "aarch64/proof-card.md": "sha256:78c2d93777d07b78808bc7ae62059bb1ce662deb47de97fd403d6f036bc0cfd0",
+    "contract.json": "sha256:c8a92182483ac71e6f1823403c3fa29ef783375b05667a4b1c587803e199b8ee",
+    "intent.md": "sha256:a0966667c88326342626f5e9df25899ba46be9bf2f3759e099a66c8a6010f7a0",
+    "src/aarch64/chunk_total_len.hex": "sha256:03f9bffab36bf821b9365c213e6213249cba8aae5c2bac5d828294d3314624de",
+    "tests/public.json": "sha256:f5fc4030fbc87e2fc917091117f0655878a28cdecf1b8634ab56fca492ab80f5"
+  },
+  "bundle_digest": "sha256:6cd60242b0bd7eb1a7fe147016df84fb33edc696ca38f64534f7784bf50a6d2b",
+  "tests_digest": "sha256:ba0dc591220befaaa24863d508b0032e184178acb5dfa4a99901993fd9aa7237"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "riff/is_wave_file",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:11c9b9939b000648c6a6f57fe96d56f32c1707a3be023d7335be368211cf3a2a",
+    "intent.md": "sha256:bab80f42fec44b44c1571563ef52e0f1b28efbadff5047709052abed88c767de",
+    "tests/public.json": "sha256:b50c29c46d5dd287a0d978dd3b6ac4c7f88aa1cd06059288ad11d3c202c5770c",
+    "x86_64/code.hex": "sha256:81f6c922e7b349b6bb600ea77b29f1f1e4e836370410a9fc8c47fb8a6d6bd19c",
+    "x86_64/convention.md": "sha256:a31af779b92437edf17d2a85c54642fe1e4047ea21bad2548ec28e0ade6f7f5f",
+    "x86_64/proof-card.md": "sha256:6282fea7abce1892cdb56bf59ca00d069a2b6d1bf800322744cb2cdd2a8c51e8"
+  },
+  "bundle_digest": "sha256:b5489844543cf13a01b69f0b942df89881098ffa7d4cd1936eaf450f23bde02c",
+  "tests_digest": "sha256:d932b5c8ef1d6d5d4ece863dfed87b22e2077974155bf9f6a0b5f144a6a6c9cf"
+}

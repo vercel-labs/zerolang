@@ -1,0 +1,36 @@
+; riff-arm64/form_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RIFF form type if len >= 12 and buf[0..4] == "RIFF": 1="WAVE", 2="AVI ", 3="WEBP", 4="RMID", else 0
+0000: 3f 30 00 f1  ; cmp x1, #12
+0004: e3 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 43 2a 89 52  ; movz w3, #0x4952
+0010: c3 c8 a8 72  ; movk w3, #0x4646, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 41 02 00 54  ; b.ne ret0
+001c: 02 08 40 b9  ; ldr w2, [x0, #8]
+0020: e3 2a 88 52  ; movz w3, #0x4157
+0024: c3 aa a8 72  ; movk w3, #0x4556, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: e0 01 00 54  ; b.eq ret1
+0030: 23 c8 8a 52  ; movz w3, #0x5641
+0034: 23 09 a4 72  ; movk w3, #0x2049, lsl #16
+0038: 5f 00 03 6b  ; cmp w2, w3
+003c: a0 01 00 54  ; b.eq ret2
+0040: e3 aa 88 52  ; movz w3, #0x4557
+0044: 43 08 aa 72  ; movk w3, #0x5042, lsl #16
+0048: 5f 00 03 6b  ; cmp w2, w3
+004c: 60 01 00 54  ; b.eq ret3
+0050: 43 aa 89 52  ; movz w3, #0x4d52
+0054: 23 89 a8 72  ; movk w3, #0x4449, lsl #16
+0058: 5f 00 03 6b  ; cmp w2, w3
+005c: 20 01 00 54  ; b.eq ret4
+0060: 00 00 80 d2  ; ret0: movz x0, #0
+0064: c0 03 5f d6  ; ret
+0068: 20 00 80 d2  ; ret1: movz x0, #1
+006c: c0 03 5f d6  ; ret
+0070: 40 00 80 d2  ; ret2: movz x0, #2
+0074: c0 03 5f d6  ; ret
+0078: 60 00 80 d2  ; ret3: movz x0, #3
+007c: c0 03 5f d6  ; ret
+0080: 80 00 80 d2  ; ret4: movz x0, #4
+0084: c0 03 5f d6  ; ret
