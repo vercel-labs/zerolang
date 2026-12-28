@@ -1,0 +1,5 @@
+; ntp-arm64/leap_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 2-bit RFC 5905 §7.3 NTP Leap Indicator ((b0 >> 6) & 3)
+0000: 00 7c 06 53  ; lsr w0, w0, #6
+0004: 00 04 00 12  ; and w0, w0, #3
+0008: c0 03 5f d6  ; ret

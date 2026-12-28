@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ntp/stratum_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:242fe72da132b73981b1151c56ea3480506df95b28345bac22103245889f2d94",
+    "intent.md": "sha256:ef169e396336e80e0f47e20e20c86307d9bc341c496646e6083e6fd2442394b2",
+    "tests/public.json": "sha256:25804eb475061ddd1f9f550743c667475961f94c8367ac27e3b8e315e6e412a1",
+    "x86_64/code.hex": "sha256:37963a2ed17f32582199189b4c337110ecce7f9a608c151d2daf4f19a39296ee",
+    "x86_64/convention.md": "sha256:dd48823675df06f3b78aad4a6e1f7bae8381d77d826c7de0066b58a7165071df",
+    "x86_64/proof-card.md": "sha256:c0c29b2e4231783468f4e95699ffee1bcd8ebe58a133a77efa075ad890c3e41a"
+  },
+  "bundle_digest": "sha256:8bd4cd8419f51ef3d749eadbe1a9e200b14ae40eaf9537d89ad83d9fdac1f6ef",
+  "tests_digest": "sha256:0472068886a3ab1bf90ddf1b64da2243c469fbbcc3d01ea4af93eeac1438c651"
+}

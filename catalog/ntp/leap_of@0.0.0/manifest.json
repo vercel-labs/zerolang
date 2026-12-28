@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ntp/leap_of",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7f7e4a5a3941d77ba90938a7363856d16f11f303add998ab6c10a0cde77ebf1b",
+    "intent.md": "sha256:fb7bdeda190abf68826c510fac769d339f4008be9db7774e9c4c4ce55783c9c9",
+    "tests/public.json": "sha256:0963b02ec27d7f923bf27437786e890f7a708a8ef55b7179e9bab32ea4dfe028",
+    "x86_64/code.hex": "sha256:11de3f5f602c184ff61c1663df7f7692ca9d78fc076348c83fce7c2901cf7a86",
+    "x86_64/convention.md": "sha256:a4e2e5f63946c81a1783946adfcd0c1f10f1410ca61ba8f64c4290adf6125b7c",
+    "x86_64/proof-card.md": "sha256:9f57d8183c408ab1179ed1d5e44c28f0295a6119fe3e23e452357f52bec80b15"
+  },
+  "bundle_digest": "sha256:a1ed08ac806e5e46580f0087fd3a07f370754b9354c24188724065e293bfcaa4",
+  "tests_digest": "sha256:680381ca7fa33d57ba34b3d85705e0eb0e93fa8c8ec636e8dc41b98ec38d5c43"
+}

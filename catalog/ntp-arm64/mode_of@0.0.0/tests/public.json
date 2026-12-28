@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mode_0",
+      "params": {
+        "b0": 32
+      },
+      "returns": {
+        "mode": 0
+      }
+    },
+    {
+      "name": "client_3",
+      "params": {
+        "b0": 35
+      },
+      "returns": {
+        "mode": 3
+      }
+    },
+    {
+      "name": "server_4",
+      "params": {
+        "b0": 36
+      },
+      "returns": {
+        "mode": 4
+      }
+    },
+    {
+      "name": "private_7",
+      "params": {
+        "b0": 231
+      },
+      "returns": {
+        "mode": 7
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ntp-arm64/mode_of",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:191f0c46426e2f9ff4e04fc3b096eb11dce31f602a81232509ef59c311e63c1d",
+    "aarch64/proof-card.md": "sha256:e27e52d6762d84b583dbd69098409c297499a6b72b3b05468b7acf99b94faa58",
+    "contract.json": "sha256:f8dac74575e45f2a61de4bdd4cef3f491bed3158e656bf911362146592f02ece",
+    "intent.md": "sha256:4aab51cbca5f0d8d6396f0d7700b50354e544a098e268d9ed8e60552db219be1",
+    "src/aarch64/mode_of.hex": "sha256:513f1a4c35c880d94db217ca47a306f50c6efc0b484dc1635444e5f6800ce759",
+    "tests/public.json": "sha256:b6469171387964a31f933630ff5184bddbf0fc7027a17cf8f820331207fdb54f"
+  },
+  "bundle_digest": "sha256:852f6a71e0578af054e61395ad69eb0a83ba95020d55c5d8e05976c4ef215621",
+  "tests_digest": "sha256:f26715e8997094971fd6b63e71dc1aeaebe4d684bec262f364d00b0e081e4477"
+}

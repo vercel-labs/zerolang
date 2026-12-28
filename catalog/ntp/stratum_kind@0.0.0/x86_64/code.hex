@@ -1,0 +1,21 @@
+; ntp/stratum_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = s (0..255) -> rax = RFC 5905 §7.3 stratum class: 1=KoD/unspec (0), 2=primary (1), 3=secondary (2..15), 4=unsync (16), 0=reserved (17..255)
+0000: 31 d2    ; xor edx, edx
+0002: 85 ff    ; test edi, edi
+0004: 74 12    ; je ret1
+0006: 83 ff 01 ; cmp edi, 1
+0009: 74 11    ; je ret2
+000b: 83 ff 0f ; cmp edi, 15
+000e: 76 10    ; jbe ret3
+0010: 83 ff 10 ; cmp edi, 16
+0013: 74 0f    ; je ret4
+0015: 31 c0    ; ret0: xor eax, eax
+0017: c3       ; ret
+0018: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+001b: c3       ; ret
+001c: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+001f: c3       ; ret
+0020: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0023: c3       ; ret
+0024: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0027: c3       ; ret

@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "kod_0",
+      "params": {
+        "s": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "primary_1",
+      "params": {
+        "s": 1
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "secondary_2",
+      "params": {
+        "s": 2
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "secondary_15",
+      "params": {
+        "s": 15
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "unsync_16",
+      "params": {
+        "s": 16
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "reserved_17",
+      "params": {
+        "s": 17
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}
