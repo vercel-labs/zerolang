@@ -438,6 +438,7 @@ test("native/app-template-linux.c implements interactive host-abi-app-v1 GUI run
   assert.ok(srcText.includes("x11_send_fullscreen"), "must apply _NET_WM_STATE_FULLSCREEN on create and set_mode");
   assert.ok(srcText.includes("x11_apply_cursor_shape"), "must implement CURSOR_SHAPE in slot 38");
   assert.ok(srcText.includes("x11_apply_cursor_lock"), "must implement CURSOR_LOCK + relative motion in slot 38");
+  assert.ok(srcText.includes("g_cursor_warp_pending"), "cursor lock must compute incremental deltas while recenter warp is pending");
   assert.ok(srcText.includes("ZL_PRESENT_SCALE_INTEGER"), "must implement SCALE_INTEGER/NEAREST/LINEAR resampling");
   assert.ok(srcText.includes("next_vblank"), "must pace WAIT_VSYNC presentations to advertised refresh period");
   assert.ok(srcText.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check conditions in a loop");

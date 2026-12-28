@@ -497,6 +497,9 @@ static ZL_XAtom g_x_net_wm_fullscreen = 0;
 static ZL_XCursor g_x_cursor = 0;
 static ZL_XCursor g_x_blank_cursor = 0;
 static int g_cursor_locked = 0;
+static int g_cursor_warp_pending = 0;
+static int g_cursor_last_x = 0;
+static int g_cursor_last_y = 0;
 static uint32_t g_cursor_shape = 0;
 static int g_win_open = 0;
 static int g_audio_open = 0;
@@ -810,12 +813,17 @@ static int x11_apply_cursor_lock(int enable) {
                                     g_x_win, blank, 0UL /* CurrentTime */);
         if (rc != 0 /* GrabSuccess */) return -EBUSY;
         g_cursor_locked = 1;
-        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U,
-                           (int)(g_win_fb_w / 2U), (int)(g_win_fb_h / 2U));
+        int cx = (int)(g_win_fb_w / 2U);
+        int cy = (int)(g_win_fb_h / 2U);
+        g_cursor_last_x = cx;
+        g_cursor_last_y = cy;
+        g_cursor_warp_pending = 1;
+        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
         g_x11.XFlush(g_x_dpy);
         return 0;
     } else {
         g_cursor_locked = 0;
+        g_cursor_warp_pending = 0;
         g_x11.XUngrabPointer(g_x_dpy, 0UL);
         x11_apply_cursor_shape(g_cursor_shape);
         g_x11.XFlush(g_x_dpy);
@@ -847,6 +855,7 @@ static void x11_blit_staged(void) {
 
     uint32_t out_w = g_win_fb_w > 0 ? g_win_fb_w : g_stage_w;
     uint32_t out_h = g_win_fb_h > 0 ? g_win_fb_h : g_stage_h;
+    if (out_w == 0 || out_h == 0 || out_w > 16384U || out_h > 16384U) return;
     int want_int = (g_stage_flags & ZL_PRESENT_SCALE_INTEGER) != 0;
     int want_near = (g_stage_flags & ZL_PRESENT_SCALE_NEAREST) != 0;
     int want_lin = (g_stage_flags & ZL_PRESENT_SCALE_LINEAR) != 0;
@@ -984,13 +993,24 @@ static void pump_x11_events(void) {
             if (g_cursor_locked) {
                 int cx = (int)(g_win_fb_w / 2U);
                 int cy = (int)(g_win_fb_h / 2U);
-                int32_t dx = ev.xmotion.x - cx;
-                int32_t dy = ev.xmotion.y - cy;
-                if (dx != 0 || dy != 0) {
-                    int32_t dxy[2] = { dx, dy };
-                    push_input(ZL_INPUT_MOUSE_MOVE_REL, x11_state_to_mods(ev.xmotion.state), 0U, dxy, sizeof(dxy));
-                    g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
-                    g_x11.XFlush(g_x_dpy);
+                if (g_cursor_warp_pending && ev.xmotion.x == cx && ev.xmotion.y == cy) {
+                    g_cursor_warp_pending = 0;
+                    g_cursor_last_x = cx;
+                    g_cursor_last_y = cy;
+                } else {
+                    int32_t dx = ev.xmotion.x - g_cursor_last_x;
+                    int32_t dy = ev.xmotion.y - g_cursor_last_y;
+                    g_cursor_last_x = ev.xmotion.x;
+                    g_cursor_last_y = ev.xmotion.y;
+                    if (dx != 0 || dy != 0) {
+                        int32_t dxy[2] = { dx, dy };
+                        push_input(ZL_INPUT_MOUSE_MOVE_REL, x11_state_to_mods(ev.xmotion.state), 0U, dxy, sizeof(dxy));
+                    }
+                    if (!g_cursor_warp_pending && (ev.xmotion.x != cx || ev.xmotion.y != cy)) {
+                        g_cursor_warp_pending = 1;
+                        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
+                        g_x11.XFlush(g_x_dpy);
+                    }
                 }
             } else {
                 int32_t xy[2] = { ev.xmotion.x, ev.xmotion.y };
@@ -1014,6 +1034,8 @@ static void pump_x11_events(void) {
         case ZL_X_ConfigureNotify: {
             uint32_t nw = ev.xconfigure.width > 0 ? (uint32_t)ev.xconfigure.width : 1U;
             uint32_t nh = ev.xconfigure.height > 0 ? (uint32_t)ev.xconfigure.height : 1U;
+            if (nw > 16384U) nw = 16384U;
+            if (nh > 16384U) nh = 16384U;
             if (nw != g_win_fb_w || nh != g_win_fb_h) {
                 g_win_fb_w = nw;
                 g_win_fb_h = nh;
@@ -1061,6 +1083,9 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
         close(pfd[0]);
         if (dup2(pfd[1], STDOUT_FILENO) < 0) _exit(127);
         close(pfd[1]);
+        long max_fd = sysconf(_SC_OPEN_MAX);
+        if (max_fd < 3 || max_fd > 4096) max_fd = 1024;
+        for (int fd = 3; fd < (int)max_fd; fd++) (void)close(fd);
         if (strstr(tool, "zenity")) {
             char *const argv_open[] = { "zenity", "--file-selection", NULL };
             char *const argv_save[] = { "zenity", "--file-selection", "--save", "--confirm-overwrite", NULL };
