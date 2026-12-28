@@ -1,0 +1,40 @@
+0000: 45 31 c9              ; xor r9d, r9d
+0003: 49 39 c9              ; loop: cmp r9, rcx
+0006: 0f 83 8c 00 00 00     ; jae ok
+000c: 44 0f b6 16           ; movzx r10d, byte [rsi]
+0010: 44 0f b6 5e 03        ; movzx r11d, byte [rsi+3]
+0015: 45 01 da              ; add r10d, r11d
+0018: 44 0f b6 1a           ; movzx r11d, byte [rdx]
+001c: 45 01 da              ; add r10d, r11d
+001f: 44 0f b6 5a 03        ; movzx r11d, byte [rdx+3]
+0024: 45 01 da              ; add r10d, r11d
+0027: 41 83 c2 02           ; add r10d, 2
+002b: 41 c1 ea 02           ; shr r10d, 2
+002f: 44 88 17              ; mov byte [rdi], r10b
+0032: 44 0f b6 56 01        ; movzx r10d, byte [rsi+1]
+0037: 44 0f b6 5e 04        ; movzx r11d, byte [rsi+4]
+003c: 45 01 da              ; add r10d, r11d
+003f: 44 0f b6 5a 01        ; movzx r11d, byte [rdx+1]
+0044: 45 01 da              ; add r10d, r11d
+0047: 44 0f b6 5a 04        ; movzx r11d, byte [rdx+4]
+004c: 45 01 da              ; add r10d, r11d
+004f: 41 83 c2 02           ; add r10d, 2
+0053: 41 c1 ea 02           ; shr r10d, 2
+0057: 44 88 57 01           ; mov byte [rdi+1], r10b
+005b: 44 0f b6 56 02        ; movzx r10d, byte [rsi+2]
+0060: 44 0f b6 5e 05        ; movzx r11d, byte [rsi+5]
+0065: 45 01 da              ; add r10d, r11d
+0068: 44 0f b6 5a 02        ; movzx r11d, byte [rdx+2]
+006d: 45 01 da              ; add r10d, r11d
+0070: 44 0f b6 5a 05        ; movzx r11d, byte [rdx+5]
+0075: 45 01 da              ; add r10d, r11d
+0078: 41 83 c2 02           ; add r10d, 2
+007c: 41 c1 ea 02           ; shr r10d, 2
+0080: 44 88 57 02           ; mov byte [rdi+2], r10b
+0084: 48 83 c7 03           ; add rdi, 3
+0088: 48 83 c6 06           ; add rsi, 6
+008c: 48 83 c2 06           ; add rdx, 6
+0090: 49 ff c1              ; inc r9
+0093: e9 6b ff ff ff        ; jmp loop
+0098: 31 c0                 ; ok: xor eax, eax
+009a: c3                    ; ret

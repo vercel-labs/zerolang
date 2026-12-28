@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "three_pixels_half_opaque_transparent",
+      "buffers": {
+        "dst": "6496c8ff14283c800a141ec8",
+        "src": "ff00008000ff00ff323c4600"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 12
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 12
+        },
+        "npixels": 3
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "b24b64ff00ff00ff0a141ec8"
+      }
+    },
+    {
+      "name": "empty_ok",
+      "buffers": {
+        "dst": "",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "opaque_white_over_black",
+      "buffers": {
+        "dst": "000000ff",
+        "src": "ffffffff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "npixels": 1
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "ffffffff"
+      }
+    }
+  ]
+}
