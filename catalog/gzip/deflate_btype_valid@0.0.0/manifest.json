@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "gzip/deflate_btype_valid",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e6bab9f1741f2df4b353617e82f91d8a63d42a5d1aafb25142d59defc3a8aa1d",
+    "intent.md": "sha256:53c083b437a4936ccd87567d5214686271491a3d036c57a344acae68fba83759",
+    "tests/public.json": "sha256:9a5dcff66a1c3d7a53b713d89bf1e90b5d84f37b38d0cd049913f67037020418",
+    "x86_64/code.hex": "sha256:a258547889df00b99921b0071c223057a37d936eaf3182ef1695734de2037caa",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:c6f63eb702515e94a5c0416d22fdca67de1d59907b981f128ecc34415941fe2f"
+  },
+  "bundle_digest": "sha256:2d690449f0a17721e44847eb121d175bcc86292c676183fa37059997f653be9b",
+  "tests_digest": "sha256:a9b7e9c688f9e94b1a225fd0d948049fdf5631fde908a3a3dba543f30ee91332"
+}

@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fat_0",
+      "params": {
+        "os": 0
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "ntfs_11",
+      "params": {
+        "os": 11
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "unix_3",
+      "params": {
+        "os": 3
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "mac_7",
+      "params": {
+        "os": 7
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "macos_19",
+      "params": {
+        "os": 19
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "unknown_255",
+      "params": {
+        "os": 255
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "amiga_1",
+      "params": {
+        "os": 1
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "vms_2",
+      "params": {
+        "os": 2
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "other_42",
+      "params": {
+        "os": 42
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
