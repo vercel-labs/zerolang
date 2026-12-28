@@ -675,6 +675,7 @@ export type ForeignSymbolFuzzOptions = {
   abi?: string | null;
   signature?: string | null;
   callerStackBytes?: number;
+  maxLeafBytes?: number | null;
   limits: GuestLimits;
   maxInput: number;
   requireNamespaces: boolean;
@@ -796,6 +797,17 @@ export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzRes
     }
   }
 
+  if (options.maxLeafBytes !== undefined && options.maxLeafBytes !== null) {
+    if (!Number.isSafeInteger(options.maxLeafBytes) || options.maxLeafBytes < 1 || options.maxLeafBytes > 65536) {
+      return {
+        kind: "refusal",
+        error: "usage",
+        detail: "--max-leaf-bytes must be an integer between 1 and 65536",
+        status: EXIT_HOST,
+      };
+    }
+  }
+
   const effectiveSig = abiRes.signatureId ?? "buf-len-to-u64";
   const builtSubject = buildSymbolSubjectAndProvenance(sym, {
     profileId: profile.id,
@@ -829,6 +841,7 @@ export function runForeignSymbolFuzz(options: ForeignSymbolFuzzOptions): FuzzRes
         signatureId: effectiveSig,
         callerStackBytes: abiRes.callerStackBytes,
         abiCtx: abiRes.verifyCtx,
+        maxLeafBytes: options.maxLeafBytes ?? undefined,
         u64Arg,
       },
     });
