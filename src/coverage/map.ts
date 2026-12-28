@@ -57,7 +57,7 @@ import {
 } from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
-import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
+import { EMPTY_WASM_FEATURES, WASM_HARD_MAX_MODULE_BYTES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 import {
   COVERAGE_MAP_SCHEMA,
@@ -798,6 +798,11 @@ export function sanitizeRoutineDisplayName(raw: string): string {
   return out.length > 0 ? out : "unnamed";
 }
 
+export type WasmCoverageMapOptions = {
+  readonly allowUnboundedMemory?: boolean;
+  readonly maxModuleBytes?: number | null;
+};
+
 export function buildWasmCoverageMap(
   wasmBytes: Uint8Array,
   target: string,
@@ -805,6 +810,7 @@ export function buildWasmCoverageMap(
   sourceMap: ByteSourceMap | null = null,
   features: WasmFeatureSet = EMPTY_WASM_FEATURES,
   funcSelector: string | null = null,
+  options: WasmCoverageMapOptions = {},
 ): CoverageMapResult {
   const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
@@ -853,16 +859,35 @@ export function buildWasmCoverageMap(
     selectedFuncIndex = resolvedSel.funcIndex;
   }
 
+  let effectiveProfile = wasmAbi.profile;
+  if (options.maxModuleBytes !== undefined && options.maxModuleBytes !== null) {
+    if (
+      !Number.isSafeInteger(options.maxModuleBytes) ||
+      options.maxModuleBytes < 1 ||
+      options.maxModuleBytes > WASM_HARD_MAX_MODULE_BYTES
+    ) {
+      return {
+        ok: false,
+        code: "cov-usage",
+        message: `--max-module-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_MODULE_BYTES)}`,
+        offset: null,
+      };
+    }
+    effectiveProfile = { ...effectiveProfile, maxModuleBytes: options.maxModuleBytes };
+  }
+  const allowUnboundedMemory = options.allowUnboundedMemory === true;
   const verified =
     selectedFuncIndex !== null
       ? verifyWasmModuleLeaf(byteList, {
-          profile: wasmAbi.profile,
+          profile: effectiveProfile,
           features: normFeatures,
           funcSelector: selectedFuncIndex,
+          allowUnboundedMemory,
         })
       : verifyWasmModuleLeaf(byteList, {
-          profile: wasmAbi.profile,
+          profile: effectiveProfile,
           features: normFeatures,
+          allowUnboundedMemory,
         });
   if (verified.ok === false) {
     return {
