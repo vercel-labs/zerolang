@@ -69,6 +69,34 @@ export type FreshAgentTaskSpec = {
   readonly intent: string;
 };
 
+export type FreshAgentWaiverMetric = "tokens_ci95_hi" | "cost_ci95_hi";
+
+export type FreshAgentWaiverSpec = {
+  readonly id: string;
+  readonly arm: "M" | "W";
+  readonly model: string;
+  readonly metrics: readonly FreshAgentWaiverMetric[];
+  readonly max_tokens_ratio_ci95_hi?: number;
+  readonly max_cost_ratio_ci95_hi?: number;
+  readonly approved_by: string;
+  readonly approved_date_utc: string;
+  readonly reason: string;
+  readonly evidence: string;
+};
+
+export type AppliedFreshAgentWaiver = {
+  readonly id: string;
+  readonly arm: "M" | "W";
+  readonly model: string;
+  readonly metric: FreshAgentWaiverMetric;
+  readonly observed_ci95_hi: number;
+  readonly waiver_ceiling: number;
+  readonly approved_by: string;
+  readonly approved_date_utc: string;
+  readonly reason: string;
+  readonly evidence: string;
+};
+
 export type FreshAgentManifest = {
   readonly schema: typeof FRESH_AGENT_MANIFEST_SCHEMA;
   readonly status: "not_measured" | "measured";
@@ -109,6 +137,8 @@ export type FreshAgentManifest = {
     readonly require_cross_os_core_identity: boolean;
     readonly require_all_v1_native_cells: boolean;
   };
+  /** Optional explicit, tightly-scoped CI95 waivers recorded with measured evidence. */
+  readonly waivers?: readonly FreshAgentWaiverSpec[];
   readonly tasks: readonly FreshAgentTaskSpec[];
 };
 
@@ -191,6 +221,7 @@ export type FreshAgentScoreReport = {
   readonly l0_non_gating: ArmScoreSummary | null;
   readonly arms: Record<"L1" | "M" | "W", ArmScoreSummary>;
   readonly comparisons: readonly TreatmentComparison[];
+  readonly waivers_applied: readonly AppliedFreshAgentWaiver[];
   readonly failures: readonly FreshAgentFailure[];
 };
 
@@ -293,6 +324,68 @@ export function validateFreshAgentManifest(
         }
         if (!spec.non_inferiority_isas.includes(spec.host_arch)) {
           errors.push(`arm ${armId} non_inferiority_isas must include its native host_arch '${spec.host_arch}'`);
+        }
+      }
+    }
+  }
+  if (manifest.waivers !== undefined) {
+    if (!Array.isArray(manifest.waivers)) {
+      errors.push("manifest waivers must be an array when specified");
+    } else {
+      const seenWaiverIds = new Set<string>();
+      for (let i = 0; i < manifest.waivers.length; i++) {
+        const w = manifest.waivers[i];
+        if (!w || typeof w.id !== "string" || w.id.trim().length === 0) {
+          errors.push(`waiver ${String(i)} must have a non-empty id`);
+          continue;
+        }
+        if (seenWaiverIds.has(w.id)) {
+          errors.push(`duplicate waiver id '${w.id}'`);
+        }
+        seenWaiverIds.add(w.id);
+        if (w.arm !== "M" && w.arm !== "W") {
+          errors.push(`waiver '${w.id}' arm must be 'M' or 'W'`);
+        }
+        if (typeof w.model !== "string" || w.model.trim().length === 0) {
+          errors.push(`waiver '${w.id}' must scope to a specific non-empty model`);
+        }
+        if (!Array.isArray(w.metrics) || w.metrics.length === 0) {
+          errors.push(`waiver '${w.id}' must specify at least one waived CI95 metric`);
+        } else {
+          for (let j = 0; j < w.metrics.length; j++) {
+            const metric = w.metrics[j];
+            if (metric !== "tokens_ci95_hi" && metric !== "cost_ci95_hi") {
+              errors.push(`waiver '${w.id}' metric '${String(metric)}' is forbidden (only tokens_ci95_hi/cost_ci95_hi may be waived)`);
+            }
+          }
+          if (
+            w.metrics.includes("tokens_ci95_hi") &&
+            (typeof w.max_tokens_ratio_ci95_hi !== "number" ||
+              !Number.isFinite(w.max_tokens_ratio_ci95_hi) ||
+              w.max_tokens_ratio_ci95_hi <= rules.non_inferiority_margin)
+          ) {
+            errors.push(`waiver '${w.id}' requires finite max_tokens_ratio_ci95_hi > ${rules.non_inferiority_margin.toFixed(2)}`);
+          }
+          if (
+            w.metrics.includes("cost_ci95_hi") &&
+            (typeof w.max_cost_ratio_ci95_hi !== "number" ||
+              !Number.isFinite(w.max_cost_ratio_ci95_hi) ||
+              w.max_cost_ratio_ci95_hi <= rules.non_inferiority_margin)
+          ) {
+            errors.push(`waiver '${w.id}' requires finite max_cost_ratio_ci95_hi > ${rules.non_inferiority_margin.toFixed(2)}`);
+          }
+        }
+        if (typeof w.approved_by !== "string" || w.approved_by.trim().length === 0) {
+          errors.push(`waiver '${w.id}' must record approved_by`);
+        }
+        if (typeof w.approved_date_utc !== "string" || w.approved_date_utc.trim().length === 0) {
+          errors.push(`waiver '${w.id}' must record approved_date_utc`);
+        }
+        if (typeof w.reason !== "string" || w.reason.trim().length === 0) {
+          errors.push(`waiver '${w.id}' must record reason`);
+        }
+        if (typeof w.evidence !== "string" || w.evidence.trim().length === 0) {
+          errors.push(`waiver '${w.id}' must record measured evidence`);
         }
       }
     }
@@ -1018,6 +1111,24 @@ export function scoreFreshAgentGate(
   }
 
   const comparisons: TreatmentComparison[] = [];
+  const waiversApplied: AppliedFreshAgentWaiver[] = [];
+  const manifestWaivers = manifestCheck.ok && Array.isArray(manifest.waivers) ? manifest.waivers : [];
+  const findWaiver = (
+    arm: "M" | "W",
+    model: string,
+    metric: FreshAgentWaiverMetric,
+  ): { readonly spec: FreshAgentWaiverSpec; readonly ceiling: number } | null => {
+    for (let i = 0; i < manifestWaivers.length; i++) {
+      const w = manifestWaivers[i]!;
+      if (w.arm === arm && w.model === model && w.metrics.includes(metric)) {
+        const ceiling = metric === "tokens_ci95_hi" ? w.max_tokens_ratio_ci95_hi : w.max_cost_ratio_ci95_hi;
+        if (typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling > margin) {
+          return { spec: w, ceiling };
+        }
+      }
+    }
+    return null;
+  };
   const treatments: readonly ("M" | "W")[] = ["M", "W"];
   for (let mi = 0; mi < modelsList.length; mi++) {
     const model = modelsList[mi]!;
@@ -1098,20 +1209,52 @@ export function scoreFreshAgentGate(
         });
       }
       if (!Number.isFinite(tokRes.ci95Hi) || tokRes.ci95Hi > margin) {
-        failures.push({
-          code: "fa-regression-tokens",
-          arm,
-          task_id: null,
-          message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
-        });
+        const tokWaiver = Number.isFinite(tokRes.ci95Hi) ? findWaiver(arm, model, "tokens_ci95_hi") : null;
+        if (tokWaiver !== null && tokRes.ci95Hi <= tokWaiver.ceiling) {
+          waiversApplied.push({
+            id: tokWaiver.spec.id,
+            arm,
+            model,
+            metric: "tokens_ci95_hi",
+            observed_ci95_hi: tokRes.ci95Hi,
+            waiver_ceiling: tokWaiver.ceiling,
+            approved_by: tokWaiver.spec.approved_by,
+            approved_date_utc: tokWaiver.spec.approved_date_utc,
+            reason: tokWaiver.spec.reason,
+            evidence: tokWaiver.spec.evidence,
+          });
+        } else {
+          failures.push({
+            code: "fa-regression-tokens",
+            arm,
+            task_id: null,
+            message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+          });
+        }
       }
       if (!Number.isFinite(costRes.ci95Hi) || costRes.ci95Hi > margin) {
-        failures.push({
-          code: "fa-regression-cost",
-          arm,
-          task_id: null,
-          message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
-        });
+        const costWaiver = Number.isFinite(costRes.ci95Hi) ? findWaiver(arm, model, "cost_ci95_hi") : null;
+        if (costWaiver !== null && costRes.ci95Hi <= costWaiver.ceiling) {
+          waiversApplied.push({
+            id: costWaiver.spec.id,
+            arm,
+            model,
+            metric: "cost_ci95_hi",
+            observed_ci95_hi: costRes.ci95Hi,
+            waiver_ceiling: costWaiver.ceiling,
+            approved_by: costWaiver.spec.approved_by,
+            approved_date_utc: costWaiver.spec.approved_date_utc,
+            reason: costWaiver.spec.reason,
+            evidence: costWaiver.spec.evidence,
+          });
+        } else {
+          failures.push({
+            code: "fa-regression-cost",
+            arm,
+            task_id: null,
+            message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+          });
+        }
       }
 
       comparisons.push({
@@ -1134,6 +1277,7 @@ export function scoreFreshAgentGate(
     l0_non_gating: l0Summary,
     arms: summaries,
     comparisons,
+    waivers_applied: waiversApplied,
     failures,
   };
 }

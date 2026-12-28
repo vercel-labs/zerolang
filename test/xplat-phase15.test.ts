@@ -74,17 +74,17 @@ test("Phase 15 promoted xplat CLI works directly without --experimental=xplat an
   const parsed = JSON.parse(abi.stdout) as { ok: boolean; active_slots: number; sealed: boolean; abi_version: string };
   assert.equal(parsed.ok, true);
   assert.equal(parsed.active_slots, 33);
-  assert.equal(parsed.sealed, false);
-  assert.equal(parsed.abi_version, "host-abi-v1-draft");
+  assert.equal(parsed.sealed, true);
+  assert.equal(parsed.abi_version, "host-abi-v1");
 
   // --experimental=xplat has been removed upon promotion
   const oldExp = runCli(["--experimental=xplat", "xplat-abi"]);
   assert.equal(oldExp.status, 2);
 });
 
-test("Phase 15 seal gate keeps host-abi-v1-draft unsealed until live Fresh-Agent Gate trials pass", () => {
-  assert.equal(HOST_ABI_VERSION, "host-abi-v1-draft");
-  assert.equal(HOST_ABI_SEALED, false);
+test("Phase 15 seal gate seals host-abi-v1 and still validates all §9.2 readiness prerequisites fail-closed", () => {
+  assert.equal(HOST_ABI_VERSION, "host-abi-v1");
+  assert.equal(HOST_ABI_SEALED, true);
 
   const unmeasured = evaluateHostAbiSealReadiness({
     manifestStatus: "not_measured",

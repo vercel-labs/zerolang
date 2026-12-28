@@ -73,11 +73,11 @@ function armBcond(cond: number, byteOff: number): number[] {
   return [w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff, (w >> 24) & 0xff];
 }
 
-test("host-abi-app-v1 keeps base v1 digest bit-identical, bounds all 14 slots to <=4 args, and gates slots 33..46 behind opt-in profile", () => {
-  // Sealed-candidate base v1 digest must remain 100% untouched!
+test("host-abi-app-v1 keeps sealed base v1 digest bit-identical, bounds all 14 slots to <=4 args, and gates slots 33..46 behind opt-in profile", () => {
+  // Sealed base v1 digest must remain 100% untouched!
   assert.equal(
     computeHostAbiSummaryDigest(),
-    "sha256:45463a5cb17a967ffa17169482ad3ea1ac5d0af1f4cfc421714f9e1fd7b06868",
+    "sha256:08e4e67f51de910459e7f9ca1994e372d2b1b3db14212ee01d2a255c35627c28",
   );
   assert.equal(HOST_APP_V1_SLOTS.length, 14);
   for (let i = 0; i < HOST_APP_V1_SLOTS.length; i++) {

@@ -1,6 +1,6 @@
 ---
 name: zerolang-xplat
-description: Author, verify, pack, run, and test OS-free portable zerolang `.hex` cores across linux-x86_64, darwin-aarch64, win32-x86_64, and win32-aarch64 using `zero xplat-*` and `host-abi-v1-draft`. Use only when targeting macOS, Windows, or cross-OS portable cores.
+description: Author, verify, pack, run, and test OS-free portable zerolang `.hex` cores across linux-x86_64, darwin-aarch64, win32-x86_64, and win32-aarch64 using `zero xplat-*` and sealed `host-abi-v1`. Use only when targeting macOS, Windows, or cross-OS portable cores.
 ---
 
 # zerolang-xplat

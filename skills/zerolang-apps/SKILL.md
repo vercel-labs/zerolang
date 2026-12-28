@@ -10,7 +10,7 @@ Build interactive native desktop applications on top of zerolang's cross-OS port
 ## Current CLI support vs. in-progress app/GPU runtime profiles
 
 - **Supported today in the `zero xplat-*` CLI:**
-  - `host-abi-v1-draft` (slots `0..32`: console, files, directories, clock/sleep, random, memory, loopback/TCP networking) via `zero xplat-abi`, `zero xplat-verify`, `zero xplat-pack`, `zero xplat-verify-image`, `zero xplat-run`, `zero xplat-test`, and `zero xplat-qualify`.
+  - `host-abi-v1` (sealed, slots `0..32`: console, files, directories, clock/sleep, random, memory, loopback/TCP networking) via `zero xplat-abi`, `zero xplat-verify`, `zero xplat-pack`, `zero xplat-verify-image`, `zero xplat-run`, `zero xplat-test`, and `zero xplat-qualify`.
   - Programmatic TypeScript Apps Gate v1 scorer (`scoreAppsGate`, `APPS_GATE_SCHEMA = "zerolang-apps-gate-v1"`, `APPS_GATE_THRESHOLDS`) exported from `src/xplat/index.ts`.
 - **Not yet wired into the `zero xplat-*` CLI:**
   - Windowing, framebuffer, input, audio, clipboard, file-dialog, and GPU host ABI profiles (`> slot 32`) are not yet accepted by `zero xplat-verify`, `zero xplat-pack`, or `zero xplat-run`. Do not pass unshipped slot names to `zero xplat-* --slots`; verify available slots with `zero xplat-abi`.
