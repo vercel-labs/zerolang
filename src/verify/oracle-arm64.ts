@@ -224,6 +224,8 @@ type PatternKind =
   | "neon_modimm"
   | "neon_shimm"
   | "neon_scalar_addp"
+  | "neon_scalar_cvtf"
+  | "neon_scalar_fcvtz"
   | "neon_scalar_frecpe"
   | "neon_scalar_frecps"
   | "neon_ldst_multi"
@@ -321,6 +323,8 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0x9ff80c00, match: 0x0f000400, kind: "neon_modimm" },
   { mask: 0x9f800400, match: 0x0f000400, kind: "neon_shimm" },
   { mask: 0xfffffc00, match: 0x5ef1b800, kind: "neon_scalar_addp" },
+  { mask: 0xdfbffc00, match: 0x5e21d800, kind: "neon_scalar_cvtf" },
+  { mask: 0xdfbffc00, match: 0x5ea1b800, kind: "neon_scalar_fcvtz" },
   { mask: 0xdfbffc00, match: 0x5ea1d800, kind: "neon_scalar_frecpe" },
   { mask: 0xff20fc00, match: 0x5e20fc00, kind: "neon_scalar_frecps" },
 ];
@@ -1270,6 +1274,18 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "neon_scalar_addp") {
     return okInsn(bytes, offset, "addp", fpReg(rd, "d") + ", " + vecArr(rn, "2d"));
+  }
+
+  if (kind === "neon_scalar_cvtf") {
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = u === 0 ? "scvtf" : "ucvtf";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
+  }
+
+  if (kind === "neon_scalar_fcvtz") {
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = u === 0 ? "fcvtzs" : "fcvtzu";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
   }
 
   if (kind === "neon_scalar_frecpe") {
