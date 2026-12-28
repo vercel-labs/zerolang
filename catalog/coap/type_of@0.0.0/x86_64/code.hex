@@ -1,0 +1,6 @@
+; coap/type_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 2-bit RFC 7252 CoAP message type ((b0 >> 4) & 3: 0=CON, 1=NON, 2=ACK, 3=RST)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 04 ; shr eax, 4
+0005: 83 e0 03 ; and eax, 3
+0008: c3       ; ret

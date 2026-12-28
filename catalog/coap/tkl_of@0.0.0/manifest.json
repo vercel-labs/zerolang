@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "coap/tkl_of",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:386b22b95bb9f60131c0257fbe70cfb5ea5e692badd42745eee4ca36a9492b81",
+    "intent.md": "sha256:a4c22ccf4ec9d6255fcc7455ef60902d819cbcca6eed83b094f1bf52514d8ccb",
+    "tests/public.json": "sha256:7cc182f86995c6b023c9762a3bfecd20af7c0b54ceb3d797e710d44f626f12ac",
+    "x86_64/code.hex": "sha256:045842adbf213f2655728be16156aaa74d4732c39a772c498d5dd83b7e125000",
+    "x86_64/convention.md": "sha256:10b3f0d2067f40dba814c8fd6f3ad156d3af1e6ddc7da4053d626f52f459ad2b",
+    "x86_64/proof-card.md": "sha256:ddf6088c25f0552f310b4bc4f5b6391386b06b478d343afc18c43a7554bd9171"
+  },
+  "bundle_digest": "sha256:dd98c163caed7603abca82ff2396a7db1d509c6c01ea111700ca90acba2ed78d",
+  "tests_digest": "sha256:14987d278ef57ff462015a08eee6579c01b90c703514f3cceec60a3c07857117"
+}

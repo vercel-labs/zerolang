@@ -1,0 +1,9 @@
+; coap/is_request_code (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (0..255) -> rax = 1 if RFC 7252/8132 CoAP request method code (1=GET .. 7=iPATCH), else 0
+0000: 8d 47 ff       ; lea eax, [rdi - 1]
+0003: 83 f8 06       ; cmp eax, 6
+0006: 77 06          ; ja ret0
+0008: b8 01 00 00 00 ; mov eax, 1
+000d: c3             ; ret
+000e: 31 c0          ; ret0: xor eax, eax
+0010: c3             ; ret

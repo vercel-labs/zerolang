@@ -1,0 +1,22 @@
+; coap/hdr_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 7252 §3 CoAP header + token byte length (4 + tkl, 4..12) if valid v1 header (Empty msg requires tkl==0), else -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 25       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 89 c2       ; mov edx, eax
+000b: c1 ea 06    ; shr edx, 6
+000e: 83 fa 01    ; cmp edx, 1
+0011: 75 18       ; jne fail
+0013: 83 e0 0f    ; and eax, 15
+0016: 83 f8 08    ; cmp eax, 8
+0019: 77 10       ; ja fail
+001b: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
+001f: 85 d2       ; test edx, edx
+0021: 75 04       ; jnz ok
+0023: 85 c0       ; test eax, eax
+0025: 75 04       ; jnz fail
+0027: 83 c0 04    ; ok: add eax, 4
+002a: c3          ; ret
+002b: 31 c0       ; fail: xor eax, eax
+002d: 48 ff c8    ; dec rax
+0030: c3          ; ret

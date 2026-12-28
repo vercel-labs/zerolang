@@ -1,0 +1,9 @@
+; coap-arm64/tkl_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = RFC 7252 §3 CoAP Token Length (b0 & 0x0f, 0..8), or -1 for reserved 9..15
+0000: 01 0c 00 12  ; and w1, w0, #15
+0004: 3f 20 00 71  ; cmp w1, #8
+0008: 68 00 00 54  ; b.hi fail
+000c: e0 03 01 aa  ; mov x0, x1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 92  ; fail: movn x0, #0
+0018: c0 03 5f d6  ; ret
