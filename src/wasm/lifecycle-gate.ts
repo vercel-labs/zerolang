@@ -12,6 +12,7 @@
  *      `non_reentrant_imports` (`"module.name"`), failing closed on undeclared imports.
  */
 import { decodeWasmModule } from "./decode.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
 
 export type WasmImportId = {
@@ -25,6 +26,14 @@ export type WasmLifecyclePolicy = {
   readonly multi_call_required?: boolean;
   readonly store_invariant_witnessed?: boolean;
   readonly non_reentrant_imports?: readonly WasmImportId[];
+  /** Allow Fixed-Width 128-bit SIMD (`v128` and `0xfd` prefix). Defaults to `true`. */
+  readonly simd?: boolean;
+  /** Allow WebAssembly Memory64 (`0x04`/`0x05`/`0x07` limits and `i64` addressing). Defaults to `false`. */
+  readonly memory64?: boolean;
+  /** Allow WebAssembly threads and shared linear memory (`0x03`/`0x07` and `0xfe` atomics). Defaults to `false`. */
+  readonly threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (for example `tailCall`). Defaults to empty. */
+  readonly features?: WasmFeatureSet;
 };
 
 export type WasmLifecycleViolation = {
@@ -54,8 +63,15 @@ export function evaluateWasmLifecycleGate(
 ): WasmLifecycleGateReport {
   const violations: WasmLifecycleViolation[] = [];
   const arr = Array.isArray(moduleBytes) ? moduleBytes : Array.from(moduleBytes);
-  const val = validateWasmModuleBytes(arr, { simd: true });
-  const dec = decodeWasmModule(arr, { simd: true });
+  const features = normalizeWasmFeatures(policy.features);
+  const decOpts = {
+    simd: policy.simd ?? true,
+    memory64: policy.memory64 === true,
+    threads: policy.threads === true,
+    features,
+  };
+  const val = validateWasmModuleBytes(arr, decOpts);
+  const dec = decodeWasmModule(arr, decOpts);
 
   if (!val.ok || !dec.ok) {
     violations.push({
