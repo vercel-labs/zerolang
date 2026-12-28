@@ -1,0 +1,10 @@
+; wasmhdr/limits_has_max (linux-x86_64, zerolang-leaf-v1)
+; rdi = flags (0..255) -> rax = 1 if Wasm §5.3.4 limits flag byte indicates a maximum bound (0x01 or 0x03 shared), else 0
+0000: 83 ff 01       ; cmp edi, 1
+0003: 74 05          ; je ret1
+0005: 83 ff 03       ; cmp edi, 3
+0008: 75 06          ; jne ret0
+000a: b8 01 00 00 00 ; ret1: mov eax, 1
+000f: c3             ; ret
+0010: 31 c0          ; ret0: xor eax, eax
+0012: c3             ; ret

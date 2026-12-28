@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "func_0",
+      "params": {
+        "k": 0
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "table_1",
+      "params": {
+        "k": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "mem_2",
+      "params": {
+        "k": 2
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "global_3",
+      "params": {
+        "k": 3
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "tag_4_unsupported",
+      "params": {
+        "k": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "invalid_255",
+      "params": {
+        "k": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

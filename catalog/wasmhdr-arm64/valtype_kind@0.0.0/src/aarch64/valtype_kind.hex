@@ -1,0 +1,30 @@
+; wasmhdr-arm64/valtype_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = Wasm 2.0 §5.3.1 value type class: 1=i32(0x7f), 2=i64(0x7e), 3=f32(0x7d), 4=f64(0x7c), 5=v128(0x7b), 6=reftype(0x70/0x6f), else 0
+0000: 1f fc 01 71  ; cmp w0, #0x7f
+0004: e0 01 00 54  ; b.eq ret1
+0008: 1f f8 01 71  ; cmp w0, #0x7e
+000c: e0 01 00 54  ; b.eq ret2
+0010: 1f f4 01 71  ; cmp w0, #0x7d
+0014: e0 01 00 54  ; b.eq ret3
+0018: 1f f0 01 71  ; cmp w0, #0x7c
+001c: e0 01 00 54  ; b.eq ret4
+0020: 1f ec 01 71  ; cmp w0, #0x7b
+0024: e0 01 00 54  ; b.eq ret5
+0028: 1f c0 01 71  ; cmp w0, #0x70
+002c: e0 01 00 54  ; b.eq ret6
+0030: 1f bc 01 71  ; cmp w0, #0x6f
+0034: a0 01 00 54  ; b.eq ret6
+0038: 00 00 80 d2  ; ret0: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 40 00 80 d2  ; ret2: movz x0, #2
+004c: c0 03 5f d6  ; ret
+0050: 60 00 80 d2  ; ret3: movz x0, #3
+0054: c0 03 5f d6  ; ret
+0058: 80 00 80 d2  ; ret4: movz x0, #4
+005c: c0 03 5f d6  ; ret
+0060: a0 00 80 d2  ; ret5: movz x0, #5
+0064: c0 03 5f d6  ; ret
+0068: c0 00 80 d2  ; ret6: movz x0, #6
+006c: c0 03 5f d6  ; ret
