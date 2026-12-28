@@ -988,6 +988,7 @@ static uint32_t read_guest_image_size(HANDLE hProcess, uint64_t image_base) {
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
+  (void)SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   int wargc = 0;
   wchar_t **wargv = split_wide_cmdline(GetCommandLineW(), &wargc);
   char **uargv = (char **)calloc((size_t)(wargc > 0 ? wargc : 1), sizeof(char *));
@@ -1178,6 +1179,24 @@ int main(int argc, char **argv) {
     create_flags |= EXTENDED_STARTUPINFO_PRESENT;
   }
 
+  /* Build a minimal, secret-free Unicode environment block containing ONLY
+   * SystemRoot=<GetSystemWindowsDirectoryW()> so Windows Winsock (WS2_32.dll)
+   * can expand %SystemRoot%\System32\mswsock.dll while zero caller env vars
+   * or host credentials are inherited into the guest process. */
+  WCHAR win_dir[MAX_PATH];
+  WCHAR guest_env[MAX_PATH + 32];
+  memset(guest_env, 0, sizeof(guest_env));
+  UINT win_dir_len = GetSystemWindowsDirectoryW(win_dir, MAX_PATH);
+  if (win_dir_len > 0 && win_dir_len < MAX_PATH) {
+    static const WCHAR prefix[] = L"SystemRoot=";
+    const size_t prefix_len = 11;
+    memcpy(guest_env, prefix, prefix_len * sizeof(WCHAR));
+    memcpy(guest_env + prefix_len, win_dir, (size_t)win_dir_len * sizeof(WCHAR));
+    guest_env[prefix_len + win_dir_len] = 0;
+    guest_env[prefix_len + win_dir_len + 1] = 0;
+  }
+  create_flags |= CREATE_UNICODE_ENVIRONMENT;
+
   created = CreateProcessW(
       exe_path,
       cmd_line,
@@ -1185,7 +1204,7 @@ int main(int argc, char **argv) {
       NULL,
       TRUE,
       create_flags,
-      NULL,
+      guest_env,
       NULL,
       &siex.StartupInfo,
       &pi);
