@@ -160,14 +160,27 @@ test("the built-in AArch64 emulator honors entry regs and rwInput/dumpInput and 
   });
   assert.equal(badReg.error, "bad-entry-reg");
 
+  // Declared leafSyscalls run in the built-in AArch64 emulator while undeclared syscalls trap with seccomp.
+  const armClose = [0x28, 0x07, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6]; // movz x8, #57 (close); svc #0; ret
   const withSyscall = runGuest({
-    ...leaf(armRet),
+    ...leaf(armClose),
     targetArch: "linux-aarch64",
     unverified: true,
-    regs: { x0: "1" },
+    regs: { x0: "9999" },
     leafSyscalls: ["close"],
   });
-  assert.equal(withSyscall.error, "case-mode-unsupported");
+  assert.equal(withSyscall.error, "");
+  assert.equal(withSyscall.run.outcome, "returned");
+  assert.equal(withSyscall.run.resultDec, "-9");
+
+  const withoutSyscall = runGuest({
+    ...leaf(armClose),
+    targetArch: "linux-aarch64",
+    unverified: true,
+    regs: { x0: "9999" },
+    leafSyscalls: ["read"],
+  });
+  assert.equal(withoutSyscall.run.outcome, "seccomp");
 
   // Routing check: on native Linux arm64 with guest-exec installed, v2 case options still
   // route to the built-in AArch64 emulator because the native arm64 C helper refuses --regs.

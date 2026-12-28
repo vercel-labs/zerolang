@@ -1,10 +1,68 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "write_zero_bytes",
-      "op": "write",
-      "count": 0,
-      "expect_ret": 0
+      "syscalls": [
+        "write"
+      ],
+      "buffers": {
+        "buf": "00000000"
+      },
+      "params": {
+        "fd": 1,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0
+      },
+      "returns": {
+        "bytes_written": 0
+      }
+    },
+    {
+      "name": "write_stdout_bytes",
+      "syscalls": [
+        "write"
+      ],
+      "buffers": {
+        "buf": "7a65726f"
+      },
+      "params": {
+        "fd": 1,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "bytes_written": 4
+      }
+    },
+    {
+      "name": "write_bad_fd_ebadf",
+      "syscalls": [
+        "write"
+      ],
+      "buffers": {
+        "buf": "7a65726f"
+      },
+      "params": {
+        "fd": 9999,
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "bytes_written": -9
+      }
     }
   ]
 }
