@@ -260,4 +260,25 @@ test("security regressions: unsigned negative-RHS bound, stale cursor byte fact,
     allowedHostSlots: ["host_write", "host_exit"],
   });
   assert.equal(r4.ok, false, "advanced argv suffix cursor must NOT reuse original string's cstr_bound in host_write");
+
+  // 5. Positive control: after `cmp byte [rsi], 0; je .exit`, reading `[rsi]` at the unchanged
+  //    non-NUL cursor (`cstr_ptr_lt`) is in-bounds and MUST succeed!
+  const readAfterNonNul: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x02,       // 00: cmp qword [rdi + 8], 2
+    0x72, 18,                           // 05: jb +18 -> 0x19 (.exit)
+    0x48, 0x8b, 0x47, 0x10,             // 07: mov rax, [rdi + 16]
+    0x48, 0x8b, 0x70, 0x08,             // 0b: mov rsi, [rax + 8]
+    0x80, 0x3e, 0x00,                   // 0f: cmp byte [rsi], 0
+    0x74, 5,                            // 12: je +5 -> 0x19 (.exit)
+    0x8a, 0x06,                         // 14: mov al, byte [rsi]  (in-bounds read at cstr_ptr_lt!)
+    0x48, 0xff, 0xc6,                   // 16: inc rsi
+    0x31, 0xff,                         // 19: .exit: xor edi, edi
+  ];
+  readAfterNonNul.push(...x64Call(readAfterNonNul.length, slotOffset(0))); // host_exit
+  const r5 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: readAfterNonNul,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(r5.ok, true, r5.ok ? "" : `read at unchanged cstr_ptr_lt cursor must pass: ${r5.message}`);
 });

@@ -3015,9 +3015,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               ma.disp === 0 &&
               (() => {
                 const bv = getReg(state, isa, ma.base!, curDepth);
+                if (bv.kind === "cstr_ptr_lt" && ma.index === null) return true;
                 if (bv.kind === "ptr" && bv.region === "argv_str" && bv.lo === 0 && bv.hi === 0) {
                   if (ma.index === null) return true;
-                  if (ma.scale === 1) {
+                  if (bv.allocId >= 0 && ma.scale === 1) {
                     const iv = getReg(state, isa, ma.index, curDepth);
                     return isValidCstrScanIdx(iv, bv.allocId);
                   }
@@ -3164,6 +3165,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const baseVal = getReg(state, isa, ma.base!, curDepth);
           if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
             next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.allocId, null, null, null, false, "nul_test");
+          } else if (baseVal.kind === "cstr_ptr_lt") {
+            next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.strId, null, null, null, false, "nul_test");
           } else {
             next.cmpFact = null;
           }
@@ -3333,6 +3336,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               const baseVal = getReg(state, isa, ma.base, curDepth);
               if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
                 next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.allocId, idxReg: `__ptr__:${normReg(isa, ma.base)}` });
+              } else if (baseVal.kind === "cstr_ptr_lt") {
+                next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.strId, idxReg: `__ptr__:${normReg(isa, ma.base)}` });
               } else {
                 next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
               }
