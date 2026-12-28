@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "scheme": ""
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "port": 0
+      }
+    },
+    {
+      "name": "http",
+      "buffers": {
+        "scheme": "68747470"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": 80
+      }
+    },
+    {
+      "name": "HTTP_upper",
+      "buffers": {
+        "scheme": "48545450"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": 80
+      }
+    },
+    {
+      "name": "https",
+      "buffers": {
+        "scheme": "6874747073"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "port": 443
+      }
+    },
+    {
+      "name": "Https_mixed",
+      "buffers": {
+        "scheme": "4874747073"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "port": 443
+      }
+    },
+    {
+      "name": "ws",
+      "buffers": {
+        "scheme": "7773"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "port": 80
+      }
+    },
+    {
+      "name": "WSS_upper",
+      "buffers": {
+        "scheme": "575353"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": 443
+      }
+    },
+    {
+      "name": "ftp",
+      "buffers": {
+        "scheme": "667470"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": 21
+      }
+    },
+    {
+      "name": "FTP_upper",
+      "buffers": {
+        "scheme": "465450"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "port": 21
+      }
+    },
+    {
+      "name": "file_no_port",
+      "buffers": {
+        "scheme": "66696c65"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "port": 0
+      }
+    },
+    {
+      "name": "httpx_unknown",
+      "buffers": {
+        "scheme": "6874747078"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "port": 0
+      }
+    },
+    {
+      "name": "mailto_unknown",
+      "buffers": {
+        "scheme": "6d61696c746f"
+      },
+      "params": {
+        "scheme": {
+          "buffer": "scheme",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "port": 0
+      }
+    }
+  ]
+}

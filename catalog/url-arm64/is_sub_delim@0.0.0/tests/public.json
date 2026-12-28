@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bang",
+      "params": {
+        "ch": 33
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dollar",
+      "params": {
+        "ch": 36
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "amp",
+      "params": {
+        "ch": 38
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "squote",
+      "params": {
+        "ch": 39
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "comma",
+      "params": {
+        "ch": 44
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "semi",
+      "params": {
+        "ch": 59
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "eq",
+      "params": {
+        "ch": 61
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "percent_no",
+      "params": {
+        "ch": 37
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "hyphen_no",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "colon_no",
+      "params": {
+        "ch": 58
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
