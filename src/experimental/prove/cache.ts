@@ -743,6 +743,14 @@ function decodeCachedProofRecord(rawText: string): CachedProofRecord | null {
   };
 }
 
+export type ReadProofCacheOptions = {
+  /**
+   * Certified proof paths must never trust a verdict-only cache entry; when `true`,
+   * `readProofCacheEntry` fails closed (`null`), requiring `readAndReplayEvidenceCacheEntry`.
+   */
+  readonly certifiedPath?: boolean;
+};
+
 /**
  * Looks up a cached proof record by key. Validates full integrity and admissibility before
  * returning, and updates the entry's mtime for LRU ordering on a hit.
@@ -752,7 +760,9 @@ export function readProofCacheEntry(
   key: string,
   nowMs?: () => number,
   touchMtime = true,
+  options?: ReadProofCacheOptions,
 ): CachedProofRecord | null {
+  if (options?.certifiedPath === true) return null;
   if (!isValidCacheKey(key)) return null;
   if (!isSafeCacheDir(cacheDir, false)) return null;
   const entryPath = join(cacheDir, cacheFileNameForKey(key));
