@@ -1,0 +1,11 @@
+; ws/is_valid_opcode (linux-x86_64, zerolang-leaf-v1)
+; rdi = op (0..15) -> rax = 1 if RFC 6455 §5.2 defined non-reserved WebSocket opcode (0, 1, 2, 8, 9, 10), else 0
+0000: 83 ff 02       ; cmp edi, 2
+0003: 76 0b          ; jbe ret1
+0005: 8d 47 f8       ; lea eax, [rdi - 8]
+0008: 83 f8 02       ; cmp eax, 2
+000b: 76 03          ; jbe ret1
+000d: 31 c0          ; xor eax, eax
+000f: c3             ; ret
+0010: b8 01 00 00 00 ; ret1: mov eax, 1
+0015: c3             ; ret

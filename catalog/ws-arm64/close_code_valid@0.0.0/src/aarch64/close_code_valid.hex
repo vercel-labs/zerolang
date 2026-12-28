@@ -1,0 +1,15 @@
+; ws-arm64/close_code_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..65535) -> x0 = 1 if valid on-wire RFC 6455 §7.4 / IANA WebSocket close code (1000..1003, 1007..1014, 3000..4999), else 0
+0000: 01 a0 0f 51  ; sub w1, w0, #1000
+0004: 3f 0c 00 71  ; cmp w1, #3
+0008: 29 01 00 54  ; b.ls ret1
+000c: 01 bc 0f 51  ; sub w1, w0, #1007
+0010: 3f 1c 00 71  ; cmp w1, #7
+0014: c9 00 00 54  ; b.ls ret1
+0018: 01 e0 2e 51  ; sub w1, w0, #3000
+001c: 3f 3c 1f 71  ; cmp w1, #1999
+0020: 69 00 00 54  ; b.ls ret1
+0024: 00 00 80 d2  ; movz x0, #0
+0028: c0 03 5f d6  ; ret
+002c: 20 00 80 d2  ; ret1: movz x0, #1
+0030: c0 03 5f d6  ; ret
