@@ -329,6 +329,16 @@ function evalX64IrExpr(
           if (sLo >= 0 && sHi <= MAX_TRACKED) return intVal(sLo, sHi, null, null);
         }
       }
+      if (a.base === null && a.index !== null) {
+        const iv = readX64SubVal(state, a.index, "full64", arch);
+        if (isInt(iv) && (a.scale === 1 || a.scale === 2 || a.scale === 4 || a.scale === 8)) {
+          const sLo = iv.lo * a.scale + a.disp;
+          const sHi = iv.hi * a.scale + a.disp;
+          if (Number.isSafeInteger(sLo) && Number.isSafeInteger(sHi) && sLo >= 0 && sHi <= MAX_TRACKED) {
+            return intVal(sLo, sHi, null, null, gcdAlign(iv.align * a.scale, a.disp));
+          }
+        }
+      }
       return topVal();
     }
     case "unop": {

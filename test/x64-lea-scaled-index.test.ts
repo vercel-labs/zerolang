@@ -85,6 +85,29 @@ test("x86-64: scaled-index-only lea verifies as integer arithmetic while absolut
   if (n3.ok === false) {
     assert.equal(n3.code, "illegal-memory-access");
   }
+
+  // 7. IR shadow parity: bounded scaled-index-only LEA result used as a memory index must agree
+  //    between transfer.ts and transfer-ir.ts under ZERO_IR_SHADOW=1.
+  //    cmp rsi, 16; jb +18; mov eax, 1; lea rcx, [rax*8 + 0]; movzx eax, byte ptr [rdi + rcx]; ret; xor eax, eax; ret
+  const leaIndexedMem: number[] = [
+    0x48, 0x83, 0xfe, 0x10,
+    0x72, 0x12,
+    0xb8, 0x01, 0x00, 0x00, 0x00,
+    0x48, 0x8d, 0x0c, 0xc5, 0x00, 0x00, 0x00, 0x00,
+    0x0f, 0xb6, 0x04, 0x0f,
+    0xc3,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const prevShadow = process.env.ZERO_IR_SHADOW;
+  process.env.ZERO_IR_SHADOW = "1";
+  try {
+    const shadowRes = verifyLeaf(leaIndexedMem, profile);
+    assert.equal(shadowRes.ok, true, shadowRes.ok ? "" : `${shadowRes.code}: ${shadowRes.message}`);
+  } finally {
+    if (prevShadow === undefined) delete process.env.ZERO_IR_SHADOW;
+    else process.env.ZERO_IR_SHADOW = prevShadow;
+  }
 });
 
 test("real compiler: GCC -O2 function emitting lea 0x0(,%rdi,8) verifies via zero verify-leaf", (t) => {
