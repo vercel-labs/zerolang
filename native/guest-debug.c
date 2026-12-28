@@ -1047,6 +1047,42 @@ static int is_allowed_dbg_dynamic_interp(const char *interp) {
 #endif
 }
 
+static int dbg_set_regs(pid_t pid, const guest_regs_t *regs) {
+#if defined(__x86_64__)
+  return ptrace(PTRACE_SETREGS, pid, NULL, (void *)regs);
+#elif defined(__aarch64__)
+  struct iovec iov = { (void *)regs, sizeof *regs };
+  return ptrace(PTRACE_SETREGSET, pid, (void *)(uintptr_t)NT_PRSTATUS, &iov);
+#else
+  (void)pid; (void)regs; return -1;
+#endif
+}
+
+static int dbg_cancel_syscall_entry(pid_t pid, guest_regs_t *regs) {
+#if defined(__x86_64__)
+  regs->orig_rax = (unsigned long long)-1LL;
+  return dbg_set_regs(pid, regs);
+#elif defined(__aarch64__)
+  (void)regs;
+  int scno = -1;
+  struct iovec iov = { &scno, sizeof scno };
+  return ptrace(PTRACE_SETREGSET, pid, (void *)(uintptr_t)NT_ARM_SYSTEM_CALL, &iov);
+#else
+  (void)pid; (void)regs; return -1;
+#endif
+}
+
+static int dbg_set_syscall_ret(pid_t pid, int64_t ret_val) {
+  guest_regs_t regs;
+  if (guest_get_regs(pid, &regs) != 0) return -1;
+#if defined(__x86_64__)
+  regs.rax = (unsigned long long)ret_val;
+#elif defined(__aarch64__)
+  regs.regs[0] = (uint64_t)ret_val;
+#endif
+  return dbg_set_regs(pid, &regs);
+}
+
 static int install_dbg_dyn_pie_arch_seccomp(void) {
   /* Kernel-enforced arch lock + SECCOMP_RET_TRACE so EVERY syscall entry triggers
    * PTRACE_EVENT_SECCOMP even during PTRACE_SINGLESTEP (impossible to bypass by stepping).
@@ -1514,8 +1550,8 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
 #endif
     if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) return 0;
     char path_buf[PATH_MAX];
-    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
-    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
+    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 2;
   }
   if (nr == SYS_newfstatat
 #ifdef SYS_statx
@@ -1541,17 +1577,17 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
     char path_buf[PATH_MAX];
-    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
     if (path_buf[0] == '\0') {
       if ((nr != SYS_newfstatat
 #ifdef SYS_statx
            && nr != SYS_statx
 #endif
            ) || (at_flags & (uint64_t)AT_EMPTY_PATH) == 0) {
-        return 0;
+        return 2;
       }
     } else if (!is_allowed_dbg_dyn_ro_path(path_buf)) {
-      return 0;
+      return 2;
     }
   }
 #if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
@@ -1577,8 +1613,8 @@ static int debug_dyn_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     path_ptr = regs->regs[0];
 #endif
     char path_buf[PATH_MAX];
-    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
-    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 0;
+    if (read_dbg_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
+    if (!is_allowed_dbg_dyn_ro_path(path_buf)) return 2;
   }
 #endif
 #ifdef SYS_madvise
@@ -2109,6 +2145,7 @@ int main(int argc, char **argv) {
   memset(&priv_meta, 0, sizeof priv_meta);
   int in_syscall = 0;
   int pending_sc_nr = -1;
+  int pending_dbg_deny_errno = 0;
   uint64_t pending_sc_args[6] = {0};
   int peeks_captured = 0;
   uint64_t deadline = now_ms() + timeout_ms;
@@ -2396,7 +2433,24 @@ int main(int argc, char **argv) {
       }
       if (ev == PTRACE_EVENT_SECCOMP) {
         int nr = (int)guest_reg_syscall_nr(&regs);
-        if (!debug_dyn_pie_syscall_allowed(cur, dyn_child_ns_pid, dbg_ns_tids, dbg_tid_count, dbg_total_clones, &regs, nr)) {
+        int decision = debug_dyn_pie_syscall_allowed(cur, dyn_child_ns_pid, dbg_ns_tids, dbg_tid_count, dbg_total_clones, &regs, nr);
+        if (decision == 2) {
+          if (dbg_cancel_syscall_entry(cur, &regs) != 0) {
+            seccomp_nr = nr;
+            term_sig = SIGSYS;
+            outcome = "seccomp";
+            for (int ti = 0; ti < dbg_tid_count; ti++) (void)kill(dbg_tids[ti], SIGKILL);
+            (void)kill(-child, SIGKILL);
+            (void)kill(child, SIGKILL);
+            (void)waitpid(child, &status, 0);
+            running = 0;
+            break;
+          }
+          pending_dbg_deny_errno = -EACCES;
+          (void)ptrace(PTRACE_SYSCALL, cur, NULL, NULL);
+          continue;
+        }
+        if (decision == 0) {
           seccomp_nr = nr;
           term_sig = SIGSYS;
           outcome = "seccomp";
@@ -2493,11 +2547,45 @@ int main(int argc, char **argv) {
     }
 
     if (sig == (SIGTRAP | 0x80)) {
+      if (pending_dbg_deny_errno != 0) {
+        int err = pending_dbg_deny_errno;
+        pending_dbg_deny_errno = 0;
+        in_syscall = 0;
+        if (dbg_set_syscall_ret(child, (int64_t)err) != 0) {
+          term_sig = SIGSYS;
+          outcome = "seccomp";
+          (void)kill(-child, SIGKILL);
+          (void)kill(child, SIGKILL);
+          (void)waitpid(child, &status, 0);
+          running = 0;
+          break;
+        }
+        (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+                     child, NULL, NULL);
+        continue;
+      }
       /* Syscall entry / exit stop */
       if (!in_syscall) {
         in_syscall = 1;
         pending_sc_nr = (int)guest_reg_syscall_nr(&regs);
-        if (dynamic_pie_mode && !debug_dyn_pie_syscall_allowed(cur, dyn_child_ns_pid, dbg_ns_tids, dbg_tid_count, dbg_total_clones, &regs, pending_sc_nr)) {
+        int sc_dec = dynamic_pie_mode ? debug_dyn_pie_syscall_allowed(cur, dyn_child_ns_pid, dbg_ns_tids, dbg_tid_count, dbg_total_clones, &regs, pending_sc_nr) : 1;
+        if (sc_dec == 2) {
+          if (dbg_cancel_syscall_entry(cur, &regs) != 0) {
+            seccomp_nr = pending_sc_nr;
+            term_sig = SIGSYS;
+            outcome = "seccomp";
+            for (int ti = 0; ti < dbg_tid_count; ti++) (void)kill(dbg_tids[ti], SIGKILL);
+            (void)kill(-child, SIGKILL);
+            (void)kill(child, SIGKILL);
+            (void)waitpid(child, &status, 0);
+            running = 0;
+            break;
+          }
+          pending_dbg_deny_errno = -EACCES;
+          (void)ptrace(PTRACE_SYSCALL, cur, NULL, NULL);
+          continue;
+        }
+        if (sc_dec == 0) {
           seccomp_nr = pending_sc_nr;
           term_sig = SIGSYS;
           outcome = "seccomp";

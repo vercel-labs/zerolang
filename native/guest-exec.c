@@ -6387,8 +6387,8 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 0;
     }
     char path_buf[PATH_MAX];
-    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
-    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 2;
   }
   if (nr == SYS_newfstatat
 #ifdef SYS_statx
@@ -6414,7 +6414,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
     char path_buf[PATH_MAX];
-    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
     if (path_buf[0] == '\0') {
       /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
       if ((nr != SYS_newfstatat
@@ -6422,10 +6422,10 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
            && nr != SYS_statx
 #endif
            ) || (at_flags & (uint64_t)AT_EMPTY_PATH) == 0) {
-        return 0;
+        return 2;
       }
     } else if (!is_allowed_dyn_pie_ro_path(path_buf)) {
-      return 0;
+      return 2;
     }
   }
 #if defined(SYS_stat) || defined(SYS_lstat) || defined(SYS_readlink) || defined(SYS_access)
@@ -6451,8 +6451,8 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     path_ptr = regs->regs[0];
 #endif
     char path_buf[PATH_MAX];
-    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
-    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
+    if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 2;
+    if (!is_allowed_dyn_pie_ro_path(path_buf)) return 2;
   }
 #endif
 #ifdef SYS_madvise
@@ -6553,6 +6553,31 @@ static int write_all_fd(int fd, const uint8_t *buf, uint64_t len) {
   return 0;
 }
 
+static int guest_cancel_syscall_entry(pid_t pid, guest_regs_t *regs) {
+#if defined(__x86_64__)
+  regs->orig_rax = (unsigned long long)-1LL;
+  return guest_set_regs(pid, regs);
+#elif defined(__aarch64__)
+  (void)regs;
+  int scno = -1;
+  struct iovec iov = { &scno, sizeof scno };
+  return ptrace(PTRACE_SETREGSET, pid, (void *)(uintptr_t)NT_ARM_SYSTEM_CALL, &iov);
+#else
+  (void)pid; (void)regs; return -1;
+#endif
+}
+
+static int guest_set_syscall_ret(pid_t pid, int64_t ret_val) {
+  guest_regs_t regs;
+  if (guest_get_regs(pid, &regs) != 0) return -1;
+#if defined(__x86_64__)
+  regs.rax = (unsigned long long)ret_val;
+#elif defined(__aarch64__)
+  regs.regs[0] = (uint64_t)ret_val;
+#endif
+  return guest_set_regs(pid, &regs);
+}
+
 static void kill_all_dyn_tids(pid_t leader, const pid_t *tids, int count) {
   for (int i = 0; i < count; i++) {
     if (tids[i] > 0) (void)kill(tids[i], SIGKILL);
@@ -6574,8 +6599,8 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
     st->outcome = OUT_SETUP;
     return;
   }
-  unsigned long opts = PTRACE_O_EXITKILL | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACEEXEC |
-                       PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  unsigned long opts = PTRACE_O_EXITKILL | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACESYSGOOD |
+                       PTRACE_O_TRACEEXEC | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
   if (ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)opts) != 0) {
     st->outcome = OUT_SETUP;
     return;
@@ -6586,6 +6611,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   }
 
   int seen_exec = 0;
+  int pending_deny_errno = 0;
   int64_t child_ns_pid = (int64_t)pid;
   pid_t dyn_tids[MAX_DYN_THREADS];
   int64_t dyn_ns_tids[MAX_DYN_THREADS];
@@ -6732,8 +6758,36 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
           kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
           return;
         }
-      } else if (!dynamic_pie_syscall_allowed(w, child_ns_pid, dyn_ns_tids, dyn_tid_count, dyn_total_clones, &regs, nr)) {
-        st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+      } else {
+        int decision = dynamic_pie_syscall_allowed(w, child_ns_pid, dyn_ns_tids, dyn_tid_count, dyn_total_clones, &regs, nr);
+        if (decision == 2) {
+          /* Denied read-only path probe (single-threaded only): neutralize syscall at entry and return -EACCES at exit. */
+          if (guest_cancel_syscall_entry(w, &regs) != 0) {
+            st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+            st->sig = SIGSYS;
+            st->outcome = OUT_SECCOMP;
+            kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+            return;
+          }
+          pending_deny_errno = -EACCES;
+          ptrace(PTRACE_SYSCALL, w, NULL, NULL);
+          continue;
+        }
+        if (decision == 0) {
+          st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
+          st->sig = SIGSYS;
+          st->outcome = OUT_SECCOMP;
+          kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+          return;
+        }
+      }
+      ptrace(PTRACE_CONT, w, NULL, NULL);
+      continue;
+    }
+    if (sig == (SIGTRAP | 0x80) && pending_deny_errno != 0) {
+      int err = pending_deny_errno;
+      pending_deny_errno = 0;
+      if (guest_set_syscall_ret(w, (int64_t)err) != 0) {
         st->sig = SIGSYS;
         st->outcome = OUT_SECCOMP;
         kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);

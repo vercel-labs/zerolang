@@ -548,13 +548,25 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
-      const oracleViolation: string | null = outcome === "fault" ? null : checkFuzzOracle(found.run, options.oracle);
-      if (outcome !== "fault" && oracleViolation === null) {
+      const isPanicExit =
+        outcome === "exited" &&
+        (found.run.exit === 101 || (found.run.exit >= 128 && found.run.exit <= 255));
+      const oracleViolation: string | null =
+        outcome === "fault" || isPanicExit ? null : checkFuzzOracle(found.run, options.oracle);
+      if (outcome !== "fault" && !isPanicExit && oracleViolation === null) {
         continue;
       }
 
-      const effectiveFaultClass: string | null = oracleViolation !== null ? oracleViolation : found.faultClass;
-      const key: string = oracleViolation !== null ? oracleViolation : faultKey(found.run, found.faultClass, found.offset);
+      const effectiveFaultClass: string | null = isPanicExit
+        ? `panic-exit-${String(found.run.exit)}`
+        : oracleViolation !== null
+          ? oracleViolation
+          : found.faultClass;
+      const key: string = isPanicExit
+        ? `panic-exit-${String(found.run.exit)}`
+        : oracleViolation !== null
+          ? oracleViolation
+          : faultKey(found.run, found.faultClass, found.offset);
       const already: number | undefined = seen.get(key);
       if (already !== undefined) {
         const fault: FuzzFault = faults[already] as FuzzFault;
@@ -574,11 +586,19 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
             return false;
           }
           const again: Case = describe(attempt.reply, map);
-          const againOracle = again.run.outcome === "fault" ? null : checkFuzzOracle(again.run, options.oracle);
-          if (again.run.outcome !== "fault" && againOracle === null) {
+          const againPanic =
+            again.run.outcome === "exited" &&
+            (again.run.exit === 101 || (again.run.exit >= 128 && again.run.exit <= 255));
+          const againOracle =
+            again.run.outcome === "fault" || againPanic ? null : checkFuzzOracle(again.run, options.oracle);
+          if (again.run.outcome !== "fault" && !againPanic && againOracle === null) {
             return false;
           }
-          const againKey = againOracle !== null ? againOracle : faultKey(again.run, again.faultClass, again.offset);
+          const againKey = againPanic
+            ? `panic-exit-${String(again.run.exit)}`
+            : againOracle !== null
+              ? againOracle
+              : faultKey(again.run, again.faultClass, again.offset);
           if (againKey === key) {
             chosenArgv = attempt.argv;
             return true;

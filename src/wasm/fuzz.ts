@@ -382,6 +382,10 @@ function combineWasmFuzzImports(
   return out.length > 0 ? out : null;
 }
 
+function isPanicWasiExitCode(code: number): boolean {
+  return code === 101 || (code >= 128 && code <= 255);
+}
+
 function checkWasiOracle(
   wasiHost: WasiPreview1Host | null,
   oracle: WasmFuzzOracle | null | undefined,
@@ -452,6 +456,16 @@ function runOneFuzzCase(
     const instRes = instantiateModule(mod, { limits, imports, hooks });
     if (!instRes.ok) {
       if (wasiHost !== null && wasiHost.exited) {
+        if (wasiHost.exitCode !== null && isPanicWasiExitCode(wasiHost.exitCode)) {
+          return {
+            kind: "trapped",
+            trap: "unreachable",
+            detail: `wasi proc_exit(${String(wasiHost.exitCode)}) panic`,
+            funcIndex: -1,
+            pc: -1,
+            byteOffset: 0,
+          };
+        }
         const viol = checkWasiOracle(wasiHost, oracle);
         if (viol !== null) {
           return { kind: "trapped", trap: "unreachable", detail: viol, funcIndex: -1, pc: -1, byteOffset: 0 };
@@ -487,6 +501,16 @@ function runOneFuzzCase(
     }
     if (res.status === "trapped") {
       if (wasiHost !== null && wasiHost.exited) {
+        if (wasiHost.exitCode !== null && isPanicWasiExitCode(wasiHost.exitCode)) {
+          return {
+            kind: "trapped",
+            trap: "unreachable",
+            detail: `wasi proc_exit(${String(wasiHost.exitCode)}) panic`,
+            funcIndex: res.funcIndex,
+            pc: res.pc,
+            byteOffset: res.byteOffset,
+          };
+        }
         const viol = checkWasiOracle(wasiHost, oracle);
         if (viol !== null) {
           return { kind: "trapped", trap: "unreachable", detail: viol, funcIndex: -1, pc: -1, byteOffset: 0 };
@@ -721,9 +745,12 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     // Trapped!
     bumpOutcome("trapped");
     const isOracleViolation = res.detail.startsWith("oracle-");
+    const isWasiPanic = res.detail.startsWith("wasi proc_exit(");
     const key = isOracleViolation
       ? "oracle:" + res.detail
-      : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
+      : isWasiPanic
+        ? res.detail + ":" + String(res.funcIndex) + ":" + String(res.byteOffset)
+        : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
     const existing = faults.get(key);
     if (existing !== undefined) {
       existing.occurrences += 1;
@@ -754,6 +781,13 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
           if (probeRes.kind !== "trapped") return false;
           if (isOracleViolation) {
             return probeRes.detail === res.detail;
+          }
+          if (isWasiPanic) {
+            return (
+              probeRes.detail === res.detail &&
+              probeRes.funcIndex === res.funcIndex &&
+              probeRes.byteOffset === res.byteOffset
+            );
           }
           return (
             probeRes.trap === res.trap &&
