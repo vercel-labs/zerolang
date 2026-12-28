@@ -5,7 +5,10 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { verifyAppPayloadV1ForIsa } from "../src/xplat/app-payload.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { packAppPayloadV1, verifyAppPayloadV1ForIsa } from "../src/xplat/app-payload.ts";
 import { verifyPinnedAppImage } from "../src/xplat/app-image.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -366,6 +369,399 @@ test("xplat-app-pack and xplat-app-run fail closed on symlinks, bad slots/target
     assert.equal(jExit7.ok, false);
     assert.equal(jExit7.outcome, "exited");
     assert.equal(jExit7.exit, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("xplat-app-verify-image, --strict-reads, --receipt (4-class byte accounting), and xplat-app-run --image work and fail closed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-app-verify-cli-"));
+  try {
+    // 1. Help output for `xplat-app-verify-image`
+    const rHelp = runCli(["xplat-app-verify-image", "--help"]);
+    assert.equal(rHelp.status, 0);
+    assert.match(rHelp.stdout, /xplat-app-verify-image/);
+    assert.match(rHelp.stdout, /--expected-template-sha256/);
+
+    // 2. Uninitialized stack read core (AArch64): passes non-strict pack, MUST fail closed with --strict-reads
+    //    00: sub sp, sp, #16    ; ff 43 00 d1
+    //    04: ldr x0, [sp]       ; e0 03 40 f9  (UNINITIALIZED stack read!)
+    //    08: add sp, sp, #16    ; ff 43 00 91
+    //    0c: bl -0x1c (slot 0)  ; f9 ff ff 97  (slot 0 = -16 = -0x10; -0x10 - 0x0c = -0x1c = -7 insns = 0x97fffff9)
+    const uninitArm = join(dir, "uninit-arm64.hex");
+    writeFileSync(uninitArm, "ff 43 00 d1 e0 03 40 f9 ff 43 00 91 f9 ff ff 97\n", "utf8");
+
+    const payNoStrict = join(dir, "uninit-nostrict.pay");
+    const recNoStrict = join(dir, "uninit-nostrict.receipt.json");
+    const rPackNoStrict = runCli([
+      "xplat-app-pack",
+      "--target",
+      "darwin-aarch64",
+      "--slots",
+      "host_exit",
+      "--file",
+      uninitArm,
+      "--out",
+      payNoStrict,
+      "--receipt",
+      recNoStrict,
+    ]);
+    assert.equal(rPackNoStrict.status, 0, `non-strict pack should accept: ${rPackNoStrict.stdout}`);
+    const jNoStrict = JSON.parse(rPackNoStrict.stdout) as {
+      ok: boolean;
+      strict_reads: boolean;
+      authored_core_bytes: number;
+      catalog_bytes: number;
+      host_template_bytes: number;
+      shader_bytes: number;
+      total_image_bytes: number;
+      receipt: string;
+    };
+    assert.equal(jNoStrict.ok, true);
+    assert.equal(jNoStrict.strict_reads, false);
+    assert.equal(jNoStrict.authored_core_bytes, 16);
+    assert.equal(jNoStrict.catalog_bytes, 0);
+    assert.equal(jNoStrict.host_template_bytes, 0);
+    assert.equal(jNoStrict.shader_bytes, 0);
+    assert.equal(jNoStrict.receipt, recNoStrict);
+    const recObj = JSON.parse(readFileSync(recNoStrict, "utf8")) as {
+      schema: string;
+      profile: string;
+      strict_reads: boolean;
+      authored_core_bytes: number;
+      catalog_bytes: number;
+      host_template_bytes: number;
+      shader_bytes: number;
+      total_image_bytes: number;
+    };
+    assert.equal(recObj.schema, "zerolang-app-receipt-v1");
+    assert.equal(recObj.profile, "app-v1");
+    assert.equal(recObj.strict_reads, false);
+    assert.equal(recObj.authored_core_bytes, 16);
+    assert.equal(recObj.catalog_bytes, 0);
+    assert.equal(recObj.host_template_bytes, 0);
+    assert.equal(recObj.shader_bytes, 0);
+    assert.equal(recObj.total_image_bytes, jNoStrict.total_image_bytes);
+
+    // Same uninitialized-read core MUST fail closed under `--strict-reads` in both pack and headless run!
+    const rPackStrictFail = runCli([
+      "xplat-app-pack",
+      "--target",
+      "darwin-aarch64",
+      "--slots",
+      "host_exit",
+      "--strict-reads",
+      "--file",
+      uninitArm,
+      "--out",
+      join(dir, "uninit-strict.pay"),
+    ]);
+    assert.equal(rPackStrictFail.status, 1, `strict-reads pack must reject uninit stack read: ${rPackStrictFail.stdout}`);
+    const rRunStrictFail = runCli([
+      "xplat-app-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "headless",
+      "--slots",
+      "host_exit",
+      "--strict-reads",
+      "--file",
+      uninitArm,
+    ]);
+    assert.equal(rRunStrictFail.status, 1, `strict-reads headless run must reject uninit stack read: ${rRunStrictFail.stdout}`);
+
+    // Clean core (`examples/app-arcade-v1`) passes `--strict-reads` in headless mode!
+    const arcadeArm = join(ROOT, "examples", "app-arcade-v1", "aarch64", "core.hex");
+    const rArcadeStrict = runCli([
+      "xplat-app-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "headless",
+      "--strict-reads",
+      "--file",
+      arcadeArm,
+      "--stdin-hex",
+      "01020002",
+    ]);
+    assert.equal(rArcadeStrict.status, 0, `arcade strict-reads failed: ${rArcadeStrict.stdout}`);
+    const jArcadeStrict = JSON.parse(rArcadeStrict.stdout) as { ok: boolean; strict_reads: boolean; stdout_hex: string };
+    assert.equal(jArcadeStrict.ok, true);
+    assert.equal(jArcadeStrict.strict_reads, true);
+    assert.equal(jArcadeStrict.stdout_hex, "140000000c0000000f00000000000000");
+
+    // --receipt equal to --out -> exit 2 (usage); --image in headless mode -> exit 2 (usage)
+    assert.equal(
+      runCli([
+        "xplat-app-pack",
+        "--target",
+        "darwin-aarch64",
+        "--file",
+        arcadeArm,
+        "--out",
+        join(dir, "same.pay"),
+        "--receipt",
+        join(dir, "same.pay"),
+      ]).status,
+      2,
+    );
+    assert.equal(
+      runCli([
+        "xplat-app-run",
+        "--target",
+        "darwin-aarch64",
+        "--mode",
+        "headless",
+        "--file",
+        arcadeArm,
+        "--image",
+        join(dir, "fake.bin"),
+      ]).status,
+      2,
+    );
+
+    // 3. Real compiled Linux x86-64 ELF64 template: test `xplat-app-verify-image`, `--receipt`, and `xplat-app-run --image`
+    if (process.platform === "linux" && process.arch === "x64") {
+      const cc = spawnSync("cc", ["--version"], { encoding: "utf8" });
+      if (cc.status === 0) {
+        const tplPath = join(dir, "app-template-linux");
+        const compile = spawnSync(
+          "cc",
+          ["-O2", "-Wall", "-Wextra", join(ROOT, "native", "app-template-linux.c"), "-o", tplPath, "-lpthread"],
+          { encoding: "utf8" },
+        );
+        assert.equal(compile.status, 0, `compile failed: ${compile.stderr}`);
+
+        const arcadeX64 = join(ROOT, "examples", "app-arcade-v1", "x86_64", "core.hex");
+        const imgOut = join(dir, "arcade-strict-linux");
+        const imgRec = join(dir, "arcade-strict-linux.receipt.json");
+        const rPackImg = runCli([
+          "xplat-app-pack",
+          "--target",
+          "linux-x86_64",
+          "--file",
+          arcadeX64,
+          "--template",
+          tplPath,
+          "--out",
+          imgOut,
+          "--receipt",
+          imgRec,
+          "--strict-reads",
+          "--verify-image",
+        ]);
+        assert.equal(rPackImg.status, 0, `strict template pack failed: ${rPackImg.stdout}`);
+        const jPackImg = JSON.parse(rPackImg.stdout) as {
+          ok: boolean;
+          strict_reads: boolean;
+          authored_core_bytes: number;
+          catalog_bytes: number;
+          host_template_bytes: number;
+          shader_bytes: number;
+          total_image_bytes: number;
+          template_sha256: string;
+          image_sha256: string;
+        };
+        assert.equal(jPackImg.ok, true);
+        assert.equal(jPackImg.strict_reads, true);
+        assert.ok(jPackImg.authored_core_bytes > 0);
+        assert.equal(jPackImg.catalog_bytes, 0);
+        assert.equal(jPackImg.host_template_bytes, readFileSync(tplPath).length);
+        assert.equal(jPackImg.shader_bytes, 0);
+        assert.equal(jPackImg.total_image_bytes, readFileSync(imgOut).length);
+
+        // `zero xplat-app-verify-image` with pinned template SHA-256 + --strict-reads -> exit 0!
+        const rVerOk = runCli([
+          "xplat-app-verify-image",
+          "--target",
+          "linux-x86_64",
+          "--file",
+          arcadeX64,
+          "--template",
+          tplPath,
+          "--image",
+          imgOut,
+          "--expected-template-sha256",
+          jPackImg.template_sha256,
+          "--strict-reads",
+        ]);
+        assert.equal(rVerOk.status, 0, `xplat-app-verify-image failed: ${rVerOk.stdout}`);
+        const jVerOk = JSON.parse(rVerOk.stdout) as {
+          ok: boolean;
+          verified: boolean;
+          strict_reads: boolean;
+          image_sha256: string;
+        };
+        assert.equal(jVerOk.ok, true);
+        assert.equal(jVerOk.verified, true);
+        assert.equal(jVerOk.strict_reads, true);
+        assert.equal(jVerOk.image_sha256, jPackImg.image_sha256);
+
+        // Malformed `--expected-template-sha256` -> exit 2 (usage)
+        assert.equal(
+          runCli([
+            "xplat-app-verify-image",
+            "--target",
+            "linux-x86_64",
+            "--file",
+            arcadeX64,
+            "--template",
+            tplPath,
+            "--image",
+            imgOut,
+            "--expected-template-sha256",
+            "not-a-sha256",
+          ]).status,
+          2,
+        );
+
+        // Mismatched `--expected-template-sha256` -> exit 1 (`app-template-digest-mismatch`)
+        const rPinBad = runCli([
+          "xplat-app-verify-image",
+          "--target",
+          "linux-x86_64",
+          "--file",
+          arcadeX64,
+          "--template",
+          tplPath,
+          "--image",
+          imgOut,
+          "--expected-template-sha256",
+          "sha256:" + "0".repeat(64),
+        ]);
+        assert.equal(rPinBad.status, 1);
+        assert.equal((JSON.parse(rPinBad.stdout) as { code: string }).code, "app-template-digest-mismatch");
+
+        // 1-byte tampered image -> MUST fail closed in BOTH `xplat-app-verify-image` AND `xplat-app-run --image`!
+        const tamperedImg = join(dir, "arcade-tampered-linux");
+        const imgBytes = new Uint8Array(readFileSync(imgOut));
+        imgBytes[imgBytes.length - 1] = (imgBytes[imgBytes.length - 1]! ^ 0x01) & 0xff;
+        writeFileSync(tamperedImg, imgBytes);
+
+        const rVerTamper = runCli([
+          "xplat-app-verify-image",
+          "--target",
+          "linux-x86_64",
+          "--file",
+          arcadeX64,
+          "--template",
+          tplPath,
+          "--image",
+          tamperedImg,
+        ]);
+        assert.equal(rVerTamper.status, 1, `tampered image must fail verify: ${rVerTamper.stdout}`);
+        assert.equal((JSON.parse(rVerTamper.stdout) as { code: string }).code, "app-image-rederive-mismatch");
+
+        // `xplat-app-run --image <authentic>` succeeds natively and sets `verified_prebuilt_image: true`
+        const rRunPrebuilt = runCli([
+          "xplat-app-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--template",
+          tplPath,
+          "--image",
+          imgOut,
+          "--file",
+          arcadeX64,
+          "--strict-reads",
+          "--stdin-hex",
+          "01020002",
+        ]);
+        assert.equal(rRunPrebuilt.status, 0, `prebuilt native run failed: ${rRunPrebuilt.stdout}`);
+        const jRunPrebuilt = JSON.parse(rRunPrebuilt.stdout) as {
+          ok: boolean;
+          strict_reads: boolean;
+          verified_prebuilt_image: boolean;
+          stdout_hex: string;
+        };
+        assert.equal(jRunPrebuilt.ok, true);
+        assert.equal(jRunPrebuilt.strict_reads, true);
+        assert.equal(jRunPrebuilt.verified_prebuilt_image, true);
+        assert.equal(jRunPrebuilt.stdout_hex, "140000000c0000000f00000000000000");
+
+        // `xplat-app-run --image <tampered>` MUST refuse before launching!
+        const rRunTamper = runCli([
+          "xplat-app-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--template",
+          tplPath,
+          "--image",
+          tamperedImg,
+          "--file",
+          arcadeX64,
+          "--stdin-hex",
+          "01020002",
+        ]);
+        assert.equal(rRunTamper.status, 1, `tampered --image must be refused before launch: ${rRunTamper.stdout}`);
+        assert.equal((JSON.parse(rRunTamper.stdout) as { code: string }).code, "app-image-rederive-mismatch");
+      }
+    }
+
+    // 4. Programmatic composed `packAppPayloadV1` + `verifyAppPayloadV1ForIsa` with real `core/memcpy@0.0.0`
+    const memcpyDir = join(ROOT, "catalog", "core", "memcpy@0.0.0");
+    const memcpyRaw = parseJson(readFileSync(join(memcpyDir, "contract.json"), "utf8"));
+    assert.equal(memcpyRaw.ok, true);
+    const memcpyContractRes = memcpyRaw.ok ? validateContract(memcpyRaw.value) : null;
+    assert.ok(memcpyContractRes !== null && memcpyContractRes.ok);
+    const memcpyHexRes = parseHexInput(readFileSync(join(memcpyDir, "x86_64", "code.hex"), "utf8"));
+    assert.equal(memcpyHexRes.ok, true);
+    if (memcpyContractRes !== null && memcpyContractRes.ok && memcpyHexRes.ok) {
+      // Caller (35 bytes at 0x00..0x23): loads scratch from [rdi+40], initializes 4 bytes, calls placed
+      // `core/memcpy` at 0x23, then exits 0 via slot 0 (-0x10).
+      //   00: 4c 8b 67 28        ; mov r12, [rdi + 40] (scratch base)
+      //   04: 41 c7 04 24 78 56 34 12 ; mov dword [r12], 0x12345678
+      //   0c: 49 8d 7c 24 08     ; lea rdi, [r12 + 8]
+      //   11: 4c 89 e6           ; mov rsi, r12
+      //   14: ba 04 00 00 00     ; mov edx, 4
+      //   19: e8 07 00 00 00     ; call 0x25 (next rip = 0x1e, target = 0x25 -> rel32 = +7)
+      //   1e: 31 ff              ; xor edi, edi
+      //   20: e8 cb ff ff ff     ; call -0x10 (next rip = 0x25, target = -0x10 -> rel32 = -0x35 = cb ff ff ff)
+      const callerBytes = [
+        0x4c, 0x8b, 0x67, 0x28,
+        0x41, 0xc7, 0x04, 0x24, 0x78, 0x56, 0x34, 0x12,
+        0x49, 0x8d, 0x7c, 0x24, 0x08,
+        0x4c, 0x89, 0xe6,
+        0xba, 0x04, 0x00, 0x00, 0x00,
+        0xe8, 0x07, 0x00, 0x00, 0x00,
+        0x31, 0xff,
+        0xe8, 0xcb, 0xff, 0xff, 0xff,
+      ];
+      const composedBytes = [...callerBytes, ...memcpyHexRes.bytes];
+      const placements = [
+        {
+          rangeStart: callerBytes.length,
+          rangeEnd: composedBytes.length,
+          entryOffset: callerBytes.length,
+          contract: memcpyContractRes.value,
+        },
+      ];
+      const compPack = packAppPayloadV1({
+        isa: "x86_64",
+        coreBytes: composedBytes,
+        allowedSlotIndices: [0],
+        strictReadSafety: true,
+        placements,
+      });
+      assert.equal(compPack.ok, true, compPack.ok ? "" : `composed packAppPayloadV1 failed: ${compPack.message}`);
+      if (compPack.ok) {
+        assert.equal(compPack.authoredCoreBytes, callerBytes.length);
+        assert.equal(compPack.catalogBytes, memcpyHexRes.bytes.length);
+        assert.equal(compPack.shaderBytes, 0);
+        assert.equal(compPack.strictReads, true);
+
+        const compVer = verifyAppPayloadV1ForIsa(compPack.payload, "x86_64", {
+          strictReadSafety: true,
+          placements,
+        });
+        assert.equal(compVer.ok, true, compVer.ok ? "" : compVer.message);
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

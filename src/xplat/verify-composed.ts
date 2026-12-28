@@ -40,6 +40,7 @@ export type VerifyComposedCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
   readonly allowedHostSlots: readonly string[];
+  readonly activeProfiles?: readonly string[];
   readonly placements?: readonly ComposedPlacement[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
@@ -47,6 +48,8 @@ export type VerifyComposedCoreOptions = {
   readonly strictReadSafety?: boolean;
   readonly contextBytes?: number;
   readonly actualRodataBytes?: number;
+  readonly rodataOffsetFromCore?: number;
+  readonly rodataLimitBytes?: number;
 };
 
 export type VerifyComposedCoreSuccess = {
@@ -773,6 +776,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     isa: opts.isa,
     bytes: opts.bytes,
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: opts.activeProfiles,
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
@@ -787,6 +791,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     isa: opts.isa,
     bytes: opts.bytes,
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: opts.activeProfiles,
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
@@ -795,6 +800,8 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     strictReadSafety,
     contextBytes,
     actualRodataBytes,
+    rodataOffsetFromCore: opts.rodataOffsetFromCore,
+    rodataLimitBytes: opts.rodataLimitBytes,
   });
   if (!wsRes.ok) {
     return fail(wsRes.code, wsRes.offset, wsRes.message);

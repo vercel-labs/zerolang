@@ -2055,17 +2055,19 @@ function parseAppStdinBytes(
 export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-app-pack --target <id> --file <core.hex> --out <path> [--template <bin>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--verify-image] [--compact]",
+      "Usage: zero xplat-app-pack --target <id> --file <core.hex> --out <path> [--template <bin>] [--receipt <path>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--strict-reads] [--verify-image] [--compact]",
       [
         "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64",
         "--file <core.hex>         OS-free portable app-v1 hex core file",
         "--out <path>              Output path (ZLAPPV1 payload, or patched executable when --template is given)",
         "--template <bin>          Optional compiled OS host template to patch & pin (elf64, pe32plus, or macho64)",
+        "--receipt <path>          Optional path to write a canonical zerolang-app-receipt-v1 JSON receipt",
         "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
         "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Set FTZ/DAZ deterministic floating-point flag in payload header",
+        "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
         "--verify-image            Re-derive patched output byte-for-byte via verifyPinnedAppImage",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
@@ -2077,11 +2079,13 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     "--file",
     "--out",
     "--template",
+    "--receipt",
     "--slots",
     "--rodata",
     "--rodata-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--strict-reads",
     "--verify-image",
     "--compact",
     "--no-compact",
@@ -2109,6 +2113,22 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       code: outSafe.code,
       message: outSafe.message,
     }));
+  }
+
+  const receiptPath = lastFlag(p.parsed, "--receipt");
+  if (receiptPath !== null) {
+    if (resolve(receiptPath) === resolve(outPath)) {
+      return usageErr("--receipt path must be distinct from --out path");
+    }
+    const receiptSafe = checkSafeOutputPath(receiptPath);
+    if (!receiptSafe.ok) {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        code: receiptSafe.code,
+        message: receiptSafe.message,
+      }));
+    }
   }
 
   const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
@@ -2146,6 +2166,7 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   }
 
   const ftzDaz = p.parsed.booleans.has("--ftz-daz");
+  const strictReads = p.parsed.booleans.has("--strict-reads");
   const packed = packAppPayloadV1({
     isa: spec.isa,
     coreBytes: coreParsed.bytes,
@@ -2153,6 +2174,7 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     allowedSlotIndices: slotsRes.indices,
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
+    strictReadSafety: strictReads,
   });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2166,6 +2188,31 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   const templatePath = lastFlag(p.parsed, "--template");
   if (templatePath === null) {
     writeAtomicFile(outPath, packed.payload, false);
+    if (receiptPath !== null) {
+      const receipt = JSON.stringify({
+        schema: "zerolang-app-receipt-v1",
+        profile: "app-v1",
+        target: spec.target,
+        isa: spec.isa,
+        mode: "payload",
+        format: "zlappv1",
+        strict_reads: strictReads,
+        ftz_daz: ftzDaz,
+        slots: slotsRes.names,
+        sub_ops_mask: subOpsRes.mask,
+        authored_core_bytes: packed.authoredCoreBytes,
+        catalog_bytes: packed.catalogBytes,
+        rodata_bytes: rodataRes.bytes.length,
+        host_template_bytes: 0,
+        shader_bytes: packed.shaderBytes,
+        total_image_bytes: packed.payload.length,
+        payload_sha256: packed.payloadSha256,
+        body_sha256: packed.bodySha256,
+        template_sha256: null,
+        image_sha256: null,
+      }) + "\n";
+      writeAtomicFile(receiptPath, new Uint8Array(Buffer.from(receipt, "utf8")), false);
+    }
     if (wantsCompact(p.parsed)) {
       return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
         ok: true,
@@ -2185,12 +2232,19 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       mode: "payload",
       format: "zlappv1",
       out: outPath,
+      receipt: receiptPath,
       bytes: packed.payload.length,
       core_bytes: coreParsed.bytes.length,
+      authored_core_bytes: packed.authoredCoreBytes,
+      catalog_bytes: packed.catalogBytes,
       rodata_bytes: rodataRes.bytes.length,
+      host_template_bytes: 0,
+      shader_bytes: packed.shaderBytes,
+      total_image_bytes: packed.payload.length,
       slots: slotsRes.names,
       sub_ops_mask: subOpsRes.mask,
       ftz_daz: ftzDaz,
+      strict_reads: strictReads,
       payload_sha256: packed.payloadSha256,
       body_sha256: packed.bodySha256,
       template_sha256: null,
@@ -2208,7 +2262,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     }));
   }
 
-  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload);
+  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload, {
+    strictReadSafety: strictReads,
+  });
   if (!patched.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2225,6 +2281,7 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       templateBytes: tplRead.bytes,
       payloadBytes: packed.payload,
       imageBytes: patched.image,
+      strictReadSafety: strictReads,
     });
     if (!ver.ok) {
       return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2237,6 +2294,31 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   }
 
   writeAtomicFile(outPath, patched.image, true);
+  if (receiptPath !== null) {
+    const receipt = JSON.stringify({
+      schema: "zerolang-app-receipt-v1",
+      profile: "app-v1",
+      target: spec.target,
+      isa: spec.isa,
+      mode: "pinned-image",
+      format: patched.format,
+      strict_reads: strictReads,
+      ftz_daz: ftzDaz,
+      slots: slotsRes.names,
+      sub_ops_mask: subOpsRes.mask,
+      authored_core_bytes: packed.authoredCoreBytes,
+      catalog_bytes: packed.catalogBytes,
+      rodata_bytes: rodataRes.bytes.length,
+      host_template_bytes: tplRead.bytes.length,
+      shader_bytes: packed.shaderBytes,
+      total_image_bytes: patched.image.length,
+      payload_sha256: patched.payloadSha256,
+      body_sha256: packed.bodySha256,
+      template_sha256: patched.templateSha256,
+      image_sha256: patched.imageSha256,
+    }) + "\n";
+    writeAtomicFile(receiptPath, new Uint8Array(Buffer.from(receipt, "utf8")), false);
+  }
   if (wantsCompact(p.parsed)) {
     return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
       ok: true,
@@ -2258,16 +2340,216 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     mode: "pinned-image",
     format: patched.format,
     out: outPath,
+    receipt: receiptPath,
     bytes: patched.image.length,
     core_bytes: coreParsed.bytes.length,
+    authored_core_bytes: packed.authoredCoreBytes,
+    catalog_bytes: packed.catalogBytes,
     rodata_bytes: rodataRes.bytes.length,
+    host_template_bytes: tplRead.bytes.length,
+    shader_bytes: packed.shaderBytes,
+    total_image_bytes: patched.image.length,
     slots: slotsRes.names,
     sub_ops_mask: subOpsRes.mask,
     ftz_daz: ftzDaz,
+    strict_reads: strictReads,
     payload_sha256: patched.payloadSha256,
     body_sha256: packed.bodySha256,
     template_sha256: patched.templateSha256,
     image_sha256: patched.imageSha256,
+  }));
+}
+
+/**
+ * `xplat-app-verify-image`: strict 100% byte-for-byte re-derivation verifier for a pinned
+ * `host-abi-app-v1` OS executable (`elf64`, `pe32plus`, or `macho64`). Zero excluded bytes.
+ */
+export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-app-verify-image --target <id> --file <core.hex> --template <bin> --image <bin> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--strict-reads] [--expected-template-sha256 <sha256:...>] [--compact]",
+      [
+        "--target <id>                         linux-x86_64 | win32-x86_64 | darwin-aarch64",
+        "--file <core.hex>                     OS-free portable app-v1 hex core file",
+        "--template <bin>                      Compiled pinned OS host template",
+        "--image <bin>                         Packed OS executable image to verify byte-for-byte",
+        "--slots <csv>                         Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
+        "--rodata <file>                       Optional raw binary rodata file (<= 1 MiB)",
+        "--rodata-hex <hex>                    Optional inline hex rodata bytes",
+        "--sub-ops <mask|csv>                  Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
+        "--ftz-daz                             Expect FTZ/DAZ deterministic floating-point flag in payload header",
+        "--strict-reads                        Enable Phase 3 strict full read safety",
+        "--expected-template-sha256 <sha256>   Optional pinned SHA-256 digest (sha256:<64 hex>) for --template",
+        "--compact / --no-compact              Toggle compact JSON",
+        "--help, -h                            Show this help",
+      ],
+    );
+  }
+  const allowed = new Set([
+    "--target",
+    "--file",
+    "--template",
+    "--image",
+    "--slots",
+    "--rodata",
+    "--rodata-hex",
+    "--sub-ops",
+    "--ftz-daz",
+    "--strict-reads",
+    "--expected-template-sha256",
+    "--compact",
+    "--no-compact",
+    "--json",
+  ]);
+  const p = parseXplatArgs(args, allowed);
+  if (!p.ok) return usageErr(p.error);
+
+  const targetRaw = lastFlag(p.parsed, "--target");
+  const filePath = lastFlag(p.parsed, "--file");
+  const templatePath = lastFlag(p.parsed, "--template");
+  const imagePath = lastFlag(p.parsed, "--image");
+  if (targetRaw === null || filePath === null || templatePath === null || imagePath === null) {
+    return usageErr("xplat-app-verify-image requires --target <id>, --file <core.hex>, --template <bin>, and --image <bin>");
+  }
+  const spec = resolveAppTargetSpec(targetRaw);
+  if (spec === null) {
+    return usageErr(`unsupported xplat-app-verify-image target '${targetRaw}' (expected linux-x86_64, win32-x86_64, or darwin-aarch64)`);
+  }
+
+  const expectedTplPin = lastFlag(p.parsed, "--expected-template-sha256");
+  if (expectedTplPin !== null && !/^sha256:[0-9a-f]{64}$/.test(expectedTplPin)) {
+    return usageErr(`invalid --expected-template-sha256 '${expectedTplPin}' (expected sha256:<64 lowercase hex>)`);
+  }
+
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"));
+  if (!slotsRes.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: slotsRes.code,
+      message: slotsRes.message,
+    }));
+  }
+
+  const subOpsRes = parseAppSubOpsMask(lastFlag(p.parsed, "--sub-ops"));
+  if (!subOpsRes.ok) return usageErr(subOpsRes.message);
+
+  const coreParsed = parseAppCoreFile(filePath, spec.isa);
+  if (!coreParsed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: coreParsed.code,
+      message: coreParsed.message,
+    }));
+  }
+
+  const rodataRes = loadAppRodataBytes(p.parsed);
+  if (!rodataRes.ok) {
+    if (rodataRes.code === "usage") return usageErr(rodataRes.message);
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: rodataRes.code,
+      message: rodataRes.message,
+    }));
+  }
+
+  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  if (!tplRead.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: tplRead.code,
+      message: tplRead.message,
+    }));
+  }
+
+  const imgRead = readRegularBoundedFile(imagePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "image");
+  if (!imgRead.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: imgRead.code,
+      message: imgRead.message,
+    }));
+  }
+
+  const ftzDaz = p.parsed.booleans.has("--ftz-daz");
+  const strictReads = p.parsed.booleans.has("--strict-reads");
+  const packed = packAppPayloadV1({
+    isa: spec.isa,
+    coreBytes: coreParsed.bytes,
+    rodataBytes: Array.from(rodataRes.bytes),
+    allowedSlotIndices: slotsRes.indices,
+    allowedSubOpMask: subOpsRes.mask,
+    ftzDaz,
+    strictReadSafety: strictReads,
+  });
+  if (!packed.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      code: packed.code,
+      message: packed.message,
+    }));
+  }
+
+  const actualTplSha = sha256Prefixed(tplRead.bytes);
+  const ver = verifyPinnedAppImage({
+    format: spec.format,
+    expectedTemplateSha256: expectedTplPin ?? actualTplSha,
+    templateBytes: tplRead.bytes,
+    payloadBytes: packed.payload,
+    imageBytes: imgRead.bytes,
+    strictReadSafety: strictReads,
+  });
+  if (!ver.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      target: spec.target,
+      format: spec.format,
+      verified: false,
+      code: ver.code,
+      message: ver.message,
+    }));
+  }
+
+  if (wantsCompact(p.parsed)) {
+    return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+      ok: true,
+      target: spec.target,
+      isa: spec.isa,
+      format: spec.format,
+      verified: true,
+      bytes: imgRead.bytes.length,
+      payload_sha256: packed.payloadSha256,
+      template_sha256: actualTplSha,
+      image_sha256: ver.imageSha256,
+    }));
+  }
+  return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
+    ok: true,
+    target: spec.target,
+    isa: spec.isa,
+    format: spec.format,
+    verified: true,
+    image: imagePath,
+    bytes: imgRead.bytes.length,
+    authored_core_bytes: packed.authoredCoreBytes,
+    catalog_bytes: packed.catalogBytes,
+    rodata_bytes: rodataRes.bytes.length,
+    host_template_bytes: tplRead.bytes.length,
+    shader_bytes: packed.shaderBytes,
+    total_image_bytes: imgRead.bytes.length,
+    slots: slotsRes.names,
+    sub_ops_mask: subOpsRes.mask,
+    ftz_daz: ftzDaz,
+    strict_reads: strictReads,
+    payload_sha256: packed.payloadSha256,
+    body_sha256: packed.bodySha256,
+    template_sha256: actualTplSha,
+    image_sha256: ver.imageSha256,
   }));
 }
 
@@ -2278,12 +2560,13 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
 export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-app-run --file <core.hex> [--target <id>] [--mode auto|headless|native] [--template <bin>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--stdin <str>|--stdin-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--timeout-ms <ms>] [--max-steps <n>] [--compact]",
+      "Usage: zero xplat-app-run --file <core.hex> [--target <id>] [--mode auto|headless|native] [--template <bin>] [--image <bin>] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--stdin <str>|--stdin-hex <hex>] [--sub-ops <mask|csv>] [--ftz-daz] [--strict-reads] [--timeout-ms <ms>] [--max-steps <n>] [--compact]",
       [
         "--file <core.hex>         OS-free portable app-v1 hex core file (always verified before execution)",
         "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64 (default: host or darwin-aarch64)",
         "--mode <mode>             auto | headless | native (default: auto)",
         "--template <bin>          Compiled pinned OS host template (required for native mode)",
+        "--image <bin>             Optional pre-packed executable; verified byte-for-byte against --file + --template before launch",
         "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
         "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
@@ -2291,6 +2574,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
         "--stdin-hex <hex>         Hex stdin payload",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Enable FTZ/DAZ deterministic floating-point mode",
+        "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
         "--timeout-ms <ms>         Native execution timeout in milliseconds (100..60000, default: 5000)",
         "--max-steps <n>           Headless Replay v2 instruction step cap (1..20000000, default: 2000000)",
         "--compact / --no-compact  Toggle compact JSON",
@@ -2303,6 +2587,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     "--target",
     "--mode",
     "--template",
+    "--image",
     "--slots",
     "--rodata",
     "--rodata-hex",
@@ -2310,6 +2595,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     "--stdin-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--strict-reads",
     "--timeout-ms",
     "--max-steps",
     "--compact",
@@ -2391,7 +2677,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
   }
 
   const ftzDaz = p.parsed.booleans.has("--ftz-daz");
+  const strictReads = p.parsed.booleans.has("--strict-reads");
   const templatePath = lastFlag(p.parsed, "--template");
+  const imagePath = lastFlag(p.parsed, "--image");
   const hostOs = detectHostOs();
   const hostIsa = detectHostIsa();
   const hostMatches = hostOs === spec.os && hostIsa === spec.isa;
@@ -2401,11 +2689,15 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       ? "headless"
       : modeRaw === "native"
         ? "native"
-        : templatePath !== null && hostMatches
+        : (templatePath !== null || imagePath !== null) && hostMatches
           ? "native"
           : spec.isa === "aarch64"
             ? "headless"
             : "native";
+
+  if (resolvedMode === "headless" && imagePath !== null) {
+    return usageErr("--image is only supported in native mode (pass --mode native and --template <bin>)");
+  }
 
   // Always pack + verify guest core safety first (`verifyAppPayloadCodeSafety` -> verifyCore + verifyWriteSafety).
   const packed = packAppPayloadV1({
@@ -2415,6 +2707,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     allowedSlotIndices: slotsRes.indices,
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
+    strictReadSafety: strictReads,
   });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -2476,6 +2769,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       ok: succeeded,
       target: spec.target,
       mode: "headless",
+      strict_reads: strictReads,
       outcome: hRun.outcome,
       exit: hRun.exitCode,
       signal: hRun.signal,
@@ -2522,7 +2816,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     }));
   }
 
-  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload);
+  const patched = patchPinnedAppImage(spec.format, tplRead.bytes, packed.payload, {
+    strictReadSafety: strictReads,
+  });
   if (!patched.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2533,11 +2829,43 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     }));
   }
 
+  let launchImageBytes: Uint8Array = patched.image;
+  if (imagePath !== null) {
+    const imgRead = readRegularBoundedFile(imagePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "image");
+    if (!imgRead.ok) {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        mode: "native",
+        code: imgRead.code,
+        message: imgRead.message,
+      }));
+    }
+    const ver = verifyPinnedAppImage({
+      format: spec.format,
+      expectedTemplateSha256: patched.templateSha256,
+      templateBytes: tplRead.bytes,
+      payloadBytes: packed.payload,
+      imageBytes: imgRead.bytes,
+      strictReadSafety: strictReads,
+    });
+    if (!ver.ok) {
+      return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+        ok: false,
+        target: spec.target,
+        mode: "native",
+        code: ver.code,
+        message: ver.message,
+      }));
+    }
+    launchImageBytes = imgRead.bytes;
+  }
+
   const runDir = mkdtempSync(join(tmpdir(), "zl-xplat-app-run-"));
   try {
     const ext = spec.os === "win32" ? ".exe" : "";
     const binPath = join(runDir, `app${ext}`);
-    writeAtomicFile(binPath, patched.image, true);
+    writeAtomicFile(binPath, launchImageBytes, true);
     let executedImageSha256 = patched.imageSha256;
     if (spec.os === "darwin") {
       const sign = spawnSync("codesign", ["-s", "-", "--force", binPath], { encoding: "utf8", timeout: 10_000 });
@@ -2589,6 +2917,8 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       ok: succeeded,
       target: spec.target,
       mode: "native",
+      strict_reads: strictReads,
+      verified_prebuilt_image: imagePath !== null,
       outcome,
       exit: execRes.status,
       signal: execRes.signal,
