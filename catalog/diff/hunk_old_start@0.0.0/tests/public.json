@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "start_line": -1
+      }
+    },
+    {
+      "name": "standard_hunk",
+      "buffers": {
+        "line": "4040202d34322c37202b34352c3920404020666e20662829"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "start_line": 42
+      }
+    },
+    {
+      "name": "new_file_zero",
+      "buffers": {
+        "line": "4040202d302c30202b312c33204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "start_line": 0
+      }
+    },
+    {
+      "name": "single_line_space_term",
+      "buffers": {
+        "line": "4040202d31202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "start_line": 1
+      }
+    },
+    {
+      "name": "max_9_digits",
+      "buffers": {
+        "line": "4040202d3939393939393939392c31202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "start_line": 999999999
+      }
+    },
+    {
+      "name": "overflow_10_digits",
+      "buffers": {
+        "line": "4040202d313030303030303030302c31202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 22
+        },
+        "len": 22
+      },
+      "returns": {
+        "start_line": -1
+      }
+    },
+    {
+      "name": "non_digit",
+      "buffers": {
+        "line": "4040202d616263202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "start_line": -1
+      }
+    },
+    {
+      "name": "wrong_prefix",
+      "buffers": {
+        "line": "4040202b312c32202b332c34204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "start_line": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "diff/hunk_header_end_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6f331fa68940b8cc38a2e1d27f9a55831692070ca16cf7aa86d073d60364474e",
+    "intent.md": "sha256:fe73889082fad05645f58c4c04eb2b05059390c4df321fc542051bd28c6ee643",
+    "tests/public.json": "sha256:95eef5293d22b0e70a4d07775d55374243b0a12faeb836b627a7834538c0fd52",
+    "x86_64/code.hex": "sha256:b111dab2a38c46e96663abdfcdaba9fb4f6061be2e18579910b52aec85226ae9",
+    "x86_64/convention.md": "sha256:09d2ecccf1cda6a80757380cb353bdf6f2fc8e308852c8dfcab93fe96b609979",
+    "x86_64/proof-card.md": "sha256:3c30e2b7899072d4f145d27710d1dbc8921c9d45a8ed8b0de1231a2a375e9442"
+  },
+  "bundle_digest": "sha256:67f7d05afb95f2bcce1dd432ac1601cf945f0257026daa7422242e5f79d44cc6",
+  "tests_digest": "sha256:0a16dcd9f6722d8b95caa9be8a8eec3ee65c8e2f20c6a57af8e4720277235c84"
+}
