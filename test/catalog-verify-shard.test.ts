@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
+  CATALOG_VERIFY_CACHE_SCHEMA,
   CATALOG_VERIFY_SHARD_SCHEMA,
   computeVerifierTreeFingerprint,
   discoverCatalogBundles,
   reconcileBundleShards,
   runCatalogVerifyShard,
 } from "../scripts/catalog-verify-shard.ts";
+import { computeBundleDigest, computeTestsDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
 import { ROOT } from "./harness.ts";
 
 test("reconcileBundleShards partitions the live catalog disjointly with zero omissions or empty shards", () => {
@@ -164,6 +167,116 @@ test("computeVerifierTreeFingerprint invalidates when src/host, src/arm64/emu, o
     writeFileSync(join(tmp, "native/guest-exec.c"), "/* v2 */\n", "utf8");
     const nativeFp = computeVerifierTreeFingerprint(tmp);
     assert.notEqual(nativeFp, emuFp, "native/ change must invalidate fingerprint");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog-verify-shard refuses in-repo cache directories and forged unauthenticated cache files", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-cat-cache-sec-"));
+  try {
+    const fakeRepo = join(tmp, "repo");
+    const miniCat = join(fakeRepo, "catalog");
+    const outCacheDir = join(tmp, "external-cache");
+    const inRepoCacheDir = join(fakeRepo, ".zerolang-catalog-verify-cache");
+    const keyPath = join(tmp, "keys", "cache-key");
+    mkdirSync(join(fakeRepo, ".git"), { recursive: true });
+    mkdirSync(join(miniCat, "math"), { recursive: true });
+    cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), join(miniCat, "math/rotl_u64@0.0.0"), { recursive: true });
+
+    // Create a sealed-but-unverifiable bundle (raw `syscall` `0f 05 c3` sealed in manifest.json + contract.json).
+    const bundleDir = join(miniCat, "math/rotl_u64@0.0.0");
+    const badHex = "0f 05 c3\n";
+    const badCodeBytes = Buffer.from([0x0f, 0x05, 0xc3]);
+    const badCodeSha = sha256Buffer(badCodeBytes);
+    writeFileSync(join(bundleDir, "src/x86_64/rotl_u64.hex"), badHex, "utf8");
+    const contractPath = join(bundleDir, "contract.json");
+    const contractObj = JSON.parse(readFileSync(contractPath, "utf8")) as Record<string, unknown>;
+    contractObj["code_sha256"] = badCodeSha;
+    contractObj["code_bytes"] = badCodeBytes.length;
+    writeFileSync(contractPath, JSON.stringify(contractObj, null, 2) + "\n", "utf8");
+    const manifestPath = join(bundleDir, "manifest.json");
+    const manifestObj = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      files: Record<string, string>;
+      bundle_digest: string;
+      tests_digest: string | null;
+    };
+    const entries: Array<{ path: string; sha256: string }> = [];
+    for (const rel of Object.keys(manifestObj.files)) {
+      const sha = sha256Buffer(readFileSync(join(bundleDir, rel)));
+      manifestObj.files[rel] = sha;
+      entries.push({ path: rel, sha256: sha });
+    }
+    manifestObj.bundle_digest = computeBundleDigest(entries, "routine");
+    manifestObj.tests_digest = computeTestsDigest(entries);
+    writeFileSync(manifestPath, JSON.stringify(manifestObj, null, 2) + "\n", "utf8");
+
+    const sealed = validateBundleDir(bundleDir);
+    assert.equal(sealed.ok, true, `forged test bundle must be validly sealed: ${JSON.stringify(sealed)}`);
+    const fp = "sha256:" + "a".repeat(64);
+    const forgedKey = createHash("sha256")
+      .update(fp)
+      .update("\0")
+      .update("cases:0")
+      .update("\0")
+      .update("math/rotl_u64@0.0.0")
+      .update("\0")
+      .update(manifestObj.bundle_digest)
+      .update("\0")
+      .update(manifestObj.tests_digest ?? "")
+      .digest("hex");
+
+    // 1. Forged cache INSIDE the checkout MUST NEVER be trusted (recomputes and fails closed).
+    mkdirSync(inRepoCacheDir, { recursive: true });
+    writeFileSync(
+      join(inRepoCacheDir, "catalog-verify-shard-cache-v1.json"),
+      JSON.stringify({
+        schema: CATALOG_VERIFY_CACHE_SCHEMA,
+        verifier_fingerprint: fp,
+        hmac: "0".repeat(64),
+        verified_keys: [forgedKey],
+      }),
+      "utf8",
+    );
+    const inRepoRes = runCatalogVerifyShard({
+      shard: 1,
+      shards: 1,
+      repoRoot: fakeRepo,
+      catalogDir: miniCat,
+      cacheDir: inRepoCacheDir,
+      cacheKeyPath: keyPath,
+      runCases: false,
+      verifierFingerprintOverride: fp,
+    });
+    assert.equal(inRepoRes.ok, false, "in-repo forged cache must never certify an invalid bundle");
+    assert.equal(inRepoRes.cached, 0);
+    assert.equal(inRepoRes.failed, 1);
+
+    // 2. Forged cache OUTSIDE the checkout with invalid or missing HMAC MUST NEVER be trusted!
+    mkdirSync(outCacheDir, { recursive: true });
+    writeFileSync(
+      join(outCacheDir, "catalog-verify-shard-cache-v1.json"),
+      JSON.stringify({
+        schema: CATALOG_VERIFY_CACHE_SCHEMA,
+        verifier_fingerprint: fp,
+        hmac: "f".repeat(64),
+        verified_keys: [forgedKey],
+      }),
+      "utf8",
+    );
+    const badMacRes = runCatalogVerifyShard({
+      shard: 1,
+      shards: 1,
+      repoRoot: fakeRepo,
+      catalogDir: miniCat,
+      cacheDir: outCacheDir,
+      cacheKeyPath: keyPath,
+      runCases: false,
+      verifierFingerprintOverride: fp,
+    });
+    assert.equal(badMacRes.ok, false, "forged external cache with invalid HMAC must fail closed");
+    assert.equal(badMacRes.cached, 0);
+    assert.equal(badMacRes.failed, 1);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

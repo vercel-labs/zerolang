@@ -681,18 +681,32 @@ function scanExecutableSegments(
   const execSegs: LoadSegment[] = [];
   for (let i = 0; i < elf.loadSegments.length; i++) {
     const seg = elf.loadSegments[i]!;
-    if ((seg.flags & PF_X) !== 0 && seg.fileSize > 0) {
+    if ((seg.flags & PF_X) !== 0 && seg.fileOffset >= 0 && seg.fileSize > 0 && seg.fileOffset < elfBytes.length) {
       execSegs.push(seg);
     }
   }
-  execSegs.sort((a, b) => a.vaddr - b.vaddr);
+  // Deduplicate overlapping file ranges across aliased PT_LOAD segments so no file byte
+  // is scanned more than once (up to MAX_ELF_PHNUM = 1024 segments).
+  execSegs.sort((a, b) =>
+    a.fileOffset !== b.fileOffset
+      ? a.fileOffset - b.fileOffset
+      : b.fileSize !== a.fileSize
+        ? b.fileSize - a.fileSize
+        : a.vaddr - b.vaddr,
+  );
 
+  let maxFileEnd = 0;
   for (let s = 0; s < execSegs.length; s++) {
     const seg = execSegs[s]!;
     const segStart = seg.fileOffset;
     const segEnd = Math.min(seg.fileOffset + seg.fileSize, elfBytes.length);
+    if (segEnd <= maxFileEnd) continue;
+
     if (elf.target === "linux-x86_64") {
-      for (let off = segStart; off + 1 < segEnd; off++) {
+      // If this segment overlaps maxFileEnd, begin at maxFileEnd - 1 (when inside segStart)
+      // so a 2-byte syscall encoding straddling maxFileEnd is tested once without re-scanning earlier bytes.
+      const scanStart = segStart < maxFileEnd ? Math.max(segStart, maxFileEnd - 1) : segStart;
+      for (let off = scanStart; off + 1 < segEnd; off++) {
         const b0 = elfBytes[off] as number;
         const b1 = elfBytes[off + 1] as number;
         let encoding: ForeignSyscallEncoding | null = null;
@@ -706,6 +720,7 @@ function scanExecutableSegments(
         if (encoding === null) continue;
         if (hits.length >= MAX_INVENTORY_SITES) {
           truncated = true;
+          hits.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.fileOffset - b.fileOffset));
           return { hits, truncated };
         }
         hits.push({
@@ -718,8 +733,10 @@ function scanExecutableSegments(
       }
     } else {
       // linux-aarch64: fixed 4-byte aligned instruction words
-      const alignRem = (seg.vaddr % 4 + 4) % 4;
-      const startOff = alignRem === 0 ? segStart : segStart + (4 - alignRem);
+      const scanBase = segStart < maxFileEnd ? maxFileEnd : segStart;
+      const vaAtBase = seg.vaddr + (scanBase - segStart);
+      const alignRem = (vaAtBase % 4 + 4) % 4;
+      const startOff = alignRem === 0 ? scanBase : scanBase + (4 - alignRem);
       for (let off = startOff; off + 3 < segEnd; off += 4) {
         const word = readU32Le(elfBytes, off);
         const masked = (word & 0xffe0001f) >>> 0;
@@ -734,6 +751,7 @@ function scanExecutableSegments(
         if (encoding === null) continue;
         if (hits.length >= MAX_INVENTORY_SITES) {
           truncated = true;
+          hits.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.fileOffset - b.fileOffset));
           return { hits, truncated };
         }
         const imm16 = (word >>> 5) & 0xffff;
@@ -751,7 +769,9 @@ function scanExecutableSegments(
         });
       }
     }
+    maxFileEnd = segEnd;
   }
+  hits.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.fileOffset - b.fileOffset));
   return { hits, truncated };
 }
 

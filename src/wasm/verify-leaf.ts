@@ -2047,9 +2047,9 @@ function checkMemoryAccess(
     if (withinByRel || withinByLenLo) {
       if (addr.hi <= maxAddrBound - memOffset - width && maxInputBytes <= memBytes) {
         if (subRegions.length > 0) {
-          // An unpinned `(ptr, len)` parameter can start anywhere in `[0, memBytes)`, so it is
-          // only contained in a declared sub-region when one sub-region covers all of `[0, memBytes)`.
-          return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
+          // An unpinned `(ptr, len)` parameter can start anywhere in `[0, subRegionMemBytes)`, so it is
+          // only contained in a declared sub-region when one sub-region covers all of `[0, subRegionMemBytes)`.
+          return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
         }
         return null;
       }
@@ -2175,7 +2175,7 @@ function checkBulkMemoryRange(
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
       }
       return null;
     }
@@ -2186,7 +2186,7 @@ function checkBulkMemoryRange(
       maxInputBytes <= memBytes
     ) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
       }
       return null;
     }
@@ -2240,6 +2240,7 @@ function checkWasiMemoryAccess(
   allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
+  isMemory64: boolean = false,
 ): Failure | null {
   if (subRegions.length === 0) return null;
   if (name === "proc_exit" || name === "fd_close") return null;
@@ -2253,20 +2254,40 @@ function checkWasiMemoryAccess(
     };
   }
   const memBytes = mem0.minBytes;
-  const maxMemBytes =
-    allowMemoryGrow || mem0.canGrowExternally === true
-      ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
-      : memBytes;
+  const maxMemBytes = maxPossibleMemBytes(mem0, allowMemoryGrow);
 
   const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
-    return checkMemoryAccess(ptr, 0, width, memBytes, maxInputBytes, insn, isWrite ? "write" : "read", subRegions);
+    return checkMemoryAccess(
+      ptr,
+      0,
+      width,
+      memBytes,
+      maxInputBytes,
+      insn,
+      isWrite ? "write" : "read",
+      subRegions,
+      0,
+      isMemory64,
+      0,
+      maxMemBytes,
+    );
   };
 
   const checkRange = (ptrIdx: number, lenIdx: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
     const len = args[lenIdx] ?? makeTop();
-    return checkBulkMemoryRange(ptr, len, memBytes, maxInputBytes, insn, isWrite ? "write" : "read", subRegions);
+    return checkBulkMemoryRange(
+      ptr,
+      len,
+      memBytes,
+      maxInputBytes,
+      insn,
+      isWrite ? "write" : "read",
+      subRegions,
+      isMemory64,
+      maxMemBytes,
+    );
   };
 
   const checkUnboundedWrite = (ptrIdx: number): Failure | null => {
@@ -2333,6 +2354,8 @@ function checkWasiMemoryAccess(
       insn,
       "read",
       subRegions,
+      isMemory64,
+      maxMemBytes,
     );
     if (tableErr !== null) return tableErr;
     if (!(iovsLen.kind === "int" && iovsLen.lo === 0 && iovsLen.hi === 0)) {
@@ -2390,8 +2413,10 @@ function checkBrowserHostImportMemory(
   args: readonly AbsVal[],
   mem0: WasmMemoryBound | undefined,
   maxInputBytes: number,
+  allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
+  isMemory64: boolean = false,
 ): Failure | null {
   if (spec.memoryEffect === "none") return null;
   if (mem0 === undefined) {
@@ -2404,6 +2429,7 @@ function checkBrowserHostImportMemory(
     };
   }
   const memBytes = mem0.minBytes;
+  const maxMemBytes = maxPossibleMemBytes(mem0, allowMemoryGrow);
   for (let i = 0; i < spec.declaredSpans.length; i++) {
     const sp = spec.declaredSpans[i]!;
     const ptr = args[sp.ptrParam] ?? makeTop();
@@ -2416,6 +2442,8 @@ function checkBrowserHostImportMemory(
       insn,
       sp.access === "write" ? "write" : "read",
       subRegions,
+      isMemory64,
+      maxMemBytes,
     );
     if (err !== null) return err;
   }
@@ -2430,6 +2458,7 @@ function checkImportedCalleeMemory(
   allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
+  isMemory64: boolean = false,
 ): Failure | null {
   if (callee.isImport !== true) return null;
   if (callee.browserHostImport !== undefined) {
@@ -2438,8 +2467,10 @@ function checkImportedCalleeMemory(
       args,
       mem0,
       maxInputBytes,
+      allowMemoryGrow,
       insn,
       subRegions,
+      isMemory64,
     );
   }
   if (subRegions.length === 0) return null;
@@ -2452,7 +2483,16 @@ function checkImportedCalleeMemory(
       invariant: "memory-regions",
     };
   }
-  return checkWasiMemoryAccess(callee.wasiImport, args, mem0, maxInputBytes, allowMemoryGrow, insn, subRegions);
+  return checkWasiMemoryAccess(
+    callee.wasiImport,
+    args,
+    mem0,
+    maxInputBytes,
+    allowMemoryGrow,
+    insn,
+    subRegions,
+    isMemory64,
+  );
 }
 
 function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
@@ -5168,6 +5208,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             allowMemoryGrow,
             insn,
             subRegions,
+            isMemory64,
           );
           if (impErr !== null) {
             failure = impErr;
@@ -5398,6 +5439,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               allowMemoryGrow,
               insn,
               subRegions,
+              isMemory64,
             );
             if (impErr !== null) {
               failure = impErr;
@@ -5491,6 +5533,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                   allowMemoryGrow,
                   insn,
                   subRegions,
+                  isMemory64,
                 );
                 if (impErr !== null) {
                   failure = impErr;

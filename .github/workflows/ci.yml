@@ -867,7 +867,7 @@ jobs:
       - name: Restore catalog verify digest cache
         uses: actions/cache@v4
         with:
-          path: .zerolang-catalog-verify-cache
+          path: ${{ runner.temp }}/zerolang-catalog-verify-cache
           key: catalog-verify-v1-s${{ matrix.shard }}-${{ hashFiles('src/arch/**/*.ts', 'src/arm64/emu/**/*.ts', 'src/catalog/**/*.ts', 'src/host/**/*.ts', 'src/verify/**/*.ts', 'src/wasm/**/*.ts', 'src/xplat/**/*.ts', 'native/**/*.c', 'native/**/*.h') }}-${{ hashFiles('catalog/**/manifest.json') }}
           restore-keys: |
             catalog-verify-v1-s${{ matrix.shard }}-${{ hashFiles('src/arch/**/*.ts', 'src/arm64/emu/**/*.ts', 'src/catalog/**/*.ts', 'src/host/**/*.ts', 'src/verify/**/*.ts', 'src/wasm/**/*.ts', 'src/xplat/**/*.ts', 'native/**/*.c', 'native/**/*.h') }}-
@@ -875,7 +875,7 @@ jobs:
       - name: Run sharded in-process catalog verification
         run: |
           set -euo pipefail
-          node scripts/catalog-verify-shard.ts --shard ${{ matrix.shard }} --shards 4 --cache-dir .zerolang-catalog-verify-cache --json > /tmp/catalog-verify-shard.json
+          node scripts/catalog-verify-shard.ts --shard ${{ matrix.shard }} --shards 4 --cache-dir "${{ runner.temp }}/zerolang-catalog-verify-cache" --json > /tmp/catalog-verify-shard.json
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-verify-shard.json", "utf8"));
