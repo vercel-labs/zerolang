@@ -1,0 +1,14 @@
+; bson-arm64/elem_is_numeric (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = t (0..255) -> x0 = 1 if BSON v1.1 numeric element type (0x01 double, 0x10 int32, 0x12 int64, 0x13 decimal128), else 0
+0000: 1f 04 00 71  ; cmp w0, #0x01
+0004: e0 00 00 54  ; b.eq ret1
+0008: 1f 40 00 71  ; cmp w0, #0x10
+000c: a0 00 00 54  ; b.eq ret1
+0010: 1f 48 00 71  ; cmp w0, #0x12
+0014: 60 00 00 54  ; b.eq ret1
+0018: 1f 4c 00 71  ; cmp w0, #0x13
+001c: 61 00 00 54  ; b.ne ret0
+0020: 20 00 80 d2  ; ret1: movz x0, #1
+0024: c0 03 5f d6  ; ret
+0028: 00 00 80 d2  ; ret0: movz x0, #0
+002c: c0 03 5f d6  ; ret

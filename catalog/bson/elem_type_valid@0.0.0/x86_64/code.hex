@@ -1,0 +1,14 @@
+; bson/elem_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if BSON v1.1 element type (0x01..0x13, 0x7f MaxKey, 0xff MinKey), else 0
+0000: 89 f8             ; mov eax, edi
+0002: 83 e8 01          ; sub eax, 1
+0005: 83 f8 12          ; cmp eax, 18
+0008: 76 0d             ; jbe ret1
+000a: 83 ff 7f          ; cmp edi, 0x7f
+000d: 74 08             ; je ret1
+000f: 81 ff ff 00 00 00 ; cmp edi, 0xff
+0015: 75 06             ; jne ret0
+0017: b8 01 00 00 00    ; ret1: mov eax, 1
+001c: c3                ; ret
+001d: 31 c0             ; ret0: xor eax, eax
+001f: c3                ; ret

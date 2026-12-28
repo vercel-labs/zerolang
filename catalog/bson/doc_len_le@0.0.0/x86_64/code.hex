@@ -1,0 +1,13 @@
+; bson/doc_len_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = BSON LE int32 doc length at buf[0..4] (5..0x7fffffff) if len >= 5 and 5 <= doc_len <= 0x7fffffff, else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 14          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 83 f8 05       ; cmp eax, 5
+000b: 72 0d          ; jb ret0
+000d: 3d ff ff ff 7f ; cmp eax, 0x7fffffff
+0012: 77 06          ; ja ret0
+0014: 25 ff ff ff 7f ; and eax, 0x7fffffff
+0019: c3             ; ret
+001a: 31 c0          ; ret0: xor eax, eax
+001c: c3             ; ret

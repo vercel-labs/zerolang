@@ -1,0 +1,24 @@
+; bson/fb_has_ident (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[4..8] are 4 printable non-space ASCII bytes (0x21..0x7e, FlatBuffers file_identifier), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 36          ; jb ret0
+0006: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+000a: 83 e8 21       ; sub eax, 0x21
+000d: 83 f8 5d       ; cmp eax, 0x5d
+0010: 77 2a          ; ja ret0
+0012: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+0016: 83 e8 21       ; sub eax, 0x21
+0019: 83 f8 5d       ; cmp eax, 0x5d
+001c: 77 1e          ; ja ret0
+001e: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+0022: 83 e8 21       ; sub eax, 0x21
+0025: 83 f8 5d       ; cmp eax, 0x5d
+0028: 77 12          ; ja ret0
+002a: 0f b6 47 07    ; movzx eax, byte ptr [rdi + 7]
+002e: 83 e8 21       ; sub eax, 0x21
+0031: 83 f8 5d       ; cmp eax, 0x5d
+0034: 77 06          ; ja ret0
+0036: b8 01 00 00 00 ; mov eax, 1
+003b: c3             ; ret
+003c: 31 c0          ; ret0: xor eax, eax
+003e: c3             ; ret

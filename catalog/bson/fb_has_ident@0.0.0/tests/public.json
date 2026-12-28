@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_MONS",
+      "buffers": {
+        "buf": "140000004d4f4e53"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "valid_min_max_ascii",
+      "buffers": {
+        "buf": "0c000000217e3039abcd"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "space_in_b4",
+      "buffers": {
+        "buf": "14000000204f4e53"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "del_in_b7",
+      "buffers": {
+        "buf": "140000004d4f4e7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "nul_in_b5",
+      "buffers": {
+        "buf": "140000004d004e53"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "high_bit_in_b6",
+      "buffers": {
+        "buf": "140000004d4f8053"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_7b",
+      "buffers": {
+        "buf": "140000004d4f4e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
