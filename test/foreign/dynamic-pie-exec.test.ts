@@ -565,3 +565,121 @@ test("foreign clang: fuzz --elf --assert-stdout-not-contains / --assert-stdout-c
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("foreign clang: opt-in --guard-heap catches silent 512 B UAF and 1-byte heap overread across run-elf, fuzz, and trace-elf", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-guard-heap-"));
+  try {
+    // 1. Silent 512 B UAF: without --guard-heap, reads reclaimed/freed heap memory and exits 0;
+    //    with --guard-heap (PROT_NONE quarantine on free), triggers deterministic SIGSEGV (signal 11).
+    const uafBin = compilePie(
+      dir,
+      "uaf_512",
+      [
+        "#include <stdint.h>",
+        "#include <stdio.h>",
+        "#include <stdlib.h>",
+        "#include <string.h>",
+        "#include <unistd.h>",
+        "static volatile uint8_t * volatile g_ptr = NULL;",
+        "__attribute__((noinline)) static void save_and_free(void) {",
+        "  uint8_t *p = (uint8_t *)malloc(512);",
+        "  if (!p) _exit(2);",
+        "  memset(p, 0x41, 512);",
+        "  g_ptr = p;",
+        "  free(p);",
+        "}",
+        "__attribute__((noinline)) static uint8_t read_dangling(void) {",
+        "  return g_ptr[0] + g_ptr[511];",
+        "}",
+        "int main(void) {",
+        "  unsigned char buf[32];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  if (n > 0 && buf[0] == 'X') {",
+        "    save_and_free();",
+        "    uint8_t v = read_dangling();",
+        '    printf("%u\\n", (unsigned)v);',
+        "  }",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    // Without --guard-heap: silent UAF exits 0.
+    const noGuard = runCli([
+      "run-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(noGuard.status, 0, noGuard.stderr + noGuard.stdout);
+    assert.equal((JSON.parse(noGuard.stdout) as { outcome: string }).outcome, "exited");
+
+    // With --guard-heap: run-elf catches deterministic SIGSEGV (signal 11)!
+    const withGuard = runCli([
+      "run-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(withGuard.status, 1, withGuard.stderr + withGuard.stdout);
+    const guardJson = JSON.parse(withGuard.stdout) as { ok: boolean; outcome: string; signal: number };
+    assert.equal(guardJson.ok, false);
+    assert.equal(guardJson.outcome, "fault");
+    assert.equal(guardJson.signal, 11);
+
+    // With --guard-heap: fuzz --elf catches & shrinks the 512 B UAF reproducer to "58" ('X')!
+    const seedPath = join(dir, "uaf.seed");
+    writeFileSync(seedPath, "Xabc");
+    const fuzzGuard = runCli([
+      "fuzz", "--elf", uafBin, "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+    ]);
+    assert.equal(fuzzGuard.status, 1, fuzzGuard.stderr + fuzzGuard.stdout);
+    const fzJson = JSON.parse(fuzzGuard.stdout) as { ok: boolean; crashes: number; faults: { signal: number; input: string }[] };
+    assert.equal(fzJson.ok, false);
+    assert.equal(fzJson.crashes, 1);
+    assert.equal(fzJson.faults[0]!.signal, 11);
+    assert.equal(fzJson.faults[0]!.input, "58");
+
+    // With --guard-heap: trace-elf also catches SIGSEGV (signal 11)!
+    const traceGuard = runCli([
+      "trace-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(traceGuard.status, 1, traceGuard.stderr + traceGuard.stdout);
+    const trJson = JSON.parse(traceGuard.stdout) as { ok: boolean; outcome: string; signal: number };
+    assert.equal(trJson.ok, false);
+    assert.equal(trJson.outcome, "fault");
+    assert.equal(trJson.signal, 11);
+
+    // 2. 1-byte heap overread past right-aligned allocation hits trailing PROT_NONE guard page immediately.
+    const oobBin = compilePie(
+      dir,
+      "oob_read",
+      [
+        "#include <stdint.h>",
+        "#include <stdlib.h>",
+        "int main(void) {",
+        "  volatile uint8_t *p = (volatile uint8_t *)malloc(32);",
+        "  if (!p) return 2;",
+        "  uint8_t bad = p[32];",
+        "  return bad == 99 ? 1 : 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const oobRes = runCli([
+      "run-elf", "--elf", oobBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+    ]);
+    assert.equal(oobRes.status, 1, oobRes.stderr + oobRes.stdout);
+    assert.equal((JSON.parse(oobRes.stdout) as { signal: number }).signal, 11);
+
+    // 3. Negative: --guard-heap without --elf-mode dynamic-pie fails closed with exit 2 across all 3 commands.
+    assert.equal(runCli(["run-elf", "--elf", uafBin, "--unverified", "--guard-heap"]).status, 2);
+    assert.equal(runCli(["fuzz", "--elf", uafBin, "--guard-heap"]).status, 2);
+    assert.equal(runCli(["trace-elf", "--elf", uafBin, "--unverified", "--guard-heap"]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
