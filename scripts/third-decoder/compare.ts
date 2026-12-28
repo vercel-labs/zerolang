@@ -85,7 +85,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     insn.opClass === "nop" ||
     insn.opClass === "ret" ||
     insn.opClass === "flags" ||
-    insn.opClass === "string"
+    insn.opClass === "string" ||
+    insn.opClass === "leave" ||
+    insn.opClass === "cbw"
   ) {
     return [];
   }

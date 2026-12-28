@@ -596,7 +596,7 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "pcmpeqq", "pcmpgtq", "packusdw",
   "pminsb", "pminsd", "pminuw", "pminud",
   "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
-  "pmulld",
+  "pmulld", "phminposuw", "pinsrw",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
 ]);
@@ -647,6 +647,7 @@ export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "cbw" || op === "cwde" || op === "cdqe" || op === "leave" ||
              op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
@@ -700,6 +701,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "cbw" || op === "cwde" || op === "cdqe" || op === "leave" ||
              op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
@@ -1207,9 +1209,7 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "neon", [
     "ldr", "str", "ldur", "stur", "ldp", "stp", "ld1", "st1", "ld1r",
     "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
-    "add", "sub", "addp", "saddlp", "uaddlp", "sadalp", "uadalp",
-    "saddl", "saddl2", "uaddl", "uaddl2", "saddw", "saddw2", "uaddw", "uaddw2",
-    "mul", "mla", "mls", "neg", "abs", "cnt",
+    "add", "sub", "addp", "saddlp", "uaddlp", "sadalp", "uadalp", "mul", "mla", "mls", "neg", "abs", "cnt",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
     "addv", "saddlv", "uaddlv", "smaxv", "umaxv", "sminv", "uminv",
@@ -1218,7 +1218,6 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
     "dup", "ext", "tbl", "tbx", "zip1", "zip2", "uzp1", "uzp2", "trn1", "trn2", "rev16", "rev32", "rev64",
     "shrn", "shrn2", "xtn", "xtn2",
     "shl", "sshr", "ushr", "sli", "sri", "usra", "ssra",
-    "sshll", "sshll2", "ushll", "ushll2", "sxtl", "sxtl2", "uxtl", "uxtl2", "shll", "shll2",
   ], ["reg", "mem", "lit"], neonArm64Exact);
   addForms(m, "neon", [
     "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
