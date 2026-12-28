@@ -1,0 +1,15 @@
+; ws/close_code_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (0..65535) -> rax = 1 if valid on-wire RFC 6455 §7.4 / IANA WebSocket close code (1000..1003, 1007..1014, 3000..4999), else 0
+0000: 8d 87 18 fc ff ff ; lea eax, [rdi - 1000]
+0006: 83 f8 03          ; cmp eax, 3
+0009: 76 1b             ; jbe ret1
+000b: 8d 87 11 fc ff ff ; lea eax, [rdi - 1007]
+0011: 83 f8 07          ; cmp eax, 7
+0014: 76 10             ; jbe ret1
+0016: 8d 87 48 f4 ff ff ; lea eax, [rdi - 3000]
+001c: 3d cf 07 00 00    ; cmp eax, 1999
+0021: 76 03             ; jbe ret1
+0023: 31 c0             ; xor eax, eax
+0025: c3                ; ret
+0026: b8 01 00 00 00    ; ret1: mov eax, 1
+002b: c3                ; ret

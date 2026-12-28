@@ -1,0 +1,22 @@
+; ws-arm64/header_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RFC 6455 §5.2 WebSocket frame header byte length (2..14) if len >= header_len, else 0
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 23 02 00 54  ; b.lo ret0
+0008: 02 04 40 39  ; ldrb w2, [x0, #1]
+000c: 40 00 80 d2  ; movz x0, #2
+0010: 5f fc 01 71  ; cmp w2, #0x7f
+0014: 49 00 00 54  ; b.ls chk_ext
+0018: 00 10 00 91  ; add x0, x0, #4
+001c: 42 18 00 12  ; chk_ext: and w2, w2, #0x7f
+0020: 5f f8 01 71  ; cmp w2, #126
+0024: 61 00 00 54  ; b.ne chk127
+0028: 00 08 00 91  ; add x0, x0, #2
+002c: 04 00 00 14  ; b chk_len
+0030: 5f fc 01 71  ; chk127: cmp w2, #127
+0034: 41 00 00 54  ; b.ne chk_len
+0038: 00 20 00 91  ; add x0, x0, #8
+003c: 1f 00 01 eb  ; chk_len: cmp x0, x1
+0040: 48 00 00 54  ; b.hi ret0
+0044: c0 03 5f d6  ; ret
+0048: 00 00 80 d2  ; ret0: movz x0, #0
+004c: c0 03 5f d6  ; ret

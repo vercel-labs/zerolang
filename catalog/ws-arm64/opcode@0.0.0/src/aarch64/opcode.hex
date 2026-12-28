@@ -1,0 +1,4 @@
+; ws-arm64/opcode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 4-bit RFC 6455 §5.2 WebSocket opcode (b0 & 0x0f, 0..15)
+0000: 00 0c 40 92  ; and x0, x0, #0x0f
+0004: c0 03 5f d6  ; ret

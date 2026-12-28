@@ -1,0 +1,22 @@
+; ws/header_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 6455 §5.2 WebSocket frame header byte length (2..14) if len >= header_len, else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 2c          ; jb ret0
+0006: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+000a: b8 02 00 00 00 ; mov eax, 2
+000f: 83 f9 7f       ; cmp ecx, 0x7f
+0012: 76 03          ; jbe chk_ext
+0014: 83 c0 04       ; add eax, 4
+0017: 83 e1 7f       ; chk_ext: and ecx, 0x7f
+001a: 83 f9 7e       ; cmp ecx, 126
+001d: 75 05          ; jne chk127
+001f: 83 c0 02       ; add eax, 2
+0022: eb 08          ; jmp chk_len
+0024: 83 f9 7f       ; chk127: cmp ecx, 127
+0027: 75 03          ; jne chk_len
+0029: 83 c0 08       ; add eax, 8
+002c: 48 39 f0       ; chk_len: cmp rax, rsi
+002f: 77 01          ; ja ret0
+0031: c3             ; ret
+0032: 31 c0          ; ret0: xor eax, eax
+0034: c3             ; ret
