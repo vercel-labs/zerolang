@@ -37,7 +37,7 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
     "run-leaf",
     [
       "code", "code-hex", "file", "elf", "symbol", "symbol-va", "abi", "signature",
-      "caller-stack-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
+      "caller-stack-bytes", "max-leaf-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
       "case", "cases", "source", "timeout-ms", "cpu-ms", "rss-bytes", "max-virtual-bytes",
       "cgroup-root", "stdout-cap", "break-offset", "watch-addr", "unverified",
       "allow-no-namespaces", "allow-advisory-rss", "timings", "compact", "no-compact",
@@ -47,7 +47,7 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
     "trace-leaf",
     [
       "code", "code-hex", "file", "elf", "symbol", "symbol-va", "abi", "signature",
-      "caller-stack-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
+      "caller-stack-bytes", "max-leaf-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
       "source", "max-steps", "predict", "timeout-ms", "cpu-ms", "rss-bytes",
       "max-virtual-bytes", "cgroup-root", "stdout-cap", "break-offset", "watch-addr",
       "unverified", "allow-no-namespaces", "allow-advisory-rss", "timings",
@@ -66,7 +66,8 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
   [
     "fuzz",
     [
-      "elf", "project", "wasm", "invoke", "source", "stdin-seed", "argv", "fuzz-argv",
+      "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "max-leaf-bytes",
+      "target", "profile", "project", "wasm", "invoke", "source", "stdin-seed", "argv", "fuzz-argv",
       "fixture-dir", "fuzz-file", "allow-syscalls", "elf-mode", "iterations", "seed",
       "show", "max-input", "max-bss-bytes", "max-code", "stack-bytes", "fuel",
       "max-memory", "max-depth", "timeout-ms", "cpu-ms", "rss-bytes",

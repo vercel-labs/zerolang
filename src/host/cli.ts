@@ -591,6 +591,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   let signatureArg: string | null = null;
   let callerStackBytesArg = 0;
   let callerStackBytesGiven = false;
+  let maxLeafBytesArg: number | undefined = undefined;
   let u64Arg: ForeignU64Arg | undefined = undefined;
   let codeFlagGiven = false;
   let hexFilePath: string | null = null;
@@ -687,6 +688,12 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       }
       callerStackBytesArg = parsedCs;
       callerStackBytesGiven = true;
+    } else if (flag === "--max-leaf-bytes") {
+      const parsedMax = parseNumber(value);
+      if (parsedMax === null || !Number.isSafeInteger(parsedMax) || parsedMax < 1 || parsedMax > 65536) {
+        return { options: null, error: "usage", detail: "--max-leaf-bytes must be an integer between 1 and 65536" };
+      }
+      maxLeafBytesArg = parsedMax;
     } else if (flag === "--u64-arg") {
       const parsedU64 = parseU64Arg(value);
       if (parsedU64 === null) {
@@ -822,12 +829,19 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       abiCtx: resolvedAbi.verifyCtx,
       subject,
       provenance,
+      maxLeafBytes: maxLeafBytesArg,
     };
-  } else if (abiArg !== null || signatureArg !== null || callerStackBytesGiven || u64Arg !== undefined) {
+  } else if (
+    abiArg !== null ||
+    signatureArg !== null ||
+    callerStackBytesGiven ||
+    maxLeafBytesArg !== undefined ||
+    u64Arg !== undefined
+  ) {
     return {
       options: null,
       error: "usage",
-      detail: "--abi, --signature, --caller-stack-bytes, and --u64-arg require --elf <path> --symbol <name>",
+      detail: "--abi, --signature, --caller-stack-bytes, --max-leaf-bytes, and --u64-arg require --elf <path> --symbol <name>",
     };
   }
   if (hexFilePath !== null) {
@@ -2368,6 +2382,7 @@ function foreignSymbolFuzzCommand(args: readonly string[]): number {
   let abi: string | null = null;
   let signature: string | null = null;
   let callerStackBytes = 0;
+  let maxLeafBytes: number | null = null;
   let iterations: number = FUZZ_ITERATIONS;
   let seed = 1;
   let maxInput = 4096;
@@ -2433,6 +2448,13 @@ function foreignSymbolFuzzCommand(args: readonly string[]): number {
         return EXIT_USAGE;
       }
       callerStackBytes = n;
+    } else if (flag === "--max-leaf-bytes") {
+      const n = readCount(value);
+      if (n === null || n < 1 || n > 65536) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--max-leaf-bytes must be an integer between 1 and 65536", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxLeafBytes = n;
     } else if (flag === "--iterations") {
       const n = readCount(value);
       if (n === null || n < 1 || n > FOREIGN_FUZZ_MAX_ITERATIONS) {
@@ -2549,6 +2571,7 @@ function foreignSymbolFuzzCommand(args: readonly string[]): number {
     abi,
     signature,
     callerStackBytes,
+    maxLeafBytes,
     limits,
     maxInput,
     requireNamespaces,
