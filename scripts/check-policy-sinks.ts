@@ -23,6 +23,7 @@ export const ALLOWED_PROVE_VERDICT_FILES: ReadonlySet<string> = new Set([
   "src/experimental/prove/coverage-bridge.ts",
   "src/experimental/prove/lsp-bridge.ts",
   "src/experimental/prove/path-coverage.ts",
+  "src/experimental/prove/policy-adapter.ts",
   "src/experimental/prove/prove-all.ts",
   "src/experimental/prove/schema.ts",
   "src/experimental/prove/solver.ts",
@@ -34,6 +35,7 @@ export const ALLOWED_PROOF_SEAL_FILES: ReadonlySet<string> = new Set([
   "src/experimental/prove/cli.ts",
   "src/experimental/prove/coverage-bridge.ts",
   "src/experimental/prove/index.ts",
+  "src/experimental/prove/policy-adapter.ts",
   "src/experimental/prove/prove-all.ts",
   "src/experimental/prove/verify-receipt.ts",
 ]);
