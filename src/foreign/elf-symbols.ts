@@ -51,6 +51,7 @@ const PF_X = 1;
 const PF_W = 2;
 const PF_R = 4;
 
+const SHT_PROGBITS = 1;
 const SHT_SYMTAB = 2;
 const SHT_STRTAB = 3;
 const SHT_RELA = 4;
@@ -58,7 +59,9 @@ const SHT_REL = 9;
 const SHT_DYNSYM = 11;
 const SHT_SYMTAB_SHNDX = 18;
 const SHT_RELR = 19;
+const SHF_WRITE = 1;
 const SHF_ALLOC = 2;
+const SHF_EXECINSTR = 4;
 const SHN_UNDEF = 0;
 const SHN_XINDEX = 0xffff;
 
@@ -117,12 +120,19 @@ export type ElfSymbolEntry = {
   executable: boolean;
 };
 
+export type RoDataSectionSpan = {
+  vaddr: number;
+  fileOffset: number;
+  size: number;
+};
+
 export type ParsedForeignElf = {
   elfSha256: string;
   target: ForeignTargetId;
   elfType: ForeignElfType;
   entry: number;
   loadSegments: LoadSegment[];
+  roDataSections: RoDataSectionSpan[];
   execBytes: number;
   hasDynamic: boolean;
   relocIntervals: ByteInterval[];
@@ -1438,6 +1448,53 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
     }
   }
 
+  // Collect read-only `.rodata` PROGBITS sections residing inside non-writable PT_LOAD segments
+  // (e.g. GNU ld binaries without `--rosegment`, where `.rodata` shares the R E segment).
+  const roDataSections: RoDataSectionSpan[] = [];
+  const shstrSecForRo =
+    shstrndx > 0 && shstrndx < sections.length
+      ? (sections[shstrndx] as SectionHeader)
+      : null;
+  const shstrValidForRo =
+    shstrSecForRo !== null &&
+    shstrSecForRo.type === SHT_STRTAB &&
+    shstrSecForRo.size <= MAX_STRTAB_BYTES &&
+    shstrSecForRo.offset <= bytes.length &&
+    shstrSecForRo.size <= bytes.length - shstrSecForRo.offset;
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i] as SectionHeader;
+    if (sec.type !== SHT_PROGBITS || sec.size <= 0) continue;
+    if ((sec.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)) !== SHF_ALLOC) continue;
+    if (shstrValidForRo && shstrSecForRo !== null) {
+      const sname = readCStringBounded(bytes, shstrSecForRo.offset, shstrSecForRo.size, sec.nameOff);
+      if (sname === null || (sname !== ".rodata" && !sname.startsWith(".rodata."))) continue;
+    }
+    const secVaHi = addSafe(sec.addr, sec.size);
+    const secFileHi = addSafe(sec.offset, sec.size);
+    if (secVaHi === null || secFileHi === null || secFileHi > bytes.length) continue;
+    let coveredByRoLoad = false;
+    for (let sIdx = 0; sIdx < loadSegments.length; sIdx++) {
+      const seg = loadSegments[sIdx] as LoadSegment;
+      if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || seg.fileSize <= 0) continue;
+      const segVaHi = addSafe(seg.vaddr, seg.fileSize);
+      const segFileHi = addSafe(seg.fileOffset, seg.fileSize);
+      if (segVaHi === null || segFileHi === null) continue;
+      if (
+        sec.addr >= seg.vaddr &&
+        secVaHi <= segVaHi &&
+        sec.offset >= seg.fileOffset &&
+        secFileHi <= segFileHi &&
+        sec.addr - seg.vaddr === sec.offset - seg.fileOffset
+      ) {
+        coveredByRoLoad = true;
+        break;
+      }
+    }
+    if (coveredByRoLoad) {
+      roDataSections.push({ vaddr: sec.addr, fileOffset: sec.offset, size: sec.size });
+    }
+  }
+
   return {
     ok: true,
     elf: {
@@ -1446,6 +1503,7 @@ export function parseForeignElf(bytes: Uint8Array): ParseForeignElfResult {
       elfType,
       entry,
       loadSegments,
+      roDataSections,
       execBytes,
       hasDynamic: dynFileOff !== null,
       relocIntervals,
@@ -1782,6 +1840,59 @@ export function resolveElfSymbol(
       size: seg.fileSize,
       sha256: sha256BytesHex(segView),
     });
+  }
+
+  // Fallback for GNU ld binaries merged without `--rosegment`, where `.rodata` sits inside a
+  // non-writable R E PT_LOAD segment and no separate pure-R PT_LOAD segment exists.
+  if (roRegions.length === 0 && elf.roDataSections.length > 0) {
+    for (let i = 0; i < elf.roDataSections.length; i++) {
+      const sec = elf.roDataSections[i] as RoDataSectionSpan;
+      if (roRegions.length >= MAX_RO_REGIONS) {
+        return fail("elf-rodata-limit", `ELF exceeds the ${String(MAX_RO_REGIONS)} read-only section region limit`);
+      }
+      const fileLo = sec.fileOffset;
+      const fileHi = addSafe(sec.fileOffset, sec.size);
+      if (fileHi === null || fileHi > bytes.length) {
+        return fail("elf-malformed", "read-only .rodata section extends past end of file");
+      }
+      for (let fIdx = 0; fIdx < roFileIntervals.length; fIdx++) {
+        const prev = roFileIntervals[fIdx] as ByteInterval;
+        if (intervalsOverlap(fileLo, fileHi, prev.lo, prev.hi)) {
+          return fail(
+            "elf-rodata-limit",
+            `read-only .rodata section file range [0x${fileLo.toString(16)}, 0x${fileHi.toString(16)}) overlaps an earlier read-only region`,
+          );
+        }
+      }
+      totalRoBytes += sec.size;
+      if (totalRoBytes > bytes.length || totalRoBytes > MAX_FOREIGN_ELF_BYTES) {
+        return fail(
+          "elf-rodata-limit",
+          `total extracted read-only bytes (${String(totalRoBytes)}) exceed the bounded file size (${String(bytes.length)})`,
+        );
+      }
+      roFileIntervals.push({ lo: fileLo, hi: fileHi });
+
+      const roLo = sec.vaddr;
+      const roHi = addSafe(sec.vaddr, sec.size);
+      if (roHi === null) continue;
+      for (let rIdx = 0; rIdx < elf.relocIntervals.length; rIdx++) {
+        const r = elf.relocIntervals[rIdx] as ByteInterval;
+        if (intervalsOverlap(roLo, roHi, r.lo, r.hi)) {
+          return fail(
+            "elf-reloc-in-slice",
+            `read-only .rodata section [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) intersects a dynamic relocation at 0x${r.lo.toString(16)}`,
+          );
+        }
+      }
+      const secView = bytes.subarray(sec.fileOffset, sec.fileOffset + sec.size);
+      roRegions.push({ va: sec.vaddr, bytes: secView });
+      roRegionDigests.push({
+        va: sec.vaddr,
+        size: sec.size,
+        sha256: sha256BytesHex(secView),
+      });
+    }
   }
 
   const rawCodeBytes: number[] = [];
