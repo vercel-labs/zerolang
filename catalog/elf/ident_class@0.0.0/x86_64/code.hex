@@ -1,0 +1,15 @@
+; elf/ident_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = ELF EI_CLASS (1=ELF32, 2=ELF64) if len >= 16 and magic matches, else 0
+0000: 48 83 fe 10    ; cmp rsi, 16
+0004: 72 18          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 7f 45 4c 46 ; cmp eax, 0x464c457f
+000d: 75 0f          ; jne ret0
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 83 f8 01       ; cmp eax, 1
+0016: 74 05          ; je ok
+0018: 83 f8 02       ; cmp eax, 2
+001b: 75 01          ; jne ret0
+001d: c3             ; ok: ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

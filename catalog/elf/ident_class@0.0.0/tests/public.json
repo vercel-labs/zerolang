@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_15",
+      "buffers": {
+        "buf": "7f454c460200000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "elf32",
+      "buffers": {
+        "buf": "7f454c46010101000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "cls": 1
+      }
+    },
+    {
+      "name": "elf64",
+      "buffers": {
+        "buf": "7f454c46020101000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "invalid_class_3",
+      "buffers": {
+        "buf": "7f454c46030101000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "bad_magic",
+      "buffers": {
+        "buf": "00454c46020101000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "cls": 0
+      }
+    }
+  ]
+}

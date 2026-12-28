@@ -1,0 +1,8 @@
+; elf/type_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = et (0..65535) -> rax = ELF e_type class (1=ET_REL, 2=ET_EXEC, 3=ET_DYN, 4=ET_CORE), else 0
+0000: 83 ff 04 ; cmp edi, 4
+0003: 77 03    ; ja ret0
+0005: 89 f8    ; mov eax, edi
+0007: c3       ; ret
+0008: 31 c0    ; ret0: xor eax, eax
+000a: c3       ; ret
