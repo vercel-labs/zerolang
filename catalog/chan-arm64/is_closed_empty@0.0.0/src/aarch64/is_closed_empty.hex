@@ -1,0 +1,9 @@
+; chan-arm64/is_closed_empty (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = head (u32), x1 = tail (u32), x2 = closed (u32) -> x0 = 1 if closed != 0 and head == tail, else 0
+0000: a2 00 00 34  ; cbz w2, ret0
+0004: 1f 00 01 6b  ; cmp w0, w1
+0008: 61 00 00 54  ; b.ne ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

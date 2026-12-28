@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "chan/ring_mask",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c58b26d39adca18ccbdc79604e35c10c99156c607eb1f790ca5181c41a3e4f6f",
+    "intent.md": "sha256:b70c4ad6ea0c33e84c9cf2e2f49dcc1f16f5aff44040ab94f011e8cfa4403d2b",
+    "tests/public.json": "sha256:40d6fb688df0edf1e38b0e2cb87de520cfe523cd7f0399cbaf9362d1bc25c4a5",
+    "x86_64/code.hex": "sha256:62edd6d66881eb32329229597564650ee9de67b150fb468b09e102fba05527f0",
+    "x86_64/convention.md": "sha256:7997d8fa0ef09107a1abfe19e8a2e2a9f6c2c7b1b50b951eecb92313840bb034",
+    "x86_64/proof-card.md": "sha256:dd31d5fa2bd3ab3ca7e90c149dac5c030de7593bfcc5078b54437cac45cbdf19"
+  },
+  "bundle_digest": "sha256:d9bb9da77717ea27d88faeb8b5ed338193c1618b340014137e3f303bcbcee829",
+  "tests_digest": "sha256:38ed964a9fb33ca8a3b3cc8134bdaa8380dc32cbcbcaedfe13f90044f9b5227f"
+}

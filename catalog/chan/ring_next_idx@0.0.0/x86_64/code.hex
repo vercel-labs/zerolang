@@ -1,0 +1,5 @@
+; chan/ring_next_idx (linux-x86_64, zerolang-leaf-v1)
+; rdi = idx (u32), rsi = mask (u32) -> rax = (idx + 1) & mask (u32)
+0000: 8d 47 01 ; lea eax, [rdi + 1]
+0003: 21 f0    ; and eax, esi
+0005: c3       ; ret

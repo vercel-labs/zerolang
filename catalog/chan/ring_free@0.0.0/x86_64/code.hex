@@ -1,0 +1,15 @@
+; chan/ring_free (linux-x86_64, zerolang-leaf-v1)
+; rdi = head (u32), rsi = tail (u32), rdx = cap (u32) -> rax = cap - ((tail - head) mod 2^32) if cap <= 0x7fffffff and used <= cap, else -1
+0000: f7 c2 00 00 00 80 ; test edx, 0x80000000
+0006: 75 12             ; jne fail
+0008: 89 f1             ; mov ecx, esi
+000a: 29 f9             ; sub ecx, edi
+000c: 39 d1             ; cmp ecx, edx
+000e: 77 0a             ; ja fail
+0010: 89 d0             ; mov eax, edx
+0012: 29 c8             ; sub eax, ecx
+0014: 25 ff ff ff 7f    ; and eax, 0x7fffffff
+0019: c3                ; ret
+001a: 31 c0             ; fail: xor eax, eax
+001c: 48 ff c8          ; dec rax
+001f: c3                ; ret
