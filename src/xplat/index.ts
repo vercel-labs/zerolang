@@ -158,6 +158,7 @@ export {
   appV1SlotByName,
   computeAppV1ExtensionDigest,
   hasAppV1Profile,
+  hasGpuV1Profile,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 

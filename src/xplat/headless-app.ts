@@ -61,6 +61,15 @@ import {
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import {
+  GPU_ERR,
+  GPU_LIMITS,
+  GPU_V1_PROFILE_ID,
+  GPU_V1_SEMANTICS_REV,
+  GPU_WIRE_SIZES,
+  GpuNullBackend,
+  computeGpuV1ExtensionDigest,
+} from "./gpu-v1.ts";
+import {
   HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_CONTEXT_LAYOUT,
   HOST_ERRNO,
@@ -144,6 +153,10 @@ export type HeadlessAppRunOptions = {
   /** Aggregate per-run byte budget across all pixel (`host_win_present`) and PCM (`host_audio_write`)
    *  payloads copied and hashed by the host (default 64 MiB). */
   readonly maxPayloadBytes?: number;
+  /** Opt into `host-abi-gpu-v1` (slots `47..50`) backed by `GpuNullBackend`. */
+  readonly enableGpuV1?: boolean;
+  /** Explicit opt-in for `CUSTOM_UNVERIFIED` shader pipelines (`gpu-shader-unverified`). */
+  readonly allowUnverifiedShaders?: boolean;
   readonly allowUnverified?: boolean;
 };
 
@@ -207,6 +220,9 @@ export type HeadlessAppRunSuccess = {
   readonly presentedDigests: readonly PayloadDigestRef[];
   readonly audioWrites: number;
   readonly audioDigests: readonly PayloadDigestRef[];
+  readonly gpuSubmits: number;
+  readonly gpuFramesRendered: number;
+  readonly gpuShaderBytes: number;
   readonly savedDocuments: readonly Uint8Array[];
   readonly stdout: Uint8Array;
   readonly stderr: Uint8Array;
@@ -330,7 +346,7 @@ export function computeTranscriptV2Digest(
   return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
 }
 
-type AppHandleKind = "stdio" | "file" | "window" | "audio";
+type AppHandleKind = "stdio" | "file" | "window" | "audio" | "gpu";
 
 type HeadlessHandleSlot = {
   active: boolean;
@@ -364,13 +380,24 @@ type HeadlessHandleSlot = {
   audioUnderruns: number;
   audioLastDrainNs: number;
   audioNullSink: boolean;
+  gpuBackend: GpuNullBackend | null;
 };
 
 function runHeadlessAppInternal(
   opts: HeadlessAppRunOptions,
   replayTranscript: HostCallTranscriptV2 | null,
 ): HeadlessAppRunResult {
-  const activeProfiles = [APP_V1_PROFILE_ID];
+  const enableGpuV1 = opts.enableGpuV1 === true;
+  const allowUnverifiedShaders = opts.allowUnverifiedShaders === true;
+  if (allowUnverifiedShaders && !enableGpuV1) {
+    return {
+      ok: false,
+      code: "app-invalid-option",
+      offset: 0,
+      message: "allowUnverifiedShaders requires enableGpuV1",
+    };
+  }
+  const activeProfiles = enableGpuV1 ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
   const slotRes = resolveHostSlotsWithProfiles(opts.allowedHostSlots, activeProfiles);
   if (!slotRes.ok) {
     return { ok: false, code: slotRes.code, offset: 0, message: slotRes.message };
@@ -457,13 +484,26 @@ function runHeadlessAppInternal(
     verifier_version: "xplat-verifier-v2",
     base_host_abi_digest: computeHostAbiSummaryDigest(),
     base_semantics_rev: "sha256:" + "0".repeat(64),
-    profiles: [
-      {
-        id: APP_V1_PROFILE_ID,
-        digest: computeAppV1ExtensionDigest(),
-        semantics_rev: APP_V1_SEMANTICS_REV,
-      },
-    ],
+    profiles: enableGpuV1
+      ? [
+          {
+            id: APP_V1_PROFILE_ID,
+            digest: computeAppV1ExtensionDigest(),
+            semantics_rev: APP_V1_SEMANTICS_REV,
+          },
+          {
+            id: GPU_V1_PROFILE_ID,
+            digest: computeGpuV1ExtensionDigest(),
+            semantics_rev: GPU_V1_SEMANTICS_REV,
+          },
+        ]
+      : [
+          {
+            id: APP_V1_PROFILE_ID,
+            digest: computeAppV1ExtensionDigest(),
+            semantics_rev: APP_V1_SEMANTICS_REV,
+          },
+        ],
     actual_rodata_bytes: rodataBuf.length,
     proof_policy: {
       read_safety: "strict-all-reads",
@@ -505,6 +545,9 @@ function runHeadlessAppInternal(
       presentedDigests: [],
       audioWrites: 0,
       audioDigests: [],
+      gpuSubmits: 0,
+      gpuFramesRendered: 0,
+      gpuShaderBytes: 0,
       savedDocuments: [],
       stdout: new Uint8Array(0),
       stderr: new Uint8Array(0),
@@ -717,6 +760,7 @@ function runHeadlessAppInternal(
       audioUnderruns: 0,
       audioLastDrainNs: 0,
       audioNullSink: opts.nullAudioSink === true,
+      gpuBackend: null,
     });
   }
 
@@ -753,6 +797,7 @@ function runHeadlessAppInternal(
     s.active = false;
     s.fileData = [];
     s.winInputQueue = [];
+    s.gpuBackend = null;
     const ng = nextHandleGeneration(s.gen);
     if (ng === null) s.retired = true;
     else s.gen = ng;
@@ -769,6 +814,10 @@ function runHeadlessAppInternal(
 
   let activeWindowSlot: HeadlessHandleSlot | null = null;
   let activeAudioSlot: HeadlessHandleSlot | null = null;
+  let activeGpuSlot: HeadlessHandleSlot | null = null;
+  let gpuSubmits = 0;
+  let gpuFramesRendered = 0;
+  let gpuShaderBytes = 0;
   const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
   const stdoutChunks: number[] = [];
   const stderrChunks: number[] = [];
@@ -893,6 +942,9 @@ function runHeadlessAppInternal(
       presentedDigests,
       audioWrites: audioDigests.length,
       audioDigests,
+      gpuSubmits,
+      gpuFramesRendered,
+      gpuShaderBytes,
       savedDocuments,
       stdout: Uint8Array.from(stdoutChunks),
       stderr: Uint8Array.from(stderrChunks),
@@ -971,6 +1023,22 @@ function runHeadlessAppInternal(
           if (smp !== null) {
             processedPayloadBytes += smp.length;
             payloadIn = { sha256: sha256Prefixed(smp), bytes: smp.length };
+          }
+        }
+      } else if (slotIdx === 48) {
+        // host_gpu_submit(gpu_h, stream, stream_len, out_result[32])
+        const streamPtr = rawArgs[1]!;
+        const streamLen = rawArgs[2]!;
+        if (Number.isSafeInteger(streamLen) && streamLen > 0 && streamLen <= GPU_LIMITS.MAX_STREAM_BYTES) {
+          if (processedPayloadBytes + streamLen > maxPayloadBytes) {
+            outcome = "transcript-cap-exceeded";
+            detail = `GPU command stream exceeded maxPayloadBytes (${String(processedPayloadBytes + streamLen)}/${String(maxPayloadBytes)} bytes)`;
+            return finalize();
+          }
+          const stBytes = mem.readGuestBytes(streamPtr, streamLen, GPU_LIMITS.MAX_STREAM_BYTES);
+          if (stBytes !== null) {
+            processedPayloadBytes += stBytes.length;
+            payloadIn = { sha256: sha256Prefixed(stBytes), bytes: stBytes.length };
           }
         }
       }
@@ -1086,6 +1154,17 @@ function runHeadlessAppInternal(
         }
         if (slotIdx === 36 && payloadIn !== null && result >= 0) presentedDigests.push(payloadIn);
         if (slotIdx === 41 && payloadIn !== null && result >= 0) audioDigests.push(payloadIn);
+        if (slotIdx === 48 && payloadIn !== null && result === 0) {
+          gpuSubmits += 1;
+          const resBytes = hexToBytesStrict(outHex);
+          if (resBytes !== null && resBytes.length >= GPU_WIRE_SIZES.SUBMIT_RESULT) {
+            const rdv = new DataView(resBytes.buffer, resBytes.byteOffset, resBytes.byteLength);
+            const presentCount = rdv.getUint32(12, true);
+            gpuFramesRendered = rdv.getUint32(16, true);
+            gpuShaderBytes = rdv.getUint32(24, true);
+            if (presentCount > 0) presentedDigests.push(payloadIn);
+          }
+        }
         entries.push(rec);
         if (slotIdx === 0) {
           outcome = "exited";
@@ -1281,6 +1360,10 @@ function runHeadlessAppInternal(
         if (s === null || s.kind !== "window") {
           result = HOST_ERRNO.EBADF;
         } else {
+          if (activeGpuSlot !== null) {
+            retireSlot(activeGpuSlot);
+            activeGpuSlot = null;
+          }
           if (activeWindowSlot === s) activeWindowSlot = null;
           retireSlot(s);
           result = 0;
@@ -1652,6 +1735,131 @@ function runHeadlessAppInternal(
             alloc.slot.isDialogSave = true;
             result = alloc.handle;
           }
+        }
+      } else if (slotIdx === 47) {
+        // host_gpu_init(win_h, desc[32]) -> GPU handle or -errno
+        const winS = resolveHandle(rawArgs[0]!);
+        const descBytes = mem.readGuestBytes(rawArgs[1]!, GPU_WIRE_SIZES.INIT_DESC, GPU_WIRE_SIZES.INIT_DESC);
+        if (winS === null || winS.kind !== "window") {
+          result = GPU_ERR.EBADF;
+        } else if (descBytes === null) {
+          result = GPU_ERR.EFAULT;
+        } else if (activeGpuSlot !== null) {
+          result = HOST_ERRNO.EMFILE;
+        } else {
+          const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
+          const reqMem = dv.getUint32(0, true);
+          const flags = dv.getUint32(4, true);
+          let badReserved = flags !== 0;
+          for (let ri = 8; ri < GPU_WIRE_SIZES.INIT_DESC; ri += 4) {
+            if (dv.getUint32(ri, true) !== 0) badReserved = true;
+          }
+          const swW = Math.min(winS.winW, GPU_LIMITS.MAX_TEX_DIM);
+          const swH = Math.min(winS.winH, GPU_LIMITS.MAX_TEX_DIM);
+          if (badReserved || swW === 0 || swH === 0 || reqMem > GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES) {
+            result = GPU_ERR.EINVAL;
+          } else {
+            const alloc = allocSlot("gpu");
+            if (alloc === null) {
+              result = HOST_ERRNO.EMFILE;
+            } else {
+              const memBudget = reqMem === 0 ? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES : reqMem;
+              alloc.slot.gpuBackend = new GpuNullBackend(swW, swH, {
+                maxMemBytes: memBudget,
+                allowUnverifiedShaders,
+              });
+              activeGpuSlot = alloc.slot;
+              result = alloc.handle;
+            }
+          }
+        }
+      } else if (slotIdx === 48) {
+        // host_gpu_submit(gpu_h, stream, stream_len, out_result[32]) -> 0 or -errno
+        const s = resolveHandle(rawArgs[0]!);
+        const streamAddr = rawArgs[1]!;
+        const streamLen = rawArgs[2]!;
+        const outAddr = rawArgs[3]!;
+        if (s === null || s.kind !== "gpu" || s.gpuBackend === null) {
+          result = GPU_ERR.EBADF;
+        } else if (!Number.isSafeInteger(streamLen) || streamLen <= 0 || streamLen > GPU_LIMITS.MAX_STREAM_BYTES) {
+          result = GPU_ERR.EINVAL;
+        } else if (!mem.canWriteRange(outAddr, GPU_WIRE_SIZES.SUBMIT_RESULT)) {
+          result = GPU_ERR.EFAULT;
+        } else {
+          const streamBytes = mem.readGuestBytes(streamAddr, streamLen, GPU_LIMITS.MAX_STREAM_BYTES);
+          if (streamBytes === null) {
+            result = GPU_ERR.EFAULT;
+          } else {
+            const sub = s.gpuBackend.submit(streamBytes);
+            if (!sub.ok) {
+              if (sub.code === "gpu-shader-unverified-disallowed") result = GPU_ERR.EPERM;
+              else if (sub.code === "gpu-mem-quota-exceeded" || sub.code === "gpu-resource-quota-exceeded") result = GPU_ERR.ENOMEM;
+              else if (sub.code === "gpu-device-lost") result = GPU_ERR.DEVICE_LOST;
+              else result = GPU_ERR.EINVAL;
+            } else {
+              gpuSubmits += 1;
+              gpuFramesRendered = sub.framesPresented;
+              gpuShaderBytes = sub.totalShaderBytes;
+              if (sub.summary.presentCount > 0) {
+                const swLen = s.gpuBackend.getSwapchainPixels().length;
+                presentedDigests.push({ sha256: sub.swapchainSha256, bytes: swLen });
+              }
+              const out = new Uint8Array(GPU_WIRE_SIZES.SUBMIT_RESULT);
+              const dv = new DataView(out.buffer);
+              dv.setUint32(0, sub.summary.commandCount, true);
+              dv.setUint32(4, sub.summary.drawCount, true);
+              dv.setUint32(8, sub.summary.passCount, true);
+              dv.setUint32(12, sub.summary.presentCount, true);
+              dv.setUint32(16, sub.framesPresented, true);
+              dv.setUint32(20, sub.liveMemBytes >>> 0, true);
+              dv.setUint32(24, sub.totalShaderBytes >>> 0, true);
+              dv.setUint32(28, 0, true);
+              mem.writeGuestBytes(outAddr, out, out.length);
+              outHex = bytesToHex(out);
+              result = GPU_ERR.OK;
+            }
+          }
+        }
+      } else if (slotIdx === 49) {
+        // host_gpu_readback(gpu_h, res_id, out_buf, byte_len) -> bytes_read or -errno
+        const s = resolveHandle(rawArgs[0]!);
+        const resId = rawArgs[1]!;
+        const outAddr = rawArgs[2]!;
+        const byteLen = rawArgs[3]!;
+        if (s === null || s.kind !== "gpu" || s.gpuBackend === null) {
+          result = GPU_ERR.EBADF;
+        } else if (!Number.isSafeInteger(byteLen) || byteLen < 0 || byteLen > GPU_LIMITS.MAX_STREAM_BYTES) {
+          result = GPU_ERR.EINVAL;
+        } else if (processedPayloadBytes + byteLen > maxPayloadBytes) {
+          outcome = "transcript-cap-exceeded";
+          detail = `GPU readback exceeded maxPayloadBytes (${String(processedPayloadBytes + byteLen)}/${String(maxPayloadBytes)} bytes)`;
+          return finalize();
+        } else if (byteLen > 0 && !mem.canWriteRange(outAddr, byteLen)) {
+          result = GPU_ERR.EFAULT;
+        } else {
+          const data = resId === 0 ? s.gpuBackend.getSwapchainPixels() : s.gpuBackend.readbackResource(resId);
+          if (data === null) {
+            result = GPU_ERR.EINVAL;
+          } else {
+            const copyLen = Math.min(byteLen, data.length);
+            if (copyLen > 0) {
+              const slice = data.subarray(0, copyLen);
+              processedPayloadBytes += copyLen;
+              mem.writeGuestBytes(outAddr, slice, copyLen);
+              outHex = bytesToHex(slice);
+            }
+            result = copyLen;
+          }
+        }
+      } else if (slotIdx === 50) {
+        // host_gpu_destroy(gpu_h) -> 0 or -EBADF
+        const s = resolveHandle(rawArgs[0]!);
+        if (s === null || s.kind !== "gpu") {
+          result = GPU_ERR.EBADF;
+        } else {
+          if (activeGpuSlot === s) activeGpuSlot = null;
+          retireSlot(s);
+          result = GPU_ERR.OK;
         }
       } else {
         result = HOST_ERRNO.ENOSYS;
