@@ -157,3 +157,107 @@ test("verifyWriteSafety refuses OOB scratch reads, UAF alloc reads, unchecked al
   assert.equal(rArmNull.ok, false);
   if (!rArmNull.ok) assert.equal(rArmNull.code, "core-unproved-read");
 });
+
+test("security regressions: unsigned negative-RHS bound, stale cursor byte fact, NUL-test condition confusion, and suffix cursor strId reuse all fail closed", () => {
+  // 1. Unsigned `cmp rcx, rax; jae` where `rax` is unchecked `host_read` return (`[-4095, 16]`):
+  //    if `host_read` fails with `-1` (`0xffffffffffffffff` unsigned), `0x20000 <u -1` is true -> OOB store!
+  const negRhsUnsigned: number[] = [
+    0x48, 0x8b, 0x5f, 0x28,             // mov rbx, [rdi + 0x28] (scratch_ptr)
+    0x31, 0xff,                         // xor edi, edi
+    0x48, 0x89, 0xde,                   // mov rsi, rbx
+    0xba, 0x10, 0x00, 0x00, 0x00,       // mov edx, 16
+  ];
+  negRhsUnsigned.push(...x64Call(negRhsUnsigned.length, slotOffset(1))); // host_read
+  negRhsUnsigned.push(
+    0x48, 0x8b, 0x0b,                   // mov rcx, [rbx] (arbitrary unbounded 64-bit index!)
+    0x48, 0x39, 0xc1,                   // cmp rcx, rax (rax may be negative errno -1!)
+    0x73, 0x04,                         // jae +4 -> .exit
+    0xc6, 0x04, 0x0b, 0x00,             // mov byte [rbx + rcx], 0  <-- OOB store when rax < 0!
+    0x31, 0xff,                         // .exit: xor edi, edi
+  );
+  negRhsUnsigned.push(...x64Call(negRhsUnsigned.length, slotOffset(0))); // host_exit
+  const r1 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: negRhsUnsigned,
+    allowedHostSlots: ["host_read", "host_exit"],
+  });
+  assert.equal(r1.ok, false, "unsigned cmp against potentially negative host_read return must fail closed");
+
+  // 2. Stale cursor digit fact (`__ptr_sub__:rsi:48`) MUST be invalidated when `rsi` advances via `inc rsi`.
+  const staleCursorFact: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x02,       // 00: cmp qword [rdi + 8], 2
+    0x72, 32,                           // 05: jb +32 -> 0x27 (.exit)
+    0x48, 0x8b, 0x47, 0x10,             // 07: mov rax, [rdi + 16]
+    0x48, 0x8b, 0x70, 0x08,             // 0b: mov rsi, [rax + 8]
+    0x0f, 0xb6, 0x0e,                   // 0f: movzx ecx, byte [rsi]
+    0x83, 0xe9, 0x30,                   // 12: sub ecx, 0x30
+    0x83, 0xf9, 0x09,                   // 15: cmp ecx, 9
+    0x77, 13,                           // 18: ja +13 -> 0x27 (.exit)
+    0x48, 0xff, 0xc6,                   // 1a: inc rsi  (invalidates ecx's fact for rsi!)
+    0x83, 0xf9, 0x09,                   // 1d: cmp ecx, 9  (stale ecx!)
+    0x77, 5,                            // 20: ja +5 -> 0x27 (.exit)
+    0x48, 0xff, 0xc6,                   // 22: inc rsi  (advances past NUL!)
+    0x8a, 0x06,                         // 25: mov al, byte [rsi]  (read past NUL!)
+    0x31, 0xff,                         // 27: .exit: xor edi, edi
+  ];
+  staleCursorFact.push(...x64Call(staleCursorFact.length, slotOffset(0))); // host_exit
+  const r2 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: staleCursorFact,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(r2.ok, false, "stale cursor digit fact must be invalidated on inc rsi");
+
+  // 3. Direct NUL test `cmp byte [rsi], 0; ja .exit` falls through on `be` (`byte == 0`, AT NUL!) -> must NOT advance `rsi`.
+  const nulTestBeConfusion: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x02,       // cmp qword [rdi + 8], 2
+    0x72, 0x12,                         // jb +18 -> .exit
+    0x48, 0x8b, 0x47, 0x10,             // mov rax, [rdi + 16] (4)
+    0x48, 0x8b, 0x70, 0x08,             // mov rsi, [rax + 8]  (4) -> 8
+    0x80, 0x3e, 0x00,                   // cmp byte [rsi], 0   (3) -> 11
+    0x77, 0x05,                         // ja +5 -> .exit      (2) -> 13 (fallthrough is be => byte == 0!)
+    0x48, 0xff, 0xc6,                   // inc rsi             (3) -> 16 (advances past NUL!)
+    0x8a, 0x06,                         // mov al, byte [rsi]  (2) -> 18 (OOB read past NUL!)
+    0x31, 0xff,                         // .exit: xor edi, edi
+  ];
+  nulTestBeConfusion.push(...x64Call(nulTestBeConfusion.length, slotOffset(0))); // host_exit
+  const r3 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: nulTestBeConfusion,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(r3.ok, false, "cmp byte [rsi], 0 + jbe/ja-fallthrough must NOT prove rsi is before NUL");
+
+  // 4. Advancing cursor `rsi` (argv[1] + 1) must NOT reuse original `argv[1]`'s `cstr_bound` length for `host_write`.
+  const suffixStrIdReuse: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x02,       // 00: cmp qword [rdi + 8], 2
+    0x72, 0x00,                         // 05: jb -> .exit (patched below)
+    0x48, 0x8b, 0x47, 0x10,             // 07: mov rax, [rdi + 16]
+    0x48, 0x8b, 0x70, 0x08,             // 0b: mov rsi, [rax + 8]  (argv[1])
+    0x48, 0x89, 0xf3,                   // 0f: mov rbx, rsi
+    0x31, 0xc9,                         // 12: xor ecx, ecx
+    // .scan (0x14):
+    0x80, 0x3c, 0x0b, 0x00,             // 14: cmp byte [rbx + rcx], 0
+    0x74, 0x05,                         // 18: je +5 -> .scanned (0x1f)
+    0x48, 0xff, 0xc1,                   // 1a: inc rcx
+    0xeb, 0xf5,                         // 1d: jmp -11 -> .scan (0x14)
+    // .scanned (0x1f): rcx == strlen(argv[1])
+    0x80, 0x3e, 0x00,                   // 1f: cmp byte [rsi], 0
+    0x74, 0x00,                         // 22: je -> .exit (patched below)
+    0x48, 0xff, 0xc6,                   // 24: inc rsi  (now argv[1] + 1, length is rcx - 1!)
+    0xbf, 0x01, 0x00, 0x00, 0x00,       // 27: mov edi, 1
+    0x48, 0x89, 0xca,                   // 2c: mov rdx, rcx  (stale full strlen!)
+  ];
+  suffixStrIdReuse.push(...x64Call(suffixStrIdReuse.length, slotOffset(2))); // host_write
+  const exitOff = suffixStrIdReuse.length;
+  suffixStrIdReuse[6] = exitOff - 7;
+  suffixStrIdReuse[0x23] = exitOff - 0x24;
+  suffixStrIdReuse.push(0x31, 0xff); // .exit: xor edi, edi
+  suffixStrIdReuse.push(...x64Call(suffixStrIdReuse.length, slotOffset(0))); // host_exit
+  const r4 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: suffixStrIdReuse,
+    allowedHostSlots: ["host_write", "host_exit"],
+  });
+  assert.equal(r4.ok, false, "advanced argv suffix cursor must NOT reuse original string's cstr_bound in host_write");
+});

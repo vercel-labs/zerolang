@@ -269,15 +269,33 @@ function valEquals(a: AbsVal, b: AbsVal): boolean {
   return true;
 }
 
+function cursorAllocId(id: number): number {
+  return id < 0 ? id : -(id + 1000);
+}
+
+function sameArgvStrFamily(a: number, b: number): boolean {
+  return cursorAllocId(a) === cursorAllocId(b);
+}
+
 function joinVal(a: AbsVal, b: AbsVal): AbsVal {
   if (valEquals(a, b)) return a;
   if (a.kind === "top" || b.kind === "top") return VAL_TOP;
   if (a.kind === "undef" || b.kind === "undef") return VAL_UNDEF;
-  if (a.kind === "cstr_ptr_lt" && b.kind === "ptr" && b.region === "argv_str" && b.lo === 0 && b.hi === 0 && b.allocId === a.strId) {
-    return b;
+  if (a.kind === "cstr_ptr_lt" && b.kind === "ptr" && b.region === "argv_str" && b.lo === 0 && b.hi === 0 && sameArgvStrFamily(a.strId, b.allocId)) {
+    const id = a.strId < 0 || b.allocId < 0 ? cursorAllocId(b.allocId) : b.allocId;
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: id };
   }
-  if (b.kind === "cstr_ptr_lt" && a.kind === "ptr" && a.region === "argv_str" && a.lo === 0 && a.hi === 0 && a.allocId === b.strId) {
-    return a;
+  if (b.kind === "cstr_ptr_lt" && a.kind === "ptr" && a.region === "argv_str" && a.lo === 0 && a.hi === 0 && sameArgvStrFamily(b.strId, a.allocId)) {
+    const id = b.strId < 0 || a.allocId < 0 ? cursorAllocId(a.allocId) : a.allocId;
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: id };
+  }
+  if (
+    a.kind === "ptr" && b.kind === "ptr" &&
+    a.region === "argv_str" && b.region === "argv_str" &&
+    a.lo === 0 && a.hi === 0 && b.lo === 0 && b.hi === 0 &&
+    sameArgvStrFamily(a.allocId, b.allocId)
+  ) {
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: cursorAllocId(a.allocId) };
   }
   if (a.kind === "table_count" && b.kind === "table_count" && a.table === b.table) return a;
   if (a.kind === "table_idx" && b.kind === "table_idx" && a.table === b.table) return a;
@@ -353,7 +371,7 @@ function addOffset(v: AbsVal, deltaLo: number, deltaHi: number): AbsVal {
     return { kind: "cstr_bound", strId: v.strId };
   }
   if (v.kind === "cstr_ptr_lt" && deltaLo === 1 && deltaHi === 1) {
-    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: v.strId };
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: cursorAllocId(v.strId) };
   }
   if (v.kind === "table_idx" && deltaLo >= 0) {
     return { kind: "interval", lo: clampLo(deltaLo), hi: INF };
@@ -469,7 +487,22 @@ function isSubVal(sub: AbsVal, sup: AbsVal): boolean {
   if (sub.kind === "alloc_result" && sup.kind === "alloc_result" && sub.allocId === sup.allocId) {
     return sub.minSize >= sup.minSize;
   }
-  if (sub.kind === "cstr_ptr_lt" && sup.kind === "ptr" && sup.region === "argv_str" && sup.lo === 0 && sup.hi === 0 && sub.strId === sup.allocId) {
+  if (
+    sub.kind === "ptr" && sup.kind === "ptr" &&
+    sub.region === "argv_str" && sup.region === "argv_str" &&
+    sub.lo === 0 && sub.hi === 0 && sup.lo === 0 && sup.hi === 0 &&
+    sup.allocId < 0 && sameArgvStrFamily(sub.allocId, sup.allocId)
+  ) {
+    return true;
+  }
+  if (
+    sub.kind === "cstr_ptr_lt" &&
+    sup.kind === "ptr" &&
+    sup.region === "argv_str" &&
+    sup.lo === 0 &&
+    sup.hi === 0 &&
+    (sub.strId === sup.allocId || (sup.allocId < 0 && sameArgvStrFamily(sub.strId, sup.allocId)))
+  ) {
     return true;
   }
   if ((sub.kind === "cstr_lt" && sup.kind === "cstr_bound" && sub.strId === sup.strId) || (sub.kind === "const" && sub.value === 0 && sup.kind === "cstr_bound")) {
@@ -485,10 +518,12 @@ type CmpFact = {
   readonly reg: string;
   readonly rhsConst: number | null;
   readonly rhsHiBound: number | null;
+  readonly rhsNonNeg: boolean;
   readonly rhsTableCount: "argv" | "envp" | null;
   readonly isTestSelf: boolean;
   readonly cstrStrId: number;
   readonly cstrPtrStrId: number;
+  readonly cstrPtrMode: "nul_test" | "shifted_range" | null;
   readonly cmpArgcConst: number | null;
   readonly sub32NsHi: number | null;
 };
@@ -519,8 +554,22 @@ function makeCmpFact(
   cmpArgcConst: number | null = null,
   sub32NsHi: number | null = null,
   rhsHiBound: number | null = null,
+  rhsNonNeg: boolean = false,
+  cstrPtrMode: "nul_test" | "shifted_range" | null = null,
 ): CmpFact {
-  return { reg, rhsConst, rhsHiBound, rhsTableCount, isTestSelf, cstrStrId, cstrPtrStrId, cmpArgcConst, sub32NsHi };
+  return {
+    reg,
+    rhsConst,
+    rhsHiBound,
+    rhsNonNeg,
+    rhsTableCount,
+    isTestSelf,
+    cstrStrId,
+    cstrPtrStrId,
+    cstrPtrMode,
+    cmpArgcConst,
+    sub32NsHi,
+  };
 }
 
 function cmpFactEquals(ac: CmpFact | null, bc: CmpFact | null): boolean {
@@ -530,10 +579,12 @@ function cmpFactEquals(ac: CmpFact | null, bc: CmpFact | null): boolean {
     ac.reg === bc.reg &&
     ac.rhsConst === bc.rhsConst &&
     ac.rhsHiBound === bc.rhsHiBound &&
+    ac.rhsNonNeg === bc.rhsNonNeg &&
     ac.rhsTableCount === bc.rhsTableCount &&
     ac.isTestSelf === bc.isTestSelf &&
     ac.cstrStrId === bc.cstrStrId &&
     ac.cstrPtrStrId === bc.cstrPtrStrId &&
+    ac.cstrPtrMode === bc.cstrPtrMode &&
     ac.cmpArgcConst === bc.cmpArgcConst &&
     ac.sub32NsHi === bc.sub32NsHi
   );
@@ -549,14 +600,27 @@ function degradeForStackSpill(val: AbsVal): AbsVal {
   return val;
 }
 
+function cstrByteDependsOnReg(idxReg: string, targetReg: string): boolean {
+  if (idxReg === targetReg) return true;
+  if (idxReg.startsWith("__ptr__:")) {
+    return idxReg.slice("__ptr__:".length) === targetReg;
+  }
+  if (idxReg.startsWith("__ptr_sub__:")) {
+    const rest = idxReg.slice("__ptr_sub__:".length);
+    const sep = rest.indexOf(":");
+    return (sep >= 0 ? rest.slice(0, sep) : rest) === targetReg;
+  }
+  return false;
+}
+
 function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   for (const [rk, rv] of state.regs) {
-    if (rv.kind === "cstr_byte" && rv.idxReg === idxReg) {
+    if (rv.kind === "cstr_byte" && cstrByteDependsOnReg(rv.idxReg, idxReg)) {
       state.regs.set(rk, VAL_TOP);
     }
   }
   for (const [sk, sv] of state.stackVals) {
-    if (sv.kind === "cstr_byte" && sv.idxReg === idxReg) {
+    if (sv.kind === "cstr_byte" && cstrByteDependsOnReg(sv.idxReg, idxReg)) {
       state.stackVals.set(sk, VAL_TOP);
     }
   }
@@ -1004,11 +1068,11 @@ function checkReadableRange(
     }
     if (lenVal !== null) {
       if (lenVal.kind === "const" && lenVal.value === 0) return { ok: true };
-      if ((lenVal.kind === "cstr_bound" || lenVal.kind === "cstr_lt") && lenVal.strId === addr.allocId) {
+      if (addr.allocId >= 0 && (lenVal.kind === "cstr_bound" || lenVal.kind === "cstr_lt") && lenVal.strId === addr.allocId) {
         return { ok: true };
       }
     }
-    return { ok: false, reason: "argv string read requires a proved NUL-terminated scan length matching the same argv string" };
+    return { ok: false, reason: "argv string read requires a proved NUL-terminated scan length matching the same argv string base" };
   }
   if (!Number.isFinite(byteWidth) || byteWidth < 0 || byteWidth > MAX_TRACKED_INT) {
     return { ok: false, reason: `unbounded or negative read width (${String(byteWidth)})` };
@@ -1437,10 +1501,17 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   const cur = state.regs.get(fact.reg);
   if (cur === undefined) return state;
 
-  // Refine cursor-based C-string pointer on `cmp byte [argv_str_ptr], 0` or shifted-byte range (`sub r, 0x30; cmp r, 9; jbe`) branches.
-  if (fact.cstrPtrStrId >= 0) {
+  // Refine cursor-based C-string pointer with strictly separated branch-condition whitelists:
+  // - `nul_test` (`cmp byte [ptr], 0`): ONLY `ne`/`nz` proves `byte != 0` (before terminator).
+  // - `shifted_range` (`sub r, subImm; cmp r, imm` with `0 < subImm && subImm + imm <= 255`):
+  //   ONLY unsigned `<=`/`<` (`be`/`ls`/`na`/`b`/`lo`/`c`/`nae`) proves `byte in [subImm, subImm+imm]`, hence `byte != 0`.
+  if (fact.cstrPtrMode !== null) {
     if (cur.kind === "ptr" && cur.region === "argv_str" && cur.lo === 0 && cur.hi === 0 && cur.allocId === fact.cstrPtrStrId) {
-      if (eff === "ne" || eff === "nz" || eff === "be" || eff === "ls" || eff === "na" || eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
+      const condMatches =
+        fact.cstrPtrMode === "nul_test"
+          ? eff === "ne" || eff === "nz"
+          : eff === "be" || eff === "ls" || eff === "na" || eff === "b" || eff === "lo" || eff === "c" || eff === "nae";
+      if (condMatches) {
         const next = cloneState(state);
         next.regs.set(fact.reg, { kind: "cstr_ptr_lt", strId: fact.cstrPtrStrId });
         return next;
@@ -1525,18 +1596,22 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
     return state;
   }
 
-  // Refine `cmp reg, rhsReg` when `rhsReg` has a proved finite upper bound `rhsHiBound` (e.g., `host_read` count).
+  // Refine `cmp reg, rhsReg` when `rhsReg` has a proved finite upper bound `rhsHiBound`.
+  // Unsigned `<`/`<=` is sound ONLY when `rhs` is also proven non-negative (`fact.rhsNonNeg`),
+  // because a negative signed RHS (e.g. failed `host_read` returning -1) wraps to >= 2^63 unsigned!
   if (fact.rhsConst === null && fact.rhsHiBound !== null) {
     const k = fact.rhsHiBound;
-    if (!fact.isTestSelf && Number.isFinite(k) && k >= 0 && k <= MAX_TRACKED_INT) {
+    if (!fact.isTestSelf && Number.isFinite(k) && k >= -MAX_TRACKED_INT && k <= MAX_TRACKED_INT) {
       const b = cur.kind === "top" ? { lo: NEG_INF, hi: INF } : valBounds(cur);
       if (b !== null) {
         let lo = b.lo;
         let hi = b.hi;
         if (eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
+          if (!fact.rhsNonNeg || k < 0) return state;
           lo = Math.max(lo, 0);
           hi = Math.min(hi, k - 1);
         } else if (eff === "be" || eff === "ls" || eff === "na") {
+          if (!fact.rhsNonNeg || k < 0) return state;
           lo = Math.max(lo, 0);
           hi = Math.min(hi, k);
         } else if (eff === "l" || eff === "lt" || eff === "nge") {
@@ -3088,7 +3163,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           const baseReg = normReg(isa, ma.base!);
           const baseVal = getReg(state, isa, ma.base!, curDepth);
           if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
-            next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.allocId);
+            next.cmpFact = makeCmpFact(baseReg, 0, false, -1, null, baseVal.allocId, null, null, null, false, "nul_test");
           } else {
             next.cmpFact = null;
           }
@@ -3167,8 +3242,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             } else {
               const r1b = valBounds(r1Val);
               next.cmpFact =
-                r1b !== null && Number.isFinite(r1b.hi) && r1b.hi >= 0 && r1b.hi <= MAX_TRACKED_INT
-                  ? makeCmpFact(r0, null, false, -1, null, -1, null, null, r1b.hi)
+                r1b !== null && Number.isFinite(r1b.hi) && r1b.hi >= -MAX_TRACKED_INT && r1b.hi <= MAX_TRACKED_INT
+                  ? makeCmpFact(r0, null, false, -1, null, -1, null, null, r1b.hi, r1b.lo >= 0)
                   : null;
             }
           } else {
@@ -3190,7 +3265,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ptrReg = parts[1]!;
             const subImm = Number(parts[2]!);
             if (subImm > 0 && subImm + insn.immediate <= 255) {
-              next.cmpFact = makeCmpFact(ptrReg, insn.immediate, false, -1, null, rv.strId);
+              next.cmpFact = makeCmpFact(ptrReg, insn.immediate, false, -1, null, rv.strId, null, null, null, false, "shifted_range");
             } else {
               next.cmpFact = null;
             }
@@ -3311,16 +3386,16 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             // at the same loop load site can never inherit a previous string's length.
             for (const [rk, rv] of next.regs) {
               if (
-                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte") &&
-                rv.strId === sid
+                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte" || rv.kind === "cstr_ptr_lt") &&
+                sameArgvStrFamily(rv.strId, sid)
               ) {
                 next.regs.set(rk, VAL_TOP);
               }
             }
             for (const [sk, sv] of next.stackVals) {
               if (
-                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte") &&
-                sv.strId === sid
+                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte" || sv.kind === "cstr_ptr_lt") &&
+                sameArgvStrFamily(sv.strId, sid)
               ) {
                 next.stackVals.set(sk, VAL_TOP);
               }
