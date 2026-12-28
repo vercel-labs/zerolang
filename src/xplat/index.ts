@@ -425,6 +425,7 @@ export {
   type Win32AbiSeamChunkReport,
 } from "./win32-x64-abi-seam.ts";
 export {
+  buildScrubbedWin32HelperEnv,
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
   resolveWin32GuestExecHelper,

@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { ROOT } from "./harness.ts";
 import {
   HOST_ABI_SLOTS,
   PORTABLE_CAT_X64,
@@ -19,6 +20,7 @@ import {
   WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_X64_SHIM_CHUNKS,
   WIN32_X64_WS2_32_IMPORTS,
+  buildScrubbedWin32HelperEnv,
   deriveWin32X64ImportAllowlist,
   ensureWin32GuestExecHelper,
   extractWin32X64CoreUnwindEntries,
@@ -584,6 +586,25 @@ test("runWin32PortableNative refuses unverified execution natively (R2) and pars
   assert.equal(refused.ok, false);
   assert.equal(refused.outcome, "refused");
   assert.equal(refused.code, "win32-unverified-native-refused");
+
+  // Helper env scrubbing strips host secrets/tokens while preserving only SystemRoot / WINDIR.
+  const scrubbed = buildScrubbedWin32HelperEnv({
+    SystemRoot: "C:\\Windows",
+    WINDIR: "C:\\Windows",
+    OPENAI_API_KEY: "sk-secret",
+    GITHUB_TOKEN: "ghp_secret",
+    ZERO_XPLAT_SECRET: "do-not-leak",
+  });
+  assert.deepEqual(scrubbed, { SystemRoot: "C:\\Windows", WINDIR: "C:\\Windows" });
+  assert.equal("OPENAI_API_KEY" in scrubbed, false);
+  assert.equal("GITHUB_TOKEN" in scrubbed, false);
+  assert.equal("ZERO_XPLAT_SECRET" in scrubbed, false);
+
+  // Native helper enforces System32 DLL search order and empty Unicode guest env block.
+  const win32HelperSrc = readFileSync(join(ROOT, "native", "guest-exec-win32.c"), "utf8");
+  assert.ok(win32HelperSrc.includes("SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)"));
+  assert.ok(win32HelperSrc.includes("CREATE_UNICODE_ENVIRONMENT"));
+  assert.ok(win32HelperSrc.includes("empty_env"));
 
   const parsed = parseWin32GuestExecJson(
     JSON.stringify({

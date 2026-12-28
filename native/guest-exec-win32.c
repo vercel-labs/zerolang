@@ -988,6 +988,7 @@ static uint32_t read_guest_image_size(HANDLE hProcess, uint64_t image_base) {
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
+  (void)SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   int wargc = 0;
   wchar_t **wargv = split_wide_cmdline(GetCommandLineW(), &wargc);
   char **uargv = (char **)calloc((size_t)(wargc > 0 ? wargc : 1), sizeof(char *));
@@ -1178,6 +1179,11 @@ int main(int argc, char **argv) {
     create_flags |= EXTENDED_STARTUPINFO_PRESENT;
   }
 
+  /* Always launch the guest with an explicit empty Unicode environment block so
+   * host credentials/API keys are never inherited into the guest process. */
+  WCHAR empty_env[2] = { 0, 0 };
+  create_flags |= CREATE_UNICODE_ENVIRONMENT;
+
   created = CreateProcessW(
       exe_path,
       cmd_line,
@@ -1185,7 +1191,7 @@ int main(int argc, char **argv) {
       NULL,
       TRUE,
       create_flags,
-      NULL,
+      empty_env,
       NULL,
       &siex.StartupInfo,
       &pi);

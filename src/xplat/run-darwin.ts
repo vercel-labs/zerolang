@@ -759,6 +759,7 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       // stdout + stderr can each reach maxOutputBytes and expand up to 6x under \u00XX escapes.
       maxBuffer: Math.max(16 * 1024 * 1024, maxOut * 14 + 65536),
+      env: {},
     });
     const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
     const stderrText = typeof res.stderr === "string" ? res.stderr : "";

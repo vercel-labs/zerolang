@@ -207,6 +207,27 @@ function win32InstallRootFromModuleUrl(moduleUrl: string): string | null {
   }
 }
 
+/**
+ * Builds a minimal, secret-free environment for spawning `guest-exec-win32.exe`
+ * (keeping only `SystemRoot` / `WINDIR` for the Windows DLL loader, stripping all
+ * host credentials/API keys). `guest-exec-win32.exe` then launches the guest PE32+
+ * with an empty Unicode environment block.
+ */
+export function buildScrubbedWin32HelperEnv(
+  sourceEnv: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const sysRoot = sourceEnv["SystemRoot"] ?? sourceEnv["SYSTEMROOT"];
+  if (typeof sysRoot === "string" && sysRoot.length > 0) {
+    out["SystemRoot"] = sysRoot;
+  }
+  const winDir = sourceEnv["WINDIR"] ?? sourceEnv["windir"];
+  if (typeof winDir === "string" && winDir.length > 0) {
+    out["WINDIR"] = winDir;
+  }
+  return out;
+}
+
 function isNodeBinary(execPath: string): boolean {
   const name = basename(execPath).toLowerCase();
   return name === "node" || name === "node.exe" || name === "nodejs";
@@ -421,6 +442,7 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
       input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
+      env: buildScrubbedWin32HelperEnv(),
     });
     const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
     const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
@@ -593,6 +615,7 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
       input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
+      env: buildScrubbedWin32HelperEnv(),
     });
     const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
     const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
