@@ -1,0 +1,24 @@
+; jpeg-arm64/seg_total_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = total JPEG marker segment byte length (seglen + 2, 4..65537) for valid variable-length marker segment, or -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: 63 02 00 54  ; b.lo fail
+0008: 02 00 40 39  ; ldrb w2, [x0, #0]
+000c: 5f fc 03 71  ; cmp w2, #0xff
+0010: 01 02 00 54  ; b.ne fail
+0014: 02 04 40 39  ; ldrb w2, [x0, #1]
+0018: 5f 08 00 71  ; cmp w2, #2
+001c: a3 01 00 54  ; b.lo fail
+0020: 5f fc 03 71  ; cmp w2, #0xff
+0024: 60 01 00 54  ; b.eq fail
+0028: 42 40 03 51  ; sub w2, w2, #0xd0
+002c: 5f 24 00 71  ; cmp w2, #9
+0030: 09 01 00 54  ; b.ls fail
+0034: 02 08 40 39  ; ldrb w2, [x0, #2]
+0038: 03 0c 40 39  ; ldrb w3, [x0, #3]
+003c: 62 20 02 2a  ; orr w2, w3, w2, lsl #8
+0040: 5f 08 00 71  ; cmp w2, #2
+0044: 63 00 00 54  ; b.lo fail
+0048: 40 08 00 11  ; add w0, w2, #2
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 92  ; fail: movn x0, #0
+0054: c0 03 5f d6  ; ret

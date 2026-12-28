@@ -1,0 +1,11 @@
+; jpeg/is_standalone_marker (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..255) -> rax = 1 if ITU-T T.81 standalone JPEG marker without length field (TEM 0x01, RST0..7 0xd0..0xd7, SOI 0xd8, EOI 0xd9), else 0
+0000: 83 ff 01          ; cmp edi, 1
+0003: 74 0b             ; je ret1
+0005: 8d 87 30 ff ff ff ; lea eax, [rdi - 0xd0]
+000b: 83 f8 09          ; cmp eax, 9
+000e: 77 06             ; ja ret0
+0010: b8 01 00 00 00    ; ret1: mov eax, 1
+0015: c3                ; ret
+0016: 31 c0             ; ret0: xor eax, eax
+0018: c3                ; ret

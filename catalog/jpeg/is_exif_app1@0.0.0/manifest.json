@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "jpeg/is_exif_app1",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:bcb0cdc805fcc69e56c710f5ee7007c98dc833716a05a85762cf8d09f6d5ce45",
+    "intent.md": "sha256:8e4535c52a8cd67e02c43cba0b92dfaf76aa747770842ae4f5711ad89c0c80da",
+    "tests/public.json": "sha256:240549d985e5951b6c1099817ec26831783c392a55ba53041f713d04128c8eb6",
+    "x86_64/code.hex": "sha256:294f83c6b0659681d5ace3f894580fe10a78821caa4bfeefadcc58c642549bcf",
+    "x86_64/convention.md": "sha256:7c37f7c90972b7bdf3350b159f482011a1739556bbe0a623c2f3d2b9361c19ba",
+    "x86_64/proof-card.md": "sha256:2c27cf57916e18305530c57c883f7050bfe9c064d52a7203a2f650c6c48a609f"
+  },
+  "bundle_digest": "sha256:36f63499d3a8d49c48652e6300d2781c14cb7b8fca3e19bc1934fa217bf651f1",
+  "tests_digest": "sha256:eacc068b133c64ac7a08632bf1bd1b8cfdfdedd2d36ac197f095f38cd96fc3c6"
+}

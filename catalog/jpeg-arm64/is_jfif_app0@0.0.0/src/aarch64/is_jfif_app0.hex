@@ -1,0 +1,24 @@
+; jpeg-arm64/is_jfif_app0 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 16 and buf begins with JPEG SOI + APP0 ("JFIF\0"), else 0
+0000: 3f 40 00 f1  ; cmp x1, #16
+0004: 63 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: e3 1f 9b 52  ; movz w3, #0xd8ff
+0010: e3 1f bc 72  ; movk w3, #0xe0ff, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: c1 01 00 54  ; b.ne ret0
+001c: 02 0c 40 79  ; ldrh w2, [x0, #6]
+0020: 43 c9 88 52  ; movz w3, #0x464a
+0024: 5f 00 03 6b  ; cmp w2, w3
+0028: 41 01 00 54  ; b.ne ret0
+002c: 02 10 40 79  ; ldrh w2, [x0, #8]
+0030: 23 c9 88 52  ; movz w3, #0x4649
+0034: 5f 00 03 6b  ; cmp w2, w3
+0038: c1 00 00 54  ; b.ne ret0
+003c: 02 28 40 39  ; ldrb w2, [x0, #10]
+0040: 5f 00 00 71  ; cmp w2, #0
+0044: 61 00 00 54  ; b.ne ret0
+0048: 20 00 80 d2  ; movz x0, #1
+004c: c0 03 5f d6  ; ret
+0050: 00 00 80 d2  ; ret0: movz x0, #0
+0054: c0 03 5f d6  ; ret

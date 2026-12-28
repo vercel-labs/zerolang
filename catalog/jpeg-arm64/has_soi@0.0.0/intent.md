@@ -1,0 +1,6 @@
+# jpeg-arm64/has_soi@0.0.0
+
+Return `1` if `len >= 2` and `[buf, buf + 2)` matches the JPEG Start-of-Image marker `ff d8`, else `0`.
+
+- ABI: `x0 = buf` (readable, span `x1`), `x1 = len` -> `x0 = valid` (`0 | 1`).
+- Edge cases: `<2` bytes -> `0`; `ff d8` -> `1`; `ff d9` (EOI) or PNG magic -> `0`.

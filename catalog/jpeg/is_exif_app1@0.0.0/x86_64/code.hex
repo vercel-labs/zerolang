@@ -1,0 +1,17 @@
+; jpeg/is_exif_app1 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 16 and buf begins with JPEG SOI + APP1 ("Exif\0\0"), else 0
+0000: 48 83 fe 10    ; cmp rsi, 16
+0004: 72 21          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d ff d8 ff e1 ; cmp eax, 0xe1ffd8ff
+000d: 75 18          ; jne ret0
+000f: 8b 47 06       ; mov eax, dword ptr [rdi + 6]
+0012: 3d 45 78 69 66 ; cmp eax, 0x66697845
+0017: 75 0e          ; jne ret0
+0019: 0f b7 47 0a    ; movzx eax, word ptr [rdi + 10]
+001d: 85 c0          ; test eax, eax
+001f: 75 06          ; jnz ret0
+0021: b8 01 00 00 00 ; mov eax, 1
+0026: c3             ; ret
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret
