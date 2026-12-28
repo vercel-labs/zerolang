@@ -6,7 +6,8 @@
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
 import type { DecodedInsn } from "../arch/insn.ts";
-import type { RoutineContract } from "../catalog/schema.ts";
+import { parseJson } from "../catalog/json.ts";
+import { validateContract, type RoutineContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
@@ -487,7 +488,7 @@ function validatePortableContractSubset(
   declaredPolicyRank: number,
   declaredPortableLevel: PortableCpuLevel,
   offset: number,
-): VerifyComposedCoreFailure | null {
+): { readonly ok: true; readonly contract: RoutineContract } | VerifyComposedCoreFailure {
   const expectedTarget = isa === "x86_64" ? "linux-x86_64" : "linux-aarch64";
   if (contract.target !== expectedTarget) {
     return fail(
@@ -496,71 +497,107 @@ function validatePortableContractSubset(
       `placed routine '${contract.id}@${contract.version}' targets '${contract.target}', expected '${expectedTarget}'`,
     );
   }
-  if (!Array.isArray(contract.allowed_entry_offsets) || !contract.allowed_entry_offsets.includes(0)) {
+  let serialized = "";
+  try {
+    serialized = JSON.stringify(contract);
+  } catch {
     return fail(
       "composed-unsupported-contract",
       offset,
-      `placed routine '${contract.id}@${contract.version}' must declare offset 0 in allowed_entry_offsets`,
+      `placed routine '${contract.id}@${contract.version}' contract could not be serialized for schema validation`,
     );
   }
-  if (!isPortableSideEffectClass(contract.memory.side_effect_class)) {
+  const parsedJson = parseJson(serialized);
+  if (!parsedJson.ok) {
     return fail(
-      contract.memory.side_effect_class === "stateful_arena"
+      "composed-unsupported-contract",
+      offset,
+      `placed routine '${contract.id}@${contract.version}' failed contract JSON parse: ${parsedJson.message}`,
+    );
+  }
+  const schemaRes = validateContract(parsedJson.value);
+  if (!schemaRes.ok) {
+    const first = schemaRes.errors[0];
+    const detail = first !== undefined ? `${first.path}: ${first.message}` : "schema validation failed";
+    return fail(
+      "composed-unsupported-contract",
+      offset,
+      `placed routine '${contract.id}@${contract.version}' failed contract schema validation (${detail})`,
+    );
+  }
+  const validatedContract = schemaRes.value;
+  if (!Array.isArray(validatedContract.allowed_entry_offsets) || !validatedContract.allowed_entry_offsets.includes(0)) {
+    return fail(
+      "composed-unsupported-contract",
+      offset,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' must declare offset 0 in allowed_entry_offsets`,
+    );
+  }
+  if (!isPortableSideEffectClass(validatedContract.memory.side_effect_class)) {
+    return fail(
+      validatedContract.memory.side_effect_class === "stateful_arena"
         ? "composed-unsupported-contract"
         : "composed-syscall-contract-forbidden",
       offset,
-      `placed routine '${contract.id}@${contract.version}' declares disallowed side_effect_class '${contract.memory.side_effect_class}'`,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' declares disallowed side_effect_class '${validatedContract.memory.side_effect_class}'`,
     );
   }
-  if (contract.verification_mode !== "self_verified") {
+  if (validatedContract.verification_mode !== "self_verified") {
     return fail(
       "composed-unsupported-contract",
       offset,
-      `placed routine '${contract.id}@${contract.version}' has verification_mode '${contract.verification_mode}' (only 'self_verified' is allowed)`,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' has verification_mode '${validatedContract.verification_mode}' (only 'self_verified' is allowed)`,
     );
   }
-  if (!contract.memory.writes_only_declared_params) {
+  if (!validatedContract.memory.writes_only_declared_params) {
     return fail(
       "composed-unsupported-contract",
       offset,
-      `placed routine '${contract.id}@${contract.version}' does not guarantee writes_only_declared_params`,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' does not guarantee writes_only_declared_params`,
     );
   }
-  if (contract.termination.kind !== "straight_line" && contract.termination.kind !== "bounded_loop") {
+  if (validatedContract.termination.kind !== "straight_line" && validatedContract.termination.kind !== "bounded_loop") {
     return fail(
       "composed-unsupported-contract",
       offset,
-      `placed routine '${contract.id}@${contract.version}' declares unsupported termination kind`,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' declares unsupported termination kind`,
     );
   }
   const requiredCalleeSaved =
     isa === "x86_64"
       ? ["rbx", "rbp", "r12", "r13", "r14", "r15"]
       : ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29"];
-  const preservedSet = new Set<string>(contract.abi.preserves.map((r) => r.toLowerCase()));
+  const preservedSet = new Set<string>(validatedContract.abi.preserves.map((r) => r.toLowerCase()));
   for (let i = 0; i < requiredCalleeSaved.length; i++) {
     const req = requiredCalleeSaved[i]!;
     if (!preservedSet.has(req)) {
       return fail(
         "composed-unsupported-contract",
         offset,
-        `placed routine '${contract.id}@${contract.version}' does not preserve callee-saved register '${req}'`,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' does not preserve callee-saved register '${req}'`,
       );
     }
   }
-  const reqLevel = minCpuLevelForProfile(contract.isa_profile);
+  const reqLevel = minCpuLevelForProfile(validatedContract.isa_profile);
   if (cpuLevelRank(reqLevel) > declaredPolicyRank) {
     return fail(
       "composed-cpu-level-exceeded",
       offset,
-      `placed routine '${contract.id}@${contract.version}' profile '${contract.isa_profile}' requires ${reqLevel} (exceeds ${declaredPortableLevel})`,
+      `placed routine '${validatedContract.id}@${validatedContract.version}' profile '${validatedContract.isa_profile}' requires ${reqLevel} (exceeds ${declaredPortableLevel})`,
     );
   }
-  const declaredParamRegs = new Set<string>(contract.abi.params.map((p) => normSliceReg(isa, p.reg)));
+  const declaredParamRegs = new Set<string>(validatedContract.abi.params.map((p) => normSliceReg(isa, p.reg)));
   const declaredPtrRegs = new Set<string>();
-  for (let i = 0; i < contract.abi.params.length; i++) {
-    const p = contract.abi.params[i]!;
+  for (let i = 0; i < validatedContract.abi.params.length; i++) {
+    const p = validatedContract.abi.params[i]!;
     const pNormReg = normSliceReg(isa, p.reg);
+    if (pNormReg === "rsp" || pNormReg === "sp") {
+      return fail(
+        "composed-unsupported-contract",
+        offset,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' declares forbidden stack-register parameter '${p.reg}'`,
+      );
+    }
     const pNormName = normSliceReg(isa, p.name);
     if (
       (isKnownGprRegName(isa, p.name) && pNormName !== pNormReg) ||
@@ -569,14 +606,14 @@ function validatePortableContractSubset(
       return fail(
         "composed-unsupported-contract",
         offset,
-        `placed routine '${contract.id}@${contract.version}' parameter name '${p.name}' on '${p.reg}' shadows another register name`,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' parameter name '${p.name}' on '${p.reg}' shadows another register name`,
       );
     }
     if (p.kind === "struct_ptr" && !COMPOSED_PURE_SCALAR_STRUCT_TYPES.has(p.struct_type)) {
       return fail(
         "composed-unsupported-contract",
         offset,
-        `placed routine '${contract.id}@${contract.version}' uses struct_ptr param '${p.name}' of type '${p.struct_type}' (arena_v1 / non-scalar descriptor pointers unsupported in portable composed mode)`,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' uses struct_ptr param '${p.name}' of type '${p.struct_type}' (arena_v1 / non-scalar descriptor pointers unsupported in portable composed mode)`,
       );
     }
     if (p.kind === "ptr") {
@@ -585,22 +622,30 @@ function validatePortableContractSubset(
         return fail(
           "composed-unsupported-contract",
           offset,
-          `placed routine '${contract.id}@${contract.version}' requires exact_rodata_digest on param '${p.name}' (unsupported in portable composed mode)`,
+          `placed routine '${validatedContract.id}@${validatedContract.version}' requires exact_rodata_digest on param '${p.name}' (unsupported in portable composed mode)`,
         );
       }
     }
   }
-  for (let ri = 0; ri < contract.abi.returns.length; ri++) {
-    const r = contract.abi.returns[ri]!;
+  for (let ri = 0; ri < validatedContract.abi.returns.length; ri++) {
+    const r = validatedContract.abi.returns[ri]!;
+    const rNormReg = normSliceReg(isa, r.reg);
+    if (rNormReg === "rsp" || rNormReg === "sp") {
+      return fail(
+        "composed-unsupported-contract",
+        offset,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' declares forbidden stack-register return '${r.reg}'`,
+      );
+    }
     if (r.kind === "ptr_alias" && !declaredPtrRegs.has(normSliceReg(isa, r.same_as_param))) {
       return fail(
         "composed-unsupported-contract",
         offset,
-        `placed routine '${contract.id}@${contract.version}' ptr_alias '${r.same_as_param}' does not reference a declared ptr parameter register`,
+        `placed routine '${validatedContract.id}@${validatedContract.version}' ptr_alias '${r.same_as_param}' does not reference a declared ptr parameter register`,
       );
     }
   }
-  return null;
+  return { ok: true, contract: validatedContract };
 }
 
 /**
@@ -656,14 +701,15 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
       }
       prevEnd = p.rangeEnd;
 
-      const subsetErr = validatePortableContractSubset(
+      const subsetRes = validatePortableContractSubset(
         p.contract,
         opts.isa,
         declaredPolicyRank,
         declaredPortableLevel,
         p.rangeStart,
       );
-      if (subsetErr !== null) return subsetErr;
+      if (!subsetRes.ok) return subsetRes;
+      const contract = subsetRes.contract;
 
       const slice = opts.bytes.slice(p.rangeStart, p.rangeEnd);
       // Lockstep hardware-feature scan on every placed catalog routine (fail-closed!) so optional
@@ -674,14 +720,14 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
           return fail(
             "composed-cpu-feature-disallowed",
             p.rangeStart + x64Scan.offset,
-            `placed routine '${p.contract.id}@${p.contract.version}' failed x86-64 ISA scan: ${x64Scan.message}`,
+            `placed routine '${contract.id}@${contract.version}' failed x86-64 ISA scan: ${x64Scan.message}`,
           );
         }
         if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
           return fail(
             "composed-cpu-level-exceeded",
             p.rangeStart,
-            `placed routine '${p.contract.id}@${p.contract.version}' requires ${x64Scan.level} (exceeds ${declaredPortableLevel})`,
+            `placed routine '${contract.id}@${contract.version}' requires ${x64Scan.level} (exceeds ${declaredPortableLevel})`,
           );
         }
         const allowedFeatMask = x64LevelToFeatureMask(cpuRes.policyLevel);
@@ -690,7 +736,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
           return fail(
             "composed-cpu-feature-disallowed",
             p.rangeStart,
-            `placed routine '${p.contract.id}@${p.contract.version}' requires optional x86-64 feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+            `placed routine '${contract.id}@${contract.version}' requires optional x86-64 feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
           );
         }
       } else {
@@ -700,7 +746,7 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
             "composed-cpu-feature-disallowed",
             p.rangeStart + (armScan.ok ? 0 : armScan.offset),
             armScan.ok
-              ? `placed routine '${p.contract.id}@${p.contract.version}' requires optional AArch64 HWCAP mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`
+              ? `placed routine '${contract.id}@${contract.version}' requires optional AArch64 HWCAP mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`
               : armScan.message,
           );
         }
@@ -755,12 +801,12 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
         }
       }
 
-      const catReport = verifyContractBytes(p.contract, slice);
+      const catReport = verifyContractBytes(contract, slice);
       if (!catReport.ok) {
         return fail(
           catReport.code,
           p.rangeStart + (catReport.offset ?? 0),
-          `placed catalog routine '${p.contract.id}@${p.contract.version}' failed catalog verification: ${catReport.message}`,
+          `placed catalog routine '${contract.id}@${contract.version}' failed catalog verification: ${catReport.message}`,
         );
       }
 
@@ -773,10 +819,10 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
         rangeStart: p.rangeStart,
         rangeEnd: p.rangeEnd,
         entryOffset: p.entryOffset,
-        stackBytes: p.contract.abi.stack_bytes,
-        preserves: p.contract.abi.preserves,
+        stackBytes: contract.abi.stack_bytes,
+        preserves: contract.abi.preserves,
       });
-      placedContracts.set(p.entryOffset, p.contract);
+      placedContracts.set(p.entryOffset, contract);
     }
   }
 

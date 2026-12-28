@@ -1161,3 +1161,112 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("Headless Replay v2 meters GPU pixel rendering and framebuffer hashing against maxPayloadBytes and fails closed", () => {
+  const buildGpuSubmitLoopCore = (width: number, height: number, streamLen: number, iters: number): number[] => {
+    const words: number[] = [
+      0xf9401413, // 00: ldr x19, [x0, #40] (scratch)
+      0xa9007e7f, // 04: stp xzr, xzr, [x19, #0]
+      0xa9017e7f, // 08: stp xzr, xzr, [x19, #16]
+      0xa9027e7f, // 0c: stp xzr, xzr, [x19, #32]
+      0xa9047e7f, // 10: stp xzr, xzr, [x19, #64]
+      0xa9057e7f, // 14: stp xzr, xzr, [x19, #80]
+      (0x52800001 | ((width & 0xffff) << 5)) >>> 0,  // 18: mov w1, #width
+      0xb9000261,                                   // 1c: str w1, [x19, #0]
+      (0x52800001 | ((height & 0xffff) << 5)) >>> 0, // 20: mov w1, #height
+      0xb9000661,                                   // 24: str w1, [x19, #4]
+      0xaa1303e0, // 28: mov x0, x19
+      0x9100c261, // 2c: add x1, x19, #0x30
+      0xd2800002, // 30: mov x2, #0
+      arm64Bl(0x34, slotOffset(33)), // 34: host_win_create -> x20
+      0xaa0003f4, // 38: mov x20, x0
+      0xaa1403e0, // 3c: mov x0, x20
+      0x91010261, // 40: add x1, x19, #0x40
+      arm64Bl(0x44, slotOffset(47)), // 44: host_gpu_init -> x21
+      0xaa0003f5, // 48: mov x21, x0
+      (0xd2800016 | ((iters & 0xffff) << 5)) >>> 0, // 4c: mov x22, #iters
+      // loop_top (0x50):
+      0xaa1503e0, // 50: mov x0, x21
+      0x90000201, // 54: adrp x1, +0x40000 (rodata)
+      (0xd2800002 | ((streamLen & 0xffff) << 5)) >>> 0, // 58: mov x2, #streamLen
+      0x91020263, // 5c: add x3, x19, #0x80
+      arm64Bl(0x60, slotOffset(48)), // 60: host_gpu_submit
+      0xd10006d6, // 64: sub x22, x22, #1
+      (0xb5000000 | (((-6) & 0x7ffff) << 5) | 22) >>> 0, // 68: cbnz x22, 0x50 (-6 insns)
+      0xaa1503e0, // 6c: mov x0, x21
+      arm64Bl(0x70, slotOffset(50)), // 70: host_gpu_destroy
+      0xaa1403e0, // 74: mov x0, x20
+      arm64Bl(0x78, slotOffset(34)), // 78: host_win_destroy
+      0xd2800000, // 7c: mov x0, #0
+      arm64Bl(0x80, slotOffset(0)), // 80: host_exit(0)
+    ];
+    return arm64Le(words);
+  };
+
+  const slots = [
+    "host_exit",
+    "host_win_create",
+    "host_win_destroy",
+    "host_gpu_init",
+    "host_gpu_submit",
+    "host_gpu_destroy",
+  ];
+
+  // 1. Negative: 20 tiny clear streams (40 B each = 800 B total stream bytes) clearing a 512x512 (1 MiB)
+  //    framebuffer would write 20 MiB of pixels; against a 4 MiB maxPayloadBytes budget this MUST fail closed.
+  const clearStream = new GpuCommandStreamBuilder().beginPass(0, 0xff112233).endPass().build();
+  assert.ok(clearStream.length < 64, "clear stream should be tiny");
+  const rClearSpam = runHeadlessAppV2({
+    coreBytes: buildGpuSubmitLoopCore(512, 512, clearStream.length, 20),
+    rodataBytes: Array.from(clearStream),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 4 * 1024 * 1024,
+  });
+  assert.equal(rClearSpam.ok, true, rClearSpam.ok ? "" : rClearSpam.message);
+  if (rClearSpam.ok) {
+    assert.equal(rClearSpam.outcome, "transcript-cap-exceeded", `expected clear spam to fail closed on budget, got ${rClearSpam.outcome} (submits=${String(rClearSpam.gpuSubmits)})`);
+    assert.ok(rClearSpam.gpuSubmits < 4, `expected < 4 MiB-clears under 4 MiB budget, got ${String(rClearSpam.gpuSubmits)}`);
+    assert.match(rClearSpam.detail, /maxPayloadBytes/);
+  }
+
+  // 2. Negative: 10 tiny present-only streams (28 B each) hashing a 512x512 (1 MiB) swapchain must also
+  //    be metered against maxPayloadBytes and fail closed.
+  const presentStream = new GpuCommandStreamBuilder().presentSwapchain(0).build();
+  const rPresentSpam = runHeadlessAppV2({
+    coreBytes: buildGpuSubmitLoopCore(512, 512, presentStream.length, 10),
+    rodataBytes: Array.from(presentStream),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 4 * 1024 * 1024,
+  });
+  assert.equal(rPresentSpam.ok, true, rPresentSpam.ok ? "" : rPresentSpam.message);
+  if (rPresentSpam.ok) {
+    assert.equal(rPresentSpam.outcome, "transcript-cap-exceeded", `expected present spam to fail closed on budget, got ${rPresentSpam.outcome} (submits=${String(rPresentSpam.gpuSubmits)})`);
+    assert.ok(rPresentSpam.gpuSubmits < 4, `expected < 4 MiB-presents under 4 MiB budget, got ${String(rPresentSpam.gpuSubmits)}`);
+    assert.match(rPresentSpam.detail, /maxPayloadBytes/);
+  }
+
+  // 3. Positive: bounded 64x64 (16 KiB) clear + present loop well inside budget exits cleanly and replays identically.
+  const okStream = new GpuCommandStreamBuilder().beginPass(0, 0xff224466).endPass().presentSwapchain(0).build();
+  const okOpts = {
+    coreBytes: buildGpuSubmitLoopCore(64, 64, okStream.length, 2),
+    rodataBytes: Array.from(okStream),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 1024 * 1024,
+  };
+  const rOk = runHeadlessAppV2(okOpts);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+  if (rOk.ok) {
+    assert.equal(rOk.outcome, "exited", rOk.detail);
+    assert.equal(rOk.gpuSubmits, 2);
+    assert.equal(rOk.gpuFramesRendered, 2);
+    const rep = replayHeadlessAppV2(okOpts, rOk.transcript);
+    assert.equal(rep.ok, true, rep.ok ? "" : rep.message);
+    if (rep.ok) {
+      assert.equal(rep.outcome, "exited", rep.detail);
+      assert.equal(rep.gpuFramesRendered, 2);
+    }
+  }
+});

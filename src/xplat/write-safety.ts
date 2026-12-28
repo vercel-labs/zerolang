@@ -82,6 +82,7 @@ export type AbsVal =
   | { readonly kind: "cstr_bound"; readonly strId: number }
   | { readonly kind: "cstr_lt"; readonly strId: number }
   | { readonly kind: "cstr_byte"; readonly strId: number; readonly idxReg: string }
+  | { readonly kind: "cstr_byte_sub"; readonly strId: number; readonly ptrReg: string; readonly subImm: number }
   | { readonly kind: "cstr_ptr_lt"; readonly strId: number }
   | { readonly kind: "table_count"; readonly table: "argv" | "envp" }
   | { readonly kind: "table_idx"; readonly table: "argv" | "envp" }
@@ -262,6 +263,9 @@ function valEquals(a: AbsVal, b: AbsVal): boolean {
   }
   if (a.kind === "cstr_byte" && b.kind === "cstr_byte") {
     return a.strId === b.strId && a.idxReg === b.idxReg;
+  }
+  if (a.kind === "cstr_byte_sub" && b.kind === "cstr_byte_sub") {
+    return a.strId === b.strId && a.ptrReg === b.ptrReg && a.subImm === b.subImm;
   }
   if (a.kind === "cstr_ptr_lt" && b.kind === "cstr_ptr_lt") return a.strId === b.strId;
   if (a.kind === "table_count" && b.kind === "table_count") return a.table === b.table;
@@ -596,7 +600,7 @@ function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
 
 function degradeForStackSpill(val: AbsVal): AbsVal {
   if (val.kind === "cstr_byte") return { kind: "interval", lo: 0, hi: 255 };
-  if (val.kind === "cstr_ptr_lt") return VAL_TOP;
+  if (val.kind === "cstr_byte_sub" || val.kind === "cstr_ptr_lt") return VAL_TOP;
   return val;
 }
 
@@ -605,22 +609,23 @@ function cstrByteDependsOnReg(idxReg: string, targetReg: string): boolean {
   if (idxReg.startsWith("__ptr__:")) {
     return idxReg.slice("__ptr__:".length) === targetReg;
   }
-  if (idxReg.startsWith("__ptr_sub__:")) {
-    const rest = idxReg.slice("__ptr_sub__:".length);
-    const sep = rest.indexOf(":");
-    return (sep >= 0 ? rest.slice(0, sep) : rest) === targetReg;
-  }
   return false;
 }
 
 function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   for (const [rk, rv] of state.regs) {
-    if (rv.kind === "cstr_byte" && cstrByteDependsOnReg(rv.idxReg, idxReg)) {
+    if (
+      (rv.kind === "cstr_byte" && cstrByteDependsOnReg(rv.idxReg, idxReg)) ||
+      (rv.kind === "cstr_byte_sub" && rv.ptrReg === idxReg)
+    ) {
       state.regs.set(rk, VAL_TOP);
     }
   }
   for (const [sk, sv] of state.stackVals) {
-    if (sv.kind === "cstr_byte" && cstrByteDependsOnReg(sv.idxReg, idxReg)) {
+    if (
+      (sv.kind === "cstr_byte" && cstrByteDependsOnReg(sv.idxReg, idxReg)) ||
+      (sv.kind === "cstr_byte_sub" && sv.ptrReg === idxReg)
+    ) {
       state.stackVals.set(sk, VAL_TOP);
     }
   }
@@ -2258,6 +2263,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
               const pCheck = placedContract.abi.params[pi]!;
               const pNormReg = normReg(isa, pCheck.reg);
+              if (pNormReg === "rsp" || pNormReg === "sp") {
+                return fail(
+                  "core-unproved-contract-call",
+                  insn.offset,
+                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: parameter '${pCheck.name}' uses forbidden stack register '${pCheck.reg}'`,
+                );
+              }
               const pNameNorm = normReg(isa, pCheck.name);
               if (
                 (isKnownGprName(isa, pCheck.name) && pNameNorm !== pNormReg) ||
@@ -2267,6 +2279,17 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   "core-unproved-contract-call",
                   insn.offset,
                   `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: parameter name '${pCheck.name}' on '${pCheck.reg}' shadows another register name`,
+                );
+              }
+            }
+            for (let ri = 0; ri < placedContract.abi.returns.length; ri++) {
+              const rCheck = placedContract.abi.returns[ri]!;
+              const rNormReg = normReg(isa, rCheck.reg);
+              if (rNormReg === "rsp" || rNormReg === "sp") {
+                return fail(
+                  "core-unproved-contract-call",
+                  insn.offset,
+                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: return '${rCheck.name}' uses forbidden stack register '${rCheck.reg}'`,
                 );
               }
             }
@@ -2555,6 +2578,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           } else if (rawVal.kind === "cstr_byte") {
             callArgVals.set(aReg, { kind: "interval", lo: 0, hi: 255 });
+          } else if (rawVal.kind === "cstr_byte_sub") {
+            callArgVals.set(aReg, VAL_TOP);
           } else {
             callArgVals.set(aReg, rawVal);
           }
@@ -3263,12 +3288,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           insn.readsRegs.length === 1
         ) {
           const rv = getReg(state, isa, insn.readsRegs[0]!, curDepth);
-          if (rv.kind === "cstr_byte" && rv.idxReg.startsWith("__ptr_sub__:")) {
-            const parts = rv.idxReg.split(":");
-            const ptrReg = parts[1]!;
-            const subImm = Number(parts[2]!);
-            if (subImm > 0 && subImm + insn.immediate <= 255) {
-              next.cmpFact = makeCmpFact(ptrReg, insn.immediate, false, -1, null, rv.strId, null, null, null, false, "shifted_range");
+          if (rv.kind === "cstr_byte_sub") {
+            if (rv.subImm > 0 && rv.subImm + insn.immediate <= 255) {
+              next.cmpFact = makeCmpFact(rv.ptrReg, insn.immediate, false, -1, null, rv.strId, null, null, null, false, "shifted_range");
             } else {
               next.cmpFact = null;
             }
@@ -3391,7 +3413,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             // at the same loop load site can never inherit a previous string's length.
             for (const [rk, rv] of next.regs) {
               if (
-                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte" || rv.kind === "cstr_ptr_lt") &&
+                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte" || rv.kind === "cstr_byte_sub" || rv.kind === "cstr_ptr_lt") &&
                 sameArgvStrFamily(rv.strId, sid)
               ) {
                 next.regs.set(rk, VAL_TOP);
@@ -3399,7 +3421,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
             for (const [sk, sv] of next.stackVals) {
               if (
-                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte" || sv.kind === "cstr_ptr_lt") &&
+                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte" || sv.kind === "cstr_byte_sub" || sv.kind === "cstr_ptr_lt") &&
                 sameArgvStrFamily(sv.strId, sid)
               ) {
                 next.stackVals.set(sk, VAL_TOP);
@@ -3515,7 +3537,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               insn.immediate <= 255
             ) {
               const ptrReg = lhsCur.idxReg.slice("__ptr__:".length);
-              next.regs.set(dst, { kind: "cstr_byte", strId: lhsCur.strId, idxReg: `__ptr_sub__:${ptrReg}:${String(insn.immediate)}` });
+              next.regs.set(dst, { kind: "cstr_byte_sub", strId: lhsCur.strId, ptrReg, subImm: insn.immediate });
             } else {
               const lb = valBounds(lhsCur);
               if (lb !== null && lb.lo >= 0 && lb.hi <= 0x7fff_ffff && insn.immediate >= 0 && insn.immediate <= 0x7fff_ffff) {

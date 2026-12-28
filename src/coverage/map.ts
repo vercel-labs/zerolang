@@ -26,6 +26,7 @@ import {
 import { buildPinnedElfCallTable } from "../foreign/call-table.ts";
 import {
   buildSymbolSubjectAndProvenance,
+  extractElfRoRegions,
   parseForeignElf,
   resolveElfSymbol,
   type ElfSymbolEntry,
@@ -1509,6 +1510,13 @@ export function buildForeignDecodedCoverageMap(
     });
     resolvedSingle = sym;
   } else {
+    // Validate ELF-wide read-only regions and their relocation freedom once per file before
+    // looping over candidate symbols so cached results are reused and ELF-wide failures fail closed.
+    const roCheck = extractElfRoRegions(elfBytes, elf);
+    if (roCheck.ok === false) {
+      return { ok: false, code: roCheck.code, message: roCheck.message, offset: null };
+    }
+
     const matchNeedle = options.match ?? null;
     const usedNames = new Set<string>();
     const seenSymbolNames = new Set<string>();

@@ -569,3 +569,200 @@ test("buildForeignDecodedCoverageMap bounds symbol alias floods and fails closed
   }
   assert.ok(dt3 < 2000, `undecodable symbol flood took too long: ${String(dt3)}ms`);
 });
+
+/**
+ * Builds a minimal ELF64 x86-64 binary with many distinct executable symbols, many read-only
+ * PT_LOAD segments, and a large allocated `.rela.dyn` table so repeated per-symbol ELF-wide
+ * relocation scans trigger quadratic/multiplicative work blowup.
+ */
+function buildRelocStressElf(opts: {
+  symbolCount: number;
+  roSegmentCount: number;
+  relocCount: number;
+  hitRoSegment?: boolean;
+}): Uint8Array {
+  const PAGE = 0x1000;
+  const codeVa = 0x401000;
+  const codeOff = PAGE;
+  const codeBytes: number[] = [];
+  const syms: { name: string; vaddr: number; size: number }[] = [];
+  for (let i = 0; i < opts.symbolCount; i++) {
+    const off = codeBytes.length;
+    codeBytes.push(0xb8, i & 0xff, 0x00, 0x00, 0x00, 0xc3); // mov eax, i; ret
+    syms.push({ name: "fn_" + String(i), vaddr: codeVa + off, size: 6 });
+  }
+  const codeLen = Math.max(codeBytes.length, 16);
+  const codeSpanPages = Math.ceil(codeLen / PAGE);
+
+  const roBaseOff = codeOff + codeSpanPages * PAGE;
+  const roBaseVa = 0x500000;
+  const roSegSize = PAGE;
+
+  const rwBaseOff = roBaseOff + opts.roSegmentCount * roSegSize;
+  const rwBaseVa = 0x900000;
+  const relaSize = opts.relocCount * 24;
+  const rwFileSize = Math.max(PAGE, Math.ceil(relaSize / PAGE) * PAGE);
+
+  const strtabBytes: number[] = [0];
+  const nameOffsets: number[] = [];
+  for (let i = 0; i < syms.length; i++) {
+    const nm = syms[i]!.name;
+    nameOffsets.push(strtabBytes.length);
+    for (let j = 0; j < nm.length; j++) strtabBytes.push(nm.charCodeAt(j));
+    strtabBytes.push(0);
+  }
+  const symCount = 1 + syms.length;
+  const symtabSize = symCount * 24;
+  const strtabSize = strtabBytes.length;
+
+  const symtabOff = rwBaseOff + rwFileSize;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
+
+  const phnum = 1 + opts.roSegmentCount + 1; // RX + N*RO + RW(.rela)
+  const shnum = 5; // NULL, .text, .symtab, .strtab, .rela.dyn
+  const buf = new Uint8Array(shdrOff + shnum * 64);
+
+  // ELF64 header
+  buf[0] = 0x7f;
+  buf[1] = 0x45;
+  buf[2] = 0x4c;
+  buf[3] = 0x46;
+  buf[4] = 2; // ELFCLASS64
+  buf[5] = 1; // ELFDATA2LSB
+  buf[6] = 1; // EV_CURRENT
+  w16(buf, 16, 2); // ET_EXEC
+  w16(buf, 18, 62); // EM_X86_64
+  w32(buf, 20, 1);
+  w64(buf, 24, codeVa);
+  w64(buf, 32, 64); // e_phoff
+  w64(buf, 40, shdrOff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, phnum);
+  w16(buf, 58, 64);
+  w16(buf, 60, shnum);
+  w16(buf, 62, 0);
+
+  let ph = 64;
+  // PT_LOAD 0: RX code
+  w32(buf, ph + 0, 1);
+  w32(buf, ph + 4, 5); // PF_R | PF_X
+  w64(buf, ph + 8, codeOff);
+  w64(buf, ph + 16, codeVa);
+  w64(buf, ph + 24, codeVa);
+  w64(buf, ph + 32, codeLen);
+  w64(buf, ph + 40, codeLen);
+  w64(buf, ph + 48, PAGE);
+  ph += 56;
+
+  // PT_LOAD 1..N: RO segments
+  for (let i = 0; i < opts.roSegmentCount; i++) {
+    const off = roBaseOff + i * roSegSize;
+    const va = roBaseVa + i * roSegSize;
+    w32(buf, ph + 0, 1);
+    w32(buf, ph + 4, 4); // PF_R
+    w64(buf, ph + 8, off);
+    w64(buf, ph + 16, va);
+    w64(buf, ph + 24, va);
+    w64(buf, ph + 32, roSegSize);
+    w64(buf, ph + 40, roSegSize);
+    w64(buf, ph + 48, PAGE);
+    ph += 56;
+  }
+
+  // PT_LOAD N+1: RW segment holding .rela.dyn
+  w32(buf, ph + 0, 1);
+  w32(buf, ph + 4, 6); // PF_R | PF_W
+  w64(buf, ph + 8, rwBaseOff);
+  w64(buf, ph + 16, rwBaseVa);
+  w64(buf, ph + 24, rwBaseVa);
+  w64(buf, ph + 32, rwFileSize);
+  w64(buf, ph + 40, rwFileSize + PAGE);
+  w64(buf, ph + 48, PAGE);
+
+  // Code bytes
+  for (let i = 0; i < codeBytes.length; i++) buf[codeOff + i] = codeBytes[i]!;
+
+  // .rela.dyn entries (R_X86_64_RELATIVE = 8)
+  const targetDataVa = rwBaseVa + rwFileSize;
+  for (let i = 0; i < opts.relocCount; i++) {
+    const rPos = rwBaseOff + i * 24;
+    const rOffset =
+      opts.hitRoSegment && i === opts.relocCount - 1
+        ? roBaseVa + (opts.roSegmentCount - 1) * roSegSize + 16
+        : targetDataVa + (i % 512) * 8;
+    w64(buf, rPos + 0, rOffset);
+    w64(buf, rPos + 8, 8); // R_X86_64_RELATIVE
+    w64(buf, rPos + 16, 0);
+  }
+
+  // .symtab & .strtab
+  for (let i = 0; i < syms.length; i++) {
+    const pos = symtabOff + (i + 1) * 24;
+    w32(buf, pos, nameOffsets[i]!);
+    buf[pos + 4] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+    buf[pos + 5] = 0;
+    w16(buf, pos + 6, 1);
+    w64(buf, pos + 8, syms[i]!.vaddr);
+    w64(buf, pos + 16, syms[i]!.size);
+  }
+  for (let i = 0; i < strtabBytes.length; i++) buf[strtabOff + i] = strtabBytes[i]!;
+
+  // Section 1: .text
+  const sh1 = shdrOff + 64;
+  w32(buf, sh1 + 4, 1); // SHT_PROGBITS
+  w64(buf, sh1 + 8, 6); // SHF_ALLOC | SHF_EXECINSTR
+  w64(buf, sh1 + 16, codeVa);
+  w64(buf, sh1 + 24, codeOff);
+  w64(buf, sh1 + 32, codeLen);
+  // Section 2: .symtab
+  const sh2 = shdrOff + 128;
+  w32(buf, sh2 + 4, 2); // SHT_SYMTAB
+  w64(buf, sh2 + 24, symtabOff);
+  w64(buf, sh2 + 32, symtabSize);
+  w32(buf, sh2 + 40, 3); // sh_link = .strtab
+  w32(buf, sh2 + 44, 1);
+  w64(buf, sh2 + 56, 24);
+  // Section 3: .strtab
+  const sh3 = shdrOff + 192;
+  w32(buf, sh3 + 4, 3); // SHT_STRTAB
+  w64(buf, sh3 + 24, strtabOff);
+  w64(buf, sh3 + 32, strtabSize);
+  // Section 4: .rela.dyn (SHF_ALLOC | SHT_RELA)
+  const sh4 = shdrOff + 256;
+  w32(buf, sh4 + 4, 4); // SHT_RELA
+  w64(buf, sh4 + 8, 2); // SHF_ALLOC
+  w64(buf, sh4 + 16, rwBaseVa);
+  w64(buf, sh4 + 24, rwBaseOff);
+  w64(buf, sh4 + 32, relaSize);
+  w64(buf, sh4 + 56, 24);
+
+  return buf;
+}
+
+test("buildForeignDecodedCoverageMap validates ELF-wide relocations once per file instead of repeating across 256 symbols", () => {
+  // 1. Valid 256-symbol ELF with 60 RO segments and 30,000 relocations must map all 256 symbols
+  //    quickly without repeating ELF-wide RO relocation scans or SHA-256 hashing per symbol.
+  const validStress = buildRelocStressElf({ symbolCount: 256, roSegmentCount: 60, relocCount: 30000 });
+  const t0 = Date.now();
+  const resOk = buildForeignDecodedCoverageMap(validStress, { maxSymbols: 256 });
+  const dtOk = Date.now() - t0;
+  assert.equal(resOk.ok, true, resOk.ok ? "" : resOk.message);
+  if (resOk.ok) {
+    assert.equal(resOk.routinesMeta.length, 256);
+  }
+  assert.ok(dtOk < 500, `256-symbol ELF with 30k relocations took too long (${String(dtOk)}ms); ELF-wide relocation work must be reused`);
+
+  // 2. Hostile ELF where a dynamic relocation hits an RO segment fails closed immediately on the
+  //    single ELF-wide RO validation instead of looping 256 times and masking the error.
+  const hostileRo = buildRelocStressElf({ symbolCount: 256, roSegmentCount: 60, relocCount: 30000, hitRoSegment: true });
+  const t1 = Date.now();
+  const resBad = buildForeignDecodedCoverageMap(hostileRo, { maxSymbols: 256 });
+  const dtBad = Date.now() - t1;
+  assert.equal(resBad.ok, false);
+  if (resBad.ok === false) {
+    assert.equal(resBad.code, "elf-reloc-in-slice");
+  }
+  assert.ok(dtBad < 500, `hostile RO-reloc ELF took too long (${String(dtBad)}ms)`);
+});

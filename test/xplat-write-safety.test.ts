@@ -1520,3 +1520,66 @@ test("security review: x64 memory-address register compares never refine TOP int
   assert.equal(rCmpRegMem.ok, false, "cmp rax, qword [rdx] must NOT refine TOP register rax using address-reg rdx const");
   if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-read");
 });
+
+test("32-bit C-string subtraction that can wrap is never narrowed to [0, 255] via stack spill or helper args", () => {
+  // 1. Negative: `movzx eax, byte [rsi]; sub eax, 0x30` wraps to 0xffffffd0 on NUL; spilling via
+  //    push/pop must NOT narrow it to [0, 255] and certify an out-of-bounds store to [scratch + rax].
+  const spillWrap: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x01, // 00: cmp qword [rdi + 8], 1
+    0x72, 23,                     // 05: jb +23 -> 0x1e (.done)
+    0x48, 0x8b, 0x4f, 0x28,       // 07: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x57, 0x10,       // 0b: mov rdx, [rdi + 16]   ; argv_ptr
+    0x48, 0x8b, 0x32,             // 0f: mov rsi, [rdx]        ; argv[0] (argv_str)
+    0x0f, 0xb6, 0x06,             // 12: movzx eax, byte [rsi] ; cstr_byte
+    0x83, 0xe8, 0x30,             // 15: sub eax, 0x30         ; wraps to 0xffffffd0 when byte < 0x30
+    0x50,                         // 18: push rax              ; spill
+    0x58,                         // 19: pop rax               ; reload
+    0xc6, 0x04, 0x01, 0x00,       // 1a: mov byte [rcx + rax], 0 (OOB write!)
+    // .done (0x1e):
+    0xc3,                         // 1e: ret
+  ];
+  const rSpillWrap = verifyWriteSafety({ isa: "x86_64", bytes: spillWrap, allowedHostSlots: [] });
+  assert.equal(rSpillWrap.ok, false, "wrapped 32-bit cstr_byte subtraction spilled to stack must fail write safety");
+  if (!rSpillWrap.ok) assert.equal(rSpillWrap.code, "core-unproved-store");
+
+  // 2. Negative: passing the wrapped subtraction result as an internal helper argument must NOT
+  //    narrow it to [0, 255] inside the callee.
+  const helperWrap: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x01, // 00: cmp qword [rdi + 8], 1
+    0x72, 26,                     // 05: jb +26 -> 0x21 (.done)
+    0x48, 0x8b, 0x4f, 0x28,       // 07: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x57, 0x10,       // 0b: mov rdx, [rdi + 16]   ; argv_ptr
+    0x4c, 0x8b, 0x02,             // 0f: mov r8, [rdx]         ; argv[0] (argv_str)
+    0x41, 0x0f, 0xb6, 0x30,       // 12: movzx esi, byte [r8]  ; cstr_byte
+    0x83, 0xee, 0x30,             // 16: sub esi, 0x30         ; wraps to 0xffffffd0 when byte < 0x30
+    0x48, 0x89, 0xcf,             // 19: mov rdi, rcx          ; arg0 = scratch_ptr
+    ...x64Call(0x1c, 0x22),       // 1c: call 0x22 (helper)
+    // .done (0x21):
+    0xc3,                         // 21: ret
+    // helper (0x22):
+    0xc6, 0x04, 0x37, 0x00,       // 22: mov byte [rdi + rsi], 0 (OOB write!)
+    0xc3,                         // 26: ret
+  ];
+  const rHelperWrap = verifyWriteSafety({ isa: "x86_64", bytes: helperWrap, allowedHostSlots: [] });
+  assert.equal(rHelperWrap.ok, false, "wrapped 32-bit cstr_byte subtraction passed to helper must fail write safety");
+  if (!rHelperWrap.ok) assert.equal(rHelperWrap.code, "core-unproved-store");
+
+  // 3. Positive: shifted-range C-string digit cursor loop (`sub eax, 0x30; cmp eax, 9; ja`) still verifies.
+  const digitLoop: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x01, // 00: cmp qword [rdi + 8], 1
+    0x72, 23,                     // 05: jb +23 -> 0x1e (.done)
+    0x48, 0x8b, 0x57, 0x10,       // 07: mov rdx, [rdi + 16]   ; argv_ptr
+    0x48, 0x8b, 0x32,             // 0b: mov rsi, [rdx]        ; argv[0] (argv_str)
+    // .loop (0x0e):
+    0x0f, 0xb6, 0x06,             // 0e: movzx eax, byte [rsi] ; cstr_byte
+    0x83, 0xe8, 0x30,             // 11: sub eax, 0x30         ; shifted range
+    0x83, 0xf8, 0x09,             // 14: cmp eax, 9            ; unsigned <= 9 => byte in ['0','9'], != 0
+    0x77, 0x05,                   // 17: ja +5 -> 0x1e (.done)
+    0x48, 0xff, 0xc6,             // 19: inc rsi               ; safe cursor advance
+    0xeb, 0xf0,                   // 1c: jmp -16 -> 0x0e (.loop)
+    // .done (0x1e):
+    0xc3,                         // 1e: ret
+  ];
+  const rDigitLoop = verifyWriteSafety({ isa: "x86_64", bytes: digitLoop, allowedHostSlots: [] });
+  assert.equal(rDigitLoop.ok, true, rDigitLoop.ok ? "" : `valid shifted-range C-string scan should pass: ${rDigitLoop.message}`);
+});
