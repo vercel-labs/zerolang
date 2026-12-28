@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "alpha_zero_returns_dst",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0x00112233",
+            "i32:0x00aabbcc",
+            "i32:0"
+          ],
+          "expected": "i32:0x00112233"
+        }
+      ]
+    },
+    {
+      "name": "alpha_255_returns_src",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0x00112233",
+            "i32:0x00aabbcc",
+            "i32:255"
+          ],
+          "expected": "i32:0x00aabbcc"
+        }
+      ]
+    },
+    {
+      "name": "alpha_above_255_clamps_to_src",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0x00112233",
+            "i32:0x00aabbcc",
+            "i32:999"
+          ],
+          "expected": "i32:0x00aabbcc"
+        }
+      ]
+    },
+    {
+      "name": "alpha_negative_unsigned_clamps_to_src",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0x00112233",
+            "i32:0x00aabbcc",
+            "i32:0xffffffff"
+          ],
+          "expected": "i32:0x00aabbcc"
+        }
+      ]
+    },
+    {
+      "name": "half_blend_clears_top_byte",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0xff000000",
+            "i32:0xffff8040",
+            "i32:128"
+          ],
+          "expected": "i32:0x007f4020"
+        }
+      ]
+    },
+    {
+      "name": "quarter_blend_rgb_channels",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0x00204080",
+            "i32:0x00e0a040",
+            "i32:64"
+          ],
+          "expected": "i32:0x00505870"
+        }
+      ]
+    }
+  ]
+}

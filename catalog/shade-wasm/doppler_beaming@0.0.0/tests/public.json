@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_strength_neutral",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:1.0",
+            "f32:0.0"
+          ],
+          "expected": "f32bits:0x3f800000"
+        }
+      ]
+    },
+    {
+      "name": "approaching_boost",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "f32bits:0x3fc00000"
+        }
+      ]
+    },
+    {
+      "name": "receding_floor",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:-1.0",
+            "f32:0.95"
+          ],
+          "expected": "f32bits:0x3e19999a"
+        }
+      ]
+    },
+    {
+      "name": "clamps_inputs",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:5.0",
+            "f32:2.0"
+          ],
+          "expected": "f32bits:0x3ff9999a"
+        },
+        {
+          "args": [
+            "f32:-5.0",
+            "f32:2.0"
+          ],
+          "expected": "f32bits:0x3e19999a"
+        }
+      ]
+    }
+  ]
+}

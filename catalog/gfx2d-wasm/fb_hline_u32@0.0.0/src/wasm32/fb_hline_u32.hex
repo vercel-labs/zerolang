@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 08                                        ; type section (8 B)
+000a: 01 60 03 7f 7f 7f 01 7f                      ; (i32, i32, i32) -> i32
+0012: 03 02                                        ; function section
+0014: 01 00                                        ; 1 func: type 0
+0016: 05 04                                        ; memory section
+0018: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001c: 07 19                                        ; export section (25 B)
+001e: 02                                           ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0028: 0c 66 62 5f 68 6c 69 6e 65 5f 75 33 32 00 00 ; export "fb_hline_u32" func 0
+0037: 0a 7c                                        ; code section (124 B)
+0039: 01                                           ; 1 body
+003a: 7a                                           ; body size (122 B)
+003b: 01 02 7f                                     ; locals: 3=i, 4=ptr
+003e: 20 01 45 04 40 41 00 0f 0b                   ; if (len == 0) return 0
+0047: 20 01 41 80 c0 00 4b 04 40 41 00 0f 0b       ; if (len >u 8192) return 0
+0054: 20 00 41 03 71 45 45 04 40 41 00 0f 0b       ; if ((dst & 3) != 0) return 0
+0061: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b       ; if (dst >u 65536) return 0
+006e: 20 01 41 80 80 04 20 00 6b 41 02 76 4b       ; len >u ((65536 - dst) >>u 2)
+007b: 04 40 41 00 0f 0b                            ; return 0
+0081: 20 00 21 04                                  ; ptr = dst
+0085: 02 40                                        ; block $done
+0087: 03 40                                        ; loop $fill
+0089: 20 03 20 01 4f 0d 01                         ; if (i >=u len) break $done
+0090: 20 04 41 fc ff 03 4b 0d 01                   ; if (ptr >u 65532) break $done
+0099: 20 04 20 02 36 02 00                         ; i32.store align=4 offset=0 (ptr, color)
+00a0: 20 04 41 04 6a 21 04                         ; ptr += 4
+00a7: 20 03 41 01 6a 21 03                         ; i += 1
+00ae: 0c 00                                        ; br $fill
+00b0: 0b                                           ; end loop
+00b1: 0b                                           ; end block
+00b2: 20 01 0b                                     ; return len

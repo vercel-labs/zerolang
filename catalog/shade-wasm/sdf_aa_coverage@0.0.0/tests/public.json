@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "on_edge_half",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:0.0",
+            "f32:0.1"
+          ],
+          "expected": "f32bits:0x3f000000"
+        }
+      ]
+    },
+    {
+      "name": "deep_inside_one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:-1.0",
+            "f32:0.1"
+          ],
+          "expected": "f32bits:0x3f800000"
+        }
+      ]
+    },
+    {
+      "name": "far_outside_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:1.0",
+            "f32:0.1"
+          ],
+          "expected": "f32bits:0x00000000"
+        }
+      ]
+    },
+    {
+      "name": "quarter_transition",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:0.25",
+            "f32:1.0"
+          ],
+          "expected": "f32bits:0x3e800000"
+        }
+      ]
+    },
+    {
+      "name": "zero_width_clamped",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:-0.01",
+            "f32:0.0"
+          ],
+          "expected": "f32bits:0x3f800000"
+        }
+      ]
+    }
+  ]
+}

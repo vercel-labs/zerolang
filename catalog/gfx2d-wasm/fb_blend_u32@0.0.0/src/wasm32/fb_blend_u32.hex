@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 08                                        ; type section (8 B)
+000a: 01 60 03 7f 7f 7f 01 7f                      ; (i32, i32, i32) -> i32
+0012: 03 02                                        ; function section
+0014: 01 00                                        ; 1 func: type 0
+0016: 05 04                                        ; memory section
+0018: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001c: 07 19                                        ; export section (25 B)
+001e: 02                                           ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0028: 0c 66 62 5f 62 6c 65 6e 64 5f 75 33 32 00 00 ; export "fb_blend_u32" func 0
+0037: 0a 86 01                                     ; code section (134 B)
+003a: 01                                           ; 1 body
+003b: 83 01                                        ; body size (131 B)
+003d: 01 04 7f                                     ; locals: 3=inv_a, 4=r, 5=g, 6=b
+0040: 20 02 45 04 40 20 00 0f 0b                   ; if (alpha == 0) return dst
+0049: 20 02 41 ff 01 4f 04 40 20 01 0f 0b          ; if (alpha >=u 255) return src
+0055: 41 80 02 20 02 6b 21 03                      ; inv_a = 256 - alpha
+005d: 20 00 41 ff 01 71 20 03 6c                   ; (dst & 0xff) * inv_a
+0066: 20 01 41 ff 01 71 20 02 6c 6a                ; + (src & 0xff) * alpha
+0070: 41 08 76 21 06                               ; b = sum >>u 8
+0075: 20 00 41 08 76 41 ff 01 71 20 03 6c          ; ((dst >>u 8) & 0xff) * inv_a
+0081: 20 01 41 08 76 41 ff 01 71 20 02 6c 6a       ; + ((src >>u 8) & 0xff) * alpha
+008e: 41 08 76 21 05                               ; g = sum >>u 8
+0093: 20 00 41 10 76 41 ff 01 71 20 03 6c          ; ((dst >>u 16) & 0xff) * inv_a
+009f: 20 01 41 10 76 41 ff 01 71 20 02 6c 6a       ; + ((src >>u 16) & 0xff) * alpha
+00ac: 41 08 76 21 04                               ; r = sum >>u 8
+00b1: 20 04 41 10 74 20 05 41 08 74 72 20 06 72 0b ; return (r << 16) | (g << 8) | b

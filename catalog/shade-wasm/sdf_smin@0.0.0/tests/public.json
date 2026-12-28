@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "equal_inputs_blend",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:1.0",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "f32bits:0x3f600000"
+        }
+      ]
+    },
+    {
+      "name": "far_apart_returns_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:0.25",
+            "f32:3.0",
+            "f32:0.5"
+          ],
+          "expected": "f32bits:0x3e800000"
+        }
+      ]
+    },
+    {
+      "name": "negative_k_clamped",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:0.5",
+            "f32:0.5",
+            "f32:-1.0"
+          ],
+          "expected": "f32bits:0x3efffff8"
+        }
+      ]
+    },
+    {
+      "name": "symmetric_order",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "f32:0.3",
+            "f32:0.5",
+            "f32:0.4"
+          ],
+          "expected": "f32bits:0x3e8ccccd"
+        },
+        {
+          "args": [
+            "f32:0.5",
+            "f32:0.3",
+            "f32:0.4"
+          ],
+          "expected": "f32bits:0x3e8ccccd"
+        }
+      ]
+    }
+  ]
+}

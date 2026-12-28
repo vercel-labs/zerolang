@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_len_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0x00ff00ff"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "fill_four_pixels",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:0x00336699"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "996633009966330099663300deadbeefdeadbeef"
+        }
+      ]
+    },
+    {
+      "name": "fill_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65524,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65528",
+            "i32:2",
+            "i32:0x00112233"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65524,
+          "hex": "000000003322110033221100"
+        }
+      ]
+    },
+    {
+      "name": "rejects_unaligned_and_oob",
+      "mem_writes": [
+        {
+          "offset": 4,
+          "hex": "cafebabe"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:2",
+            "i32:0x00ffffff"
+          ],
+          "expected": "i32:0"
+        },
+        {
+          "args": [
+            "i32:65532",
+            "i32:2",
+            "i32:0x00ffffff"
+          ],
+          "expected": "i32:0"
+        },
+        {
+          "args": [
+            "i32:0",
+            "i32:8193",
+            "i32:0x00ffffff"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 4,
+          "hex": "cafebabe"
+        }
+      ]
+    }
+  ]
+}

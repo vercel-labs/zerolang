@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section (7 B)
+000a: 01 60 02 7d 7d 01 7d                                  ; (f32, f32) -> f32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section (28 B)
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 64 6f 70 70 6c 65 72 5f 62 65 61 6d 69 6e 67 00 00 ; export "doppler_beaming" func 0
+0039: 0a 2d                                                 ; code section (45 B)
+003b: 01                                                    ; 1 body
+003c: 2b                                                    ; body size (43 B)
+003d: 00                                                    ; 0 locals
+003e: 43 00 00 80 3f                                        ; 1.0
+0043: 20 01 43 00 00 00 00 97 43 33 33 73 3f 96             ; clamp(strength, 0.0, 0.95)
+0051: 20 00 43 00 00 80 bf 97 43 00 00 80 3f 96             ; clamp(cos_angle, -1.0, 1.0)
+005f: 94 92                                                 ; 1.0 + b * c
+0061: 43 9a 99 19 3e 97 0b                                  ; f32.max(..., 0.15); end
