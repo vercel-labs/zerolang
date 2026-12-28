@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf8-arm64/next_boundary_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:ca64b36be336005cb1992181d0efff74202bf492fbd5bfb927755154db2b21a7",
+    "aarch64/proof-card.md": "sha256:9f5c978b0aeedfc3ebda40ac9b71dda236ed8dbc02b95dd094d350eef6def809",
+    "contract.json": "sha256:2aaa9c90065fc5555b2d25db001b57b0ad2adb13af5c8e8d90412ea8cf81b9c3",
+    "intent.md": "sha256:88457e57a58902805aee105a7472525f7a59653b65807f6ed78f8a7115172b8e",
+    "src/aarch64/next_boundary_off.hex": "sha256:b95762d0315403ec9c5c2c6972416b2c7e11bc0e682418f374fcb72a375eb298",
+    "tests/public.json": "sha256:85d3de8556dce1cf001f08852ff3e0b8fa3844de9cab8f797e83530b8eb08dbe"
+  },
+  "bundle_digest": "sha256:793ef89058b2721aa444b083d4bc7482bd4b9e6fa6be778aa8b1baa1ae179aaf",
+  "tests_digest": "sha256:024d340c9d401b47f9598fa4b76d8aae345f1ff5ae28450cc649ec3d0693a571"
+}
