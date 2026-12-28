@@ -177,4 +177,27 @@ test("syscalls-inventory deduplicates overlapping and aliased executable PT_LOAD
     assert.equal(armRep.truncated, false);
     assert.equal(armRep.sites[0]!.file_offset, codeOff + 0x40);
   }
+
+  // 4. AArch64 partially overlapping segments: a 4-byte `svc #0` straddling seg0's end (`0x1006`)
+  //    MUST still be detected once without omitting the boundary word or duplicating earlier words!
+  const armOverlapCode = [
+    0x01, 0x00, 0x00, 0xd4, // 0x1000..0x1003: svc #0 (in seg0)
+    0x01, 0x00, 0x00, 0xd4, // 0x1004..0x1007: svc #0 (straddles seg0 end at 0x1006!)
+    0x02, 0x00, 0x00, 0xd4, // 0x1008..0x100b: hvc #0 (in seg1 only)
+  ];
+  const armOverlapSegs = [
+    { vaddr: 0x20000, fileOffset: 0x1000, fileSize: 6 }, // [0x1000, 0x1006): sorted first, scans 0x1000..0x1003 only
+    { vaddr: 0x30004, fileOffset: 0x1004, fileSize: 8 }, // [0x1004, 0x100c): completes straddling 0x1004..0x1007 + 0x1008..0x100b
+    { vaddr: 0x40004, fileOffset: 0x1004, fileSize: 8 }, // [0x1004, 0x100c): aliased duplicate, must emit 0 duplicates
+  ];
+  const armOverlapElf = buildSyntheticAliasedElf64(183, armOverlapSegs, 0x1000, armOverlapCode);
+  const armOverlapRep = buildForeignSyscallInventory(armOverlapElf);
+  assert.equal(armOverlapRep.ok, true, armOverlapRep.ok ? "" : armOverlapRep.message);
+  if (armOverlapRep.ok) {
+    assert.equal(armOverlapRep.site_count, 3, "overlapping AArch64 segments must detect straddling svc #0 once without duplicates");
+    assert.deepEqual(
+      armOverlapRep.sites.map((s) => s.file_offset),
+      [0x1000, 0x1004, 0x1008],
+    );
+  }
 });

@@ -695,18 +695,21 @@ function scanExecutableSegments(
         : a.vaddr - b.vaddr,
   );
 
-  let maxFileEnd = 0;
+  let maxScannedX64Off = -1;
+  const maxWordEndByPhase: number[] = [0, 0, 0, 0];
   for (let s = 0; s < execSegs.length; s++) {
     const seg = execSegs[s]!;
     const segStart = seg.fileOffset;
     const segEnd = Math.min(seg.fileOffset + seg.fileSize, elfBytes.length);
-    if (segEnd <= maxFileEnd) continue;
 
     if (elf.target === "linux-x86_64") {
-      // If this segment overlaps maxFileEnd, begin at maxFileEnd - 1 (when inside segStart)
-      // so a 2-byte syscall encoding straddling maxFileEnd is tested once without re-scanning earlier bytes.
-      const scanStart = segStart < maxFileEnd ? Math.max(segStart, maxFileEnd - 1) : segStart;
+      // Begin strictly past the last 2-byte pair already tested so every offset is tested at most once
+      // and a 2-byte syscall straddling an earlier segment's end is never skipped.
+      const scanStart = segStart <= maxScannedX64Off ? maxScannedX64Off + 1 : segStart;
+      if (scanStart + 1 >= segEnd) continue;
+      let lastScanned = maxScannedX64Off;
       for (let off = scanStart; off + 1 < segEnd; off++) {
+        lastScanned = off;
         const b0 = elfBytes[off] as number;
         const b1 = elfBytes[off + 1] as number;
         let encoding: ForeignSyscallEncoding | null = null;
@@ -731,13 +734,22 @@ function scanExecutableSegments(
           svcImm: null,
         });
       }
+      if (lastScanned > maxScannedX64Off) {
+        maxScannedX64Off = lastScanned;
+      }
     } else {
-      // linux-aarch64: fixed 4-byte aligned instruction words
-      const scanBase = segStart < maxFileEnd ? maxFileEnd : segStart;
-      const vaAtBase = seg.vaddr + (scanBase - segStart);
-      const alignRem = (vaAtBase % 4 + 4) % 4;
-      const startOff = alignRem === 0 ? scanBase : scanBase + (4 - alignRem);
+      // linux-aarch64: fixed 4-byte aligned instruction words. Track the exclusive end of the last
+      // actually scanned word per (off & 3) phase so a 4-byte trap straddling an earlier segment's
+      // end is still scanned once while aliased segments never re-scan already-tested words.
+      const alignRem = (seg.vaddr % 4 + 4) % 4;
+      const firstAligned = alignRem === 0 ? segStart : segStart + (4 - alignRem);
+      const phase = firstAligned & 3;
+      const prevEnd = maxWordEndByPhase[phase] as number;
+      const startOff = firstAligned < prevEnd ? prevEnd : firstAligned;
+      if (startOff + 3 >= segEnd) continue;
+      let lastEnd = prevEnd;
       for (let off = startOff; off + 3 < segEnd; off += 4) {
+        lastEnd = off + 4;
         const word = readU32Le(elfBytes, off);
         const masked = (word & 0xffe0001f) >>> 0;
         let encoding: ForeignSyscallEncoding | null = null;
@@ -768,8 +780,10 @@ function scanExecutableSegments(
           svcImm: imm16,
         });
       }
+      if (lastEnd > prevEnd) {
+        maxWordEndByPhase[phase] = lastEnd;
+      }
     }
-    maxFileEnd = segEnd;
   }
   hits.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.fileOffset - b.fileOffset));
   return { hits, truncated };
