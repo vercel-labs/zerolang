@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "git/idx_v2_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a42a6791f70bceccb793f522d85369bfcea25a826389c4c4074389ed6618b5a5",
+    "intent.md": "sha256:aefe16a6bc6ebe3424aeed1f70b3a3693c43c24564de7e02f89e0772a9358b53",
+    "tests/public.json": "sha256:6de42386666fa9295f4fd0571d00619d1fe1ac0cd7c2331efa4e328ab009c47c",
+    "x86_64/code.hex": "sha256:33d8384483c63e9282aa9bb61a8dba0578ac0fe56ca7a3486d3ca1edb8d4086a",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:b1c11a71c24673547f89fd2e530b11c48837a9cfa18faa30b92af95f6873ba3c"
+  },
+  "bundle_digest": "sha256:bd36fc72e2ada717f6b7daef7e7e19916734cf0e38cb1424bbb9fd9b490d3be4",
+  "tests_digest": "sha256:523c8032e7214efc1ae19b9b4578e137b3ae5e66d5848848280aa350929ed401"
+}

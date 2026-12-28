@@ -1,0 +1,18 @@
+; git/index_has_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 12, buf[0..4] == "DIRC", and BE u32 version buf[4..8] is 2, 3, or 4, else 0
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 72 27          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 44 49 52 43 ; cmp eax, 0x43524944
+000d: 75 1e          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 00 00 00 02 ; cmp eax, 0x02000000
+0017: 74 0e          ; je ret1
+0019: 3d 00 00 00 03 ; cmp eax, 0x03000000
+001e: 74 07          ; je ret1
+0020: 3d 00 00 00 04 ; cmp eax, 0x04000000
+0025: 75 06          ; jne ret0
+0027: b8 01 00 00 00 ; ret1: mov eax, 1
+002c: c3             ; ret
+002d: 31 c0          ; ret0: xor eax, eax
+002f: c3             ; ret

@@ -1,0 +1,46 @@
+; git-arm64/obj_type_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = Git loose object header type: 1="blob ", 2="tree ", 3="commit ", 4="tag ", else 0
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: 23 04 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 83 2e 8c 52  ; movz w3, #0x6174
+0010: e3 0c a4 72  ; movk w3, #0x2067, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 80 04 00 54  ; b.eq ret4
+001c: 3f 14 00 f1  ; cmp x1, #5
+0020: 43 03 00 54  ; b.lo ret0
+0024: 04 10 40 39  ; ldrb w4, [x0, #4]
+0028: 9f 80 00 71  ; cmp w4, #0x20
+002c: 41 01 00 54  ; b.ne chk_commit
+0030: 43 8c 8d 52  ; movz w3, #0x6c62
+0034: e3 4d ac 72  ; movk w3, #0x626f, lsl #16
+0038: 5f 00 03 6b  ; cmp w2, w3
+003c: a0 02 00 54  ; b.eq ret1
+0040: 83 4e 8e 52  ; movz w3, #0x7274
+0044: a3 ac ac 72  ; movk w3, #0x6565, lsl #16
+0048: 5f 00 03 6b  ; cmp w2, w3
+004c: 60 02 00 54  ; b.eq ret2
+0050: 0e 00 00 14  ; b ret0
+0054: 3f 1c 00 f1  ; chk_commit: cmp x1, #7
+0058: 83 01 00 54  ; b.lo ret0
+005c: 63 ec 8d 52  ; movz w3, #0x6f63
+0060: a3 ad ad 72  ; movk w3, #0x6d6d, lsl #16
+0064: 5f 00 03 6b  ; cmp w2, w3
+0068: 01 01 00 54  ; b.ne ret0
+006c: 02 08 40 79  ; ldrh w2, [x0, #4]
+0070: 23 8d 8e 52  ; movz w3, #0x7469
+0074: 5f 00 03 6b  ; cmp w2, w3
+0078: 81 00 00 54  ; b.ne ret0
+007c: 02 18 40 39  ; ldrb w2, [x0, #6]
+0080: 5f 80 00 71  ; cmp w2, #0x20
+0084: e0 00 00 54  ; b.eq ret3
+0088: 00 00 80 d2  ; ret0: movz x0, #0
+008c: c0 03 5f d6  ; ret
+0090: 20 00 80 d2  ; ret1: movz x0, #1
+0094: c0 03 5f d6  ; ret
+0098: 40 00 80 d2  ; ret2: movz x0, #2
+009c: c0 03 5f d6  ; ret
+00a0: 60 00 80 d2  ; ret3: movz x0, #3
+00a4: c0 03 5f d6  ; ret
+00a8: 80 00 80 d2  ; ret4: movz x0, #4
+00ac: c0 03 5f d6  ; ret
