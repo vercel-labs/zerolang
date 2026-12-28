@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "utf8_0c",
+      "params": {
+        "tag": 12
+      },
+      "returns": {
+        "is_str": 1
+      }
+    },
+    {
+      "name": "numeric_12",
+      "params": {
+        "tag": 18
+      },
+      "returns": {
+        "is_str": 1
+      }
+    },
+    {
+      "name": "printable_13",
+      "params": {
+        "tag": 19
+      },
+      "returns": {
+        "is_str": 1
+      }
+    },
+    {
+      "name": "ia5_16",
+      "params": {
+        "tag": 22
+      },
+      "returns": {
+        "is_str": 1
+      }
+    },
+    {
+      "name": "bmp_1e",
+      "params": {
+        "tag": 30
+      },
+      "returns": {
+        "is_str": 1
+      }
+    },
+    {
+      "name": "octet_04_no",
+      "params": {
+        "tag": 4
+      },
+      "returns": {
+        "is_str": 0
+      }
+    },
+    {
+      "name": "constructed_utf8_2c_no",
+      "params": {
+        "tag": 44
+      },
+      "returns": {
+        "is_str": 0
+      }
+    }
+  ]
+}

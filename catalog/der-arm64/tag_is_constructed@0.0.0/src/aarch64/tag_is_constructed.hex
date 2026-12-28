@@ -1,0 +1,6 @@
+; der-arm64/tag_is_constructed (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (0..255) -> x0 = 1 if X.690 §8.1.2 ASN.1 P/C constructed bit (tag >> 5 & 1) is set, else 0
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 14 40 8b  ; add x0, x1, x0, lsr #5
+0008: 00 00 40 92  ; and x0, x0, #1
+000c: c0 03 5f d6  ; ret
