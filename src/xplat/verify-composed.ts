@@ -290,6 +290,8 @@ function verifyCatalogSliceStrictStackInit(
     }
 
     // Check every explicit/implicit memory read BEFORE applying writes.
+    // `lea` is a pure address calculation (never dereferences memory), and x86-64 `pop`'s
+    // implicit pre-increment `[rsp, rsp + 8)` source read was already verified above.
     const isX64Pop = isa === "x86_64" && insn.opClass === "pop";
     const isX64Push = isa === "x86_64" && insn.opClass === "push";
     const addrBaseDepth = isX64Pop ? nextDepth : st.depth;
@@ -298,32 +300,35 @@ function verifyCatalogSliceStrictStackInit(
         ? nextDepth
         : st.depth;
 
-    for (let m = 0; m < insn.memAccess.length; m++) {
-      const ma = insn.memAccess[m]!;
-      if (ma.kind === "read" || ma.kind === "readwrite") {
-        const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
-        if (prov.kind === "maybe_stack") {
-          return fail(
-            "composed-uninitialized-catalog-stack-read",
-            at,
-            `placed catalog routine read '${insn.opName}' uses ambiguous stack/non-stack pointer`,
-          );
-        }
-        if (prov.kind === "stack") {
-          if (!Number.isFinite(prov.lo) || !Number.isFinite(prov.hi) || prov.lo < -activeCheckDepth || prov.hi + ma.width > 0) {
+    if (insn.opName !== "lea") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const ma = insn.memAccess[m]!;
+        if (isX64Pop && ma.kind === "read") continue;
+        if (ma.kind === "read" || ma.kind === "readwrite") {
+          const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
+          if (prov.kind === "maybe_stack") {
             return fail(
               "composed-uninitialized-catalog-stack-read",
               at,
-              `placed catalog routine stack read '${insn.opName}' has unproved local stack bounds`,
+              `placed catalog routine read '${insn.opName}' uses ambiguous stack/non-stack pointer`,
             );
           }
-          for (let off = prov.lo; off < prov.hi + ma.width; off++) {
-            if (!st.initBytes.has(off)) {
+          if (prov.kind === "stack") {
+            if (!Number.isFinite(prov.lo) || !Number.isFinite(prov.hi) || prov.lo < -activeCheckDepth || prov.hi + ma.width > 0) {
               return fail(
                 "composed-uninitialized-catalog-stack-read",
                 at,
-                `placed catalog routine '${insn.opName}' reads uninitialized local stack byte at offset ${String(off)}`,
+                `placed catalog routine stack read '${insn.opName}' has unproved local stack bounds`,
               );
+            }
+            for (let off = prov.lo; off < prov.hi + ma.width; off++) {
+              if (!st.initBytes.has(off)) {
+                return fail(
+                  "composed-uninitialized-catalog-stack-read",
+                  at,
+                  `placed catalog routine '${insn.opName}' reads uninitialized local stack byte at offset ${String(off)}`,
+                );
+              }
             }
           }
         }

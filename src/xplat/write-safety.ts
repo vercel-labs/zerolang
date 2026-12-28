@@ -2658,9 +2658,12 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
 
       // Strict full read safety (when enabled): check EVERY explicit/implicit memory read including RMW!
-      if (strictReadSafety && enforceChecks) {
+      // `lea` is a pure address calculation (never dereferences memory), and x86-64 `pop`'s
+      // implicit pre-increment `[rsp, rsp + 8)` source read was already checked above.
+      if (strictReadSafety && enforceChecks && insn.opName !== "lea") {
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
+          if (isX64Pop && ma.kind === "read") continue;
           if (ma.kind === "read" || ma.kind === "readwrite") {
             totalReadsChecked += 1;
             const addrBaseDepth = isX64Pop ? nextDepth : curDepth;

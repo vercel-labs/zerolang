@@ -1388,4 +1388,50 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
     placements: [{ rangeStart: 12, rangeEnd: 12 + initCatSlice.length, entryOffset: 12, contract: initCatContract }],
   });
   assert.equal(rInitCatStrict.ok, true, rInitCatStrict.ok ? "" : `initialized catalog-local stack read should pass: ${rInitCatStrict.message}`);
+
+  // Regression (PR #1105 discussion_r5071123242):
+  // Placed catalog routine using `push rbx; ...; pop rbx; ret` (e.g. `geom/grid_traverse@0.0.0`)
+  // MUST pass strict composed verification (`pop` reads pre-increment RSP, not post-increment RSP)!
+  const popEpilogueSlice = [
+    0x53, // push rbx
+    0x48, 0x31, 0xc0, // xor rax, rax
+    0x5b, // pop rbx
+    0xc3, // ret
+  ];
+  const popEpilogueSha = createHash("sha256").update(Uint8Array.from(popEpilogueSlice)).digest("hex");
+  const popEpilogueContract = {
+    ...uninitCatContract,
+    id: "test/pop_epilogue",
+    code_sha256: `sha256:${popEpilogueSha}`,
+    code_bytes: popEpilogueSlice.length,
+    abi: { ...uninitCatContract.abi, stack_bytes: 8 },
+  };
+  const rPopEpilogue = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...popEpilogueSlice],
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: 12, rangeEnd: 12 + popEpilogueSlice.length, entryOffset: 12, contract: popEpilogueContract }],
+  });
+  assert.equal(rPopEpilogue.ok, true, rPopEpilogue.ok ? "" : `pop epilogue under strict composed verify should pass: ${rPopEpilogue.message}`);
+
+  // Regression (PR #1105 discussion_r5071123249):
+  // `lea rdi, [rsp]` computes the address of an uninitialized stack buffer WITHOUT dereferencing memory;
+  // strictReadSafety MUST allow `lea` before initialization (while still rejecting actual reads before init)!
+  const leaBeforeInit: number[] = [
+    0x48, 0x83, 0xec, 0x10, // sub rsp, 16 (uninitialized!)
+    0x48, 0x8d, 0x3c, 0x24, // lea rdi, [rsp] (address calculation only, NOT a load!)
+    0x48, 0xc7, 0x07, 0x2a, 0x00, 0x00, 0x00, // mov qword [rdi], 42 (initializes [rsp..rsp+8))
+    0x48, 0x8b, 0x07, // mov rax, [rdi] (now initialized!)
+    0x48, 0x83, 0xc4, 0x10, // add rsp, 16
+    0x31, 0xff, // xor edi, edi
+    ...x64Call(24, slotOffset(0)),
+  ];
+  const rLeaOk = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: leaBeforeInit,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rLeaOk.ok, true, rLeaOk.ok ? "" : `lea of uninitialized stack buffer before init should pass: ${rLeaOk.message}`);
 });
