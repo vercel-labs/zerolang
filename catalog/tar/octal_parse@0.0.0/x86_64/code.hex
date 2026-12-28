@@ -1,0 +1,44 @@
+; tar/octal_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = parsed POSIX tar octal field (1..10 digits, 0..1073741823, optional leading spaces & trailing NUL/spaces), or -1
+0000: 31 c9             ; xor ecx, ecx
+0002: 31 d2             ; xor edx, edx
+0004: 45 31 c0          ; xor r8d, r8d
+0007: 48 39 f1          ; loop: cmp rcx, rsi
+000a: 73 4c             ; jae eof
+000c: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
+0010: 41 83 f8 0b       ; cmp r8d, 11
+0014: 75 0a             ; jne st_lead_or_dig
+0016: 85 c0             ; test eax, eax
+0018: 74 39             ; je next
+001a: 3c 20             ; cmp al, 0x20
+001c: 74 35             ; je next
+001e: eb 40             ; jmp fail
+0020: 45 85 c0          ; st_lead_or_dig: test r8d, r8d
+0023: 75 04             ; jnz chk_dig
+0025: 3c 20             ; cmp al, 0x20
+0027: 74 2a             ; je next
+0029: 83 e8 30          ; chk_dig: sub eax, 0x30
+002c: 3c 07             ; cmp al, 7
+002e: 77 10             ; ja chk_pad
+0030: 41 83 f8 0a       ; cmp r8d, 10
+0034: 73 2a             ; jae fail
+0036: c1 e2 03          ; shl edx, 3
+0039: 09 c2             ; or edx, eax
+003b: 41 ff c0          ; inc r8d
+003e: eb 13             ; jmp next
+0040: 45 85 c0          ; chk_pad: test r8d, r8d
+0043: 74 1b             ; jz fail
+0045: 3c d0             ; cmp al, 0xd0
+0047: 74 04             ; je set_pad
+0049: 3c f0             ; cmp al, 0xf0
+004b: 75 13             ; jne fail
+004d: 41 b8 0b 00 00 00 ; set_pad: mov r8d, 11
+0053: 48 ff c1          ; next: inc rcx
+0056: eb af             ; jmp loop
+0058: 45 85 c0          ; eof: test r8d, r8d
+005b: 74 03             ; jz fail
+005d: 89 d0             ; mov eax, edx
+005f: c3                ; ret
+0060: 31 c0             ; fail: xor eax, eax
+0062: 48 ff c8          ; dec rax
+0065: c3                ; ret

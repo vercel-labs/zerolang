@@ -1,0 +1,7 @@
+; tar/padded_blocks (linux-x86_64, zerolang-leaf-v1)
+; rdi = size (u32, 0..4294967295) -> rax = number of 512-byte tar data blocks ((size + 511) >> 9, 0..8388608)
+0000: 48 89 f8          ; mov rax, rdi
+0003: 48 05 ff 01 00 00 ; add rax, 511
+0009: 48 c1 e8 09       ; shr rax, 9
+000d: 25 ff ff ff 00    ; and eax, 0xffffff
+0012: c3                ; ret

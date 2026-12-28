@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tar/padded_blocks",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:416eba96fce4b5900bf79c1da2a5d22bb353a7f87f0d6e6e7d550a598c81c19f",
+    "intent.md": "sha256:4336811763a03d5fe2a13c6b1de21149fbbd314a8a8c2592603c393651f0d978",
+    "tests/public.json": "sha256:1b6c9994894ccbaaf592877358f338c7e0552dc0f684ffc61a93fd7e68fa5b48",
+    "x86_64/code.hex": "sha256:df39e92fe4080d3d38ce29521f213c9a15c9df1627cde235fca338ba07ec9930",
+    "x86_64/convention.md": "sha256:0731cea523812069a8d71fee90ebdcd4412dc6ca7f90c48e6cd3b190342ce330",
+    "x86_64/proof-card.md": "sha256:c037f513d41cb30aad659a8932048f668acf6fd0f00edba7a7b961fca86dbf4a"
+  },
+  "bundle_digest": "sha256:537999dcb123b48b7e73e44641e6d68db5aa0e5baaab04e65452cba5bb346e2e",
+  "tests_digest": "sha256:c89f2c61de1e5d8f558a76bb222961de14b5c6967f7f5e9c458a0f74539f1b5e"
+}

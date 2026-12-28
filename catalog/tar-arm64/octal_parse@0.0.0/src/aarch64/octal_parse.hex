@@ -1,0 +1,39 @@
+; tar-arm64/octal_parse (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = parsed POSIX tar octal field (1..10 digits, 0..1073741823, optional leading spaces & trailing NUL/spaces), or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 06 00 80 d2  ; movz x6, #0
+000c: 5f 00 01 eb  ; loop: cmp x2, x1
+0010: 82 03 00 54  ; b.hs eof
+0014: 03 68 62 38  ; ldrb w3, [x0, x2]
+0018: df 2c 00 f1  ; cmp x6, #11
+001c: c1 00 00 54  ; b.ne st_lead
+0020: 7f 00 00 71  ; cmp w3, #0
+0024: a0 02 00 54  ; b.eq next
+0028: 7f 80 00 71  ; cmp w3, #0x20
+002c: 60 02 00 54  ; b.eq next
+0030: 17 00 00 14  ; b fail
+0034: 66 00 00 b5  ; st_lead: cbnz x6, chk_dig
+0038: 7f 80 00 71  ; cmp w3, #0x20
+003c: e0 01 00 54  ; b.eq next
+0040: 65 c0 00 51  ; chk_dig: sub w5, w3, #0x30
+0044: bf 1c 00 71  ; cmp w5, #7
+0048: c8 00 00 54  ; b.hi chk_pad
+004c: df 28 00 f1  ; cmp x6, #10
+0050: e2 01 00 54  ; b.hs fail
+0054: a4 0c 04 2a  ; orr w4, w5, w4, lsl #3
+0058: c6 04 00 91  ; add x6, x6, #1
+005c: 07 00 00 14  ; b next
+0060: 66 01 00 b4  ; chk_pad: cbz x6, fail
+0064: 7f 00 00 71  ; cmp w3, #0
+0068: 60 00 00 54  ; b.eq set_pad
+006c: 7f 80 00 71  ; cmp w3, #0x20
+0070: e1 00 00 54  ; b.ne fail
+0074: 66 01 80 d2  ; set_pad: movz x6, #11
+0078: 42 04 00 91  ; next: add x2, x2, #1
+007c: e4 ff ff 17  ; b loop
+0080: 66 00 00 b4  ; eof: cbz x6, fail
+0084: e0 03 04 aa  ; mov x0, x4
+0088: c0 03 5f d6  ; ret
+008c: 00 00 80 92  ; fail: movn x0, #0
+0090: c0 03 5f d6  ; ret
