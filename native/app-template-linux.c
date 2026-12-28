@@ -98,9 +98,10 @@
 #define ZL_MOD_META             (1U << 3)
 #define ZL_MOD_LOST             (1U << 5)
 
-#define ZL_AUDIO_FMT_S16_LE     1U
-#define ZL_AUDIO_FMT_F32_LE     2U
-#define ZL_AUDIO_NO_DEVICE      (1U << 0)
+#define ZL_AUDIO_FMT_S16_LE          1U
+#define ZL_AUDIO_FMT_F32_LE          2U
+#define ZL_AUDIO_FLAG_WAKE_WATERMARK (1U << 0)
+#define ZL_AUDIO_NO_DEVICE           (1U << 0)
 
 #define ZL_TIMER_WAKE_AUDIO  (1U << 0)
 #define ZL_TIMER_WAKE_INPUT  (1U << 1)
@@ -1752,7 +1753,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
         if (d.sample_rate < 8000U || d.sample_rate > 192000U || d.channels != 2U ||
             (d.fmt != ZL_AUDIO_FMT_S16_LE && d.fmt != ZL_AUDIO_FMT_F32_LE) ||
-            d.buf_frames < 64U || d.buf_frames > 65536U || d.flags != 0 || d.reserved != 0) {
+            d.buf_frames < 64U || d.buf_frames > 65536U ||
+            (d.flags & ~ZL_AUDIO_FLAG_WAKE_WATERMARK) != 0U || d.reserved != 0) {
             return -EINVAL;
         }
         if (g_audio_open) return -EMFILE;
@@ -1858,11 +1860,10 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
         return (int64_t)reason;
     }
-    case 45: /* host_dialog_open(win_h, filter_ptr, filter_len) */
-    case 46: { /* host_dialog_save(win_h, filter_ptr, filter_len) */
+    case 45: /* host_dialog_open(win_h, desc[32]) */
+    case 46: { /* host_dialog_save(win_h, desc[32]) */
         if (!resolve_handle(a0, ZL_HTAG_WINDOW)) return -EBADF;
-        if (a2 > 256ULL) return -EINVAL;
-        if (a2 > 0 && !guest_range_readable(a1, a2)) return -EFAULT;
+        if (!guest_range_readable(a1, 32ULL)) return -EFAULT;
         char chosen[512];
         int drc = run_brokered_dialog(slot == 46, chosen);
         if (drc < 0) return drc;
