@@ -528,16 +528,16 @@ test("security regression: ELF64, PE32+, and Mach-O 64-bit patchers and verifier
     slotMaskLo: 0x1, // omits slots 1 & 2 used by app-arcade-v1
   });
 
-  // 3. Forged payload enabling unverifiable reserved slot 33 (maskHi bit 1 = 0x2).
+  // 3. Forged payload enabling unverifiable reserved slot 47 (maskHi bit 15 = 0x8000).
   const reservedSlotX64Payload = forgeUnverifiedPayload({
     coreBytes: x64Hex.bytes,
     slotMaskLo: 0x7,
-    slotMaskHi: 0x2,
+    slotMaskHi: 0x8000,
   });
   const reservedSlotArm64Payload = forgeUnverifiedPayload({
     coreBytes: armHex.bytes,
     slotMaskLo: 0x7,
-    slotMaskHi: 0x2,
+    slotMaskHi: 0x8000,
   });
 
   // 4. Valid verified payloads for cross-ISA mismatch check.
@@ -586,7 +586,7 @@ test("security regression: ELF64, PE32+, and Mach-O 64-bit patchers and verifier
     const cases: readonly { readonly label: string; readonly payload: Uint8Array }[] = [
       { label: "unsafe native code", payload: entry.unsafePayload },
       { label: "undeclared host-slot call", payload: entry.badSlotPayload },
-      { label: "reserved slot >= 33", payload: entry.reservedSlotPayload },
+      { label: "reserved slot >= 47", payload: entry.reservedSlotPayload },
       { label: "cross-ISA payload", payload: entry.wrongIsaPayload },
     ];
     for (const tc of cases) {
