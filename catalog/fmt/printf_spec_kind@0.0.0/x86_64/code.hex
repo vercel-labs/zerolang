@@ -1,0 +1,42 @@
+; fmt/printf_spec_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = printf conversion class: 1=signed(d,i), 2=unsigned(u,o,x,X), 3=float(e,E,f,F,g,G), 4=text(s,c), 5=ptr(p), 6=pct(%), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 64 ; cmp edi, 0x64
+0005: 74 3d    ; je ret1
+0007: 83 ff 69 ; cmp edi, 0x69
+000a: 74 38    ; je ret1
+000c: 83 ff 75 ; cmp edi, 0x75
+000f: 74 37    ; je ret2
+0011: 83 ff 6f ; cmp edi, 0x6f
+0014: 74 32    ; je ret2
+0016: 83 ff 78 ; cmp edi, 0x78
+0019: 74 2d    ; je ret2
+001b: 83 ff 58 ; cmp edi, 0x58
+001e: 74 28    ; je ret2
+0020: 83 ff 73 ; cmp edi, 0x73
+0023: 74 2b    ; je ret4
+0025: 83 ff 63 ; cmp edi, 0x63
+0028: 74 26    ; je ret4
+002a: 83 ff 70 ; cmp edi, 0x70
+002d: 74 25    ; je ret5
+002f: 83 ff 25 ; cmp edi, 0x25
+0032: 74 24    ; je ret6
+0034: 89 f8    ; mov eax, edi
+0036: 83 c8 20 ; or eax, 0x20
+0039: 83 e8 65 ; sub eax, 0x65
+003c: 83 f8 02 ; cmp eax, 2
+003f: 76 0b    ; jbe ret3
+0041: 31 c0    ; ret0: xor eax, eax
+0043: c3       ; ret
+0044: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+0047: c3       ; ret
+0048: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+004b: c3       ; ret
+004c: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+004f: c3       ; ret
+0050: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0053: c3       ; ret
+0054: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0057: c3       ; ret
+0058: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+005b: c3       ; ret

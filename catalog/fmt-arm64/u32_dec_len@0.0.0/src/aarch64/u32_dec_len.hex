@@ -1,0 +1,43 @@
+; fmt-arm64/u32_dec_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = v (u32) -> x0 = exact number of decimal digits (1..10) required to format v
+0000: e1 03 00 2a  ; mov w1, w0
+0004: 20 00 80 d2  ; movz x0, #1
+0008: 3f 28 00 71  ; cmp w1, #10
+000c: a3 04 00 54  ; b.lo done
+0010: 00 04 00 91  ; add x0, x0, #1
+0014: 3f 90 01 71  ; cmp w1, #100
+0018: 43 04 00 54  ; b.lo done
+001c: 00 04 00 91  ; add x0, x0, #1
+0020: 3f a0 0f 71  ; cmp w1, #1000
+0024: e3 03 00 54  ; b.lo done
+0028: 00 04 00 91  ; add x0, x0, #1
+002c: 02 e2 84 52  ; movz w2, #0x2710
+0030: 3f 00 02 6b  ; cmp w1, w2
+0034: 63 03 00 54  ; b.lo done
+0038: 00 04 00 91  ; add x0, x0, #1
+003c: 02 d4 90 52  ; movz w2, #0x86a0
+0040: 22 00 a0 72  ; movk w2, #0x0001, lsl #16
+0044: 3f 00 02 6b  ; cmp w1, w2
+0048: c3 02 00 54  ; b.lo done
+004c: 00 04 00 91  ; add x0, x0, #1
+0050: 02 48 88 52  ; movz w2, #0x4240
+0054: e2 01 a0 72  ; movk w2, #0x000f, lsl #16
+0058: 3f 00 02 6b  ; cmp w1, w2
+005c: 23 02 00 54  ; b.lo done
+0060: 00 04 00 91  ; add x0, x0, #1
+0064: 02 d0 92 52  ; movz w2, #0x9680
+0068: 02 13 a0 72  ; movk w2, #0x0098, lsl #16
+006c: 3f 00 02 6b  ; cmp w1, w2
+0070: 83 01 00 54  ; b.lo done
+0074: 00 04 00 91  ; add x0, x0, #1
+0078: 02 20 9c 52  ; movz w2, #0xe100
+007c: a2 be a0 72  ; movk w2, #0x05f5, lsl #16
+0080: 3f 00 02 6b  ; cmp w1, w2
+0084: e3 00 00 54  ; b.lo done
+0088: 00 04 00 91  ; add x0, x0, #1
+008c: 02 40 99 52  ; movz w2, #0xca00
+0090: 42 73 a7 72  ; movk w2, #0x3b9a, lsl #16
+0094: 3f 00 02 6b  ; cmp w1, w2
+0098: 43 00 00 54  ; b.lo done
+009c: 00 04 00 91  ; add x0, x0, #1
+00a0: c0 03 5f d6  ; done: ret

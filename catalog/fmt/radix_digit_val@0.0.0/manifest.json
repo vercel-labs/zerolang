@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "fmt/radix_digit_val",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6a6ef994d1277ec27d2946396cd6498049a54c045e68a0cbe37ef2e5b6e44d34",
+    "intent.md": "sha256:4e03185f3102b633fec7d30116483b894bde2cfe6b9165f39b5b7d2843a43888",
+    "tests/public.json": "sha256:7a1b94ba1181efb7363b42e9e91fc24b0f4b71381bbb53a4f0ef7967d2b74a56",
+    "x86_64/code.hex": "sha256:4cd49d99b3de8b2e034d6da4a052afe7b3b03f0413f3cd8c1255d4ec3329cca2",
+    "x86_64/convention.md": "sha256:f16b9dfb6a7de6dde73856b38e0c5611b297ec975f85ebb950705675dd8b0d90",
+    "x86_64/proof-card.md": "sha256:57939e228ef1160466077b38156025a044f3a277944279fbf59e74eae0971255"
+  },
+  "bundle_digest": "sha256:19165d9914c1d48e26267ef3fbbce75090df8afa7e4a0f51926b3b69a524aaf5",
+  "tests_digest": "sha256:90a35416994b27ba8d4c33144093601122853beb33b068032aab80df293cb1fb"
+}
