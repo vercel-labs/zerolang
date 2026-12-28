@@ -66,3 +66,89 @@ test("verifyStartupEnvelope negative controls reject disallowed syscall, wrong h
   assert.equal(fall.ok, false);
   if (!fall.ok) assert.equal(fall.code, "envelope-unclosed-tail");
 });
+
+test("verifyStartupEnvelope security regressions reject movk syscall spoofing, internal-call syscall bypass, _start ret, mid-envelope leaf offset, and non-byte inputs", () => {
+  // 1. AArch64 `movz x8, #221 (execve); movk x8, #64, lsl #32; svc #0` spoofs `write` (64)
+  //    while w8 remains 221 (execve) -> MUST fail closed!
+  //    bl +0x100:          0x94000040 -> 40 00 00 94
+  //    movz x8, #221:      0xd2801ba8 -> a8 1b 80 d2
+  //    movk x8, #64, lsl #32: 0xf2c00808 -> 08 08 c0 f2
+  //    svc #0:             0xd4000001 -> 01 00 00 d4
+  //    movz x8, #94:       0xd2800bc8 -> c8 0b 80 d2
+  //    svc #0:             0xd4000001 -> 01 00 00 d4
+  const movkSpoof = verifyStartupEnvelope({
+    id: "arm64-movk-execve-spoof",
+    arch: "linux-aarch64",
+    bytes: [
+      0x40, 0x00, 0x00, 0x94,
+      0xa8, 0x1b, 0x80, 0xd2,
+      0x08, 0x08, 0xc0, 0xf2,
+      0x01, 0x00, 0x00, 0xd4,
+      0xc8, 0x0b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+    ],
+    expectedLeafRelativeOffset: 0x100,
+  });
+  assert.equal(movkSpoof.ok, false);
+  if (!movkSpoof.ok) assert.equal(movkSpoof.code, "envelope-disallowed-syscall");
+
+  // 2. Internal `call` landing directly onto `syscall` bypassing `mov eax, 231`:
+  //    00: call +0x100 (e8 fb 00 00 00) -> 5 B
+  //    05: mov eax, 59 (b8 3b 00 00 00) -> 5 B
+  //    0a: call +0x05  (e8 05 00 00 00) -> targets 0x14 (the syscall!)
+  //    0f: mov eax, 231 (b8 e7 00 00 00) -> 5 B
+  //    14: syscall (0f 05) -> 2 B
+  const internalCallBypass = verifyStartupEnvelope({
+    id: "x64-internal-call-syscall-bypass",
+    arch: "linux-x86_64",
+    bytes: [
+      0xe8, 0xfb, 0x00, 0x00, 0x00,
+      0xb8, 0x3b, 0x00, 0x00, 0x00,
+      0xe8, 0x05, 0x00, 0x00, 0x00,
+      0xb8, 0xe7, 0x00, 0x00, 0x00,
+      0x0f, 0x05,
+    ],
+    expectedLeafRelativeOffset: 0x100,
+  });
+  assert.equal(internalCallBypass.ok, false);
+  if (!internalCallBypass.ok) assert.equal(internalCallBypass.code, "envelope-disallowed-syscall");
+
+  // 3. `ret` inside `_start` startup envelope (both x86-64 and AArch64) MUST fail closed!
+  const x64Ret = verifyStartupEnvelope({
+    id: "x64-start-ret",
+    arch: "linux-x86_64",
+    bytes: [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05],
+    expectedLeafRelativeOffset: 0x100,
+  });
+  assert.equal(x64Ret.ok, false);
+  if (!x64Ret.ok) assert.equal(x64Ret.code, "envelope-indirect-transfer");
+
+  const armRet = verifyStartupEnvelope({
+    id: "arm64-start-ret",
+    arch: "linux-aarch64",
+    bytes: [0x40, 0x00, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4],
+    expectedLeafRelativeOffset: 0x100,
+  });
+  assert.equal(armRet.ok, false);
+  if (!armRet.ok) assert.equal(armRet.code, "envelope-indirect-transfer");
+
+  // 4. `expectedLeafRelativeOffset` pointing inside the envelope (mid-instruction) MUST fail closed!
+  const innerLeaf = verifyStartupEnvelope({
+    id: "mid-envelope-leaf-offset",
+    arch: "linux-x86_64",
+    bytes: [0xe8, 0xfc, 0xff, 0xff, 0xff, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05],
+    expectedLeafRelativeOffset: 1,
+  });
+  assert.equal(innerLeaf.ok, false);
+  if (!innerLeaf.ok) assert.equal(innerLeaf.code, "envelope-invalid-input");
+
+  // 5. Out-of-range byte value in `input.bytes` MUST fail closed!
+  const badByte = verifyStartupEnvelope({
+    id: "bad-byte-input",
+    arch: "linux-x86_64",
+    bytes: [0xe8, 0xfb, 0x00, 0x00, 0x100, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05],
+    expectedLeafRelativeOffset: 0x100,
+  });
+  assert.equal(badByte.ok, false);
+  if (!badByte.ok) assert.equal(badByte.code, "envelope-invalid-input");
+});

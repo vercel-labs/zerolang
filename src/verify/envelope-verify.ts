@@ -85,9 +85,19 @@ function isSyscallNumReg(arch: EnvelopeArch, reg: string): boolean {
   return reg === "x8" || reg === "w8";
 }
 
+function hasValidBytes(bytes: readonly number[]): boolean {
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Resolves a constant syscall number strictly within the current basic block
- * (stopping at any branch target label or control-transfer instruction so no
+ * (stopping at any branch/call target label or control-transfer instruction so no
  * alternate path can bypass the immediate setup).
  */
 function resolveLocalSyscallNr(
@@ -106,25 +116,57 @@ function resolveLocalSyscallNr(
     }
     if (arch === "linux-x86_64") {
       if (cur.dstReg === "rax" || cur.dstReg === "eax") {
-        if ((cur.opName === "xor" || cur.opName === "sub") && cur.srcReg === cur.dstReg) {
+        if (
+          (cur.opName === "xor" || cur.opName === "sub") &&
+          cur.srcReg === cur.dstReg &&
+          cur.memAccess.length === 0 &&
+          cur.immediate === null &&
+          !cur.conditional
+        ) {
           return 0;
         }
-        if (cur.opClass === "mov" && cur.immediate !== null && cur.memAccess.length === 0) {
+        if (
+          cur.opClass === "mov" &&
+          cur.opName === "mov" &&
+          cur.srcReg === null &&
+          cur.readsRegs.length === 0 &&
+          !cur.conditional &&
+          cur.memAccess.length === 0 &&
+          cur.immediate !== null &&
+          Number.isSafeInteger(cur.immediate) &&
+          cur.immediate >= 0
+        ) {
           return cur.immediate;
         }
         return null;
       }
-      if (cur.writesRegs.some((r) => isSyscallNumReg(arch, r))) {
+      if (
+        (cur.dstReg !== null && isSyscallNumReg(arch, cur.dstReg)) ||
+        cur.writesRegs.some((r) => isSyscallNumReg(arch, r))
+      ) {
         return null;
       }
     } else {
       if (cur.dstReg === "x8" || cur.dstReg === "w8") {
-        if (cur.opClass === "mov" && cur.immediate !== null && cur.memAccess.length === 0) {
+        if (
+          cur.opClass === "mov" &&
+          (cur.opName === "movz" || cur.opName === "mov") &&
+          cur.srcReg === null &&
+          cur.readsRegs.length === 0 &&
+          !cur.conditional &&
+          cur.memAccess.length === 0 &&
+          cur.immediate !== null &&
+          Number.isSafeInteger(cur.immediate) &&
+          cur.immediate >= 0
+        ) {
           return cur.immediate;
         }
         return null;
       }
-      if (cur.writesRegs.some((r) => isSyscallNumReg(arch, r))) {
+      if (
+        (cur.dstReg !== null && isSyscallNumReg(arch, cur.dstReg)) ||
+        cur.writesRegs.some((r) => isSyscallNumReg(arch, r))
+      ) {
         return null;
       }
     }
@@ -139,16 +181,17 @@ function resolveLocalSyscallNr(
  * Statically verifies a single startup envelope against entry-handoff and syscall safety invariants.
  */
 export function verifyStartupEnvelope(input: EnvelopeVerifyInput): EnvelopeVerifyResult {
-  const digest = Array.isArray(input.bytes) ? sha256Bytes(input.bytes) : "sha256:" + "0".repeat(64);
+  const bytesOk = Array.isArray(input.bytes) && input.bytes.length > 0 && hasValidBytes(input.bytes);
+  const digest = bytesOk ? sha256Bytes(input.bytes) : "sha256:" + "0".repeat(64);
   const execBytes = Array.isArray(input.bytes) ? input.bytes.length : 0;
 
   if (
     input.id.trim().length === 0 ||
     (input.arch !== "linux-x86_64" && input.arch !== "linux-aarch64") ||
-    !Array.isArray(input.bytes) ||
-    input.bytes.length === 0 ||
+    !bytesOk ||
     !Number.isSafeInteger(input.expectedLeafRelativeOffset) ||
-    input.expectedLeafRelativeOffset <= 0
+    input.expectedLeafRelativeOffset < input.bytes.length ||
+    (input.arch === "linux-aarch64" && input.expectedLeafRelativeOffset % 4 !== 0)
   ) {
     return {
       ok: false,
@@ -184,7 +227,10 @@ export function verifyStartupEnvelope(input: EnvelopeVerifyInput): EnvelopeVerif
   }
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
-    if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
+    if (
+      (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") &&
+      insn.branchTarget !== null
+    ) {
       branchTargets.add(insn.branchTarget);
     }
   }
@@ -211,12 +257,7 @@ export function verifyStartupEnvelope(input: EnvelopeVerifyInput): EnvelopeVerif
         message: `indirect control transfer '${insn.opName}' is forbidden in startup envelope`,
       };
     }
-    if (
-      input.arch === "linux-aarch64" &&
-      insn.opClass === "ret" &&
-      insn.srcReg !== null &&
-      insn.srcReg !== "x30"
-    ) {
+    if (insn.opClass === "ret" || insn.branchKind === "ret") {
       return {
         ok: false,
         id: input.id,
@@ -225,7 +266,7 @@ export function verifyStartupEnvelope(input: EnvelopeVerifyInput): EnvelopeVerif
         execBytes,
         code: "envelope-indirect-transfer",
         offset: insn.offset,
-        message: `non-LR return '${insn.opName} ${insn.srcReg}' is forbidden in startup envelope`,
+        message: `return instruction '${insn.opName}' is forbidden in _start startup envelope`,
       };
     }
     if (insn.branchKind === "jmp" || insn.branchKind === "jcc") {
