@@ -146,3 +146,47 @@ test("Phase 1 W1: all 4 catalog/path bundles execute their v2 public cases and m
     }
   }
 });
+
+test("path specs distinguish public answers from other offsets, lengths and flags", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-path-spec-"));
+  try {
+    for (const b of PATH_BUNDLES) {
+      const fixtures = JSON.parse(readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8")) as {
+        cases: { name: string; buffers: { path: string }; returns: Record<string, number> }[];
+      };
+      const cases = [];
+      const wanted: boolean[] = [];
+      for (const example of fixtures.cases) {
+        const [key, answer] = Object.entries(example.returns)[0]!;
+        const inputs = { path_hex: example.buffers.path, len: example.buffers.path.length / 2 };
+        const min = b.id === "path/ext_off" ? -1 : 0;
+        const max = b.id === "path/has_dotdot" ? 1 : inputs.len + 1;
+        assert.ok(answer >= min && answer <= max);
+        for (let value = min; value <= max; value++) {
+          const expected = { [key]: value === -1 ? "0xffffffffffffffff" : value };
+          cases.push({ name: example.name + "_" + value, inputs, expected });
+          wanted.push(value === answer);
+        }
+      }
+      const file = join(tmp, "cases.json");
+      writeFileSync(file, JSON.stringify({ cases }));
+      const result = runCli([
+        "--experimental=prove", "spec-eval", "--target", "linux-x86_64",
+        "--spec", join(b.dir, "spec.json"), "--contract", join(b.dir, "contract.json"), "--cases", file,
+      ]);
+      // Each batch intentionally includes wrong answers. Only a false postcondition
+      // counts as rejection, never an invalid input, evaluation error or timeout.
+      assert.equal(result.status, 1, b.id + ": " + result.stderr);
+      const report = JSON.parse(result.stdout) as { cases: { name: string; ok: boolean; code: string }[] };
+      assert.equal(report.cases.length, cases.length);
+      for (const [i, actual] of report.cases.entries()) {
+        const context = b.id + " " + actual.name;
+        assert.equal(actual.name, cases[i]!.name, context);
+        assert.equal(actual.ok, wanted[i], context);
+        assert.equal(actual.code, wanted[i] ? "ok" : "ensures-failed", context);
+      }
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
