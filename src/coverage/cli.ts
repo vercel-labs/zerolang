@@ -1860,6 +1860,8 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   let abiArg: string | null = null;
   let signatureArg: string | null = null;
   let callerStackBytes = 0;
+  let maxLeafBytes: number | null = null;
+  let elfCalls: "auto" | readonly string[] | null = null;
   let runElfMode = false;
   let elfMode: ElfMode = "strict";
   let allowSyscalls = "leaf";
@@ -1934,6 +1936,27 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
       const parsed = val !== null ? parseNonNegIntFlag(val, "--caller-stack-bytes") : null;
       if (parsed === null || parsed > 4096 || parsed % 8 !== 0) return usageErr("invalid --caller-stack-bytes value");
       callerStackBytes = parsed;
+      i += 1;
+    } else if (tok === "--max-leaf-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--max-leaf-bytes") : null;
+      if (parsed === null || parsed < 1 || parsed > 65536) {
+        return usageErr("--max-leaf-bytes must be an integer between 1 and 65536");
+      }
+      maxLeafBytes = parsed;
+      i += 1;
+    } else if (tok === "--elf-calls") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--")) return usageErr("--elf-calls requires auto or a comma-separated symbol list");
+      const trimmed = val.trim();
+      if (trimmed.length === 0) return usageErr("--elf-calls must be \"auto\" or a comma-separated list of symbol names");
+      if (trimmed === "auto") {
+        elfCalls = "auto";
+      } else {
+        const list = trimmed.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+        if (list.length === 0) return usageErr("--elf-calls must list at least one symbol name or \"auto\"");
+        elfCalls = list;
+      }
       i += 1;
     } else if (tok === "--run-elf") {
       runElfMode = true;
@@ -2105,6 +2128,12 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     allowSyscalls = syscallCheck.normalized;
   }
 
+  if (elfCalls !== null && !runElfMode && counterInputs.length === 0) {
+    return usageErr(
+      "--elf-calls requires --run-elf (or offline --merge counter files) because isolated leaf execution does not load external callees",
+    );
+  }
+
   const readRes = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
   if (readRes.ok === false) {
     if (readRes.kind === "too-large") {
@@ -2125,6 +2154,8 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
     abi: abiArg,
     signature: signatureArg,
     callerStackBytes,
+    maxLeafBytes,
+    elfCalls,
   });
   if (built.ok === false) {
     if (built.isUsage === true) return usageErr(built.message);
@@ -2331,6 +2362,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
             signatureId: built.signatureId,
             callerStackBytes: built.callerStackBytes,
             abiCtx: built.abiCtx,
+            maxLeafBytes: maxLeafBytes ?? undefined,
             u64Arg: tc.u64Arg,
           },
         });

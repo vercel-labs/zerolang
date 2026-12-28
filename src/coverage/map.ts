@@ -23,6 +23,7 @@ import {
   type ForeignAbiId,
   type ForeignSignatureId,
 } from "../foreign/abi.ts";
+import { buildPinnedElfCallTable } from "../foreign/call-table.ts";
 import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
@@ -39,6 +40,7 @@ import {
 } from "../catalog/place.ts";
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
+import type { CallContext } from "../verify/calls.ts";
 import { buildCfg } from "../verify/cfg.ts";
 import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
 import { resolveProjectRangeVa } from "../verify/elf.ts";
@@ -1097,6 +1099,8 @@ export type ForeignSymbolCoverageMapOptions = {
   abi?: string | null;
   signature?: string | null;
   callerStackBytes?: number;
+  maxLeafBytes?: number | null;
+  elfCalls?: "auto" | readonly string[] | null;
 };
 
 export type ForeignSymbolCoverageMapResult =
@@ -1174,6 +1178,18 @@ export function buildForeignSymbolCoverageMap(
     }
     profile = resolvedProfile;
   }
+  if (options.maxLeafBytes !== undefined && options.maxLeafBytes !== null) {
+    if (!Number.isSafeInteger(options.maxLeafBytes) || options.maxLeafBytes < 1 || options.maxLeafBytes > 65536) {
+      return {
+        ok: false,
+        code: "usage",
+        message: "--max-leaf-bytes must be an integer between 1 and 65536",
+        offset: null,
+        isUsage: true,
+      };
+    }
+    profile = { ...profile, maxLeafBytes: options.maxLeafBytes };
+  }
 
   const abiRes = resolveForeignAbiContext({
     abi: options.abi ?? null,
@@ -1199,10 +1215,29 @@ export function buildForeignSymbolCoverageMap(
     isPie: sym.elfType === "ET_DYN",
   };
 
+  let callCtx: CallContext | null = null;
+  if (options.elfCalls !== undefined && options.elfCalls !== null) {
+    const builtTable = buildPinnedElfCallTable(elfBytes, elf, sym, {
+      mode: options.elfCalls,
+      profile,
+      arch,
+      abiCtx: abiRes.verifyCtx,
+    });
+    if (builtTable.ok === false) {
+      return {
+        ok: false,
+        code: builtTable.code,
+        message: builtTable.message,
+        offset: null,
+      };
+    }
+    callCtx = builtTable.callCtx;
+  }
+
   const verified = verifyLeaf(
     sym.codeBytes,
     profile,
-    null,
+    callCtx,
     null,
     null,
     "bytes",

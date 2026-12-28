@@ -2982,6 +2982,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const workerOnly = args.includes("--worker-only");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
+  const maxFuncBytesArg = flagValue(args, "--max-func-bytes");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
   const recursionArg = flagValue(args, "--recursion");
@@ -3015,6 +3016,15 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     const resolved = wasmProfileById(profileArg);
     if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
+  }
+  if (maxFuncBytesArg !== null) {
+    const parsedMax = parseNonNegativeInt(maxFuncBytesArg);
+    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+      return usageError(
+        `--max-func-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxSlotBytes: parsedMax };
   }
   const isWasm64 = profile.memory.addressType === "i64";
 
@@ -3128,9 +3138,10 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
     const wasmCacheDirArg = flagValue(args, "--cache-dir");
     const wasmFull = args.indexOf("--full") >= 0;
-    const wasmVerifyCache = allowUnboundedMemory
-      ? null
-      : createVerifyCacheCapability({
+    const wasmVerifyCache =
+      allowUnboundedMemory || maxFuncBytesArg !== null
+        ? null
+        : createVerifyCacheCapability({
           command: "verify-wasm-leaf",
           full: wasmFull,
           cacheDir: wasmCacheDirArg,

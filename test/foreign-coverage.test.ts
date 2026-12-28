@@ -86,7 +86,7 @@ function buildSyntheticElf(opts: {
   const symtabSize = symCount * 24;
   const strtabSize = strtabBytes.length;
 
-  const symtabOff = 0x2000;
+  const symtabOff = codeOff + ((codeLen + 0xfff) & ~0xfff);
   const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
   const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
   const shnum = 4; // NULL, .text, .symtab, .strtab
@@ -797,5 +797,91 @@ test("security regression: --run-elf coverage refuses exec p_memsz > p_filesz ze
     assert.ok(padJson.coverage, padRes.stdout);
     const tailHits = padJson.coverage.insns.filter(([off]) => off >= 0x200);
     assert.equal(tailHits.length, 0, "intra-page zero-fill past p_filesz must record 0 coverage hits");
+  });
+});
+
+test("CLI: coverage --elf supports --max-leaf-bytes and --elf-calls with fail-closed bounds", () => {
+  withTempDir((dir: string) => {
+    // Build a minimal x86-64 ELF with a >4 KiB leaf symbol (`big_leaf`: 4200 NOPs + xor eax,eax; ret)
+    // and verify buildForeignSymbolCoverageMap respects default cap vs --max-leaf-bytes, plus CLI usage bounds.
+    const bigBytes: number[] = [];
+    for (let i = 0; i < 4200; i++) bigBytes.push(0x90);
+    bigBytes.push(0x31, 0xc0, 0xc3);
+    const bigElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "big_leaf", bytes: bigBytes },
+        // caller_fn (14 bytes, padded to 16 by buildSyntheticElf): sub rsp, 8; call +7 (helper_zero at +16); add rsp, 8; ret
+        { name: "caller_fn", bytes: [0x48, 0x83, 0xec, 0x08, 0xe8, 0x07, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3] },
+        { name: "helper_zero", bytes: [0x31, 0xc0, 0xc3] },
+      ],
+    });
+    const bigPath = join(dir, "big.elf");
+    writeFileSync(bigPath, bigElf);
+
+    // Default cap (4096) refuses 4203-byte symbol with capacity-overflow.
+    const defRes = buildForeignSymbolCoverageMap(bigElf, {
+      symbol: "big_leaf",
+      abi: "sysv",
+      signature: "buf-len-to-u64",
+      profile: "zerolang-func-v2",
+    });
+    assert.equal(defRes.ok, false);
+    if (!defRes.ok) assert.equal(defRes.code, "capacity-overflow");
+
+    // Raised maxLeafBytes=8192 verifies and maps cleanly.
+    const raisedRes = buildForeignSymbolCoverageMap(bigElf, {
+      symbol: "big_leaf",
+      abi: "sysv",
+      signature: "buf-len-to-u64",
+      profile: "zerolang-func-v2",
+      maxLeafBytes: 8192,
+    });
+    assert.equal(raisedRes.ok, true, raisedRes.ok ? "" : raisedRes.message);
+
+    // --elf-calls auto resolves internal helper_zero callee cleanly.
+    const callNoOpt = buildForeignSymbolCoverageMap(bigElf, {
+      symbol: "caller_fn",
+      abi: "sysv",
+      signature: "buf-len-to-u64",
+      profile: "zerolang-func-v2",
+    });
+    assert.equal(callNoOpt.ok, false);
+    const callAuto = buildForeignSymbolCoverageMap(bigElf, {
+      symbol: "caller_fn",
+      abi: "sysv",
+      signature: "buf-len-to-u64",
+      profile: "zerolang-func-v2",
+      elfCalls: "auto",
+    });
+    assert.equal(callAuto.ok, true, callAuto.ok ? "" : callAuto.message);
+
+    // CLI rejects out-of-range --max-leaf-bytes, empty --elf-calls, and --elf-calls in isolated leaf mode with exit 2.
+    assert.equal(runCli(["coverage", "--elf", bigPath, "--symbol", "big_leaf", "--max-leaf-bytes", "999999"]).status, 2);
+    assert.equal(runCli(["coverage", "--elf", bigPath, "--symbol", "big_leaf", "--elf-calls", ""]).status, 2);
+    assert.equal(
+      runCli(["coverage", "--elf", bigPath, "--symbol", "caller_fn", "--elf-calls", "auto", "--stdin-hex", ""]).status,
+      2,
+    );
+
+    // Live leaf collection with --max-leaf-bytes 8192 succeeds end-to-end on Linux x86-64.
+    if (process.platform === "linux" && process.arch === "x64") {
+      const liveBig = runCli([
+        "coverage",
+        "--elf", bigPath,
+        "--symbol", "big_leaf",
+        "--abi", "sysv",
+        "--signature", "buf-len-to-u64",
+        "--profile", "zerolang-func-v2",
+        "--max-leaf-bytes", "8192",
+        "--stdin-hex", "",
+        "--allow-no-namespaces",
+        "--format", "json",
+      ]);
+      assert.equal(liveBig.status, 0, liveBig.stderr + liveBig.stdout);
+      const liveJson = JSON.parse(liveBig.stdout) as { ok: boolean; summary: { instructions: { covered: number; total: number } } };
+      assert.equal(liveJson.ok, true);
+      assert.equal(liveJson.summary.instructions.covered, liveJson.summary.instructions.total);
+    }
   });
 });
