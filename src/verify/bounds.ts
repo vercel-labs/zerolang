@@ -1828,7 +1828,10 @@ function verifyStructureCore(
           }
           continue;
         }
-        if (access.base === null) {
+        // Scaled-index-only LEA (`lea rdx, [rdi*8 + disp]`) performs pure integer arithmetic
+        // without dereferencing memory or materializing an absolute address; only base-less
+        // AND index-less LEA (`lea rax, [disp32]`) is absolute addressing.
+        if (access.base === null && access.index === null) {
           leaProblem = "absolute addressing is not part of the leaf contract";
           break;
         }

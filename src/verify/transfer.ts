@@ -2012,6 +2012,17 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
               );
             }
           }
+        } else if (access.base === null && access.index !== null) {
+          // Scaled-index-only LEA (`lea dst, [index * scale + disp]`): pure integer arithmetic.
+          const index = getReg(state, access.index);
+          if (isInt(index) && (access.scale === 1 || access.scale === 2 || access.scale === 4 || access.scale === 8)) {
+            const lo = index.lo * access.scale + access.disp;
+            const hi = index.hi * access.scale + access.disp;
+            if (Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && lo >= 0 && hi <= MAX_TRACKED) {
+              const scaledAlign = index.align * access.scale;
+              value = intVal(lo, hi, null, null, gcdAlign(scaledAlign, access.disp));
+            }
+          }
         }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
