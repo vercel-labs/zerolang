@@ -1,0 +1,31 @@
+; sh/var_name_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = name, rsi = len -> rax = 1 if valid POSIX §3.235 shell variable name ([A-Za-z_][A-Za-z0-9_]*), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 3f          ; jz fail
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 5f          ; cmp al, 0x5f
+000a: 74 0a          ; je start_ok
+000c: 83 c8 20       ; or eax, 0x20
+000f: 83 e8 61       ; sub eax, 0x61
+0012: 3c 19          ; cmp al, 25
+0014: 77 2e          ; ja fail
+0016: 31 c9          ; start_ok: xor ecx, ecx
+0018: ff c1          ; inc ecx
+001a: 48 39 f1       ; loop: cmp rcx, rsi
+001d: 73 1f          ; jae ok
+001f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0023: 3c 5f          ; cmp al, 0x5f
+0025: 74 12          ; je next
+0027: 8d 50 d0       ; lea edx, [rax - 0x30]
+002a: 83 fa 09       ; cmp edx, 9
+002d: 76 0a          ; jbe next
+002f: 83 c8 20       ; or eax, 0x20
+0032: 83 e8 61       ; sub eax, 0x61
+0035: 3c 19          ; cmp al, 25
+0037: 77 0b          ; ja fail
+0039: 48 ff c1       ; next: inc rcx
+003c: eb dc          ; jmp loop
+003e: b8 01 00 00 00 ; ok: mov eax, 1
+0043: c3             ; ret
+0044: 31 c0          ; fail: xor eax, eax
+0046: c3             ; ret

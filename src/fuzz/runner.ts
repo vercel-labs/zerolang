@@ -49,6 +49,15 @@ import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 
+export type FuzzOracle = {
+  /** Every string in this list must appear in stdout on clean exits. */
+  assertStdoutContains?: readonly string[];
+  /** No string in this list may appear in stdout on clean exits. */
+  assertStdoutNotContains?: readonly string[];
+  /** Expected exit code (0..255) on clean exits, or null to allow any exit code. */
+  assertExit?: number | null;
+};
+
 export type FuzzOptions = {
   /** The whole program, as read from disk. */
   elf: Uint8Array;
@@ -98,6 +107,8 @@ export type FuzzOptions = {
   collectNativeCoverage?: boolean;
   /** Optional callback after each main iteration finishes with its outcome string and optional native coverage. */
   onCaseComplete?: ((outcome: string, nativeCoverage?: GuestCoverage) => void) | null;
+  /** Optional stdout/exit-code invariant assertions; any violation on a clean exit is recorded and shrunk as a crash. */
+  oracle?: FuzzOracle | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -448,6 +459,38 @@ export function evaluateFuzzVerdict(
   return { ok: true, code: "fuzzed", message: null };
 }
 
+function checkFuzzOracle(run: GuestRun, oracle: FuzzOracle | null | undefined): string | null {
+  if (oracle === undefined || oracle === null) return null;
+  if (run.outcome !== "exited") return null;
+  if (oracle.assertExit !== undefined && oracle.assertExit !== null && run.exit !== oracle.assertExit) {
+    return "oracle-exit:" + String(run.exit) + "!=" + String(oracle.assertExit);
+  }
+  const hasContains = oracle.assertStdoutContains !== undefined && oracle.assertStdoutContains.length > 0;
+  const hasNotContains = oracle.assertStdoutNotContains !== undefined && oracle.assertStdoutNotContains.length > 0;
+  if (!hasContains && !hasNotContains) return null;
+  const stdoutText = Buffer.from(run.stdout, "hex").toString("utf8");
+  if (hasNotContains && oracle.assertStdoutNotContains !== undefined) {
+    for (let i = 0; i < oracle.assertStdoutNotContains.length; i++) {
+      const forbidden = oracle.assertStdoutNotContains[i] as string;
+      if (stdoutText.indexOf(forbidden) >= 0) {
+        return "oracle-stdout-forbidden:" + String(i);
+      }
+    }
+    if (run.stdoutTruncated) {
+      return "oracle-stdout-truncated";
+    }
+  }
+  if (hasContains && oracle.assertStdoutContains !== undefined) {
+    for (let i = 0; i < oracle.assertStdoutContains.length; i++) {
+      const required = oracle.assertStdoutContains[i] as string;
+      if (stdoutText.indexOf(required) < 0) {
+        return run.stdoutTruncated ? "oracle-stdout-truncated" : "oracle-stdout-missing:" + String(i);
+      }
+    }
+  }
+  return null;
+}
+
 export function runFuzz(options: FuzzOptions): FuzzResult {
   const map: ByteSourceMap | null = options.sourceMap;
   const rng: Rng = createRng(options.seed);
@@ -501,11 +544,13 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
-      if (outcome !== "fault") {
+      const oracleViolation: string | null = outcome === "fault" ? null : checkFuzzOracle(found.run, options.oracle);
+      if (outcome !== "fault" && oracleViolation === null) {
         continue;
       }
 
-      const key: string = faultKey(found.run, found.faultClass, found.offset);
+      const effectiveFaultClass: string | null = oracleViolation !== null ? oracleViolation : found.faultClass;
+      const key: string = oracleViolation !== null ? oracleViolation : faultKey(found.run, found.faultClass, found.offset);
       const already: number | undefined = seen.get(key);
       if (already !== undefined) {
         const fault: FuzzFault = faults[already] as FuzzFault;
@@ -525,10 +570,12 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
             return false;
           }
           const again: Case = describe(attempt.reply, map);
-          if (again.run.outcome !== "fault") {
+          const againOracle = again.run.outcome === "fault" ? null : checkFuzzOracle(again.run, options.oracle);
+          if (again.run.outcome !== "fault" && againOracle === null) {
             return false;
           }
-          if (faultKey(again.run, again.faultClass, again.offset) === key) {
+          const againKey = againOracle !== null ? againOracle : faultKey(again.run, again.faultClass, again.offset);
+          if (againKey === key) {
             chosenArgv = attempt.argv;
             return true;
           }
@@ -541,7 +588,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       const entry: FuzzFault = {
         signal: found.run.signal ?? 0,
         signalName: found.run.signalName,
-        faultClass: found.faultClass,
+        faultClass: effectiveFaultClass,
         faultRegion: regionName(found.faultRegion),
         offset: found.offset,
         rip: found.run.fault === null ? "" : found.run.fault.rip,

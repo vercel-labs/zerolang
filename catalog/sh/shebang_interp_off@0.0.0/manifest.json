@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sh/shebang_interp_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:973fe1e1480479825dcb5c73baac12baedbf6e5a485775dc0b532733a603f84e",
+    "intent.md": "sha256:48c5d3f525254d2523bbd24b5828618eebd5ee4fb3c229fa77b5e3a757af566c",
+    "tests/public.json": "sha256:86ea04e8f678526ab9dba04f0f8e911b80e8f4098d58da5f0cd301467d2ed18c",
+    "x86_64/code.hex": "sha256:3ece3a0d9b9be97928409800c1a34018b5efbbb2fa7bd33d146b5e7f735880c8",
+    "x86_64/convention.md": "sha256:3fc5c02ea0978f7c60ee4198bec852fc75f7c9137a366a9892f368fcf2b8ff0a",
+    "x86_64/proof-card.md": "sha256:0165447c29ad8b7b82cd19689ccb7f87c9aad89a985ece44edbb66a578dbe493"
+  },
+  "bundle_digest": "sha256:d0935e99f10b36ac83c1ed721d33c3acc8734356c286b0d1b89daf6406d6e76d",
+  "tests_digest": "sha256:d97d307be2ecdfa8136d6b8d5a32fcfe893b32f09d29ee83c3226ebb559f76ee"
+}

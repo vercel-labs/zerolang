@@ -5434,6 +5434,19 @@ function traceElfCommand(args: Args): number {
     stdinBytes = buf;
   }
 
+  const stackBytesRaw = flagValue(args, "stack-bytes");
+  let stackBytes: number | undefined = undefined;
+  if (stackBytesRaw !== null) {
+    if (!/^[0-9]+$/.test(stackBytesRaw)) {
+      return usageError("trace-elf --stack-bytes must be an integer between 16384 and 67108864");
+    }
+    const parsed = Number(stackBytesRaw);
+    if (!Number.isSafeInteger(parsed) || parsed < 16384 || parsed > 67108864) {
+      return usageError("trace-elf --stack-bytes must be an integer between 16384 and 67108864");
+    }
+    stackBytes = parsed;
+  }
+
   const elfModeRaw = flagValue(args, "elf-mode");
   let elfMode: "strict" | "static-pie" | "dynamic-pie" | undefined = undefined;
   if (elfModeRaw !== null) {
@@ -5460,6 +5473,7 @@ function traceElfCommand(args: Args): number {
     maxSteps,
     peeks: flagValues(args, "peek"),
     stackWords,
+    stackBytes,
     timeoutMs,
     cpuMs,
     rssBytes,

@@ -1,0 +1,21 @@
+; sh/single_quote_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '\'' in POSIX §2.2.2 single-quoted string (no backslash escaping), or -1
+0000: 48 83 fe 02 ; cmp rsi, 2
+0004: 72 20       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 3c 27       ; cmp al, 0x27
+000b: 75 19       ; jne fail
+000d: 31 c9       ; xor ecx, ecx
+000f: ff c1       ; inc ecx
+0011: 48 39 f1    ; loop: cmp rcx, rsi
+0014: 73 10       ; jae fail
+0016: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+001a: 3c 27       ; cmp al, 0x27
+001c: 74 05       ; je done
+001e: 48 ff c1    ; inc rcx
+0021: eb ee       ; jmp loop
+0023: 89 c8       ; done: mov eax, ecx
+0025: c3          ; ret
+0026: 31 c0       ; fail: xor eax, eax
+0028: 48 ff c8    ; dec rax
+002b: c3          ; ret

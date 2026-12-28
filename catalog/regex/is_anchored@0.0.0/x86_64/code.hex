@@ -1,0 +1,33 @@
+; regex/is_anchored (linux-x86_64, zerolang-leaf-v1)
+; rdi = pat, rsi = len -> rax = 2-bit anchor mask (bit 0 = leading '^', bit 1 = unescaped trailing '$', 0..3)
+0000: 31 c0             ; xor eax, eax
+0002: 48 85 f6          ; test rsi, rsi
+0005: 74 4b             ; jz ret_early
+0007: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+000a: 83 f9 5e          ; cmp ecx, 0x5e
+000d: 75 02             ; jne init
+000f: ff c0             ; inc eax
+0011: 31 c9             ; init: xor ecx, ecx
+0013: 31 d2             ; xor edx, edx
+0015: 45 31 c0          ; xor r8d, r8d
+0018: 48 39 f1          ; loop: cmp rcx, rsi
+001b: 73 2f             ; jae finish
+001d: 44 0f b6 0c 0f    ; movzx r9d, byte ptr [rdi + rcx]
+0022: 41 83 f9 5c       ; cmp r9d, 0x5c
+0026: 75 08             ; jne not_bs
+0028: 83 f2 01          ; xor edx, 1
+002b: 45 31 c0          ; xor r8d, r8d
+002e: eb 17             ; jmp next
+0030: 41 83 f9 24       ; not_bs: cmp r9d, 0x24
+0034: 75 0c             ; jne clear_both
+0036: 85 d2             ; test edx, edx
+0038: 75 08             ; jnz clear_both
+003a: 41 b8 02 00 00 00 ; mov r8d, 2
+0040: eb 05             ; jmp next
+0042: 31 d2             ; clear_both: xor edx, edx
+0044: 45 31 c0          ; xor r8d, r8d
+0047: 48 ff c1          ; next: inc rcx
+004a: eb cc             ; jmp loop
+004c: 44 09 c0          ; finish: or eax, r8d
+004f: 83 e0 03          ; and eax, 3
+0052: c3                ; ret_early: ret
