@@ -1,0 +1,11 @@
+; grpc/status_retryable (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if transient retryable gRPC status code (4=DEADLINE_EXCEEDED, 8=RESOURCE_EXHAUSTED, 10=ABORTED, 14=UNAVAILABLE), else 0
+0000: 83 ff 10       ; cmp edi, 16
+0003: 77 0d          ; ja ret0
+0005: 89 f9          ; mov ecx, edi
+0007: b8 10 45 00 00 ; mov eax, 0x4510
+000c: d3 e8          ; shr eax, cl
+000e: 83 e0 01       ; and eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret

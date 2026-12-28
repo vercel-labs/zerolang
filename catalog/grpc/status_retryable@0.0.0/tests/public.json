@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ok_0",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "retryable": 0
+      }
+    },
+    {
+      "name": "deadline_4",
+      "params": {
+        "code": 4
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "resource_exhausted_8",
+      "params": {
+        "code": 8
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "aborted_10",
+      "params": {
+        "code": 10
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "internal_13",
+      "params": {
+        "code": 13
+      },
+      "returns": {
+        "retryable": 0
+      }
+    },
+    {
+      "name": "unavailable_14",
+      "params": {
+        "code": 14
+      },
+      "returns": {
+        "retryable": 1
+      }
+    },
+    {
+      "name": "invalid_17",
+      "params": {
+        "code": 17
+      },
+      "returns": {
+        "retryable": 0
+      }
+    }
+  ]
+}

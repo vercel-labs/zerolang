@@ -1,0 +1,8 @@
+; grpc-arm64/status_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = 1 if standard gRPC status code (0=OK .. 16=UNAUTHENTICATED), else 0
+0000: 1f 40 00 71  ; cmp w0, #16
+0004: 68 00 00 54  ; b.hi ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret

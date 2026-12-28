@@ -1,0 +1,55 @@
+; grpc/status_to_http (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = canonical HTTP status code (200..504) for gRPC status code (unknown -> 500)
+0000: ba 90 01 00 00 ; mov edx, 400
+0005: 85 ff          ; test edi, edi
+0007: 74 45          ; jz r200
+0009: 83 ff 01       ; cmp edi, 1
+000c: 74 46          ; je r499
+000e: 83 ff 03       ; cmp edi, 3
+0011: 74 45          ; je r400
+0013: 83 ff 09       ; cmp edi, 9
+0016: 74 40          ; je r400
+0018: 83 ff 0b       ; cmp edi, 11
+001b: 74 3b          ; je r400
+001d: 83 ff 04       ; cmp edi, 4
+0020: 74 39          ; je r504
+0022: 83 ff 05       ; cmp edi, 5
+0025: 74 38          ; je r404
+0027: 83 ff 06       ; cmp edi, 6
+002a: 74 37          ; je r409
+002c: 83 ff 0a       ; cmp edi, 10
+002f: 74 32          ; je r409
+0031: 83 ff 07       ; cmp edi, 7
+0034: 74 31          ; je r403
+0036: 83 ff 08       ; cmp edi, 8
+0039: 74 30          ; je r429
+003b: 83 ff 0c       ; cmp edi, 12
+003e: 74 2f          ; je r501
+0040: 83 ff 0e       ; cmp edi, 14
+0043: 74 2e          ; je r503
+0045: 83 ff 10       ; cmp edi, 16
+0048: 74 2d          ; je r401
+004a: 8d 42 64       ; lea eax, [rdx + 100]
+004d: c3             ; ret
+004e: b8 c8 00 00 00 ; r200: mov eax, 200
+0053: c3             ; ret
+0054: 8d 42 63       ; r499: lea eax, [rdx + 99]
+0057: c3             ; ret
+0058: 89 d0          ; r400: mov eax, edx
+005a: c3             ; ret
+005b: 8d 42 68       ; r504: lea eax, [rdx + 104]
+005e: c3             ; ret
+005f: 8d 42 04       ; r404: lea eax, [rdx + 4]
+0062: c3             ; ret
+0063: 8d 42 09       ; r409: lea eax, [rdx + 9]
+0066: c3             ; ret
+0067: 8d 42 03       ; r403: lea eax, [rdx + 3]
+006a: c3             ; ret
+006b: 8d 42 1d       ; r429: lea eax, [rdx + 29]
+006e: c3             ; ret
+006f: 8d 42 65       ; r501: lea eax, [rdx + 101]
+0072: c3             ; ret
+0073: 8d 42 67       ; r503: lea eax, [rdx + 103]
+0076: c3             ; ret
+0077: 8d 42 01       ; r401: lea eax, [rdx + 1]
+007a: c3             ; ret

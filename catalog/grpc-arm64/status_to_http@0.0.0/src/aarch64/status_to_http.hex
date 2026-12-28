@@ -1,0 +1,54 @@
+; grpc-arm64/status_to_http (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = canonical HTTP status code (200..504) for gRPC status code (unknown -> 500)
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: a0 03 00 54  ; b.eq r200
+0008: 1f 04 00 71  ; cmp w0, #1
+000c: a0 03 00 54  ; b.eq r499
+0010: 1f 0c 00 71  ; cmp w0, #3
+0014: a0 03 00 54  ; b.eq r400
+0018: 1f 24 00 71  ; cmp w0, #9
+001c: 60 03 00 54  ; b.eq r400
+0020: 1f 2c 00 71  ; cmp w0, #11
+0024: 20 03 00 54  ; b.eq r400
+0028: 1f 10 00 71  ; cmp w0, #4
+002c: 20 03 00 54  ; b.eq r504
+0030: 1f 14 00 71  ; cmp w0, #5
+0034: 20 03 00 54  ; b.eq r404
+0038: 1f 18 00 71  ; cmp w0, #6
+003c: 20 03 00 54  ; b.eq r409
+0040: 1f 28 00 71  ; cmp w0, #10
+0044: e0 02 00 54  ; b.eq r409
+0048: 1f 1c 00 71  ; cmp w0, #7
+004c: e0 02 00 54  ; b.eq r403
+0050: 1f 20 00 71  ; cmp w0, #8
+0054: e0 02 00 54  ; b.eq r429
+0058: 1f 30 00 71  ; cmp w0, #12
+005c: e0 02 00 54  ; b.eq r501
+0060: 1f 38 00 71  ; cmp w0, #14
+0064: e0 02 00 54  ; b.eq r503
+0068: 1f 40 00 71  ; cmp w0, #16
+006c: e0 02 00 54  ; b.eq r401
+0070: 80 3e 80 d2  ; movz x0, #500
+0074: c0 03 5f d6  ; ret
+0078: 00 19 80 d2  ; r200: movz x0, #200
+007c: c0 03 5f d6  ; ret
+0080: 60 3e 80 d2  ; r499: movz x0, #499
+0084: c0 03 5f d6  ; ret
+0088: 00 32 80 d2  ; r400: movz x0, #400
+008c: c0 03 5f d6  ; ret
+0090: 00 3f 80 d2  ; r504: movz x0, #504
+0094: c0 03 5f d6  ; ret
+0098: 80 32 80 d2  ; r404: movz x0, #404
+009c: c0 03 5f d6  ; ret
+00a0: 20 33 80 d2  ; r409: movz x0, #409
+00a4: c0 03 5f d6  ; ret
+00a8: 60 32 80 d2  ; r403: movz x0, #403
+00ac: c0 03 5f d6  ; ret
+00b0: a0 35 80 d2  ; r429: movz x0, #429
+00b4: c0 03 5f d6  ; ret
+00b8: a0 3e 80 d2  ; r501: movz x0, #501
+00bc: c0 03 5f d6  ; ret
+00c0: e0 3e 80 d2  ; r503: movz x0, #503
+00c4: c0 03 5f d6  ; ret
+00c8: 20 32 80 d2  ; r401: movz x0, #401
+00cc: c0 03 5f d6  ; ret

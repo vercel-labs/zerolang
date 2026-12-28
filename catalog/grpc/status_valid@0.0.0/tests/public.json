@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ok_0",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "unavailable_14",
+      "params": {
+        "code": 14
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "unauthenticated_16",
+      "params": {
+        "code": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "invalid_17",
+      "params": {
+        "code": 17
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

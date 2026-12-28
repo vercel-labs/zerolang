@@ -1,0 +1,9 @@
+; grpc/is_compressed_flag (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 0 (uncompressed) or 1 (compressed) for valid gRPC frame flag, else -1
+0000: 83 ff 01 ; cmp edi, 1
+0003: 77 03    ; ja fail
+0005: 89 f8    ; mov eax, edi
+0007: c3       ; ret
+0008: 31 c0    ; fail: xor eax, eax
+000a: 48 ff c8 ; dec rax
+000d: c3       ; ret

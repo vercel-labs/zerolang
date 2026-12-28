@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "uncompressed_0",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "flag": 0
+      }
+    },
+    {
+      "name": "compressed_1",
+      "params": {
+        "b0": 1
+      },
+      "returns": {
+        "flag": 1
+      }
+    },
+    {
+      "name": "reserved_2",
+      "params": {
+        "b0": 2
+      },
+      "returns": {
+        "flag": -1
+      }
+    },
+    {
+      "name": "grpc_web_trailer_0x80_rejected",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "flag": -1
+      }
+    }
+  ]
+}

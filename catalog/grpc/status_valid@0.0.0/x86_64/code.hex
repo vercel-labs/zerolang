@@ -1,0 +1,8 @@
+; grpc/status_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if standard gRPC status code (0=OK .. 16=UNAUTHENTICATED), else 0
+0000: 83 ff 10       ; cmp edi, 16
+0003: 77 06          ; ja ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret
