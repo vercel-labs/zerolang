@@ -1,0 +1,20 @@
+; gql-arm64/comment_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte length of GraphQL §2.1.4 '#...' comment excluding CR/LF, or 0 if not starting with '#'
+0000: 01 02 00 b4  ; cbz x1, ret0
+0004: 03 00 40 39  ; ldrb w3, [x0, #0]
+0008: 7f 8c 00 71  ; cmp w3, #0x23
+000c: a1 01 00 54  ; b.ne ret0
+0010: 22 00 80 d2  ; movz x2, #1
+0014: 5f 00 01 eb  ; loop: cmp x2, x1
+0018: 02 01 00 54  ; b.hs done
+001c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0020: 7f 28 00 71  ; cmp w3, #0x0a
+0024: a0 00 00 54  ; b.eq done
+0028: 7f 34 00 71  ; cmp w3, #0x0d
+002c: 60 00 00 54  ; b.eq done
+0030: 42 04 00 91  ; add x2, x2, #1
+0034: f8 ff ff 17  ; b loop
+0038: e0 03 02 aa  ; done: mov x0, x2
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; ret0: movz x0, #0
+0044: c0 03 5f d6  ; ret

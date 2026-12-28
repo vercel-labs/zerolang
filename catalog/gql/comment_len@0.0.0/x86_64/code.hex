@@ -1,0 +1,22 @@
+; gql/comment_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of GraphQL §2.1.4 '#...' comment excluding CR/LF, or 0 if not starting with '#'
+0000: 48 85 f6    ; test rsi, rsi
+0003: 74 25       ; jz ret0
+0005: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0008: 3c 23       ; cmp al, 0x23
+000a: 75 1e       ; jne ret0
+000c: 31 c9       ; xor ecx, ecx
+000e: ff c1       ; inc ecx
+0010: 48 39 f1    ; loop: cmp rcx, rsi
+0013: 73 11       ; jae done
+0015: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0019: 3c 0a       ; cmp al, 0x0a
+001b: 74 09       ; je done
+001d: 3c 0d       ; cmp al, 0x0d
+001f: 74 05       ; je done
+0021: 48 ff c1    ; inc rcx
+0024: eb ea       ; jmp loop
+0026: 48 89 c8    ; done: mov rax, rcx
+0029: c3          ; ret
+002a: 31 c0       ; ret0: xor eax, eax
+002c: c3          ; ret

@@ -1,0 +1,20 @@
+; gql/skip_ignored (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of first byte not in GraphQL §2.1.7 whitespace/comma (SP, HTAB, LF, CR, ',')
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; loop: cmp rcx, rsi
+0005: 73 1d       ; jae done
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20       ; cmp al, 0x20
+000d: 74 10       ; je next
+000f: 3c 2c       ; cmp al, 0x2c
+0011: 74 0c       ; je next
+0013: 3c 09       ; cmp al, 0x09
+0015: 74 08       ; je next
+0017: 3c 0a       ; cmp al, 0x0a
+0019: 74 04       ; je next
+001b: 3c 0d       ; cmp al, 0x0d
+001d: 75 05       ; jne done
+001f: 48 ff c1    ; next: inc rcx
+0022: eb de       ; jmp loop
+0024: 48 89 c8    ; done: mov rax, rcx
+0027: c3          ; ret

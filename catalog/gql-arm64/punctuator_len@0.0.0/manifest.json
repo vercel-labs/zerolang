@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "gql-arm64/punctuator_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d17d9a47c40372e66d100acfa1d7239388b100726505f24686ef765d7fe71c63",
+    "aarch64/proof-card.md": "sha256:2f01cd71ed8d75659dd2c9231d9c38fdd3e111560047239b9dc96257fb94ccd6",
+    "contract.json": "sha256:f4e8b07d3fbe9f665e3d12a57f2178aae9bcbe26943d8be72dc3d59bcde6f876",
+    "intent.md": "sha256:b580c23e49750d5ed1e147ea772a13ef95dfa6031eb2ce8df8f9244c5999526b",
+    "src/aarch64/punctuator_len.hex": "sha256:baf7458e11ac71d4dbc469a2c43eaea17b6e9c6315186e59820248e5296744e6",
+    "tests/public.json": "sha256:151c4c189e150e118784b99e7a002b1483a62621c85397d03410dc87da9a4dbf"
+  },
+  "bundle_digest": "sha256:e06fa2c2a04a504bd21dcaede5d36167dade63d8391d223ad0b1f39b0d7144d4",
+  "tests_digest": "sha256:290d623c42b40564d3899df55e98f4973820181e9718519cf1671219ec0a3eaa"
+}

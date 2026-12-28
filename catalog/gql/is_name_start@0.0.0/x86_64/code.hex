@@ -1,0 +1,13 @@
+; gql/is_name_start (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if GraphQL §2.1.9 NameStart ([A-Za-z_]), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 c8 20       ; or eax, 0x20
+0005: 83 e8 61       ; sub eax, 0x61
+0008: 3c 19          ; cmp al, 25
+000a: 76 08          ; jbe ret1
+000c: 83 ff 5f       ; cmp edi, 0x5f
+000f: 74 03          ; je ret1
+0011: 31 c0          ; xor eax, eax
+0013: c3             ; ret
+0014: b8 01 00 00 00 ; ret1: mov eax, 1
+0019: c3             ; ret
