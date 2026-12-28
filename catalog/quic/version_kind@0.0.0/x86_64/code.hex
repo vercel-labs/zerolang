@@ -1,0 +1,22 @@
+; quic/version_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = QUIC Long Header version (len >= 6, bit7 set): 1=VN(0), 2=v1(1), 3=v2(0x6b3343cf), else 0
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 20          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: a9 80 00 00 00 ; test eax, 0x80
+000e: 74 16          ; je ret0
+0010: 8b 47 01       ; mov eax, dword ptr [rdi + 1]
+0013: 83 f8 00       ; cmp eax, 0
+0016: 74 11          ; je ret1
+0018: 3d 00 00 00 01 ; cmp eax, 0x01000000
+001d: 74 10          ; je ret2
+001f: 3d 6b 33 43 cf ; cmp eax, 0xcf43336b
+0024: 74 0f          ; je ret3
+0026: 31 c0          ; ret0: xor eax, eax
+0028: c3             ; ret
+0029: b8 01 00 00 00 ; ret1: mov eax, 1
+002e: c3             ; ret
+002f: b8 02 00 00 00 ; ret2: mov eax, 2
+0034: c3             ; ret
+0035: b8 03 00 00 00 ; ret3: mov eax, 3
+003a: c3             ; ret

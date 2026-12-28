@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "quic/is_short_hdr",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:312906bb0cadc149323a355943e34fec3a714f0ed420271e7c5955f9e988070b",
+    "intent.md": "sha256:cd1923f97da6394f2afa9090b31f26b15e28c79f3252f657324d6554746d3474",
+    "tests/public.json": "sha256:1a11efb1652c62f6e6fa1cf0bd8152162a09d68d0fca7f86ab57ef7d646ae0f8",
+    "x86_64/code.hex": "sha256:8826e5875ac7109d0cf4c134abb9a7f2da5e62c2e4d90344a3c899cf78c357c1",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:4794176ad0245d11efba81872542bacd57e35df4372362ba441d231e824f7ac3"
+  },
+  "bundle_digest": "sha256:325a9bfda64c7f72fef730ef2abf16a4a13de28ec4303e77de25d49738773fce",
+  "tests_digest": "sha256:43001a800b25a14aed64c3888c98144ad690500898898170a9f6fab662fe51fc"
+}

@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vn_pkt",
+      "buffers": {
+        "buf": "800000000008"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "quic_v1",
+      "buffers": {
+        "buf": "c00000000108"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "quic_v2",
+      "buffers": {
+        "buf": "d06b3343cf08"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "short_hdr_ignored",
+      "buffers": {
+        "buf": "400000000108"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "draft_v29",
+      "buffers": {
+        "buf": "c0ff00001d08"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_5b",
+      "buffers": {
+        "buf": "c000000001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

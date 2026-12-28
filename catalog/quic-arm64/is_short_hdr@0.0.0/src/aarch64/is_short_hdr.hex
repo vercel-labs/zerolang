@@ -1,0 +1,9 @@
+; quic-arm64/is_short_hdr (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 1 if RFC 9000 §17.3 QUIC Short 1-RTT Header ((b0 & 0xc0) == 0x40), else 0
+0000: 01 04 1a 12  ; and w1, w0, #0xc0
+0004: 3f 00 01 71  ; cmp w1, #0x40
+0008: 61 00 00 54  ; b.ne ret0
+000c: 20 00 80 d2  ; movz x0, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret
