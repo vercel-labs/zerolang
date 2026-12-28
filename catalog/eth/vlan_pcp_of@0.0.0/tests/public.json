@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pcp_0",
+      "params": {
+        "tci": 4095
+      },
+      "returns": {
+        "pcp": 0
+      }
+    },
+    {
+      "name": "pcp_3",
+      "params": {
+        "tci": 24676
+      },
+      "returns": {
+        "pcp": 3
+      }
+    },
+    {
+      "name": "pcp_5",
+      "params": {
+        "tci": 40961
+      },
+      "returns": {
+        "pcp": 5
+      }
+    },
+    {
+      "name": "pcp_7",
+      "params": {
+        "tci": 65535
+      },
+      "returns": {
+        "pcp": 7
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+; eth-arm64/frame_ethertype_be (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = big-endian u16 Ethernet II EtherType (>= 0x0600) at buf[12..14] if len >= 14, else -1
+0000: 3f 38 00 f1  ; cmp x1, #14
+0004: e3 00 00 54  ; b.lo fail
+0008: 02 30 40 39  ; ldrb w2, [x0, #12]
+000c: 03 34 40 39  ; ldrb w3, [x0, #13]
+0010: 60 20 02 0b  ; add w0, w3, w2, lsl #8
+0014: 1f 00 18 71  ; cmp w0, #0x600
+0018: 43 00 00 54  ; b.lo fail
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 92  ; fail: movn x0, #0
+0024: c0 03 5f d6  ; ret

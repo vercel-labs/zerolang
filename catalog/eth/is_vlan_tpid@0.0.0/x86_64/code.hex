@@ -1,0 +1,10 @@
+; eth/is_vlan_tpid (linux-x86_64, zerolang-leaf-v1)
+; rdi = et (0..65535) -> rax = 1 if IEEE 802.1Q (0x8100) or 802.1ad (0x88a8) VLAN TPID, else 0
+0000: 81 ff 00 81 00 00 ; cmp edi, 0x8100
+0006: 74 08             ; je ret1
+0008: 81 ff a8 88 00 00 ; cmp edi, 0x88a8
+000e: 75 06             ; jne ret0
+0010: b8 01 00 00 00    ; ret1: mov eax, 1
+0015: c3                ; ret
+0016: 31 c0             ; ret0: xor eax, eax
+0018: c3                ; ret
