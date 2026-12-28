@@ -20,15 +20,46 @@ export type X64RangeInsn = {
   offset: number;
   length: number;
   kind: X64RangeKind;
-  /** Absolute target for a relative call/jmp/jcc, else null. */
+  /** Target for a relative call/jmp/jcc, relative to `bytes` (add the range start), else null. */
   target: number | null;
   /** Register name for an indirect jump/call, else null. */
   reg: string | null;
+  /** Displacement of a memory operand based on r15, when the instruction has one. */
+  r15Disp: number | null;
+  /** Displacement of a memory operand based on r11, when the instruction has one. */
+  r11Disp: number | null;
+  /** Post-immediate (`immediateU32`), when the instruction carries one that fits 32 bits. */
+  imm32: number | null;
 };
+
+function baseDisp(insn: DecodedInsn, base: string): number | null {
+  for (const mem of insn.memAccess) {
+    if (mem.base === base && typeof mem.disp === "number") return mem.disp;
+  }
+  return null;
+}
 
 export type X64RangeDecode =
   | { ok: true; insns: X64RangeInsn[] }
   | { ok: false; code: string; offset: number; message: string };
+
+function operands(insn: DecodedInsn): { r15Disp: number | null; r11Disp: number | null; imm32: number | null } {
+  // `immediateU32` is set only where the decoder classifies an unsigned fit; the plain immediate
+  // covers the rest, so read both and keep a value that fits 32 bits either way.
+  const candidates = [insn.immediateU32, insn.immediate];
+  let imm: number | null = null;
+  for (const value of candidates) {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
+      imm = value;
+      break;
+    }
+  }
+  return {
+    r15Disp: baseDisp(insn, "r15"),
+    r11Disp: baseDisp(insn, "r11"),
+    imm32: imm,
+  };
+}
 
 function classify(insn: DecodedInsn): { kind: X64RangeKind; target: number | null; reg: string | null } {
   const branchKind = insn.branchKind;
@@ -100,7 +131,8 @@ export function decodeX64Range(
       };
     }
     const { kind, target, reg } = classify(insn);
-    insns.push({ offset, length: insn.length, kind, target, reg });
+    const { r15Disp, r11Disp, imm32 } = operands(insn);
+    insns.push({ offset, length: insn.length, kind, target, reg, r15Disp, r11Disp, imm32 });
     offset += insn.length;
   }
   return { ok: true, insns };
