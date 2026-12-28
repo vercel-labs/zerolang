@@ -631,6 +631,34 @@ function evalSpan(expr: SpanExpr, state: FlowState, arch: ArchDescriptor = DEFAU
   return { lo: a.lo * b.lo, hi, maxMinusLen: rel };
 }
 
+function evalConstSpan(expr: SpanExpr): SpanBounds | null {
+  if (expr.op === "const") {
+    return { lo: expr.value, hi: expr.value, maxMinusLen: null };
+  }
+  if (expr.op === "param") {
+    return null;
+  }
+  const a = evalConstSpan(expr.a);
+  const b = evalConstSpan(expr.b);
+  if (a === null || b === null) {
+    return null;
+  }
+  if (expr.op === "add") {
+    const hi = a.hi + b.hi;
+    if (hi > MAX_TRACKED) return null;
+    return { lo: a.lo + b.lo, hi, maxMinusLen: null };
+  }
+  if (expr.op === "sub") {
+    const lo = a.lo - b.hi;
+    const hi = a.hi - b.lo;
+    if (lo < 0 || hi < lo) return null;
+    return { lo, hi, maxMinusLen: null };
+  }
+  const hi = a.hi * b.hi;
+  if (hi > MAX_TRACKED) return null;
+  return { lo: a.lo * b.lo, hi, maxMinusLen: null };
+}
+
 function paramRegsForBase(callerContract: RoutineContract, base: string): string[] {
   const hash = base.indexOf("#");
   if (hash >= 0) {
@@ -724,13 +752,20 @@ function hasProvenRodataNulWithinPathMax(
   return false;
 }
 
-function isVerifiedWorkerEntry(
+type ResolvedWorkerEntry =
+  | { readonly kind: "ok"; readonly target: CallTarget; readonly workerProfile: LeafProfile }
+  | { readonly kind: "missing" }
+  | { readonly kind: "ambiguous" };
+
+function resolveVerifiedWorkerEntry(
   workerVa: number,
   cloneTargetRangeId: string,
   profile: LeafProfile,
   callCtx: CallContext | null,
-): boolean {
-  if (callCtx === null) return false;
+): ResolvedWorkerEntry {
+  if (callCtx === null) return { kind: "missing" };
+  let matched: CallTarget | null = null;
+  let matchedProfile: LeafProfile | null = null;
   for (let i = 0; i < callCtx.targets.length; i++) {
     const wt = callCtx.targets[i]!;
     if (wt.rangeId === cloneTargetRangeId) continue;
@@ -746,9 +781,21 @@ function isVerifiedWorkerEntry(
     if (wt.contract.verification_mode === "audited_syscall_primitive") continue;
     if (!profileAdmits(profile.id, wt.contract.isa_profile)) continue;
     if (profile.allowedSideEffects.indexOf(wt.contract.memory.side_effect_class) < 0) continue;
-    return true;
+    const wp =
+      profile.target === "linux-aarch64"
+        ? arm64ProfileById(wt.contract.isa_profile)
+        : profileById(wt.contract.isa_profile);
+    if (wp === null) continue;
+    if (matched !== null) {
+      return { kind: "ambiguous" };
+    }
+    matched = wt;
+    matchedProfile = wp;
   }
-  return false;
+  if (matched === null || matchedProfile === null) {
+    return { kind: "missing" };
+  }
+  return { kind: "ok", target: matched, workerProfile: matchedProfile };
 }
 
 function applyContractCall(
@@ -977,6 +1024,12 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
+      // `syscall:clone` passes its 64-bit `arg` word opaquely into the spawned worker's first
+      // ABI register (`rdi`/`x0`). A caller passing a proven pointer for a pointer-parameter
+      // worker is validated against the worker's declared parameter contract in step 3b below.
+      if (contract.memory.side_effect_class === "syscall:clone" && param.name === "arg" && isPtr(val)) {
+        continue;
+      }
       // Call-site range must fit the exact width-clamped range under which the callee was proved
       // in `contractEntryState` (never allowing e.g. 300 into a u8-proved [0, 255] callee).
       const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile);
@@ -1224,7 +1277,8 @@ function applyContractCall(
     ptrSpans.set(param.reg, span);
   }
 
-  // 3b. Thread spawn (`syscall:clone`) requires every worker entrypoint to be a verified routine entry VA.
+  // 3b. Thread spawn (`syscall:clone`) requires every worker entrypoint to be a verified routine
+  //     entry VA AND requires the spawned `arg` to satisfy the worker's declared parameter contract.
   if (contract.memory.side_effect_class === "syscall:clone") {
     const workerParam = contract.abi.params.find((p) => p.name === "worker") ?? null;
     if (workerParam === null) {
@@ -1239,6 +1293,22 @@ function applyContractCall(
           "declared 'worker' parameter in syscall:clone contract",
           "no 'worker' parameter declared",
           "declare the worker entrypoint parameter as 'worker' and pass a verified routine entry VA",
+        ),
+      };
+    }
+    const argParam = contract.abi.params.find((p) => p.name === "arg") ?? null;
+    if (argParam === null) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-violation",
+          insn,
+          "worker arg verification",
+          `${label} to ${contract.id}@${contract.version}: syscall:clone contract must declare an 'arg' parameter`,
+          target,
+          "declared 'arg' parameter in syscall:clone contract",
+          "no 'arg' parameter declared",
+          "declare the worker argument parameter as 'arg' in the syscall:clone contract",
         ),
       };
     }
@@ -1259,20 +1329,361 @@ function applyContractCall(
       };
     }
     const workerVa = workerVal.lo;
-    if (!isVerifiedWorkerEntry(workerVa, target.rangeId, profile, callSiteEnv !== null ? callSiteEnv.callCtx : null)) {
+    const resolvedWorker = resolveVerifiedWorkerEntry(
+      workerVa,
+      target.rangeId,
+      profile,
+      callSiteEnv !== null ? callSiteEnv.callCtx : null,
+    );
+    if (resolvedWorker.kind !== "ok") {
+      const reason =
+        resolvedWorker.kind === "ambiguous"
+          ? `worker entrypoint 0x${workerVa.toString(16)} matches multiple registered targets`
+          : `worker entrypoint 0x${workerVa.toString(16)} is not a verified routine entry VA`;
       return {
         ok: false,
         violation: badCall(
           "contract-precondition-failed",
           insn,
           "worker entry verification",
-          `${label} to ${contract.id}@${contract.version}: worker entrypoint 0x${workerVa.toString(16)} is not a verified routine entry VA`,
+          `${label} to ${contract.id}@${contract.version}: ${reason}`,
           target,
-          `${workerParam.reg}: entry VA of a verified routine in the call-target table`,
-          `${workerParam.reg}: 0x${workerVa.toString(16)} (unverified)`,
-          `register and verify the worker routine in the call-target table and pass its exact allowed entry VA in ${workerParam.reg}`,
+          `${workerParam.reg}: unique entry VA of a verified routine in the call-target table`,
+          `${workerParam.reg}: 0x${workerVa.toString(16)} (${resolvedWorker.kind})`,
+          `register and verify a unique worker routine in the call-target table and pass its exact allowed entry VA in ${workerParam.reg}`,
         ),
       };
+    }
+    const workerTarget = resolvedWorker.target;
+    const workerContract = workerTarget.contract;
+    const workerProfile = resolvedWorker.workerProfile;
+    const workerLabel = `${workerContract.id}@${workerContract.version}`;
+
+    const shadowedWorkerParam = findShadowedParamRegister(workerContract);
+    if (shadowedWorkerParam !== null) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-violation",
+          insn,
+          "worker parameter naming",
+          `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} has parameter "${shadowedWorkerParam.paramName}" (${shadowedWorkerParam.paramReg}) shadowing a register name`,
+          workerTarget,
+          "worker parameter names distinct from architectural register names",
+          `parameter "${shadowedWorkerParam.paramName}" on ${shadowedWorkerParam.paramReg}`,
+          `rename parameter "${shadowedWorkerParam.paramName}" in ${workerLabel} contract.json`,
+        ),
+      };
+    }
+    if (workerContract.memory.disjoint_pairs.length > 0) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "worker parameter preconditions",
+          `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} declares disjoint_pairs, which cannot be satisfied by single-argument thread spawn`,
+          workerTarget,
+          "worker contract with no disjoint_pairs",
+          `disjoint_pairs count=${String(workerContract.memory.disjoint_pairs.length)}`,
+          "spawn a worker routine that accepts at most one argument and has no disjoint_pairs",
+        ),
+      };
+    }
+
+    const stackParam = contract.abi.params.find((p) => p.name === "stack_bytes") ?? null;
+    if (stackParam !== null) {
+      const stackVal = state.regs[archGprIndex(arch, stackParam.reg)] as RegVal;
+      if (!isInt(stackVal) || workerContract.abi.stack_bytes > stackVal.lo) {
+        return {
+          ok: false,
+          violation: badCall(
+            "stack-imbalance",
+            insn,
+            "worker stack budget",
+            `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} requires ${String(workerContract.abi.stack_bytes)} stack bytes, exceeding spawn ${stackParam.reg} lower bound`,
+            workerTarget,
+            `${stackParam.reg} >= ${String(workerContract.abi.stack_bytes)}`,
+            `${stackParam.reg}: ${describeRegVal(stackVal)}, worker stack_bytes=${String(workerContract.abi.stack_bytes)}`,
+            `pass a stack_bytes value in ${stackParam.reg} at least as large as ${workerLabel}'s declared stack_bytes`,
+          ),
+        };
+      }
+    }
+
+    const workerArgReg = arch.id === "linux-aarch64" ? "x0" : "rdi";
+    const argVal = state.regs[archGprIndex(arch, argParam.reg)] as RegVal;
+
+    if (workerContract.abi.params.length > 1) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "worker parameter preconditions",
+          `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} declares ${String(workerContract.abi.params.length)} parameters, but thread spawn only populates ${workerArgReg}`,
+          workerTarget,
+          `worker taking 0 or 1 parameter in ${workerArgReg}`,
+          `worker declares ${String(workerContract.abi.params.length)} parameters`,
+          `spawn a worker routine that accepts at most one parameter in ${workerArgReg}`,
+        ),
+      };
+    }
+
+    if (workerContract.abi.params.length === 1) {
+      const wParam = workerContract.abi.params[0]!;
+      if (wParam.reg !== workerArgReg) {
+        return {
+          ok: false,
+          violation: badCall(
+            "contract-precondition-failed",
+            insn,
+            "worker parameter preconditions",
+            `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} expects parameter ${wParam.name} in ${wParam.reg}, but thread spawn passes arg in ${workerArgReg}`,
+            workerTarget,
+            `worker parameter in ${workerArgReg}`,
+            `worker parameter ${wParam.name} in ${wParam.reg}`,
+            `declare the worker's single parameter in ${workerArgReg}`,
+          ),
+        };
+      }
+      if (wParam.kind === "f32" || wParam.kind === "f64" || wParam.kind === "vec4f") {
+        return {
+          ok: false,
+          violation: badCall(
+            "contract-precondition-failed",
+            insn,
+            "worker parameter preconditions",
+            `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} takes ${wParam.kind} parameter ${wParam.name}, which thread spawn cannot pass via ${workerArgReg}`,
+            workerTarget,
+            `GPR int or ptr parameter in ${workerArgReg}`,
+            `${wParam.kind} parameter ${wParam.name}`,
+            `pass scalar/pointer arguments via ${workerArgReg} instead of a ${wParam.kind} register`,
+          ),
+        };
+      }
+      if (wParam.kind === "int") {
+        const wCalleeClamped = intParamClampedMax(wParam.width, wParam.max, workerProfile);
+        const wCallerClamped = intParamClampedMax(wParam.width, wParam.max, profile);
+        const wCalleeMax = wCalleeClamped === null ? UNTRACKABLE_LIMIT : wCalleeClamped;
+        const wCallerMax = wCallerClamped === null ? UNTRACKABLE_LIMIT : wCallerClamped;
+        const wMaxAllowed = wCalleeMax < wCallerMax ? wCalleeMax : wCallerMax;
+        const wMaxLabel = wMaxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(wMaxAllowed);
+        let wLo: number;
+        let wHi: number;
+        if (isInt(argVal)) {
+          wLo = argVal.lo;
+          wHi = argVal.hi;
+        } else if (
+          wParam.signed &&
+          isSInt(argVal) &&
+          (wParam.width === 64
+            ? argVal.width === 64
+            : wParam.width === 32 &&
+              (argVal.width === 32 || (argVal.width === 64 && argVal.lo >= -2147483648 && argVal.hi <= 2147483647)))
+        ) {
+          wLo = argVal.lo;
+          wHi = argVal.hi;
+        } else {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "worker parameter preconditions",
+              `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) does not satisfy integer parameter ${wParam.name} (${wParam.reg}) of worker ${workerLabel}`,
+              workerTarget,
+              `${argParam.reg} -> ${wParam.reg} (${wParam.name}): int [${String(wParam.min)}, ${wMaxLabel}]`,
+              `${argParam.reg}: ${describeRegVal(argVal)}`,
+              `pass an integer proven within [${String(wParam.min)}, ${wMaxLabel}] in ${argParam.reg}`,
+            ),
+          };
+        }
+        if (wLo < wParam.min || wHi > wMaxAllowed) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "worker parameter preconditions",
+              `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) range [${String(wLo)}, ${String(wHi)}] exceeds worker ${workerLabel} parameter ${wParam.name} [${String(wParam.min)}, ${String(wMaxAllowed)}]`,
+              workerTarget,
+              `${argParam.reg} -> ${wParam.reg} (${wParam.name}): int [${String(wParam.min)}, ${wMaxLabel}]`,
+              `${argParam.reg}: int [${String(wLo)}, ${String(wHi)}]`,
+              `guard ${argParam.reg} within [${String(wParam.min)}, ${wMaxLabel}] before spawning ${workerLabel}`,
+            ),
+          };
+        }
+      } else if (wParam.kind === "ptr" || wParam.kind === "struct_ptr") {
+        if (!isPtr(argVal)) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "worker parameter preconditions",
+              `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) is not a proven pointer for worker ${workerLabel} pointer parameter ${wParam.name} (${wParam.reg})`,
+              workerTarget,
+              `${argParam.reg} -> ${wParam.reg} (${wParam.name}): ptr in regions=[${wParam.regions.join(",")}] access=${wParam.access}`,
+              `${argParam.reg}: ${describeRegVal(argVal)}`,
+              `pass a proven non-stack pointer into [${wParam.regions.join(", ")}] in ${argParam.reg} instead of a scalar address`,
+            ),
+          };
+        }
+        if (argVal.nullable && !wParam.nullable) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "worker parameter preconditions",
+              `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) may be null for non-null worker ${workerLabel} parameter ${wParam.name} (${wParam.reg})`,
+              workerTarget,
+              `${argParam.reg} -> ${wParam.reg} (${wParam.name}): non-null ptr`,
+              `${argParam.reg}: ${describeRegVal(argVal)}`,
+              `guard ${argParam.reg} for null before spawning ${workerLabel}`,
+            ),
+          };
+        }
+        const wSpan = evalConstSpan(wParam.span_bytes);
+        if (wSpan === null) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "worker parameter preconditions",
+              `${label} to ${contract.id}@${contract.version}: span_bytes for worker ${workerLabel} pointer parameter ${wParam.name} (${wParam.reg}) cannot be bounded without extra parameter registers`,
+              workerTarget,
+              `constant-bounded span_bytes for ${wParam.reg} (${wParam.name})`,
+              `${argParam.reg}: ${describeRegVal(argVal)}; span expression depends on unpassed register`,
+              `declare a constant span_bytes on worker ${workerLabel}'s single pointer parameter ${wParam.name}`,
+            ),
+          };
+        }
+        const wCandidateBases = ptrBases(argVal);
+        for (let bi = 0; bi < wCandidateBases.length; bi++) {
+          const candidateBase = wCandidateBases[bi] as string;
+          const logicalBase = regionLogicalId(candidateBase);
+          if (logicalBase === "stack") {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) points to caller stack frame, which does not outlive spawned worker ${workerLabel}`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): non-stack pointer in [${wParam.regions.join(",")}]`,
+                `${argParam.reg}: region="stack"`,
+                `pass a shared non-stack buffer pointer (not a caller stack slot) in ${argParam.reg}`,
+              ),
+            };
+          }
+          if ((wParam.regions as readonly string[]).indexOf(logicalBase) < 0) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) points to "${logicalBase}", which is not in worker ${workerLabel} allowed regions [${wParam.regions.join(",")}]`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}) in regions=[${wParam.regions.join(",")}]`,
+                `${argParam.reg}: region="${logicalBase}"`,
+                `pass a pointer into one of [${wParam.regions.join(", ")}] in ${argParam.reg}`,
+              ),
+            };
+          }
+          if (wParam.access !== "read" && !regionWritable(state, candidateBase)) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: worker ${workerLabel} parameter ${wParam.name} (${wParam.reg}) requires ${wParam.access} access, but region "${logicalBase}" is read-only`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): writable region (${wParam.access})`,
+                `${argParam.reg}: read-only region "${logicalBase}"`,
+                `pass a writable non-stack buffer in ${argParam.reg} instead of read-only "${logicalBase}"`,
+              ),
+            };
+          }
+          const rawBaseAlign = regionBaseAlign(state, candidateBase);
+          const baseAlign = argVal.align !== undefined && argVal.align < rawBaseAlign ? argVal.align : rawBaseAlign;
+          if (
+            wParam.align > 1 &&
+            (wParam.align > baseAlign || argVal.offLo !== argVal.offHi || argVal.offLo % wParam.align !== 0)
+          ) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) is not proven ${String(wParam.align)}-byte aligned for worker ${workerLabel} parameter ${wParam.name}`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): align >= ${String(wParam.align)} with offset % ${String(wParam.align)} == 0`,
+                `${argParam.reg}: region="${logicalBase}" align=${String(baseAlign)} off=[${String(argVal.offLo)}, ${String(argVal.offHi)}]`,
+                `pass a ${String(wParam.align)}-byte aligned pointer at a multiple-of-${String(wParam.align)} offset in ${argParam.reg}`,
+              ),
+            };
+          }
+          const region = regionLength(state, candidateBase, arch);
+          if (region === null) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) points to region "${logicalBase}" with no declared span for worker ${workerLabel}`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): region with proven byte span`,
+                `${argParam.reg}: region="${logicalBase}" has no declared span`,
+                `pass a pointer into a bounded non-stack region in ${argParam.reg}`,
+              ),
+            };
+          }
+          if (argVal.offLo < 0 || argVal.offHi + wSpan.hi > region.lenHi) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) span [${String(argVal.offLo)}, ${String(argVal.offHi + wSpan.hi)}) can exceed region "${logicalBase}" capacity (${String(region.lenHi)}) for worker ${workerLabel}`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): span inside [0, ${String(region.lenHi)})`,
+                `${argParam.reg}: span [${String(argVal.offLo)}, ${String(argVal.offHi + wSpan.hi)}) in region "${logicalBase}" (cap ${String(region.lenHi)})`,
+                `pass a buffer of at least ${String(wSpan.hi)} bytes in ${argParam.reg}`,
+              ),
+            };
+          }
+          const unitScale = region.scale === 1 && region.bias === 0;
+          const guardedByLenLo = argVal.offHi + wSpan.hi <= region.lenLo;
+          const guardedBySpanRel =
+            region.related && unitScale && argVal.offLo === 0 && argVal.offHi === 0 && wSpan.maxMinusLen !== null && wSpan.maxMinusLen <= 0;
+          const guardedByPtrRel =
+            region.related && unitScale && argVal.maxOffMinusLen !== null && wSpan.lo === wSpan.hi && argVal.maxOffMinusLen + wSpan.hi <= 0;
+          if (wSpan.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "worker parameter preconditions",
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) span is not proven inside region "${logicalBase}" length for worker ${workerLabel}`,
+                workerTarget,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): offset + ${String(wSpan.hi)} <= runtime length of "${logicalBase}"`,
+                `${argParam.reg}: off=[${String(argVal.offLo)}, ${String(argVal.offHi)}], span=${String(wSpan.hi)}, region lenLo=${String(region.lenLo)}`,
+                `guard offset + ${String(wSpan.hi)} <= runtime length of "${logicalBase}" before spawning ${workerLabel}`,
+              ),
+            };
+          }
+        }
+      }
     }
   }
 
