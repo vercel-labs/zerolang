@@ -41,6 +41,11 @@ import {
   type ElfMode,
   type GuestLimits,
 } from "../host/guest-exec.ts";
+import {
+  MAX_DEBUG_STEPS,
+  runGuestDebug,
+  type GuestDebugBreakpoint,
+} from "../host/guest-debug.ts";
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
@@ -67,9 +72,11 @@ import {
 import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
 import {
+  buildForeignDecodedCoverageMap,
   buildForeignSymbolCoverageMap,
   buildProjectCoverageMap,
   buildWasmCoverageMap,
+  MAX_FOREIGN_DECODED_SYMBOLS,
 } from "./map.ts";
 import { parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { mergeCovRawFiles } from "./merge.ts";
@@ -1862,8 +1869,15 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   let callerStackBytes = 0;
   let maxLeafBytes: number | null = null;
   let elfCalls: "auto" | readonly string[] | null = null;
+  let unverified = false;
+  let matchArg: string | null = null;
+  let maxSymbols: number | null = null;
+  let stepFromArg: string | null = null;
+  let maxSteps = 8192;
   let runElfMode = false;
+  let elfModeGiven = false;
   let elfMode: ElfMode = "strict";
+  let allowSyscallsGiven = false;
   let allowSyscalls = "leaf";
   let rssBytes: number | null = null;
   let maxVirtualBytes: number | undefined = undefined;
@@ -1958,14 +1972,47 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
         elfCalls = list;
       }
       i += 1;
+    } else if (tok === "--unverified") {
+      unverified = true;
+    } else if (tok === "--match") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--") || val.length === 0 || val.length > 4096) {
+        return usageErr("--match requires a non-empty substring");
+      }
+      matchArg = val;
+      i += 1;
+    } else if (tok === "--max-symbols") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--max-symbols") : null;
+      if (parsed === null || parsed < 1 || parsed > MAX_FOREIGN_DECODED_SYMBOLS) {
+        return usageErr(`--max-symbols must be an integer between 1 and ${String(MAX_FOREIGN_DECODED_SYMBOLS)}`);
+      }
+      maxSymbols = parsed;
+      i += 1;
+    } else if (tok === "--step-from") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("--") || val.length === 0 || val.length > 4096) {
+        return usageErr("--step-from requires sym:<name>, 0x<va>, or entry");
+      }
+      stepFromArg = val;
+      i += 1;
+    } else if (tok === "--max-steps") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsed = val !== null ? parseNonNegIntFlag(val, "--max-steps") : null;
+      if (parsed === null || parsed < 1 || parsed > MAX_DEBUG_STEPS) {
+        return usageErr(`--max-steps must be an integer between 1 and ${String(MAX_DEBUG_STEPS)}`);
+      }
+      maxSteps = parsed;
+      i += 1;
     } else if (tok === "--run-elf") {
       runElfMode = true;
     } else if (tok === "--elf-mode") {
       const val = i < args.length ? (args[i] as string) : null;
-      if (val !== "strict" && val !== "static-pie") {
-        return usageErr("--elf-mode must be strict or static-pie");
+      if (val !== "strict" && val !== "static-pie" && val !== "dynamic-pie") {
+        return usageErr("--elf-mode must be strict, static-pie, or dynamic-pie");
       }
       elfMode = val;
+      elfModeGiven = true;
       i += 1;
     } else if (tok === "--allow-syscalls") {
       const val = i < args.length ? (args[i] as string) : null;
@@ -1973,6 +2020,7 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
         return usageErr("--allow-syscalls requires a value");
       }
       allowSyscalls = val;
+      allowSyscallsGiven = true;
       i += 1;
     } else if (tok === "--rss-bytes") {
       const val = i < args.length ? (args[i] as string) : null;
@@ -2104,9 +2152,6 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   if (elfPath === null || !isValidPathToken(elfPath)) {
     return usageErr("foreign ELF coverage requires --elf <path>");
   }
-  if (symbolName === null || symbolName.length === 0 || symbolName.length > 4096 || symbolName.indexOf("\0") >= 0) {
-    return usageErr("foreign ELF coverage requires --symbol <name> (whole foreign binaries are never verified)");
-  }
   if (casesPath !== null && !isValidPathToken(casesPath)) return usageErr("invalid --cases path");
   if (coverageDir !== null && !isValidPathToken(coverageDir)) return usageErr("invalid --coverage-dir path");
   if (outputPath !== null && !isValidPathToken(outputPath)) return usageErr("invalid --out path");
@@ -2116,6 +2161,398 @@ function runForeignElfCoverageCommand(args: readonly string[], reportOnly: boole
   }
   if (reportOnly && counterInputs.length === 0) {
     return usageErr("coverage report --elf requires --counters <file-or-dir>");
+  }
+
+  if (unverified) {
+    if (requireSealed) {
+      return refuse(
+        "cov-unverified-cannot-seal",
+        "unverified foreign ELF coverage cannot satisfy --require-sealed",
+      );
+    }
+    if (elfCalls !== null) {
+      return usageErr("--elf-calls is only supported for verified symbol coverage");
+    }
+    if (symbolName !== null && matchArg !== null) {
+      return usageErr("--symbol and --match cannot be combined");
+    }
+    if (symbolName !== null && (symbolName.length === 0 || symbolName.length > 4096 || symbolName.indexOf("\0") >= 0)) {
+      return usageErr("invalid --symbol value");
+    }
+    const effectiveRunElf = runElfMode || symbolName === null || elfModeGiven || stepFromArg !== null;
+    if (effectiveRunElf && u64ArgCases.length > 0) {
+      return usageErr("--u64-arg cannot be combined with whole-ELF --unverified coverage");
+    }
+
+    const readUnv = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+    if (readUnv.ok === false) {
+      if (readUnv.kind === "too-large") {
+        return refuse(
+          "elf-too-large",
+          elfPath + " is " + String(readUnv.size) + " bytes, past the " + String(MAX_FOREIGN_ELF_BYTES) + "-byte limit",
+        );
+      }
+      return usageErr(readUnv.detail);
+    }
+
+    const decodedBuilt = buildForeignDecodedCoverageMap(readUnv.bytes, {
+      symbol: symbolName,
+      symbolVa,
+      match: matchArg,
+      maxSymbols,
+      maxLeafBytes,
+      label: symbolName !== null ? elfPath + "#" + symbolName : elfPath,
+      target: targetArg,
+    });
+    if (decodedBuilt.ok === false) {
+      if (decodedBuilt.isUsage === true) return usageErr(decodedBuilt.message);
+      return refuse(decodedBuilt.code, decodedBuilt.message);
+    }
+
+    const unvMap = decodedBuilt.map;
+    const unvThresholds: GateThresholds = {
+      minBytesBp,
+      minInsnsBp,
+      minBranchesBp,
+      minRoutinesBp,
+      minLinesBp,
+      maxExcludedBp: 0,
+    };
+    const unvGateActive = hasAnyMinThreshold(unvThresholds);
+
+    let unvCovFiles: CovRawFile[] = [];
+    if (counterInputs.length > 0) {
+      const expanded = expandCounterPaths(counterInputs);
+      if (expanded.ok === false) return refuse(expanded.code, expanded.message);
+      if (expanded.files.length === 0) return refuse("cov-merge-empty", "no counter files found");
+      for (let k = 0; k < expanded.files.length; k++) {
+        const fpath = expanded.files[k] as string;
+        const ftext = readBoundedRegularFile(fpath);
+        if (ftext.ok === false) return refuse(ftext.code, ftext.message);
+        const parsed = parseCovRawJson(ftext.text, unvMap);
+        if (parsed.ok === false) return refuse(parsed.code, fpath + ": " + parsed.message);
+        unvCovFiles.push(parsed.file);
+      }
+    } else {
+      const acc = new CoverageAccumulator(unvMap);
+      const limits: GuestLimits = {
+        timeoutMs: DEFAULT_LIMITS.timeoutMs,
+        cpuMs: DEFAULT_LIMITS.cpuMs,
+        rssBytes: rssBytes !== null ? rssBytes : DEFAULT_LIMITS.rssBytes,
+        stdoutCap: DEFAULT_LIMITS.stdoutCap,
+        stderrCap: DEFAULT_LIMITS.stderrCap,
+      };
+      const maxInputBytes = effectiveRunElf ? MAX_FOREIGN_COV_RUN_ELF_STDIN : 4096;
+      const cases: ForeignCoverageCase[] = [];
+      if (casesPath !== null) {
+        const rawCases = readBoundedRegularFile(casesPath);
+        if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
+        const parsedCases = parseForeignCasesJson(rawCases.text, maxInputBytes);
+        if (parsedCases.ok === false) return usageErr(parsedCases.message);
+        for (let k = 0; k < parsedCases.cases.length; k++) {
+          const c = parsedCases.cases[k]!;
+          if (effectiveRunElf && c.u64Arg !== undefined) {
+            return usageErr(c.name + ": u64_arg cannot be used with whole-ELF coverage");
+          }
+          cases.push(c);
+        }
+      }
+      for (let k = 0; k < stdinHexCases.length; k++) {
+        const buf = stdinHexCases[k]!;
+        if (buf.length > maxInputBytes) {
+          return usageErr(`--stdin-hex (${String(buf.length)} bytes) exceeds ${String(maxInputBytes)}-byte limit`);
+        }
+        cases.push({ name: "stdin_" + String(k), stdin: buf });
+      }
+      for (let k = 0; k < u64ArgCases.length; k++) {
+        cases.push({ name: "u64_" + String(k), stdin: new Uint8Array(0), u64Arg: u64ArgCases[k]! });
+      }
+      if (cases.length > MAX_FOREIGN_COV_CASES) {
+        return usageErr(`total case count (${String(cases.length)}) exceeds ${String(MAX_FOREIGN_COV_CASES)}-case limit`);
+      }
+      let totalStdinBytes = 0;
+      for (let k = 0; k < cases.length; k++) {
+        totalStdinBytes += cases[k]!.stdin.length;
+        if (totalStdinBytes > MAX_FOREIGN_COV_TOTAL_STDIN_BYTES) {
+          return usageErr(`aggregate stdin across cases exceeds ${String(MAX_FOREIGN_COV_TOTAL_STDIN_BYTES)}-byte limit`);
+        }
+      }
+      if (cases.length === 0) {
+        cases.push({ name: "default_0", stdin: new Uint8Array(0) });
+      }
+
+      const expectedCases = cases.length;
+      let completedCases = 0;
+      let allCasesPassed = true;
+      let truncated = false;
+      const useArm64Emu = isArm64EmuBackend(decodedBuilt.target);
+      let backendName = "";
+
+      if (effectiveRunElf) {
+        const effectiveElfMode: ElfMode = elfModeGiven
+          ? elfMode
+          : decodedBuilt.hasInterp
+            ? "dynamic-pie"
+            : decodedBuilt.elfType === "ET_DYN"
+              ? "static-pie"
+              : "strict";
+        const effectiveAllowSyscalls = allowSyscallsGiven
+          ? allowSyscalls
+          : effectiveElfMode === "dynamic-pie"
+            ? "runtime-libc"
+            : "elf-static";
+
+        let stepFromVa: number = decodedBuilt.entry;
+        if (stepFromArg !== null) {
+          if (stepFromArg === "entry") {
+            stepFromVa = decodedBuilt.entry;
+          } else if (stepFromArg.startsWith("sym:")) {
+            const wantSym = stepFromArg.slice(4);
+            const hits = decodedBuilt.symbolsByName.get(wantSym) ?? [];
+            let foundVa: number | null = null;
+            for (let j = 0; j < hits.length; j++) {
+              const h = hits[j]!;
+              if (h.executable && h.size > 0) {
+                foundVa = h.vaddr;
+                break;
+              }
+            }
+            if (foundVa === null) {
+              return refuse("elf-symbol-not-found", `--step-from symbol "${wantSym}" not found in ELF symbol table`);
+            }
+            stepFromVa = foundVa;
+          } else {
+            const parsedVa = parseAddressInt(stepFromArg);
+            if (parsedVa === null) {
+              return usageErr(`invalid --step-from "${stepFromArg}" (expected sym:<name>, 0x<va>, or entry)`);
+            }
+            stepFromVa = parsedVa;
+          }
+        } else if (decodedBuilt.resolvedSymbol !== null) {
+          stepFromVa = decodedBuilt.resolvedSymbol.vaddr;
+        } else {
+          const mainHits = matchArg === null ? (decodedBuilt.symbolsByName.get("main") ?? []) : [];
+          let mainVa: number | null = null;
+          for (let j = 0; j < mainHits.length; j++) {
+            const h = mainHits[j]!;
+            if (h.executable && h.size > 0) {
+              mainVa = h.vaddr;
+              break;
+            }
+          }
+          if (mainVa !== null) {
+            stepFromVa = mainVa;
+          } else if (matchArg !== null && decodedBuilt.routinesMeta.length > 0) {
+            stepFromVa = decodedBuilt.routinesMeta[0]!.vaddr;
+          }
+        }
+
+        const stepFrom: GuestDebugBreakpoint = { kind: "va", addr: stepFromVa };
+        backendName = useArm64Emu ? "arm64-emu-foreign-debug" : "guest-debug-foreign-elf";
+
+        for (let k = 0; k < cases.length; k++) {
+          const tc = cases[k]!;
+          acc.beginCase();
+          const dbg = runGuestDebug({
+            elf: readUnv.bytes,
+            elfMode: effectiveElfMode,
+            argv: argvList,
+            stdin: tc.stdin,
+            targetArch: decodedBuilt.target,
+            allowSyscalls: effectiveAllowSyscalls,
+            allowNoNamespaces: !requireNamespaces,
+            unverified: true,
+            stepFrom,
+            maxSteps,
+            limits: {
+              timeoutMs: Math.max(limits.timeoutMs, 30000),
+              cpuMs: Math.max(limits.cpuMs, 30000),
+              rssBytes: limits.rssBytes,
+              stdoutCap: limits.stdoutCap,
+              stderrCap: limits.stderrCap,
+            },
+          });
+          if (dbg.error !== "") {
+            acc.discardCase();
+            return backendErr(dbg.error, dbg.detail);
+          }
+          const pcs: string[] = [];
+          for (let s = 0; s < dbg.deltaSteps.length; s++) {
+            pcs.push(dbg.deltaSteps[s]!.pc);
+          }
+          const segViews: { flags: number; fileOffset: number; vaddr: number; fileSize: number }[] = [];
+          for (let s = 0; s < decodedBuilt.loadSegments.length; s++) {
+            const seg = decodedBuilt.loadSegments[s]!;
+            segViews.push({
+              flags: seg.flags,
+              fileOffset: seg.fileOffset,
+              vaddr: seg.vaddr,
+              fileSize: seg.fileSize,
+            });
+          }
+          acc.recordForeignDebugStepsCoverage(pcs, dbg.loadBias, decodedBuilt.elfType, segViews);
+          if (pcs.length >= maxSteps) {
+            truncated = true;
+          }
+          if (dbg.outcome === "returned" && dbg.exitCode === 0) {
+            completedCases += 1;
+            acc.commitCase("test");
+          } else {
+            allCasesPassed = false;
+            acc.discardCase();
+          }
+        }
+      } else {
+        const sym = decodedBuilt.resolvedSymbol!;
+        if (!isLeafCoverageBackendAvailable(sym.target)) {
+          return backendErr(
+            "cov-backend-unavailable",
+            "leaf coverage collection is not available on this host for target " + sym.target,
+          );
+        }
+        backendName = useArm64Emu ? "arm64-emu-foreign-unverified" : "guest-exec-foreign-unverified";
+        const codeBytes = Uint8Array.from(sym.codeBytes);
+        for (let k = 0; k < cases.length; k++) {
+          const tc = cases[k]!;
+          acc.beginCase();
+          const emuSink: Arm64CoverageSink | undefined = useArm64Emu
+            ? makeEntryGatedArm64LeafSink(acc, sym.fileOffset)
+            : undefined;
+          const res = runGuest({
+            code: codeBytes,
+            stdin: tc.stdin,
+            limits,
+            trace: false,
+            maxSteps: 0,
+            unverified: true,
+            requireNamespaces,
+            targetArch: sym.target,
+            coverage: emuSink,
+            collectCoverage: !useArm64Emu,
+          });
+          if (res.error !== "") {
+            acc.discardCase();
+            return backendErr(res.error, res.detail);
+          }
+          if (!useArm64Emu && res.run.coverage !== null && res.run.coverage !== undefined) {
+            if (res.run.coverage.truncated) truncated = true;
+            acc.recordForeignLeafEntryGatedCoverage(res.run.coverage, sym.fileOffset);
+          }
+          if (res.run.outcome === "returned") {
+            completedCases += 1;
+            acc.commitCase("test");
+          } else {
+            allCasesPassed = false;
+            acc.discardCase();
+          }
+        }
+      }
+
+      const sliceOff = decodedBuilt.resolvedSymbol !== null ? decodedBuilt.resolvedSymbol.fileOffset : 0;
+      const sliceLen = decodedBuilt.resolvedSymbol !== null ? decodedBuilt.resolvedSymbol.size : readUnv.bytes.length;
+      const covraw = acc.finalize({
+        provenance: "direct",
+        sliceOffset: sliceOff,
+        sliceLength: sliceLen,
+        wasmFuncIndex: null,
+        exclusionsDigest: null,
+        manifest: {
+          tests_digest: null,
+          expected_cases: expectedCases,
+          completed_cases: completedCases,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: allCasesPassed,
+          complete: allCasesPassed && !truncated && completedCases === expectedCases,
+          truncated,
+          tool_version: TOOL_VERSION,
+          backend: backendName,
+          whole_run_complete: false,
+        },
+        evaluatorKey: null,
+      });
+      if (coverageDir !== null) {
+        try {
+          writeCovRawToDir(coverageDir, covraw, null);
+        } catch (err) {
+          const msg: string = err instanceof Error ? err.message : String(err);
+          return refuse("cov-write-failed", "cannot write foreign coverage file: " + msg);
+        }
+      }
+      unvCovFiles = [covraw];
+    }
+
+    const mergedRes = mergeCovRawFiles(unvCovFiles, {
+      map: unvMap,
+      evaluatorKey: null,
+      requireSealed: false,
+    });
+    if (mergedRes.ok === false) return refuse(mergedRes.code, mergedRes.message);
+
+    const summaryReport = summarizeCoverage(unvMap, mergedRes.merged, { scope: "authored" });
+    summaryReport.whole_run_complete = false;
+    summaryReport.whole_image_verified = false;
+    summaryReport.unverified = true;
+    summaryReport.skipped_symbols = decodedBuilt.skippedSymbols;
+    summaryReport.verification_subject_digest = null;
+
+    if (unvGateActive) {
+      const verdict = evaluateCoverageGate(summaryReport, unvThresholds, false);
+      summaryReport.gate = verdict;
+      if (!verdict.passed) {
+        summaryReport.ok = false;
+        summaryReport.code = verdict.code;
+      }
+    }
+
+    if (showView) {
+      emit(renderHexView(unvMap, mergedRes.merged, { onlyUncovered }));
+      return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (format === "cobertura" && outputPath !== null) {
+      const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+      let cob: CoberturaEmitResult;
+      try {
+        cob = emitCoberturaXml(unvMap, mergedRes.merged, {
+          toolVersion: TOOL_VERSION,
+          listingDir: effectiveListingDir,
+          writeListings: true,
+        });
+        writeFileSafeNoFollow(outputPath, cob.xml, null);
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot write Cobertura XML: " + (err as Error).message);
+      }
+      emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "cobertura", output: outputPath, listing_dir: effectiveListingDir, listing_files: cob.listingFiles.length, lines_valid: cob.linesValid, lines_covered: cob.linesCovered, branches_valid: cob.branchesValid, branches_covered: cob.branchesCovered, whole_run_complete: false, whole_image_verified: false, unverified: true, verification_subject_digest: null }, null, 2));
+      return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (format === "lcov" && outputPath !== null) {
+      const effectiveListingDir = listingDir !== null ? listingDir : join(dirname(outputPath), "listings");
+      let lcov: LcovEmitResult;
+      try {
+        lcov = emitLcovTested(unvMap, mergedRes.merged, { listingDir: effectiveListingDir, writeListings: true });
+        writeFileSafeNoFollow(outputPath, lcov.text, null);
+      } catch (err) {
+        return refuse("cov-write-failed", "cannot write LCOV export: " + (err as Error).message);
+      }
+      emit(JSON.stringify({ ok: summaryReport.ok, code: summaryReport.code, format: "lcov", output: outputPath, lines_found: lcov.linesFound, lines_hit: lcov.linesHit, branches_found: lcov.branchesFound, branches_hit: lcov.branchesHit, whole_run_complete: false, whole_image_verified: false, unverified: true, verification_subject_digest: null }, null, 2));
+      return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (format === "summary") {
+      emit(formatSummaryTable(summaryReport));
+    } else {
+      emit(JSON.stringify(summaryReport, null, 2));
+    }
+    return summaryReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  if (matchArg !== null || maxSymbols !== null || stepFromArg !== null) {
+    return usageErr("--match, --max-symbols, and --step-from require --unverified");
+  }
+  if (elfMode === "dynamic-pie") {
+    return usageErr("--elf-mode dynamic-pie requires --unverified (verified --run-elf supports strict or static-pie only)");
+  }
+  if (symbolName === null || symbolName.length === 0 || symbolName.length > 4096 || symbolName.indexOf("\0") >= 0) {
+    return usageErr("foreign ELF coverage requires --symbol <name> (whole foreign binaries are never verified; pass --unverified for decoded-only coverage)");
   }
   if (runElfMode) {
     if (u64ArgCases.length > 0) {

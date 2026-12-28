@@ -28,6 +28,7 @@ import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
   resolveElfSymbol,
+  type ElfSymbolEntry,
   type LoadSegment,
   type ResolvedElfSymbol,
 } from "../foreign/elf-symbols.ts";
@@ -45,7 +46,7 @@ import { buildCfg } from "../verify/cfg.ts";
 import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
 import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
-import { hasElfMagic, type ElfLayout } from "../verify/elf.ts";
+import { hasElfMagic, verifyElfHardening, type ElfLayout } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { discoverJumpTables, type JumpTableContext } from "../verify/jump-tables.ts";
@@ -1302,5 +1303,288 @@ export function buildForeignSymbolCoverageMap(
     callerStackBytes: abiRes.callerStackBytes,
     abiCtx: abiRes.verifyCtx,
     loadSegments: elf.loadSegments,
+  };
+}
+
+export const DEFAULT_FOREIGN_DECODED_MAX_SYMBOLS = 64;
+export const MAX_FOREIGN_DECODED_SYMBOLS = 512;
+export const DEFAULT_FOREIGN_DECODED_MAX_BYTES = 16384;
+export const MAX_FOREIGN_DECODED_BYTES = 65536;
+
+export type ForeignDecodedRoutineMeta = {
+  symbol: string;
+  rangeId: string;
+  vaddr: number;
+  fileOffset: number;
+  size: number;
+};
+
+export type ForeignDecodedCoverageMapOptions = {
+  symbol?: string | null;
+  symbolVa?: number | null;
+  match?: string | null;
+  maxSymbols?: number | null;
+  maxLeafBytes?: number | null;
+  label?: string;
+  target?: string | null;
+};
+
+export type ForeignDecodedCoverageMapResult =
+  | {
+      ok: true;
+      map: CoverageMap;
+      target: "linux-x86_64" | "linux-aarch64";
+      elfType: "ET_EXEC" | "ET_DYN";
+      elfSha256: string;
+      entry: number;
+      hasInterp: boolean;
+      hasTls: boolean;
+      loadSegments: LoadSegment[];
+      resolvedSymbol: ResolvedElfSymbol | null;
+      routinesMeta: ForeignDecodedRoutineMeta[];
+      skippedSymbols: number;
+      symbolsByName: Map<string, ElfSymbolEntry[]>;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      offset: number | null;
+      isUsage?: boolean;
+    };
+
+/**
+ * Builds an unverified decoded `CoverageMap` for one named symbol or a bounded set of executable
+ * symbols inside a foreign ELF64 binary (`--elf <path> --unverified`).
+ *
+ * Unlike `buildForeignSymbolCoverageMap`, this path does not run `verifyLeaf` and NEVER sets a
+ * `verification_subject_digest`; callers must report `whole_image_verified: false`,
+ * `unverified: true`, and refuse `--require-sealed`.
+ */
+export function buildForeignDecodedCoverageMap(
+  elfBytes: Uint8Array,
+  options: ForeignDecodedCoverageMapOptions = {},
+): ForeignDecodedCoverageMapResult {
+  const parsed = parseForeignElf(elfBytes);
+  if (parsed.ok === false) {
+    return { ok: false, code: parsed.code, message: parsed.message, offset: null };
+  }
+  const elf = parsed.elf;
+  if (options.target !== undefined && options.target !== null && options.target !== elf.target) {
+    return {
+      ok: false,
+      code: "cov-target-mismatch",
+      message: `--target "${options.target}" conflicts with ELF e_machine target "${elf.target}"`,
+      offset: null,
+      isUsage: true,
+    };
+  }
+  const arch = archById(elf.target);
+  if (arch === null) {
+    return {
+      ok: false,
+      code: "cov-target-unsupported",
+      message: "unsupported foreign ELF target " + elf.target,
+      offset: null,
+    };
+  }
+
+  const maxBytes =
+    options.maxLeafBytes !== undefined && options.maxLeafBytes !== null
+      ? options.maxLeafBytes
+      : DEFAULT_FOREIGN_DECODED_MAX_BYTES;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_FOREIGN_DECODED_BYTES) {
+    return {
+      ok: false,
+      code: "usage",
+      message: `--max-leaf-bytes must be an integer between 1 and ${String(MAX_FOREIGN_DECODED_BYTES)}`,
+      offset: null,
+      isUsage: true,
+    };
+  }
+
+  const maxSymbols =
+    options.maxSymbols !== undefined && options.maxSymbols !== null
+      ? options.maxSymbols
+      : DEFAULT_FOREIGN_DECODED_MAX_SYMBOLS;
+  if (!Number.isSafeInteger(maxSymbols) || maxSymbols < 1 || maxSymbols > MAX_FOREIGN_DECODED_SYMBOLS) {
+    return {
+      ok: false,
+      code: "usage",
+      message: `--max-symbols must be an integer between 1 and ${String(MAX_FOREIGN_DECODED_SYMBOLS)}`,
+      offset: null,
+      isUsage: true,
+    };
+  }
+
+  const hardening = verifyElfHardening(elfBytes, { expectedTarget: elf.target });
+  const hasInterp = hardening.elf.hardening.has_interp === true;
+  const hasTls = hardening.elf.hardening.has_tls === true;
+
+  const routines: MappedRoutine[] = [];
+  const routinesMeta: ForeignDecodedRoutineMeta[] = [];
+  let resolvedSingle: ResolvedElfSymbol | null = null;
+  let skippedSymbols = 0;
+
+  if (options.symbol !== undefined && options.symbol !== null) {
+    const res = resolveElfSymbol(elfBytes, elf, options.symbol, options.symbolVa ?? null);
+    if (res.ok === false) {
+      return { ok: false, code: res.code, message: res.message, offset: null };
+    }
+    const sym = res.resolved;
+    if (sym.size > maxBytes) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `symbol "${sym.symbol}" is ${String(sym.size)} bytes, past --max-leaf-bytes ${String(maxBytes)}`,
+        offset: null,
+      };
+    }
+    const jumpTableCtx: JumpTableContext = {
+      codeVa: sym.vaddr,
+      roRegions: sym.roRegions,
+      isPie: sym.elfType === "ET_DYN",
+    };
+    const rangeId = sanitizeRoutineDisplayName(sym.symbol);
+    const mapped = mapNativeRoutine({
+      arch,
+      rangeId,
+      scope: "authored",
+      fileOffset: sym.fileOffset,
+      capacity: sym.size,
+      bytes: sym.codeBytes,
+      catalogPin: null,
+      sourceMap: null,
+      sourceBaseOffset: 0,
+      jumpTableCtx,
+    });
+    if (mapped.ok === false) {
+      return mapped;
+    }
+    routines.push(mapped.routine);
+    routinesMeta.push({
+      symbol: sym.symbol,
+      rangeId,
+      vaddr: sym.vaddr,
+      fileOffset: sym.fileOffset,
+      size: sym.size,
+    });
+    resolvedSingle = sym;
+  } else {
+    const matchNeedle = options.match ?? null;
+    const usedNames = new Set<string>();
+    const mappedSpans: { lo: number; hi: number }[] = [];
+
+    for (let i = 0; i < elf.symbols.length && routines.length < maxSymbols; i++) {
+      const entry = elf.symbols[i] as ElfSymbolEntry;
+      if (entry.kind !== "func" || !entry.executable || entry.size <= 0 || entry.fileOffset === null) {
+        continue;
+      }
+      if (matchNeedle !== null && matchNeedle.length > 0 && entry.name.indexOf(matchNeedle) < 0) {
+        continue;
+      }
+      if (entry.size > maxBytes) {
+        skippedSymbols += 1;
+        continue;
+      }
+      const res = resolveElfSymbol(elfBytes, elf, entry.name, entry.vaddr);
+      if (res.ok === false) {
+        skippedSymbols += 1;
+        continue;
+      }
+      const sym = res.resolved;
+      const lo = sym.fileOffset;
+      const hi = sym.fileOffset + sym.size;
+      let overlaps = false;
+      for (let j = 0; j < mappedSpans.length; j++) {
+        const sp = mappedSpans[j]!;
+        if (lo < sp.hi && sp.lo < hi) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) {
+        skippedSymbols += 1;
+        continue;
+      }
+      let rangeId = sanitizeRoutineDisplayName(sym.symbol);
+      if (usedNames.has(rangeId)) {
+        rangeId = rangeId + "@0x" + sym.vaddr.toString(16);
+      }
+      if (usedNames.has(rangeId)) {
+        skippedSymbols += 1;
+        continue;
+      }
+      const jumpTableCtx: JumpTableContext = {
+        codeVa: sym.vaddr,
+        roRegions: sym.roRegions,
+        isPie: sym.elfType === "ET_DYN",
+      };
+      const mapped = mapNativeRoutine({
+        arch,
+        rangeId,
+        scope: "authored",
+        fileOffset: sym.fileOffset,
+        capacity: sym.size,
+        bytes: sym.codeBytes,
+        catalogPin: null,
+        sourceMap: null,
+        sourceBaseOffset: 0,
+        jumpTableCtx,
+      });
+      if (mapped.ok === false) {
+        skippedSymbols += 1;
+        continue;
+      }
+      usedNames.add(rangeId);
+      mappedSpans.push({ lo, hi });
+      routines.push(mapped.routine);
+      routinesMeta.push({
+        symbol: sym.symbol,
+        rangeId,
+        vaddr: sym.vaddr,
+        fileOffset: sym.fileOffset,
+        size: sym.size,
+      });
+    }
+
+    if (routines.length === 0) {
+      return {
+        ok: false,
+        code: "cov-no-decodable-symbols",
+        message:
+          matchNeedle !== null && matchNeedle.length > 0
+            ? `no decodable executable symbols matched "${matchNeedle}" (skipped ${String(skippedSymbols)})`
+            : `no decodable executable symbols found in ELF binary (source_table=${elf.sourceTable}, skipped=${String(skippedSymbols)})`,
+        offset: null,
+      };
+    }
+  }
+
+  const label =
+    options.label !== undefined
+      ? options.label
+      : options.symbol !== undefined && options.symbol !== null
+        ? options.symbol
+        : "foreign-elf";
+  const finalized = finalizeMap(elf.target, label, elf.elfSha256, "distinct-arcs", routines, null);
+  if (finalized.ok === false) {
+    return finalized;
+  }
+
+  return {
+    ok: true,
+    map: finalized.map,
+    target: elf.target,
+    elfType: elf.elfType,
+    elfSha256: elf.elfSha256,
+    entry: elf.entry,
+    hasInterp,
+    hasTls,
+    loadSegments: elf.loadSegments,
+    resolvedSymbol: resolvedSingle,
+    routinesMeta,
+    skippedSymbols,
+    symbolsByName: elf.symbolsByName,
   };
 }

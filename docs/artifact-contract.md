@@ -1584,5 +1584,21 @@ refused as `cov-empty-target`.
     concurrent-havoc register widening (`proveExact: false`, `ctEligible: false`). Unlocked
     `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
     in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
+- Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
+  - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
+    (requiring `--symbol <name>`, passing `verifyLeaf`, sealing `verification_subject_digest`,
+    and refusing `--elf-mode dynamic-pie` and memory-remapping syscall profiles).
+  - With explicit `--unverified`, `zero coverage --elf` builds a decoded static `CoverageMap`
+    (`buildForeignDecodedCoverageMap`) for one `--symbol` or up to `--max-symbols` (default 64,
+    max 512) executable symbols filtered by `--match`, without requiring `verifyLeaf`.
+  - Whole-ELF runs (`--run-elf`, default when `--symbol` is omitted) execute under `guest-debug`
+    (supporting `dynamic-pie`, `static-pie`, and `strict` ELF modes via hardware-breakpoint
+    `--step-from` + `--max-steps`, zero `PTRACE_POKETEXT`, with `arm64-emu` parity for static
+    AArch64 ELFs). Isolated unverified leaf runs (`--symbol` without `--run-elf`) execute via
+    `runGuest(..., unverified: true)`.
+  - Every unverified report sets `whole_image_verified: false`, `whole_run_complete: false`,
+    `unverified: true`, and `verification_subject_digest: null`, never seals with an evaluator
+    key, and refuses `--require-sealed` fail-closed (`cov-unverified-cannot-seal`).
+
 
 

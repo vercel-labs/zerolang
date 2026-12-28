@@ -171,7 +171,13 @@ static const syscall_entry SYSCALL_NAMES[] = {
     {"epoll_create1", SYS_epoll_create1},
     {"epoll_ctl", SYS_epoll_ctl},
     {"epoll_pwait", SYS_epoll_pwait},
+#ifdef SYS_poll
+    {"poll", SYS_poll},
+#endif
     {"ppoll", SYS_ppoll},
+#ifdef SYS_fadvise64
+    {"fadvise64", SYS_fadvise64},
+#endif
     {"getrandom", SYS_getrandom},
     {"socket", SYS_socket},
     {"socketpair", SYS_socketpair},
@@ -419,7 +425,6 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 #include "guest-seccomp-guards.h"
 #include "guest-landlock.h"
 #include "guest-net.h"
-#include "guest-sha256.h"
 
 /* T5 networking syscalls (exact match to guest-exec.c). */
 static int is_net_syscall(int nr) {
@@ -608,7 +613,11 @@ static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {
 #ifdef SYS_faccessat2
     "faccessat2",
 #endif
-    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise", "brk",
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
 #ifdef SYS_arch_prctl
     "arch_prctl",
 #endif
@@ -617,8 +626,23 @@ static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {
     "rseq",
 #endif
     "prlimit64", "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
-    "sigaltstack", "clock_gettime", "nanosleep", "sched_yield", "getpid", "gettid",
-    "getuid", "geteuid", "getgid", "getegid", "tgkill", "uname", "sysinfo", "ioctl",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid",
+    "getuid", "geteuid", "getgid", "getegid", "tgkill",
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
 #ifdef SYS_prctl
     "prctl",
 #endif
@@ -1852,7 +1876,6 @@ int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
 
   const char *elf_path = NULL;
-  const char *expected_code_sha256 = NULL;
   const char *stdin_path = NULL;
   const char *syscalls_spec = "elf-static";
   const char *guest_argv[MAX_ARGV];
@@ -1898,12 +1921,6 @@ int main(int argc, char **argv) {
     if (i + 1 >= argc) return fail(2, "usage", a);
     const char *v = argv[++i];
     if (strcmp(a, "--elf") == 0) elf_path = v;
-    else if (strcmp(a, "--expected-code-sha256") == 0) {
-      if (expected_code_sha256 != NULL || !guest_is_valid_sha256_hex(v)) {
-        return fail(2, "usage", "--expected-code-sha256 must be a single 64-char lowercase hex SHA-256");
-      }
-      expected_code_sha256 = v;
-    }
     else if (strcmp(a, "--elf-mode") == 0) {
       if (strcmp(v, "strict") == 0 || strcmp(v, "static-pie") == 0) dynamic_pie_mode = 0;
       else if (strcmp(v, "dynamic-pie") == 0) dynamic_pie_mode = 1;
@@ -2070,12 +2087,6 @@ int main(int argc, char **argv) {
   size_t elf_len = 0;
   if (read_regular_file_bounded(elf_path, MAX_ELF_BYTES, &elf_buf, &elf_len) != 0) {
     return fail(2, "elf-unreadable", elf_path);
-  }
-  if (expected_code_sha256 != NULL &&
-      !guest_sha256_matches_hex(elf_buf, elf_len, expected_code_sha256)) {
-    free(elf_buf);
-    return fail(1, "code-sha256-mismatch",
-                "helper private buffer SHA-256 does not match --expected-code-sha256");
   }
 
   uint8_t *stdin_buf = NULL;

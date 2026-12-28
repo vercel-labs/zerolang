@@ -1,0 +1,368 @@
+/**
+ * Toolchain-free unit and CLI tests for opt-in unverified foreign ELF64 coverage collection
+ * (`zero coverage --elf <path> --unverified`).
+ *
+ * Covers:
+ * - `buildForeignDecodedCoverageMap` on symbols that fail `verifyLeaf` (e.g. `push rax` on x86-64,
+ *   `svc #0` on AArch64) with zero fabricated `verification_subject_digest`.
+ * - `CoverageAccumulator.recordForeignDebugStepsCoverage` PIE `loadBias` VA -> fileOffset mapping,
+ *   branch arm hits, and routine entries.
+ * - Isolated unverified leaf coverage (`--elf <path> --symbol <name> --unverified`) on AArch64
+ *   (via `arm64-emu`, cross-host) and x86-64 (via `guest-exec` when built on Linux x64).
+ * - Multi-symbol whole-ELF `--unverified` coverage on AArch64 (`arm64-emu` debug backend).
+ * - Fail-closed refusals: `--require-sealed` with `--unverified`, `--elf-mode dynamic-pie` without
+ *   `--unverified`, `--match`/`--step-from` without `--unverified`, undecodable symbol, missing
+ *   `--step-from` symbol, and malformed ELF.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { CoverageAccumulator } from "../src/coverage/collect.ts";
+import { buildForeignDecodedCoverageMap } from "../src/coverage/map.ts";
+import type { CoverageSummaryReport } from "../src/coverage/types.ts";
+import { ROOT, runCli } from "./harness.ts";
+
+function w16(b: Uint8Array, off: number, v: number): void {
+  b[off] = v & 0xff;
+  b[off + 1] = (v >>> 8) & 0xff;
+}
+
+function w32(b: Uint8Array, off: number, v: number): void {
+  b[off] = v & 0xff;
+  b[off + 1] = (v >>> 8) & 0xff;
+  b[off + 2] = (v >>> 16) & 0xff;
+  b[off + 3] = (v >>> 24) & 0xff;
+}
+
+function w64(b: Uint8Array, off: number, v: number): void {
+  w32(b, off, v >>> 0);
+  w32(b, off + 4, Math.floor(v / 4294967296) >>> 0);
+}
+
+function buildSyntheticElf(opts: {
+  machine: number;
+  elfType?: number;
+  entryOffset?: number;
+  symbols: readonly { name: string; bytes: readonly number[] }[];
+}): Uint8Array {
+  const codeOff = 0x1000;
+  const codeVa = opts.elfType === 3 ? 0x1000 : 0x401000;
+  const padByte = opts.machine === 183 ? 0x00 : 0x90;
+  const codeChunks: number[] = [];
+  const symMeta: { name: string; vaddr: number; size: number }[] = [];
+  for (const s of opts.symbols) {
+    while (codeChunks.length % 16 !== 0) codeChunks.push(padByte);
+    symMeta.push({ name: s.name, vaddr: codeVa + codeChunks.length, size: s.bytes.length });
+    for (const byte of s.bytes) codeChunks.push(byte);
+  }
+  const codeLen = Math.max(codeChunks.length, 16);
+
+  const strtabBytes: number[] = [0];
+  const nameOffsets: number[] = [];
+  for (const s of symMeta) {
+    nameOffsets.push(strtabBytes.length);
+    for (let i = 0; i < s.name.length; i++) strtabBytes.push(s.name.charCodeAt(i));
+    strtabBytes.push(0);
+  }
+  const symCount = 1 + symMeta.length;
+  const symtabSize = symCount * 24;
+  const strtabSize = strtabBytes.length;
+
+  const symtabOff = 0x2000;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
+  const shnum = 4;
+  const buf = new Uint8Array(shdrOff + shnum * 64);
+
+  buf[0] = 0x7f;
+  buf[1] = 0x45;
+  buf[2] = 0x4c;
+  buf[3] = 0x46;
+  buf[4] = 2;
+  buf[5] = 1;
+  buf[6] = 1;
+  w16(buf, 16, opts.elfType ?? 2);
+  w16(buf, 18, opts.machine);
+  w32(buf, 20, 1);
+  w64(buf, 24, codeVa + (opts.entryOffset ?? 0));
+  w64(buf, 32, 64);
+  w64(buf, 40, shdrOff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 2);
+  w16(buf, 58, 64);
+  w16(buf, 60, shnum);
+  w16(buf, 62, 0);
+
+  // PT_LOAD (PF_R | PF_X)
+  const ph0 = 64;
+  w32(buf, ph0 + 0, 1);
+  w32(buf, ph0 + 4, 5);
+  w64(buf, ph0 + 8, codeOff);
+  w64(buf, ph0 + 16, codeVa);
+  w64(buf, ph0 + 24, codeVa);
+  w64(buf, ph0 + 32, codeLen);
+  w64(buf, ph0 + 40, codeLen);
+  w64(buf, ph0 + 48, 0x1000);
+
+  // PT_GNU_STACK (NX)
+  const ph1 = 64 + 56;
+  w32(buf, ph1 + 0, 0x6474e551);
+  w32(buf, ph1 + 4, 6);
+  w64(buf, ph1 + 48, 16);
+
+  for (let i = 0; i < codeChunks.length; i++) {
+    buf[codeOff + i] = codeChunks[i] as number;
+  }
+
+  for (let i = 0; i < symMeta.length; i++) {
+    const s = symMeta[i]!;
+    const off = symtabOff + (i + 1) * 24;
+    w32(buf, off + 0, nameOffsets[i] as number);
+    buf[off + 4] = (1 << 4) | 2;
+    buf[off + 5] = 0;
+    w16(buf, off + 6, 1);
+    w64(buf, off + 8, s.vaddr);
+    w64(buf, off + 16, s.size);
+  }
+  for (let i = 0; i < strtabBytes.length; i++) {
+    buf[strtabOff + i] = strtabBytes[i] as number;
+  }
+
+  const sh1 = shdrOff + 64;
+  w32(buf, sh1 + 4, 1);
+  w64(buf, sh1 + 8, 6);
+  w64(buf, sh1 + 16, codeVa);
+  w64(buf, sh1 + 24, codeOff);
+  w64(buf, sh1 + 32, codeLen);
+
+  const sh2 = shdrOff + 128;
+  w32(buf, sh2 + 4, 2);
+  w64(buf, sh2 + 24, symtabOff);
+  w64(buf, sh2 + 32, symtabSize);
+  w32(buf, sh2 + 40, 3);
+  w32(buf, sh2 + 44, 1);
+  w64(buf, sh2 + 56, 24);
+
+  const sh3 = shdrOff + 192;
+  w32(buf, sh3 + 4, 3);
+  w64(buf, sh3 + 24, strtabOff);
+  w64(buf, sh3 + 32, strtabSize);
+
+  return buf;
+}
+
+/**
+ * x86-64 function that fails v1 `verifyLeaf` (`push rax` is disallowed) but decodes and runs
+ * cleanly: `push rax; test rsi, rsi; jz +3; mov eax, 1; pop rcx; ret; xor eax, eax; pop rcx; ret`
+ */
+const X64_UNVERIFIED_LEAF: readonly number[] = [
+  0x50,             // 0: push rax (disallowed in v1 leaf)
+  0x48, 0x85, 0xf6, // 1: test rsi, rsi
+  0x74, 0x07,       // 4: jz +7 -> off 13
+  0xb8, 0x01, 0x00, 0x00, 0x00, // 6: mov eax, 1
+  0x59,             // 11: pop rcx
+  0xc3,             // 12: ret
+  0x31, 0xc0,       // 13: xor eax, eax
+  0x59,             // 15: pop rcx
+  0xc3,             // 16: ret
+];
+
+/** x86-64 undecodable byte sequence (`0x06` invalid in 64-bit mode). */
+const X64_UNDECODABLE: readonly number[] = [0x06, 0xc3];
+
+/**
+ * AArch64 static program `_start`:
+ *   0x00: mov x0, #0    (00 00 80 d2)
+ *   0x04: mov x8, #93   (a8 0b 80 d2)   // SYS_exit
+ *   0x08: svc #0        (01 00 00 d4)   // fails verifyLeaf, runs cleanly in arm64-emu!
+ */
+const ARM64_START_EXIT0: readonly number[] = [
+  0x00, 0x00, 0x80, 0xd2,
+  0xa8, 0x0b, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4,
+];
+
+/** AArch64 leaf with branch (`cbz x1, +8; mov x0, #1; ret; mov x0, #0; ret`). */
+const ARM64_BRANCH_LEAF: readonly number[] = [
+  0x41, 0x00, 0x00, 0xb4, // cbz x1, +8 -> off 12
+  0x20, 0x00, 0x80, 0xd2, // mov x0, #1
+  0xc0, 0x03, 0x5f, 0xd6, // ret
+  0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+  0xc0, 0x03, 0x5f, 0xd6, // ret
+];
+
+test("buildForeignDecodedCoverageMap + recordForeignDebugStepsCoverage maps PIE loadBias steps without verifyLeaf", () => {
+  const elf = buildSyntheticElf({
+    machine: 62,
+    elfType: 3, // ET_DYN PIE at vaddr 0x1000, fileOffset 0x1000
+    symbols: [
+      { name: "push_rax_fn", bytes: X64_UNVERIFIED_LEAF },
+      { name: "bad_fn", bytes: X64_UNDECODABLE },
+    ],
+  });
+
+  const built = buildForeignDecodedCoverageMap(elf);
+  if (built.ok === false) assert.fail(built.message);
+
+  assert.equal(built.map.verification_subject_digest ?? null, null);
+  assert.equal(built.map.routines.length, 1);
+  assert.equal(built.skippedSymbols, 1);
+  assert.equal(built.map.routines[0]?.range_id, "push_rax_fn");
+
+  const acc = new CoverageAccumulator(built.map);
+  acc.beginCase();
+  // Simulate PIE loadBias = 0x555555554000, executing fallthrough path: off 0, 1, 4, 6, 11, 12
+  const bias = 0x555555554000;
+  const pcs = [0, 1, 4, 6, 11, 12].map((o) => "0x" + (bias + 0x1000 + o).toString(16));
+  const mappedSteps = acc.recordForeignDebugStepsCoverage(pcs, "0x" + bias.toString(16), "ET_DYN", built.loadSegments);
+  assert.equal(mappedSteps, 6);
+  acc.commitCase("test");
+
+  const raw = acc.finalize({
+    provenance: "direct",
+    sliceOffset: 0,
+    sliceLength: elf.length,
+    wasmFuncIndex: null,
+    exclusionsDigest: null,
+    manifest: {
+      tests_digest: null,
+      expected_cases: 1,
+      completed_cases: 1,
+      expected_shards: 1,
+      completed_shards: 1,
+      all_cases_passed: true,
+      complete: true,
+      truncated: false,
+      tool_version: "0.15.0",
+      backend: "test",
+      whole_run_complete: false,
+    },
+    evaluatorKey: null,
+  });
+  assert.equal(raw.entries.length, 1);
+  assert.equal(raw.entries[0]?.test_entries, 1);
+  assert.equal(raw.insns.length, 6);
+  assert.equal(raw.branches.length, 1);
+  assert.equal(raw.branches[0]?.test_hits, 1);
+});
+
+test("CLI: zero coverage --elf --unverified collects coverage on AArch64 whole-ELF and unverified leaves, and refuses invalid/sealed invocations", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-foreign-cov-unv-"));
+  try {
+    const x64Elf = join(dir, "x64.elf");
+    const armElf = join(dir, "arm64.elf");
+    const badElf = join(dir, "bad.elf");
+    writeFileSync(
+      x64Elf,
+      buildSyntheticElf({
+        machine: 62,
+        symbols: [
+          { name: "push_rax_fn", bytes: X64_UNVERIFIED_LEAF },
+          { name: "bad_fn", bytes: X64_UNDECODABLE },
+        ],
+      }),
+    );
+    writeFileSync(
+      armElf,
+      buildSyntheticElf({
+        machine: 183,
+        symbols: [
+          { name: "_start", bytes: ARM64_START_EXIT0 },
+          { name: "branch_leaf", bytes: ARM64_BRANCH_LEAF },
+        ],
+      }),
+    );
+    writeFileSync(badElf, Buffer.from("not an elf"));
+
+    // 1. AArch64 whole-ELF --unverified runs via arm64-emu debug backend on any host
+    const armWhole = runCli(["coverage", "--elf", armElf, "--unverified", "--allow-no-namespaces"]);
+    assert.equal(armWhole.status, 0, armWhole.stderr + armWhole.stdout);
+    const armReport = JSON.parse(armWhole.stdout) as CoverageSummaryReport;
+    assert.equal(armReport.ok, true);
+    assert.equal(armReport.unverified, true);
+    assert.equal(armReport.whole_image_verified, false);
+    assert.equal(armReport.whole_run_complete, false);
+    assert.equal(armReport.verification_subject_digest, null);
+    assert.ok(armReport.summary.instructions.covered >= 3, "expected _start instructions covered");
+
+    // 2. AArch64 isolated leaf --unverified with two stdin cases hits both branch arms
+    const armLeaf = runCli([
+      "coverage",
+      "--elf",
+      armElf,
+      "--symbol",
+      "branch_leaf",
+      "--unverified",
+      "--stdin-hex",
+      "",
+      "--stdin-hex",
+      "616263",
+      "--allow-no-namespaces",
+    ]);
+    assert.equal(armLeaf.status, 0, armLeaf.stderr + armLeaf.stdout);
+    const armLeafReport = JSON.parse(armLeaf.stdout) as CoverageSummaryReport;
+    assert.equal(armLeafReport.ok, true);
+    assert.equal(armLeafReport.unverified, true);
+    assert.equal(armLeafReport.summary.branches.covered, 2);
+
+    // 3. x86-64 isolated unverified leaf (when guest-exec is available on Linux x64)
+    const guestPath = join(ROOT, "dist", "guest-exec");
+    if (process.platform === "linux" && process.arch === "x64" && existsSync(guestPath)) {
+      const x64Leaf = runCli([
+        "coverage",
+        "--elf",
+        x64Elf,
+        "--symbol",
+        "push_rax_fn",
+        "--unverified",
+        "--stdin-hex",
+        "",
+        "--stdin-hex",
+        "6162",
+        "--allow-no-namespaces",
+      ]);
+      assert.equal(x64Leaf.status, 0, x64Leaf.stderr + x64Leaf.stdout);
+      const x64Report = JSON.parse(x64Leaf.stdout) as CoverageSummaryReport;
+      assert.equal(x64Report.ok, true);
+      assert.equal(x64Report.unverified, true);
+      assert.equal(x64Report.whole_image_verified, false);
+      assert.equal(x64Report.verification_subject_digest, null);
+      assert.equal(x64Report.summary.branches.covered, 2);
+    }
+
+    // 4. Negative: --require-sealed with --unverified must fail closed (exit 1)
+    const sealed = runCli(["coverage", "--elf", armElf, "--unverified", "--require-sealed", "--allow-no-namespaces"]);
+    assert.equal(sealed.status, 1);
+    const sealedJson = JSON.parse(sealed.stdout) as { ok: boolean; code: string };
+    assert.equal(sealedJson.ok, false);
+    assert.equal(sealedJson.code, "cov-unverified-cannot-seal");
+
+    // 5. Negative: --elf-mode dynamic-pie WITHOUT --unverified must fail closed (exit 2)
+    const dynNoUnv = runCli(["coverage", "--elf", x64Elf, "--symbol", "push_rax_fn", "--run-elf", "--elf-mode", "dynamic-pie"]);
+    assert.equal(dynNoUnv.status, 2);
+
+    // 6. Negative: --match / --step-from WITHOUT --unverified must fail closed (exit 2)
+    assert.equal(runCli(["coverage", "--elf", x64Elf, "--match", "push"]).status, 2);
+    assert.equal(runCli(["coverage", "--elf", x64Elf, "--symbol", "push_rax_fn", "--step-from", "entry"]).status, 2);
+
+    // 7. Negative: single undecodable symbol fails closed (exit 1)
+    const undec = runCli(["coverage", "--elf", x64Elf, "--symbol", "bad_fn", "--unverified", "--allow-no-namespaces"]);
+    assert.equal(undec.status, 1);
+
+    // 8. Negative: missing --step-from symbol fails closed (exit 1)
+    const badStep = runCli(["coverage", "--elf", armElf, "--unverified", "--step-from", "sym:no_such_fn", "--allow-no-namespaces"]);
+    assert.equal(badStep.status, 1);
+    const badStepJson = JSON.parse(badStep.stdout) as { ok: boolean; code: string };
+    assert.equal(badStepJson.code, "elf-symbol-not-found");
+
+    // 9. Negative: malformed ELF fails closed (exit 1)
+    const bad = runCli(["coverage", "--elf", badElf, "--unverified", "--allow-no-namespaces"]);
+    assert.equal(bad.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
