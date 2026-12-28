@@ -1,0 +1,28 @@
+; diff/is_binary_notice (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 if line starts with "Binary files " or "GIT binary patch", else 0
+0000: 48 83 fe 0d                   ; cmp rsi, 13
+0004: 72 4e                         ; jb ret0
+0006: 48 8b 07                      ; mov rax, qword ptr [rdi]
+0009: 48 b9 42 69 6e 61 72 79 20 66 ; movabs rcx, 0x66207972616e6942
+0013: 48 39 c8                      ; cmp rax, rcx
+0016: 75 14                         ; jne try_git
+0018: 8b 47 08                      ; mov eax, dword ptr [rdi + 8]
+001b: 3d 69 6c 65 73                ; cmp eax, 0x73656c69
+0020: 75 32                         ; jne ret0
+0022: 0f b6 47 0c                   ; movzx eax, byte ptr [rdi + 12]
+0026: 3c 20                         ; cmp al, 0x20
+0028: 74 2d                         ; je ret1
+002a: eb 28                         ; jmp ret0
+002c: 48 83 fe 10                   ; try_git: cmp rsi, 16
+0030: 72 22                         ; jb ret0
+0032: 48 b9 47 49 54 20 62 69 6e 61 ; movabs rcx, 0x616e696220544947
+003c: 48 39 c8                      ; cmp rax, rcx
+003f: 75 13                         ; jne ret0
+0041: 48 8b 47 08                   ; mov rax, qword ptr [rdi + 8]
+0045: 48 b9 72 79 20 70 61 74 63 68 ; movabs rcx, 0x6863746170207972
+004f: 48 39 c8                      ; cmp rax, rcx
+0052: 74 03                         ; je ret1
+0054: 31 c0                         ; ret0: xor eax, eax
+0056: c3                            ; ret
+0057: b8 01 00 00 00                ; ret1: mov eax, 1
+005c: c3                            ; ret

@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "context",
+      "buffers": {
+        "line": "20756e6368616e676564"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "addition",
+      "buffers": {
+        "line": "2b6e6577206c696e65"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "plus_three_no_space_is_add",
+      "buffers": {
+        "line": "2b2b2b6e6f74686561646572"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "deletion",
+      "buffers": {
+        "line": "2d6f6c64206c696e65"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "minus_three_no_space_is_del",
+      "buffers": {
+        "line": "2d2d2d6e6f74686561646572"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "hunk_header",
+      "buffers": {
+        "line": "4040202d312c33202b312c3420404020666e20662829"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 22
+        },
+        "len": 22
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "old_file_header",
+      "buffers": {
+        "line": "2d2d2d20612f666f6f2e747874"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "new_file_header",
+      "buffers": {
+        "line": "2b2b2b20622f666f6f2e747874"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "no_newline",
+      "buffers": {
+        "line": "5c204e6f206e65776c696e6520617420656e64206f662066696c65"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "git_metadata",
+      "buffers": {
+        "line": "696e64657820313233342e2e3536373820313030363434"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

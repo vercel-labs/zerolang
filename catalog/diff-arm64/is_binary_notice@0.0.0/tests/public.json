@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_bin": 0
+      }
+    },
+    {
+      "name": "binary_files_full",
+      "buffers": {
+        "line": "42696e6172792066696c657320612f696d672e706e6720616e6420622f696d672e706e6720646966666572"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 43
+        },
+        "len": 43
+      },
+      "returns": {
+        "is_bin": 1
+      }
+    },
+    {
+      "name": "binary_files_no_space",
+      "buffers": {
+        "line": "42696e6172792066696c6573"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "is_bin": 0
+      }
+    },
+    {
+      "name": "git_binary_patch",
+      "buffers": {
+        "line": "4749542062696e617279207061746368"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_bin": 1
+      }
+    },
+    {
+      "name": "git_binary_patch_short",
+      "buffers": {
+        "line": "4749542062696e6172792070617463"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "is_bin": 0
+      }
+    },
+    {
+      "name": "normal_diff_line",
+      "buffers": {
+        "line": "2b42696e6172792066696c657320696e7369646520736f75726365"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "is_bin": 0
+      }
+    }
+  ]
+}

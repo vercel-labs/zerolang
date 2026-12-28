@@ -1,0 +1,53 @@
+; diff/classify_line (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = unified diff line class: 0=other, 1=context (' '), 2=add ('+'), 3=del ('-'), 4=hunk ("@@ "), 5=file header ("--- "/"+++ "), 6=no-newline ("\ ")
+0000: 31 d2          ; xor edx, edx
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 5a          ; jz ret0
+0007: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000a: 3c 20          ; cmp al, 0x20
+000c: 74 56          ; je ret1
+000e: 3c 2b          ; cmp al, 0x2b
+0010: 75 11          ; jne chk_minus
+0012: 48 83 fe 04    ; cmp rsi, 4
+0016: 72 50          ; jb ret2
+0018: 8b 07          ; mov eax, dword ptr [rdi]
+001a: 3d 2b 2b 2b 20 ; cmp eax, 0x202b2b2b
+001f: 74 53          ; je ret5
+0021: eb 45          ; jmp ret2
+0023: 3c 2d          ; chk_minus: cmp al, 0x2d
+0025: 75 11          ; jne chk_at
+0027: 48 83 fe 04    ; cmp rsi, 4
+002b: 72 3f          ; jb ret3
+002d: 8b 07          ; mov eax, dword ptr [rdi]
+002f: 3d 2d 2d 2d 20 ; cmp eax, 0x202d2d2d
+0034: 74 3e          ; je ret5
+0036: eb 34          ; jmp ret3
+0038: 3c 40          ; chk_at: cmp al, 0x40
+003a: 75 13          ; jne chk_bs
+003c: 48 83 fe 03    ; cmp rsi, 3
+0040: 72 1f          ; jb ret0
+0042: 0f b7 47 01    ; movzx eax, word ptr [rdi + 1]
+0046: 3d 40 20 00 00 ; cmp eax, 0x2040
+004b: 74 23          ; je ret4
+004d: eb 12          ; jmp ret0
+004f: 3c 5c          ; chk_bs: cmp al, 0x5c
+0051: 75 0e          ; jne ret0
+0053: 48 83 fe 02    ; cmp rsi, 2
+0057: 72 08          ; jb ret0
+0059: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+005d: 3c 20          ; cmp al, 0x20
+005f: 74 17          ; je ret6
+0061: 31 c0          ; ret0: xor eax, eax
+0063: c3             ; ret
+0064: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+0067: c3             ; ret
+0068: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+006b: c3             ; ret
+006c: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+006f: c3             ; ret
+0070: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+0073: c3             ; ret
+0074: 8d 42 05       ; ret5: lea eax, [rdx + 5]
+0077: c3             ; ret
+0078: 8d 42 06       ; ret6: lea eax, [rdx + 6]
+007b: c3             ; ret

@@ -1,0 +1,35 @@
+; diff/hunk_header_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = byte offset of closing " @@" in unified diff hunk header starting with "@@ ", or -1
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 48          ; jb fail
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 40 40 00 00 ; cmp eax, 0x4040
+000e: 75 3e          ; jne fail
+0010: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0014: 3c 20          ; cmp al, 0x20
+0016: 75 36          ; jne fail
+0018: b9 03 00 00 00 ; mov ecx, 3
+001d: 31 d2          ; xor edx, edx
+001f: 48 39 f1       ; loop: cmp rcx, rsi
+0022: 73 2a          ; jae fail
+0024: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0028: 3c 20          ; cmp al, 0x20
+002a: 75 04          ; jne chk_at
+002c: b2 01          ; mov dl, 1
+002e: eb 14          ; jmp next
+0030: 3c 40          ; chk_at: cmp al, 0x40
+0032: 75 0e          ; jne rst
+0034: 83 fa 02       ; cmp edx, 2
+0037: 74 10          ; je found
+0039: 83 fa 01       ; cmp edx, 1
+003c: 75 04          ; jne rst
+003e: b2 02          ; mov dl, 2
+0040: eb 02          ; jmp next
+0042: 31 d2          ; rst: xor edx, edx
+0044: 48 ff c1       ; next: inc rcx
+0047: eb d6          ; jmp loop
+0049: 48 8d 41 fe    ; found: lea rax, [rcx - 2]
+004d: c3             ; ret
+004e: 31 c0          ; fail: xor eax, eax
+0050: 48 ff c8       ; dec rax
+0053: c3             ; ret
