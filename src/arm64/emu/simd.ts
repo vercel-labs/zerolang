@@ -59,6 +59,385 @@ const VEC_BYTES_A: Uint8Array = new Uint8Array(16);
 const VEC_BYTES_B: Uint8Array = new Uint8Array(16);
 const VEC_BYTES_R: Uint8Array = new Uint8Array(16);
 
+// Scratch limb buffers (16-bit unsigned limbs, little-endian) for exact IEEE-754 FMA.
+const FMA_LIMBS_P: Uint32Array = new Uint32Array(8);
+const FMA_LIMBS_X: Uint32Array = new Uint32Array(20);
+const FMA_LIMBS_Y: Uint32Array = new Uint32Array(20);
+const FMA_LIMBS_OUT: Uint32Array = new Uint32Array(20);
+const FMA_UNPACK_A: Int32Array = new Int32Array(6); // [sign, exp, l0, l1, l2, l3]
+const FMA_UNPACK_B: Int32Array = new Int32Array(6);
+const FMA_UNPACK_C: Int32Array = new Int32Array(6);
+
+function f64SignBit(x: number): number {
+  numToF64Bits(x);
+  return ((F64_OUT[1] as number) >>> 31) & 1;
+}
+
+function fmaUnpack(x: number, out: Int32Array): void {
+  numToF64Bits(x);
+  const lo: number = (F64_OUT[0] as number) >>> 0;
+  const hi: number = (F64_OUT[1] as number) >>> 0;
+  const sign: number = (hi >>> 31) & 1;
+  const rawExp: number = (hi >>> 20) & 0x7ff;
+  const sigLo: number = lo;
+  const sigHi: number = rawExp === 0 ? (hi & 0x000fffff) : ((hi & 0x000fffff) | 0x00100000);
+  const exp: number = rawExp === 0 ? -1074 : rawExp - 1023 - 52;
+  out[0] = sign;
+  out[1] = exp;
+  out[2] = sigLo & 0xffff;
+  out[3] = (sigLo >>> 16) & 0xffff;
+  out[4] = sigHi & 0xffff;
+  out[5] = (sigHi >>> 16) & 0xffff;
+}
+
+function limbMsb(limbs: Uint32Array, count: number): number {
+  for (let i = count - 1; i >= 0; i--) {
+    const w: number = limbs[i] as number;
+    if (w !== 0) {
+      return i * 16 + (31 - Math.clz32(w));
+    }
+  }
+  return -1;
+}
+
+function limbLsb(limbs: Uint32Array, count: number): number {
+  for (let i = 0; i < count; i++) {
+    const w: number = limbs[i] as number;
+    if (w !== 0) {
+      let b = 0;
+      let t = w;
+      while ((t & 1) === 0) {
+        t >>>= 1;
+        b += 1;
+      }
+      return i * 16 + b;
+    }
+  }
+  return -1;
+}
+
+function setShiftedLimbs(dst: Uint32Array, src: Uint32Array, srcCount: number, bitShift: number): void {
+  dst.fill(0);
+  if (bitShift < 0) {
+    const r: number = -bitShift;
+    const wordShift: number = r >>> 4;
+    const intraShift: number = r & 15;
+    for (let k = 0; k < dst.length; k++) {
+      const si: number = k + wordShift;
+      if (si >= srcCount) break;
+      const lo: number = (src[si] as number) >>> intraShift;
+      const hi: number =
+        intraShift !== 0 && si + 1 < srcCount
+          ? ((src[si + 1] as number) << (16 - intraShift)) & 0xffff
+          : 0;
+      dst[k] = (lo | hi) & 0xffff;
+    }
+    return;
+  }
+  const wordShift: number = bitShift >>> 4;
+  const intraShift: number = bitShift & 15;
+  let carry = 0;
+  for (let i = 0; i < srcCount; i++) {
+    const idx: number = i + wordShift;
+    const v: number = ((src[i] as number) << intraShift) | carry;
+    if (idx < dst.length) {
+      dst[idx] = v & 0xffff;
+    }
+    carry = v >>> 16;
+  }
+  const endIdx: number = srcCount + wordShift;
+  if (carry !== 0 && endIdx < dst.length) {
+    dst[endIdx] = carry & 0xffff;
+  }
+}
+
+function limbsCmp(a: Uint32Array, b: Uint32Array, count: number): number {
+  for (let i = count - 1; i >= 0; i--) {
+    const av: number = a[i] as number;
+    const bv: number = b[i] as number;
+    if (av !== bv) return av > bv ? 1 : -1;
+  }
+  return 0;
+}
+
+function exactFma(
+  a: number,
+  b: number,
+  c: number,
+  prec: number,
+  minQuantum: number,
+  maxMsbExp: number,
+): number {
+  if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c)) {
+    return NaN;
+  }
+  const aZero: boolean = a === 0;
+  const bZero: boolean = b === 0;
+  const aFin: boolean = Number.isFinite(a);
+  const bFin: boolean = Number.isFinite(b);
+  const cFin: boolean = Number.isFinite(c);
+  if ((aZero && !bFin) || (bZero && !aFin)) {
+    return NaN;
+  }
+  const pSign: number = f64SignBit(a) ^ f64SignBit(b);
+  if (!aFin || !bFin) {
+    if (!cFin && f64SignBit(c) !== pSign) {
+      return NaN;
+    }
+    return pSign !== 0 ? -Infinity : Infinity;
+  }
+  if (!cFin) {
+    return c;
+  }
+  if (aZero || bZero) {
+    if (c === 0) {
+      return pSign === f64SignBit(c) ? c : 0;
+    }
+    return c;
+  }
+  if (c === 0) {
+    return a * b;
+  }
+
+  fmaUnpack(a, FMA_UNPACK_A);
+  fmaUnpack(b, FMA_UNPACK_B);
+  fmaUnpack(c, FMA_UNPACK_C);
+
+  // Exact product P = A * B into 8 x 16-bit limbs (<= 106 bits).
+  FMA_LIMBS_P.fill(0);
+  for (let i = 0; i < 4; i++) {
+    const ai: number = FMA_UNPACK_A[2 + i] as number;
+    if (ai === 0) continue;
+    let carry = 0;
+    for (let j = 0; j < 4; j++) {
+      const bj: number = FMA_UNPACK_B[2 + j] as number;
+      const cur: number = (FMA_LIMBS_P[i + j] as number) + ai * bj + carry;
+      FMA_LIMBS_P[i + j] = cur & 0xffff;
+      carry = Math.floor(cur / 65536);
+    }
+    FMA_LIMBS_P[i + 4] = (FMA_LIMBS_P[i + 4] as number) + carry;
+  }
+  const pBase: number = (FMA_UNPACK_A[1] as number) + (FMA_UNPACK_B[1] as number);
+  const pMsbRel: number = limbMsb(FMA_LIMBS_P, 8);
+  const pLsbRel: number = limbLsb(FMA_LIMBS_P, 8);
+  const pMax: number = pBase + pMsbRel;
+  const pMin: number = pBase + pLsbRel;
+
+  const cSign: number = FMA_UNPACK_C[0] as number;
+  const cBase: number = FMA_UNPACK_C[1] as number;
+  FMA_LIMBS_Y.fill(0);
+  for (let i = 0; i < 4; i++) {
+    FMA_LIMBS_Y[i] = FMA_UNPACK_C[2 + i] as number;
+  }
+  const cMsbRel: number = limbMsb(FMA_LIMBS_Y, 4);
+  const cLsbRel: number = limbLsb(FMA_LIMBS_Y, 4);
+  const cMax: number = cBase + cMsbRel;
+  const cMin: number = cBase + cLsbRel;
+
+  // Choose X as the operand with strictly larger MSB (ties go to P).
+  let xSign: number;
+  let xMin: number;
+  let xMax: number;
+  let ySign: number;
+  let yMin: number;
+  let yMax: number;
+  let xBase: number;
+  let yBase: number;
+  if (pMax >= cMax) {
+    xSign = pSign;
+    xMin = pMin;
+    xMax = pMax;
+    xBase = pBase;
+    ySign = cSign;
+    yMin = cMin;
+    yMax = cMax;
+    yBase = cBase;
+    FMA_LIMBS_X.fill(0);
+    for (let i = 0; i < 8; i++) FMA_LIMBS_X[i] = FMA_LIMBS_P[i] as number;
+  } else {
+    xSign = cSign;
+    xMin = cMin;
+    xMax = cMax;
+    xBase = cBase;
+    ySign = pSign;
+    yMin = pMin;
+    yMax = pMax;
+    yBase = pBase;
+    FMA_LIMBS_X.fill(0);
+    for (let i = 0; i < 4; i++) FMA_LIMBS_X[i] = FMA_LIMBS_Y[i] as number;
+    FMA_LIMBS_Y.fill(0);
+    for (let i = 0; i < 8; i++) FMA_LIMBS_Y[i] = FMA_LIMBS_P[i] as number;
+  }
+
+  const qX: number = xMax - prec + 1 > minQuantum ? xMax - prec + 1 : minQuantum;
+  const gapThreshold: number = xMin < qX - 2 ? xMin : qX - 2;
+
+  let resSign: number = xSign;
+  let outExp: number;
+  let stickyDir = 0;
+
+  if (yMax < gapThreshold) {
+    // Non-overlapping tail: |Y| < 2^min(xMin, qX - 2) cannot cross any halfway boundary.
+    FMA_LIMBS_OUT.fill(0);
+    for (let i = 0; i < 8; i++) FMA_LIMBS_OUT[i] = FMA_LIMBS_X[i] as number;
+    outExp = xBase;
+    stickyDir = xSign === ySign ? 1 : -1;
+  } else {
+    outExp = xMin < yMin ? xMin : yMin;
+    const xShift: number = xBase - outExp;
+    const yShift: number = yBase - outExp;
+    // Copy sources into temporary shifted buffers cleanly.
+    const tmpP: Uint32Array = new Uint32Array(20);
+    const tmpC: Uint32Array = new Uint32Array(20);
+    for (let i = 0; i < 8; i++) tmpP[i] = FMA_LIMBS_X[i] as number;
+    for (let i = 0; i < 8; i++) tmpC[i] = FMA_LIMBS_Y[i] as number;
+    setShiftedLimbs(FMA_LIMBS_X, tmpP, 8, xShift);
+    setShiftedLimbs(FMA_LIMBS_Y, tmpC, 8, yShift);
+    FMA_LIMBS_OUT.fill(0);
+    if (xSign === ySign) {
+      let carry = 0;
+      for (let i = 0; i < 20; i++) {
+        const s: number = (FMA_LIMBS_X[i] as number) + (FMA_LIMBS_Y[i] as number) + carry;
+        FMA_LIMBS_OUT[i] = s & 0xffff;
+        carry = s >>> 16;
+      }
+      resSign = xSign;
+    } else {
+      const cmp: number = limbsCmp(FMA_LIMBS_X, FMA_LIMBS_Y, 20);
+      if (cmp === 0) {
+        return 0; // Exact cancellation rounds to +0 under round-to-nearest-even.
+      }
+      const big: Uint32Array = cmp > 0 ? FMA_LIMBS_X : FMA_LIMBS_Y;
+      const small: Uint32Array = cmp > 0 ? FMA_LIMBS_Y : FMA_LIMBS_X;
+      resSign = cmp > 0 ? xSign : ySign;
+      let borrow = 0;
+      for (let i = 0; i < 20; i++) {
+        const d: number = (big[i] as number) - (small[i] as number) - borrow;
+        if (d < 0) {
+          FMA_LIMBS_OUT[i] = (d + 65536) & 0xffff;
+          borrow = 1;
+        } else {
+          FMA_LIMBS_OUT[i] = d & 0xffff;
+          borrow = 0;
+        }
+      }
+    }
+  }
+
+  const rMsbRel: number = limbMsb(FMA_LIMBS_OUT, 20);
+  if (rMsbRel < 0) return 0;
+  const rMsb: number = outExp + rMsbRel;
+  let q: number = rMsb - prec + 1 > minQuantum ? rMsb - prec + 1 : minQuantum;
+  let shift: number = q - outExp;
+
+  // Helper to read one bit from FMA_LIMBS_OUT at relative index `bit`.
+  let truncLo = 0;
+  let truncHi = 0;
+  const readBit = (bit: number): number => {
+    if (bit < 0) return 0;
+    const w: number = bit >>> 4;
+    if (w >= 20) return 0;
+    return ((FMA_LIMBS_OUT[w] as number) >>> (bit & 15)) & 1;
+  };
+  const extractTrunc = (s: number): void => {
+    truncLo = 0;
+    truncHi = 0;
+    for (let k = 0; k < prec; k++) {
+      if (readBit(s + k) !== 0) {
+        if (k < 32) {
+          truncLo = (truncLo | (1 << k)) >>> 0;
+        } else {
+          truncHi = (truncHi | (1 << (k - 32))) >>> 0;
+        }
+      }
+    }
+  };
+
+  if (shift <= 0) {
+    // Exact representable value at or below quantum q (or tail below minQuantum - 2).
+    if (shift < 0) {
+      // Shift left by -shift (only happens when exact product lands on subnormal boundary).
+      extractTrunc(shift);
+    } else {
+      extractTrunc(0);
+    }
+    if (stickyDir > 0) {
+      // Strictly above exact value, but wait: |Y| < 2^(qX - 2) < 0.5 ULP so never rounds up here.
+    }
+  } else {
+    extractTrunc(shift);
+    const guard: number = readBit(shift - 1);
+    let belowGuard = 0;
+    for (let k = 0; k < shift - 1; k++) {
+      if (readBit(k) !== 0) {
+        belowGuard = 1;
+        break;
+      }
+    }
+    let roundUp = false;
+    if (stickyDir === 0) {
+      if (guard !== 0 && (belowGuard !== 0 || (truncLo & 1) !== 0)) {
+        roundUp = true;
+      }
+    } else if (stickyDir > 0) {
+      if (guard !== 0) {
+        roundUp = true;
+      }
+    } else {
+      if (guard !== 0 && belowGuard !== 0) {
+        roundUp = true;
+      }
+    }
+    if (roundUp) {
+      if (truncLo === 0xffffffff) {
+        truncLo = 0;
+        truncHi = (truncHi + 1) >>> 0;
+      } else {
+        truncLo = (truncLo + 1) >>> 0;
+      }
+      // Check carry out of `prec` bits (e.g. 1.111... -> 10.000...).
+      const ovBit: number = prec < 32 ? ((truncLo >>> prec) & 1) : ((truncHi >>> (prec - 32)) & 1);
+      if (ovBit !== 0) {
+        if (q === minQuantum) {
+          // Promoted from largest subnormal to smallest normal: exact bit pattern stays intact!
+        } else {
+          // Right-shift significand by 1 and bump exponent by 1.
+          const newLo: number = ((truncLo >>> 1) | ((truncHi & 1) << 31)) >>> 0;
+          const newHi: number = truncHi >>> 1;
+          truncLo = newLo;
+          truncHi = newHi;
+          q += 1;
+        }
+      }
+    }
+  }
+
+  if (truncLo === 0 && truncHi === 0) {
+    return resSign !== 0 ? -0 : 0;
+  }
+  const topExp: number = q + prec - 1;
+  if (topExp > maxMsbExp) {
+    return resSign !== 0 ? -Infinity : Infinity;
+  }
+
+  if (prec === 53) {
+    const isSub: boolean = q === minQuantum && (truncHi & 0x00100000) === 0;
+    const rawExp: number = isSub ? 0 : q + 52 + 1023;
+    const hiBits: number = ((resSign << 31) | (rawExp << 20) | (truncHi & 0x000fffff)) >>> 0;
+    return f64BitsToNum(truncLo >>> 0, hiBits);
+  }
+  const mag: number = (truncHi * 4294967296 + truncLo) * Math.pow(2, q);
+  return resSign !== 0 ? -mag : mag;
+}
+
+function fma32(a: number, b: number, c: number): number {
+  return exactFma(a, b, c, 24, -149, 127);
+}
+
+function fma64(a: number, b: number, c: number): number {
+  return exactFma(a, b, c, 53, -1074, 1023);
+}
+
 function readVecBytes(v: Uint32Array, reg: number, out: Uint8Array): void {
   const base: number = (reg & 31) * 4;
   for (let w = 0; w < 4; w++) {
@@ -562,10 +941,10 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         const b: number = f32In(cpu, cpu.v[rm * 4] as number);
         const c: number = f32In(cpu, cpu.v[ra * 4] as number);
         let r: number;
-        if (o1 === 0 && o0 === 0) r = c + a * b;
-        else if (o1 === 0 && o0 === 1) r = c - a * b;
-        else if (o1 === 1 && o0 === 0) r = -(c + a * b);
-        else r = -(c - a * b);
+        if (o1 === 0 && o0 === 0) r = fma32(a, b, c);
+        else if (o1 === 0 && o0 === 1) r = fma32(-a, b, c);
+        else if (o1 === 1 && o0 === 0) r = fma32(-a, b, -c);
+        else r = fma32(a, b, -c);
         setScalarS(cpu, rd, f32Out(cpu, r));
         return STEP_OK;
       }
@@ -574,10 +953,10 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         const b: number = f64In(cpu, cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
         const c: number = f64In(cpu, cpu.v[ra * 4] as number, cpu.v[ra * 4 + 1] as number);
         let r: number;
-        if (o1 === 0 && o0 === 0) r = c + a * b;
-        else if (o1 === 0 && o0 === 1) r = c - a * b;
-        else if (o1 === 1 && o0 === 0) r = -(c + a * b);
-        else r = -(c - a * b);
+        if (o1 === 0 && o0 === 0) r = fma64(a, b, c);
+        else if (o1 === 0 && o0 === 1) r = fma64(-a, b, c);
+        else if (o1 === 1 && o0 === 0) r = fma64(-a, b, -c);
+        else r = fma64(a, b, -c);
         f64Out(cpu, r);
         setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
         return STEP_OK;
@@ -1641,8 +2020,8 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
           else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
-          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f32In(cpu, cpu.v[rd * 4 + i] as number) + a * b;
-          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f32In(cpu, cpu.v[rd * 4 + i] as number) - a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = fma32(a, b, f32In(cpu, cpu.v[rd * 4 + i] as number));
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = fma32(-a, b, f32In(cpu, cpu.v[rd * 4 + i] as number));
           else return ill(cpu);
           cpu.v[rd * 4 + i] = f32Out(cpu, r);
         }
@@ -1669,8 +2048,8 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
           else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
-          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) + a * b;
-          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) - a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = fma64(a, b, f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number));
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = fma64(-a, b, f64In(cpu, cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number));
           else return ill(cpu);
           f64Out(cpu, r);
           cpu.v[rd * 4 + i * 2] = F64_OUT[0] as number;
