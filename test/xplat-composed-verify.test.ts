@@ -1568,4 +1568,65 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
     strictReadSafety: true,
   });
   assert.equal(rArmSxtwPos.ok, true, rArmSxtwPos.ok ? "" : `valid SXTW w1=4 should pass: ${rArmSxtwPos.message}`);
+
+  // Regression (PR #1105 @7f377fc Finding #1 [HIGH]):
+  // `test al, ah` compares DISTINCT high/low 8-bit sub-registers (`al=1, ah=0 => al&ah == 0`, so `jnz`
+  // does NOT jump at runtime!). Modeling `test al, ah` as `testSelf(al)` wrongly pruned the fall-through
+  // unsafe store `mov byte [rsi], 1` and skipped checking it! Must fail closed in both catalog & composed verify!
+  const testAlAhSlice = [
+    0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (al = 1, ah = 0)
+    0x84, 0xe0, // test al, ah (0x01 & 0x00 == 0 -> ZF=1, so jnz falls through!)
+    0x75, 0x03, // jnz +3 (skip store -> NOT taken at runtime!)
+    0xc6, 0x06, 0x01, // mov byte [rsi], 1 (UNPROVED STORE on rsi!)
+    0x31, 0xc0, // xor eax, eax
+    0xc3, // ret
+  ];
+  const testAlAhSha = createHash("sha256").update(Uint8Array.from(testAlAhSlice)).digest("hex");
+  const testAlAhContract = {
+    ...emptyEntryContract,
+    id: "test/al_ah_pruned_store",
+    code_sha256: `sha256:${testAlAhSha}`,
+    code_bytes: testAlAhSlice.length,
+    allowed_entry_offsets: [0],
+  };
+  const rTestAlAh = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...testAlAhSlice],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: 12, rangeEnd: 12 + testAlAhSlice.length, entryOffset: 12, contract: testAlAhContract }],
+  });
+  assert.equal(rTestAlAh.ok, false, "Finding #1: test al, ah must NOT alias to testSelf or skip unsafe fall-through store");
+
+  // Regression (PR #1105 @7f377fc Finding #2 [HIGH]):
+  // AArch64 `x1 = 2^53 + 1` (`movz x1, #0x20, lsl #48; add x1, x1, #1`) rounds in IEEE-754 double to 2^53
+  // whose low 32 bits are 0 instead of 1! `str xzr, [sp, w1, uxtw #3]` writes `[sp + 8]` (the saved `x30` LR slot!),
+  // NOT `[sp + 0]`. `extendArm64MemIndex` & `addAbsVals` MUST refuse narrowing non-safe integers!
+  const arm2Pow53Uxtw: number[] = [
+    0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+    0xfe, 0x07, 0x00, 0xf9, // str x30, [sp, #8] (saved LR at [sp+8..sp+16))
+    0x01, 0x04, 0xe0, 0xd2, // movz x1, #0x20, lsl #48 (x1 = 2^53)
+    0x21, 0x04, 0x00, 0x91, // add x1, x1, #1          (x1 = 2^53 + 1 -> w1 = 1!)
+    0xff, 0x5b, 0x21, 0xf8, // str xzr, [sp, w1, uxtw #3] -> overwrites saved LR at [sp+8]!
+    0xfe, 0x07, 0x40, 0xf9, // ldr x30, [sp, #8]
+    0xff, 0x43, 0x00, 0x91, // add sp, sp, #16
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  const rArm2Pow53Uxtw = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: arm2Pow53Uxtw,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rArm2Pow53Uxtw.ok, false, "Finding #2: AArch64 UXTW with 2^53+1 must NOT narrow to false constant 0 and overwrite saved LR");
+
+  const arm2Pow53Sxtw: number[] = [
+    ...arm2Pow53Uxtw.slice(0, 16),
+    0xff, 0xdb, 0x21, 0xf8, // str xzr, [sp, w1, sxtw #3] -> overwrites saved LR at [sp+8]!
+    ...arm2Pow53Uxtw.slice(20),
+  ];
+  const rArm2Pow53Sxtw = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: arm2Pow53Sxtw,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rArm2Pow53Sxtw.ok, false, "Finding #2: AArch64 SXTW with 2^53+1 must NOT narrow to false constant 0 and overwrite saved LR");
 });

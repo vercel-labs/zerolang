@@ -3227,7 +3227,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
       rhsSlotVal: null,
     };
   }
-  if (insn.flagEffect === "cmp" && insn.dstReg !== null) {
+  if (insn.flagEffect === "cmp" && insn.dstReg !== null && insn.dstSubReg !== "high8" && insn.srcSubReg !== "high8") {
     const lhsReg = archNormalizeReg(arch, insn.dstReg);
     if (insn.memAccess.length === 0) {
       const rhsReg = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
@@ -3279,7 +3279,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     }
     return null;
   }
-  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8") {
+  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8" && insn.srcSubReg !== "high8") {
     const dNorm = archNormalizeReg(arch, insn.dstReg);
     if (insn.srcReg === null && insn.immediate !== null && state.shrByCl !== null && state.shrByCl.dstReg === dNorm) {
       const bits = maskBitWidth(insn.immediate);
@@ -3290,7 +3290,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     }
     if (insn.srcReg === null) return null;
     const sNorm = archNormalizeReg(arch, insn.srcReg);
-    if (dNorm === sNorm) {
+    if (dNorm === sNorm && insn.dstReg === insn.srcReg && insn.dstSubReg === insn.srcSubReg) {
       return { kind: "testSelf", width: insn.opWidth, reg: dNorm, sub: insn.dstSubReg };
     }
     // `test rcx, rdx` checking power-of-two `(rdx - 1) & rdx == 0`.
@@ -8626,39 +8626,78 @@ export function verifyContractBytes(
     }
   }
 
-  // Compute CFG reachability from allowed entry offsets so dead/unseeded code cannot slip past verification.
-  const cfgReachable = new Set<number>();
-  const reachQueue: number[] = entryIndices.slice();
-  for (let ri = 0; ri < reachQueue.length; ri++) {
-    const u = reachQueue[ri]!;
-    if (cfgReachable.has(u)) continue;
-    cfgReachable.add(u);
+  // Seed any CFG-reachable block pruned by branch refinement with its CFG predecessor's
+  // unrefined pre-branch state so NO CFG-reachable instruction is ever skipped in final checking.
+  const prunedStates: (CatState | null)[] = new Array<CatState | null>(insns.length).fill(null);
+  const prunedQueue: number[] = [];
+  for (let u = 0; u < insns.length; u++) {
+    const uSt = states[u];
+    if (uSt === null || uSt === undefined) continue;
     const succs = cfg.succ[u] ?? [];
     for (let si = 0; si < succs.length; si++) {
       const v = succs[si]!;
-      if (!cfgReachable.has(v)) reachQueue.push(v);
+      if (states[v] === null || states[v] === undefined) {
+        const seeded = copyState(uSt);
+        seeded.flags = null;
+        const prevPruned = prunedStates[v] ?? null;
+        if (prevPruned === null) {
+          prunedStates[v] = seeded;
+          prunedQueue.push(v);
+        } else {
+          const joined = joinStates(arch, prevPruned, seeded, false);
+          if (joined.ok === false) {
+            return fail("stack-mismatch", joined.message, contract.id, contract.version, insns[v] as DecodedInsn);
+          }
+          prunedStates[v] = joined.state;
+        }
+      }
+    }
+  }
+  let prunedSteps = 0;
+  const maxPrunedSteps = insns.length * 8 + 64;
+  for (let qi = 0; qi < prunedQueue.length && prunedSteps < maxPrunedSteps; qi++) {
+    prunedSteps += 1;
+    const u = prunedQueue[qi]!;
+    const uSt = prunedStates[u] ?? null;
+    if (uSt === null) continue;
+    const uInsn = insns[u] as DecodedInsn;
+    const stepped = stepCatalogInsn(uSt, uInsn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, u, false);
+    if (stepped.ok === false) continue;
+    const succs = cfg.succ[u] ?? [];
+    for (let si = 0; si < succs.length; si++) {
+      const v = succs[si]!;
+      if (states[v] !== null && states[v] !== undefined) continue;
+      const prevPruned = prunedStates[v] ?? null;
+      if (prevPruned === null) {
+        prunedStates[v] = copyState(stepped.state);
+        prunedQueue.push(v);
+      } else {
+        const joined = joinStates(arch, prevPruned, stepped.state, false);
+        if (joined.ok === false) {
+          return fail("stack-mismatch", joined.message, contract.id, contract.version, insns[v] as DecodedInsn);
+        }
+        if (joined.changed) {
+          prunedStates[v] = joined.state;
+          prunedQueue.push(v);
+        }
+      }
     }
   }
 
-  // Final fail-closed verification of every instruction's memory accesses,
-  // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
-  // Any CFG-unreachable non-NOP instruction or unseeded entry fails closed; instructions
-  // pruned only by proved contract preconditions on a CFG-reachable defensive branch are dead.
+  // Final fail-closed verification of EVERY non-NOP instruction's memory accesses,
+  // stack/clobber invariants, and return postconditions — ZERO instructions are skipped.
   for (let idx = 0; idx < insns.length; idx++) {
     const insn = insns[idx] as DecodedInsn;
-    const st = states[idx];
+    const st = states[idx] ?? prunedStates[idx];
     if (st === null || st === undefined) {
       if (insn.opClass === "nop") continue;
-      if (!cfgReachable.has(idx) || idx === 0) {
-        return fail(
-          "unreachable-instruction",
-          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has no reached dataflow state`,
-          contract.id,
-          contract.version,
-          insn,
-        );
-      }
-      continue;
+      return fail(
+        "unreachable-instruction",
+        `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has no reached dataflow state`,
+        contract.id,
+        contract.version,
+        insn,
+      );
     }
     const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, true);
     if (checked.ok === false) {

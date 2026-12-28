@@ -359,8 +359,12 @@ function addAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo + bb.lo };
-    return { kind: "interval", lo: ab.lo + bb.lo, hi: ab.hi + bb.hi };
+    const lo = clampLo(ab.lo + bb.lo);
+    const hi = clampHi(ab.hi + bb.hi);
+    if (ab.lo === ab.hi && bb.lo === bb.hi && lo === hi && Number.isSafeInteger(lo)) {
+      return { kind: "const", value: lo };
+    }
+    return { kind: "interval", lo, hi };
   }
   return VAL_TOP;
 }
@@ -373,8 +377,12 @@ function subAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo - bb.lo };
-    return { kind: "interval", lo: ab.lo - bb.hi, hi: ab.hi - bb.lo };
+    const lo = clampLo(ab.lo - bb.hi);
+    const hi = clampHi(ab.hi - bb.lo);
+    if (ab.lo === ab.hi && bb.lo === bb.hi && lo === hi && Number.isSafeInteger(lo)) {
+      return { kind: "const", value: lo };
+    }
+    return { kind: "interval", lo, hi };
   }
   return VAL_TOP;
 }
@@ -724,15 +732,21 @@ function getReg(state: WsState, isa: IsaId, reg: string, curDepth: number): AbsV
   return state.regs.get(n) ?? VAL_TOP;
 }
 
-/** Applies AArch64 32-bit index extension (`SXTW` when `indexSigned32`, else `UXTW` for `wN`). */
+/**
+ * Applies AArch64 32-bit index extension (`SXTW` when `indexSigned32`, else `UXTW` for `wN`).
+ * Only narrows when bounds are exact safe integers (`Number.isSafeInteger`); rounded IEEE-754
+ * values (`>= 2^53`) fall back to the full 32-bit range so low-32-bit truncation never forges
+ * a false constant (e.g. `(2^53 + 1) >>> 0` rounding to `0` instead of `1`).
+ */
 function extendArm64MemIndex(val: AbsVal, indexReg: string, indexSigned32: boolean): AbsVal {
   if (indexSigned32) {
     const b = valBounds(val);
-    if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
+    if (b === null || !Number.isSafeInteger(b.lo) || !Number.isSafeInteger(b.hi)) {
       return { kind: "interval", lo: -0x80000000, hi: 0x7fffffff };
     }
     if (b.lo === b.hi) {
-      const s = b.lo | 0;
+      const mod32 = ((b.lo % 4294967296) + 4294967296) % 4294967296;
+      const s = mod32 >= 0x80000000 ? mod32 - 0x100000000 : mod32;
       return { kind: "const", value: s };
     }
     if (b.lo >= -0x80000000 && b.hi <= 0x7fffffff) {
@@ -745,11 +759,12 @@ function extendArm64MemIndex(val: AbsVal, indexReg: string, indexSigned32: boole
   }
   if (indexReg.toLowerCase().startsWith("w")) {
     const b = valBounds(val);
-    if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
+    if (b === null || !Number.isSafeInteger(b.lo) || !Number.isSafeInteger(b.hi)) {
       return { kind: "interval", lo: 0, hi: 0xffffffff };
     }
     if (b.lo === b.hi) {
-      return { kind: "const", value: b.lo >>> 0 };
+      const u = ((b.lo % 4294967296) + 4294967296) % 4294967296;
+      return { kind: "const", value: u };
     }
     if (b.lo >= 0 && b.hi <= 0xffffffff) {
       return { kind: "interval", lo: b.lo, hi: b.hi };
