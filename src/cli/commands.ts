@@ -2498,21 +2498,27 @@ function disassembleCommand(args: Args): number {
     let truncated = false;
     let approxOutputBytes = 0;
 
+    let importedFuncCount = 0;
+    for (let i = 0; i < mod.imports.length; i++) {
+      if (mod.imports[i]!.desc.kind === "func") importedFuncCount += 1;
+    }
+
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const body = mod.codes[ci]!;
-      if (selectedFuncIndex !== null && body.funcIndex !== selectedFuncIndex) continue;
+      const globalFuncIndex = importedFuncCount + ci;
+      if (selectedFuncIndex !== null && globalFuncIndex !== selectedFuncIndex) continue;
       funcMatched = true;
-      const rawName = exportByFunc.get(body.funcIndex) ?? `func_${String(body.funcIndex)}`;
+      const rawName = exportByFunc.get(globalFuncIndex) ?? `func_${String(globalFuncIndex)}`;
       const safeFnName = rawName.replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 256);
       functions.push({
-        func_index: body.funcIndex,
+        func_index: globalFuncIndex,
         name: safeFnName,
         body_offset: body.bodyOffset,
         body_size: body.bodySize,
       });
       approxOutputBytes += safeFnName.length + 64;
       if (raw) {
-        rawLines.push(`; func ${safeFnName} (#${String(body.funcIndex)}) offset=0x${body.bodyOffset.toString(16)} size=${String(body.bodySize)}`);
+        rawLines.push(`; func ${safeFnName} (#${String(globalFuncIndex)}) offset=0x${body.bodyOffset.toString(16)} size=${String(body.bodySize)}`);
       }
       for (let k = 0; k < body.insns.length; k++) {
         if (instructions.length >= MAX_DISASM_WASM_INSNS || approxOutputBytes >= MAX_DISASM_WASM_OUTPUT_BYTES) {
@@ -2522,7 +2528,7 @@ function disassembleCommand(args: Args): number {
         const insn = body.insns[k]!;
         const operands = formatWasmImmediate(insn.imm);
         instructions.push({
-          func_index: body.funcIndex,
+          func_index: globalFuncIndex,
           offset: insn.offset,
           length: insn.length,
           bytes: insn.bytesHex,
