@@ -528,12 +528,12 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
     assert.equal(hReplay.transcript.transcript_sha256, hRun.transcript.transcript_sha256);
   }
 
-  // Regression (`pullrequestreview-6534201828`): native template patchers MUST refuse GPU_V1 payloads
-  // fail-closed until native templates implement slots 47..50!
+  // Native template patchers now accept verified GPU_V1 payloads (all 3 OS templates implement slots 47..50),
+  // while still rejecting non-template images fail-closed!
   const dummyTpl = new Uint8Array(256);
   const badMachO = patchPinnedAppImage("macho64", dummyTpl, packed.payload);
   assert.equal(badMachO.ok, false);
-  if (!badMachO.ok) assert.equal(badMachO.code, "app-image-gpu-v1-unsupported");
+  if (!badMachO.ok) assert.notEqual(badMachO.code, "app-image-gpu-v1-unsupported");
 
   // Regression (`discussion_r5076974067`): GPU readbacks > 1 MiB (e.g. 1.5 MiB = 0x180000 B)
   // MUST succeed identically during both recording AND replay!
@@ -934,5 +934,212 @@ test("GPU readback copies strictly the requested range without cloning large res
     if (legacyRep.ok) {
       assert.equal(legacyRep.outcome, "exited", `legacy v2 transcript without payload_out failed replay: ${legacyRep.detail}`);
     }
+  }
+});
+
+test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit Linux native execution + C validator parity", () => {
+  // 1. All 3 native OS templates include the shared audited `zl-gpu-v1.h` engine and dispatch slots 47..50.
+  for (const rel of [
+    "native/app-template-linux.c",
+    "native/app-template-win32.c",
+    "native/app-template-macos.m",
+  ]) {
+    const src = readFileSync(join(ROOT, rel), "utf8");
+    assert.ok(src.includes('#include "zl-gpu-v1.h"'), `${rel} must include native/zl-gpu-v1.h`);
+    assert.ok(src.includes("case 47:"), `${rel} must dispatch slot 47 (host_gpu_init)`);
+    assert.ok(src.includes("case 48:"), `${rel} must dispatch slot 48 (host_gpu_submit)`);
+    assert.ok(src.includes("case 49:"), `${rel} must dispatch slot 49 (host_gpu_readback)`);
+    assert.ok(src.includes("case 50:"), `${rel} must dispatch slot 50 (host_gpu_destroy)`);
+    assert.ok(src.includes("ZL_PAYLOAD_FLAG_GPU_V1"), `${rel} must gate slots 47..50 behind ZL_PAYLOAD_FLAG_GPU_V1`);
+    assert.ok(src.includes("ZL_PAYLOAD_FLAG_GPU_SHADER"), `${rel} must gate custom shaders behind ZL_PAYLOAD_FLAG_GPU_SHADER`);
+  }
+
+  // 2. On Linux x86-64 with clang, compile & live-test both `native/zl-gpu-v1.h` directly and a full
+  //    `xplat-app-pack --gpu --strict-reads --verify-image` + `xplat-app-verify-image` + native `xplat-app-run`!
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+  const cc = spawnSync("clang", ["--version"], { encoding: "utf8" });
+  if (cc.status !== 0) return;
+
+  const tmp = mkdtempSync(join(tmpdir(), "zl-native-gpu-v1-"));
+  try {
+    // 2a. Compile `native/app-template-linux.c` with `-std=c11 -O2 -Wall -Wextra -Werror`.
+    const tplPath = join(tmp, "app-template-linux");
+    const cTpl = spawnSync(
+      "clang",
+      ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", tplPath, join(ROOT, "native/app-template-linux.c")],
+      { encoding: "utf8" },
+    );
+    assert.equal(cTpl.status, 0, `linux template compile failed: ${cTpl.stderr}`);
+
+    // 2b. Pack & verify a strict-read SysV x86-64 OCEAN_WAVE_3D core into the Linux ELF64 template,
+    //     run natively via `zero xplat-app-run --gpu --strict-reads --mode native`, and assert exact
+    //     56-byte bit-for-bit parity with Headless Replay v2!
+    const ocean = new GpuCommandStreamBuilder()
+      .beginPass(0, 0xff101820)
+      .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.OCEAN_WAVE_3D)
+      .draw(3, 1, 0)
+      .endPass()
+      .presentSwapchain(0)
+      .build();
+    const roPath = join(tmp, "ocean.ro");
+    writeFileSync(roPath, ocean);
+
+    const x64Call = (from: number, target: number): number[] => {
+      const rel = (target - (from + 5)) | 0;
+      return [0xe8, rel & 0xff, (rel >>> 8) & 0xff, (rel >>> 16) & 0xff, (rel >>> 24) & 0xff];
+    };
+    const x: number[] = [];
+    const push = (...bs: number[]): void => {
+      for (const b of bs) x.push(b);
+    };
+    push(0x4c, 0x8b, 0x67, 0x28); // mov r12, [rdi + 40] (scratch)
+    push(0x31, 0xc9); // xor ecx, ecx
+    const zloop = x.length;
+    push(0x49, 0xc7, 0x04, 0xcc, 0x00, 0x00, 0x00, 0x00); // mov qword [r12 + rcx*8], 0
+    push(0x48, 0x83, 0xc1, 0x01, 0x48, 0x83, 0xf9, 0x20, 0x72, (zloop - (x.length + 2)) & 0xff);
+    push(0x41, 0xc7, 0x04, 0x24, 0x40, 0x00, 0x00, 0x00); // w = 64
+    push(0x41, 0xc7, 0x44, 0x24, 0x04, 0x40, 0x00, 0x00, 0x00); // h = 64
+    push(0x4c, 0x89, 0xe7, 0x49, 0x8d, 0x74, 0x24, 0x30, 0x31, 0xd2);
+    push(...x64Call(x.length, slotOffset(33))); // host_win_create
+    push(0x49, 0x89, 0xc5);
+    push(0x4c, 0x89, 0xef, 0x49, 0x8d, 0x74, 0x24, 0x40);
+    push(...x64Call(x.length, slotOffset(47))); // host_gpu_init
+    push(0x49, 0x89, 0xc6);
+    push(0x4c, 0x89, 0xf7);
+    const leaDisp = (0x40000 - (x.length + 7)) | 0;
+    push(0x48, 0x8d, 0x35, leaDisp & 0xff, (leaDisp >>> 8) & 0xff, (leaDisp >>> 16) & 0xff, (leaDisp >>> 24) & 0xff);
+    push(0xba, ocean.length & 0xff, (ocean.length >>> 8) & 0xff, 0, 0);
+    push(0x49, 0x8d, 0x8c, 0x24, 0x80, 0x00, 0x00, 0x00);
+    push(...x64Call(x.length, slotOffset(48))); // host_gpu_submit
+    push(0x41, 0x89, 0x84, 0x24, 0x00, 0x01, 0x00, 0x00);
+    push(0x4c, 0x89, 0xf7, 0x31, 0xf6, 0x49, 0x8d, 0x94, 0x24, 0x04, 0x01, 0x00, 0x00, 0xb9, 16, 0, 0, 0);
+    push(...x64Call(x.length, slotOffset(49))); // host_gpu_readback
+    push(0x41, 0x89, 0x84, 0x24, 0x14, 0x01, 0x00, 0x00);
+    push(0x4c, 0x89, 0xf7, ...x64Call(x.length + 3, slotOffset(50))); // host_gpu_destroy
+    push(0x4c, 0x89, 0xef, ...x64Call(x.length + 3, slotOffset(34))); // host_win_destroy
+    push(0xbf, 1, 0, 0, 0, 0x49, 0x8d, 0xb4, 0x24, 0x80, 0x00, 0x00, 0x00, 0xba, 32, 0, 0, 0);
+    push(...x64Call(x.length, slotOffset(2)));
+    push(0xbf, 1, 0, 0, 0, 0x49, 0x8d, 0xb4, 0x24, 0x00, 0x01, 0x00, 0x00, 0xba, 24, 0, 0, 0);
+    push(...x64Call(x.length, slotOffset(2)));
+    push(0x31, 0xff, ...x64Call(x.length + 2, slotOffset(0)));
+
+    const hexPath = join(tmp, "ocean-x64.hex");
+    const imgPath = join(tmp, "ocean-linux");
+    writeFileSync(hexPath, x.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+    const slotsArg =
+      "host_exit,host_write,host_win_create,host_win_destroy,host_gpu_init,host_gpu_submit,host_gpu_readback,host_gpu_destroy";
+
+    const packRun = runCli([
+      "xplat-app-pack",
+      "--target",
+      "linux-x86_64",
+      "--file",
+      hexPath,
+      "--rodata",
+      roPath,
+      "--template",
+      tplPath,
+      "--slots",
+      slotsArg,
+      "--gpu",
+      "--strict-reads",
+      "--verify-image",
+      "--out",
+      imgPath,
+      "--compact",
+    ]);
+    assert.equal(packRun.status, 0, `native gpu-v1 pack failed: ${packRun.stdout} ${packRun.stderr}`);
+
+    const verRun = runCli([
+      "xplat-app-verify-image",
+      "--target",
+      "linux-x86_64",
+      "--file",
+      hexPath,
+      "--rodata",
+      roPath,
+      "--template",
+      tplPath,
+      "--image",
+      imgPath,
+      "--slots",
+      slotsArg,
+      "--gpu",
+      "--strict-reads",
+      "--compact",
+    ]);
+    assert.equal(verRun.status, 0, `native gpu-v1 verify-image failed: ${verRun.stdout} ${verRun.stderr}`);
+
+    const natRun = runCli([
+      "xplat-app-run",
+      "--target",
+      "linux-x86_64",
+      "--mode",
+      "native",
+      "--file",
+      hexPath,
+      "--rodata",
+      roPath,
+      "--template",
+      tplPath,
+      "--image",
+      imgPath,
+      "--slots",
+      slotsArg,
+      "--gpu",
+      "--strict-reads",
+      "--compact",
+    ]);
+    assert.equal(natRun.status, 0, `native gpu-v1 run failed: ${natRun.stdout} ${natRun.stderr}`);
+    const natJson = JSON.parse(natRun.stdout.trim()) as { ok: boolean; exit: number; stdout_hex: string };
+    assert.equal(natJson.ok, true);
+    assert.equal(natJson.exit, 0);
+    // Must match Headless Replay v2 bit-for-bit (GpuSubmitResult + submit_rc=0 + 4 OCEAN_WAVE_3D px + readback_rc=16)!
+    assert.equal(
+      natJson.stdout_hex,
+      "05000000010000000100000001000000010000000000000000000000000000000000000048d848ff4cd84dff50d852ff54d857ff10000000",
+    );
+
+    // 2c. Direct C11 harness against `native/zl-gpu-v1.h` verifying atomic refusal of invalid/unverified-shader
+    //     streams and bounded ranged readback!
+    const harnessC = join(tmp, "gpu-unit.c");
+    const harnessBin = join(tmp, "gpu-unit");
+    const badShaderStream = new GpuCommandStreamBuilder()
+      .createBuffer(1, 64, GPU_BUF_USAGE.READBACK)
+      .createShaderPipeline(2, 1, new TextEncoder().encode("shader"))
+      .build();
+    const shaderArr = Array.from(badShaderStream).join(",");
+    writeFileSync(
+      harnessC,
+      [
+        "#include <assert.h>",
+        "#include <stdint.h>",
+        `#include "${join(ROOT, "native/zl-gpu-v1.h")}"`,
+        "int main(void) {",
+        "  ZLGpuContext ctx;",
+        "  assert(zl_gpu_init(&ctx, 64, 64, 1024 * 1024, 0) == ZL_GPU_ERR_OK);",
+        `  static const uint8_t bad_shader[] = { ${shaderArr} };`,
+        "  ZLGpuSubmitResult res;",
+        "  /* Custom shader without opt-in MUST fail atomically with -EPERM and ZERO live memory mutation! */",
+        "  assert(zl_gpu_submit(&ctx, bad_shader, sizeof(bad_shader), &res) == ZL_GPU_ERR_EPERM);",
+        "  assert(ctx.live_mem_bytes == 0);",
+        "  assert(ctx.res_count == 0);",
+        "  /* Zero-length readback of swapchain succeeds with 0 bytes; unknown resource fails closed! */",
+        "  uint8_t px[4] = {0};",
+        "  assert(zl_gpu_readback_range(&ctx, 0, px, 0) == 0);",
+        "  assert(zl_gpu_readback_range(&ctx, 999, px, 0) == ZL_GPU_ERR_EINVAL);",
+        "  zl_gpu_destroy(&ctx);",
+        "  return 0;",
+        "}",
+      ].join("\n"),
+    );
+    const cUnit = spawnSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", harnessBin, harnessC], {
+      encoding: "utf8",
+    });
+    assert.equal(cUnit.status, 0, `zl-gpu-v1.h C harness compile failed: ${cUnit.stderr}`);
+    const rUnit = spawnSync(harnessBin, [], { encoding: "utf8" });
+    assert.equal(rUnit.status, 0, `zl-gpu-v1.h C harness failed: ${rUnit.stderr}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

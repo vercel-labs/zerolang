@@ -186,9 +186,11 @@ test("native/app-template-linux.c compiles cleanly with -Werror, refuses unpinne
     };
 
     // 5. Negative header field checks (even with a matching `.zlapp_pin`!):
-    //    reserved flags bit, reserved slot_mask_hi bit (slot 47), reserved sub_op_mask bit, non-zero reserved u32.
+    //    reserved flags bit (0x08), GPU_SHADER without GPU_V1 (0x04), slot 47 without GPU_V1 (0x8000),
+    //    reserved sub_op_mask bit, non-zero reserved u32.
     const badHeaders: readonly { readonly name: string; readonly off: number; readonly val: number }[] = [
-      { name: "bad-flags", off: 12, val: 0x02 },
+      { name: "bad-flags-reserved", off: 12, val: 0x08 },
+      { name: "bad-flags-shader-without-gpu", off: 12, val: 0x04 },
       { name: "bad-slot-hi", off: 20, val: 0x8000 },
       { name: "bad-subops", off: 24, val: 0x10 },
       { name: "bad-reserved", off: 36, val: 1 },
