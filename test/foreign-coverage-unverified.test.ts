@@ -399,3 +399,173 @@ test("CLI: zero coverage --elf --unverified collects coverage on AArch64 whole-E
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function buildAliasFloodElf(opts: {
+  count: number;
+  mode: "same-name" | "distinct-names-same-va" | "undecodable";
+  extraNormalSymbol?: boolean;
+}): Uint8Array {
+  const codeOff = 0x1000;
+  const codeVa = 0x401000;
+  const codeBytes: number[] = [];
+  const syms: { name: string; vaddr: number; size: number }[] = [];
+
+  if (opts.mode === "undecodable") {
+    for (let i = 0; i < opts.count; i++) {
+      const off = codeBytes.length;
+      // 0x06 is invalid in 64-bit x86-64 mode, forcing decode failure per symbol
+      codeBytes.push(0x06, 0x06, 0x06, 0x06);
+      syms.push({ name: "bad_" + String(i), vaddr: codeVa + off, size: 4 });
+    }
+  } else {
+    // Valid x86-64 body: xor eax, eax; ret
+    codeBytes.push(0x31, 0xc0, 0xc3, 0x90);
+    for (let i = 0; i < opts.count; i++) {
+      syms.push({
+        name: opts.mode === "same-name" ? "flood_fn" : "alias_" + String(i),
+        vaddr: codeVa,
+        size: 3,
+      });
+    }
+    if (opts.extraNormalSymbol) {
+      const off = codeBytes.length;
+      codeBytes.push(0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3);
+      syms.push({ name: "second_fn", vaddr: codeVa + off, size: 6 });
+    }
+  }
+
+  const strtabBytes: number[] = [0];
+  const nameToOff = new Map<string, number>();
+  const nameOffsets: number[] = [];
+  for (let i = 0; i < syms.length; i++) {
+    const nm = syms[i]!.name;
+    let off = nameToOff.get(nm);
+    if (off === undefined) {
+      off = strtabBytes.length;
+      nameToOff.set(nm, off);
+      for (let j = 0; j < nm.length; j++) strtabBytes.push(nm.charCodeAt(j));
+      strtabBytes.push(0);
+    }
+    nameOffsets.push(off);
+  }
+
+  const codeLen = Math.max(codeBytes.length, 16);
+  const symCount = 1 + syms.length;
+  const symtabSize = symCount * 24;
+  const strtabSize = strtabBytes.length;
+  const symtabOff = codeOff + ((codeLen + 0xfff) & ~0xfff);
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
+  const shnum = 4;
+  const buf = new Uint8Array(shdrOff + shnum * 64);
+
+  buf[0] = 0x7f;
+  buf[1] = 0x45;
+  buf[2] = 0x4c;
+  buf[3] = 0x46;
+  buf[4] = 2;
+  buf[5] = 1;
+  buf[6] = 1;
+  w16(buf, 16, 2); // ET_EXEC
+  w16(buf, 18, 62); // EM_X86_64
+  w32(buf, 20, 1);
+  w64(buf, 24, codeVa);
+  w64(buf, 32, 64);
+  w64(buf, 40, shdrOff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 1);
+  w16(buf, 58, 64);
+  w16(buf, 60, shnum);
+  w16(buf, 62, 0);
+
+  // PT_LOAD covering code
+  w32(buf, 64, 1);
+  w32(buf, 68, 5);
+  w64(buf, 72, codeOff);
+  w64(buf, 80, codeVa);
+  w64(buf, 88, codeVa);
+  w64(buf, 96, codeLen);
+  w64(buf, 104, codeLen);
+  w64(buf, 112, 0x1000);
+
+  for (let i = 0; i < codeBytes.length; i++) buf[codeOff + i] = codeBytes[i]!;
+  for (let i = 0; i < syms.length; i++) {
+    const pos = symtabOff + (i + 1) * 24;
+    w32(buf, pos, nameOffsets[i]!);
+    buf[pos + 4] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+    buf[pos + 5] = 0;
+    w16(buf, pos + 6, 1);
+    w64(buf, pos + 8, syms[i]!.vaddr);
+    w64(buf, pos + 16, syms[i]!.size);
+  }
+  for (let i = 0; i < strtabBytes.length; i++) buf[strtabOff + i] = strtabBytes[i]!;
+
+  // Section 1: .text
+  const sh1 = shdrOff + 64;
+  w32(buf, sh1 + 4, 1);
+  w64(buf, sh1 + 8, 6);
+  w64(buf, sh1 + 16, codeVa);
+  w64(buf, sh1 + 24, codeOff);
+  w64(buf, sh1 + 32, codeLen);
+  // Section 2: .symtab
+  const sh2 = shdrOff + 128;
+  w32(buf, sh2 + 4, 2);
+  w64(buf, sh2 + 24, symtabOff);
+  w64(buf, sh2 + 32, symtabSize);
+  w32(buf, sh2 + 40, 3);
+  w32(buf, sh2 + 44, 1);
+  w64(buf, sh2 + 56, 24);
+  // Section 3: .strtab
+  const sh3 = shdrOff + 192;
+  w32(buf, sh3 + 4, 3);
+  w64(buf, sh3 + 24, strtabOff);
+  w64(buf, sh3 + 32, strtabSize);
+
+  return buf;
+}
+
+test("buildForeignDecodedCoverageMap bounds symbol alias floods and fails closed cleanly", () => {
+  // 1. Small legitimate set of duplicate aliases succeeds and maps each unique span once.
+  const smallOk = buildAliasFloodElf({ count: 10, mode: "same-name", extraNormalSymbol: true });
+  const okRes = buildForeignDecodedCoverageMap(smallOk);
+  assert.equal(okRes.ok, true, okRes.ok ? "" : okRes.message);
+  if (okRes.ok) {
+    assert.equal(okRes.routinesMeta.length, 2);
+    assert.equal(okRes.routinesMeta[0]?.symbol, "flood_fn");
+    assert.equal(okRes.routinesMeta[1]?.symbol, "second_fn");
+  }
+
+  // 2. Large same-name alias flood (10,000 identical entries) stops immediately under bucket budget.
+  const sameNameFlood = buildAliasFloodElf({ count: 10000, mode: "same-name" });
+  const t0 = Date.now();
+  const r1 = buildForeignDecodedCoverageMap(sameNameFlood);
+  const dt1 = Date.now() - t0;
+  assert.equal(r1.ok, false);
+  if (r1.ok === false) {
+    assert.equal(r1.code, "cov-symbol-budget-exceeded");
+  }
+  assert.ok(dt1 < 2000, `same-name alias flood took too long: ${String(dt1)}ms`);
+
+  // 3. Large distinct-name same-address alias flood (10,000 aliases at one VA) stops cleanly.
+  const distinctNameFlood = buildAliasFloodElf({ count: 10000, mode: "distinct-names-same-va" });
+  const t1 = Date.now();
+  const r2 = buildForeignDecodedCoverageMap(distinctNameFlood);
+  const dt2 = Date.now() - t1;
+  assert.equal(r2.ok, false);
+  if (r2.ok === false) {
+    assert.equal(r2.code, "cov-symbol-budget-exceeded");
+  }
+  assert.ok(dt2 < 2000, `distinct-name alias flood took too long: ${String(dt2)}ms`);
+
+  // 4. Undecodable distinct-address symbol flood trips resolution-attempt budget cleanly.
+  const badFlood = buildAliasFloodElf({ count: 400, mode: "undecodable" });
+  const t2 = Date.now();
+  const r3 = buildForeignDecodedCoverageMap(badFlood, { maxSymbols: 16 });
+  const dt3 = Date.now() - t2;
+  assert.equal(r3.ok, false);
+  if (r3.ok === false) {
+    assert.equal(r3.code, "cov-symbol-budget-exceeded");
+  }
+  assert.ok(dt3 < 2000, `undecodable symbol flood took too long: ${String(dt3)}ms`);
+});

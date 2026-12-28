@@ -1341,6 +1341,8 @@ export const DEFAULT_FOREIGN_DECODED_MAX_SYMBOLS = 64;
 export const MAX_FOREIGN_DECODED_SYMBOLS = 512;
 export const DEFAULT_FOREIGN_DECODED_MAX_BYTES = 16384;
 export const MAX_FOREIGN_DECODED_BYTES = 65536;
+export const MAX_FOREIGN_DECODED_BUCKET_ENTRIES = 8192;
+export const MAX_FOREIGN_DECODED_ATTEMPTS = 2048;
 
 export type ForeignDecodedRoutineMeta = {
   symbol: string;
@@ -1504,7 +1506,13 @@ export function buildForeignDecodedCoverageMap(
   } else {
     const matchNeedle = options.match ?? null;
     const usedNames = new Set<string>();
+    const seenSymbolNames = new Set<string>();
+    const seenFileSpans = new Set<string>();
     const mappedSpans: { lo: number; hi: number }[] = [];
+    const maxResolutionAttempts = Math.min(Math.max(maxSymbols * 4, 256), MAX_FOREIGN_DECODED_ATTEMPTS);
+    let resolutionAttempts = 0;
+    let bucketEntriesScanned = 0;
+    let duplicateAliasesSkipped = 0;
 
     for (let i = 0; i < elf.symbols.length && routines.length < maxSymbols; i++) {
       const entry = elf.symbols[i] as ElfSymbolEntry;
@@ -1514,69 +1522,162 @@ export function buildForeignDecodedCoverageMap(
       if (matchNeedle !== null && matchNeedle.length > 0 && entry.name.indexOf(matchNeedle) < 0) {
         continue;
       }
-      if (entry.size > maxBytes) {
+      // Visit each unique symbol name once via its prebuilt symbolsByName bucket so repeated
+      // identical aliases cannot trigger quadratic rescans.
+      if (seenSymbolNames.has(entry.name)) {
         skippedSymbols += 1;
+        duplicateAliasesSkipped += 1;
+        if (duplicateAliasesSkipped > MAX_FOREIGN_DECODED_BUCKET_ENTRIES) {
+          return {
+            ok: false,
+            code: "cov-symbol-budget-exceeded",
+            message: `ELF symbol table exceeded the ${String(MAX_FOREIGN_DECODED_BUCKET_ENTRIES)}-entry duplicate alias limit; pass --symbol <name> or a narrower --match`,
+            offset: null,
+          };
+        }
         continue;
       }
-      const res = resolveElfSymbol(elfBytes, elf, entry.name, entry.vaddr);
-      if (res.ok === false) {
-        skippedSymbols += 1;
-        continue;
+      seenSymbolNames.add(entry.name);
+
+      const bucket = elf.symbolsByName.get(entry.name) ?? [];
+      bucketEntriesScanned += bucket.length;
+      if (bucketEntriesScanned > MAX_FOREIGN_DECODED_BUCKET_ENTRIES) {
+        return {
+          ok: false,
+          code: "cov-symbol-budget-exceeded",
+          message: `ELF symbol table exceeded the ${String(MAX_FOREIGN_DECODED_BUCKET_ENTRIES)}-entry symbol scan budget; pass --symbol <name> or a narrower --match`,
+          offset: null,
+        };
       }
-      const sym = res.resolved;
-      const lo = sym.fileOffset;
-      const hi = sym.fileOffset + sym.size;
-      let overlaps = false;
-      for (let j = 0; j < mappedSpans.length; j++) {
-        const sp = mappedSpans[j]!;
-        if (lo < sp.hi && sp.lo < hi) {
-          overlaps = true;
-          break;
+
+      // Single pass over this name's bucket to deduplicate identical (vaddr, size) aliases and
+      // filter IFUNC or conflicting-size entries before resolving code bytes.
+      const ifuncVas = new Set<number>();
+      const sizeByVa = new Map<number, number>();
+      const conflictVas = new Set<number>();
+      const candidates: ElfSymbolEntry[] = [];
+      for (let b = 0; b < bucket.length; b++) {
+        const m = bucket[b] as ElfSymbolEntry;
+        if (m.kind === "ifunc") {
+          ifuncVas.add(m.vaddr);
+          continue;
+        }
+        const prevSize = sizeByVa.get(m.vaddr);
+        if (prevSize === undefined) {
+          sizeByVa.set(m.vaddr, m.size);
+          candidates.push(m);
+        } else if (prevSize !== m.size) {
+          conflictVas.add(m.vaddr);
         }
       }
-      if (overlaps) {
-        skippedSymbols += 1;
-        continue;
+
+      for (let c = 0; c < candidates.length && routines.length < maxSymbols; c++) {
+        const cand = candidates[c] as ElfSymbolEntry;
+        if (ifuncVas.has(cand.vaddr) || conflictVas.has(cand.vaddr)) {
+          skippedSymbols += 1;
+          continue;
+        }
+        if (cand.kind !== "func" || !cand.executable || cand.size <= 0 || cand.fileOffset === null) {
+          continue;
+        }
+        if (cand.size > maxBytes) {
+          skippedSymbols += 1;
+          continue;
+        }
+
+        const lo = cand.fileOffset;
+        const hi = cand.fileOffset + cand.size;
+        const spanKey = String(lo) + ":" + String(cand.size);
+        let overlaps = seenFileSpans.has(spanKey);
+        if (!overlaps) {
+          for (let j = 0; j < mappedSpans.length; j++) {
+            const sp = mappedSpans[j]!;
+            if (lo < sp.hi && sp.lo < hi) {
+              overlaps = true;
+              break;
+            }
+          }
+        }
+        if (overlaps) {
+          skippedSymbols += 1;
+          duplicateAliasesSkipped += 1;
+          if (duplicateAliasesSkipped > MAX_FOREIGN_DECODED_BUCKET_ENTRIES) {
+            return {
+              ok: false,
+              code: "cov-symbol-budget-exceeded",
+              message: `ELF symbol table exceeded the ${String(MAX_FOREIGN_DECODED_BUCKET_ENTRIES)}-entry overlapping alias limit; pass --symbol <name> or a narrower --match`,
+              offset: null,
+            };
+          }
+          continue;
+        }
+        seenFileSpans.add(spanKey);
+
+        resolutionAttempts += 1;
+        if (resolutionAttempts > maxResolutionAttempts) {
+          return {
+            ok: false,
+            code: "cov-symbol-budget-exceeded",
+            message: `ELF symbol resolution exceeded the ${String(maxResolutionAttempts)}-attempt budget (${String(routines.length)} mapped, ${String(skippedSymbols)} skipped); pass --symbol <name> or a narrower --match`,
+            offset: null,
+          };
+        }
+        bucketEntriesScanned += bucket.length;
+        if (bucketEntriesScanned > MAX_FOREIGN_DECODED_BUCKET_ENTRIES) {
+          return {
+            ok: false,
+            code: "cov-symbol-budget-exceeded",
+            message: `ELF symbol table exceeded the ${String(MAX_FOREIGN_DECODED_BUCKET_ENTRIES)}-entry symbol scan budget; pass --symbol <name> or a narrower --match`,
+            offset: null,
+          };
+        }
+
+        const res = resolveElfSymbol(elfBytes, elf, cand.name, cand.vaddr);
+        if (res.ok === false) {
+          skippedSymbols += 1;
+          continue;
+        }
+        const sym = res.resolved;
+        let rangeId = sanitizeRoutineDisplayName(sym.symbol);
+        if (usedNames.has(rangeId)) {
+          rangeId = rangeId + "@0x" + sym.vaddr.toString(16);
+        }
+        if (usedNames.has(rangeId)) {
+          skippedSymbols += 1;
+          continue;
+        }
+        const jumpTableCtx: JumpTableContext = {
+          codeVa: sym.vaddr,
+          roRegions: sym.roRegions,
+          isPie: sym.elfType === "ET_DYN",
+        };
+        const mapped = mapNativeRoutine({
+          arch,
+          rangeId,
+          scope: "authored",
+          fileOffset: sym.fileOffset,
+          capacity: sym.size,
+          bytes: sym.codeBytes,
+          catalogPin: null,
+          sourceMap: null,
+          sourceBaseOffset: 0,
+          jumpTableCtx,
+        });
+        if (mapped.ok === false) {
+          skippedSymbols += 1;
+          continue;
+        }
+        usedNames.add(rangeId);
+        mappedSpans.push({ lo, hi });
+        routines.push(mapped.routine);
+        routinesMeta.push({
+          symbol: sym.symbol,
+          rangeId,
+          vaddr: sym.vaddr,
+          fileOffset: sym.fileOffset,
+          size: sym.size,
+        });
       }
-      let rangeId = sanitizeRoutineDisplayName(sym.symbol);
-      if (usedNames.has(rangeId)) {
-        rangeId = rangeId + "@0x" + sym.vaddr.toString(16);
-      }
-      if (usedNames.has(rangeId)) {
-        skippedSymbols += 1;
-        continue;
-      }
-      const jumpTableCtx: JumpTableContext = {
-        codeVa: sym.vaddr,
-        roRegions: sym.roRegions,
-        isPie: sym.elfType === "ET_DYN",
-      };
-      const mapped = mapNativeRoutine({
-        arch,
-        rangeId,
-        scope: "authored",
-        fileOffset: sym.fileOffset,
-        capacity: sym.size,
-        bytes: sym.codeBytes,
-        catalogPin: null,
-        sourceMap: null,
-        sourceBaseOffset: 0,
-        jumpTableCtx,
-      });
-      if (mapped.ok === false) {
-        skippedSymbols += 1;
-        continue;
-      }
-      usedNames.add(rangeId);
-      mappedSpans.push({ lo, hi });
-      routines.push(mapped.routine);
-      routinesMeta.push({
-        symbol: sym.symbol,
-        rangeId,
-        vaddr: sym.vaddr,
-        fileOffset: sym.fileOffset,
-        size: sym.size,
-      });
     }
 
     if (routines.length === 0) {
