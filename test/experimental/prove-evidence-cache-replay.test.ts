@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { asObj, asString, objGet, parseJson } from "../../src/catalog/json.ts";
 import { readProofCacheEntry, writeProofCacheEntry, type CachedProofRecord } from "../../src/experimental/prove/cache.ts";
 import { createEvidenceCacheBundle, type EvidenceReplayRequest } from "../../src/experimental/prove/evidence-cache.ts";
 import {
@@ -381,6 +382,31 @@ test("a valid LRAT payload above the generic JSON cap reaches replay instead of 
     });
     assert.equal(grad.ok, false);
     if (!grad.ok) assert.notEqual(grad.code, "cache-schema-invalid", "graduation must not fail at bundle decode");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parseJson and writeEvidenceCacheEntry reject non-positive or non-finite bounds and preserve chunked escape strings", () => {
+  for (const badLimit of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+    const r = parseJson('{"a":1}', badLimit);
+    assert.equal(r.ok, false, `parseJson must reject bad maxChars=${String(badLimit)}`);
+  }
+  const chunked = parseJson('{"s":"hello\\\\world\\n\\t\\"quote\\"\\u0041tail"}');
+  assert.equal(chunked.ok, true);
+  if (chunked.ok) {
+    const o = asObj(chunked.value);
+    assert.ok(o !== null);
+    assert.equal(asString(objGet(o, "s")), 'hello\\world\n\t"quote"Atail');
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-ev-bad-budget-"));
+  try {
+    const bundle = makeValidBundle();
+    for (const badBudget of [0, -10, Number.NaN, Number.POSITIVE_INFINITY, 12.5]) {
+      const w = writeEvidenceCacheEntry(dir, bundle, badBudget);
+      assert.equal(w.written, false, `writeEvidenceCacheEntry must reject bad maxBytes=${String(badBudget)}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
