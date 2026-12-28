@@ -162,6 +162,19 @@ test("runExternalProofChecker negative controls reject cache, absent/tampered bi
     );
     assert.equal(rExit.ok, false);
     if (!rExit.ok) assert.equal(rExit.code, "checker-nonzero-exit");
+
+    // SIGTERM-ignoring checker MUST be forcefully terminated with SIGKILL when timeoutMs elapses (`#discussion_r5069597116`).
+    const hangBin = join(trustedDir, "hang-checker");
+    const hangSha = writeExec(hangBin, '#!/bin/sh\ntrap "" TERM\nwhile true; do :; done\n');
+    const t0 = Date.now();
+    const rTimeout = runExternalProofChecker(
+      { ...base, binaryPath: hangBin, expectedBinarySha256: hangSha, timeoutMs: 120 },
+      vcPath,
+      proofPath,
+    );
+    const elapsed = Date.now() - t0;
+    assert.equal(rTimeout.ok, false);
+    assert.ok(elapsed < 3000, `SIGTERM-ignoring checker blocked for ${String(elapsed)}ms`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
