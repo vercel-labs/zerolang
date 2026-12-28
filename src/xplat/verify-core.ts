@@ -69,6 +69,14 @@ export function resolvePortableCpuLevel(isa: IsaId, rawLevel?: string): Resolved
   };
 }
 
+export type PlacedCoreRange = {
+  readonly rangeStart: number;
+  readonly rangeEnd: number;
+  readonly entryOffset: number;
+  readonly stackBytes: number;
+  readonly preserves: readonly string[];
+};
+
 export type VerifyCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
@@ -77,6 +85,19 @@ export type VerifyCoreOptions = {
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
   readonly cpuLevel?: string;
+  /**
+   * Internal composed-mode switch: when `true` and `entryMode !== "leaf"`, defers
+   * clearing `savedSlots` on non-SP memory stores / calls to Phase 3 (`verifyWriteSafety`),
+   * which proves per-instruction store disjointness from `savedSlots` and verifies
+   * callee-saved preservation at every `ret`. Standalone `verifyCore` keeps this `false`.
+   */
+  readonly deferCalleeSpillCheck?: boolean;
+  /**
+   * Verified placed catalog routine ranges (`[rangeStart, rangeEnd)`) already proved by
+   * `verifyContractBytes`. Authored code outside these ranges may only reach `entryOffset`
+   * via direct `call`/`bl` (never `jmp`/`jcc`, fallthrough, or mid-range entry).
+   */
+  readonly placedRanges?: readonly PlacedCoreRange[];
   /**
    * Leaf-mode entry pointer parameter registers declared disjoint from the callee's stack
    * frame by a verified catalog contract. Ignored unless `entryMode === "leaf"`.
@@ -1359,11 +1380,86 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     allowedSlotByIndex.set(s.index, s);
   }
 
-  const decoded = isa === "x86_64" ? decodeLeaf(bytes) : decodeArm64Leaf(bytes);
-  if (!decoded.ok) {
-    return fail(decoded.code, decoded.offset, decoded.message);
+  const deferCalleeSpill = opts.deferCalleeSpillCheck === true && opts.entryMode !== "leaf";
+
+  // Validate any declared placed catalog ranges (sorted, non-overlapping, inside [1, bytes.length]).
+  const placedRanges: PlacedCoreRange[] = [];
+  const placedByEntry = new Map<number, PlacedCoreRange>();
+  if (opts.placedRanges !== undefined && opts.placedRanges.length > 0) {
+    const sorted = opts.placedRanges.slice().sort((a, b) => a.rangeStart - b.rangeStart);
+    let prevEnd = 0;
+    for (let pi = 0; pi < sorted.length; pi++) {
+      const r = sorted[pi]!;
+      if (
+        !Number.isInteger(r.rangeStart) ||
+        !Number.isInteger(r.rangeEnd) ||
+        !Number.isInteger(r.entryOffset) ||
+        !Number.isInteger(r.stackBytes) ||
+        r.rangeStart <= 0 ||
+        r.rangeEnd <= r.rangeStart ||
+        r.rangeEnd > bytes.length ||
+        r.entryOffset !== r.rangeStart ||
+        r.rangeStart < prevEnd ||
+        r.stackBytes < 0 ||
+        r.stackBytes > maxAllowedStack
+      ) {
+        return fail(
+          "core-invalid-placed-range",
+          Math.max(0, r.rangeStart),
+          `invalid or overlapping placed range [0x${r.rangeStart.toString(16)}, 0x${r.rangeEnd.toString(16)})`,
+        );
+      }
+      prevEnd = r.rangeEnd;
+      placedRanges.push(r);
+      placedByEntry.set(r.entryOffset, r);
+    }
   }
-  const insns = decoded.insns;
+
+  const findPlacedContaining = (offset: number): PlacedCoreRange | null => {
+    for (let pi = 0; pi < placedRanges.length; pi++) {
+      const r = placedRanges[pi]!;
+      if (offset >= r.rangeStart && offset < r.rangeEnd) return r;
+    }
+    return null;
+  };
+
+  // Decode authored byte segments (skipping verified placed catalog ranges when present).
+  const authoredSegments: Array<{ readonly start: number; readonly end: number; readonly slice: readonly number[] }> = [];
+  const insns: DecodedInsn[] = [];
+  if (placedRanges.length === 0) {
+    authoredSegments.push({ start: 0, end: bytes.length, slice: bytes });
+    const decoded = isa === "x86_64" ? decodeLeaf(bytes) : decodeArm64Leaf(bytes);
+    if (!decoded.ok) {
+      return fail(decoded.code, decoded.offset, decoded.message);
+    }
+    for (let i = 0; i < decoded.insns.length; i++) {
+      insns.push(decoded.insns[i]!);
+    }
+  } else {
+    let cursor = 0;
+    for (let pi = 0; pi <= placedRanges.length; pi++) {
+      const segEnd = pi < placedRanges.length ? placedRanges[pi]!.rangeStart : bytes.length;
+      if (segEnd > cursor) {
+        const slice = bytes.slice(cursor, segEnd);
+        authoredSegments.push({ start: cursor, end: segEnd, slice });
+        const decoded = isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
+        if (!decoded.ok) {
+          return fail(decoded.code, cursor + decoded.offset, decoded.message);
+        }
+        for (let i = 0; i < decoded.insns.length; i++) {
+          const di = decoded.insns[i]!;
+          insns.push({
+            ...di,
+            offset: di.offset + cursor,
+            branchTarget: di.branchTarget !== null ? di.branchTarget + cursor : null,
+          });
+        }
+      }
+      if (pi < placedRanges.length) {
+        cursor = placedRanges[pi]!.rangeEnd;
+      }
+    }
+  }
   if (insns.length === 0) {
     return fail("core-empty", 0, "decoded portable core contains zero instructions");
   }
@@ -1554,52 +1650,67 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} is outside core [0, 0x${bytes.length.toString(16)})`,
           );
         }
-        if (!indexByOffset.has(target)) {
-          return fail(
-            "core-branch-mid-insn",
-            insn.offset,
-            `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} lands mid-instruction`,
-          );
-        }
-        if (insn.branchKind === "call") {
-          internalEntrySet.add(target);
+        const hitPlaced = findPlacedContaining(target);
+        if (hitPlaced !== null) {
+          if (insn.branchKind !== "call" || target !== hitPlaced.entryOffset) {
+            return fail(
+              "core-branch-into-placed-interior",
+              insn.offset,
+              `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} must be a direct call to placed entry 0x${hitPlaced.entryOffset.toString(16)}`,
+            );
+          }
+          // Valid direct call to verified placed catalog entry (do not add to authored internalEntrySet).
+        } else {
+          if (!indexByOffset.has(target)) {
+            return fail(
+              "core-branch-mid-insn",
+              insn.offset,
+              `${insn.branchKind} target 0x${target.toString(16)} at 0x${insn.offset.toString(16)} lands mid-instruction`,
+            );
+          }
+          if (insn.branchKind === "call") {
+            internalEntrySet.add(target);
+          }
         }
       }
     }
   }
 
-  // Lockstep raw-byte CPU feature scan (belt-and-suspenders alongside per-form policy table).
-  if (isa === "x86_64") {
-    const x64Scan = scanX64RequiredIsaBytes(bytes, false);
-    if (x64Scan.ok) {
-      if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
-        return fail(
-          "core-cpu-level-exceeded",
-          0,
-          `byte stream requires ${x64Scan.level} (exceeds declared cpu_level ${declaredPortableLevel})`,
-        );
+  // Lockstep raw-byte CPU feature scan over authored segments (belt-and-suspenders alongside per-form policy table).
+  for (let si = 0; si < authoredSegments.length; si++) {
+    const seg = authoredSegments[si]!;
+    if (isa === "x86_64") {
+      const x64Scan = scanX64RequiredIsaBytes(seg.slice, false);
+      if (x64Scan.ok) {
+        if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
+          return fail(
+            "core-cpu-level-exceeded",
+            seg.start,
+            `byte stream requires ${x64Scan.level} (exceeds declared cpu_level ${declaredPortableLevel})`,
+          );
+        }
+        const allowedFeatMask = x64LevelToFeatureMask(declaredPolicyLevel);
+        const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
+        if (extraFeats !== 0) {
+          return fail(
+            "core-cpu-feature-disallowed",
+            seg.start,
+            `byte stream requires optional x86-64 hardware feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+          );
+        }
       }
-      const allowedFeatMask = x64LevelToFeatureMask(declaredPolicyLevel);
-      const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
-      if (extraFeats !== 0) {
+    } else {
+      const armScan = scanArm64RequiredFeatures(seg.slice, true);
+      if (!armScan.ok) {
+        return fail("core-cpu-feature-disallowed", seg.start + armScan.offset, armScan.message);
+      }
+      if (armScan.featuresMask !== 0) {
         return fail(
           "core-cpu-feature-disallowed",
-          0,
-          `byte stream requires optional x86-64 hardware feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+          seg.start,
+          `byte stream requires optional AArch64 HWCAP feature mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`,
         );
       }
-    }
-  } else {
-    const armScan = scanArm64RequiredFeatures(bytes, true);
-    if (!armScan.ok) {
-      return fail("core-cpu-feature-disallowed", armScan.offset, armScan.message);
-    }
-    if (armScan.featuresMask !== 0) {
-      return fail(
-        "core-cpu-feature-disallowed",
-        0,
-        `byte stream requires optional AArch64 HWCAP feature mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`,
-      );
     }
   }
 
@@ -1736,8 +1847,9 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           });
         }
         if (!isNoReturn) {
-          if (idx + 1 >= insns.length) {
-            return fail("core-fallthrough-past-end", insn.offset, `call at 0x${insn.offset.toString(16)} falls through past end of core`);
+          const nextByteOff = insn.offset + insn.length;
+          if (idx + 1 >= insns.length || insns[idx + 1]!.offset !== nextByteOff) {
+            return fail("core-fallthrough-past-end", insn.offset, `call at 0x${insn.offset.toString(16)} falls through past end of authored code`);
           }
           succs.push(idx + 1);
         }
@@ -1746,14 +1858,16 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         succs.push(targetIdx);
       } else if (insn.branchKind === "jcc") {
         const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
-        if (idx + 1 >= insns.length) {
-          return fail("core-fallthrough-past-end", insn.offset, `conditional branch at 0x${insn.offset.toString(16)} falls through past end of core`);
+        const nextByteOff = insn.offset + insn.length;
+        if (idx + 1 >= insns.length || insns[idx + 1]!.offset !== nextByteOff) {
+          return fail("core-fallthrough-past-end", insn.offset, `conditional branch at 0x${insn.offset.toString(16)} falls through past end of authored code`);
         }
         succs.push(idx + 1);
         if (targetIdx !== idx + 1) succs.push(targetIdx);
       } else {
-        if (idx + 1 >= insns.length) {
-          return fail("core-fallthrough-past-end", insn.offset, `instruction at 0x${insn.offset.toString(16)} falls through past end of core without ret or host_exit`);
+        const nextByteOff = insn.offset + insn.length;
+        if (idx + 1 >= insns.length || insns[idx + 1]!.offset !== nextByteOff) {
+          return fail("core-fallthrough-past-end", insn.offset, `instruction at 0x${insn.offset.toString(16)} falls through past end of authored code without ret or host_exit`);
         }
         succs.push(idx + 1);
       }
@@ -1847,6 +1961,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
               }
             }
           }
+        } else if (placedByEntry.has(target)) {
+          fnMayWriteCallerMemory.add(entryOff);
         }
       }
     }
@@ -1993,7 +2109,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
               }
             }
           }
-        } else if (fnMayWriteCallerMemory.has(target)) {
+        } else if (fnMayWriteCallerMemory.has(target) || placedByEntry.has(target)) {
           mayWriteCallerMemory = true;
         }
         applyPostCallClobbers(isa, nextDefined, isNoReturn);
@@ -2006,10 +2122,20 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         if (isa === "aarch64") {
           nextPreserved.delete("x30");
         }
-        // Any host call that writes through a caller-supplied `ptr_w` buffer may overwrite
-        // saved callee-saved / return-address stack slots; invalidate saved-slot provenance.
+        // Any host call or callee that writes through a caller-supplied buffer may overwrite
+        // saved callee-saved / return-address stack slots; invalidate saved-slot provenance
+        // unless Phase 3 (`verifyWriteSafety`) is verifying per-store/call disjointness.
+        // Never defer AArch64 vector `v8_lo..v15_lo` (`d8..d15`) slots, which Phase 3 does not track.
         if (mayWriteCallerMemory) {
-          nextSlots.clear();
+          if (!deferCalleeSpill) {
+            nextSlots.clear();
+          } else if (isa === "aarch64") {
+            for (const [slotOff, regKey] of Array.from(nextSlots.entries())) {
+              if (regKey.startsWith("v")) {
+                nextSlots.delete(slotOff);
+              }
+            }
+          }
         }
         return {
           next: {
@@ -2171,7 +2297,16 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
                   opts.provedNonStackStoreOffsets.has(insn.offset)) ||
                   (ma.indexSigned32 !== true && totalHi !== null));
               if (!provablyNonStack) {
-                nextSlots.clear();
+                if (!deferCalleeSpill) {
+                  nextSlots.clear();
+                } else if (isa === "aarch64") {
+                  // Phase 3 (`write-safety.ts`) checks GPR callee-saved spills; never defer AArch64 vector `v8_lo..v15_lo` spills!
+                  for (const [slotOff, regKey] of Array.from(nextSlots.entries())) {
+                    if (regKey.startsWith("v")) {
+                      nextSlots.delete(slotOff);
+                    }
+                  }
+                }
               }
             }
           }
@@ -2332,6 +2467,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   const visiting = new Set<number>();
 
   const computeTotalStack = (fnOff: number): number | VerifyCoreFailure => {
+    const placed = placedByEntry.get(fnOff);
+    if (placed !== undefined) return placed.stackBytes;
     const cached = memoStack.get(fnOff);
     if (cached !== undefined) return cached;
     if (visiting.has(fnOff)) {

@@ -910,6 +910,7 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     allowedHostSlots: slotRes.canonicalNames,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
   if (!coreRes.ok) {

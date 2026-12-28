@@ -177,6 +177,7 @@ const XPLAT_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--no-compact",
   "--unverified",
   "--seatbelt",
+  "--strict-reads",
   "--json",
   "--ftz-daz",
   "--verify-image",
@@ -452,6 +453,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--entry core-program|leaf Entry mode (default: core-program)",
         "--cpu-level <level>       Declared CPU level (x86-64-v1..v4 on x86_64, armv8.0-a on aarch64)",
+        "--strict-reads            Fail closed on all explicit/implicit memory reads & uninitialized stack reads",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
       ],
@@ -463,6 +465,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     "--slots",
     "--entry",
     "--cpu-level",
+    "--strict-reads",
     "--rodata",
     "--rodata-hex",
     "--compact",
@@ -501,12 +504,14 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
   }
 
   const cpuLevelRaw = lastFlag(p.parsed, "--cpu-level");
+  const strictReads = p.parsed.booleans.has("--strict-reads");
   const coreRes = verifyCore({
     isa,
     bytes: coreParsed.bytes,
     allowedHostSlots: slots,
     entryMode,
     cpuLevel: cpuLevelRaw !== null ? cpuLevelRaw : (isa === "x86_64" ? "x86-64-v1" : "armv8.0-a"),
+    deferCalleeSpillCheck: entryMode === "core-program",
   });
   if (!coreRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -526,6 +531,10 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       bytes: coreParsed.bytes,
       allowedHostSlots: slots,
       cpuLevel: coreRes.cpuLevel,
+      strictReadSafety: strictReads,
+      actualRodataBytes: strictReads
+        ? rodataRes.bytes.length
+        : (rodataRes.bytes.length > 0 ? rodataRes.bytes.length : XPLAT_112K_LAYOUT.rodataBytes),
     });
     if (!ws.ok) {
       return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -555,8 +564,11 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     verifier_version: XPLAT_VERIFIER_VERSION,
   });
 
-  const loadSafetyStatus = "unchecked";
-  const memorySpatialScope = writeSafetyStatus === "proved-in-bounds" ? "stores-only" : "none";
+  const loadSafetyStatus = writeSafetyStatus === "proved-in-bounds" && strictReads ? "strict-all-reads" : "unchecked";
+  const memorySpatialScope =
+    writeSafetyStatus === "proved-in-bounds"
+      ? (strictReads ? "reads-and-stores" : "stores-only")
+      : "none";
 
   if (wantsCompact(p.parsed)) {
     return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({

@@ -3098,7 +3098,7 @@ function checkOneReturn(
       message: `return ${ret.name} (${ret.reg}) does not prove its declared readable span`,
     };
   }
-  // ptr_alias
+  // ptr_alias: resolve strictly by declared pointer parameter register and reject name/register shadowing.
   const aliasedReg = resolveParamRegByReg(contract, ret.same_as_param, "ptr");
   if (aliasedReg === null) {
     return {
@@ -3106,10 +3106,19 @@ function checkOneReturn(
       message: `return ${ret.name} (${ret.reg}) same_as_param ${ret.same_as_param} does not reference a declared pointer parameter register`,
     };
   }
+  const shadowedParam = contract.abi.params.find(
+    (p) => p.name === ret.same_as_param && p.reg !== ret.same_as_param,
+  );
+  if (shadowedParam !== undefined) {
+    return {
+      code: "return-value",
+      message: `parameter '${shadowedParam.name}' on '${shadowedParam.reg}' shadows pointer alias register '${ret.same_as_param}'`,
+    };
+  }
   if (value.tag !== "ptr" || value.paramReg !== aliasedReg || value.nullable || value.offLo !== 0 || value.offHi !== 0) {
     return {
       code: "return-value",
-      message: `return ${ret.name} (${ret.reg}) is not proven to alias parameter ${ret.same_as_param} (${aliasedReg}) at offset 0`,
+      message: `return ${ret.name} (${ret.reg}) is not proven to alias parameter register ${aliasedReg} at offset 0`,
     };
   }
   return null;
@@ -3218,7 +3227,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
       rhsSlotVal: null,
     };
   }
-  if (insn.flagEffect === "cmp" && insn.dstReg !== null) {
+  if (insn.flagEffect === "cmp" && insn.dstReg !== null && insn.dstSubReg !== "high8" && insn.srcSubReg !== "high8") {
     const lhsReg = archNormalizeReg(arch, insn.dstReg);
     if (insn.memAccess.length === 0) {
       const rhsReg = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
@@ -3270,7 +3279,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     }
     return null;
   }
-  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8") {
+  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8" && insn.srcSubReg !== "high8") {
     const dNorm = archNormalizeReg(arch, insn.dstReg);
     if (insn.srcReg === null && insn.immediate !== null && state.shrByCl !== null && state.shrByCl.dstReg === dNorm) {
       const bits = maskBitWidth(insn.immediate);
@@ -3281,7 +3290,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     }
     if (insn.srcReg === null) return null;
     const sNorm = archNormalizeReg(arch, insn.srcReg);
-    if (dNorm === sNorm) {
+    if (dNorm === sNorm && insn.dstReg === insn.srcReg && insn.dstSubReg === insn.srcSubReg) {
       return { kind: "testSelf", width: insn.opWidth, reg: dNorm, sub: insn.dstSubReg };
     }
     // `test rcx, rdx` checking power-of-two `(rdx - 1) & rdx == 0`.
@@ -7683,6 +7692,14 @@ export function verifyContractBytes(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
+  if (!Array.isArray(contract.allowed_entry_offsets) || !contract.allowed_entry_offsets.includes(0)) {
+    return fail(
+      "contract-violation",
+      "allowed_entry_offsets must include offset 0",
+      contract.id,
+      contract.version,
+    );
+  }
   for (const entryOff of contract.allowed_entry_offsets) {
     if (!indexOf.has(entryOff)) {
       return fail(
@@ -8609,12 +8626,79 @@ export function verifyContractBytes(
     }
   }
 
-  // Final fail-closed verification of every reachable instruction's memory accesses,
-  // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
+  // Seed any CFG-reachable block pruned by branch refinement with its CFG predecessor's
+  // unrefined pre-branch state so NO CFG-reachable instruction is ever skipped in final checking.
+  const prunedStates: (CatState | null)[] = new Array<CatState | null>(insns.length).fill(null);
+  const prunedQueue: number[] = [];
+  for (let u = 0; u < insns.length; u++) {
+    const uSt = states[u];
+    if (uSt === null || uSt === undefined) continue;
+    const succs = cfg.succ[u] ?? [];
+    for (let si = 0; si < succs.length; si++) {
+      const v = succs[si]!;
+      if (states[v] === null || states[v] === undefined) {
+        const seeded = copyState(uSt);
+        seeded.flags = null;
+        const prevPruned = prunedStates[v] ?? null;
+        if (prevPruned === null) {
+          prunedStates[v] = seeded;
+          prunedQueue.push(v);
+        } else {
+          const joined = joinStates(arch, prevPruned, seeded, false);
+          if (joined.ok === false) {
+            return fail("stack-mismatch", joined.message, contract.id, contract.version, insns[v] as DecodedInsn);
+          }
+          prunedStates[v] = joined.state;
+        }
+      }
+    }
+  }
+  let prunedSteps = 0;
+  const maxPrunedSteps = insns.length * 8 + 64;
+  for (let qi = 0; qi < prunedQueue.length && prunedSteps < maxPrunedSteps; qi++) {
+    prunedSteps += 1;
+    const u = prunedQueue[qi]!;
+    const uSt = prunedStates[u] ?? null;
+    if (uSt === null) continue;
+    const uInsn = insns[u] as DecodedInsn;
+    const stepped = stepCatalogInsn(uSt, uInsn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, u, false);
+    if (stepped.ok === false) continue;
+    const succs = cfg.succ[u] ?? [];
+    for (let si = 0; si < succs.length; si++) {
+      const v = succs[si]!;
+      if (states[v] !== null && states[v] !== undefined) continue;
+      const prevPruned = prunedStates[v] ?? null;
+      if (prevPruned === null) {
+        prunedStates[v] = copyState(stepped.state);
+        prunedQueue.push(v);
+      } else {
+        const joined = joinStates(arch, prevPruned, stepped.state, false);
+        if (joined.ok === false) {
+          return fail("stack-mismatch", joined.message, contract.id, contract.version, insns[v] as DecodedInsn);
+        }
+        if (joined.changed) {
+          prunedStates[v] = joined.state;
+          prunedQueue.push(v);
+        }
+      }
+    }
+  }
+
+  // Final fail-closed verification of EVERY non-NOP instruction's memory accesses,
+  // stack/clobber invariants, and return postconditions — ZERO instructions are skipped.
   for (let idx = 0; idx < insns.length; idx++) {
-    const st = states[idx];
-    if (st === null || st === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
+    const st = states[idx] ?? prunedStates[idx];
+    if (st === null || st === undefined) {
+      if (insn.opClass === "nop") continue;
+      return fail(
+        "unreachable-instruction",
+        `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has no reached dataflow state`,
+        contract.id,
+        contract.version,
+        insn,
+      );
+    }
     const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, true);
     if (checked.ok === false) {
       return fail(checked.code, checked.message, contract.id, contract.version, insn);

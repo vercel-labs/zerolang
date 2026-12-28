@@ -248,10 +248,20 @@ export {
   verifyWriteSafety,
   type AbsVal,
   type MemoryRegion,
+  type VerifyWriteSafetyOptions,
   type WriteSafetyFailure,
   type WriteSafetyResult,
   type WriteSafetySuccess,
 } from "./write-safety.ts";
+
+export {
+  verifyComposedCore,
+  type ComposedPlacement,
+  type VerifyComposedCoreFailure,
+  type VerifyComposedCoreOptions,
+  type VerifyComposedCoreResult,
+  type VerifyComposedCoreSuccess,
+} from "./verify-composed.ts";
 
 export {
   LINUX_X64_CORE_MAX_BYTES,
