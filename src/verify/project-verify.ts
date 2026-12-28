@@ -31,6 +31,7 @@ import {
 } from "../audit/exceptions.ts";
 import {
   MAX_CATALOG_PLACEMENTS,
+  catalogRegistryRoot,
   createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   findOverlappingCallTargets,
@@ -726,9 +727,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           uniqueRecords.push({ id: cat.id, version: cat.version, bundleDigest: cat.bundle_digest });
         }
         const catWorkers = resolveWorkerCount(jobsSpec, uniqueRecords.length, isCompiledRuntime);
-        if (catWorkers > 1) {
+        /* A root that cannot be used is reported by the sequential pass below, per placement, as
+         * `catalog-unavailable`; the parallel pass simply does not start. */
+        const parallelRoot = catWorkers > 1 ? catalogRegistryRoot(catalogRegistry) : null;
+        if (catWorkers > 1 && parallelRoot !== null && parallelRoot.ok) {
           const catPar = runParallelCatalogPlacements(
-            catalogRegistry.rootDir,
+            parallelRoot.root,
             uniqueRecords,
             catWorkers,
           );

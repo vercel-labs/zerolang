@@ -658,6 +658,26 @@ export function catalogRoot(): string {
   return resolveCatalogRoot();
 }
 
+/**
+ * `resolveCatalogRoot` as a value instead of a throw: a root that cannot be used (Windows with no
+ * explicit catalog, a refused `ZERO_CATALOG_DIR`, or discovery that found only untrusted
+ * directories) comes back as the `catalog-unavailable` refusal a command prints, so a caller
+ * reports it in its own JSON rather than crashing with a stack trace. Trust rules are unchanged:
+ * this is the same `resolveCatalogRoot` call, wrapped.
+ */
+export type CatalogRootOutcome =
+  | { readonly ok: true; readonly root: string }
+  | { readonly ok: false; readonly code: "catalog-unavailable"; readonly message: string };
+
+export function catalogRootOutcome(opts?: ResolveCatalogRootOptions): CatalogRootOutcome {
+  try {
+    return { ok: true, root: resolveCatalogRoot(opts) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "the routine catalog root is unavailable";
+    return { ok: false, code: "catalog-unavailable", message };
+  }
+}
+
 function sha256Utf8(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -1002,7 +1022,13 @@ export function auditedSyscallPrimitives(
   }
   const map = new Map<string, AuditedSyscallEntry>();
   const dirs: string[] = [];
-  collectBundleDirs(registry !== undefined ? registry.rootDir : catalogRoot(), dirs);
+  /* No root means no audited primitive is known, which is what the syscall policy reads: an
+   * unaudited span is refused as `elf-syscall`, never trusted. */
+  const rootOutcome = registry !== undefined ? catalogRegistryRoot(registry) : catalogRootOutcome();
+  if (rootOutcome.ok === false) {
+    return map;
+  }
+  collectBundleDirs(rootOutcome.root, dirs);
   for (const dir of dirs) {
     const contractPath = join(dir, "contract.json");
     const contractTrust = checkTrustedPosixEntry(contractPath, "file");
@@ -1083,7 +1109,12 @@ export type CatalogSnapshotStats = {
  * `auditedPrimitives` map without leaking state across separate invocations or tests.
  */
 export type CatalogSnapshotRegistry = {
-  readonly rootDir: string;
+  /**
+   * The root bundles are resolved from, or `null` until the registry first needs one. A registry
+   * created without a root resolves it on the first bundle lookup, so a run that places nothing
+   * from the catalog never needs a catalog root at all. Read it through `catalogRegistryRoot`.
+   */
+  rootDir: string | null;
   readonly verifyCache: VerifyCacheCapability | null;
   readonly bundles: Map<string, ResolvedBundleCacheEntry>;
   auditedPrimitives: ReadonlyMap<string, AuditedSyscallEntry> | null;
@@ -1091,9 +1122,14 @@ export type CatalogSnapshotRegistry = {
   misses: number;
 };
 
-/** Creates a fresh per-invocation catalog snapshot registry rooted at `rootDir` (default: checkout catalog). */
+/**
+ * Creates a fresh per-invocation catalog snapshot registry. Without `rootDir` the registry holds
+ * no root yet: `catalogRegistryRoot` resolves the process root the first time a bundle lookup
+ * needs one, so verification that places nothing from the catalog never resolves a root, and a
+ * root that cannot be used is reported once, as `catalog-unavailable`.
+ */
 export function createCatalogSnapshotRegistry(
-  rootDir: string = catalogRoot(),
+  rootDir: string | null = null,
   verifyCache: VerifyCacheCapability | null = null,
 ): CatalogSnapshotRegistry {
   return {
@@ -1104,6 +1140,18 @@ export function createCatalogSnapshotRegistry(
     hits: 0,
     misses: 0,
   };
+}
+
+/** The root a registry reads bundles from, resolved on first use and remembered afterwards. */
+export function catalogRegistryRoot(registry: CatalogSnapshotRegistry): CatalogRootOutcome {
+  if (registry.rootDir !== null) {
+    return { ok: true, root: registry.rootDir };
+  }
+  const outcome = catalogRootOutcome();
+  if (outcome.ok) {
+    registry.rootDir = outcome.root;
+  }
+  return outcome;
 }
 
 /** Snapshot of one per-invocation `CatalogSnapshotRegistry`'s hit/miss and entry statistics. */
@@ -1294,7 +1342,11 @@ export function resolveBundle(
   record: CatalogRecord,
   registry?: CatalogSnapshotRegistry,
 ): CatalogBundle | PlacementProblem {
-  const root = registry !== undefined ? registry.rootDir : catalogRoot();
+  const rootOutcome = registry !== undefined ? catalogRegistryRoot(registry) : catalogRootOutcome();
+  if (rootOutcome.ok === false) {
+    return { ok: false, code: rootOutcome.code, message: rootOutcome.message };
+  }
+  const root = rootOutcome.root;
   let realRoot = root;
   try {
     if (lstatSync(root).isSymbolicLink()) {

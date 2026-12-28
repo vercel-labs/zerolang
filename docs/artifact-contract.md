@@ -1221,7 +1221,7 @@ apply:
 `label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
-`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`catalog-digest-mismatch`, `catalog-unavailable`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
