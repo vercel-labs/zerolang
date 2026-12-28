@@ -176,6 +176,7 @@ type ParsedXplatFlags = {
 const XPLAT_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--compact",
   "--no-compact",
+  "--bundled-template",
   "--unverified",
   "--seatbelt",
   "--strict-reads",
@@ -2057,6 +2058,212 @@ function parseAppStdinBytes(
  * `xplat-app-pack`: verifies an OS-free `host-abi-app-v1` core, builds a deterministic `ZLAPPV1`
  * payload, and optionally patches + verifies a compiled pinned OS host template (`elf64`, `pe32plus`, `macho64`).
  */
+type RawAppTemplateManifestEntry = {
+  target?: string;
+  format?: string;
+  filename?: string;
+  bytes?: number;
+  sha256?: string;
+};
+
+type RawAppTemplateManifest = {
+  schema?: string;
+  entries?: RawAppTemplateManifestEntry[];
+};
+
+const APP_TEMPLATE_MANIFEST_SCHEMA = "zerolang-app-templates-v1";
+const APP_TEMPLATE_MANIFEST_FILENAME = "app-templates.manifest.json";
+
+/**
+ * Compiled-in release SHA-256 pins shipped inside `zero` itself (`null` in dev builds until
+ * release builds stamp exact template digests). A manifest next to a template is never a trust
+ * anchor on its own: `--bundled-template` always requires either a shipped pin or an explicit
+ * operator-provided `--expected-template-sha256`.
+ */
+const SHIPPED_APP_TEMPLATE_PINS: Readonly<Record<AppTargetSpec["target"], string | null>> = {
+  "linux-x86_64": null,
+  "darwin-aarch64": null,
+  "win32-x86_64": null,
+};
+
+function bundledAppTemplateFilename(target: AppTargetSpec["target"]): string {
+  if (target === "linux-x86_64") return "app-template-linux-x86_64";
+  if (target === "darwin-aarch64") return "app-template-darwin-aarch64";
+  return "app-template-win32-x86_64.exe";
+}
+
+function resolveAppTemplateBytes(opts: {
+  readonly spec: AppTargetSpec;
+  readonly explicitPath: string | null;
+  readonly useBundled: boolean;
+  readonly templateDir: string | null;
+  readonly expectedSha256: string | null;
+}):
+  | { readonly ok: true; readonly path: string; readonly bytes: Uint8Array; readonly sha256: string; readonly manifestPinned: boolean }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (opts.explicitPath !== null && (opts.useBundled || opts.templateDir !== null)) {
+    return {
+      ok: false,
+      code: "usage",
+      message: "--template cannot be combined with --bundled-template or --template-dir",
+    };
+  }
+  if (opts.templateDir !== null && !opts.useBundled) {
+    return {
+      ok: false,
+      code: "usage",
+      message: "--template-dir requires --bundled-template",
+    };
+  }
+
+  const shippedPin: string | null = SHIPPED_APP_TEMPLATE_PINS[opts.spec.target];
+  const trustedPin: string | null = opts.expectedSha256 !== null ? opts.expectedSha256 : shippedPin;
+
+  let resolvedPath: string | null = opts.explicitPath;
+  let bundledDir: string | null = null;
+  if (opts.useBundled) {
+    // Never search process.cwd() (e.g. cwd/dist): an untrusted workspace must never be able to
+    // plant a native host template. Only look beside the installed `zero` binary or in an
+    // explicit `--template-dir` passed by the user.
+    const filename = bundledAppTemplateFilename(opts.spec.target);
+    const searchDir = opts.templateDir !== null ? resolve(opts.templateDir) : dirname(process.execPath);
+    const cand = join(searchDir, filename);
+    let exists = false;
+    try {
+      const lst = lstatSync(cand);
+      exists = true;
+      if (lst.isSymbolicLink()) {
+        return {
+          ok: false,
+          code: "template-symlink-refused",
+          message: `refusing bundled template symlink '${cand}'`,
+        };
+      }
+    } catch {
+      exists = false;
+    }
+    if (!exists) {
+      return {
+        ok: false,
+        code: "bundled-template-not-found",
+        message: `bundled template '${filename}' not found in '${searchDir}'; pass --template <bin> or --bundled-template --template-dir <dir> --expected-template-sha256 <sha256:...>`,
+      };
+    }
+    if (trustedPin === null) {
+      return {
+        ok: false,
+        code: "app-template-pin-required",
+        message: `bundled template '${cand}' has no compiled-in release SHA-256 pin for '${opts.spec.target}'; pass --expected-template-sha256 <sha256:...>`,
+      };
+    }
+    resolvedPath = cand;
+    bundledDir = searchDir;
+  }
+
+  if (resolvedPath === null) {
+    return {
+      ok: false,
+      code: "template-required",
+      message: `missing compiled host template for '${opts.spec.target}'`,
+    };
+  }
+
+  const tplRead = readRegularBoundedFile(resolvedPath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  if (!tplRead.ok) return tplRead;
+  const actualSha = "sha256:" + createHash("sha256").update(tplRead.bytes).digest("hex");
+
+  // Always enforce the independently trusted pin (shipped with `zero` or explicitly provided
+  // via `--expected-template-sha256`) before trusting any template bytes.
+  if (trustedPin !== null && trustedPin !== actualSha) {
+    return {
+      ok: false,
+      code: "app-template-digest-mismatch",
+      message: `template digest mismatch: expected ${trustedPin}, got ${actualSha}`,
+    };
+  }
+
+  // Secondary consistency check: if a sibling `app-templates.manifest.json` exists alongside the
+  // bundled template, it must also be valid and agree (never sufficient on its own).
+  let manifestPinned = false;
+  if (bundledDir !== null) {
+    const manifestPath = join(bundledDir, APP_TEMPLATE_MANIFEST_FILENAME);
+    let manifestExists = false;
+    try {
+      const mlst = lstatSync(manifestPath);
+      manifestExists = true;
+      if (mlst.isSymbolicLink() || !mlst.isFile()) {
+        return {
+          ok: false,
+          code: "app-template-manifest-invalid",
+          message: `template manifest '${manifestPath}' must be a regular non-symlink file`,
+        };
+      }
+      if (mlst.size > 1024 * 1024) {
+        return {
+          ok: false,
+          code: "app-template-manifest-invalid",
+          message: `template manifest '${manifestPath}' exceeds 1 MiB cap`,
+        };
+      }
+    } catch {
+      manifestExists = false;
+    }
+    if (manifestExists) {
+      let parsed: RawAppTemplateManifest | null = null;
+      try {
+        parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as RawAppTemplateManifest;
+      } catch {
+        parsed = null;
+      }
+      if (
+        parsed === null ||
+        typeof parsed !== "object" ||
+        parsed.schema !== APP_TEMPLATE_MANIFEST_SCHEMA ||
+        !Array.isArray(parsed.entries)
+      ) {
+        return {
+          ok: false,
+          code: "app-template-manifest-invalid",
+          message: `template manifest '${manifestPath}' is malformed or has unsupported schema`,
+        };
+      }
+      const expectedFilename = bundledAppTemplateFilename(opts.spec.target);
+      let matched: RawAppTemplateManifestEntry | null = null;
+      for (let ei = 0; ei < parsed.entries.length; ei++) {
+        const entry = parsed.entries[ei]!;
+        if (entry !== null && typeof entry === "object" && entry.target === opts.spec.target) {
+          matched = entry;
+          break;
+        }
+      }
+      if (
+        matched === null ||
+        matched.format !== opts.spec.format ||
+        matched.filename !== expectedFilename ||
+        typeof matched.bytes !== "number" ||
+        typeof matched.sha256 !== "string" ||
+        !/^sha256:[0-9a-f]{64}$/.test(matched.sha256)
+      ) {
+        return {
+          ok: false,
+          code: "app-template-manifest-invalid",
+          message: `template manifest '${manifestPath}' has missing or invalid entry for '${opts.spec.target}'`,
+        };
+      }
+      if (matched.bytes !== tplRead.bytes.length || matched.sha256 !== actualSha) {
+        return {
+          ok: false,
+          code: "app-template-manifest-mismatch",
+          message: `bundled template '${resolvedPath}' (${actualSha}, ${String(tplRead.bytes.length)} B) disagrees with manifest pin (${matched.sha256}, ${String(matched.bytes)} B)`,
+        };
+      }
+      manifestPinned = true;
+    }
+  }
+
+  return { ok: true, path: resolvedPath, bytes: tplRead.bytes, sha256: actualSha, manifestPinned };
+}
+
 export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
@@ -2064,8 +2271,11 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       [
         "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64",
         "--file <core.hex>         OS-free portable app-v1 hex core file",
-        "--out <path>              Output path (ZLAPPV1 payload, or patched executable when --template is given)",
+        "--out <path>              Output path (ZLAPPV1 payload, or patched executable when --template/--bundled-template is given)",
         "--template <bin>          Optional compiled OS host template to patch & pin (elf64, pe32plus, or macho64)",
+        "--bundled-template        Use sibling bundled app-template-<target> (verified against app-templates.manifest.json if present)",
+        "--template-dir <dir>      Optional directory for --bundled-template lookup",
+        "--expected-template-sha256 <sha256>  Optional pinned SHA-256 digest (sha256:<64 hex>) for template",
         "--receipt <path>          Optional path to write a canonical zerolang-app-receipt-v1 JSON receipt",
         "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
         "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
@@ -2086,6 +2296,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     "--file",
     "--out",
     "--template",
+    "--bundled-template",
+    "--template-dir",
+    "--expected-template-sha256",
     "--receipt",
     "--slots",
     "--rodata",
@@ -2203,7 +2416,15 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   }
 
   const templatePath = lastFlag(p.parsed, "--template");
-  if (templatePath === null) {
+  const useBundledTemplate = p.parsed.booleans.has("--bundled-template");
+  const templateDir = lastFlag(p.parsed, "--template-dir");
+  const expectedTplPin = lastFlag(p.parsed, "--expected-template-sha256");
+  if (expectedTplPin !== null && !/^sha256:[0-9a-f]{64}$/.test(expectedTplPin)) {
+    return usageErr(`invalid --expected-template-sha256 '${expectedTplPin}' (expected sha256:<64 lowercase hex>)`);
+  }
+  if (templatePath === null && !useBundledTemplate) {
+    if (templateDir !== null) return usageErr("--template-dir requires --bundled-template");
+    if (expectedTplPin !== null) return usageErr("--expected-template-sha256 requires --template or --bundled-template");
     writeAtomicFile(outPath, packed.payload, false);
     if (receiptPath !== null) {
       const receipt = JSON.stringify({
@@ -2273,8 +2494,15 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     }));
   }
 
-  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  const tplRead = resolveAppTemplateBytes({
+    spec,
+    explicitPath: templatePath,
+    useBundled: useBundledTemplate,
+    templateDir,
+    expectedSha256: expectedTplPin,
+  });
   if (!tplRead.ok) {
+    if (tplRead.code === "usage") return usageErr(tplRead.message);
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
       target: spec.target,
@@ -2396,7 +2624,9 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
       [
         "--target <id>                         linux-x86_64 | win32-x86_64 | darwin-aarch64",
         "--file <core.hex>                     OS-free portable app-v1 hex core file",
-        "--template <bin>                      Compiled pinned OS host template",
+        "--template <bin>                      Compiled pinned OS host template (or pass --bundled-template)",
+        "--bundled-template                    Use sibling bundled app-template-<target>",
+        "--template-dir <dir>                  Optional directory for --bundled-template lookup",
         "--image <bin>                         Packed OS executable image to verify byte-for-byte",
         "--slots <csv>                         Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
         "--rodata <file>                       Optional raw binary rodata file (<= 1 MiB)",
@@ -2416,6 +2646,8 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     "--target",
     "--file",
     "--template",
+    "--bundled-template",
+    "--template-dir",
     "--image",
     "--slots",
     "--rodata",
@@ -2436,9 +2668,11 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
   const targetRaw = lastFlag(p.parsed, "--target");
   const filePath = lastFlag(p.parsed, "--file");
   const templatePath = lastFlag(p.parsed, "--template");
+  const useBundledTemplate = p.parsed.booleans.has("--bundled-template");
+  const templateDir = lastFlag(p.parsed, "--template-dir");
   const imagePath = lastFlag(p.parsed, "--image");
-  if (targetRaw === null || filePath === null || templatePath === null || imagePath === null) {
-    return usageErr("xplat-app-verify-image requires --target <id>, --file <core.hex>, --template <bin>, and --image <bin>");
+  if (targetRaw === null || filePath === null || (templatePath === null && !useBundledTemplate) || imagePath === null) {
+    return usageErr("xplat-app-verify-image requires --target <id>, --file <core.hex>, --template <bin> (or --bundled-template), and --image <bin>");
   }
   const spec = resolveAppTargetSpec(targetRaw);
   if (spec === null) {
@@ -2490,8 +2724,15 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     }));
   }
 
-  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  const tplRead = resolveAppTemplateBytes({
+    spec,
+    explicitPath: templatePath,
+    useBundled: useBundledTemplate,
+    templateDir,
+    expectedSha256: expectedTplPin,
+  });
   if (!tplRead.ok) {
+    if (tplRead.code === "usage") return usageErr(tplRead.message);
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
       target: spec.target,
@@ -2604,7 +2845,10 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
         "--file <core.hex>         OS-free portable app-v1 hex core file (always verified before execution)",
         "--target <id>             linux-x86_64 | win32-x86_64 | darwin-aarch64 (default: host or darwin-aarch64)",
         "--mode <mode>             auto | headless | native (default: auto)",
-        "--template <bin>          Compiled pinned OS host template (required for native mode)",
+        "--template <bin>          Compiled pinned OS host template (or pass --bundled-template for native mode)",
+        "--bundled-template        Use sibling bundled app-template-<target> (verified against app-templates.manifest.json if present)",
+        "--template-dir <dir>      Optional directory for --bundled-template lookup",
+        "--expected-template-sha256 <sha256>  Optional pinned SHA-256 digest (sha256:<64 hex>) for template",
         "--image <bin>             Optional pre-packed executable; verified byte-for-byte against --file + --template before launch",
         "--slots <csv>             Comma-separated allowed host slots (default: host_exit,host_read,host_write)",
         "--rodata <file>           Optional raw binary rodata file (<= 1 MiB)",
@@ -2628,6 +2872,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     "--target",
     "--mode",
     "--template",
+    "--bundled-template",
+    "--template-dir",
+    "--expected-template-sha256",
     "--image",
     "--slots",
     "--rodata",
@@ -2728,6 +2975,12 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
   const ftzDaz = p.parsed.booleans.has("--ftz-daz");
   const strictReads = p.parsed.booleans.has("--strict-reads");
   const templatePath = lastFlag(p.parsed, "--template");
+  const useBundledTemplate = p.parsed.booleans.has("--bundled-template");
+  const templateDir = lastFlag(p.parsed, "--template-dir");
+  const expectedTplPin = lastFlag(p.parsed, "--expected-template-sha256");
+  if (expectedTplPin !== null && !/^sha256:[0-9a-f]{64}$/.test(expectedTplPin)) {
+    return usageErr(`invalid --expected-template-sha256 '${expectedTplPin}' (expected sha256:<64 lowercase hex>)`);
+  }
   const imagePath = lastFlag(p.parsed, "--image");
   const hostOs = detectHostOs();
   const hostIsa = detectHostIsa();
@@ -2738,7 +2991,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       ? "headless"
       : modeRaw === "native"
         ? "native"
-        : (templatePath !== null || imagePath !== null) && hostMatches
+        : (templatePath !== null || useBundledTemplate || imagePath !== null) && hostMatches
           ? "native"
           : spec.isa === "aarch64"
             ? "headless"
@@ -2853,18 +3106,26 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       message: `cannot run '${spec.target}' natively on host ${String(hostOs)}/${String(hostIsa)}`,
     }));
   }
-  if (templatePath === null) {
+  if (templatePath === null && !useBundledTemplate) {
+    if (templateDir !== null) return usageErr("--template-dir requires --bundled-template");
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
       target: spec.target,
       mode: "native",
       code: "template-required",
-      message: `native xplat-app-run requires --template <compiled-host-template> for '${spec.target}'`,
+      message: `native xplat-app-run requires --template <compiled-host-template> (or --bundled-template) for '${spec.target}'`,
     }));
   }
 
-  const tplRead = readRegularBoundedFile(templatePath, APP_IMAGE_MAX_TEMPLATE_BYTES, "template");
+  const tplRead = resolveAppTemplateBytes({
+    spec,
+    explicitPath: templatePath,
+    useBundled: useBundledTemplate,
+    templateDir,
+    expectedSha256: expectedTplPin,
+  });
   if (!tplRead.ok) {
+    if (tplRead.code === "usage") return usageErr(tplRead.message);
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
       target: spec.target,

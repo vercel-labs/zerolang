@@ -1513,19 +1513,34 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
-- Audited OS host runtime templates for opt-in `host-abi-app-v1` (starting with
-  `native/app-template-macos.m` for `darwin-aarch64`):
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`) and opt-in
+  `host-abi-gpu-v1` (slots `47..50`):
+  - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
+    `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
+    (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` validator and deterministic
+    built-in renderer in `native/zl-gpu-v1.h`.
   - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
     100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
     (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
   - Compiled host templates are runtime lab equipment (never guest code), built from audited
-    source with zero third-party dependencies and zero binaries committed to git, pinned by
-    SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
-    and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
+    source with zero third-party dependencies and zero binaries committed to git via
+    `scripts/build-app-templates.ts` (`pnpm run build:app-templates`, supporting `--verify-repro`
+    byte-for-byte rebuild-and-compare and emitting `app-templates.manifest.json`, schema
+    `zerolang-app-templates-v1`), pinned by SHA-256, and verified byte-for-byte via
+    `verifyPinnedTemplateImage` and `zero xplat-app-verify-image` (`app-template-digest-mismatch`,
+    `app-template-manifest-mismatch`, and `app-image-rederive-mismatch` fail closed on any
+    1-byte mutation).
   - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
     `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
     (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
     header structures, the ELF program header table or section header table, or `.shstrtab`.
+  - `zero xplat-app-pack` emits optional `zerolang-app-receipt-v1` JSON receipts (`--receipt`)
+    with 4-class byte accounting (`authored_core_bytes`, `catalog_bytes`, `host_template_bytes`,
+    `shader_bytes`, `total_image_bytes`), and `--bundled-template` resolves a non-symlink
+    `app-template-<target>` strictly beside the installed `zero` executable (or an explicit
+    `--template-dir`), never from `process.cwd()`, requiring an independently trusted SHA-256
+    pin compiled into `zero` or passed via `--expected-template-sha256` (`app-template-pin-required`
+    otherwise).
 - Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
   (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
   - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`
