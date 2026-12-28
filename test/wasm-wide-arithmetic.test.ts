@@ -185,7 +185,7 @@ test("wide-arithmetic executes exact 128-bit add, sub, signed/unsigned mul_wide 
   // Interpreter instantiation refuses without feature flag.
   assert.equal(instantiateModule(dec.module).ok, false);
 
-  const instRes = instantiateModule(dec.module, { limits: {}, features: WIDE_FEAT });
+  const instRes = instantiateModule(dec.module, { limits: {}, imports: null, hooks: null, features: WIDE_FEAT });
   assert.equal(instRes.ok, true);
   if (!instRes.ok) return;
   const inst = instRes.instance;
