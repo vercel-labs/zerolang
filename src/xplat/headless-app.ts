@@ -620,7 +620,8 @@ function runHeadlessAppInternal(
           );
         }
       }
-      const ePayloadOut = e.payload_out ?? null;
+      const ePayloadOut: PayloadDigestRef | null =
+        e.payload_out !== undefined ? e.payload_out : null;
       if (ePayloadOut !== null) {
         if (
           typeof ePayloadOut !== "object" ||
@@ -1181,7 +1182,8 @@ function runHeadlessAppInternal(
             gpuFramesRendered = rdv.getUint32(16, true);
             gpuShaderBytes = rdv.getUint32(24, true);
             if (presentCount > 0) {
-              const recPayloadOut = rec.payload_out ?? null;
+              const recPayloadOut: PayloadDigestRef | null =
+                rec.payload_out !== undefined ? rec.payload_out : null;
               if (recPayloadOut === null) {
                 outcome = "replay-mismatch";
                 detail = `replay host_gpu_submit missing rendered frame payload_out at seq ${String(rec.seq)}`;
