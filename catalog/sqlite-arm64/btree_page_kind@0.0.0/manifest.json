@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sqlite-arm64/btree_page_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:ba0c1a9da69be62e0066d23ffdb93c56fd68bfe1787fd297c111ccb18244986a",
+    "aarch64/proof-card.md": "sha256:7ed43b0428ff73060dfd6f01b90aae87093e614d3739ca0de5b650e7a388d2cd",
+    "contract.json": "sha256:1867a6ba745a131930008734c2b9a8e942c009ca8bf78ca1949eac4d6ac2f472",
+    "intent.md": "sha256:6f34cfb05bc95569d5922e574755574d5afe34de946e915f80ede614a3ecb234",
+    "src/aarch64/btree_page_kind.hex": "sha256:199c1e7efa41b5aeb132674eeb3bc0fa67856eb06595dfdd372c569ef1e6e51e",
+    "tests/public.json": "sha256:18d3c189f4f8b6966704b00f434eb9ed32b3f8448457a973b73f8963f80e22bb"
+  },
+  "bundle_digest": "sha256:4ba4d203b95a4bef630d35ecc1395d1b76209ce78803b02b4657abe12bedb27e",
+  "tests_digest": "sha256:3d080fcfbafff152925b1e01710f58e78507ef04fa48c9db521db25a9f7c7df2"
+}

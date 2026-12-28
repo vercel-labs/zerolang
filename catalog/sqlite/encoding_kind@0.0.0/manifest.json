@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sqlite/encoding_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7dfc9f49ed4679dc034bf6696e0da2232bca854e27fdb31fbfdd6f4b154995de",
+    "intent.md": "sha256:363f848417c8df062aa63f806d934216b74fd472f4591e660f6906cf14915419",
+    "tests/public.json": "sha256:a8cbc82e2fa453cda8eba42b2b526266d22e68b90c1327a14b914cc294c61e46",
+    "x86_64/code.hex": "sha256:357f3da675c5c91a6e7556f4998bdf41aa4aaf7bc0b6bc21307522d5fb6f1785",
+    "x86_64/convention.md": "sha256:f41aad1d242a37f9d4553b8ed4133cccc1aa1364b42bada0583d311d8db39d5f",
+    "x86_64/proof-card.md": "sha256:68fb96fb8c85abd529bcb3cfc6dbe6653981c7bcdc7d5d98ba7338dbf41789bb"
+  },
+  "bundle_digest": "sha256:8eb48774e1f5ce63d283469aaf8f1288bda1ead657ee303b3137a4a77a4bb4c6",
+  "tests_digest": "sha256:7aa6bc589e001a79cdfc4397fdce11be8cb09776869a59224b9f6cb1100a7f7e"
+}
