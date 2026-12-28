@@ -112,6 +112,8 @@ export type EmuLeafOptions = {
   rwInput?: boolean;
   dumpInput?: boolean;
   maxInput?: number;
+  leafSyscalls?: readonly string[];
+  fixtureDir?: string | null;
 };
 
 export type EmuElfOptions = {
@@ -534,6 +536,28 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   const cpuDeadlineMs: number = hasCpuLimit ? startMs + opts.limits.cpuMs : wallDeadlineMs;
   const deadlineMs: number = cpuDeadlineMs < wallDeadlineMs ? cpuDeadlineMs : wallDeadlineMs;
 
+  let sysEnv: Arm64SyscallEnv | null = null;
+  let declaredSyscallNames: string[] = ["read", "write", "exit_group", "rt_sigreturn"];
+  if (opts.leafSyscalls !== undefined && opts.leafSyscalls.length > 0) {
+    // Match native/guest-exec.c (`declare_leaf_case_syscalls`): keep the baseline leaf set
+    // (`read`, `write`, `exit_group`, `rt_sigreturn`) and add the case's declared syscalls.
+    const combined = [...declaredSyscallNames, ...opts.leafSyscalls];
+    const parsedSys = parseDeclaredArm64Syscalls(combined.join(","));
+    if (!parsedSys.ok) {
+      return errorReply(parsedSys.error, parsedSys.detail);
+    }
+    declaredSyscallNames = parsedSys.names;
+    sysEnv = new Arm64SyscallEnv(
+      parsedSys.numbers,
+      opts.stdin,
+      opts.limits.stdoutCap,
+      opts.limits.stderrCap,
+      opts.fixtureDir ?? null,
+      null,
+    );
+    sysEnv.wallDeadlineMs = wallDeadlineMs;
+  }
+
   let totalSteps: number = 0;
   let outcome: GuestRun["outcome"] = "returned";
   let ok: boolean = true;
@@ -546,6 +570,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     cov.onEntry(0);
   }
 
+  try {
   while (true) {
     const pc: number = cpu.getPc();
     if (pc === RETURN_SENTINEL && cpu.lastInsnWasRet) {
@@ -658,6 +683,69 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
 
     const faultOff: number | null = pc >= codeBase && pc < codeBase + opts.code.length ? pc - codeBase : null;
     if (st === STEP_SVC) {
+      if (sysEnv !== null) {
+        const preSysNow: number = Date.now();
+        if (preSysNow + sysEnv.blockedMs >= wallDeadlineMs || preSysNow >= deadlineMs) {
+          outcome = hasCpuLimit && preSysNow + sysEnv.blockedMs < wallDeadlineMs ? "cpu-limit" : "timeout";
+          ok = false;
+          sig = outcome === "cpu-limit" ? SIGXCPU : SIGKILL;
+          sigName = signalName(sig);
+          exit = 128 + sig;
+          break;
+        }
+        const sysRes: number = sysEnv.handleSyscall(cpu, mem);
+        if (sysRes === SYS_RESULT_TIMEOUT) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
+        const postSysNow: number = Date.now();
+        if (mem.timedOut || postSysNow + sysEnv.blockedMs >= wallDeadlineMs || postSysNow >= deadlineMs) {
+          if (hasCpuLimit && postSysNow + sysEnv.blockedMs < wallDeadlineMs) {
+            outcome = "cpu-limit";
+            ok = false;
+            sig = SIGXCPU;
+            sigName = signalName(SIGXCPU);
+            exit = 128 + SIGXCPU;
+          } else {
+            outcome = "timeout";
+            ok = false;
+            sig = SIGKILL;
+            sigName = signalName(SIGKILL);
+            exit = 128 + SIGKILL;
+          }
+          break;
+        }
+        if (sysRes === SYS_RESULT_EXIT) {
+          outcome = "exited";
+          ok = true;
+          exit = sysEnv.exitCode;
+          break;
+        }
+        if (sysRes === SYS_RESULT_SIGNAL) {
+          const kSig: number = sysEnv.killedSignal ?? SIGKILL;
+          outcome = "fault";
+          ok = false;
+          sig = kSig;
+          sigName = signalName(kSig);
+          exit = 128 + kSig;
+          fault = makeFault(cpu, mem, kSig, 0, pc, faultOff);
+          break;
+        }
+        if (sysRes === SYS_RESULT_SECCOMP) {
+          outcome = "seccomp";
+          ok = false;
+          sig = SIGSYS;
+          sigName = signalName(SIGSYS);
+          exit = 128 + SIGSYS;
+          fault = makeFault(cpu, mem, SIGSYS, 1, pc, faultOff);
+          break;
+        }
+        continue;
+      }
       outcome = "seccomp";
       ok = false;
       sig = SIGSYS;
@@ -693,6 +781,9 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     fault = makeFault(cpu, mem, cpu.faultSignal, cpu.faultCode, cpu.faultAddr, faultOff);
     break;
   }
+  } finally {
+    if (sysEnv !== null) sysEnv.closeAll();
+  }
 
   let x0Lo: number = cpu.xLo[0] as number;
   let x0Hi: number = cpu.xHi[0] as number;
@@ -721,18 +812,18 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     result: outcome === "returned" ? formatHex64(x0Lo, x0Hi) : "0x0",
     resultDec: outcome === "returned" ? i64ToDecimal(x0Lo, x0Hi) : "0",
     exit,
-    stdout: "",
-    stderr: "",
-    stdoutTruncated: false,
-    stderrTruncated: false,
+    stdout: sysEnv !== null ? sysEnv.getStdoutHex() : "",
+    stderr: sysEnv !== null ? sysEnv.getStderrHex() : "",
+    stdoutTruncated: sysEnv !== null ? sysEnv.stdoutTruncated : false,
+    stderrTruncated: sysEnv !== null ? sysEnv.stderrTruncated : false,
     signal: sig,
     signalName: sigName,
     fault,
     mode: "leaf",
     entry: "0x0",
     argv: [],
-    syscalls: { declared: ["read", "write", "exit_group", "rt_sigreturn"] },
-    fixture: null,
+    syscalls: { declared: declaredSyscallNames },
+    fixture: opts.fixtureDir !== undefined && opts.fixtureDir !== null ? { path: "/fixture", readOnly: true, mounted: true } : null,
     output: null,
     regions: mem.regions,
     hwBreakpoints: hwSlots.length,

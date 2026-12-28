@@ -1,11 +1,26 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "wait_returns_eagain_on_value_mismatch",
-      "op": "futex_wait",
-      "word": 3,
-      "expected": 2,
-      "expect_ret": -11
+      "syscalls": [
+        "futex"
+      ],
+      "rw_input": true,
+      "buffers": {
+        "word": "0300000000000000"
+      },
+      "params": {
+        "uaddr": {
+          "buffer": "word",
+          "offset": 0,
+          "len": 8
+        },
+        "expected": 2
+      },
+      "returns": {
+        "status": -11
+      }
     }
   ]
 }

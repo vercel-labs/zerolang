@@ -910,7 +910,6 @@ export function runGuest(req: GuestRequest): RunReply {
      * refused fail-closed instead of being silently dropped. */
     if (
       (req.calls !== undefined && req.calls.length > 0) ||
-      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) ||
       (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
       req.readVecs === true ||
       req.pipeIn !== undefined ||
@@ -920,7 +919,7 @@ export function runGuest(req: GuestRequest): RunReply {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no multi-call, syscall, pipe, vector, or fixed-address mode",
+        detail: "the built-in AArch64 emulator has no multi-call, pipe, vector, or fixed-address mode",
         verified: false,
         verification: null,
       };
@@ -958,6 +957,8 @@ export function runGuest(req: GuestRequest): RunReply {
       rwInput: req.rwInput,
       dumpInput: req.dumpInput,
       maxInput: req.maxInput,
+      leafSyscalls: req.leafSyscalls,
+      fixtureDir: req.fixtureDir ?? null,
     });
     return {
       run: emu.run,

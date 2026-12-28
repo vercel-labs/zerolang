@@ -1,10 +1,16 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "seccomp_install_null_fprog_einval",
-      "op": "seccomp_install",
-      "fprog": 0,
-      "expect_ret": -22
+      "params": {
+        "fprog": {
+          "addr": "0x0"
+        }
+      },
+      "returns": {
+        "status": -22
+      }
     }
   ]
 }
