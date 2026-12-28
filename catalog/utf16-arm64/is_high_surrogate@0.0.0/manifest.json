@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf16-arm64/is_high_surrogate",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1e0a98da8965f47ed6db061eed907a5f10e5486e2e66bfd913ac8501bce481ad",
+    "aarch64/proof-card.md": "sha256:dfa61abe193d17412709d9113f406c8fbe38e67bf5c871a51d12763221810f71",
+    "contract.json": "sha256:41a189f58f3a3a3632822810afc2e29a970c339e73b662134a3f4de9b4503dd1",
+    "intent.md": "sha256:bd0d6bb23fceb32f140138cacf504d5faefec2dd42ddb8f7953da33ed32fcd61",
+    "src/aarch64/is_high_surrogate.hex": "sha256:a415f4dcc8b52df4e795704ab9fb23f2458df7fdc9659fb4b20296c3a9fde465",
+    "tests/public.json": "sha256:527492dcfe9a9a0c14c0d1ab77d5fd840051c3ae7d0c0162cbb3feebd3786336"
+  },
+  "bundle_digest": "sha256:e995e5c6b93337ee456b01b883f220d88b7d1fb6428cd58b5c6e20dc2dba81a4",
+  "tests_digest": "sha256:5f1561553cc3cac2e37fc34bef39934a956106de15ad70386929981bd2ffc773"
+}

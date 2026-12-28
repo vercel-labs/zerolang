@@ -1,0 +1,21 @@
+; utf16-arm64/units_for_scalar (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cp (u32) -> x0 = RFC 2781 UTF-16 code unit count (1 for BMP scalar, 2 for 0x10000..0x10ffff, 0 for surrogate or > 0x10ffff)
+0000: e1 ff 9a 52  ; movz w1, #0xd7ff
+0004: 1f 00 01 6b  ; cmp w0, w1
+0008: a9 01 00 54  ; b.ls ret1
+000c: e1 ff 9b 52  ; movz w1, #0xdfff
+0010: 1f 00 01 6b  ; cmp w0, w1
+0014: 09 01 00 54  ; b.ls ret0
+0018: e1 ff 9f 52  ; movz w1, #0xffff
+001c: 1f 00 01 6b  ; cmp w0, w1
+0020: e9 00 00 54  ; b.ls ret1
+0024: e1 ff 9f 52  ; movz w1, #0xffff
+0028: 01 02 a0 72  ; movk w1, #0x0010, lsl #16
+002c: 1f 00 01 6b  ; cmp w0, w1
+0030: a9 00 00 54  ; b.ls ret2
+0034: 00 00 80 d2  ; ret0: movz x0, #0
+0038: c0 03 5f d6  ; ret
+003c: 20 00 80 d2  ; ret1: movz x0, #1
+0040: c0 03 5f d6  ; ret
+0044: 40 00 80 d2  ; ret2: movz x0, #2
+0048: c0 03 5f d6  ; ret

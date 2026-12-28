@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "utf16-arm64/units_for_scalar",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:081764f55b9844329f1ab496dff12968c93fe7beec3c0b5c88d82c8e5789c6b9",
+    "aarch64/proof-card.md": "sha256:e298064158d1470aff001298cc8af316858e3b717d1f0feaa40a256a1ed89dcc",
+    "contract.json": "sha256:5522240b2589f6b7530bf31c22bb05fe97a274af23dcf565e26db51373354b56",
+    "intent.md": "sha256:8f0683144899308eb0033186d465b438137783a92ee6ef67c88f87bab670791b",
+    "src/aarch64/units_for_scalar.hex": "sha256:0b1875eeecc8511022017abc6ea147be127becf0cf267ce5bb7dcd71d3f7156a",
+    "tests/public.json": "sha256:52fe117f3c5ff3c33d094fc47fea8e3e2f5ec9fe24e326da584365a8f021d57f"
+  },
+  "bundle_digest": "sha256:682b22148c276d1eb01fd0b4f4d3fb559f4aff3421a574d951027f3fbea729e8",
+  "tests_digest": "sha256:dc81808ee992a70c338e9e7c24998ecfb943359daa9a2ddc702917f6534685be"
+}
