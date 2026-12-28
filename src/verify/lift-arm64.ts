@@ -549,6 +549,20 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
       return null;
     }
 
+    // Three different: bit 21 = 1, bits[11:10] = 00
+    if (wBit(word, 21) === 1 && wBits(word, 11, 10) === 0) {
+      const opcode = wBits(word, 15, 12);
+      if (size <= 2 && (opcode === 0 || opcode === 1)) {
+        const srcSize = size as 0 | 1 | 2;
+        const op: "saddl" | "uaddl" | "saddw" | "uaddw" =
+          opcode === 0 ? (uBit === 0 ? "saddl" : "uaddl") : (uBit === 0 ? "saddw" : "uaddw");
+        return makeExact(insn, [
+          { kind: "writeVec", reg: rd, value: { kind: "vecWidenAdd", op, a: readVec(rn), b: readVec(rm), srcSize, q } },
+        ]);
+      }
+      return null;
+    }
+
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1
     if (wBits(word, 23, 21) === 0 && wBit(word, 15) === 0 && wBit(word, 10) === 1) {
       const imm5 = wBits(word, 20, 16);
@@ -675,6 +689,16 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
           },
         ]);
       }
+      if (uBit === 1 && opcode === 19 && size <= 2) {
+        const srcSize = size as 0 | 1 | 2;
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value: { kind: "vecWidenShift", op: "shll", a: readVec(rn), srcSize, shift: 8 << srcSize, q },
+          },
+        ]);
+      }
       if (size === 3 && q === 0) return null;
       if (opcode === 11) {
         return makeExact(insn, [
@@ -744,6 +768,19 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
             q === 1
               ? { kind: "vecNarrow", op: "shrn", a: readVec(rn), dst: readVec(rd), dstSize, shift, q: 1 }
               : { kind: "vecNarrow", op: "shrn", a: readVec(rn), dstSize, shift, q: 0 },
+        },
+      ]);
+    }
+    if (opcode === 20 && (immh & 8) === 0) {
+      // SSHLL / SSHLL2 / SXTL / SXTL2 (U=0) and USHLL / USHLL2 / UXTL / UXTL2 (U=1)
+      const srcSize: 0 | 1 | 2 = (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
+      const esize = 8 << srcSize;
+      const shift = immhb - esize;
+      return makeExact(insn, [
+        {
+          kind: "writeVec",
+          reg: rd,
+          value: { kind: "vecWidenShift", op: uBit === 0 ? "sshll" : "ushll", a: readVec(rn), srcSize, shift, q },
         },
       ]);
     }
@@ -1466,6 +1503,13 @@ function collectVecExprSemantics(expr: Arm64VecExpr, reads: string[], mems: MemA
       collectVecExprSemantics(expr.a, reads, mems);
       if (expr.dst !== undefined) collectVecExprSemantics(expr.dst, reads, mems);
       return;
+    case "vecWidenShift":
+      collectVecExprSemantics(expr.a, reads, mems);
+      return;
+    case "vecWidenAdd":
+      collectVecExprSemantics(expr.a, reads, mems);
+      collectVecExprSemantics(expr.b, reads, mems);
+      return;
   }
 }
 
@@ -1976,6 +2020,14 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "neon/uaddlp",
   "neon/sadalp",
   "neon/uadalp",
+  "neon/saddl",
+  "neon/saddl2",
+  "neon/uaddl",
+  "neon/uaddl2",
+  "neon/saddw",
+  "neon/saddw2",
+  "neon/uaddw",
+  "neon/uaddw2",
   "neon/mul",
   "neon/mla",
   "neon/mls",
@@ -2030,6 +2082,16 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "neon/sri",
   "neon/ssra",
   "neon/usra",
+  "neon/sshll",
+  "neon/sshll2",
+  "neon/ushll",
+  "neon/ushll2",
+  "neon/sxtl",
+  "neon/sxtl2",
+  "neon/uxtl",
+  "neon/uxtl2",
+  "neon/shll",
+  "neon/shll2",
 ];
 
 /** Classifies an `exact`-tier ARM64 instruction into its canonical form ID in `EXACT_ARM64_FORM_IDS`. */

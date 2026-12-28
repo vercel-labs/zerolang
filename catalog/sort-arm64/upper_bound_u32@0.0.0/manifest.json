@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sort-arm64/upper_bound_u32",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:14a0e123aaef60c0fe9cae3d37266d9a298089b11a69ade5ade3876a0c3c78ce",
+    "aarch64/proof-card.md": "sha256:5a7b9ba328a5eeb9bf70f54d4d04d98d3d32bdb5ca7ecf80cb8c515a5e351e19",
+    "contract.json": "sha256:1feb68d12622ee96f42e8a5cf4f9651eaf8437cf238b76059642887faa509267",
+    "intent.md": "sha256:314e8028b834359708a9e5ed3e7da1afbe2bffad93867ab045ce5212cb4e6d6b",
+    "src/aarch64/upper_bound_u32.hex": "sha256:846bbcbf4e0425d4732c7fe88b188f8bf01f4bc3dc94f6116d9c4cbb90ddd15e",
+    "tests/public.json": "sha256:40366006461dd6c61f28a5c782e28d54cd8c951a0346af65a4f17363ae7a8e7d"
+  },
+  "bundle_digest": "sha256:2bc0e41ed3cc09c3e8cb8b5e7863be18537d56d693dbe83a60fb86a1b62b4ab4",
+  "tests_digest": "sha256:16eaee4a79b1a914a6db17fc85ca482c0391b790314a106dd1cbe7341ddf3b4f"
+}

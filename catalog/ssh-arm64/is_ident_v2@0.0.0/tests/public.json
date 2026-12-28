@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_7",
+      "buffers": {
+        "buf": "5353482d322e30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "openssh_v2",
+      "buffers": {
+        "buf": "5353482d322e302d4f70656e5353485f392e360d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "exact_prefix",
+      "buffers": {
+        "buf": "5353482d322e302d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "compat_199_rejected",
+      "buffers": {
+        "buf": "5353482d312e39392d4f70656e535348"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "http_rejected",
+      "buffers": {
+        "buf": "485454502f312e3120323030204f4b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

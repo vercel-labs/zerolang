@@ -1221,7 +1221,7 @@ apply:
 `label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
-`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`catalog-digest-mismatch`, `catalog-unavailable`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
@@ -1460,7 +1460,7 @@ refused as `cov-empty-target`.
   `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
   `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
   `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
-- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1-draft` remains unsealed until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate trials pass):
+- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1` sealed with `HOST_ABI_SEALED = true` and `HOST_ABI_VERSION = "host-abi-v1"` after the 566-trial live `L1`/`M`/`W` Fresh-Agent Gate and all 5 v1 native CI cells, with the single user-approved `host-abi-v1-win32-astra-ci95` CI95 waiver recorded explicitly in `bench/xplat-fresh-agent/manifest.json` and `scoreFreshAgentGate` receipts under `waivers_applied`):
   - `xplat-abi`, `xplat-verify`, `xplat-pack`, `xplat-verify-image`, `xplat-run`, `xplat-test`,
     and `xplat-qualify` share one uniform command, exit-code (`0` pass, `1` refusal, `2` usage),
     and JSON/`--compact` surface across Linux, macOS, and Windows (promoted out of `--experimental=xplat`).
@@ -1522,6 +1522,10 @@ refused as `cov-empty-target`.
     source with zero third-party dependencies and zero binaries committed to git, pinned by
     SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
     and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
+  - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
+    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
+    (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
+    header structures, the ELF program header table or section header table, or `.shstrtab`.
 - Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
   (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
   - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`
@@ -1548,5 +1552,37 @@ refused as `cov-empty-target`.
   - `zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact]`
     scans sealed `deps.json` manifests across the catalog and reports `matched_bundles`,
     `yanked` status, `direct_dependents`, and `transitive_dependents` (deterministic BFS order).
+- Fixed-slot callee closures (`closure.json`, schema `zerolang-closure-v1`):
+  - `zerolang-manifest-v2` bundles with `kind: "set"` may seal `closure.json`
+    (`schema: "zerolang-closure-v1"`) declaring `id`, `version`, `target` (`"linux-x86_64"` or
+    `"linux-aarch64"`), page-aligned `base_va`, `total_bytes` (`<= 262144`, multiple of `16`),
+    up to `64` disjoint 16-byte-aligned fixed-capacity `slots`, and a strictly acyclic `edges`
+    call graph (`closure-cycle` fails closed).
+  - Bytes are authored directly and verified verbatim with zero relocation or rewriting:
+    `verifyClosureBundle` validates all manifest seals, decodes every slot's final bytes,
+    proves every direct `call`/`bl` targets an allowed `entry_offset` of a declared `edges`
+    destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
+    discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
+- Orthogonal opt-in system-capability and atomic profile features (`+io`, `+mmap`, `+threads`,
+  `+atomic`, and AArch64 `+lse`):
+  - Non-leaf native profiles (`zerolang-func-v2` and above on `linux-x86_64`;
+    `zerolang-func-arm64-v2` and above on `linux-aarch64`) accept orthogonal least-privilege
+    capability features `+io` (`syscall:read`, `syscall:write`, `syscall:exit`), `+mmap`
+    (`syscall:mmap_rw`, `syscall:mprotect`, `syscall:seccomp`), and `+threads`
+    (`syscall:futex`, `syscall:clone`) to call digest-pinned audited `catalog/sys/*` and
+    `catalog/sys-arm64/*` primitives with full call-site contract checking (including signed
+    `SIntVal` bounds such as `openat(AT_FDCWD = -100)` and `mmap(fd = -1)`). Pure v1 leaves
+    (`zerolang-leaf-v1`, `zerolang-catalog-v1`, `zerolang-leaf-arm64-v1`) reject `+io`, `+mmap`,
+    and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
+  - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations and spin hints
+    (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
+    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*` + `dmb`/`yield`
+    on AArch64 from `zerolang-func-arm64-v2+atomic`, plus ARMv8.1 LSE single-word atomics under
+    `+atomic+lse` gated on `hwcap_atomics`). Every atomic memory access requires static proof of
+    natural operand-width alignment (`unaligned-memory-access` otherwise), writable-region span
+    bounds, stack-spill invalidation on `write`/`readwrite` in both main and IR verifiers, and
+    concurrent-havoc register widening (`proveExact: false`, `ctEligible: false`). Unlocked
+    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
+    in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
 
 

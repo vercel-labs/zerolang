@@ -1,0 +1,37 @@
+; md-arm64/atx_heading_level (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = CommonMark §4.2 ATX heading level (1..6 after 0..3 SP and before EOF/SP/HTAB/CR/LF), or 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; sp_loop: cmp x2, x1
+0008: e2 03 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: a1 00 00 54  ; b.ne chk_h
+0018: 42 04 00 91  ; add x2, x2, #1
+001c: 5f 10 00 f1  ; cmp x2, #4
+0020: 22 03 00 54  ; b.hs ret_zero
+0024: f8 ff ff 17  ; b sp_loop
+0028: 04 00 80 d2  ; chk_h: movz x4, #0
+002c: 5f 00 01 eb  ; h_loop: cmp x2, x1
+0030: 22 02 00 54  ; b.hs chk_lvl
+0034: 03 68 62 38  ; ldrb w3, [x0, x2]
+0038: 7f 8c 00 71  ; cmp w3, #0x23
+003c: c1 00 00 54  ; b.ne chk_sep
+0040: 84 04 00 91  ; add x4, x4, #1
+0044: 9f 18 00 f1  ; cmp x4, #6
+0048: e8 01 00 54  ; b.hi ret_zero
+004c: 42 04 00 91  ; add x2, x2, #1
+0050: f7 ff ff 17  ; b h_loop
+0054: 7f 80 00 71  ; chk_sep: cmp w3, #0x20
+0058: e0 00 00 54  ; b.eq chk_lvl
+005c: 7f 24 00 71  ; cmp w3, #0x09
+0060: a0 00 00 54  ; b.eq chk_lvl
+0064: 7f 28 00 71  ; cmp w3, #0x0a
+0068: 60 00 00 54  ; b.eq chk_lvl
+006c: 7f 34 00 71  ; cmp w3, #0x0d
+0070: a1 00 00 54  ; b.ne ret_zero
+0074: 9f 18 00 f1  ; chk_lvl: cmp x4, #6
+0078: 68 00 00 54  ; b.hi ret_zero
+007c: e0 03 04 aa  ; mov x0, x4
+0080: c0 03 5f d6  ; ret
+0084: 00 00 80 d2  ; ret_zero: movz x0, #0
+0088: c0 03 5f d6  ; ret

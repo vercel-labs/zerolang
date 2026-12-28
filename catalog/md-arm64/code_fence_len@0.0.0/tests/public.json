@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "fence_len": 0
+      }
+    },
+    {
+      "name": "backtick_3_info",
+      "buffers": {
+        "line": "60606074730a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "fence_len": 3
+      }
+    },
+    {
+      "name": "backtick_5_indented",
+      "buffers": {
+        "line": "2020206060606060"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "fence_len": 5
+      }
+    },
+    {
+      "name": "tilde_4",
+      "buffers": {
+        "line": "7e7e7e7e72756279"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "fence_len": 4
+      }
+    },
+    {
+      "name": "tilde_allows_backtick_in_info",
+      "buffers": {
+        "line": "7e7e7e616062"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "fence_len": 3
+      }
+    },
+    {
+      "name": "backtick_rejects_backtick_in_info",
+      "buffers": {
+        "line": "606060666f6f60626172"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "fence_len": 0
+      }
+    },
+    {
+      "name": "two_backticks_short",
+      "buffers": {
+        "line": "6060636f64656060"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "fence_len": 0
+      }
+    },
+    {
+      "name": "four_spaces_indented_code",
+      "buffers": {
+        "line": "202020206060607473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "fence_len": 0
+      }
+    },
+    {
+      "name": "mixed_fence_short",
+      "buffers": {
+        "line": "60607e"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "fence_len": 0
+      }
+    }
+  ]
+}

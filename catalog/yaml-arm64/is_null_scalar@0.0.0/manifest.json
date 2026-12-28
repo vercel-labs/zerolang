@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "yaml-arm64/is_null_scalar",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:8e06c711fcf1abb043aed37877bce32c4709b6b5e055bcaec442c7f273051cb9",
+    "aarch64/proof-card.md": "sha256:5553a2df5b629596f158a24aa3f8d3bf6e78ce79a9b87562be71cab33c86f87b",
+    "contract.json": "sha256:e1077c6368217fa3d34ca298f30d1b5d8fbac6e33eefa047458a1a3b4aaa9d6c",
+    "intent.md": "sha256:ebd654abe67b43dd2d04ded073a85ac5daaf5ebfc1405f94df1583742c8b7464",
+    "src/aarch64/is_null_scalar.hex": "sha256:27b7b575dded2dbbc909b85f42195c48220a1394fcdca5bb2a1da95ddb65d1bf",
+    "tests/public.json": "sha256:fafd890e4f3afb483093b9b24aad391e03850742a9f725e5008c517848baf478"
+  },
+  "bundle_digest": "sha256:a3fca4dc0d73b132fbb043a1bfecdb5b759e314d11c91c4bb78a3f94c2df001a",
+  "tests_digest": "sha256:719e283044bde5fa98019c081f3d75d51f56ab628ce711161dc75c258d9f87ff"
+}

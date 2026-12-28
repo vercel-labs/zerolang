@@ -5072,6 +5072,19 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     hintsPath = disc.hintsPath;
   }
 
+  const stmtFlags = flags.filter((f) => f.name === "expected-statement-id");
+  let expectedStatementId: string | null = null;
+  if (stmtFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --expected-statement-id <sha256:...>");
+  }
+  if (stmtFlags.length === 1) {
+    const rawVal = stmtFlags[0]!.value;
+    if (rawVal === null || rawVal.length === 0) {
+      return usageError("verify-receipt --expected-statement-id requires a non-empty sha256:<64 hex> value");
+    }
+    expectedStatementId = rawVal;
+  }
+
   const res = verifyProofReceiptFile({
     receiptPath,
     hexPath,
@@ -5083,6 +5096,7 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireTrustedSolver: flags.some((f) => f.name === "require-trusted-solver"),
     disallowCacheHit: flags.some((f) => f.name === "no-cache-hit"),
     allowConditional: flags.some((f) => f.name === "allow-conditional"),
+    expectedStatementId,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }

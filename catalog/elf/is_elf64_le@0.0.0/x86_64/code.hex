@@ -1,0 +1,17 @@
+; elf/is_elf64_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 64 and buf[0..7] is valid ELF64 LSB EV_CURRENT header (\x7fELF\x02\x01\x01), else 0
+0000: 48 83 fe 40    ; cmp rsi, 64
+0004: 72 22          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 7f 45 4c 46 ; cmp eax, 0x464c457f
+000d: 75 19          ; jne ret0
+000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+0013: 3d 02 01 00 00 ; cmp eax, 0x0102
+0018: 75 0e          ; jne ret0
+001a: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+001e: 3c 01          ; cmp al, 1
+0020: 75 06          ; jne ret0
+0022: b8 01 00 00 00 ; mov eax, 1
+0027: c3             ; ret
+0028: 31 c0          ; ret0: xor eax, eax
+002a: c3             ; ret

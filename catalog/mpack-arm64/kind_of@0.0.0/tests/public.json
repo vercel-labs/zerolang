@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pos_fixint",
+      "params": {
+        "b": 42
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "fixmap",
+      "params": {
+        "b": 130
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "fixarray",
+      "params": {
+        "b": 148
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "fixstr",
+      "params": {
+        "b": 165
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "nil_c0",
+      "params": {
+        "b": 192
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "never_used_c1",
+      "params": {
+        "b": 193
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "bool_true_c3",
+      "params": {
+        "b": 195
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "bin8_c4",
+      "params": {
+        "b": 196
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "ext8_c7",
+      "params": {
+        "b": 199
+      },
+      "returns": {
+        "kind": 9
+      }
+    },
+    {
+      "name": "float64_cb",
+      "params": {
+        "b": 203
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "int64_d3",
+      "params": {
+        "b": 211
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "fixext16_d8",
+      "params": {
+        "b": 216
+      },
+      "returns": {
+        "kind": 9
+      }
+    },
+    {
+      "name": "str32_db",
+      "params": {
+        "b": 219
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "array32_dd",
+      "params": {
+        "b": 221
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "map32_df",
+      "params": {
+        "b": 223
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "neg_fixint_ff",
+      "params": {
+        "b": 255
+      },
+      "returns": {
+        "kind": 3
+      }
+    }
+  ]
+}

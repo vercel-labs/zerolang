@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "leading_comma",
+      "buffers": {
+        "buf": "2c62"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_off": 0
+      }
+    },
+    {
+      "name": "before_comma",
+      "buffers": {
+        "buf": "6162632c646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "before_crlf",
+      "buffers": {
+        "buf": "6162630d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "before_lf",
+      "buffers": {
+        "buf": "6162630a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": 3
+      }
+    },
+    {
+      "name": "to_eof",
+      "buffers": {
+        "buf": "706c61696e2076616c7565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_off": 11
+      }
+    },
+    {
+      "name": "stray_quote_rejected",
+      "buffers": {
+        "buf": "616222632c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "leading_quote_rejected",
+      "buffers": {
+        "buf": "2261626322"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

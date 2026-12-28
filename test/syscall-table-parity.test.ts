@@ -135,12 +135,42 @@ test("native/guest-exec.c and src/arm64/emu/syscall.ts parity with LINUX_SYSCALL
   assert.equal(FUZZ_DEFAULT_CEILING.length, 23);
   assert.equal(LEAF_DEFAULT_CEILING.length, 4);
 
+  // `clone3` is the one name guest-exec.c may hold that the catalog keeps permanently forbidden: its
+  // flag struct cannot be filtered by seccomp, so a guest program never gets it, but the opt-in
+  // `runtime-libc-threads` profile (or an explicit `--allow-syscalls clone3`) hands it to the ptrace
+  // supervisor, which reads that struct and validates every flag before the call proceeds. Every
+  // other name in the table must still be a catalog-supported, non-forbidden syscall.
+  const THREAD_OPT_IN_NAMES: ReadonlySet<string> = new Set(["clone3"]);
   for (const name of guestNames) {
-    assert.equal(isPermanentlyForbiddenSyscall(name), false, `guest-exec.c must never contain forbidden ${name}`);
     const rec = lookupSyscallCatalog(name);
     assert.ok(rec !== null, `guest-exec.c syscall ${name} missing from LINUX_SYSCALL_CATALOG`);
+    if (THREAD_OPT_IN_NAMES.has(name)) {
+      assert.equal(isPermanentlyForbiddenSyscall(name), true, `${name} must stay permanently forbidden for guest programs`);
+      assert.equal(rec.guestExec, "forbidden", `catalog must keep ${name} forbidden outside the opt-in thread profile`);
+      continue;
+    }
+    assert.equal(isPermanentlyForbiddenSyscall(name), false, `guest-exec.c must never contain forbidden ${name}`);
     assert.equal(rec.guestExec, "supported", `catalog must mark guest-exec.c syscall ${name} supported`);
   }
+
+  // The opt-in stays narrow: only THREAD_EXTRAS declares clone, clone3 is turned into -ENOSYS
+  // directly in kernel BPF (zero user-memory TOCTOU) and denied in ptrace, and clone enforces
+  // a strict positive flag allowlist.
+  const threadExtras = extractCStringList(guestSrc, "THREAD_EXTRAS");
+  assert.ok(threadExtras.includes("clone"), "runtime-libc-threads must declare clone");
+  assert.equal(threadExtras.includes("clone3"), false, "runtime-libc-threads must not allow clone3 past kernel BPF");
+  for (const list of [elfStatic, extractCStringList(guestSrc, "RUNTIME_LIBC_SYSCALLS")]) {
+    assert.equal(list.includes("clone"), false, "default guest ceilings must never declare clone");
+    assert.equal(list.includes("clone3"), false, "default guest ceilings must never declare clone3");
+  }
+  assert.ok(
+    guestSrc.includes("SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)") && guestSrc.includes("if (nr == SYS_clone3)"),
+    "clone3 must be turned into -ENOSYS in kernel BPF and denied in ptrace",
+  );
+  assert.ok(
+    guestSrc.includes("(flags & ~allowed) != 0"),
+    "thread clone must enforce a strict positive flag allowlist",
+  );
   for (const entry of LINUX_SYSCALL_CATALOG) {
     if (entry.guestExec === "supported") {
       assert.equal(guestNames.has(entry.name), true, `catalog marks ${entry.name} guestExec=supported but missing from guest-exec.c`);

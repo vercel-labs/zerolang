@@ -1,0 +1,47 @@
+; md/code_fence_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = CommonMark §4.5 opening code fence length (>= 3 '`' or '~' after 0..3 SP, no '`' in backtick info string), or 0
+0000: 31 c9                ; xor ecx, ecx
+0002: 48 39 f1             ; sp_loop: cmp rcx, rsi
+0005: 73 69                ; jae ret_zero
+0007: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20                ; cmp al, 0x20
+000d: 75 0b                ; jne chk_fc
+000f: 48 ff c1             ; inc rcx
+0012: 48 83 f9 04          ; cmp rcx, 4
+0016: 73 58                ; jae ret_zero
+0018: eb e8                ; jmp sp_loop
+001a: 3c 60                ; chk_fc: cmp al, 0x60
+001c: 74 04                ; je fc_ok
+001e: 3c 7e                ; cmp al, 0x7e
+0020: 75 4e                ; jne ret_zero
+0022: 41 89 c0             ; fc_ok: mov r8d, eax
+0025: 31 d2                ; xor edx, edx
+0027: 48 39 f1             ; f_loop: cmp rcx, rsi
+002a: 73 11                ; jae chk_min
+002c: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0030: 44 39 c0             ; cmp eax, r8d
+0033: 75 08                ; jne chk_min
+0035: 48 ff c2             ; inc rdx
+0038: 48 ff c1             ; inc rcx
+003b: eb ea                ; jmp f_loop
+003d: 48 83 fa 03          ; chk_min: cmp rdx, 3
+0041: 72 2d                ; jb ret_zero
+0043: 41 83 f8 60          ; cmp r8d, 0x60
+0047: 75 1a                ; jne ok
+0049: 48 39 f1             ; info_loop: cmp rcx, rsi
+004c: 73 15                ; jae ok
+004e: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0052: 3c 60                ; cmp al, 0x60
+0054: 74 1a                ; je ret_zero
+0056: 3c 0a                ; cmp al, 0x0a
+0058: 74 09                ; je ok
+005a: 3c 0d                ; cmp al, 0x0d
+005c: 74 05                ; je ok
+005e: 48 ff c1             ; inc rcx
+0061: eb e6                ; jmp info_loop
+0063: 48 81 fa 00 10 00 00 ; ok: cmp rdx, 0x1000
+006a: 77 04                ; ja ret_zero
+006c: 48 89 d0             ; mov rax, rdx
+006f: c3                   ; ret
+0070: 31 c0                ; ret_zero: xor eax, eax
+0072: c3                   ; ret

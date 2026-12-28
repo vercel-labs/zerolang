@@ -1,0 +1,6 @@
+; der/tag_is_constructed (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (0..255) -> rax = 1 if X.690 §8.1.2 ASN.1 P/C constructed bit (tag >> 5 & 1) is set, else 0
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 05 ; shr eax, 5
+0005: 83 e0 01 ; and eax, 1
+0008: c3       ; ret

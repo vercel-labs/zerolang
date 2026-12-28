@@ -1,0 +1,17 @@
+; http/is_retryable_status (linux-x86_64, zerolang-leaf-v1)
+; rdi = status_code (100..599) -> rax = 1 if transient retryable HTTP status (408, 425, 429, 500, 502, 503, 504), else 0
+0000: 81 ff 98 01 00 00 ; cmp edi, 408
+0006: 74 26             ; je ret_one
+0008: 81 ff a9 01 00 00 ; cmp edi, 425
+000e: 74 1e             ; je ret_one
+0010: 81 ff ad 01 00 00 ; cmp edi, 429
+0016: 74 16             ; je ret_one
+0018: 81 ff f4 01 00 00 ; cmp edi, 500
+001e: 74 0e             ; je ret_one
+0020: 8d 87 0a fe ff ff ; lea eax, [rdi - 502]
+0026: 83 f8 02          ; cmp eax, 2
+0029: 76 03             ; jbe ret_one
+002b: 31 c0             ; xor eax, eax
+002d: c3                ; ret
+002e: b8 01 00 00 00    ; ret_one: mov eax, 1
+0033: c3                ; ret

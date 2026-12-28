@@ -1,0 +1,11 @@
+; pem-arm64/is_label_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 7468 §3 labelchar (0x21..0x7e excluding '-' 0x2d), else 0
+0000: 1f b4 00 71  ; cmp w0, #0x2d
+0004: c0 00 00 54  ; b.eq ret0
+0008: 01 84 00 51  ; sub w1, w0, #0x21
+000c: 3f 74 01 71  ; cmp w1, #0x5d
+0010: 68 00 00 54  ; b.hi ret0
+0014: 20 00 80 d2  ; movz x0, #1
+0018: c0 03 5f d6  ; ret
+001c: 00 00 80 d2  ; ret0: movz x0, #0
+0020: c0 03 5f d6  ; ret

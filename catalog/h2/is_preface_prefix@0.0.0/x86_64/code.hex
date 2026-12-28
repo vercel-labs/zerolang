@@ -1,0 +1,20 @@
+; h2/is_preface_prefix (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) starts with the 24-byte RFC 9113 §3.4 HTTP/2 client connection preface, else 0
+0000: 48 83 fe 18                   ; cmp rsi, 24
+0004: 72 3e                         ; jb ret0
+0006: 48 8b 07                      ; mov rax, qword ptr [rdi]
+0009: 48 b9 50 52 49 20 2a 20 48 54 ; movabs rcx, 0x5448202a20495250
+0013: 48 39 c8                      ; cmp rax, rcx
+0016: 75 2c                         ; jne ret0
+0018: 48 8b 47 08                   ; mov rax, qword ptr [rdi + 8]
+001c: 48 b9 54 50 2f 32 2e 30 0d 0a ; movabs rcx, 0x0a0d302e322f5054
+0026: 48 39 c8                      ; cmp rax, rcx
+0029: 75 19                         ; jne ret0
+002b: 48 8b 47 10                   ; mov rax, qword ptr [rdi + 16]
+002f: 48 b9 0d 0a 53 4d 0d 0a 0d 0a ; movabs rcx, 0x0a0d0a0d4d530a0d
+0039: 48 39 c8                      ; cmp rax, rcx
+003c: 75 06                         ; jne ret0
+003e: b8 01 00 00 00                ; mov eax, 1
+0043: c3                            ; ret
+0044: 31 c0                         ; ret0: xor eax, eax
+0046: c3                            ; ret

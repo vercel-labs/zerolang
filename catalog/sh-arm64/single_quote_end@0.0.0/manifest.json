@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sh-arm64/single_quote_end",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d32248a62f5656e4915c0963549c0b0fb1015ab7106831e5778a022624b26556",
+    "aarch64/proof-card.md": "sha256:327d85bf40d72a57039509c0249577829613d1eb0c4f3854408ed1e82cc2132b",
+    "contract.json": "sha256:c8cf4bfb586ba402f49a086a9a37fd61fef4df78be834ea0b0572c2aa2fa1fea",
+    "intent.md": "sha256:4c0c18c97f821b20624c39ec34f2de0380407e1d505fa7f29877cdfc8852a9ac",
+    "src/aarch64/single_quote_end.hex": "sha256:2baf5e0c8fca7b05e8060f7279186d2e58a4c858e7d8051d7e24fc1c162467d6",
+    "tests/public.json": "sha256:4c60ae13ab0ca9a88e46f451a1b490f57a654fac5064b4f69ea028f13bbaec29"
+  },
+  "bundle_digest": "sha256:c7ac75bbc188df44f24b17f284dbb33db3123e78d443d3876995ca054bceb7bd",
+  "tests_digest": "sha256:f17a96026b94bbf4d283cb56f8e5994bb5f9d0e611c715d8c9b051dc5de67853"
+}

@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "reserved_0",
+      "params": {
+        "b0": 15
+      },
+      "returns": {
+        "ptype": 0
+      }
+    },
+    {
+      "name": "connect_1",
+      "params": {
+        "b0": 16
+      },
+      "returns": {
+        "ptype": 1
+      }
+    },
+    {
+      "name": "publish_3",
+      "params": {
+        "b0": 59
+      },
+      "returns": {
+        "ptype": 3
+      }
+    },
+    {
+      "name": "subscribe_8",
+      "params": {
+        "b0": 130
+      },
+      "returns": {
+        "ptype": 8
+      }
+    },
+    {
+      "name": "auth_15",
+      "params": {
+        "b0": 240
+      },
+      "returns": {
+        "ptype": 15
+      }
+    }
+  ]
+}

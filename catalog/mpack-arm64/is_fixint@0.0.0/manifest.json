@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mpack-arm64/is_fixint",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:06c47fcbe0eb530c07b481ec0b508d7f1bf3d7c94651fc3b165c5925d0931f96",
+    "aarch64/proof-card.md": "sha256:b9d7f8c8bce00ebaeff1890a0517aad641984bdb82488ca01b11dfa41a81e710",
+    "contract.json": "sha256:2784ac51b1b9b33cbef23be5580b48c760a943b35962c467c17b762854ac8830",
+    "intent.md": "sha256:af37909e06bf5730bcba04dc08467e22f9594d0cef4682d48df05d09ab4e8f91",
+    "src/aarch64/is_fixint.hex": "sha256:704210a460b0df7b342f89d778f29bdf692442143ab53cee4053ef8cc757d20b",
+    "tests/public.json": "sha256:6a136e7f9c1b27caad1962f7e99105b4972ee73ff0564f34bff4c680e366d825"
+  },
+  "bundle_digest": "sha256:0f51d6bcc05bca280fb13df68188d907060f1c5f4a5f035dd67d84fcd214057d",
+  "tests_digest": "sha256:3431a160a23f08dd5c9d46319a3a480599317bdb610270174bbdcd8d216bab8a"
+}

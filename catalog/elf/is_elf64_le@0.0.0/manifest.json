@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "elf/is_elf64_le",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:d3befc730579268162f3c229a14cf7a6d7f6c6368e27ec38cda9cafa2ccdb3d5",
+    "intent.md": "sha256:cfc468ca875f93408e5f9687883178f9cd5650404a9624fa91d24047ec737204",
+    "tests/public.json": "sha256:d3ab52936d3e9bab9649fcf1e1090bfbe42e47796c3caa0042f1f8a9ade5444e",
+    "x86_64/code.hex": "sha256:1bb1a6b351d4f19c94d1ec69e94c96661c2cc4848cbee38ac6dc1bb80856cbd3",
+    "x86_64/convention.md": "sha256:4dc85609036d85cbcd61150f1d50a3ae1507feac88b49c293e9d5883bb827529",
+    "x86_64/proof-card.md": "sha256:6290ba6556bbfa558ffdbac429627e4a7077a18b6267472eaec79189b5225e73"
+  },
+  "bundle_digest": "sha256:1bbc2b2780057cdc2b9d9506dbd60834c1e5e9fce943977aabf9fae7aa810c94",
+  "tests_digest": "sha256:227fe0cfb83a7fa55edde86c0be121ff487184475fa2d14e1171ef18acea9585"
+}

@@ -250,10 +250,16 @@ test("zero lint --target linux-aarch64 accepts clean scalar/NEON hex, aliases, p
   const neonAndAliases = [
     "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]! ; prologue",
     "0004: 00 00 80 d2 ; mov x0, #0                ; mov alias for movz",
-    "0008: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s  ; vector add",
-    "000c: 1f 20 03 d5 ; just a prose comment with no mnemonic",
-    "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16   ; epilogue",
-    "0014: c0 03 5f d6 ; ret",
+    "0008: 02 00 e0 d2 ; movz x2, #0, lsl #48      ; shift-48 zero immediate",
+    "000c: 20 a4 08 2f ; uxtl v0.8h, v1.8b         ; canonical uxtl alias",
+    "0010: 20 a4 08 2f ; ushll v0.8h, v1.8b, #0    ; ushll #0 alias for uxtl",
+    "0014: 20 38 21 2e ; shll v0.8h, v1.8b, #8     ; widening shift by element size",
+    "0018: 20 00 a2 2e ; uaddl v0.2d, v1.2s, v2.2s ; widening add long",
+    "001c: 20 10 22 0e ; saddw v0.8h, v1.8h, v2.8b ; widening add wide",
+    "0020: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s  ; vector add",
+    "0024: 1f 20 03 d5 ; just a prose comment with no mnemonic",
+    "0028: fd 7b c1 a8 ; ldp x29, x30, [sp], #16   ; epilogue",
+    "002c: c0 03 5f d6 ; ret",
     "",
   ].join("\n");
   const p = writeTemp(dir, "neon-aliases.hex", neonAndAliases);

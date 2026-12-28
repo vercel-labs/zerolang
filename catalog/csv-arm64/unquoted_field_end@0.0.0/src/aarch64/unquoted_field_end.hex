@@ -1,0 +1,20 @@
+; csv-arm64/unquoted_field_end (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = offset of first ',', CR, or LF (or len), or -1 if stray '"' appears
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: 82 01 00 54  ; b.hs done
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 88 00 71  ; cmp w3, #0x22
+0014: 60 01 00 54  ; b.eq fail
+0018: 7f b0 00 71  ; cmp w3, #0x2c
+001c: e0 00 00 54  ; b.eq done
+0020: 7f 28 00 71  ; cmp w3, #0x0a
+0024: a0 00 00 54  ; b.eq done
+0028: 7f 34 00 71  ; cmp w3, #0x0d
+002c: 60 00 00 54  ; b.eq done
+0030: 42 04 00 91  ; add x2, x2, #1
+0034: f4 ff ff 17  ; b loop
+0038: e0 03 02 aa  ; done: mov x0, x2
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 92  ; fail: movn x0, #0
+0044: c0 03 5f d6  ; ret

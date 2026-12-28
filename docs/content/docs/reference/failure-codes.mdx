@@ -25,6 +25,7 @@ fields depend on the command and on how far the command got:
 | `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
 | `fuzz` finds a crash or fails closed on blocked runs | <Num>1</Num> | `stdout` | the fuzz report, with `ok` false, `code` `"crash"`, `"fuzz-no-execution"`, or `"fuzz-insufficient-runs"`, `outcomes`, and `faults` or `message` |
 | `fuzz` refuses a source | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>}` |
+| a command needs the routine catalog root and cannot use it | <Num>1</Num> | `stdout` | `{"ok":false,"code":"catalog-unavailable","message":<text>}`, or the command's own report carrying that `code` and `message` |
 | a host command cannot carry out the request: an unreadable path, an unknown syscall, no namespaces, or an image the loader refuses | <Num>1</Num> or <Num>2</Num> | `stderr` | `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}`, with status 2 for a missing or unusable input and 1 for a refused image |
 | any command is given a flag or value it cannot use | <Num>2</Num> | `stderr` | `{"ok":false,"error":"usage","message":<text>}` or `{"ok":false,"code":"usage","message":<text>}`, depending on the command |
 
@@ -105,6 +106,15 @@ caller runs with a contract attached.
 | `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
 | `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
 | `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed, or a placed range's bytes or length no longer match the bundle it pins |
+
+## The catalog root
+
+These codes come from locating the routine catalog the command reads bundles from. Discovery order
+and the trust rules are on [`zero catalog search`](/docs/cli/verifier-and-catalog).
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `catalog-unavailable` | <Num>1</Num> | A command that has to read the catalog cannot use any root: Windows with no `ZERO_CATALOG_DIR` (automatic discovery is off there), a `ZERO_CATALOG_DIR` that fails its trust check (a symbolic link, group- or world-writable, or inside the MCP workspace), or discovery that found only untrusted directories. `catalog search`, `catalog show`, `verify --project`, and `verify-elf --project` report it instead of failing with a stack trace; `verify` and `verify-elf` report it only for a project that places a catalog bundle |
 
 ## The project store and receipts
 

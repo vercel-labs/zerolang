@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "clen": 0
+      }
+    },
+    {
+      "name": "not_comment",
+      "buffers": {
+        "buf": "7175657279207b206964207d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "clen": 0
+      }
+    },
+    {
+      "name": "lf_terminated",
+      "buffers": {
+        "buf": "23206e6f74650a7175657279"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "clen": 6
+      }
+    },
+    {
+      "name": "crlf_terminated",
+      "buffers": {
+        "buf": "23206e6f74650d0a7175657279"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "clen": 6
+      }
+    },
+    {
+      "name": "eof_terminated",
+      "buffers": {
+        "buf": "2320746f20656f66"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "clen": 8
+      }
+    },
+    {
+      "name": "bare_hash",
+      "buffers": {
+        "buf": "23"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "clen": 1
+      }
+    }
+  ]
+}

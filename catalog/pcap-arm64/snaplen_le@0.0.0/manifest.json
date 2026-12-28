@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pcap-arm64/snaplen_le",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:af73b056bd1e51124ea2969981a635b6a0ff2568cc5bf082c5cb717bfaa88784",
+    "aarch64/proof-card.md": "sha256:725dd8efdd8dbaf32d19766ae7e5bf6ad0d3ca074625fb6cea6e48843e63222f",
+    "contract.json": "sha256:619f2793c5a114fa1581790c9372b4807aa8081fcfcf951d5eb2700d4bb0a1da",
+    "intent.md": "sha256:5de05a6d0a94c44842b3ec062b62b094421d67a6ec2b216a486fe20a6fb411be",
+    "src/aarch64/snaplen_le.hex": "sha256:7c294624fc7bb1a0c84012f366d670ab41b28d0c2169d34054149cc1cb08c052",
+    "tests/public.json": "sha256:f8fa642a8da73916b31bde6209a125122d84fd56294cad75edd04b2d929f3ed4"
+  },
+  "bundle_digest": "sha256:2ae2b9bb128043e7da2babf13c72d7091e31fa2388c0e67fc24f159f48c10e6b",
+  "tests_digest": "sha256:205e54b01297ebd4fd864268fe47e493b18ba445e6b6367e3857b4e2cb314445"
+}

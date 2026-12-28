@@ -1,0 +1,9 @@
+; png/is_critical_chunk (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 1 if first byte of PNG chunk type is uppercase ASCII [A-Z] (critical chunk), else 0
+0000: 8d 47 bf       ; lea eax, [rdi - 0x41]
+0003: 83 f8 19       ; cmp eax, 25
+0006: 77 06          ; ja ret0
+0008: b8 01 00 00 00 ; mov eax, 1
+000d: c3             ; ret
+000e: 31 c0          ; ret0: xor eax, eax
+0010: c3             ; ret

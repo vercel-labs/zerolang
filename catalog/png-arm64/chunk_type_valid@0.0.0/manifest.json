@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "png-arm64/chunk_type_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:64f8122b30c04ee608e8dfbfbc40d58a49a3ab23670ff10850cacb10d8e26dc7",
+    "aarch64/proof-card.md": "sha256:3fbd35aa038ce209404f7457f02af827f3f3081f8857e4193c065b5cd5b87abe",
+    "contract.json": "sha256:afc32a4d15bb61aeb303bd5ebb3c745ed01c347127670c4baa781ec42fe91de1",
+    "intent.md": "sha256:97d52a5f1c02cad8e40beb9ea22ca902068b49e840d8dd39b904897888ed5b33",
+    "src/aarch64/chunk_type_valid.hex": "sha256:9024b4aecd844402c83ac52ec6482936d87289c7ce9e3eaac1ac50ccb6be658c",
+    "tests/public.json": "sha256:397d9d3d92b730557f0df1d902756a88500c9225183813f3f8a99a8901f74d7c"
+  },
+  "bundle_digest": "sha256:0fdb28628c17e6180f1fb8d4b47a117ce07fbd4e5e18ec27050e5b5b5fbd76e7",
+  "tests_digest": "sha256:dedcc1ab54eb8490164b066c43be21579bef18603c5e2af4d98886d966574a66"
+}

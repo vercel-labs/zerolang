@@ -1,0 +1,19 @@
+; tar/is_ustar_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = hdr, rsi = len -> rax = 1 if len >= 512 and hdr[257..263] is POSIX "ustar\0" or GNU "ustar ", else 0
+0000: 48 81 fe 00 02 00 00 ; cmp rsi, 512
+0007: 72 2d                ; jb ret0
+0009: 8b 87 01 01 00 00    ; mov eax, dword ptr [rdi + 257]
+000f: 3d 75 73 74 61       ; cmp eax, 0x61747375
+0014: 75 20                ; jne ret0
+0016: 0f b6 87 05 01 00 00 ; movzx eax, byte ptr [rdi + 261]
+001d: 3c 72                ; cmp al, 0x72
+001f: 75 15                ; jne ret0
+0021: 0f b6 87 06 01 00 00 ; movzx eax, byte ptr [rdi + 262]
+0028: 85 c0                ; test eax, eax
+002a: 74 04                ; je ret1
+002c: 3c 20                ; cmp al, 0x20
+002e: 75 06                ; jne ret0
+0030: b8 01 00 00 00       ; ret1: mov eax, 1
+0035: c3                   ; ret
+0036: 31 c0                ; ret0: xor eax, eax
+0038: c3                   ; ret

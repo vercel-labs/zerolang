@@ -20,13 +20,16 @@ import {
 import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
 import { profileAdmits, profileAllowsVector } from "./isa-policy.ts";
 import {
+  findShadowedParamRegister,
   validateContract,
+  type ContractParam,
   type IntLimit,
   type RoutineContract,
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { CallDiagnostic, Violation } from "./cfg.ts";
-import { checkTailCallContractCompat } from "./contract-check.ts";
+import { checkTailCallContractCompat, intParamClampedMax } from "./contract-check.ts";
+import type { JumpTableContext } from "./jump-tables.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
@@ -686,6 +689,68 @@ function basesDeclaredDisjoint(
   return true;
 }
 
+/** Auxiliary call-site context needed for verified worker entrypoints and rodata NUL-termination checks. */
+export type CallSiteVerifyEnv = {
+  readonly callCtx: CallContext | null;
+  readonly jumpTableCtx: JumpTableContext | null;
+};
+
+const PATH_MAX_BYTES = 4096;
+
+function isSyscallPathnameParam(contract: RoutineContract, param: ContractParam): boolean {
+  if (param.kind !== "ptr" || param.access !== "read") return false;
+  if (!contract.memory.side_effect_class.startsWith("syscall:")) return false;
+  return param.name === "pathname" || param.name === "path";
+}
+
+function hasProvenRodataNulWithinPathMax(
+  candidateBase: string,
+  offLo: number,
+  offHi: number,
+  jumpTableCtx: JumpTableContext | null,
+): boolean {
+  if (jumpTableCtx === null || offLo < 0 || offLo !== offHi) return false;
+  const prefix = "rodata#seg";
+  if (!candidateBase.startsWith(prefix)) return false;
+  const idxText = candidateBase.slice(prefix.length);
+  if (!/^[0-9]+$/.test(idxText)) return false;
+  const segIdx = Number(idxText);
+  const seg = jumpTableCtx.roRegions[segIdx];
+  if (seg === undefined || offLo >= seg.bytes.length) return false;
+  const limit = Math.min(seg.bytes.length, offLo + PATH_MAX_BYTES);
+  for (let i = offLo; i < limit; i++) {
+    if ((seg.bytes[i] as number) === 0) return true;
+  }
+  return false;
+}
+
+function isVerifiedWorkerEntry(
+  workerVa: number,
+  cloneTargetRangeId: string,
+  profile: LeafProfile,
+  callCtx: CallContext | null,
+): boolean {
+  if (callCtx === null) return false;
+  for (let i = 0; i < callCtx.targets.length; i++) {
+    const wt = callCtx.targets[i]!;
+    if (wt.rangeId === cloneTargetRangeId) continue;
+    if (workerVa < wt.entryVa) continue;
+    const entryOff = workerVa - wt.entryVa;
+    if (
+      wt.allowedOffsets.indexOf(entryOff) < 0 ||
+      wt.contract.allowed_entry_offsets.indexOf(entryOff) < 0
+    ) {
+      continue;
+    }
+    if (wt.contract.target !== profile.target) continue;
+    if (wt.contract.verification_mode === "audited_syscall_primitive") continue;
+    if (!profileAdmits(profile.id, wt.contract.isa_profile)) continue;
+    if (profile.allowedSideEffects.indexOf(wt.contract.memory.side_effect_class) < 0) continue;
+    return true;
+  }
+  return false;
+}
+
 function applyContractCall(
   state: FlowState,
   insn: DecodedInsn,
@@ -693,6 +758,7 @@ function applyContractCall(
   profile: LeafProfile,
   isTailCall: boolean,
   callerContract: RoutineContract | null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): CallTransferResult {
   const contract = target.contract;
   const label = isTailCall ? "tail call" : "call";
@@ -710,6 +776,22 @@ function applyContractCall(
         `target "${profile.target}"`,
         `callee target "${contract.target}"`,
         `place a "${profile.target}" variant of ${contract.id} or build under --target ${contract.target}`,
+      ),
+    };
+  }
+  const shadowedParam = findShadowedParamRegister(contract);
+  if (shadowedParam !== null) {
+    return {
+      ok: false,
+      violation: badCall(
+        "contract-violation",
+        insn,
+        "parameter naming",
+        `${label} to ${contract.id}@${contract.version} has parameter "${shadowedParam.paramName}" (${shadowedParam.paramReg}) shadowing a register name`,
+        target,
+        "parameter names distinct from architectural register names",
+        `parameter "${shadowedParam.paramName}" on ${shadowedParam.paramReg}`,
+        `rename parameter "${shadowedParam.paramName}" in ${contract.id}@${contract.version} contract.json`,
       ),
     };
   }
@@ -895,8 +977,12 @@ function applyContractCall(
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
-      const calleeMax = evalIntLimit(param.max, calleeProfile);
-      const callerMax = evalIntLimit(param.max, profile);
+      // Call-site range must fit the exact width-clamped range under which the callee was proved
+      // in `contractEntryState` (never allowing e.g. 300 into a u8-proved [0, 255] callee).
+      const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile);
+      const callerClamped = intParamClampedMax(param.width, param.max, profile);
+      const calleeMax = calleeClamped === null ? UNTRACKABLE_LIMIT : calleeClamped;
+      const callerMax = callerClamped === null ? UNTRACKABLE_LIMIT : callerClamped;
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
       const maxLabel = maxAllowed === UNTRACKABLE_LIMIT ? String(MAX_TRACKED) : String(maxAllowed);
       let lo: number;
@@ -1106,8 +1192,88 @@ function applyContractCall(
           ),
         };
       }
+      if (isSyscallPathnameParam(contract, param)) {
+        const boundedByPathMax =
+          val.offLo >= 0 &&
+          val.offHi + PATH_MAX_BYTES <= region.lenHi &&
+          (val.offHi + PATH_MAX_BYTES <= region.lenLo ||
+            (region.related && unitScale && val.maxOffMinusLen !== null && val.maxOffMinusLen + PATH_MAX_BYTES <= 0));
+        const nulTerminatedRodata = hasProvenRodataNulWithinPathMax(
+          candidateBase,
+          val.offLo,
+          val.offHi,
+          callSiteEnv !== null ? callSiteEnv.jumpTableCtx : null,
+        );
+        if (!boundedByPathMax && !nulTerminatedRodata) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              "pathname NUL termination",
+              `${label} to ${contract.id}@${contract.version}: pathname parameter ${param.name} (${param.reg}) requires a proven NUL-terminated rodata string or at least ${String(PATH_MAX_BYTES)} readable bytes`,
+              target,
+              `${param.reg} (${param.name}): proven NUL byte in readable rodata or >= ${String(PATH_MAX_BYTES)} readable bytes`,
+              `${param.reg}: region="${logicalBase}" off=[${String(val.offLo)}, ${String(val.offHi)}], lenLo=${String(region.lenLo)}`,
+              `pass a NUL-terminated rodata path or guard offset + ${String(PATH_MAX_BYTES)} <= length of "${logicalBase}" before the syscall`,
+            ),
+          };
+        }
+      }
     }
     ptrSpans.set(param.reg, span);
+  }
+
+  // 3b. Thread spawn (`syscall:clone`) requires every worker entrypoint to be a verified routine entry VA.
+  if (contract.memory.side_effect_class === "syscall:clone") {
+    const workerParam = contract.abi.params.find((p) => p.name === "worker") ?? null;
+    if (workerParam === null) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-violation",
+          insn,
+          "worker entry verification",
+          `${label} to ${contract.id}@${contract.version}: syscall:clone contract must declare a 'worker' entry parameter`,
+          target,
+          "declared 'worker' parameter in syscall:clone contract",
+          "no 'worker' parameter declared",
+          "declare the worker entrypoint parameter as 'worker' and pass a verified routine entry VA",
+        ),
+      };
+    }
+    const workerVal = state.regs[archGprIndex(arch, workerParam.reg)] as RegVal;
+    if (!isInt(workerVal) || workerVal.lo !== workerVal.hi) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "worker entry verification",
+          `${label} to ${contract.id}@${contract.version}: worker entrypoint ${workerParam.reg} must be a statically proven constant verified routine entry VA`,
+          target,
+          `${workerParam.reg}: constant VA of a verified routine entry`,
+          `${workerParam.reg}: ${describeRegVal(workerVal)}`,
+          `load the exact entry VA of a verified routine into ${workerParam.reg} before calling ${contract.id}`,
+        ),
+      };
+    }
+    const workerVa = workerVal.lo;
+    if (!isVerifiedWorkerEntry(workerVa, target.rangeId, profile, callSiteEnv !== null ? callSiteEnv.callCtx : null)) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "worker entry verification",
+          `${label} to ${contract.id}@${contract.version}: worker entrypoint 0x${workerVa.toString(16)} is not a verified routine entry VA`,
+          target,
+          `${workerParam.reg}: entry VA of a verified routine in the call-target table`,
+          `${workerParam.reg}: 0x${workerVa.toString(16)} (unverified)`,
+          `register and verify the worker routine in the call-target table and pass its exact allowed entry VA in ${workerParam.reg}`,
+        ),
+      };
+    }
   }
 
   // 4. Disjointness preconditions
@@ -1258,7 +1424,11 @@ function applyContractCall(
     if (idx < 0) continue;
     markWritten(next, idx);
     if (ret.kind === "ptr_alias") {
-      next.regs[idx] = state.regs[archGprIndex(arch, ret.same_as_param)] as RegVal;
+      const hasPtrParam = contract.abi.params.some(
+        (p) => p.reg === ret.same_as_param && (p.kind === "ptr" || p.kind === "struct_ptr"),
+      );
+      const srcIdx = hasPtrParam ? archGprIndex(arch, ret.same_as_param) : -1;
+      next.regs[idx] = srcIdx >= 0 ? (state.regs[srcIdx] as RegVal) : topVal();
     } else if (ret.kind === "int") {
       // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
       // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
@@ -1273,7 +1443,9 @@ function applyContractCall(
       }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
-        const paramVal = state.regs[archGprIndex(arch, ret.max_param)] as RegVal;
+        const hasIntParam = contract.abi.params.some((p) => p.reg === ret.max_param && p.kind === "int");
+        const pIdx = hasIntParam ? archGprIndex(arch, ret.max_param) : -1;
+        const paramVal = pIdx >= 0 ? (state.regs[pIdx] as RegVal) : topVal();
         if (isInt(paramVal)) {
           if (paramVal.hi < hi) {
             hi = paramVal.hi;
@@ -1598,8 +1770,9 @@ export function applyCallContract(
   target: CallTarget,
   profile: LeafProfile,
   callerContract: RoutineContract | null = null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): CallTransferResult {
-  return applyContractCall(state, insn, target, profile, false, callerContract);
+  return applyContractCall(state, insn, target, profile, false, callerContract, callSiteEnv);
 }
 
 /**
@@ -1614,6 +1787,7 @@ export function applyTailCallContract(
   target: CallTarget,
   profile: LeafProfile,
   callerContract: RoutineContract | null = null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): CallTransferResult {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   for (const name of profile.calleeSaved) {
@@ -1632,7 +1806,7 @@ export function applyTailCallContract(
     }
   }
 
-  const called = applyContractCall(state, insn, target, profile, true, callerContract);
+  const called = applyContractCall(state, insn, target, profile, true, callerContract, callSiteEnv);
   if (called.ok === false) {
     return called;
   }

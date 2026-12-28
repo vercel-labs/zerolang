@@ -1,0 +1,9 @@
+; tls/version_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = ver (0..65535) -> rax = TLS ProtocolVersion class: 1=SSL 3.0 (0x0300), 2=TLS 1.0 (0x0301), 3=TLS 1.1 (0x0302), 4=TLS 1.2 (0x0303), 5=TLS 1.3 (0x0304), else 0
+0000: 8d 87 00 fd ff ff ; lea eax, [rdi - 0x300]
+0006: 83 f8 04          ; cmp eax, 4
+0009: 77 03             ; ja ret0
+000b: ff c0             ; inc eax
+000d: c3                ; ret
+000e: 31 c0             ; ret0: xor eax, eax
+0010: c3                ; ret

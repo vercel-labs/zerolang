@@ -1,0 +1,6 @@
+; mqtt/packet_type (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 4-bit MQTT control packet type (b0 >> 4, 0..15)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 04 ; shr eax, 4
+0005: 83 e0 0f ; and eax, 15
+0008: c3       ; ret

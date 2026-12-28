@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "at_min",
+      "params": {
+        "ch": 64
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "sgr_m",
+      "params": {
+        "ch": 109
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "tilde_max",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "qmark_below",
+      "params": {
+        "ch": 63
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "del_above",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "high_byte",
+      "params": {
+        "ch": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

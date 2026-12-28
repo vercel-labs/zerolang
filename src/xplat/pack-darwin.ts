@@ -262,6 +262,40 @@ function encodeLcCodeSignature(dataoff: number, datasize: number): Uint8Array {
   return buf;
 }
 
+function validateDarwinCodeSignIdentifier(
+  identifier: string,
+  imageLength: number,
+): { readonly ok: true; readonly identBytes: Uint8Array } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (identifier.length === 0) {
+    return {
+      ok: false,
+      code: "darwin-bad-ident",
+      message: "Mach-O code-signature identifier must be non-empty",
+    };
+  }
+  for (let i = 0; i < identifier.length; i++) {
+    const ch = identifier.charCodeAt(i);
+    if (ch < 0x20 || ch === 0x7f) {
+      return {
+        ok: false,
+        code: "darwin-bad-ident",
+        message: `Mach-O code-signature identifier contains disallowed control/NUL byte 0x${ch.toString(16)}`,
+      };
+    }
+  }
+  const identBytes = Buffer.from(identifier + "\0", "utf8");
+  const nCodeSlots = Math.ceil(imageLength / CS_PAGE_SIZE_BYTES);
+  const sbLength = 12 + 8 + 96 + identBytes.length + nCodeSlots * 32;
+  if (sbLength > DARWIN_ARM64_LAYOUT.codeSigBytes) {
+    return {
+      ok: false,
+      code: "darwin-codesig-overflow",
+      message: `code signature (${String(sbLength)} B) exceeds fixed ${String(DARWIN_ARM64_LAYOUT.codeSigBytes)} B __LINKEDIT slot`,
+    };
+  }
+  return { ok: true, identBytes };
+}
+
 /**
  * Pure-TypeScript Mach-O `LC_CODE_SIGNATURE` SuperBlob builder (`CS_ADHOC | CS_RUNTIME`,
  * SHA-256 16 KiB Apple Silicon page hashes, `version = 0x20500` with `runtime = 14.0.0`,
@@ -273,7 +307,11 @@ export function buildDarwinCodeSignature(
   imageBeforeSig: Uint8Array,
   identifier: string = "zero",
 ): Uint8Array {
-  const identBytes = Buffer.from(identifier + "\0", "utf8");
+  const checked = validateDarwinCodeSignIdentifier(identifier, imageBeforeSig.length);
+  if (!checked.ok) {
+    throw new Error(`${checked.code}: ${checked.message}`);
+  }
+  const identBytes = checked.identBytes;
   const nCodeSlots = Math.ceil(imageBeforeSig.length / CS_PAGE_SIZE_BYTES);
   // CodeDirectory v0x20500 (`CS_SUPPORTSRUNTIME`) header is 96 B (includes `runtime` + `preEncryptOffset`).
   const cdHeaderSize = 96;
@@ -281,11 +319,6 @@ export function buildDarwinCodeSignature(
   const hashOffset = identOffset + identBytes.length;
   const cdLength = hashOffset + nCodeSlots * 32;
   const sbLength = 12 + 8 + cdLength;
-  if (sbLength > DARWIN_ARM64_LAYOUT.codeSigBytes) {
-    throw new Error(
-      `code signature (${String(sbLength)} B) exceeds fixed ${String(DARWIN_ARM64_LAYOUT.codeSigBytes)} B __LINKEDIT slot`,
-    );
-  }
 
   const out = new Uint8Array(DARWIN_ARM64_LAYOUT.codeSigBytes);
   const view = new DataView(out.buffer);
@@ -609,6 +642,10 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
   }
 
   // 6. Pure-TS ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC | CS_RUNTIME`) at 0x1C000..0x1C3FF.
+  const identCheck = validateDarwinCodeSignIdentifier(ident, DARWIN_ARM64_LAYOUT.codeLimit);
+  if (!identCheck.ok) {
+    return { ok: false, code: identCheck.code, offset: 0, message: identCheck.message };
+  }
   const sig = buildDarwinCodeSignature(image.subarray(0, DARWIN_ARM64_LAYOUT.codeLimit), ident);
   image.set(sig, DARWIN_ARM64_LAYOUT.codeLimit);
 

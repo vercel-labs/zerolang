@@ -1,0 +1,47 @@
+; xml/entity_ref_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total byte length of ASCII XML entity/char ref (&name;, &#dec;, &#xhex;), or 0 if invalid
+0000: 48 83 fe 03       ; cmp rsi, 3
+0004: 72 77             ; jb fail
+0006: 0f b6 0f          ; movzx ecx, byte ptr [rdi]
+0009: 83 f9 26          ; cmp ecx, 0x26
+000c: 75 6f             ; jne fail
+000e: b8 02 00 00 00    ; mov eax, 2
+0013: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+0017: 83 f9 23          ; cmp ecx, 0x23
+001a: 74 15             ; je is_num
+001c: 83 c9 20          ; or ecx, 0x20
+001f: 83 e9 61          ; sub ecx, 0x61
+0022: 83 f9 19          ; cmp ecx, 25
+0025: 77 56             ; ja fail
+0027: 31 d2             ; xor edx, edx
+0029: 41 b8 1a 00 00 00 ; mov r8d, 26
+002f: eb 1b             ; jmp loop
+0031: 89 c2             ; is_num: mov edx, eax
+0033: 45 31 c0          ; xor r8d, r8d
+0036: 0f b6 4f 02       ; movzx ecx, byte ptr [rdi + 2]
+003a: 83 c9 20          ; or ecx, 0x20
+003d: 83 f9 78          ; cmp ecx, 0x78
+0040: 75 0a             ; jne loop
+0042: ff c0             ; inc eax
+0044: ff c2             ; inc edx
+0046: 41 b8 06 00 00 00 ; mov r8d, 6
+004c: 48 39 f0          ; loop: cmp rax, rsi
+004f: 73 2c             ; jae fail
+0051: 0f b6 0c 07       ; movzx ecx, byte ptr [rdi + rax]
+0055: 83 f9 3b          ; cmp ecx, 0x3b
+0058: 74 1a             ; je got_semi
+005a: 44 8d 49 d0       ; lea r9d, [rcx - 0x30]
+005e: 41 83 f9 09       ; cmp r9d, 9
+0062: 76 0b             ; jbe next
+0064: 83 c9 20          ; or ecx, 0x20
+0067: 83 e9 61          ; sub ecx, 0x61
+006a: 44 39 c1          ; cmp ecx, r8d
+006d: 73 0e             ; jae fail
+006f: 48 ff c0          ; next: inc rax
+0072: eb d8             ; jmp loop
+0074: 48 39 d0          ; got_semi: cmp rax, rdx
+0077: 74 04             ; je fail
+0079: 48 ff c0          ; inc rax
+007c: c3                ; ret
+007d: 31 c0             ; fail: xor eax, eax
+007f: c3                ; ret

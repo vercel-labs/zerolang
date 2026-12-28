@@ -1,0 +1,16 @@
+; http/status_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = status_code (100..599) -> rax = RFC 9110 status class (1..5)
+0000: b8 01 00 00 00    ; mov eax, 1
+0005: 81 ff c8 00 00 00 ; cmp edi, 200
+000b: 72 20             ; jb done
+000d: ff c0             ; inc eax
+000f: 81 ff 2c 01 00 00 ; cmp edi, 300
+0015: 72 16             ; jb done
+0017: ff c0             ; inc eax
+0019: 81 ff 90 01 00 00 ; cmp edi, 400
+001f: 72 0c             ; jb done
+0021: ff c0             ; inc eax
+0023: 81 ff f4 01 00 00 ; cmp edi, 500
+0029: 72 02             ; jb done
+002b: ff c0             ; inc eax
+002d: c3                ; done: ret

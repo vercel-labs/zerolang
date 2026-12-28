@@ -1,0 +1,44 @@
+; md-arm64/is_thematic_break (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = 1 if CommonMark §4.1 thematic break (0..3 SP, >= 3 matching '-', '*', or '_' with only SP/HTAB and optional CR/LF), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; sp_loop: cmp x2, x1
+0008: c2 04 00 54  ; b.hs ret_zero
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71  ; cmp w3, #0x20
+0014: a1 00 00 54  ; b.ne chk_m
+0018: 42 04 00 91  ; add x2, x2, #1
+001c: 5f 10 00 f1  ; cmp x2, #4
+0020: 02 04 00 54  ; b.hs ret_zero
+0024: f8 ff ff 17  ; b sp_loop
+0028: 7f b4 00 71  ; chk_m: cmp w3, #0x2d
+002c: a0 00 00 54  ; b.eq m_ok
+0030: 7f a8 00 71  ; cmp w3, #0x2a
+0034: 60 00 00 54  ; b.eq m_ok
+0038: 7f 7c 01 71  ; cmp w3, #0x5f
+003c: 21 03 00 54  ; b.ne ret_zero
+0040: e5 03 03 aa  ; m_ok: mov x5, x3
+0044: 04 00 80 d2  ; movz x4, #0
+0048: 5f 00 01 eb  ; loop: cmp x2, x1
+004c: 22 02 00 54  ; b.hs finish
+0050: 03 68 62 38  ; ldrb w3, [x0, x2]
+0054: 7f 00 05 6b  ; cmp w3, w5
+0058: 61 00 00 54  ; b.ne chk_ws
+005c: 84 04 00 91  ; add x4, x4, #1
+0060: 0a 00 00 14  ; b next
+0064: 7f 80 00 71  ; chk_ws: cmp w3, #0x20
+0068: 00 01 00 54  ; b.eq next
+006c: 7f 24 00 71  ; cmp w3, #0x09
+0070: c0 00 00 54  ; b.eq next
+0074: 7f 28 00 71  ; cmp w3, #0x0a
+0078: c0 00 00 54  ; b.eq finish
+007c: 7f 34 00 71  ; cmp w3, #0x0d
+0080: 80 00 00 54  ; b.eq finish
+0084: 07 00 00 14  ; b ret_zero
+0088: 42 04 00 91  ; next: add x2, x2, #1
+008c: ef ff ff 17  ; b loop
+0090: 9f 0c 00 f1  ; finish: cmp x4, #3
+0094: 63 00 00 54  ; b.lo ret_zero
+0098: 20 00 80 d2  ; movz x0, #1
+009c: c0 03 5f d6  ; ret
+00a0: 00 00 80 d2  ; ret_zero: movz x0, #0
+00a4: c0 03 5f d6  ; ret

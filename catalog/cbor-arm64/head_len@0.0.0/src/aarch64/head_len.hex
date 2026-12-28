@@ -1,0 +1,44 @@
+; cbor-arm64/head_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = total byte length (1, 2, 3, 5, or 9) of well-formed RFC 8949 CBOR head at buf (rejecting f8 00..1f simple values), or 0
+0000: 01 05 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 43 10 00 12  ; and w3, w2, #0x1f
+000c: 7f 5c 00 71  ; cmp w3, #23
+0010: 29 02 00 54  ; b.ls set1
+0014: 7f 60 00 71  ; cmp w3, #24
+0018: 20 02 00 54  ; b.eq set2
+001c: 7f 64 00 71  ; cmp w3, #25
+0020: 00 03 00 54  ; b.eq set3
+0024: 7f 68 00 71  ; cmp w3, #26
+0028: 00 03 00 54  ; b.eq set5
+002c: 7f 6c 00 71  ; cmp w3, #27
+0030: 00 03 00 54  ; b.eq set9
+0034: 7f 7c 00 71  ; cmp w3, #31
+0038: 41 03 00 54  ; b.ne ret0
+003c: 43 7c 05 53  ; lsr w3, w2, #5
+0040: 7f 1c 00 71  ; cmp w3, #7
+0044: 80 00 00 54  ; b.eq set1
+0048: 63 08 00 51  ; sub w3, w3, #2
+004c: 7f 0c 00 71  ; cmp w3, #3
+0050: 88 02 00 54  ; b.hi ret0
+0054: 20 00 80 d2  ; set1: movz x0, #1
+0058: 0f 00 00 14  ; b chk_len
+005c: 3f 08 00 f1  ; set2: cmp x1, #2
+0060: 03 02 00 54  ; b.lo ret0
+0064: 5f e0 03 71  ; cmp w2, #0xf8
+0068: 81 00 00 54  ; b.ne set2_ok
+006c: 03 04 40 39  ; ldrb w3, [x0, #1]
+0070: 7f 80 00 71  ; cmp w3, #0x20
+0074: 63 01 00 54  ; b.lo ret0
+0078: 40 00 80 d2  ; set2_ok: movz x0, #2
+007c: 06 00 00 14  ; b chk_len
+0080: 60 00 80 d2  ; set3: movz x0, #3
+0084: 04 00 00 14  ; b chk_len
+0088: a0 00 80 d2  ; set5: movz x0, #5
+008c: 02 00 00 14  ; b chk_len
+0090: 20 01 80 d2  ; set9: movz x0, #9
+0094: 1f 00 01 eb  ; chk_len: cmp x0, x1
+0098: 48 00 00 54  ; b.hi ret0
+009c: c0 03 5f d6  ; ret
+00a0: 00 00 80 d2  ; ret0: movz x0, #0
+00a4: c0 03 5f d6  ; ret

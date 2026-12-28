@@ -1,0 +1,24 @@
+; zip-arm64/method_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..65535) -> x0 = ZIP compression method class: 1=Store (0), 2=Deflate (8), 3=BZip2 (12), 4=LZMA (14), 5=Zstd (93), else 0
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: 60 01 00 54  ; b.eq ret1
+0008: 1f 20 00 71  ; cmp w0, #8
+000c: 60 01 00 54  ; b.eq ret2
+0010: 1f 30 00 71  ; cmp w0, #12
+0014: 60 01 00 54  ; b.eq ret3
+0018: 1f 38 00 71  ; cmp w0, #14
+001c: 60 01 00 54  ; b.eq ret4
+0020: 1f 74 01 71  ; cmp w0, #93
+0024: 60 01 00 54  ; b.eq ret5
+0028: 00 00 80 d2  ; ret0: movz x0, #0
+002c: c0 03 5f d6  ; ret
+0030: 20 00 80 d2  ; ret1: movz x0, #1
+0034: c0 03 5f d6  ; ret
+0038: 40 00 80 d2  ; ret2: movz x0, #2
+003c: c0 03 5f d6  ; ret
+0040: 60 00 80 d2  ; ret3: movz x0, #3
+0044: c0 03 5f d6  ; ret
+0048: 80 00 80 d2  ; ret4: movz x0, #4
+004c: c0 03 5f d6  ; ret
+0050: a0 00 80 d2  ; ret5: movz x0, #5
+0054: c0 03 5f d6  ; ret

@@ -1,0 +1,20 @@
+; b58/bech32_is_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if BIP-173 lowercase Bech32 data char ([0-9a-z] excluding '1', 'b', 'i', 'o'), else 0
+0000: 83 ff 31       ; cmp edi, 0x31
+0003: 74 1f          ; je ret0
+0005: 83 ff 62       ; cmp edi, 0x62
+0008: 74 1a          ; je ret0
+000a: 83 ff 69       ; cmp edi, 0x69
+000d: 74 15          ; je ret0
+000f: 83 ff 6f       ; cmp edi, 0x6f
+0012: 74 10          ; je ret0
+0014: 8d 47 d0       ; lea eax, [rdi - 0x30]
+0017: 83 f8 09       ; cmp eax, 9
+001a: 76 0b          ; jbe ret1
+001c: 8d 47 9f       ; lea eax, [rdi - 0x61]
+001f: 83 f8 19       ; cmp eax, 25
+0022: 76 03          ; jbe ret1
+0024: 31 c0          ; ret0: xor eax, eax
+0026: c3             ; ret
+0027: b8 01 00 00 00 ; ret1: mov eax, 1
+002c: c3             ; ret

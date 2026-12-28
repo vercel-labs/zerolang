@@ -1,0 +1,20 @@
+; b58-arm64/bech32_is_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if BIP-173 lowercase Bech32 data char ([0-9a-z] excluding '1', 'b', 'i', 'o'), else 0
+0000: 1f c4 00 71  ; cmp w0, #0x31
+0004: a0 01 00 54  ; b.eq ret0
+0008: 1f 88 01 71  ; cmp w0, #0x62
+000c: 60 01 00 54  ; b.eq ret0
+0010: 1f a4 01 71  ; cmp w0, #0x69
+0014: 20 01 00 54  ; b.eq ret0
+0018: 1f bc 01 71  ; cmp w0, #0x6f
+001c: e0 00 00 54  ; b.eq ret0
+0020: 01 c0 00 51  ; sub w1, w0, #0x30
+0024: 3f 24 00 71  ; cmp w1, #9
+0028: c9 00 00 54  ; b.ls ret1
+002c: 01 84 01 51  ; sub w1, w0, #0x61
+0030: 3f 64 00 71  ; cmp w1, #25
+0034: 69 00 00 54  ; b.ls ret1
+0038: 00 00 80 d2  ; ret0: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret

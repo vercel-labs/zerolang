@@ -1,4 +1,4 @@
-# `host-abi-v1-draft` Reference
+# `host-abi-v1` Reference
 
 Run `zero xplat-abi` (or `xplat-abi --slot <name|index>`) to print live offsets and constants from the binary.
 

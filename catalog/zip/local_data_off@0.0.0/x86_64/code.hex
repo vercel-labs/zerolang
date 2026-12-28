@@ -1,0 +1,15 @@
+; zip/local_data_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of payload data (30 + fname_len + extra_len, 30..131100) for valid ZIP local header, or -1
+0000: 48 83 fe 1e    ; cmp rsi, 30
+0004: 72 17          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 50 4b 03 04 ; cmp eax, 0x04034b50
+000d: 75 0e          ; jne fail
+000f: 0f b7 47 1a    ; movzx eax, word ptr [rdi + 26]
+0013: 0f b7 57 1c    ; movzx edx, word ptr [rdi + 28]
+0017: 01 d0          ; add eax, edx
+0019: 83 c0 1e       ; add eax, 30
+001c: c3             ; ret
+001d: 31 c0          ; fail: xor eax, eax
+001f: 48 ff c8       ; dec rax
+0022: c3             ; ret

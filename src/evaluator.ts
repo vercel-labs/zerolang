@@ -47,7 +47,7 @@ import {
   type ElfProjectVerdict,
 } from "./verify/elf-project.ts";
 import { createVerifyCacheCapability } from "./verify/cache.ts";
-import { catalogRoot, createCatalogSnapshotRegistry } from "./catalog/place.ts";
+import { catalogRootOutcome, createCatalogSnapshotRegistry } from "./catalog/place.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogDependentsCommand, catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -138,7 +138,7 @@ import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.18.2";
+const VERSION: string = "0.20.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -201,6 +201,16 @@ function helpReport(): string {
 function usageError(message: string): number {
   process.stderr.write(JSON.stringify({ ok: false, error: "usage", message }) + "\n");
   return EXIT_USAGE;
+}
+
+/**
+ * The refusal a command prints when the routine catalog root cannot be used at all: Windows with
+ * no explicit catalog, a refused `ZERO_CATALOG_DIR`, or discovery that found only untrusted
+ * directories. The refusal is the command's own JSON on `stdout` with exit 1, never a stack trace.
+ */
+function catalogUnavailableRefusal(message: string): number {
+  process.stdout.write(JSON.stringify({ ok: false, code: "catalog-unavailable", message }) + "\n");
+  return EXIT_REJECTED;
 }
 
 function flagValue(args: readonly string[], name: string): string | null {
@@ -2137,7 +2147,10 @@ function verifyElfCommand(args: readonly string[]): number {
       projectDir: projectArg,
       toolVersion: VERSION,
     });
-    const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+    /* The registry resolves the catalog root on the first placed bundle it resolves, so a
+     * project that places nothing from the catalog verifies without one, and an unusable root
+     * is reported as `catalog-unavailable` instead of a stack trace. */
+    const catalogRegistry = createCatalogSnapshotRegistry(null, verifyCache);
     try {
       verdict = verifyElfAgainstProject(imageBytes, projectArg, {
         layout,
@@ -2311,8 +2324,17 @@ function catalogCommand(args: readonly string[]): number {
       return usageError(searchMode.detail);
     }
     const compact = searchMode.compact;
+    /* `searchCatalog` reads its root from the environment when `catalogDir` is absent, so the
+     * root is resolved here first: an unusable root is a `catalog-unavailable` refusal. */
+    const searchRoot =
+      catalogDirArg !== null && catalogDirArg.trim().length > 0
+        ? ({ ok: true, root: resolve(catalogDirArg) } as const)
+        : catalogRootOutcome();
+    if (searchRoot.ok === false) {
+      return catalogUnavailableRefusal(searchRoot.message);
+    }
     const report = searchCatalog({
-      catalogDir: catalogDirArg,
+      catalogDir: searchRoot.root,
       target: targetArg,
       profile: profileArg,
       domain: domainArg,
@@ -2351,8 +2373,17 @@ function catalogCommand(args: readonly string[]): number {
       return usageError(showMode.detail);
     }
     const compact = showMode.compact;
+    /* Same root rule as `catalog search`: resolve the root here so an unusable one is the
+     * `catalog-unavailable` refusal rather than a thrown error. */
+    const showRoot =
+      catalogDirArg !== null && catalogDirArg.trim().length > 0
+        ? ({ ok: true, root: resolve(catalogDirArg) } as const)
+        : catalogRootOutcome();
+    if (showRoot.ok === false) {
+      return catalogUnavailableRefusal(showRoot.message);
+    }
     const report = showCatalogRoutine(idArg, {
-      catalogDir: catalogDirArg,
+      catalogDir: showRoot.root,
       target: targetArg,
       includeHex,
       outPath: outArg,
@@ -2982,6 +3013,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const workerOnly = args.includes("--worker-only");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const allowUnboundedMemory = args.includes("--allow-unbounded-memory");
+  const maxFuncBytesArg = flagValue(args, "--max-func-bytes");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
   const recursionArg = flagValue(args, "--recursion");
@@ -3015,6 +3047,15 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     const resolved = wasmProfileById(profileArg);
     if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
     profile = resolved;
+  }
+  if (maxFuncBytesArg !== null) {
+    const parsedMax = parseNonNegativeInt(maxFuncBytesArg);
+    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+      return usageError(
+        `--max-func-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+      );
+    }
+    profile = { ...profile, maxSlotBytes: parsedMax };
   }
   const isWasm64 = profile.memory.addressType === "i64";
 
@@ -3128,9 +3169,10 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
     const wasmCacheDirArg = flagValue(args, "--cache-dir");
     const wasmFull = args.indexOf("--full") >= 0;
-    const wasmVerifyCache = allowUnboundedMemory
-      ? null
-      : createVerifyCacheCapability({
+    const wasmVerifyCache =
+      allowUnboundedMemory || maxFuncBytesArg !== null
+        ? null
+        : createVerifyCacheCapability({
           command: "verify-wasm-leaf",
           full: wasmFull,
           cacheDir: wasmCacheDirArg,
@@ -3549,7 +3591,9 @@ function projectVerifyCommand(args: readonly string[]): number {
     projectDir: projectArg,
     toolVersion: VERSION,
   });
-  const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+  /* A project that places nothing from the catalog never resolves a root (see
+   * `CatalogSnapshotRegistry`), so only a project with a placement needs the catalog at all. */
+  const catalogRegistry = createCatalogSnapshotRegistry(null, verifyCache);
   let report: ReturnType<typeof verifyProject>;
   try {
     report = verifyProject({

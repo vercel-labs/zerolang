@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lparen",
+      "params": {
+        "ch": 40
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "lt",
+      "params": {
+        "ch": 60
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "lbrack",
+      "params": {
+        "ch": 91
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "rbrace",
+      "params": {
+        "ch": 125
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "slash",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "percent",
+      "params": {
+        "ch": 37
+      },
+      "returns": {
+        "delim": 1
+      }
+    },
+    {
+      "name": "hash_regular",
+      "params": {
+        "ch": 35
+      },
+      "returns": {
+        "delim": 0
+      }
+    },
+    {
+      "name": "sp_not_delim",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "delim": 0
+      }
+    }
+  ]
+}

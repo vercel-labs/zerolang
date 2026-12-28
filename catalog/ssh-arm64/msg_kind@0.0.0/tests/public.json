@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "m": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "disconnect_1",
+      "params": {
+        "m": 1
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "kexinit_20",
+      "params": {
+        "m": 20
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "kexdh_30",
+      "params": {
+        "m": 30
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "userauth_req_50",
+      "params": {
+        "m": 50
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "pk_ok_60",
+      "params": {
+        "m": 60
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "channel_open_90",
+      "params": {
+        "m": 90
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "reserved_128",
+      "params": {
+        "m": 128
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

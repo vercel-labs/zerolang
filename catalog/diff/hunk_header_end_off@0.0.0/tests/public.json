@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "standard_hunk_with_ctx",
+      "buffers": {
+        "line": "4040202d312c33202b312c3420404020666e206d61696e2829"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "end_off": 12
+      }
+    },
+    {
+      "name": "minimal_hunk",
+      "buffers": {
+        "line": "4040202d31202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_off": 8
+      }
+    },
+    {
+      "name": "double_space_before_close",
+      "buffers": {
+        "line": "4040202d31202b3120204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_off": 9
+      }
+    },
+    {
+      "name": "single_at_inside_not_end",
+      "buffers": {
+        "line": "4040202d312040202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "end_off": 10
+      }
+    },
+    {
+      "name": "missing_closing_at",
+      "buffers": {
+        "line": "4040202d312c33202b312c34"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "no_opening_prefix",
+      "buffers": {
+        "line": "202d31202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

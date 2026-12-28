@@ -1,0 +1,6 @@
+; ws-arm64/is_control_opcode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = op (0..15) -> x0 = 1 if RFC 6455 §5.5 control frame opcode (MSB set, 8..15), else 0
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 0c 40 8b  ; add x0, x1, x0, lsr #3
+0008: 00 00 40 92  ; and x0, x0, #1
+000c: c0 03 5f d6  ; ret

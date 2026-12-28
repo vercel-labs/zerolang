@@ -1,0 +1,31 @@
+; yaml/is_doc_marker (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 for YAML "---" document start, 2 for "..." document end (followed by EOF/SP/HTAB/CR/LF), else 0
+0000: 48 83 fe 03       ; cmp rsi, 3
+0004: 72 4c             ; jb ret_zero
+0006: 0f b7 0f          ; movzx ecx, word ptr [rdi]
+0009: 0f b6 57 02       ; movzx edx, byte ptr [rdi + 2]
+000d: 81 f9 2d 2d 00 00 ; cmp ecx, 0x2d2d
+0013: 75 0c             ; jne try_dots
+0015: 83 fa 2d          ; cmp edx, 0x2d
+0018: 75 38             ; jne ret_zero
+001a: b8 01 00 00 00    ; mov eax, 1
+001f: eb 12             ; jmp chk_end
+0021: 81 f9 2e 2e 00 00 ; try_dots: cmp ecx, 0x2e2e
+0027: 75 29             ; jne ret_zero
+0029: 83 fa 2e          ; cmp edx, 0x2e
+002c: 75 24             ; jne ret_zero
+002e: b8 02 00 00 00    ; mov eax, 2
+0033: 48 83 fe 03       ; chk_end: cmp rsi, 3
+0037: 74 18             ; je ok
+0039: 0f b6 4f 03       ; movzx ecx, byte ptr [rdi + 3]
+003d: 83 f9 20          ; cmp ecx, 0x20
+0040: 74 0f             ; je ok
+0042: 83 f9 09          ; cmp ecx, 0x09
+0045: 74 0a             ; je ok
+0047: 83 f9 0a          ; cmp ecx, 0x0a
+004a: 74 05             ; je ok
+004c: 83 f9 0d          ; cmp ecx, 0x0d
+004f: 75 01             ; jne ret_zero
+0051: c3                ; ok: ret
+0052: 31 c0             ; ret_zero: xor eax, eax
+0054: c3                ; ret

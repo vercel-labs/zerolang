@@ -1,0 +1,10 @@
+; color/rgb_pack_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = r (0..255), rsi = g (0..255), rdx = b (0..255) -> rax = opaque 0xFFRRGGBB u32
+0000: 89 f8          ; mov eax, edi
+0002: c1 e0 10       ; shl eax, 16
+0005: 89 f1          ; mov ecx, esi
+0007: c1 e1 08       ; shl ecx, 8
+000a: 09 c8          ; or eax, ecx
+000c: 09 d0          ; or eax, edx
+000e: 0d 00 00 00 ff ; or eax, 0xff000000
+0013: c3             ; ret

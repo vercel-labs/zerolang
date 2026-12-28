@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul",
+      "params": {
+        "cp": 0
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "ascii_max",
+      "params": {
+        "cp": 127
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "two_byte_min",
+      "params": {
+        "cp": 128
+      },
+      "returns": {
+        "byte_len": 2
+      }
+    },
+    {
+      "name": "two_byte_max",
+      "params": {
+        "cp": 2047
+      },
+      "returns": {
+        "byte_len": 2
+      }
+    },
+    {
+      "name": "three_byte_min",
+      "params": {
+        "cp": 2048
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "before_surrogate",
+      "params": {
+        "cp": 55295
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "surrogate_min_0",
+      "params": {
+        "cp": 55296
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    },
+    {
+      "name": "surrogate_max_0",
+      "params": {
+        "cp": 57343
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    },
+    {
+      "name": "after_surrogate",
+      "params": {
+        "cp": 57344
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "bmp_max",
+      "params": {
+        "cp": 65535
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "four_byte_min",
+      "params": {
+        "cp": 65536
+      },
+      "returns": {
+        "byte_len": 4
+      }
+    },
+    {
+      "name": "unicode_max",
+      "params": {
+        "cp": 1114111
+      },
+      "returns": {
+        "byte_len": 4
+      }
+    },
+    {
+      "name": "above_max_0",
+      "params": {
+        "cp": 1114112
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    }
+  ]
+}

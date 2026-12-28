@@ -1,0 +1,44 @@
+; resp-arm64/type_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = RESP2/RESP3 type code: 0=invalid, 1='+' simple str, 2='-' error, 3=':' int, 4='$' bulk, 5='*' array, 6='_' null, 7='#' bool, 8=',' double, 9='%' map, 10='~' set
+0000: 1f ac 00 71  ; cmp w0, #0x2b
+0004: a0 02 00 54  ; b.eq ret1
+0008: 1f b4 00 71  ; cmp w0, #0x2d
+000c: a0 02 00 54  ; b.eq ret2
+0010: 1f e8 00 71  ; cmp w0, #0x3a
+0014: a0 02 00 54  ; b.eq ret3
+0018: 1f 90 00 71  ; cmp w0, #0x24
+001c: a0 02 00 54  ; b.eq ret4
+0020: 1f a8 00 71  ; cmp w0, #0x2a
+0024: a0 02 00 54  ; b.eq ret5
+0028: 1f 7c 01 71  ; cmp w0, #0x5f
+002c: a0 02 00 54  ; b.eq ret6
+0030: 1f 8c 00 71  ; cmp w0, #0x23
+0034: a0 02 00 54  ; b.eq ret7
+0038: 1f b0 00 71  ; cmp w0, #0x2c
+003c: a0 02 00 54  ; b.eq ret8
+0040: 1f 94 00 71  ; cmp w0, #0x25
+0044: a0 02 00 54  ; b.eq ret9
+0048: 1f f8 01 71  ; cmp w0, #0x7e
+004c: a0 02 00 54  ; b.eq ret10
+0050: 00 00 80 d2  ; ret0: movz x0, #0
+0054: c0 03 5f d6  ; ret
+0058: 20 00 80 d2  ; ret1: movz x0, #1
+005c: c0 03 5f d6  ; ret
+0060: 40 00 80 d2  ; ret2: movz x0, #2
+0064: c0 03 5f d6  ; ret
+0068: 60 00 80 d2  ; ret3: movz x0, #3
+006c: c0 03 5f d6  ; ret
+0070: 80 00 80 d2  ; ret4: movz x0, #4
+0074: c0 03 5f d6  ; ret
+0078: a0 00 80 d2  ; ret5: movz x0, #5
+007c: c0 03 5f d6  ; ret
+0080: c0 00 80 d2  ; ret6: movz x0, #6
+0084: c0 03 5f d6  ; ret
+0088: e0 00 80 d2  ; ret7: movz x0, #7
+008c: c0 03 5f d6  ; ret
+0090: 00 01 80 d2  ; ret8: movz x0, #8
+0094: c0 03 5f d6  ; ret
+0098: 20 01 80 d2  ; ret9: movz x0, #9
+009c: c0 03 5f d6  ; ret
+00a0: 40 01 80 d2  ; ret10: movz x0, #10
+00a4: c0 03 5f d6  ; ret

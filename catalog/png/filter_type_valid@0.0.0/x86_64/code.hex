@@ -1,0 +1,8 @@
+; png/filter_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = ft (0..255) -> rax = 1 if valid RFC 2083 PNG scanline filter type (0..4: None/Sub/Up/Average/Paeth), else 0
+0000: 83 ff 04       ; cmp edi, 4
+0003: 77 06          ; ja ret0
+0005: b8 01 00 00 00 ; mov eax, 1
+000a: c3             ; ret
+000b: 31 c0          ; ret0: xor eax, eax
+000d: c3             ; ret

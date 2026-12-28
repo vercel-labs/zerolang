@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ssl2_0200",
+      "params": {
+        "ver": 512
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "ssl3_0300",
+      "params": {
+        "ver": 768
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "tls10_0301",
+      "params": {
+        "ver": 769
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "tls12_0303",
+      "params": {
+        "ver": 771
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "tls13_0304",
+      "params": {
+        "ver": 772
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "unknown_0305",
+      "params": {
+        "ver": 773
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

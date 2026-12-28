@@ -1,0 +1,17 @@
+; http-arm64/cookie_octet_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 6265 §4.1.1 cookie-octet (0x21..0x7e excluding '"', ',', ';', '\\'), else 0
+0000: 01 84 00 51  ; sub w1, w0, #0x21
+0004: 3f 74 01 71  ; cmp w1, #0x5d
+0008: 68 01 00 54  ; b.hi ret_zero
+000c: 1f 88 00 71  ; cmp w0, #0x22
+0010: 20 01 00 54  ; b.eq ret_zero
+0014: 1f b0 00 71  ; cmp w0, #0x2c
+0018: e0 00 00 54  ; b.eq ret_zero
+001c: 1f ec 00 71  ; cmp w0, #0x3b
+0020: a0 00 00 54  ; b.eq ret_zero
+0024: 1f 70 01 71  ; cmp w0, #0x5c
+0028: 60 00 00 54  ; b.eq ret_zero
+002c: 20 00 80 d2  ; movz x0, #1
+0030: c0 03 5f d6  ; ret
+0034: 00 00 80 d2  ; ret_zero: movz x0, #0
+0038: c0 03 5f d6  ; ret

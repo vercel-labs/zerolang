@@ -1,0 +1,28 @@
+; csv/field_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = row, rsi = len -> rax = number of RFC 4180 CSV fields (0 if empty, -1 if unclosed quote)
+0000: 48 85 f6             ; test rsi, rsi
+0003: 75 03                ; jnz non_empty
+0005: 31 c0                ; xor eax, eax
+0007: c3                   ; ret
+0008: b8 01 00 00 00       ; non_empty: mov eax, 1
+000d: 31 c9                ; xor ecx, ecx
+000f: 31 d2                ; xor edx, edx
+0011: 48 39 f1             ; loop: cmp rcx, rsi
+0014: 73 22                ; jae finish
+0016: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
+001b: 41 83 f8 22          ; cmp r8d, 0x22
+001f: 75 05                ; jne chk_comma
+0021: 83 f2 01             ; xor edx, 1
+0024: eb 0d                ; jmp next
+0026: 85 d2                ; chk_comma: test edx, edx
+0028: 75 09                ; jnz next
+002a: 41 83 f8 2c          ; cmp r8d, 0x2c
+002e: 75 03                ; jne next
+0030: 48 ff c0             ; inc rax
+0033: 48 ff c1             ; next: inc rcx
+0036: eb d9                ; jmp loop
+0038: 85 d2                ; finish: test edx, edx
+003a: 75 01                ; jnz fail
+003c: c3                   ; ret
+003d: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0044: c3                   ; ret

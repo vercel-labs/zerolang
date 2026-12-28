@@ -1,0 +1,31 @@
+; color/hex_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid CSS Color 4 hex color (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 74 12          ; je len_ok
+0006: 48 83 fe 05    ; cmp rsi, 5
+000a: 74 0c          ; je len_ok
+000c: 48 83 fe 07    ; cmp rsi, 7
+0010: 74 06          ; je len_ok
+0012: 48 83 fe 09    ; cmp rsi, 9
+0016: 75 31          ; jne fail
+0018: 0f b6 07       ; len_ok: movzx eax, byte ptr [rdi]
+001b: 3c 23          ; cmp al, 0x23
+001d: 75 2a          ; jne fail
+001f: 31 c9          ; xor ecx, ecx
+0021: ff c1          ; inc ecx
+0023: 48 39 f1       ; loop: cmp rcx, rsi
+0026: 73 1b          ; jae ok
+0028: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+002c: 8d 50 d0       ; lea edx, [rax - 0x30]
+002f: 83 fa 09       ; cmp edx, 9
+0032: 76 0a          ; jbe next
+0034: 83 c8 20       ; or eax, 0x20
+0037: 83 e8 61       ; sub eax, 0x61
+003a: 3c 05          ; cmp al, 5
+003c: 77 0b          ; ja fail
+003e: 48 ff c1       ; next: inc rcx
+0041: eb e0          ; jmp loop
+0043: b8 01 00 00 00 ; ok: mov eax, 1
+0048: c3             ; ret
+0049: 31 c0          ; fail: xor eax, eax
+004b: c3             ; ret

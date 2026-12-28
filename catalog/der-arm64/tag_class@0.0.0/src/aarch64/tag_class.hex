@@ -1,0 +1,6 @@
+; der-arm64/tag_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (0..255) -> x0 = 2-bit X.690 §8.1.2 ASN.1 tag class (0=Universal, 1=Application, 2=Context-Specific, 3=Private)
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 20 18 40 8b  ; add x0, x1, x0, lsr #6
+0008: 00 04 40 92  ; and x0, x0, #3
+000c: c0 03 5f d6  ; ret

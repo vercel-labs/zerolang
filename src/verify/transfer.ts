@@ -9,7 +9,7 @@
 import type { RoutineContract } from "../catalog/schema.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
-import { applyCallContract, type CallTarget } from "./calls.ts";
+import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
 import { andMaskRounding, defaultEntryStackResidue } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
@@ -111,6 +111,7 @@ export type StepInsnFn = (
   callerContract?: RoutineContract | null,
   walkHints?: WalkHintTable | null,
   allowedSyscalls?: AllowedRangeSyscalls | null,
+  callSiteEnv?: CallSiteVerifyEnv | null,
 ) => Transition;
 
 const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
@@ -584,6 +585,22 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
     }
     return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.srcSubReg), reg: srcIdx };
   }
+  if (
+    insn.opName === "add" &&
+    insn.opWidth === 64 &&
+    insn.srcReg === null &&
+    insn.dstReg !== null &&
+    insn.memAccess.length === 0 &&
+    insn.dstSubReg !== "high8" &&
+    insn.immediate !== null &&
+    insn.immediate < 0 &&
+    insn.immediate >= -MAX_TRACKED
+  ) {
+    const idx = archGprIndex(arch, insn.dstReg);
+    if (idx >= 0) {
+      return { kind: "zeroFlag", width: 64, sub: subKindOf(insn.dstSubReg), reg: idx };
+    }
+  }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
     if (insn.dstSubReg === "high8") {
       return null;
@@ -901,6 +918,24 @@ function immediateValue(insn: DecodedInsn): number | null {
   return null;
 }
 
+/**
+ * Signed immediate for 64-bit `add` / `sub` instructions (`add r64, -8` is mathematically
+ * identical to `sub r64, 8` modulo 2^64, with identical ZF and underflow semantics).
+ */
+function signedArithImmediate(insn: DecodedInsn): number | null {
+  const pos = immediateValue(insn);
+  if (pos !== null) return pos;
+  if (
+    insn.opWidth === 64 &&
+    insn.immediate !== null &&
+    insn.immediate < 0 &&
+    insn.immediate >= -MAX_TRACKED
+  ) {
+    return insn.immediate;
+  }
+  return null;
+}
+
 function operandValue(state: FlowState, insn: DecodedInsn, profile: LeafProfile): RegVal {
   if (insn.srcReg !== null) {
     return readSub(state, insn.srcReg, insn.srcSubReg);
@@ -933,13 +968,17 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
     insn.opWidth >= 32;
   let result: RegVal = topVal();
   const constant = insn.srcReg === null ? immediateValue(insn) : null;
+  const arithConstant =
+    insn.srcReg === null && (insn.opName === "add" || insn.opName === "sub")
+      ? signedArithImmediate(insn)
+      : constant;
   if (sameOperand && (insn.opName === "xor" || insn.opName === "sub")) {
     result = intVal(0, 0, null, null);
   } else if (sameOperand && insn.opName === "and") {
     result = dst;
-  } else if (constant !== null && (insn.opName === "add" || insn.opName === "sub")) {
+  } else if (arithConstant !== null && (insn.opName === "add" || insn.opName === "sub")) {
     const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
-    result = narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, insn.opName === "add" ? constant : -constant);
+    result = narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, insn.opName === "add" ? arithConstant : -arithConstant);
   } else if (insn.opName === "add") {
     if (
       insn.opWidth === 64 &&
@@ -1567,12 +1606,16 @@ function transferInsnArm64(
       } else if (op === "movk") {
         const lsb = insn.bitfieldLsb;
         const imm16 = insn.immediate;
-        if (lsb !== undefined && (lsb === 0 || lsb === 16) && imm16 !== null && imm16 >= 0 && imm16 <= 0xffff) {
+        if (lsb !== undefined && imm16 !== null && imm16 >= 0 && imm16 <= 0xffff) {
           const prev = readSub(state, insn.dstReg, insn.dstSubReg, arch);
           if (isInt(prev) && prev.lo === prev.hi && prev.lo <= 0xffffffff) {
-            const mask = lsb === 0 ? 0xffff0000 : 0x0000ffff;
-            const composed = ((prev.lo & mask) | ((imm16 << lsb) >>> 0)) >>> 0;
-            value = intVal(composed, composed, null, null);
+            if (lsb === 0 || lsb === 16) {
+              const mask = lsb === 0 ? 0xffff0000 : 0x0000ffff;
+              const composed = ((prev.lo & mask) | ((imm16 << lsb) >>> 0)) >>> 0;
+              value = intVal(composed, composed, null, null);
+            } else if ((lsb === 32 || lsb === 48) && imm16 === 0 && insn.opWidth === 64) {
+              value = intVal(prev.lo, prev.lo, null, null);
+            }
           }
         }
       } else {
@@ -2401,7 +2444,12 @@ export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescrip
     }
     return null;
   }
-  const immediate = insn.srcReg === null ? immediateValue(insn) : null;
+  const immediate =
+    insn.srcReg === null
+      ? insn.opName === "add" || insn.opName === "sub"
+        ? signedArithImmediate(insn)
+        : immediateValue(insn)
+      : null;
   if (immediate === null) {
     return null;
   }
@@ -2753,23 +2801,46 @@ function syncValueWalks(
   if (!isPtr(value) || value.walks.length === 0) {
     return value;
   }
+  const isCallOrSys =
+    insn !== null && (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall");
   const kept: Walk[] = [];
   for (const walk of value.walks) {
-    const touched = (writtenMask & (1 << walk.reg)) !== 0;
-    if (!touched) {
-      kept.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
+    const touched1 = (writtenMask & (1 << walk.reg)) !== 0;
+    const touched2 = walk.reg2 >= 0 && (writtenMask & (1 << walk.reg2)) !== 0;
+    if (!touched1 && !touched2) {
+      kept.push({ reg: walk.reg, reg2: walk.reg2, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
       continue;
     }
-    const step = exactStepApplied(before, after, insn, walk.reg, arch);
-    if (step === null) {
+    if (isCallOrSys) {
       continue;
     }
-    const delta = walk.coeff * step;
-    const nextSum = walk.sum + delta;
-    if (!Number.isSafeInteger(delta) || !Number.isSafeInteger(nextSum) || nextSum < -WALK_CAP || nextSum > WALK_CAP) {
+    let nextSum = walk.sum;
+    let ok = true;
+    if (touched1) {
+      const step1 = exactStepApplied(before, after, insn, walk.reg, arch);
+      if (step1 === null) {
+        ok = false;
+      } else {
+        const delta1 = walk.coeff * step1;
+        if (!Number.isSafeInteger(delta1) || !Number.isSafeInteger(nextSum + delta1)) {
+          ok = false;
+        } else {
+          nextSum += delta1;
+        }
+      }
+    }
+    if (ok && touched2 && walk.reg2 >= 0) {
+      const step2 = exactStepApplied(before, after, insn, walk.reg2, arch);
+      if (step2 === null || !Number.isSafeInteger(nextSum + step2)) {
+        ok = false;
+      } else {
+        nextSum += step2;
+      }
+    }
+    if (!ok || nextSum < -WALK_CAP || nextSum > WALK_CAP) {
       continue;
     }
-    kept.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum: nextSum });
+    kept.push({ reg: walk.reg, reg2: walk.reg2, coeff: walk.coeff, lenScale: walk.lenScale, sum: nextSum });
   }
   let same = kept.length === value.walks.length;
   if (same) {
@@ -2827,6 +2898,29 @@ export function establishWalks(
       }
       walks = addWalk(walks, j, value.offLo, 1, 1);
     }
+    if (state.regSumLen !== undefined) {
+      for (let k = 0; k < state.regSumLen.length; k++) {
+        const e = state.regSumLen[k]!;
+        if (
+          e.exact &&
+          e.a !== e.b &&
+          e.a !== i &&
+          e.b !== i &&
+          e.a !== stackIndex &&
+          e.b !== stackIndex &&
+          e.a >= 0 &&
+          e.a < count &&
+          e.b >= 0 &&
+          e.b < count
+        ) {
+          const ea = state.regs[e.a] as RegVal;
+          const eb = state.regs[e.b] as RegVal;
+          if (isInt(ea) && isInt(eb) && !(ea.lo === 0 && ea.hi === 0) && !(eb.lo === 0 && eb.hi === 0)) {
+            walks = addWalk(walks, e.a, value.offLo + e.slack, 1, 1, e.b);
+          }
+        }
+      }
+    }
     if (walkHints !== null && i < walkHints.length) {
       const regHints = walkHints[i] as readonly WalkHint[];
       for (const hint of regHints) {
@@ -2870,6 +2964,7 @@ export function applyInsn(
   callerContract: RoutineContract | null = null,
   walkHints: WalkHintTable | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): Transition {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -2881,7 +2976,7 @@ export function applyInsn(
         violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target"),
       };
     }
-    const called = applyCallContract(state, insn, target, profile, callerContract);
+    const called = applyCallContract(state, insn, target, profile, callerContract, callSiteEnv);
     if (called.ok === false) {
       return { ok: false, violation: called.violation };
     }
@@ -3100,7 +3195,19 @@ export function applyInsn(
     }
   }
 
-  if (insn.opName === "blsr") {
+  if (
+    insn.opName === "blsr" ||
+    (insn.opName === "add" &&
+      insn.opWidth === 64 &&
+      insn.srcReg === null &&
+      insn.dstReg !== null &&
+      insn.dstReg !== profile.stackReg &&
+      insn.memAccess.length === 0 &&
+      insn.dstSubReg !== "high8" &&
+      insn.immediate !== null &&
+      insn.immediate < 0 &&
+      insn.immediate >= -MAX_TRACKED)
+  ) {
     next.flags = flagFactFor(insn, arch);
   } else if (insn.flagEffect === "clobber" || insn.opClass === "syscall") {
     next.flags = null;
@@ -3166,8 +3273,8 @@ export function applyInsn(
     }
   }
   syncWalks(state, next, insn, writtenMask, arch);
-  establishWalks(next, profile, arch, walkHints);
   syncRegRelations(state, next, insn, writtenMask, arch);
+  establishWalks(next, profile, arch, walkHints);
   return { ok: true, state: normalizeStateInPlace(next) };
 }
 
@@ -3932,8 +4039,10 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (normCc === "ne") {
       // `high8` tests bits 15..8 (not bits 7..0), so the narrowest low slice proven non-zero is 16.
       const nzWidth: NonZeroWidth = flags.sub === "high8" && flags.width === 8 ? 16 : flags.width;
-      if (isInt(value) && value.hi <= widthMax(flags.width)) {
-        const ok = tightenRegister(next, flags.reg, 1, MAX_TRACKED);
+      if (isInt(value) && value.hi <= widthMax(flags.width) && flags.sub !== "high8") {
+        // A non-zero multiple of `align` (non-negative int with value % align === 0) is at least `align`.
+        const minNz = value.align > 1 ? value.align : 1;
+        const ok = tightenRegister(next, flags.reg, minNz, MAX_TRACKED);
         if (pruneDead && !ok) {
           return null;
         }
@@ -3941,7 +4050,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       } else if (value.tag === "int" || value.tag === "top") {
         setRegIdx(next, flags.reg, withNonZeroWidth(value, nzWidth));
       }
-      return next.lenLo > next.lenHi ? null : next;
+      return next.lenLo > next.lenHi ? null : normalizeStateInPlace(next);
     }
     // A zero branch proves the whole register is 0 only when the tested width covers its range.
     if (!isInt(value) || value.hi > widthMax(flags.width)) {
@@ -3951,7 +4060,7 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     if (pruneDead && !ok) {
       return null;
     }
-    return next.lenLo > next.lenHi ? null : next;
+    return next.lenLo > next.lenHi ? null : normalizeStateInPlace(next);
   }
 
   // A sign flag says the result is non-negative only when comparing against zero at a
@@ -4361,6 +4470,9 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsIsLen) {
       next.lenHi = Math.min(next.lenHi, rhs.hi - 1);
+      if (next.lenLo <= next.lenHi && next.lenModMasks !== undefined && next.lenModMasks.size > 0) {
+        normalizeStateInPlace(next);
+      }
     }
     return next.lenLo > next.lenHi ? null : next;
   }
@@ -4414,6 +4526,9 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
     }
     if (lhsIsLen) {
       next.lenHi = Math.min(next.lenHi, rhs.hi);
+      if (next.lenLo <= next.lenHi && next.lenModMasks !== undefined && next.lenModMasks.size > 0) {
+        normalizeStateInPlace(next);
+      }
     }
     return next.lenLo > next.lenHi ? null : next;
   }

@@ -1,0 +1,54 @@
+; mpack/kind_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = MessagePack format family: 0=never-used, 1=nil, 2=bool, 3=int, 4=float, 5=str, 6=bin, 7=array, 8=map, 9=ext
+0000: 31 d2    ; xor edx, edx
+0002: 89 f8    ; mov eax, edi
+0004: 3c 7f    ; cmp al, 0x7f
+0006: 76 38    ; jbe ret3
+0008: 3c 8f    ; cmp al, 0x8f
+000a: 76 53    ; jbe ret8
+000c: 3c 9f    ; cmp al, 0x9f
+000e: 76 4b    ; jbe ret7
+0010: 3c bf    ; cmp al, 0xbf
+0012: 76 3f    ; jbe ret5
+0014: 3c c0    ; cmp al, 0xc0
+0016: 76 2f    ; jbe ret1
+0018: 3c c1    ; cmp al, 0xc1
+001a: 76 28    ; jbe ret0
+001c: 3c c3    ; cmp al, 0xc3
+001e: 76 2b    ; jbe ret2
+0020: 3c c6    ; cmp al, 0xc6
+0022: 76 33    ; jbe ret6
+0024: 3c c9    ; cmp al, 0xc9
+0026: 76 3b    ; jbe ret9
+0028: 3c cb    ; cmp al, 0xcb
+002a: 76 23    ; jbe ret4
+002c: 3c d3    ; cmp al, 0xd3
+002e: 76 10    ; jbe ret3
+0030: 3c d8    ; cmp al, 0xd8
+0032: 76 2f    ; jbe ret9
+0034: 3c db    ; cmp al, 0xdb
+0036: 76 1b    ; jbe ret5
+0038: 3c dd    ; cmp al, 0xdd
+003a: 76 1f    ; jbe ret7
+003c: 3c df    ; cmp al, 0xdf
+003e: 76 1f    ; jbe ret8
+0040: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0043: c3       ; ret
+0044: 31 c0    ; ret0: xor eax, eax
+0046: c3       ; ret
+0047: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+004a: c3       ; ret
+004b: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+004e: c3       ; ret
+004f: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0052: c3       ; ret
+0053: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0056: c3       ; ret
+0057: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+005a: c3       ; ret
+005b: 8d 42 07 ; ret7: lea eax, [rdx + 7]
+005e: c3       ; ret
+005f: 8d 42 08 ; ret8: lea eax, [rdx + 8]
+0062: c3       ; ret
+0063: 8d 42 09 ; ret9: lea eax, [rdx + 9]
+0066: c3       ; ret

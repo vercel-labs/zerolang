@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "null_0",
+      "params": {
+        "lt": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "eth_1",
+      "params": {
+        "lt": 1
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "raw_101",
+      "params": {
+        "lt": 101
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "wifi_105",
+      "params": {
+        "lt": 105
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "sll_113",
+      "params": {
+        "lt": 113
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "sll2_276",
+      "params": {
+        "lt": 276
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "other_9",
+      "params": {
+        "lt": 9
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

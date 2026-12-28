@@ -1,0 +1,14 @@
+; utf8/has_bom (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) starts with UTF-8 BOM (EF BB BF), else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 18          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d ef bb 00 00 ; cmp eax, 0xbbef
+000e: 75 0e          ; jne ret0
+0010: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0014: 3c bf          ; cmp al, 0xbf
+0016: 75 06          ; jne ret0
+0018: b8 01 00 00 00 ; mov eax, 1
+001d: c3             ; ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

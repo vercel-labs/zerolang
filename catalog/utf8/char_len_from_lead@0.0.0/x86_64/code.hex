@@ -1,0 +1,22 @@
+; utf8/char_len_from_lead (linux-x86_64, zerolang-leaf-v1)
+; rdi = lead (0..255) -> rax = RFC 3629 UTF-8 sequence byte length (1..4), or 0 if continuation/overlong/invalid
+0000: 83 ff 7f          ; cmp edi, 0x7f
+0003: 76 23             ; jbe ret1
+0005: 81 ff c2 00 00 00 ; cmp edi, 0xc2
+000b: 72 18             ; jb ret0
+000d: 81 ff df 00 00 00 ; cmp edi, 0xdf
+0013: 76 19             ; jbe ret2
+0015: 81 ff ef 00 00 00 ; cmp edi, 0xef
+001b: 76 17             ; jbe ret3
+001d: 81 ff f4 00 00 00 ; cmp edi, 0xf4
+0023: 76 15             ; jbe ret4
+0025: 31 c0             ; ret0: xor eax, eax
+0027: c3                ; ret
+0028: b8 01 00 00 00    ; ret1: mov eax, 1
+002d: c3                ; ret
+002e: b8 02 00 00 00    ; ret2: mov eax, 2
+0033: c3                ; ret
+0034: b8 03 00 00 00    ; ret3: mov eax, 3
+0039: c3                ; ret
+003a: b8 04 00 00 00    ; ret4: mov eax, 4
+003f: c3                ; ret

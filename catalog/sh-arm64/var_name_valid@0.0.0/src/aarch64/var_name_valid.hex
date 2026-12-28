@@ -1,0 +1,29 @@
+; sh-arm64/var_name_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = name, x1 = len -> x0 = 1 if valid POSIX §3.235 shell variable name ([A-Za-z_][A-Za-z0-9_]*), else 0
+0000: 21 03 00 b4  ; cbz x1, fail
+0004: 03 00 40 39  ; ldrb w3, [x0, #0]
+0008: 7f 7c 01 71  ; cmp w3, #0x5f
+000c: a0 00 00 54  ; b.eq start_ok
+0010: 63 00 1b 32  ; orr w3, w3, #0x20
+0014: 63 84 01 51  ; sub w3, w3, #0x61
+0018: 7f 64 00 71  ; cmp w3, #25
+001c: 48 02 00 54  ; b.hi fail
+0020: 22 00 80 d2  ; start_ok: movz x2, #1
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: a2 01 00 54  ; b.hs ok
+002c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0030: 7f 7c 01 71  ; cmp w3, #0x5f
+0034: 00 01 00 54  ; b.eq next
+0038: 64 c0 00 51  ; sub w4, w3, #0x30
+003c: 9f 24 00 71  ; cmp w4, #9
+0040: a9 00 00 54  ; b.ls next
+0044: 63 00 1b 32  ; orr w3, w3, #0x20
+0048: 63 84 01 51  ; sub w3, w3, #0x61
+004c: 7f 64 00 71  ; cmp w3, #25
+0050: a8 00 00 54  ; b.hi fail
+0054: 42 04 00 91  ; next: add x2, x2, #1
+0058: f3 ff ff 17  ; b loop
+005c: 20 00 80 d2  ; ok: movz x0, #1
+0060: c0 03 5f d6  ; ret
+0064: 00 00 80 d2  ; fail: movz x0, #0
+0068: c0 03 5f d6  ; ret

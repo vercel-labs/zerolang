@@ -1,0 +1,11 @@
+; tls/handshake_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = ht (0..255) -> rax = 1 if standard RFC 5246/8446 TLS HandshakeType ({1,2,4,8,11..16,20,24}), else 0
+0000: 83 ff 18       ; cmp edi, 24
+0003: 77 0d          ; ja ret0
+0005: 89 f9          ; mov ecx, edi
+0007: b8 16 f9 11 01 ; mov eax, 0x0111f916
+000c: d3 e8          ; shr eax, cl
+000e: 83 e0 01       ; and eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret

@@ -1,0 +1,28 @@
+; pem/is_base64_ws_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if valid RFC 7468 PEM body byte ([A-Za-z0-9+/=] or SP/HT/LF/CR), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 c8 20       ; or eax, 0x20
+0005: 83 e8 61       ; sub eax, 0x61
+0008: 83 f8 19       ; cmp eax, 25
+000b: 76 2e          ; jbe ret1
+000d: 8d 47 d0       ; lea eax, [rdi - 0x30]
+0010: 83 f8 09       ; cmp eax, 9
+0013: 76 26          ; jbe ret1
+0015: 83 ff 2b       ; cmp edi, 0x2b
+0018: 74 21          ; je ret1
+001a: 83 ff 2f       ; cmp edi, 0x2f
+001d: 74 1c          ; je ret1
+001f: 83 ff 3d       ; cmp edi, 0x3d
+0022: 74 17          ; je ret1
+0024: 83 ff 20       ; cmp edi, 0x20
+0027: 74 12          ; je ret1
+0029: 83 ff 0a       ; cmp edi, 0x0a
+002c: 74 0d          ; je ret1
+002e: 83 ff 0d       ; cmp edi, 0x0d
+0031: 74 08          ; je ret1
+0033: 83 ff 09       ; cmp edi, 0x09
+0036: 74 03          ; je ret1
+0038: 31 c0          ; xor eax, eax
+003a: c3             ; ret
+003b: b8 01 00 00 00 ; ret1: mov eax, 1
+0040: c3             ; ret

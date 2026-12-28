@@ -540,6 +540,37 @@ zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memc
 }
 ```
 
+## The catalog root
+
+`zero catalog search`, `zero catalog show`, `zero catalog place`, and every command that verifies a
+placed catalog bundle read bundles from one root. `--catalog-dir`, where the command takes it,
+selects that root for the run. Otherwise the root comes from the environment and the installation:
+
+1. `ZERO_CATALOG_DIR`, which replaces discovery entirely: when it is set, nothing else is consulted,
+   and an empty or unusable root is not replaced by a fallback.
+2. The directories beside the executable (`<binDir>/catalog`, `<binDir>/../catalog`,
+   `<binDir>/../share/zerolang/catalog`), and the same three resolved through the executable's real
+   path when it was started through a symbolic link.
+3. The checkout's `catalog/` directory, derived from the module's own location.
+4. The default install prefix, `~/.zerolang/catalog`.
+
+The working directory is never searched, because a project under evaluation is untrusted input. On
+POSIX a candidate is trusted only when it and every directory above it are owned by the current user
+or root and are not group- or world-writable; a candidate that fails the check is ignored with a
+warning on `stderr`. On Windows those POSIX ownership checks are unavailable, so automatic discovery
+is off: select a catalog with `--catalog-dir` or `ZERO_CATALOG_DIR`.
+
+A command that has to read the catalog and cannot use any root prints `catalog-unavailable` on
+`stdout` and exits <Num>1</Num>:
+
+```json
+{"ok":false,"code":"catalog-unavailable","message":"refusing group- or world-writable ZERO_CATALOG_DIR (mode 0777): /srv/catalog"}
+```
+
+`verify --project` and `verify-elf --project` report it with that `code` and `message`, plus their
+usual range fields, and only when the project places a catalog bundle: a project that places nothing
+from the catalog verifies without a catalog root at all, so neither command needs one.
+
 ## `zero lint-offsets`
 
 Checks a hex file's rulers and branch comments against its bytes. It decodes nothing and writes

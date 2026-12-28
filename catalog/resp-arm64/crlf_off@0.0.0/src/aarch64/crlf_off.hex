@@ -1,0 +1,21 @@
+; resp-arm64/crlf_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of first CRLF ("\r\n") frame terminator in [buf, buf + len), or -1
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 04 00 80 d2  ; movz x4, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: c2 01 00 54  ; b.hs fail
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 7f 28 00 71  ; cmp w3, #0x0a
+0018: 41 00 00 54  ; b.ne chk_cr
+001c: 04 01 00 b5  ; cbnz x4, found
+0020: 7f 34 00 71  ; chk_cr: cmp w3, #0x0d
+0024: 61 00 00 54  ; b.ne clr
+0028: 24 00 80 d2  ; movz x4, #1
+002c: 02 00 00 14  ; b next
+0030: 04 00 80 d2  ; clr: movz x4, #0
+0034: 42 04 00 91  ; next: add x2, x2, #1
+0038: f4 ff ff 17  ; b loop
+003c: 40 04 00 d1  ; found: sub x0, x2, #1
+0040: c0 03 5f d6  ; ret
+0044: 00 00 80 92  ; fail: movn x0, #0
+0048: c0 03 5f d6  ; ret

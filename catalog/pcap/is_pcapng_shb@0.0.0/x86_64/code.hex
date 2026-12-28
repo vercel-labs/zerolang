@@ -1,0 +1,16 @@
+; pcap/is_pcapng_shb (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 28 and buf is a PCAPNG Section Header Block (0x0a0d0d0a + BOM 0x1a2b3c4d/0x4d3c2b1a at +8), else 0
+0000: 48 83 fe 1c    ; cmp rsi, 28
+0004: 72 20          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 0a 0d 0d 0a ; cmp eax, 0x0a0d0d0a
+000d: 75 17          ; jne ret0
+000f: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
+0012: 3d 4d 3c 2b 1a ; cmp eax, 0x1a2b3c4d
+0017: 74 07          ; je ret1
+0019: 3d 1a 2b 3c 4d ; cmp eax, 0x4d3c2b1a
+001e: 75 06          ; jne ret0
+0020: b8 01 00 00 00 ; ret1: mov eax, 1
+0025: c3             ; ret
+0026: 31 c0          ; ret0: xor eax, eax
+0028: c3             ; ret

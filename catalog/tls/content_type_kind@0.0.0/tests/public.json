@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_19",
+      "params": {
+        "ct": 19
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "ccs_20",
+      "params": {
+        "ct": 20
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "alert_21",
+      "params": {
+        "ct": 21
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "handshake_22",
+      "params": {
+        "ct": 22
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "appdata_23",
+      "params": {
+        "ct": 23
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "heartbeat_24",
+      "params": {
+        "ct": 24
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "above_25",
+      "params": {
+        "ct": 25
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

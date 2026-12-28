@@ -215,6 +215,7 @@ export type ForeignRunLeafContext = {
   callerStackBytes: number;
   u64Arg?: ForeignU64Arg;
   abiCtx: ForeignAbiVerifyContext;
+  maxLeafBytes?: number;
   subject: ForeignSymbolSubject;
   provenance: ElfSymbolProvenance;
 };
@@ -777,11 +778,11 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    const profile =
+    const baseProfile =
       req.profileId !== undefined && req.profileId !== ""
         ? profileByIdForArch(arch, req.profileId)
         : defaultProfileForArch(arch);
-    if (profile === null) {
+    if (baseProfile === null) {
       return {
         run: emptyRun(),
         error: "unknown-profile",
@@ -789,6 +790,20 @@ export function runGuest(req: GuestRequest): RunReply {
         verified: false,
         verification: null,
       };
+    }
+    let profile = baseProfile;
+    if (req.foreign?.maxLeafBytes !== undefined) {
+      const cap = req.foreign.maxLeafBytes;
+      if (!Number.isSafeInteger(cap) || cap < 1 || cap > 65536) {
+        return {
+          run: emptyRun(),
+          error: "usage",
+          detail: "foreign maxLeafBytes must be an integer between 1 and 65536",
+          verified: false,
+          verification: null,
+        };
+      }
+      profile = { ...baseProfile, maxLeafBytes: cap };
     }
     if (req.code.length > profile.maxLeafBytes) {
       const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
@@ -1142,8 +1157,10 @@ export type ElfMode = "strict" | "static-pie" | "dynamic-pie";
 
 export type ElfRequest = {
   elf: Uint8Array;
-  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"` / `"dynamic-pie"`). */
   elfMode?: ElfMode;
+  /** Opt-in guard-page / PROT_NONE-on-free quarantine allocator for dynamic-PIE binaries. */
+  guardHeap?: boolean;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
   maxVirtualBytes?: number;
   /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
@@ -1278,6 +1295,9 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   ];
   if (req.elfMode === "static-pie" || req.elfMode === "dynamic-pie") {
     args.push("--elf-mode", req.elfMode);
+  }
+  if (req.guardHeap === true) {
+    args.push("--guard-heap");
   }
   if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
     args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));

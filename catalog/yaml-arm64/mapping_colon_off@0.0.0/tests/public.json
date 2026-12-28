@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "simple_kv",
+      "buffers": {
+        "line": "6e616d653a207a65726f6c616e67"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "colon_off": 4
+      }
+    },
+    {
+      "name": "colon_at_eof",
+      "buffers": {
+        "line": "6974656d733a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "colon_off": 5
+      }
+    },
+    {
+      "name": "colon_before_lf",
+      "buffers": {
+        "line": "6974656d733a0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "colon_off": 5
+      }
+    },
+    {
+      "name": "url_value_first_colon",
+      "buffers": {
+        "line": "75726c3a20687474703a2f2f613a3830"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "colon_off": 3
+      }
+    },
+    {
+      "name": "bare_url_no_mapping",
+      "buffers": {
+        "line": "687474703a2f2f6578616d706c652e636f6d3a383038302f78"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "single_quoted_key_with_colon",
+      "buffers": {
+        "line": "27613a2062273a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "colon_off": 6
+      }
+    },
+    {
+      "name": "double_quoted_key_with_escape",
+      "buffers": {
+        "line": "22615c223a2062223a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "colon_off": 8
+      }
+    },
+    {
+      "name": "tight_colon_ignored",
+      "buffers": {
+        "line": "613a62"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "comment_only_with_colon",
+      "buffers": {
+        "line": "23206b65793a2076616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "indented_comment_with_colon",
+      "buffers": {
+        "line": "20202320613a2062"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "plain_scalar_with_trailing_comment_colon",
+      "buffers": {
+        "line": "706c61696e2023206e6f74653a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    },
+    {
+      "name": "hash_inside_key_not_comment",
+      "buffers": {
+        "line": "666f6f236261723a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "colon_off": 7
+      }
+    },
+    {
+      "name": "hash_after_tab_starts_comment",
+      "buffers": {
+        "line": "706c61696e0923206e6f74653a2031"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "colon_off": -1
+      }
+    }
+  ]
+}

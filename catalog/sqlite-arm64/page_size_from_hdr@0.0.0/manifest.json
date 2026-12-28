@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sqlite-arm64/page_size_from_hdr",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:ca84be79fbf4a8c0cddd47102db79af451f2d3bd8acf2ebb88c769aff526fdba",
+    "aarch64/proof-card.md": "sha256:6b267a3926c198f09a15368f2ed77916c89070ce95ca22114b7bfda6c5df0509",
+    "contract.json": "sha256:5de32575b89591adb978ef8aaff92704cf8d4ae092fc0b919ee1c97ece28aba8",
+    "intent.md": "sha256:44ab62ba074048b5df903d5eefac6a35ad2778b62621141f462aaa3710b749b2",
+    "src/aarch64/page_size_from_hdr.hex": "sha256:237b19cd15876d0b72d88bcd5ea910e10350274779498943e7a49c4ad12e7800",
+    "tests/public.json": "sha256:9ef0d0c6e518ec606570d85a3e584a2780afeac1be00b0318b194ea79cb7eb61"
+  },
+  "bundle_digest": "sha256:fea60e04f9081bb5539f3498887a87dc1adfd0ef9f15b99f9963e139cba9835e",
+  "tests_digest": "sha256:9f33a0638fffaff8a3b257ea54123def34671775e251839ef3afa016c1b20d56"
+}

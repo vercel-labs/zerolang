@@ -1,0 +1,16 @@
+; resp-arm64/is_null_array (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if [buf, buf + len) starts with RESP2 null array "*-1\r\n", else 0
+0000: 3f 14 00 f1  ; cmp x1, #5
+0004: 63 01 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 43 a5 85 52  ; movz w3, #0x2d2a
+0010: 23 a6 a1 72  ; movk w3, #0x0d31, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: c1 00 00 54  ; b.ne ret0
+001c: 02 10 40 39  ; ldrb w2, [x0, #4]
+0020: 5f 28 00 71  ; cmp w2, #0x0a
+0024: 61 00 00 54  ; b.ne ret0
+0028: 20 00 80 d2  ; movz x0, #1
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret

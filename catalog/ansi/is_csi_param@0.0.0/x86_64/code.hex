@@ -1,0 +1,9 @@
+; ansi/is_csi_param (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if ECMA-48 §5.4 CSI parameter byte (0x30..0x3f), else 0
+0000: 8d 47 d0       ; lea eax, [rdi - 0x30]
+0003: 83 f8 0f       ; cmp eax, 15
+0006: 76 03          ; jbe ret1
+0008: 31 c0          ; xor eax, eax
+000a: c3             ; ret
+000b: b8 01 00 00 00 ; ret1: mov eax, 1
+0010: c3             ; ret

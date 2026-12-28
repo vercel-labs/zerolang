@@ -21,6 +21,7 @@ import {
   isSafeSeatbeltPath,
   packDarwinArm64PortableMachO,
   parseArm64PilotBytes,
+  verifyDarwinArm64MachORederivation,
   parseDarwinGuestExecJson,
   runDarwinPortableNative,
   slotOffset,
@@ -781,5 +782,35 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
     assert.equal(labJson.rejectedLabTrace, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("packDarwinArm64PortableMachO validates codeSigIdentifier bounds and rejects empty, NUL, control, and oversized identifiers fail-closed", () => {
+  const core = parseArm64PilotBytes(PORTABLE_CAT_ARM64);
+  const slots = PORTABLE_CAT_ARM64.allowedHostSlots;
+
+  const okCustom = packDarwinArm64PortableMachO({
+    coreBytes: core,
+    allowedHostSlots: slots,
+    codeSigIdentifier: "zero-cat-v1",
+  });
+  assert.equal(okCustom.ok, true);
+  if (okCustom.ok) {
+    const red = verifyDarwinArm64MachORederivation(okCustom.image, {
+      coreBytes: core,
+      allowedHostSlots: slots,
+      codeSigIdentifier: "zero-cat-v1",
+    });
+    assert.equal(red.ok, true);
+  }
+
+  for (const badId of ["", "zero\0evil", "zero\nnewline", "zero\x7fdel", "a".repeat(16)]) {
+    const r = packDarwinArm64PortableMachO({
+      coreBytes: core,
+      allowedHostSlots: slots,
+      codeSigIdentifier: badId,
+    });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "darwin-bad-ident");
   }
 });

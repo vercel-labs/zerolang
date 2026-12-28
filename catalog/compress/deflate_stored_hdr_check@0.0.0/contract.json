@@ -51,7 +51,7 @@
         "width": 64,
         "signed": true,
         "min": -1,
-        "max": "profile.max_input_bytes"
+        "max": 65535
       }
     ],
     "clobbers": [

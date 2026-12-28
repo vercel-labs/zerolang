@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "mqtt-arm64/packet_type_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:d05c947bbe31550feb24db645c0278013fc5d6b100a5c0cdf8d4e6bc3272ed42",
+    "aarch64/proof-card.md": "sha256:6277d98ca63dcc4804e1f54482bf86b9bf4c3f50d94a9c119f0a7301fed47e94",
+    "contract.json": "sha256:cd97546e64efddf7aed7cb145cbc0c1fc8c932be4baceb14dd2d71fc4efda6c8",
+    "intent.md": "sha256:17df9ef1cb7d1e5b6f13edb6b65751e90ae45ec689a5845b6c4f46216c78adf4",
+    "src/aarch64/packet_type_valid.hex": "sha256:efbaaaac30ab31d3967d9cbfbd48d725189630656ee9bf8fcc2df33c631cc7f2",
+    "tests/public.json": "sha256:e6f02ef53573ec8aee46663a29c0757a78265bdb69b1f88a1151513b1bfac9fe"
+  },
+  "bundle_digest": "sha256:14a8fe963766989e4e3ce58a0165354b5a61d3901034b84f68535dba58dac833",
+  "tests_digest": "sha256:22e809329656f367901dd0ed7acd4438b455d4d2a0e4520da6f97d15d392812b"
+}

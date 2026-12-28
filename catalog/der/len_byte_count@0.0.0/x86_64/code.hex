@@ -1,0 +1,27 @@
+; der/len_byte_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte count (1..5) of canonical X.690 §10.1 DER length field at buf (0..4-byte long form), or 0 if invalid/non-minimal/truncated
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 38          ; jz ret0
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 7f          ; cmp al, 0x7f
+000a: 77 06          ; ja long_form
+000c: b8 01 00 00 00 ; mov eax, 1
+0011: c3             ; ret
+0012: 2d 81 00 00 00 ; long_form: sub eax, 0x81
+0017: 83 f8 03       ; cmp eax, 3
+001a: 77 21          ; ja ret0
+001c: 83 c0 02       ; add eax, 2
+001f: 48 39 f0       ; cmp rax, rsi
+0022: 77 19          ; ja ret0
+0024: 48 83 fe 02    ; cmp rsi, 2
+0028: 72 13          ; jb ret0
+002a: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+002e: 85 c9          ; test ecx, ecx
+0030: 74 0b          ; jz ret0
+0032: 83 f8 02       ; cmp eax, 2
+0035: 75 05          ; jne ok
+0037: 83 f9 7f       ; cmp ecx, 0x7f
+003a: 76 01          ; jbe ret0
+003c: c3             ; ok: ret
+003d: 31 c0          ; ret0: xor eax, eax
+003f: c3             ; ret

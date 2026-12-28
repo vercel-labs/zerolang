@@ -1,0 +1,8 @@
+; h2/frame_type_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if RFC 9113 §6 defined HTTP/2 frame type (0x00..0x09), else 0
+0000: 83 ff 09       ; cmp edi, 9
+0003: 76 03          ; jbe ret1
+0005: 31 c0          ; xor eax, eax
+0007: c3             ; ret
+0008: b8 01 00 00 00 ; ret1: mov eax, 1
+000d: c3             ; ret

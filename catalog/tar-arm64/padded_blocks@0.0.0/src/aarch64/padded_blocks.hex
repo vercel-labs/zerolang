@@ -1,0 +1,7 @@
+; tar-arm64/padded_blocks (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = size (u32, 0..4294967295) -> x0 = number of 512-byte tar data blocks ((size + 511) >> 9, 0..8388608)
+0000: 02 fc 07 91  ; add x2, x0, #511
+0004: 01 00 80 d2  ; movz x1, #0
+0008: 20 24 42 8b  ; add x0, x1, x2, lsr #9
+000c: 00 5c 40 92  ; and x0, x0, #0xffffff
+0010: c0 03 5f d6  ; ret

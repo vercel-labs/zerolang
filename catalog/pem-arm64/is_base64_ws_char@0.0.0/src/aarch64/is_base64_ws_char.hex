@@ -1,0 +1,27 @@
+; pem-arm64/is_base64_ws_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if valid RFC 7468 PEM body byte ([A-Za-z0-9+/=] or SP/HT/LF/CR), else 0
+0000: 01 00 1b 32  ; orr w1, w0, #0x20
+0004: 21 84 01 51  ; sub w1, w1, #0x61
+0008: 3f 64 00 71  ; cmp w1, #25
+000c: 89 02 00 54  ; b.ls ret1
+0010: 01 c0 00 51  ; sub w1, w0, #0x30
+0014: 3f 24 00 71  ; cmp w1, #9
+0018: 29 02 00 54  ; b.ls ret1
+001c: 1f ac 00 71  ; cmp w0, #0x2b
+0020: e0 01 00 54  ; b.eq ret1
+0024: 1f bc 00 71  ; cmp w0, #0x2f
+0028: a0 01 00 54  ; b.eq ret1
+002c: 1f f4 00 71  ; cmp w0, #0x3d
+0030: 60 01 00 54  ; b.eq ret1
+0034: 1f 80 00 71  ; cmp w0, #0x20
+0038: 20 01 00 54  ; b.eq ret1
+003c: 1f 28 00 71  ; cmp w0, #0x0a
+0040: e0 00 00 54  ; b.eq ret1
+0044: 1f 34 00 71  ; cmp w0, #0x0d
+0048: a0 00 00 54  ; b.eq ret1
+004c: 1f 24 00 71  ; cmp w0, #0x09
+0050: 60 00 00 54  ; b.eq ret1
+0054: 00 00 80 d2  ; movz x0, #0
+0058: c0 03 5f d6  ; ret
+005c: 20 00 80 d2  ; ret1: movz x0, #1
+0060: c0 03 5f d6  ; ret

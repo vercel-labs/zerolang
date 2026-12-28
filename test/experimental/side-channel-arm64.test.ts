@@ -646,7 +646,7 @@ test("AArch64 return-register exemption covers only declared return width and re
     requires: [],
     ensures: [{ op: "lit", sort: "bool", v: true }],
   };
-  const retI32 = [{ reg: "x0", name: "r", kind: "int", width: 32, signed: true, min: -128, max: 127 }];
+  const retI32 = [{ reg: "x0", name: "r", kind: "int", width: 32, signed: true, min: -2147483648, max: 2147483647 }];
 
   // Negative 1: 64-bit mov x0, x1 leaves secret bits in x0[32..63] above declared 32-bit return -> ct-secret-reg-not-erased
   const rWide = checkArm64Direct(

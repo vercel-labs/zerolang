@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul_regfile",
+      "params": {
+        "tf": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "zero_regfile",
+      "params": {
+        "tf": 48
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "symlink_2",
+      "params": {
+        "tf": 50
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "dir_5",
+      "params": {
+        "tf": 53
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "fifo_6",
+      "params": {
+        "tf": 54
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "pax_x",
+      "params": {
+        "tf": 120
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "pax_global_g",
+      "params": {
+        "tf": 103
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "gnu_longname_L",
+      "params": {
+        "tf": 76
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "unknown_7",
+      "params": {
+        "tf": 55
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

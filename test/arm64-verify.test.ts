@@ -1203,6 +1203,24 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     "2068600e c0035fd6", // sadalp v0.2s, v1.4h; ret
     "2068a06e c0035fd6", // uadalp v0.2d, v1.4s; ret
     "2228202e 4068602e 2068a00e c0035fd6", // uaddlp v2.4h, v1.8b; uadalp v0.2s, v2.4h; sadalp v0.1d, v1.2s; ret
+    "20a4082f c0035fd6", // uxtl v0.8h, v1.8b (ushll #0); ret
+    "20a4086f c0035fd6", // uxtl2 v0.8h, v1.16b; ret
+    "20a4100f c0035fd6", // sxtl v0.4s, v1.4h; ret
+    "20a4204f c0035fd6", // sxtl2 v0.2d, v1.4s; ret
+    "20a40b2f c0035fd6", // ushll v0.8h, v1.8b, #3; ret
+    "20a4156f c0035fd6", // ushll2 v0.4s, v1.8h, #5; ret
+    "20a4190f c0035fd6", // sshll v0.4s, v1.4h, #9; ret
+    "20a43f4f c0035fd6", // sshll2 v0.2d, v1.4s, #31; ret
+    "2038212e c0035fd6", // shll v0.8h, v1.8b, #8; ret
+    "2038a16e c0035fd6", // shll2 v0.2d, v1.4s, #32; ret
+    "2000220e c0035fd6", // saddl v0.8h, v1.8b, v2.8b; ret
+    "2000624e c0035fd6", // saddl2 v0.4s, v1.8h, v2.8h; ret
+    "2000a22e c0035fd6", // uaddl v0.2d, v1.2s, v2.2s; ret
+    "2000a26e c0035fd6", // uaddl2 v0.2d, v1.4s, v2.4s; ret
+    "2010220e c0035fd6", // saddw v0.8h, v1.8h, v2.8b; ret
+    "2010624e c0035fd6", // saddw2 v0.4s, v1.4s, v2.8h; ret
+    "2010a22e c0035fd6", // uaddw v0.2d, v1.2d, v2.2s; ret
+    "2010a26e c0035fd6", // uaddw2 v0.2d, v1.2d, v2.4s; ret
   ];
   for (const hex of neonOnlyWords) {
     const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);
@@ -1210,6 +1228,23 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     assert.equal(parseJsonOut(leafRes.stdout).code, "opcode-not-allowed", `leaf-arm64-v1 ${hex}`);
     const neonRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
     assert.equal(neonRes.status, 0, `expected neon-arm64-v1 to accept ${hex}: ${neonRes.stdout}`);
+  }
+
+  // Issue #1294: movz x2, #0, lsl #48 seeds counter loop identically to mov x2, #0; nonzero shift-48 immediates stay unknown.
+  const movZeroLoop = "02 00 80 d2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  const movz48ZeroLoop = "02 00 e0 d2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  const movz48OneLoop = "22 00 e0 d2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  const movz48MaxLoop = "e2 ff ff d2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  const movk48ZeroLoop = "02 00 80 d2 02 00 e0 f2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  const movk48OneLoop = "02 00 80 d2 22 00 e0 f2 81 00 00 b4 42 04 00 91 5f 00 01 eb c3 ff ff 54 c0 03 5f d6";
+  for (const hex of [movZeroLoop, movz48ZeroLoop, movk48ZeroLoop]) {
+    const res = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
+    assert.equal(res.status, 0, `expected verified for ${hex}: ${res.stdout}`);
+    assert.equal(parseJsonOut(res.stdout).code, "verified");
+  }
+  for (const hex of [movz48OneLoop, movz48MaxLoop, movk48OneLoop]) {
+    const res = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
+    assert.equal(res.status, 1, `expected failure for nonzero shift-48 counter seed ${hex}: ${res.stdout}`);
   }
 });
 
@@ -1624,7 +1659,7 @@ test("strict arm64 return bounds measure the length variable the span analysis c
     { reg: "x3", name: "narrow", kind: "int", width: 32, signed: false, min: 0, max: 4 },
   ]);
   contract.abi.returns = [
-    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "narrow" },
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "x3" },
   ];
   const result = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, contract);
   assert.equal(result.code, "return-range-violation");
@@ -1633,7 +1668,7 @@ test("strict arm64 return bounds measure the length variable the span analysis c
   // The same routine bounded by the parameter it actually returns verifies.
   const bounded = neonContract("two_lengths_bounded", bytes, contract.abi.params);
   bounded.abi.returns = [
-    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "wide" },
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "x2" },
   ];
   const verified = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, bounded);
   assert.equal(verified.ok, true, verified.code + ": " + verified.message);

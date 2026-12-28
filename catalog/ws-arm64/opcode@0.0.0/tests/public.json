@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "cont_0",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "op": 0
+      }
+    },
+    {
+      "name": "text_1",
+      "params": {
+        "b0": 129
+      },
+      "returns": {
+        "op": 1
+      }
+    },
+    {
+      "name": "binary_2",
+      "params": {
+        "b0": 2
+      },
+      "returns": {
+        "op": 2
+      }
+    },
+    {
+      "name": "close_8",
+      "params": {
+        "b0": 136
+      },
+      "returns": {
+        "op": 8
+      }
+    },
+    {
+      "name": "pong_10",
+      "params": {
+        "b0": 138
+      },
+      "returns": {
+        "op": 10
+      }
+    },
+    {
+      "name": "reserved_15",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "op": 15
+      }
+    }
+  ]
+}

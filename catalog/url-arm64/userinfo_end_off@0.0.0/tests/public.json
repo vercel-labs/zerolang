@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "auth": ""
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "at_off": -1
+      }
+    },
+    {
+      "name": "user_pass_host",
+      "buffers": {
+        "auth": "757365723a70617373406578616d706c652e636f6d2f70"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "at_off": 9
+      }
+    },
+    {
+      "name": "multiple_at_picks_last",
+      "buffers": {
+        "auth": "75736572406576696c2e636f6d40676f6f642e636f6d2f78"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "at_off": 13
+      }
+    },
+    {
+      "name": "empty_userinfo",
+      "buffers": {
+        "auth": "40686f7374"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "at_off": 0
+      }
+    },
+    {
+      "name": "at_in_path_ignored",
+      "buffers": {
+        "auth": "6578616d706c652e636f6d2f4075736572"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "at_off": -1
+      }
+    },
+    {
+      "name": "at_in_query_ignored",
+      "buffers": {
+        "auth": "6578616d706c652e636f6d3f656d61696c3d614062"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "at_off": -1
+      }
+    },
+    {
+      "name": "at_in_fragment_ignored",
+      "buffers": {
+        "auth": "6578616d706c652e636f6d23614062"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "at_off": -1
+      }
+    },
+    {
+      "name": "plain_host",
+      "buffers": {
+        "auth": "6578616d706c652e636f6d3a38303830"
+      },
+      "params": {
+        "auth": {
+          "buffer": "auth",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "at_off": -1
+      }
+    }
+  ]
+}

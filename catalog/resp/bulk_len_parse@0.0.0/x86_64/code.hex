@@ -1,0 +1,51 @@
+; resp/bulk_len_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = parsed RESP bulk length (0..999999999), -1 for "$-1\r\n" null bulk, or -2 if malformed/incomplete
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 6f          ; jb err
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 24          ; cmp al, 0x24
+000b: 75 68          ; jne err
+000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0011: 3c 2d          ; cmp al, 0x2d
+0013: 75 1d          ; jne parse_pos
+0015: 48 83 fe 05    ; cmp rsi, 5
+0019: 72 5a          ; jb err
+001b: 8b 07          ; mov eax, dword ptr [rdi]
+001d: 3d 24 2d 31 0d ; cmp eax, 0x0d312d24
+0022: 75 51          ; jne err
+0024: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0028: 3c 0a          ; cmp al, 0x0a
+002a: 75 49          ; jne err
+002c: 31 c0          ; xor eax, eax
+002e: 48 ff c8       ; dec rax
+0031: c3             ; ret
+0032: 31 c9          ; parse_pos: xor ecx, ecx
+0034: ff c1          ; inc ecx
+0036: 31 d2          ; xor edx, edx
+0038: 48 39 f1       ; loop: cmp rcx, rsi
+003b: 73 38          ; jae err
+003d: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0041: 83 e8 30       ; sub eax, 0x30
+0044: 3c 09          ; cmp al, 9
+0046: 77 10          ; ja chk_crlf
+0048: 48 83 f9 0a    ; cmp rcx, 10
+004c: 73 27          ; jae err
+004e: 6b d2 0a       ; imul edx, edx, 10
+0051: 01 c2          ; add edx, eax
+0053: 48 ff c1       ; inc rcx
+0056: eb e0          ; jmp loop
+0058: 48 83 f9 01    ; chk_crlf: cmp rcx, 1
+005c: 74 17          ; je err
+005e: 3c dd          ; cmp al, 0xdd
+0060: 75 13          ; jne err
+0062: 48 ff c1       ; inc rcx
+0065: 48 39 f1       ; cmp rcx, rsi
+0068: 73 0b          ; jae err
+006a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+006e: 3c 0a          ; cmp al, 0x0a
+0070: 75 03          ; jne err
+0072: 89 d0          ; mov eax, edx
+0074: c3             ; ret
+0075: 31 c0          ; err: xor eax, eax
+0077: 48 83 e8 02    ; sub rax, 2
+007b: c3             ; ret

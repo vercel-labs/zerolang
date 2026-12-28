@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "plen": 0
+      }
+    },
+    {
+      "name": "spread_3",
+      "buffers": {
+        "buf": "2e2e2e6f6e2055736572"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "plen": 3
+      }
+    },
+    {
+      "name": "two_dots_0",
+      "buffers": {
+        "buf": "2e2e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "plen": 0
+      }
+    },
+    {
+      "name": "bang",
+      "buffers": {
+        "buf": "21"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "dollar",
+      "buffers": {
+        "buf": "246964"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "at_directive",
+      "buffers": {
+        "buf": "40736b6970"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "lbrace",
+      "buffers": {
+        "buf": "7b206964207d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "pipe_union",
+      "buffers": {
+        "buf": "7c2042"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "rbrace",
+      "buffers": {
+        "buf": "7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "lparen",
+      "buffers": {
+        "buf": "28783a203129"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "colon",
+      "buffers": {
+        "buf": "3a20496e74"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "ident_0",
+      "buffers": {
+        "buf": "7175657279"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 0
+      }
+    }
+  ]
+}

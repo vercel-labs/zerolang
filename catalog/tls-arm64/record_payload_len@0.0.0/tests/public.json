@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_4",
+      "buffers": {
+        "buf": "16030300"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "plen": -1
+      }
+    },
+    {
+      "name": "handshake_tls12_512",
+      "buffers": {
+        "buf": "1603030200"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 512
+      }
+    },
+    {
+      "name": "appdata_zero_len",
+      "buffers": {
+        "buf": "1703030000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 0
+      }
+    },
+    {
+      "name": "max_18432",
+      "buffers": {
+        "buf": "1703034800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": 18432
+      }
+    },
+    {
+      "name": "over_max_18433",
+      "buffers": {
+        "buf": "1703034801"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": -1
+      }
+    },
+    {
+      "name": "bad_type_19",
+      "buffers": {
+        "buf": "1303030010"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": -1
+      }
+    },
+    {
+      "name": "bad_version_0305",
+      "buffers": {
+        "buf": "1603050010"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "plen": -1
+      }
+    }
+  ]
+}

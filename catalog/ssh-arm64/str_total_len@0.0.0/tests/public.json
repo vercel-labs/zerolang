@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "total": -1
+      }
+    },
+    {
+      "name": "empty_str",
+      "buffers": {
+        "buf": "00000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "total": 4
+      }
+    },
+    {
+      "name": "ssh_rsa_7",
+      "buffers": {
+        "buf": "000000077373682d727361"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "total": 11
+      }
+    },
+    {
+      "name": "max_signed_u31",
+      "buffers": {
+        "buf": "7fffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "total": 2147483651
+      }
+    },
+    {
+      "name": "bit31_set_rejected",
+      "buffers": {
+        "buf": "80000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "total": -1
+      }
+    }
+  ]
+}

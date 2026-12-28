@@ -1,0 +1,24 @@
+; b58/encode_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = val (0..57) -> rax = Bitcoin Base58 ASCII character byte (0x31..0x7a)
+0000: 83 ff 08 ; cmp edi, 8
+0003: 77 04    ; ja g1
+0005: 8d 47 31 ; lea eax, [rdi + 0x31]
+0008: c3       ; ret
+0009: 83 ff 10 ; g1: cmp edi, 16
+000c: 77 04    ; ja g2
+000e: 8d 47 38 ; lea eax, [rdi + 0x38]
+0011: c3       ; ret
+0012: 83 ff 15 ; g2: cmp edi, 21
+0015: 77 04    ; ja g3
+0017: 8d 47 39 ; lea eax, [rdi + 0x39]
+001a: c3       ; ret
+001b: 83 ff 20 ; g3: cmp edi, 32
+001e: 77 04    ; ja g4
+0020: 8d 47 3a ; lea eax, [rdi + 0x3a]
+0023: c3       ; ret
+0024: 83 ff 2b ; g4: cmp edi, 43
+0027: 77 04    ; ja g5
+0029: 8d 47 40 ; lea eax, [rdi + 0x40]
+002c: c3       ; ret
+002d: 8d 47 41 ; g5: lea eax, [rdi + 0x41]
+0030: c3       ; ret

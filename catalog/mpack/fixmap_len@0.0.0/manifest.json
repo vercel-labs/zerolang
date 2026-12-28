@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "mpack/fixmap_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:3ccfac01d1e60d7029b39a2d0bad90429adf6f9c899277f4012bdd62d0d39dda",
+    "intent.md": "sha256:ff3f36eb0beca4061a8ead7811a84c3cbcca0c33196cc6ef8a7748b0e626af11",
+    "tests/public.json": "sha256:3edc5c75388faf94cc4bd91f4caa11ef279846d789d4b9ce5d33ab02c4c8ad0e",
+    "x86_64/code.hex": "sha256:64a829eea0d964efaad9f07dc30b9795fafe2745dff3f116229f8e56db173181",
+    "x86_64/convention.md": "sha256:2f247b9ff0c818dcb13eadf602071358b0ad61efac40b6f4cd6fef407fc6143b",
+    "x86_64/proof-card.md": "sha256:6eee51b5e193fb0abc937274bdd63f88068656ca73676b03b890f1d83ed3bc4d"
+  },
+  "bundle_digest": "sha256:2be80862d4315f1a5543e3224207cd7b54aa44e3b34121b93d41b019ba6280ff",
+  "tests_digest": "sha256:a75f350715d7b8289f3358f38f208144ab3e2719a9d1085dcb2eb240ab7db6e1"
+}

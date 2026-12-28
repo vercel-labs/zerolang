@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pcap/linktype_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:13452678fdc99965c2d5508aa34225773e44680d8c4101ec58a7aacfcd07e629",
+    "intent.md": "sha256:130b15a7bf2970facf78c4607b34cf7abe6db313c3c34c54d9498c42a0d64a97",
+    "tests/public.json": "sha256:8fb4c6d3dcc794e27fe7a7c10479913d615f2f279ab379bd6108e0825cbfadca",
+    "x86_64/code.hex": "sha256:47f7cdd40b7f218571d667dff0cff9836ba48dac1ad34e6d81d10538fad45a72",
+    "x86_64/convention.md": "sha256:cd34ea3a8b7a466f114c13bde3d50678c8672e1bfff0fe05f1206f662cad1991",
+    "x86_64/proof-card.md": "sha256:c244a1e0ace98da1b00b36fe8a286168cc6b208b17883d52d72f9adb00ffa0c1"
+  },
+  "bundle_digest": "sha256:9c37825728b678c0ee09e18e7c6949fb9600d25c2a6ad92a22914c2025ab6a8f",
+  "tests_digest": "sha256:5dd76ef57529a5da286739ef065d646921ee83d1d27862d53fd8707397190f52"
+}

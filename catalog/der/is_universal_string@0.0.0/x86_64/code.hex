@@ -1,0 +1,16 @@
+; der/is_universal_string (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (0..255) -> rax = 1 if primitive Universal ASN.1 string tag (UTF8String 0x0c, Numeric 0x12, Printable 0x13, IA5 0x16, BMP 0x1e), else 0
+0000: 83 ff 0c       ; cmp edi, 0x0c
+0003: 74 17          ; je ret1
+0005: 83 ff 12       ; cmp edi, 0x12
+0008: 74 12          ; je ret1
+000a: 83 ff 13       ; cmp edi, 0x13
+000d: 74 0d          ; je ret1
+000f: 83 ff 16       ; cmp edi, 0x16
+0012: 74 08          ; je ret1
+0014: 83 ff 1e       ; cmp edi, 0x1e
+0017: 74 03          ; je ret1
+0019: 31 c0          ; xor eax, eax
+001b: c3             ; ret
+001c: b8 01 00 00 00 ; ret1: mov eax, 1
+0021: c3             ; ret

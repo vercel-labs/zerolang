@@ -1,0 +1,18 @@
+; resp/is_aggregate (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = 1 if RESP2/RESP3 length-prefixed aggregate/bulk prefix ('$', '*', '%', '~', '!', '=', '>'), else 0
+0000: 8d 47 dc       ; lea eax, [rdi - 0x24]
+0003: 83 f8 01       ; cmp eax, 1
+0006: 76 1a          ; jbe ret1
+0008: 8d 47 c3       ; lea eax, [rdi - 0x3d]
+000b: 83 f8 01       ; cmp eax, 1
+000e: 76 12          ; jbe ret1
+0010: 83 ff 21       ; cmp edi, 0x21
+0013: 74 0d          ; je ret1
+0015: 83 ff 2a       ; cmp edi, 0x2a
+0018: 74 08          ; je ret1
+001a: 83 ff 7e       ; cmp edi, 0x7e
+001d: 74 03          ; je ret1
+001f: 31 c0          ; xor eax, eax
+0021: c3             ; ret
+0022: b8 01 00 00 00 ; ret1: mov eax, 1
+0027: c3             ; ret

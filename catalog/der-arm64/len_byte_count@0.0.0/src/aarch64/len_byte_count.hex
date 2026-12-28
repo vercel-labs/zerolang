@@ -1,0 +1,27 @@
+; der-arm64/len_byte_count (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte count (1..5) of canonical X.690 §10.1 DER length field at buf (0..4-byte long form), or 0 if invalid/non-minimal/truncated
+0000: e1 02 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 5f fc 01 71  ; cmp w2, #0x7f
+000c: 68 00 00 54  ; b.hi long_form
+0010: 20 00 80 d2  ; movz x0, #1
+0014: c0 03 5f d6  ; ret
+0018: 42 04 02 51  ; long_form: sub w2, w2, #0x81
+001c: 5f 0c 00 71  ; cmp w2, #3
+0020: e8 01 00 54  ; b.hi ret0
+0024: 43 08 00 91  ; add x3, x2, #2
+0028: 7f 00 01 eb  ; cmp x3, x1
+002c: 88 01 00 54  ; b.hi ret0
+0030: 3f 08 00 f1  ; cmp x1, #2
+0034: 43 01 00 54  ; b.lo ret0
+0038: 04 04 40 39  ; ldrb w4, [x0, #1]
+003c: 9f 00 00 71  ; cmp w4, #0
+0040: e0 00 00 54  ; b.eq ret0
+0044: 7f 08 00 f1  ; cmp x3, #2
+0048: 61 00 00 54  ; b.ne ok
+004c: 9f fc 01 71  ; cmp w4, #0x7f
+0050: 69 00 00 54  ; b.ls ret0
+0054: e0 03 03 aa  ; ok: mov x0, x3
+0058: c0 03 5f d6  ; ret
+005c: 00 00 80 d2  ; ret0: movz x0, #0
+0060: c0 03 5f d6  ; ret

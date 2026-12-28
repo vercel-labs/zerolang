@@ -1,0 +1,31 @@
+; sql-arm64/ident_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if non-empty unquoted SQL identifier ([A-Za-z_][A-Za-z0-9_$]*), else 0
+0000: 61 03 00 b4  ; cbz x1, fail
+0004: 03 00 40 39  ; ldrb w3, [x0, #0]
+0008: 64 00 1b 32  ; orr w4, w3, #0x20
+000c: 84 84 01 51  ; sub w4, w4, #0x61
+0010: 9f 64 00 71  ; cmp w4, #25
+0014: 69 00 00 54  ; b.ls start_ok
+0018: 7f 7c 01 71  ; cmp w3, #0x5f
+001c: 81 02 00 54  ; b.ne fail
+0020: 22 00 80 d2  ; start_ok: movz x2, #1
+0024: 5f 00 01 eb  ; loop: cmp x2, x1
+0028: e2 01 00 54  ; b.hs ok
+002c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0030: 64 00 1b 32  ; orr w4, w3, #0x20
+0034: 84 84 01 51  ; sub w4, w4, #0x61
+0038: 9f 64 00 71  ; cmp w4, #25
+003c: 09 01 00 54  ; b.ls next
+0040: 64 c0 00 51  ; sub w4, w3, #0x30
+0044: 9f 24 00 71  ; cmp w4, #9
+0048: a9 00 00 54  ; b.ls next
+004c: 7f 7c 01 71  ; cmp w3, #0x5f
+0050: 60 00 00 54  ; b.eq next
+0054: 7f 90 00 71  ; cmp w3, #0x24
+0058: a1 00 00 54  ; b.ne fail
+005c: 42 04 00 91  ; next: add x2, x2, #1
+0060: f1 ff ff 17  ; b loop
+0064: 20 00 80 d2  ; ok: movz x0, #1
+0068: c0 03 5f d6  ; ret
+006c: 00 00 80 d2  ; fail: movz x0, #0
+0070: c0 03 5f d6  ; ret

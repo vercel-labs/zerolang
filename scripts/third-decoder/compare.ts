@@ -85,7 +85,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     insn.opClass === "nop" ||
     insn.opClass === "ret" ||
     insn.opClass === "flags" ||
-    insn.opClass === "string"
+    insn.opClass === "string" ||
+    insn.opClass === "leave" ||
+    insn.opClass === "cbw"
   ) {
     return [];
   }
@@ -147,6 +149,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
         out.push(registerOperand(insn.srcReg2, insn.srcWidth));
       } else if (insn.memAccess.length > 0) {
         out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      }
+      if ((insn.opName === "vblendvps" || insn.opName === "vblendvpd") && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+        out.push(registerOperand(insn.ctrlReg, insn.opWidth));
       }
     } else {
       // The r/m operand takes the place after the destination: it is the memory source of

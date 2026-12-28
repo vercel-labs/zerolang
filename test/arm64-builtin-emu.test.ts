@@ -654,6 +654,53 @@ test("scalar ALU, bitfields, multiply/divide, and FP/NEON instructions execute a
   assert.equal(rNeon.status, 0, rNeon.stdout + rNeon.stderr);
   assert.equal((JSON.parse(rNeon.stdout) as { resultDec: string }).resultDec, "80");
 
+  // NEON widening ops: load 16 bytes from [x0] into v1, test uxtl/uxtl2/sxtl/ushll/sshll/shll/uaddl/saddl/uaddw/saddw
+  // Input bytes (16 bytes): [0xff, 0x01, 0x80, 0x02, 0x03, 0x04, 0x05, 0x06,  0xfe, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70]
+  //   ldr   q1, [x0]               -> 01 00 c0 3d
+  //   uxtl  v2.8h, v1.8b           -> 22 a4 08 2f  (lane 0 = 0x00ff = 255)
+  //   sxtl  v3.8h, v1.8b           -> 23 a4 08 0f  (lane 0 = 0xffff = -1)
+  //   uaddw2 v2.8h, v2.8h, v1.16b  -> 42 10 21 6e  (lane 0 = 255 + 0xfe = 509 = 0x01fd)
+  //   saddw v2.8h, v2.8h, v1.8b    -> 42 10 21 0e  (lane 0 = 509 + (-1) = 508)
+  //   shll  v4.4s, v2.4h, #16      -> 44 38 61 2e  (lane 0 = 508 << 16 = 0x01fc0000)
+  //   ushr  v4.4s, v4.4s, #16      -> 84 04 30 6f  (lane 0 = 508)
+  //   uaddl v5.2d, v4.2s, v4.2s    -> 85 00 a4 2e  (lane 0 = 1016)
+  //   sshll v6.4s, v3.4h, #2       -> 66 a4 12 0f  (lane 0 = (-1) << 2 = -4)
+  //   saddw v5.2d, v5.2d, v6.2s    -> a5 10 a6 0e  (lane 0 = 1016 + (-4) = 1012)
+  //   umov  x0, v5.d[0]            -> a0 3c 08 4e
+  //   ret                          -> c0 03 5f d6
+  const widenHex =
+    "0100c03d 22a4082f 23a4080f 4210216e 4210210e 4438612e 8404306f 8500a42e 66a4120f a510a60e a03c084e c0035fd6";
+  const rWiden = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(widenHex),
+    "--stdin-hex", "ff01800203040506fe10203040506070",
+    "--json",
+  ]);
+  assert.equal(rWiden.status, 0, rWiden.stdout + rWiden.stderr);
+  assert.equal((JSON.parse(rWiden.stdout) as { resultDec: string }).resultDec, "1012");
+
+  // Verified movz x2, #0, lsl #48 counter loop executes and returns x1 (10)
+  //   movz x2, #0, lsl #48         -> 02 00 e0 d2
+  //   cbz  x1, +16                 -> 81 00 00 b4
+  //   add  x2, x2, #1              -> 42 04 00 91
+  //   cmp  x2, x1                  -> 5f 00 01 eb
+  //   b.lo -8                      -> c3 ff ff 54
+  //   mov  x0, x2                  -> e0 03 02 aa
+  //   ret                          -> c0 03 5f d6
+  const movz48Hex = "0200e0d2 810000b4 42040091 5f0001eb c3ffff54 e00302aa c0035fd6";
+  const rMovz48 = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--profile", "zerolang-neon-arm64-v1",
+    "--code-hex", compactHex(movz48Hex),
+    "--stdin-hex", "00010203040506070809",
+    "--json",
+  ]);
+  assert.equal(rMovz48.status, 0, rMovz48.stdout + rMovz48.stderr);
+  assert.equal((JSON.parse(rMovz48.stdout) as { resultDec: string }).resultDec, "10");
+
   // Unused DATA_VA sanity check to keep import used cleanly
   assert.equal(DATA_VA, 0x402000);
 });

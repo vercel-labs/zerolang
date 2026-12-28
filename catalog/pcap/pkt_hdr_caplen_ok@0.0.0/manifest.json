@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "pcap/pkt_hdr_caplen_ok",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5e275842eea21f6501bf35ffe35641f960e4e8ea57ea9c88f52b6ebbf1c1767a",
+    "intent.md": "sha256:4f6a78ccce47b456aee960bffd7ae8e817d3bc24caf12a40c4e012b63bb0d135",
+    "tests/public.json": "sha256:6ced9355a88ccc55aa596c4940de7192059d522a869508c98026adf47b9e50d0",
+    "x86_64/code.hex": "sha256:c908dcebe32c395673f856b8532a41148005dd7d55e4d02ebbcfdd003fdd0c4c",
+    "x86_64/convention.md": "sha256:828ae001fe2ebcf5b34357fa1d5bfc26619a0cd7cb493e0096f29345ff263797",
+    "x86_64/proof-card.md": "sha256:95783265e35bf35ea4dda7207889f43c811779b07fda653f308cfe55619467a9"
+  },
+  "bundle_digest": "sha256:9e6189c81e48ac177c71f9da3fd2e9859bb33f98fdddec6d715e764d01c04fa4",
+  "tests_digest": "sha256:eb805e9742406f4d08d4ce33afdfb3e919d72d30a04a6f96ae5665eea37a4169"
+}

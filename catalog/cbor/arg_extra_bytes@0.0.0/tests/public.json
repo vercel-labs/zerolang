@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "inline_0",
+      "params": {
+        "ib": 23
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "u8_1",
+      "params": {
+        "ib": 24
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "u16_2",
+      "params": {
+        "ib": 57
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "u32_4",
+      "params": {
+        "ib": 250
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "u64_8",
+      "params": {
+        "ib": 251
+      },
+      "returns": {
+        "extra": 8
+      }
+    },
+    {
+      "name": "reserved_28_err",
+      "params": {
+        "ib": 28
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "reserved_30_err",
+      "params": {
+        "ib": 254
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "indef_uint_err",
+      "params": {
+        "ib": 31
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "indef_nint_err",
+      "params": {
+        "ib": 63
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "indef_tag_err",
+      "params": {
+        "ib": 223
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "indef_array_0",
+      "params": {
+        "ib": 159
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "break_ff_0",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "extra": 0
+      }
+    }
+  ]
+}

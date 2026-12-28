@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "resp-arm64/crlf_off",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fdb4015f4cc15fa2a37208a7231dd058e1ae6b7193192064d4d5caa49531af8f",
+    "aarch64/proof-card.md": "sha256:e0a84942dab53ea8c2a031ee0e737c889a43a8993f28dffb4613d245c5cb4f67",
+    "contract.json": "sha256:d5023852279ca3c90915519f3977c4f28e21cf79ca31d7c1b58d1794f7ab6de0",
+    "intent.md": "sha256:52d82102c4b7ac04497dc29d7afa6b9fa9b9f57d520e6e852c97fd3946a5f19e",
+    "src/aarch64/crlf_off.hex": "sha256:16c6849bde602d1965cc6d85b48bafc1937e0856e63867386306aa18cb74ecae",
+    "tests/public.json": "sha256:7bfd8bfc94620d85c92211d1016cb0d2415466f0cbe17c0be120b9b50c1b322e"
+  },
+  "bundle_digest": "sha256:49c151c1c08019f69cbba0bc32e0be94cb3a41edd6baddad54f145560cb6861f",
+  "tests_digest": "sha256:7f68bfbf5fc3681fa7cf42513d69e0e10dfddc24b7b7d5e7825557a23c7518ab"
+}

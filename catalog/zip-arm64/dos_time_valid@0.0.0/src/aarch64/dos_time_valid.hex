@@ -1,0 +1,17 @@
+; zip-arm64/dos_time_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = t (0..65535) -> x0 = 1 if valid MS-DOS packed 16-bit time (h=0..23, m=0..59, s/2=0..29), else 0
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 22 2c 40 0b  ; add w2, w1, w0, lsr #11
+0008: 5f 5c 00 71  ; cmp w2, #23
+000c: 48 01 00 54  ; b.hi ret0
+0010: 22 14 40 0b  ; add w2, w1, w0, lsr #5
+0014: 42 14 00 12  ; and w2, w2, #63
+0018: 5f ec 00 71  ; cmp w2, #59
+001c: c8 00 00 54  ; b.hi ret0
+0020: 02 10 00 12  ; and w2, w0, #31
+0024: 5f 74 00 71  ; cmp w2, #29
+0028: 68 00 00 54  ; b.hi ret0
+002c: 20 00 80 d2  ; movz x0, #1
+0030: c0 03 5f d6  ; ret
+0034: 00 00 80 d2  ; ret0: movz x0, #0
+0038: c0 03 5f d6  ; ret

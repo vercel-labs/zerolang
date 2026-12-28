@@ -1,0 +1,21 @@
+; csv/formula_risk (linux-x86_64, zerolang-leaf-v1)
+; rdi = field, rsi = len -> rax = 1 if non-empty field starts with OWASP CSV formula trigger ('=', '+', '-', '@', HTAB, CR), else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 21          ; jz ret_zero
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 83 f8 3d       ; cmp eax, 0x3d
+000b: 74 1c          ; je ret_one
+000d: 83 f8 2b       ; cmp eax, 0x2b
+0010: 74 17          ; je ret_one
+0012: 83 f8 2d       ; cmp eax, 0x2d
+0015: 74 12          ; je ret_one
+0017: 83 f8 40       ; cmp eax, 0x40
+001a: 74 0d          ; je ret_one
+001c: 83 f8 09       ; cmp eax, 0x09
+001f: 74 08          ; je ret_one
+0021: 83 f8 0d       ; cmp eax, 0x0d
+0024: 74 03          ; je ret_one
+0026: 31 c0          ; ret_zero: xor eax, eax
+0028: c3             ; ret
+0029: b8 01 00 00 00 ; ret_one: mov eax, 1
+002e: c3             ; ret

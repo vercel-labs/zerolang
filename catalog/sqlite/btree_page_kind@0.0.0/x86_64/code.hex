@@ -1,0 +1,21 @@
+; sqlite/btree_page_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = pt (0..255) -> rax = SQLite 3 §1.6 B-tree page class: 1=interior index (0x02), 2=interior table (0x05), 3=leaf index (0x0a), 4=leaf table (0x0d), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 02 ; cmp edi, 2
+0005: 74 12    ; je ret1
+0007: 83 ff 05 ; cmp edi, 5
+000a: 74 11    ; je ret2
+000c: 83 ff 0a ; cmp edi, 10
+000f: 74 10    ; je ret3
+0011: 83 ff 0d ; cmp edi, 13
+0014: 74 0f    ; je ret4
+0016: 31 c0    ; ret0: xor eax, eax
+0018: c3       ; ret
+0019: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+001c: c3       ; ret
+001d: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+0020: c3       ; ret
+0021: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0024: c3       ; ret
+0025: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0028: c3       ; ret

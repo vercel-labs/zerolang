@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "cont_0",
+      "params": {
+        "op": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "binary_2",
+      "params": {
+        "op": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "res_3_no",
+      "params": {
+        "op": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "res_7_no",
+      "params": {
+        "op": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "close_8",
+      "params": {
+        "op": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "pong_10",
+      "params": {
+        "op": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "res_11_no",
+      "params": {
+        "op": 11
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "res_15_no",
+      "params": {
+        "op": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

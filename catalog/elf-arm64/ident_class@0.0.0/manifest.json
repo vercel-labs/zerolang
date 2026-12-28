@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "elf-arm64/ident_class",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9371387433552e88f2a0b49e0c63260e86062d8e99c91547a04774db0121bdd1",
+    "aarch64/proof-card.md": "sha256:3386711e959b0ba68438d8dfb49fa9e92cb9c107a09f6ec6082fc85ee8d8a601",
+    "contract.json": "sha256:6ca0d1893c0c89cca2cfd7eec0831795c01ff39f653de3636e474d04c5c54d00",
+    "intent.md": "sha256:e79fcc908ecaee0659a9a60d11b183d69a1aa706d8764ac6586d7a5035687dc9",
+    "src/aarch64/ident_class.hex": "sha256:848fe5c31d2fda019ef4fa2160ab6c157f046e2def9906fb56efe01fa3c5600e",
+    "tests/public.json": "sha256:da66addaadaec101bf9d72aaaba662a986caaa137252d9910fdbb632f9368e3b"
+  },
+  "bundle_digest": "sha256:7bdaadc588f0c1147c3763385e21503ad05b4568e8d0ad5f6248d2da615ef8aa",
+  "tests_digest": "sha256:1520a92fa03f0e36746374d594c56814a87ee756449e6e36b1deaa2c0fee0fe4"
+}

@@ -324,9 +324,9 @@ export const HISTORIC_FIXES: readonly HistoricFixPatch[] = [
     description: "integer return check skips `max_param` postcondition",
     file: "src/verify/contract-check.ts",
     find: `    if (ret.max_param !== undefined) {
-      const paramReg = paramRegFor(contract, ret.max_param);`,
+      const paramReg = resolveParamReg(contract, ret.max_param, "int");`,
     replace: `    if (false && ret.max_param !== undefined) {
-      const paramReg = paramRegFor(contract, ret.max_param);`,
+      const paramReg = resolveParamReg(contract, ret.max_param, "int");`,
   },
   {
     id: "595-ptr-alias-ambiguous-multibase",

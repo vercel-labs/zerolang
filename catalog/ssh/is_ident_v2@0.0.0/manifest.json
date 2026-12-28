@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ssh/is_ident_v2",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b9932d539bcd0be47ba255d10f179c72de22873eb12dd5d4a18ed5759e8a0994",
+    "intent.md": "sha256:fce8d3e1794de3f09705e557911ae256813b4e1bda00bcc317a5d76f4877bd5a",
+    "tests/public.json": "sha256:506e4421f269612a7e8239d9a62facf9d4454bbb7fde8defe8fe47c7772606da",
+    "x86_64/code.hex": "sha256:490abfeb55f23188dc8528f8fb1854e35bbb6b32a3956700d7e038f4dd23e2ce",
+    "x86_64/convention.md": "sha256:0abf7ac232d6b687633caa408e41f639010c1405b04ceb3ca7309657a7c04f38",
+    "x86_64/proof-card.md": "sha256:a644be7639ce8d84d5fe4f7fba22f1b0539a1620b557381c46d36f781b1e12c9"
+  },
+  "bundle_digest": "sha256:b664c94efeb40bebe8034f63e38067cb0227f90c0a8c72bdc5d0220c47e88f52",
+  "tests_digest": "sha256:5e881bdad0aa840bbdc12cb78bf9ae6d06cb59f27834a5c3e420dc7a313038f2"
+}

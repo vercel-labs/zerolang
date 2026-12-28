@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_A",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "lower_z",
+      "params": {
+        "ch": 122
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "digit_5",
+      "params": {
+        "ch": 53
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dot",
+      "params": {
+        "ch": 46
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "underscore",
+      "params": {
+        "ch": 95
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "slash_no",
+      "params": {
+        "ch": 47
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "percent_no",
+      "params": {
+        "ch": 37
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_no",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

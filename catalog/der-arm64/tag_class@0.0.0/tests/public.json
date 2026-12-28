@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "universal_seq",
+      "params": {
+        "tag": 48
+      },
+      "returns": {
+        "cls": 0
+      }
+    },
+    {
+      "name": "application",
+      "params": {
+        "tag": 97
+      },
+      "returns": {
+        "cls": 1
+      }
+    },
+    {
+      "name": "context_a0",
+      "params": {
+        "tag": 160
+      },
+      "returns": {
+        "cls": 2
+      }
+    },
+    {
+      "name": "private_ff",
+      "params": {
+        "tag": 255
+      },
+      "returns": {
+        "cls": 3
+      }
+    }
+  ]
+}

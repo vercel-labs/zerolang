@@ -1,0 +1,44 @@
+; mqtt/rem_len_decode (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = canonical minimal MQTT v5.0 §1.5.5 Variable Byte Integer (0..268435455), or -1 if truncated, overlong, or >4 bytes
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 62          ; jz fail
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 80          ; cmp al, 0x80
+000a: 72 55          ; jb done
+000c: 83 e0 7f       ; and eax, 0x7f
+000f: 48 83 fe 02    ; cmp rsi, 2
+0013: 72 52          ; jb fail
+0015: 0f b6 57 01    ; movzx edx, byte ptr [rdi + 1]
+0019: 85 d2          ; test edx, edx
+001b: 74 4a          ; jz fail
+001d: 89 d1          ; mov ecx, edx
+001f: 83 e1 7f       ; and ecx, 0x7f
+0022: c1 e1 07       ; shl ecx, 7
+0025: 09 c8          ; or eax, ecx
+0027: 80 fa 80       ; cmp dl, 0x80
+002a: 72 35          ; jb done
+002c: 48 83 fe 03    ; cmp rsi, 3
+0030: 72 35          ; jb fail
+0032: 0f b6 57 02    ; movzx edx, byte ptr [rdi + 2]
+0036: 85 d2          ; test edx, edx
+0038: 74 2d          ; jz fail
+003a: 89 d1          ; mov ecx, edx
+003c: 83 e1 7f       ; and ecx, 0x7f
+003f: c1 e1 0e       ; shl ecx, 14
+0042: 09 c8          ; or eax, ecx
+0044: 80 fa 80       ; cmp dl, 0x80
+0047: 72 18          ; jb done
+0049: 48 83 fe 04    ; cmp rsi, 4
+004d: 72 18          ; jb fail
+004f: 0f b6 57 03    ; movzx edx, byte ptr [rdi + 3]
+0053: 85 d2          ; test edx, edx
+0055: 74 10          ; jz fail
+0057: 80 fa 80       ; cmp dl, 0x80
+005a: 73 0b          ; jae fail
+005c: c1 e2 15       ; shl edx, 21
+005f: 09 d0          ; or eax, edx
+0061: 25 ff ff ff 0f ; done: and eax, 0x0fffffff
+0066: c3             ; ret
+0067: 31 c0          ; fail: xor eax, eax
+0069: 48 ff c8       ; dec rax
+006c: c3             ; ret

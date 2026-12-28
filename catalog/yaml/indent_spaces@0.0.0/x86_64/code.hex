@@ -1,0 +1,15 @@
+; yaml/indent_spaces (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = count of leading SP (0x20) indentation bytes, or -1 if leading HTAB (0x09) encountered
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 13                ; jae done
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 20             ; cmp ecx, 0x20
+000e: 75 05                ; jne chk_tab
+0010: 48 ff c0             ; inc rax
+0013: eb ed                ; jmp loop
+0015: 83 f9 09             ; chk_tab: cmp ecx, 0x09
+0018: 74 01                ; je fail
+001a: c3                   ; done: ret
+001b: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0022: c3                   ; ret

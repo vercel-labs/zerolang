@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pb-arm64/wire_fixed_size",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:fd24eaaac7856c7c808121e73434e67403d9b044cf1f8d4dfd6dc2c21bf00ee5",
+    "aarch64/proof-card.md": "sha256:0ef0746d2d09d671407d0e69aacce89d4f3701e62c9d14ffb113dd5d56524d9c",
+    "contract.json": "sha256:4eb6777e0ecd1f8235ee7b251382cd31375b1cfd66276c212890d912823fc529",
+    "intent.md": "sha256:0aa0730523ee61af6a45290c9f79ca1344a5dee76766e60d4f5ad4f9ecd6c769",
+    "src/aarch64/wire_fixed_size.hex": "sha256:36c986353857baa58d27b57799005a562e981e42d53db92f09f0ad7cbbcf1a65",
+    "tests/public.json": "sha256:e1d9297a5ddce01da7900af925635cf99ec70fab05829823081fd01e087275be"
+  },
+  "bundle_digest": "sha256:3c60efca1f9d6172263961368cd48ad5049ce3d6eca304259e9a383237fa3d7a",
+  "tests_digest": "sha256:cb50b1e0f3ec09b2def852ed2ab98281d75c171cc17b5a28f77747a22f80376f"
+}

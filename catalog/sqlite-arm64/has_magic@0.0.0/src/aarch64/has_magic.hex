@@ -1,0 +1,28 @@
+; sqlite-arm64/has_magic (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 100 and buf[0..16] == "SQLite format 3\0", else 0
+0000: 3f 90 01 f1  ; cmp x1, #100
+0004: e3 02 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 63 2a 8a 52  ; movz w3, #0x5153
+0010: 83 29 ad 72  ; movk w3, #0x694c, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 41 02 00 54  ; b.ne ret0
+001c: 02 04 40 b9  ; ldr w2, [x0, #4]
+0020: 83 ae 8c 52  ; movz w3, #0x6574
+0024: 03 c4 ac 72  ; movk w3, #0x6620, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: a1 01 00 54  ; b.ne ret0
+0030: 02 08 40 b9  ; ldr w2, [x0, #8]
+0034: e3 4d 8e 52  ; movz w3, #0x726f
+0038: a3 2d ac 72  ; movk w3, #0x616d, lsl #16
+003c: 5f 00 03 6b  ; cmp w2, w3
+0040: 01 01 00 54  ; b.ne ret0
+0044: 02 0c 40 b9  ; ldr w2, [x0, #12]
+0048: 83 0e 84 52  ; movz w3, #0x2074
+004c: 63 06 a0 72  ; movk w3, #0x0033, lsl #16
+0050: 5f 00 03 6b  ; cmp w2, w3
+0054: 61 00 00 54  ; b.ne ret0
+0058: 20 00 80 d2  ; movz x0, #1
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 d2  ; ret0: movz x0, #0
+0064: c0 03 5f d6  ; ret

@@ -1,0 +1,16 @@
+; der-arm64/is_universal_string (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (0..255) -> x0 = 1 if primitive Universal ASN.1 string tag (UTF8String 0x0c, Numeric 0x12, Printable 0x13, IA5 0x16, BMP 0x1e), else 0
+0000: 1f 30 00 71  ; cmp w0, #0x0c
+0004: 60 01 00 54  ; b.eq ret1
+0008: 1f 48 00 71  ; cmp w0, #0x12
+000c: 20 01 00 54  ; b.eq ret1
+0010: 1f 4c 00 71  ; cmp w0, #0x13
+0014: e0 00 00 54  ; b.eq ret1
+0018: 1f 58 00 71  ; cmp w0, #0x16
+001c: a0 00 00 54  ; b.eq ret1
+0020: 1f 78 00 71  ; cmp w0, #0x1e
+0024: 60 00 00 54  ; b.eq ret1
+0028: 00 00 80 d2  ; movz x0, #0
+002c: c0 03 5f d6  ; ret
+0030: 20 00 80 d2  ; ret1: movz x0, #1
+0034: c0 03 5f d6  ; ret

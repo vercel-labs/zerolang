@@ -114,6 +114,7 @@ type Rex = {
   csSeg?: boolean;
   segPrefix?: "fs" | "gs";
   extraOp16?: boolean;
+  notrack?: boolean;
 };
 
 /** One register-or-memory operand: its text, the register it names, and its size. */
@@ -213,6 +214,7 @@ function oneByteMap(): (Form | null)[] {
   for (let i = 0x91; i <= 0x97; i++) {
     map[i] = form("xchg", "xchg_acc", 1, 0);
   }
+  map[0x98] = form("cbw", "cbw", 1, 0);
   map[0x99] = form("cdq", "cdq", 1, 0);
   map[0x9c] = form("pushfq", "none", 8, 0);
   map[0x9d] = form("popfq", "none", 8, 0);
@@ -242,6 +244,7 @@ function oneByteMap(): (Form | null)[] {
   map[0xc0] = form("group2", "shift,imm", 0, 1);
   map[0xc1] = form("group2", "shift,imm", 1, 1);
   map[0xc3] = form("ret", "none", 1, 0);
+  map[0xc9] = form("leave", "none", 8, 0);
   map[0xc6] = form("mov", "rm,imm", 0, 1);
   map[0xc7] = form("mov", "rm,imm", 1, -1);
   map[0xd0] = form("group2", "shift,one", 0, 0);
@@ -556,6 +559,7 @@ function buildSse66(): Map<number, SseEntry> {
   m.set(0x5e, sseEntry("divpd", "xmm,xm", 16));
   m.set(0x5f, sseEntry("maxpd", "xmm,xm", 16));
   m.set(0xc2, sseEntry("cmppd", "xmm,xm,i", 16));
+  m.set(0xc4, sseEntry("pinsrw", "xmm,gp16,i", 2));
   m.set(0xc6, sseEntry("shufpd", "xmm,xm,i", 16));
   m.set(0x5b, sseEntry("cvtps2dq", "xmm,xm", 16));
   m.set(0x60, sseEntry("punpcklbw", "xmm,xm", 16));
@@ -679,6 +683,17 @@ function decodeSseOracle(
     if (eff.ok === false) return eff;
     const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
     return finish(cur, offset, entry.mnemonic, eff.value.text + "," + reg);
+  }
+  if (layout === "xmm,gp16,i") {
+    if (rex.w) return fail(cur, offset, entry.mnemonic + " does not take REX.W");
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    const isReg = ((cur.bytes[cur.pos] as number) >> 6) === 3;
+    const eff = effective(cur, rex, isReg ? 4 : 2, false);
+    if (eff.ok === false) return eff;
+    const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, cur.pos, "truncated imm8");
+    return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text + "," + hexNum(imm));
   }
   if (layout === "xmm,gp" || layout === "gp,xmm") {
     const gprBytes = rex.w ? 8 : 4;
@@ -873,6 +888,7 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 2, opcode: 0x3d, pp: 1, w: -1, mnemonic: "vpmaxsd", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xd5, pp: 1, w: -1, mnemonic: "vpmullw", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x40, pp: 1, w: -1, mnemonic: "vpmulld", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x41, pp: 1, w: -1, mnemonic: "vphminposuw", layout: "vvec2", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0xf4, pp: 1, w: -1, mnemonic: "vpmuludq", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xf6, pp: 1, w: -1, mnemonic: "vpsadbw", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x04, pp: 1, w: -1, mnemonic: "vpmaddubsw", layout: "vec3", encoding: "vex", ll: 0 },
@@ -1040,6 +1056,12 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 3, opcode: 0x02, pp: 1, w: 0, mnemonic: "vpblendd", layout: "vvec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0c, pp: 1, w: 0, mnemonic: "vblendps", layout: "vvec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vblendpd", layout: "vvec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4a, pp: 1, w: 0, mnemonic: "vblendvps", layout: "vvec4_is4", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4b, pp: 1, w: 0, mnemonic: "vblendvpd", layout: "vvec4_is4", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x16, pp: 1, w: 0, mnemonic: "vpextrd", layout: "vvpextr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x16, pp: 1, w: 1, mnemonic: "vpextrq", layout: "vvpextr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x22, pp: 1, w: 0, mnemonic: "vpinsrd", layout: "vvpinsr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x22, pp: 1, w: 1, mnemonic: "vpinsrq", layout: "vvpinsr_gpr", encoding: "vex", ll: 1 },
   { map: 3, opcode: 0x08, pp: 1, w: 0, mnemonic: "vroundps", layout: "vvec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x09, pp: 1, w: 0, mnemonic: "vroundpd", layout: "vvec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0a, pp: 1, w: 0, mnemonic: "vroundss", layout: "vvec3imm_s4", encoding: "vex", ll: 1 },
@@ -1257,6 +1279,7 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
     else if (op3 === 0x3e) entry = sseEntry("pmaxuw", "xmm,xm", 16);
     else if (op3 === 0x3f) entry = sseEntry("pmaxud", "xmm,xm", 16);
     else if (op3 === 0x40) entry = sseEntry("pmulld", "xmm,xm", 16);
+    else if (op3 === 0x41) entry = sseEntry("phminposuw", "xmm,xm", 16);
     if (entry !== null) {
       return decodeSseOracle(cur, offset, rex, at3, op3, entry);
     }
@@ -1705,6 +1728,40 @@ function decodeVectorOracle(
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
   }
 
+  if (layout === "vvpextr_gpr") {
+    const gprBytes = st.w ? 8 : 4;
+    const eff = effective(cur, p, gprBytes, false, 0);
+    if (eff.ok === false) return eff;
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
+    const src = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), 1);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated imm8");
+    return finish(cur, offset, form.mnemonic, eff.value.text + "," + src + "," + hexNum(imm));
+  }
+
+  if (layout === "vvpinsr_gpr") {
+    const gprBytes = st.w ? 8 : 4;
+    const eff = effective(cur, p, gprBytes, false, 0);
+    if (eff.ok === false) return eff;
+    const dst = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), 1);
+    const src1 = vecName(st.vvvv, 1);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated imm8");
+    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+  }
+
+  if (layout === "vvec4_is4") {
+    const memSize = st.ll === 2 ? 32 : 16;
+    const eff = effective(cur, p, memSize, true, st.ll);
+    if (eff.ok === false) return eff;
+    const dst = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const src1 = vecName(st.vvvv, st.ll);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated is4 byte");
+    const ctrl = vecName((imm >> 4) & 0xf, st.ll);
+    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + "," + ctrl);
+  }
+
   if (layout === "vextract") {
     const eff = effective(cur, p, 16, true, 1);
     if (eff.ok === false) return eff;
@@ -2140,6 +2197,17 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       cur.pos += 1;
       continue;
     }
+    if (byte === 0x3e) {
+      if (rex.notrack || rex.present || rex.csSeg || rex.segPrefix !== undefined || rex.lock) {
+        return fail(cur, offset, "segment prefix is not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+      }
+      rex.notrack = true;
+      cur.pos += 1;
+      continue;
+    }
     if (byte === 0x64 || byte === 0x65) {
       if (rex.present || rex.csSeg || rex.segPrefix !== undefined) {
         return fail(cur, offset, "segment prefix is not allowed");
@@ -2205,6 +2273,13 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   const op = bytes[cur.pos] as number;
   cur.pos += 1;
 
+  if (rex.notrack) {
+    const modrm = cur.pos < bytes.length ? (bytes[cur.pos] as number) : -1;
+    const regField = modrm >= 0 ? ((modrm >> 3) & 7) : -1;
+    if (op !== 0xff || (regField !== 2 && regField !== 4)) {
+      return fail(cur, offset, "segment prefix is not allowed");
+    }
+  }
   if ((rex.extraOp16 || rex.csSeg) && !(op === 0x0f && cur.pos < bytes.length && bytes[cur.pos] === 0x1f)) {
     return fail(cur, offset, rex.extraOp16 ? "the 66 prefix is repeated or follows REX" : "segment prefix is not allowed");
   }
@@ -2282,7 +2357,14 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       const acc = nameOf(0, size, rex.present);
       return finish(cur, offset, "xchg", reg + "," + acc);
     }
+    if (op === 0xc9 && (rex.op16 || rex.f2 || rex.f3 || rex.lock)) {
+      return fail(cur, offset, "leave does not accept operand-size, rep, or lock prefixes");
+    }
     return finish(cur, offset, entry.mnemonic, "");
+  }
+  if (layout === "cbw") {
+    const name = rex.w ? "cdqe" : rex.op16 ? "cbw" : "cwde";
+    return finish(cur, offset, name, "");
   }
   if (layout === "cdq") {
     const name = rex.w ? "cqo" : rex.op16 ? "cwd" : "cdq";

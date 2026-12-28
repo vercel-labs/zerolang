@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "needs_esc": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "buf": "68656c6c6f20776f726c6420313233"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "needs_esc": 0
+      }
+    },
+    {
+      "name": "has_lt",
+      "buffers": {
+        "buf": "61203c2062"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_gt",
+      "buffers": {
+        "buf": "61203e2062"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_amp",
+      "buffers": {
+        "buf": "522644"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_dquote",
+      "buffers": {
+        "buf": "7361792022686922"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "has_squote",
+      "buffers": {
+        "buf": "69742773"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "needs_esc": 1
+      }
+    },
+    {
+      "name": "eq_and_slash_ok",
+      "buffers": {
+        "buf": "613d622f633a64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "needs_esc": 0
+      }
+    }
+  ]
+}

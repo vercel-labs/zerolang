@@ -1,0 +1,20 @@
+; sql/placeholder_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of first unquoted '?' bind placeholder outside SQL '...' strings, or -1
+0000: 31 c0                ; xor eax, eax
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f0             ; loop: cmp rax, rsi
+0007: 73 1d                ; jae fail
+0009: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000d: 83 f9 27             ; cmp ecx, 0x27
+0010: 75 05                ; jne chk_q
+0012: 83 f2 01             ; xor edx, 1
+0015: eb 09                ; jmp next
+0017: 85 d2                ; chk_q: test edx, edx
+0019: 75 05                ; jnz next
+001b: 83 f9 3f             ; cmp ecx, 0x3f
+001e: 74 05                ; je done
+0020: 48 ff c0             ; next: inc rax
+0023: eb df                ; jmp loop
+0025: c3                   ; done: ret
+0026: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+002d: c3                   ; ret

@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "store_0",
+      "params": {
+        "m": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "deflate_8",
+      "params": {
+        "m": 8
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "bzip2_12",
+      "params": {
+        "m": 12
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "lzma_14",
+      "params": {
+        "m": 14
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "zstd_93",
+      "params": {
+        "m": 93
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "deflate64_9_other",
+      "params": {
+        "m": 9
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "aes_99_other",
+      "params": {
+        "m": 99
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

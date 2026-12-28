@@ -1,0 +1,23 @@
+; tar/typeflag_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = tf (0..255) -> rax = tar typeflag class: 0=unknown, 1=file ('0'/'\0'), 2=hardlink ('1'), 3=symlink ('2'), 4=char ('3'), 5=block ('4'), 6=dir ('5'), 7=fifo ('6'), 8=PAX/GNU ext ('x','g','L','K')
+0000: 85 ff          ; test edi, edi
+0002: 74 22          ; jz ret1
+0004: 8d 47 d0       ; lea eax, [rdi - 0x30]
+0007: 83 f8 06       ; cmp eax, 6
+000a: 77 03          ; ja chk_ext
+000c: ff c0          ; inc eax
+000e: c3             ; ret
+000f: 83 ff 78       ; chk_ext: cmp edi, 0x78
+0012: 74 18          ; je ret8
+0014: 83 ff 67       ; cmp edi, 0x67
+0017: 74 13          ; je ret8
+0019: 83 ff 4c       ; cmp edi, 0x4c
+001c: 74 0e          ; je ret8
+001e: 83 ff 4b       ; cmp edi, 0x4b
+0021: 74 09          ; je ret8
+0023: 31 c0          ; xor eax, eax
+0025: c3             ; ret
+0026: b8 01 00 00 00 ; ret1: mov eax, 1
+002b: c3             ; ret
+002c: b8 08 00 00 00 ; ret8: mov eax, 8
+0031: c3             ; ret

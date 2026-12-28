@@ -1,0 +1,22 @@
+; tar/header_checksum (linux-x86_64, zerolang-leaf-v1)
+; rdi = hdr, rsi = len -> rax = unsigned POSIX tar 512-byte header checksum (len == 512, treating hdr[148..156) as SP 0x20), or -1
+0000: 31 c9                ; xor ecx, ecx
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f1             ; loop: cmp rcx, rsi
+0007: 73 1d                ; jae done
+0009: 4c 8d 81 6c ff ff ff ; lea r8, [rcx - 148]
+0010: 49 83 f8 07          ; cmp r8, 7
+0014: 77 05                ; ja load_b
+0016: 83 c2 20             ; add edx, 0x20
+0019: eb 06                ; jmp next
+001b: 0f b6 04 0f          ; load_b: movzx eax, byte ptr [rdi + rcx]
+001f: 01 c2                ; add edx, eax
+0021: 48 ff c1             ; next: inc rcx
+0024: eb de                ; jmp loop
+0026: 48 81 fe 00 02 00 00 ; done: cmp rsi, 512
+002d: 75 03                ; jne fail
+002f: 89 d0                ; mov eax, edx
+0031: c3                   ; ret
+0032: 31 c0                ; fail: xor eax, eax
+0034: 48 ff c8             ; dec rax
+0037: c3                   ; ret

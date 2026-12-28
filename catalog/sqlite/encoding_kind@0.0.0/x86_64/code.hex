@@ -1,0 +1,8 @@
+; sqlite/encoding_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = enc (u32) -> rax = SQLite 3 §1.3.18 text encoding class (1=UTF-8, 2=UTF-16le, 3=UTF-16be), else 0
+0000: 83 ff 03 ; cmp edi, 3
+0003: 77 03    ; ja ret0
+0005: 89 f8    ; mov eax, edi
+0007: c3       ; ret
+0008: 31 c0    ; ret0: xor eax, eax
+000a: c3       ; ret

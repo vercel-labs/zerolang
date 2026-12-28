@@ -1,0 +1,29 @@
+; pcap/linktype_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = lt (0..65535) -> rax = common LINKTYPE class: 1=NULL (0), 2=Ethernet (1), 3=Raw IP (101), 4=802.11 (105), 5=Linux SLL (113), 6=Linux SLL2 (276), else 0
+0000: 31 d2             ; xor edx, edx
+0002: 85 ff             ; test edi, edi
+0004: 74 1f             ; je ret1
+0006: 83 ff 01          ; cmp edi, 1
+0009: 74 1e             ; je ret2
+000b: 83 ff 65          ; cmp edi, 101
+000e: 74 1d             ; je ret3
+0010: 83 ff 69          ; cmp edi, 105
+0013: 74 1c             ; je ret4
+0015: 83 ff 71          ; cmp edi, 113
+0018: 74 1b             ; je ret5
+001a: 81 ff 14 01 00 00 ; cmp edi, 276
+0020: 74 17             ; je ret6
+0022: 31 c0             ; ret0: xor eax, eax
+0024: c3                ; ret
+0025: 8d 42 01          ; ret1: lea eax, [rdx + 1]
+0028: c3                ; ret
+0029: 8d 42 02          ; ret2: lea eax, [rdx + 2]
+002c: c3                ; ret
+002d: 8d 42 03          ; ret3: lea eax, [rdx + 3]
+0030: c3                ; ret
+0031: 8d 42 04          ; ret4: lea eax, [rdx + 4]
+0034: c3                ; ret
+0035: 8d 42 05          ; ret5: lea eax, [rdx + 5]
+0038: c3                ; ret
+0039: 8d 42 06          ; ret6: lea eax, [rdx + 6]
+003c: c3                ; ret

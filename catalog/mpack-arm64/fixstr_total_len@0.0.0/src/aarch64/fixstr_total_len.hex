@@ -1,0 +1,13 @@
+; mpack-arm64/fixstr_total_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = total encoded byte length (1..32) of complete MessagePack fixstr at buf, or 0 if not fixstr / truncated
+0000: 21 01 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 42 80 02 51  ; sub w2, w2, #0xa0
+000c: 5f 7c 00 71  ; cmp w2, #31
+0010: a8 00 00 54  ; b.hi ret0
+0014: 40 04 00 91  ; add x0, x2, #1
+0018: 1f 00 01 eb  ; cmp x0, x1
+001c: 48 00 00 54  ; b.hi ret0
+0020: c0 03 5f d6  ; ret
+0024: 00 00 80 d2  ; ret0: movz x0, #0
+0028: c0 03 5f d6  ; ret

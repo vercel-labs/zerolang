@@ -1,0 +1,31 @@
+; der/tlv_header_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total tag+length header byte count (2..6) of low-tag canonical X.690 DER TLV at buf, or 0 if invalid/truncated
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 43          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 e0 1f       ; and eax, 0x1f
+000c: 3c 1f          ; cmp al, 31
+000e: 74 39          ; je ret0
+0010: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0014: 3c 7f          ; cmp al, 0x7f
+0016: 77 06          ; ja long_form
+0018: b8 02 00 00 00 ; mov eax, 2
+001d: c3             ; ret
+001e: 2d 81 00 00 00 ; long_form: sub eax, 0x81
+0023: 83 f8 03       ; cmp eax, 3
+0026: 77 21          ; ja ret0
+0028: 83 c0 03       ; add eax, 3
+002b: 48 39 f0       ; cmp rax, rsi
+002e: 77 19          ; ja ret0
+0030: 48 83 fe 03    ; cmp rsi, 3
+0034: 72 13          ; jb ret0
+0036: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+003a: 85 c9          ; test ecx, ecx
+003c: 74 0b          ; jz ret0
+003e: 83 f8 03       ; cmp eax, 3
+0041: 75 05          ; jne ok
+0043: 83 f9 7f       ; cmp ecx, 0x7f
+0046: 76 01          ; jbe ret0
+0048: c3             ; ok: ret
+0049: 31 c0          ; ret0: xor eax, eax
+004b: c3             ; ret

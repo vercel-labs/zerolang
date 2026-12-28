@@ -1,0 +1,28 @@
+; sql/double_quote_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '"' in non-empty ANSI SQL delimited identifier (handling "" escapes), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 39                ; jb fail
+0006: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+0009: 83 f9 22             ; cmp ecx, 0x22
+000c: 75 31                ; jne fail
+000e: b8 01 00 00 00       ; mov eax, 1
+0013: 31 d2                ; xor edx, edx
+0015: 48 39 f0             ; loop: cmp rax, rsi
+0018: 73 17                ; jae eof
+001a: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+001e: 83 f9 22             ; cmp ecx, 0x22
+0021: 75 05                ; jne not_q
+0023: 83 f2 01             ; xor edx, 1
+0026: eb 04                ; jmp next
+0028: 85 d2                ; not_q: test edx, edx
+002a: 75 09                ; jnz ret_prev
+002c: 48 ff c0             ; next: inc rax
+002f: eb e4                ; jmp loop
+0031: 85 d2                ; eof: test edx, edx
+0033: 74 0a                ; jz fail
+0035: 48 ff c8             ; ret_prev: dec rax
+0038: 48 83 f8 01          ; cmp rax, 1
+003c: 74 01                ; je fail
+003e: c3                   ; ret
+003f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0046: c3                   ; ret

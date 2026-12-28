@@ -1,0 +1,79 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "pb/tag_make",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:15ca0e97fd771d96012fe6e877ff3de3b87aa1f6b3b0390ce08c3fdd5dc84dcb",
+  "code_bytes": 8,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "field_num",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 1,
+        "max": 536870911
+      },
+      {
+        "reg": "rsi",
+        "name": "wire_type",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 5
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "tag",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

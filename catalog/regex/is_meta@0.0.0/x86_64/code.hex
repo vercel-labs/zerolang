@@ -1,0 +1,21 @@
+; regex/is_meta (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if standard regex metacharacter (. ^ $ * + ? ( ) [ ] { } \ |), else 0
+0000: 8d 47 d8       ; lea eax, [rdi - 0x28]
+0003: 83 f8 03       ; cmp eax, 3
+0006: 76 22          ; jbe ret_one
+0008: 8d 47 a5       ; lea eax, [rdi - 0x5b]
+000b: 83 f8 03       ; cmp eax, 3
+000e: 76 1a          ; jbe ret_one
+0010: 8d 47 85       ; lea eax, [rdi - 0x7b]
+0013: 83 f8 02       ; cmp eax, 2
+0016: 76 12          ; jbe ret_one
+0018: 83 ff 24       ; cmp edi, 0x24
+001b: 74 0d          ; je ret_one
+001d: 83 ff 2e       ; cmp edi, 0x2e
+0020: 74 08          ; je ret_one
+0022: 83 ff 3f       ; cmp edi, 0x3f
+0025: 74 03          ; je ret_one
+0027: 31 c0          ; xor eax, eax
+0029: c3             ; ret
+002a: b8 01 00 00 00 ; ret_one: mov eax, 1
+002f: c3             ; ret

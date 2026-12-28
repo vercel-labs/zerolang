@@ -1,0 +1,8 @@
+; png-arm64/filter_type_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ft (0..255) -> x0 = 1 if valid RFC 2083 PNG scanline filter type (0..4: None/Sub/Up/Average/Paeth), else 0
+0000: 1f 10 00 71  ; cmp w0, #4
+0004: 68 00 00 54  ; b.hi ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret

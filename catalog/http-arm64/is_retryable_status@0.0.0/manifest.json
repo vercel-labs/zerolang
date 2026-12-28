@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "http-arm64/is_retryable_status",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:846a7b51db9cc678a91e528b15d1840d802ecaa8258e2feb82735bcbbd86268d",
+    "aarch64/proof-card.md": "sha256:6472d6ca73b08c3347612b3914e94226a82b98247b213a0b129ad5fc0769afd4",
+    "contract.json": "sha256:ddd9953b32ac0752560c322a79f09d9b83b67917e6457e849062fda1f7f9cb9b",
+    "intent.md": "sha256:defcb96dad08b66ac8215beea0ec69309ccc0df1d7165be58d7a0057443c1a5b",
+    "src/aarch64/is_retryable_status.hex": "sha256:a835d3bd77002058536a852e892c2ccadc4ea82339ad07d441d16902d4306d30",
+    "tests/public.json": "sha256:45a42ba86af907b21a727af8c265e5a43ee37453bbee384885a9a7e76a216571"
+  },
+  "bundle_digest": "sha256:219ff6db1ff2f362fb14d33d076c57f6e228023c670efe3480233f35ec63bf7f",
+  "tests_digest": "sha256:b3a9a293764a63fb3b9ee8a43e329e70340bb5dc9d46516f94dc1e809a82a0d3"
+}

@@ -1,0 +1,23 @@
+; utf8/encoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = cp (u32) -> rax = UTF-8 encoded byte length (1..4) for valid Unicode scalar value, or 0 for surrogates / > U+10FFFF
+0000: 83 ff 7f          ; cmp edi, 0x7f
+0003: 76 28             ; jbe ret1
+0005: 81 ff ff 07 00 00 ; cmp edi, 0x7ff
+000b: 76 26             ; jbe ret2
+000d: 8d 87 00 28 ff ff ; lea eax, [rdi - 0xd800]
+0013: 3d ff 07 00 00    ; cmp eax, 0x7ff
+0018: 76 10             ; jbe ret0
+001a: 81 ff ff ff 00 00 ; cmp edi, 0xffff
+0020: 76 17             ; jbe ret3
+0022: 81 ff ff ff 10 00 ; cmp edi, 0x10ffff
+0028: 76 15             ; jbe ret4
+002a: 31 c0             ; ret0: xor eax, eax
+002c: c3                ; ret
+002d: b8 01 00 00 00    ; ret1: mov eax, 1
+0032: c3                ; ret
+0033: b8 02 00 00 00    ; ret2: mov eax, 2
+0038: c3                ; ret
+0039: b8 03 00 00 00    ; ret3: mov eax, 3
+003e: c3                ; ret
+003f: b8 04 00 00 00    ; ret4: mov eax, 4
+0044: c3                ; ret

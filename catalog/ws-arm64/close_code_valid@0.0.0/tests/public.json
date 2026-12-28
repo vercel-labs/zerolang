@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_999",
+      "params": {
+        "code": 999
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "normal_1000",
+      "params": {
+        "code": 1000
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "unsupported_1003",
+      "params": {
+        "code": 1003
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "reserved_1004_no",
+      "params": {
+        "code": 1004
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "no_status_1005_no",
+      "params": {
+        "code": 1005
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "abnormal_1006_no",
+      "params": {
+        "code": 1006
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "invalid_payload_1007",
+      "params": {
+        "code": 1007
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_gateway_1014",
+      "params": {
+        "code": 1014
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "tls_1015_no",
+      "params": {
+        "code": 1015
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "unassigned_2999_no",
+      "params": {
+        "code": 2999
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "app_min_3000",
+      "params": {
+        "code": 3000
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "app_max_4999",
+      "params": {
+        "code": 4999
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "above_5000_no",
+      "params": {
+        "code": 5000
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

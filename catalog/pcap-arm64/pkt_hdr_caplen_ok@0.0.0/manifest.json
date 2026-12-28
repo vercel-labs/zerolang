@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "pcap-arm64/pkt_hdr_caplen_ok",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:4d80f585e71ae4c5bb40864f85b34790474fa4452e219313cf93e71c48193eb2",
+    "aarch64/proof-card.md": "sha256:d9975f681587eb7227197795b6021d085e146d55aed548d3f8812d52033dfe31",
+    "contract.json": "sha256:e1c6c5ff4eabd243060fabed8792be0bf94b2b8676b5d8d4dd9bad025f0c849a",
+    "intent.md": "sha256:5ac68d72dbb30eec29aecfb70c58115944cfa915f2162e995dd2feb754511f99",
+    "src/aarch64/pkt_hdr_caplen_ok.hex": "sha256:7c010d4a9d3c8794be553d17b5678b1fc8306d613f9e35c400864f685d4640a0",
+    "tests/public.json": "sha256:6ced9355a88ccc55aa596c4940de7192059d522a869508c98026adf47b9e50d0"
+  },
+  "bundle_digest": "sha256:ed118695096059aa202ce4c936b34a7f37e16f3fe6cf1499e95254fb25a6751a",
+  "tests_digest": "sha256:eb805e9742406f4d08d4ce33afdfb3e919d72d30a04a6f96ae5665eea37a4169"
+}

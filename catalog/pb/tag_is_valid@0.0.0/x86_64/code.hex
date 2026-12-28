@@ -1,0 +1,17 @@
+; pb/tag_is_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = tag (u32) -> rax = 1 if valid Protobuf tag (wire_type <= 5, field_num >= 1, not in reserved 19000..19999), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 e0 07       ; and eax, 7
+0005: 3c 05          ; cmp al, 5
+0007: 77 1b          ; ja ret0
+0009: 89 f8          ; mov eax, edi
+000b: c1 e8 03       ; shr eax, 3
+000e: 85 c0          ; test eax, eax
+0010: 74 12          ; jz ret0
+0012: 2d 38 4a 00 00 ; sub eax, 19000
+0017: 3d e7 03 00 00 ; cmp eax, 999
+001c: 76 06          ; jbe ret0
+001e: b8 01 00 00 00 ; mov eax, 1
+0023: c3             ; ret
+0024: 31 c0          ; ret0: xor eax, eax
+0026: c3             ; ret

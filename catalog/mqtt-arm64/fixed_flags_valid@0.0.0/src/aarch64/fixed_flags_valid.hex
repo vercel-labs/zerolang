@@ -1,0 +1,34 @@
+; mqtt-arm64/fixed_flags_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 1 if MQTT v5.0 §2.1.3 fixed-header flags match packet type (PUBLISH QoS!=3 & DUP=0 when QoS=0; PUBREL/SUB/UNSUB=0x02; others=0x00), else 0
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 22 10 40 0b  ; add w2, w1, w0, lsr #4
+0008: 5f 00 00 71  ; cmp w2, #0
+000c: 60 03 00 54  ; b.eq ret0
+0010: 03 0c 00 12  ; and w3, w0, #15
+0014: 5f 0c 00 71  ; cmp w2, #3
+0018: a0 01 00 54  ; b.eq chk_pub
+001c: 5f 18 00 71  ; cmp w2, #6
+0020: 00 01 00 54  ; b.eq chk_f2
+0024: 5f 20 00 71  ; cmp w2, #8
+0028: c0 00 00 54  ; b.eq chk_f2
+002c: 5f 28 00 71  ; cmp w2, #10
+0030: 80 00 00 54  ; b.eq chk_f2
+0034: 7f 00 00 71  ; cmp w3, #0
+0038: c0 01 00 54  ; b.eq ret1
+003c: 0f 00 00 14  ; b ret0
+0040: 7f 08 00 71  ; chk_f2: cmp w3, #2
+0044: 60 01 00 54  ; b.eq ret1
+0048: 0c 00 00 14  ; b ret0
+004c: 22 04 43 0b  ; chk_pub: add w2, w1, w3, lsr #1
+0050: 42 04 00 12  ; and w2, w2, #3
+0054: 5f 0c 00 71  ; cmp w2, #3
+0058: 00 01 00 54  ; b.eq ret0
+005c: 5f 00 00 71  ; cmp w2, #0
+0060: 81 00 00 54  ; b.ne ret1
+0064: 62 00 1d 12  ; and w2, w3, #8
+0068: 5f 00 00 71  ; cmp w2, #0
+006c: 61 00 00 54  ; b.ne ret0
+0070: 20 00 80 d2  ; ret1: movz x0, #1
+0074: c0 03 5f d6  ; ret
+0078: 00 00 80 d2  ; ret0: movz x0, #0
+007c: c0 03 5f d6  ; ret

@@ -1,0 +1,17 @@
+; pem/is_end_line (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 9 and buf starts with RFC 7468 "-----END ", else 0
+0000: 48 83 fe 09    ; cmp rsi, 9
+0004: 72 21          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 2d 2d 2d 2d ; cmp eax, 0x2d2d2d2d
+000d: 75 18          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 2d 45 4e 44 ; cmp eax, 0x444e452d
+0017: 75 0e          ; jne ret0
+0019: 0f b6 47 08    ; movzx eax, byte ptr [rdi + 8]
+001d: 3c 20          ; cmp al, 0x20
+001f: 75 06          ; jne ret0
+0021: b8 01 00 00 00 ; mov eax, 1
+0026: c3             ; ret
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret

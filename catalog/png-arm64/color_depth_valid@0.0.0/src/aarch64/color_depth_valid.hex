@@ -1,0 +1,27 @@
+; png-arm64/color_depth_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = color_type (0..255), x1 = bit_depth (0..255) -> x0 = 1 if valid RFC 2083 IHDR (color_type, bit_depth) pair, else 0
+0000: 3f 40 00 71  ; cmp w1, #16
+0004: c8 02 00 54  ; b.hi ret0
+0008: 1f 00 00 71  ; cmp w0, #0
+000c: 40 01 00 54  ; b.eq m_gray
+0010: 1f 0c 00 71  ; cmp w0, #3
+0014: 60 01 00 54  ; b.eq m_idx
+0018: 1f 08 00 71  ; cmp w0, #2
+001c: 60 01 00 54  ; b.eq m_816
+0020: 1f 10 00 71  ; cmp w0, #4
+0024: 20 01 00 54  ; b.eq m_816
+0028: 1f 18 00 71  ; cmp w0, #6
+002c: e0 00 00 54  ; b.eq m_816
+0030: 0b 00 00 14  ; b ret0
+0034: c2 22 80 52  ; m_gray: movz w2, #0x0116
+0038: 22 00 a0 72  ; movk w2, #1, lsl #16
+003c: 05 00 00 14  ; b test_bit
+0040: c2 22 80 52  ; m_idx: movz w2, #0x0116
+0044: 03 00 00 14  ; b test_bit
+0048: 02 20 80 52  ; m_816: movz w2, #0x0100
+004c: 22 00 a0 72  ; movk w2, #1, lsl #16
+0050: 42 24 c1 1a  ; test_bit: lsr w2, w2, w1
+0054: 40 00 00 12  ; and w0, w2, #1
+0058: c0 03 5f d6  ; ret
+005c: 00 00 80 d2  ; ret0: movz x0, #0
+0060: c0 03 5f d6  ; ret

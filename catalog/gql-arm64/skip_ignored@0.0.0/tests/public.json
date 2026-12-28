@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "mixed_ws_and_commas",
+      "buffers": {
+        "buf": "202c090d0a7175657279"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "off": 5
+      }
+    },
+    {
+      "name": "all_commas",
+      "buffers": {
+        "buf": "2c2c2c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "starts_with_token",
+      "buffers": {
+        "buf": "7b206964207d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "stops_at_comment",
+      "buffers": {
+        "buf": "202023206869"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": 2
+      }
+    }
+  ]
+}

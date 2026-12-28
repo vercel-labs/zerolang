@@ -1,0 +1,20 @@
+; elf-arm64/is_elf64_le (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 64 and buf[0..7] is valid ELF64 LSB EV_CURRENT header (\x7fELF\x02\x01\x01), else 0
+0000: 3f 00 01 f1  ; cmp x1, #64
+0004: e3 01 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: e3 af 88 52  ; movz w3, #0x457f
+0010: 83 c9 a8 72  ; movk w3, #0x464c, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 41 01 00 54  ; b.ne ret0
+001c: 02 08 40 79  ; ldrh w2, [x0, #4]
+0020: 43 20 80 52  ; movz w3, #0x0102
+0024: 5f 00 03 6b  ; cmp w2, w3
+0028: c1 00 00 54  ; b.ne ret0
+002c: 02 18 40 39  ; ldrb w2, [x0, #6]
+0030: 5f 04 00 71  ; cmp w2, #1
+0034: 61 00 00 54  ; b.ne ret0
+0038: 20 00 80 d2  ; movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 00 00 80 d2  ; ret0: movz x0, #0
+0044: c0 03 5f d6  ; ret

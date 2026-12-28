@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.20.0
+
+<!-- release:start -->
+
+### Build and run portable programs on macOS, Windows and Linux
+
+- `host-abi-v1` is sealed with 33 host slots across Linux, macOS and Windows
+- Windows and macOS native launchers scrub host environment variables, restrict Windows DLL search to `System32`, and reject invalid Mach-O code-signature identifiers
+- Pinned app image patchers support ELF, PE and Mach-O templates
+
+### Run, fuzz and trace other binaries
+
+- `zero run-elf`, `zero fuzz` and `zero trace-elf` add opt-in threads and guard heaps for dynamic PIE binaries
+- `zero fuzz` adds stdout and exit oracles, counts panic exits as crashes, defaults dynamic PIE targets to the runtime-libc syscall set, and adds opt-in exhaustion crashes for `--wasm`
+- `zero trace` supports Go `wasip1` modules, and `zero trace-elf` accepts `--stack-bytes` and `--allow-no-namespaces`
+- `zero coverage --elf` and `zero verify-wasm-leaf` accept size-limit flags
+
+### Catalog
+
+- New verified x86-64 and arm64 routines: WebSocket frames, Protocol Buffers, MessagePack, CBOR, Base58, Bech32, ANSI/ECMA-48 escapes, GraphQL lexing, CommonMark/GFM, YAML, regex, shell lexing, unified diffs, URL character classes, UTF-8 boundaries and CSS colors
+
+### Verify and prove more code
+
+- The x86-64 and arm64 decoders add `cdqe`, `leave`, `notrack`, `pinsrw`, `66 90`, `vpextrq`, `vblendvpd`, shift-48 move-wide immediates and NEON widening ops, and the verifier handles `rustc -O` unrolled loops and checks that code never writes FP control state
+- `zero prove` adds assurance policies, theory classification, evidence-carrying proof-cache bundles, strict DIMACS/LRAT and Ackermann/array certificate checks, Ed25519 reviewer-signed waivers, and canonical `statement_id` binding in `verify-receipt`
+
+### Contributors
+
+- @ctate
+- @dberget
+
+<!-- release:end -->
+
+## 0.19.0
+
+<!-- release:start -->
+
+### Patch someone else's wasm
+
+- `zero verify --patch-mode` checks a wasm module whose functions were replaced
+- `zero wasm-patch-check` tells you when a patch no longer fits a new build
+- `zero prove` proves wasm32 functions that call other functions
+
+### Catalog
+
+- New verified routines: networking (DNS, IP, HTTP, MIME), config and data (TOML, INI, dotenv, CSV, JSON, XML, SQL, email), IDs (UUID, ULID, JWT, SemVer, URL), encodings (UTF-8, Base32, hex, LEB128), hashing (SHA-256, CRC32, SipHash, XXH64), random generators, time and cron, paths, and CLI parsing
+
+### Check binaries from other languages
+
+- `verify-elf` audits dynamically linked and large binaries
+- Stripped Go binaries get their function names back
+- `run-elf`, `zero fuzz` and `zero trace-elf` run dynamically linked binaries
+- Syscall reports follow calls into libc
+- Atomics are accepted on x86-64 and arm64 (opt-in)
+
+### Fixes
+
+- Two holes in the verifier's memory-bounds checks are closed
+- Bounds tracking is fixed across calls, memory growth and shared memory
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.18.2
 
 <!-- release:start -->

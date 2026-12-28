@@ -1,0 +1,15 @@
+; mqtt/qos_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = PUBLISH QoS (0..2) if packet type is PUBLISH (3) and QoS != 3, else -1
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 04 ; shr eax, 4
+0005: 83 f8 03 ; cmp eax, 3
+0008: 75 0e    ; jne fail
+000a: 89 f8    ; mov eax, edi
+000c: c1 e8 01 ; shr eax, 1
+000f: 83 e0 03 ; and eax, 3
+0012: 83 f8 02 ; cmp eax, 2
+0015: 77 01    ; ja fail
+0017: c3       ; ret
+0018: 31 c0    ; fail: xor eax, eax
+001a: 48 ff c8 ; dec rax
+001d: c3       ; ret

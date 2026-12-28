@@ -1,0 +1,44 @@
+; sqlite-arm64/page_size_from_hdr (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = SQLite 3 page size (512..65536; raw 1 => 65536) from valid 100-byte header, or -1
+0000: 3f 90 01 f1  ; cmp x1, #100
+0004: e3 04 00 54  ; b.lo fail
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: 63 2a 8a 52  ; movz w3, #0x5153
+0010: 83 29 ad 72  ; movk w3, #0x694c, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 41 04 00 54  ; b.ne fail
+001c: 02 04 40 b9  ; ldr w2, [x0, #4]
+0020: 83 ae 8c 52  ; movz w3, #0x6574
+0024: 03 c4 ac 72  ; movk w3, #0x6620, lsl #16
+0028: 5f 00 03 6b  ; cmp w2, w3
+002c: a1 03 00 54  ; b.ne fail
+0030: 02 08 40 b9  ; ldr w2, [x0, #8]
+0034: e3 4d 8e 52  ; movz w3, #0x726f
+0038: a3 2d ac 72  ; movk w3, #0x616d, lsl #16
+003c: 5f 00 03 6b  ; cmp w2, w3
+0040: 01 03 00 54  ; b.ne fail
+0044: 02 0c 40 b9  ; ldr w2, [x0, #12]
+0048: 83 0e 84 52  ; movz w3, #0x2074
+004c: 63 06 a0 72  ; movk w3, #0x0033, lsl #16
+0050: 5f 00 03 6b  ; cmp w2, w3
+0054: 61 02 00 54  ; b.ne fail
+0058: 02 40 40 39  ; ldrb w2, [x0, #16]
+005c: 03 44 40 39  ; ldrb w3, [x0, #17]
+0060: 62 20 02 2a  ; orr w2, w3, w2, lsl #8
+0064: 5f 04 00 71  ; cmp w2, #1
+0068: 80 01 00 54  ; b.eq ret_64k
+006c: 5f 00 08 71  ; cmp w2, #512
+0070: 83 01 00 54  ; b.lo fail
+0074: 03 00 90 d2  ; movz x3, #0x8000
+0078: 5f 00 03 eb  ; cmp x2, x3
+007c: 28 01 00 54  ; b.hi fail
+0080: 43 04 00 51  ; sub w3, w2, #1
+0084: 43 00 03 0a  ; and w3, w2, w3
+0088: 7f 00 00 71  ; cmp w3, #0
+008c: a1 00 00 54  ; b.ne fail
+0090: e0 03 02 aa  ; mov x0, x2
+0094: c0 03 5f d6  ; ret
+0098: 20 00 a0 d2  ; ret_64k: movz x0, #1, lsl #16
+009c: c0 03 5f d6  ; ret
+00a0: 00 00 80 92  ; fail: movn x0, #0
+00a4: c0 03 5f d6  ; ret

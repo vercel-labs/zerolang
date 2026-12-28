@@ -18,6 +18,7 @@ import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { liftX64Insn } from "../src/verify/lift-x64.ts";
+import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { verifyWriteSafety } from "../src/xplat/write-safety.ts";
 import { runCli } from "./harness.ts";
 
@@ -107,4 +108,101 @@ test("security regressions: fs:/gs: refused in write-safety and on register-only
   if (dec.ok) {
     assert.notEqual(liftX64Insn(dec.insns[0]!).tier, "exact");
   }
+});
+
+test("x64 decoder & oracle: cbw/cwde/cdqe, leave, notrack indirect jmp/call, pinsrw, and phminposuw/vphminposuw", () => {
+  const seq = hexBytes(
+    "66 98 " +                 // cbw
+    "98 " +                    // cwde
+    "48 98 " +                 // cdqe
+    "c9 " +                    // leave
+    "3e ff e0 " +              // notrack jmp rax
+    "3e ff d0 " +              // notrack call rax
+    "3e ff 24 25 00 10 00 00 " + // notrack jmp [0x1000]
+    "66 0f c4 c0 01 " +        // pinsrw xmm0, eax, 1
+    "66 42 0f c4 04 37 02 " +  // pinsrw xmm0, word ptr [rdi + r14], 2
+    "66 0f 38 41 c1 " +        // phminposuw xmm0, xmm1
+    "c4 e2 79 41 c1 " +        // vphminposuw xmm0, xmm1
+    "c3",
+  );
+  const mine = decodeLeaf(seq);
+  assert.equal(mine.ok, true, mine.ok ? "" : mine.message);
+  if (mine.ok) {
+    assert.deepEqual(
+      mine.insns.map((i) => i.opName),
+      ["cbw", "cwde", "cdqe", "leave", "jmp", "call", "jmp", "pinsrw", "pinsrw", "phminposuw", "vphminposuw", "ret"],
+    );
+    assert.equal(mine.insns[3]!.memAccess.length, 1);
+    assert.equal(mine.insns[3]!.memAccess[0]!.width, 8, "leave pops an 8-byte (64-bit) saved rbp");
+    const cc = crossCheck(seq, mine.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : JSON.stringify(cc.disagreements));
+  }
+
+  // Strict verified leaf/func profiles continue refusing every newly decoded non-leaf form fail-closed.
+  for (const hexCase of [
+    "48 98 c3",           // cdqe
+    "c9 c3",              // leave
+    "3e ff d0 c3",        // notrack call rax
+    "66 0f c4 c0 01 c3",  // pinsrw
+    "66 0f 38 41 c1 c3",  // phminposuw
+    "c4 e2 79 41 c1 c3",  // vphminposuw
+  ]) {
+    assert.equal(verifyLeaf(hexBytes(hexCase), LEAF_PROFILE).ok, false, `LEAF_PROFILE must refuse ${hexCase}`);
+    assert.equal(verifyLeaf(hexBytes(hexCase), FUNC_V2_PROFILE).ok, false, `FUNC_V2_PROFILE must refuse ${hexCase}`);
+  }
+
+  // Negative decoder regressions: 3e prefix on non-ff/2,4, 66 c9, REX.W on pinsrw, and ud2 stay refused.
+  for (const bad of [
+    "3e 90 c3",             // notrack on nop
+    "3e 48 8b 07 c3",       // ds: on mov
+    "3e ff c0 c3",          // 3e on inc eax (ff /0)
+    "66 c9 c3",             // 16-bit leave
+    "66 48 0f c4 c0 01 c3", // REX.W on pinsrw
+    "0f 0b c3",             // ud2 stays refused at decode time
+  ]) {
+    const b = hexBytes(bad);
+    assert.equal(decodeLeaf(b).ok, false, `primary must refuse ${bad}`);
+    assert.equal(decodeWithOracle(b).ok, false, `oracle must refuse ${bad}`);
+  }
+});
+
+test("x64 decoder & oracle: 66 90 nop, vpextrd/vpextrq, vpinsrd/vpinsrq, and vblendvps/vblendvpd", () => {
+  const seq = hexBytes(
+    "66 90 " +                     // 2-byte data16 nop
+    "c4 e3 f9 16 c0 01 " +         // vpextrq rax, xmm0, 1
+    "c4 e3 79 16 c0 01 " +         // vpextrd eax, xmm0, 1
+    "c4 e3 f1 22 c0 01 " +         // vpinsrq xmm0, xmm1, rax, 1
+    "c4 e3 71 22 c0 01 " +         // vpinsrd xmm0, xmm1, eax, 1
+    "c4 63 39 22 82 d0 fd ff ff 01 " + // vpinsrd xmm8, xmm8, [rdx - 0x230], 1
+    "c4 e3 69 4b c0 30 " +         // vblendvpd xmm0, xmm2, xmm0, xmm3
+    "c4 e3 6d 4b c0 30 " +         // vblendvpd ymm0, ymm2, ymm0, ymm3
+    "c4 e3 69 4a c0 30 " +         // vblendvps xmm0, xmm2, xmm0, xmm3
+    "c3",                          // ret
+  );
+  const d = decodeLeaf(seq);
+  assert.equal(d.ok, true, d.ok ? "" : d.message);
+  if (d.ok) {
+    assert.deepEqual(
+      d.insns.map((i) => i.opName),
+      ["nop", "vpextrq", "vpextrd", "vpinsrq", "vpinsrd", "vpinsrd", "vblendvpd", "vblendvpd", "vblendvps", "ret"],
+    );
+    assert.equal(d.insns[6]!.ctrlReg, "xmm3");
+    assert.equal(d.insns[7]!.ctrlReg, "ymm3");
+    assert.equal(d.insns[8]!.ctrlReg, "xmm3");
+    const cc = crossCheck(seq, d.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+  }
+
+  // Negative 1: vpextrq with non-zero vvvv (`c4 e3 f1 16 c0 01`) must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 f1 16 c0 01 c3")).ok, false);
+  // Negative 2: 256-bit vpextrq (`L=1`: `c4 e3 fd 16 c0 01`) must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 fd 16 c0 01 c3")).ok, false);
+  // Negative 3: truncated vblendvpd missing is4 byte must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 69 4b c0")).ok, false);
+  // Negative 4: 66 90 remains refused by frozen zerolang-leaf-v1 profile, allowed in zerolang-func-v2.
+  const v1 = verifyLeaf(hexBytes("66 90 c3"), LEAF_PROFILE);
+  assert.equal(v1.ok, false);
+  if (!v1.ok) assert.equal(v1.code, "opcode-not-allowed");
+  const v2 = verifyLeaf(hexBytes("66 90 c3"), FUNC_V2_PROFILE);
+  assert.equal(v2.ok, true, v2.ok ? "" : v2.message);
 });

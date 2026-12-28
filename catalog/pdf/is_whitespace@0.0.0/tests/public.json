@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul_0x00",
+      "params": {
+        "ch": 0
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "ht_0x09",
+      "params": {
+        "ch": 9
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "lf_0x0a",
+      "params": {
+        "ch": 10
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "vt_0x0b_not_pdf_ws",
+      "params": {
+        "ch": 11
+      },
+      "returns": {
+        "ws": 0
+      }
+    },
+    {
+      "name": "ff_0x0c",
+      "params": {
+        "ch": 12
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "cr_0x0d",
+      "params": {
+        "ch": 13
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "sp_0x20",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "letter_A",
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "ws": 0
+      }
+    }
+  ]
+}

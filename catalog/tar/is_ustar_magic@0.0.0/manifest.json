@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "tar/is_ustar_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:eb8f06cc4df6e7cf419375c61204eb7ff4346291d1d59c8e8c8746a43680663b",
+    "intent.md": "sha256:4e940674353226bf71f80bc36fbd646cf0af67d300413d0c7cd58cb70ffc56f6",
+    "tests/public.json": "sha256:b3351a18e18bd7c449558eea846cfbf53bd0a4fb01160e723b1ff1cd08aaf907",
+    "x86_64/code.hex": "sha256:bec9fec79c23edb23425b109b4c35ebe6ce1058c955d681b181ebebe6b1ae828",
+    "x86_64/convention.md": "sha256:1659f7f9844be4291ce3660e6235c807741f9a3fb8b46dcc9c340734940ab4df",
+    "x86_64/proof-card.md": "sha256:4dd51e9fa321996520d9dc90496af269cbd8efe0e792156f34aee41c6a5a7a2b"
+  },
+  "bundle_digest": "sha256:0af52150d648d619cbc456a613fa955b2d67d13439298b12b2e654c4b8cc9166",
+  "tests_digest": "sha256:2aa55e4b9f0b070fdc940f3f77015e65ddd040ff0ce5374c933de92950815906"
+}

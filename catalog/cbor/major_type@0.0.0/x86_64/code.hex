@@ -1,0 +1,6 @@
+; cbor/major_type (linux-x86_64, zerolang-leaf-v1)
+; rdi = ib (0..255) -> rax = 3-bit RFC 8949 §3 CBOR major type (ib >> 5, 0..7)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 05 ; shr eax, 5
+0005: 83 e0 07 ; and eax, 7
+0008: c3       ; ret

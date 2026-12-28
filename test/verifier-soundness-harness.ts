@@ -753,7 +753,7 @@ function executeWholeRoutineCheck(
           };
         }
         if (ret.max_param !== undefined) {
-          const pDef = contract.abi.params.find((p) => p.reg === ret.max_param || p.name === ret.max_param);
+          const pDef = contract.abi.params.find((p) => p.reg === ret.max_param);
           if (pDef !== undefined) {
             const pEntry = u64ToUnsignedBigInt(run.entryRegs[gprIndex(pDef.reg)]!);
             if (concrete > pEntry) {
@@ -768,7 +768,7 @@ function executeWholeRoutineCheck(
           }
         }
       } else if (ret.kind === "ptr_alias") {
-        const pDef = contract.abi.params.find((p) => p.reg === ret.same_as_param || p.name === ret.same_as_param);
+        const pDef = contract.abi.params.find((p) => p.reg === ret.same_as_param);
         if (pDef !== undefined) {
           const entryPtr = run.entryRegs[gprIndex(pDef.reg)]!;
           if (outVal.lo !== entryPtr.lo || outVal.hi !== entryPtr.hi) {

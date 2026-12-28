@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "sp_rejected",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bang_0x21",
+      "params": {
+        "ch": 33
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "hyphen_rejected",
+      "params": {
+        "ch": 45
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "upper_C",
+      "params": {
+        "ch": 67
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "tilde_0x7e",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "del_rejected",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "name_len": 0
+      }
+    },
+    {
+      "name": "simple_tag",
+      "buffers": {
+        "buf": "64697620636c6173733d2261223e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "name_len": 3
+      }
+    },
+    {
+      "name": "namespaced_hyphen_dot",
+      "buffers": {
+        "buf": "7376673a706174682d312e322f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "name_len": 12
+      }
+    },
+    {
+      "name": "underscore_start",
+      "buffers": {
+        "buf": "5f6974656d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "name_len": 5
+      }
+    },
+    {
+      "name": "colon_start",
+      "buffers": {
+        "buf": "3a726f6f743e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "name_len": 5
+      }
+    },
+    {
+      "name": "digit_start_rejected",
+      "buffers": {
+        "buf": "316469763e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "name_len": 0
+      }
+    },
+    {
+      "name": "hyphen_start_rejected",
+      "buffers": {
+        "buf": "2d6469763e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "name_len": 0
+      }
+    },
+    {
+      "name": "space_start_rejected",
+      "buffers": {
+        "buf": "206469763e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "name_len": 0
+      }
+    }
+  ]
+}

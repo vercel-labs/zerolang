@@ -1671,6 +1671,11 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
   if (insn.lockPrefix) {
     return liftHavoc(insn, "lock-prefix");
   }
+  // Segment-prefixed instructions (`fs:` / `gs:`) address thread-local or OS segment bases
+  // outside the flat linear memory model; lift into explicit `havoc` fail-closed.
+  if (insn.segPrefix !== undefined) {
+    return liftHavoc(insn, `seg-prefix:${insn.segPrefix}`);
+  }
   const sse2OrBitscan = liftSse2OrBitscan(insn, nextOffset);
   if (sse2OrBitscan !== null) {
     return sse2OrBitscan;

@@ -1,0 +1,48 @@
+; regex-arm64/quantifier_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte length of regex quantifier (*, +, ?, {m}, {m,}, {m,n} with optional ?/+ modifier), or 0
+0000: 81 05 00 b4  ; cbz x1, fail
+0004: 22 00 80 d2  ; movz x2, #1
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f a8 00 71  ; cmp w3, #0x2a
+0010: c0 03 00 54  ; b.eq chk_mod
+0014: 7f ac 00 71  ; cmp w3, #0x2b
+0018: 80 03 00 54  ; b.eq chk_mod
+001c: 7f fc 00 71  ; cmp w3, #0x3f
+0020: 40 03 00 54  ; b.eq chk_mod
+0024: 7f ec 01 71  ; cmp w3, #0x7b
+0028: 41 04 00 54  ; b.ne fail
+002c: 04 00 80 d2  ; movz x4, #0
+0030: 5f 00 01 eb  ; loop: cmp x2, x1
+0034: e2 03 00 54  ; b.hs fail
+0038: 03 68 62 38  ; ldrb w3, [x0, x2]
+003c: 65 c0 00 51  ; sub w5, w3, #0x30
+0040: bf 24 00 71  ; cmp w5, #9
+0044: 88 00 00 54  ; b.hi not_dig
+0048: c4 01 00 b5  ; cbnz x4, next
+004c: 24 00 80 d2  ; movz x4, #1
+0050: 0c 00 00 14  ; b next
+0054: 7f b0 00 71  ; not_dig: cmp w3, #0x2c
+0058: a1 00 00 54  ; b.ne chk_rb
+005c: 9f 04 00 f1  ; cmp x4, #1
+0060: 81 02 00 54  ; b.ne fail
+0064: 44 00 80 d2  ; movz x4, #2
+0068: 06 00 00 14  ; b next
+006c: 7f f4 01 71  ; chk_rb: cmp w3, #0x7d
+0070: 01 02 00 54  ; b.ne fail
+0074: e4 01 00 b4  ; cbz x4, fail
+0078: 42 04 00 91  ; add x2, x2, #1
+007c: 03 00 00 14  ; b chk_mod
+0080: 42 04 00 91  ; next: add x2, x2, #1
+0084: eb ff ff 17  ; b loop
+0088: 5f 00 01 eb  ; chk_mod: cmp x2, x1
+008c: e2 00 00 54  ; b.hs done
+0090: 03 68 62 38  ; ldrb w3, [x0, x2]
+0094: 7f fc 00 71  ; cmp w3, #0x3f
+0098: 60 00 00 54  ; b.eq add_mod
+009c: 7f ac 00 71  ; cmp w3, #0x2b
+00a0: 41 00 00 54  ; b.ne done
+00a4: 42 04 00 91  ; add_mod: add x2, x2, #1
+00a8: e0 03 02 aa  ; done: mov x0, x2
+00ac: c0 03 5f d6  ; ret
+00b0: 00 00 80 d2  ; fail: movz x0, #0
+00b4: c0 03 5f d6  ; ret

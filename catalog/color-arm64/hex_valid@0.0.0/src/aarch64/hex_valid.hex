@@ -1,0 +1,31 @@
+; color-arm64/hex_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if valid CSS Color 4 hex color (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA), else 0
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: e0 00 00 54  ; b.eq len_ok
+0008: 3f 14 00 f1  ; cmp x1, #5
+000c: a0 00 00 54  ; b.eq len_ok
+0010: 3f 1c 00 f1  ; cmp x1, #7
+0014: 60 00 00 54  ; b.eq len_ok
+0018: 3f 24 00 f1  ; cmp x1, #9
+001c: 81 02 00 54  ; b.ne fail
+0020: 61 02 00 b4  ; len_ok: cbz x1, fail
+0024: 03 00 40 39  ; ldrb w3, [x0, #0]
+0028: 7f 8c 00 71  ; cmp w3, #0x23
+002c: 01 02 00 54  ; b.ne fail
+0030: 22 00 80 d2  ; movz x2, #1
+0034: 5f 00 01 eb  ; loop: cmp x2, x1
+0038: 62 01 00 54  ; b.hs ok
+003c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0040: 64 c0 00 51  ; sub w4, w3, #0x30
+0044: 9f 24 00 71  ; cmp w4, #9
+0048: a9 00 00 54  ; b.ls next
+004c: 63 00 1b 32  ; orr w3, w3, #0x20
+0050: 63 84 01 51  ; sub w3, w3, #0x61
+0054: 7f 14 00 71  ; cmp w3, #5
+0058: a8 00 00 54  ; b.hi fail
+005c: 42 04 00 91  ; next: add x2, x2, #1
+0060: f5 ff ff 17  ; b loop
+0064: 20 00 80 d2  ; ok: movz x0, #1
+0068: c0 03 5f d6  ; ret
+006c: 00 00 80 d2  ; fail: movz x0, #0
+0070: c0 03 5f d6  ; ret

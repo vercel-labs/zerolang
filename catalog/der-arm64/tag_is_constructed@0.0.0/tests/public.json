@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "integer_prim",
+      "params": {
+        "tag": 2
+      },
+      "returns": {
+        "constructed": 0
+      }
+    },
+    {
+      "name": "implicit_ctx0_prim",
+      "params": {
+        "tag": 128
+      },
+      "returns": {
+        "constructed": 0
+      }
+    },
+    {
+      "name": "sequence_cons",
+      "params": {
+        "tag": 48
+      },
+      "returns": {
+        "constructed": 1
+      }
+    },
+    {
+      "name": "explicit_ctx0_cons",
+      "params": {
+        "tag": 160
+      },
+      "returns": {
+        "constructed": 1
+      }
+    }
+  ]
+}

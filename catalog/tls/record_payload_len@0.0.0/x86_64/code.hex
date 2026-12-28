@@ -1,0 +1,24 @@
+; tls/record_payload_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = TLS record payload length (0..18432) for valid 5-byte TLS record header, or -1
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 30          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 e8 14       ; sub eax, 20
+000c: 83 f8 04       ; cmp eax, 4
+000f: 77 25          ; ja fail
+0011: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0015: 3c 03          ; cmp al, 3
+0017: 75 1d          ; jne fail
+0019: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+001d: 3c 04          ; cmp al, 4
+001f: 77 15          ; ja fail
+0021: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0025: c1 e0 08       ; shl eax, 8
+0028: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+002c: 09 d0          ; or eax, edx
+002e: 3d 00 48 00 00 ; cmp eax, 18432
+0033: 77 01          ; ja fail
+0035: c3             ; ret
+0036: 31 c0          ; fail: xor eax, eax
+0038: 48 ff c8       ; dec rax
+003b: c3             ; ret

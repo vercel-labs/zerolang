@@ -1,0 +1,22 @@
+; xml/is_name_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if ASCII XML 1.0 NameChar (':', '_', '-', '.', '0'..'9', 'A'..'Z', 'a'..'z'), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 c8 20       ; or eax, 0x20
+0005: 83 e8 61       ; sub eax, 0x61
+0008: 83 f8 19       ; cmp eax, 25
+000b: 76 1f          ; jbe ret_one
+000d: 8d 47 d0       ; lea eax, [rdi - 0x30]
+0010: 83 f8 09       ; cmp eax, 9
+0013: 76 17          ; jbe ret_one
+0015: 83 ff 2d       ; cmp edi, 0x2d
+0018: 74 12          ; je ret_one
+001a: 83 ff 2e       ; cmp edi, 0x2e
+001d: 74 0d          ; je ret_one
+001f: 83 ff 3a       ; cmp edi, 0x3a
+0022: 74 08          ; je ret_one
+0024: 83 ff 5f       ; cmp edi, 0x5f
+0027: 74 03          ; je ret_one
+0029: 31 c0          ; xor eax, eax
+002b: c3             ; ret
+002c: b8 01 00 00 00 ; ret_one: mov eax, 1
+0031: c3             ; ret

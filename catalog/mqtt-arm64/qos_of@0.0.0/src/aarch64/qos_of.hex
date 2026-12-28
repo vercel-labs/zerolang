@@ -1,0 +1,14 @@
+; mqtt-arm64/qos_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = PUBLISH QoS (0..2) if packet type is PUBLISH (3) and QoS != 3, else -1
+0000: 01 00 80 d2  ; movz x1, #0
+0004: 22 10 40 0b  ; add w2, w1, w0, lsr #4
+0008: 5f 0c 00 71  ; cmp w2, #3
+000c: e1 00 00 54  ; b.ne fail
+0010: 22 04 40 0b  ; add w2, w1, w0, lsr #1
+0014: 42 04 00 12  ; and w2, w2, #3
+0018: 5f 08 00 71  ; cmp w2, #2
+001c: 68 00 00 54  ; b.hi fail
+0020: e0 03 02 aa  ; mov x0, x2
+0024: c0 03 5f d6  ; ret
+0028: 00 00 80 92  ; fail: movn x0, #0
+002c: c0 03 5f d6  ; ret

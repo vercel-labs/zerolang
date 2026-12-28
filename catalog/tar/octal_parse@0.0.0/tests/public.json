@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "mode_644_nul",
+      "buffers": {
+        "buf": "3030303036343400"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "val": 420
+      }
+    },
+    {
+      "name": "padded_755",
+      "buffers": {
+        "buf": "20203735352000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "val": 493
+      }
+    },
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "3000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "val": 0
+      }
+    },
+    {
+      "name": "max_10_octal_digits",
+      "buffers": {
+        "buf": "3737373737373737373700"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "val": 1073741823
+      }
+    },
+    {
+      "name": "overflow_11_digits",
+      "buffers": {
+        "buf": "303030303030303030303100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "bad_digit_8",
+      "buffers": {
+        "buf": "30303800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "digit_after_pad_rejected",
+      "buffers": {
+        "buf": "3132203300"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "val": -1
+      }
+    },
+    {
+      "name": "spaces_only_rejected",
+      "buffers": {
+        "buf": "20202000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "val": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "gray_1",
+      "params": {
+        "color_type": 0,
+        "bit_depth": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "gray_16",
+      "params": {
+        "color_type": 0,
+        "bit_depth": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "rgb_8",
+      "params": {
+        "color_type": 2,
+        "bit_depth": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "rgb_4_rejected",
+      "params": {
+        "color_type": 2,
+        "bit_depth": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "indexed_4",
+      "params": {
+        "color_type": 3,
+        "bit_depth": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "indexed_16_rejected",
+      "params": {
+        "color_type": 3,
+        "bit_depth": 16
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "rgba_16",
+      "params": {
+        "color_type": 6,
+        "bit_depth": 16
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_ct_1",
+      "params": {
+        "color_type": 1,
+        "bit_depth": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_depth_32",
+      "params": {
+        "color_type": 6,
+        "bit_depth": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

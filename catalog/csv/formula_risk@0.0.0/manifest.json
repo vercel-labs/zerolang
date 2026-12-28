@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "csv/formula_risk",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:5956e5cff683ac22ec7c8b9ff92ec6308fdb10f70d59efab5b0c9e405c0ac2cd",
+    "intent.md": "sha256:81efb32247d15726a99e4b7e0aae7a8edaf4bbb6b20a221d81e7fcdd1b4cf9c4",
+    "tests/public.json": "sha256:0e49eb8343a4d61a4563c2df9f31e7864a177950774a23513b831fcd4513cfcd",
+    "x86_64/code.hex": "sha256:be7ac387eb9d44ae7675ad7cead42f9c0161624abe9110340bbf62d2fe082cb8",
+    "x86_64/convention.md": "sha256:5f395c87c8b57a35130d823c00dae85d4a727af81eab85a63265541ad9467bdd",
+    "x86_64/proof-card.md": "sha256:9c453e54f4d0fcdc9d805ef14774b45b0bb278d014637d657430cb94e5388c6b"
+  },
+  "bundle_digest": "sha256:9a5816e59807336457795f0ce6cba1d92b9404ee8296b03eb43fc9df019de4a3",
+  "tests_digest": "sha256:b5a2bf9216ac6c408a9dd3f7a16bd433e264cda82a319ba6f94f15ddb269b1b1"
+}

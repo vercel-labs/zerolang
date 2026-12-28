@@ -481,6 +481,14 @@ function buildNeonFormSpecs(): Arm64FormSpec[] {
     n("neon/uaddlp", 0x2e202820),  // uaddlp v0.4h, v1.8b
     n("neon/sadalp", 0x0ea06820),  // sadalp v0.1d, v1.2s
     n("neon/uadalp", 0x6e606820),  // uadalp v0.4s, v1.8h
+    n("neon/saddl", 0x0e220020),   // saddl v0.8h, v1.8b, v2.8b
+    n("neon/saddl2", 0x4e620020),  // saddl2 v0.4s, v1.8h, v2.8h
+    n("neon/uaddl", 0x2ea20020),   // uaddl v0.2d, v1.2s, v2.2s
+    n("neon/uaddl2", 0x6ea20020),  // uaddl2 v0.2d, v1.4s, v2.4s
+    n("neon/saddw", 0x0e221020),   // saddw v0.8h, v1.8h, v2.8b
+    n("neon/saddw2", 0x4e621020),  // saddw2 v0.4s, v1.4s, v2.8h
+    n("neon/uaddw", 0x2ea21020),   // uaddw v0.2d, v1.2d, v2.2s
+    n("neon/uaddw2", 0x6ea21020),  // uaddw2 v0.2d, v1.2d, v2.4s
     n("neon/mul", 0x4ea29c20),     // mul v0.4s, v1.4s, v2.4s
     n("neon/mla", 0x4ea29420),     // mla v0.4s, v1.4s, v2.4s
     n("neon/mls", 0x6ea29420),     // mls v0.4s, v1.4s, v2.4s
@@ -538,6 +546,16 @@ function buildNeonFormSpecs(): Arm64FormSpec[] {
     n("neon/sri", 0x6f0d4420),     // sri v0.16b, v1.16b, #3
     n("neon/ssra", 0x4f3e1420),    // ssra v0.4s, v1.4s, #2
     n("neon/usra", 0x6f3e1420),    // usra v0.4s, v1.4s, #2
+    n("neon/sshll", 0x0f19a420),   // sshll v0.4s, v1.4h, #9
+    n("neon/sshll2", 0x4f3fa420),  // sshll2 v0.2d, v1.4s, #31
+    n("neon/ushll", 0x2f0ba420),   // ushll v0.8h, v1.8b, #3
+    n("neon/ushll2", 0x6f15a420),  // ushll2 v0.4s, v1.8h, #5
+    n("neon/sxtl", 0x0f10a420),    // sxtl v0.4s, v1.4h
+    n("neon/sxtl2", 0x4f20a420),   // sxtl2 v0.2d, v1.4s
+    n("neon/uxtl", 0x2f08a420),    // uxtl v0.8h, v1.8b
+    n("neon/uxtl2", 0x6f08a420),   // uxtl2 v0.8h, v1.16b
+    n("neon/shll", 0x2e213820),    // shll v0.8h, v1.8b, #8
+    n("neon/shll2", 0x6ea13820),   // shll2 v0.2d, v1.4s, #32
   ];
 }
 

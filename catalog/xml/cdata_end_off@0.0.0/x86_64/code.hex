@@ -1,0 +1,22 @@
+; xml/cdata_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of first "]]>" CDATA closing delimiter in buf, or -1 if absent
+0000: 31 c0                ; xor eax, eax
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f0             ; loop: cmp rax, rsi
+0007: 73 23                ; jae fail
+0009: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000d: 83 f9 5d             ; cmp ecx, 0x5d
+0010: 75 04                ; jne not_rb
+0012: ff c2                ; inc edx
+0014: eb 11                ; jmp next
+0016: 83 f9 3e             ; not_rb: cmp ecx, 0x3e
+0019: 75 0a                ; jne reset
+001b: 83 fa 02             ; cmp edx, 2
+001e: 72 05                ; jb reset
+0020: 48 83 e8 02          ; sub rax, 2
+0024: c3                   ; ret
+0025: 31 d2                ; reset: xor edx, edx
+0027: 48 ff c0             ; next: inc rax
+002a: eb d8                ; jmp loop
+002c: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0033: c3                   ; ret

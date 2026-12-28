@@ -44,12 +44,24 @@ export {
   APP_PAYLOAD_VERSION,
   APP_SUB_OP_BITS,
   packAppPayloadV1,
+  verifyAppPayloadCodeSafety,
   verifyAppPayloadV1,
+  verifyAppPayloadV1ForIsa,
   verifyPinnedTemplateImage,
+  type AppPayloadIsa,
   type PackAppPayloadOptions,
   type PackAppPayloadResult,
   type VerifyAppPayloadResult,
 } from "./app-payload.ts";
+export {
+  patchPinnedAppImage,
+  patchPinnedElfAppImage,
+  patchPinnedMachOAppImage,
+  patchPinnedPeAppImage,
+  verifyPinnedAppImage,
+  type AppImageFormat,
+  type PatchPinnedAppImageResult,
+} from "./app-image.ts";
 
 export {
   APPS_GATE_SCHEMA,
@@ -423,6 +435,7 @@ export {
   type Win32AbiSeamChunkReport,
 } from "./win32-x64-abi-seam.ts";
 export {
+  buildScrubbedWin32HelperEnv,
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
   resolveWin32GuestExecHelper,

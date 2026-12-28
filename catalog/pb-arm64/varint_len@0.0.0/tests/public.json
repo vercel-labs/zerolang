@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "vlen": 0
+      }
+    },
+    {
+      "name": "single_zero",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "vlen": 1
+      }
+    },
+    {
+      "name": "single_127",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "vlen": 1
+      }
+    },
+    {
+      "name": "two_byte_150_with_trailing",
+      "buffers": {
+        "buf": "9601ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "vlen": 2
+      }
+    },
+    {
+      "name": "max_u64_10_bytes",
+      "buffers": {
+        "buf": "ffffffffffffffffff01"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "vlen": 10
+      }
+    },
+    {
+      "name": "overflow_10th_byte_2",
+      "buffers": {
+        "buf": "ffffffffffffffffff02"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "vlen": 0
+      }
+    },
+    {
+      "name": "overlong_11_bytes",
+      "buffers": {
+        "buf": "8080808080808080808000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "vlen": 0
+      }
+    },
+    {
+      "name": "truncated_cont",
+      "buffers": {
+        "buf": "8080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "vlen": 0
+      }
+    }
+  ]
+}

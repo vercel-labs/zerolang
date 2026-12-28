@@ -1,0 +1,11 @@
+; pem/is_label_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 7468 §3 labelchar (0x21..0x7e excluding '-' 0x2d), else 0
+0000: 83 ff 2d       ; cmp edi, 0x2d
+0003: 74 0e          ; je ret0
+0005: 8d 47 df       ; lea eax, [rdi - 0x21]
+0008: 83 f8 5d       ; cmp eax, 0x5d
+000b: 77 06          ; ja ret0
+000d: b8 01 00 00 00 ; mov eax, 1
+0012: c3             ; ret
+0013: 31 c0          ; ret0: xor eax, eax
+0015: c3             ; ret

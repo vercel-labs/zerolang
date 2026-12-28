@@ -978,6 +978,28 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
       return STEP_OK;
     }
+    // SHLL / SHLL2 (u=1, opcode=0x13, size in 0..2): shift left long by element size
+    if (u === 1 && opcode === 0x13 && size <= 2) {
+      const srcElemBytes: number = 1 << size;
+      const nLanes: number = 8 / srcElemBytes;
+      const baseLane: number = q === 1 ? nLanes : 0;
+      if (size === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          const av: number = readLane(VEC_BYTES_A, baseLane + i, 2);
+          writeLane(VEC_BYTES_R, i * 2, 2, 0);
+          writeLane(VEC_BYTES_R, i * 2 + 1, 2, av);
+        }
+      } else {
+        const dstSize: number = size + 1;
+        const shift: number = 8 << size;
+        for (let i = 0; i < nLanes; i++) {
+          const av: number = readLane(VEC_BYTES_A, baseLane + i, size);
+          writeLane(VEC_BYTES_R, i, dstSize, (av << shift) >>> 0);
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+      return STEP_OK;
+    }
     // REV64 (u=0, opcode=0), REV32 (u=1, opcode=0), REV16 (u=0, opcode=1)
     if (opcode === 0 && u === 0) {
       const elemBytes: number = 1 << size;
@@ -1105,6 +1127,32 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           }
           for (let b = 0; b < dstElemBytes; b++) {
             VEC_BYTES_R[dstBase + i * dstElemBytes + b] = (narrowed >>> (b * 8)) & 0xff;
+          }
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+        return STEP_OK;
+      }
+      if (opcode === 0x14 && (immh & 8) === 0) {
+        // SSHLL / SSHLL2 / SXTL / SXTL2 (u=0) and USHLL / USHLL2 / UXTL / UXTL2 (u=1)
+        const srcElemBytes: number = 1 << elemSize;
+        const nLanes: number = 8 / srcElemBytes;
+        const baseLane: number = q === 1 ? nLanes : 0;
+        const shift: number = immhb - elemBits;
+        if (elemSize === 2) {
+          for (let i = 0; i < nLanes; i++) {
+            const av: number = readLane(VEC_BYTES_A, baseLane + i, 2);
+            const aHi: number = u === 0 && (av & 0x80000000) !== 0 ? 0xffffffff : 0;
+            const rLo: number = shift === 0 ? av : ((av << shift) >>> 0);
+            const rHi: number = shift === 0 ? aHi : (((aHi << shift) | (av >>> (32 - shift))) >>> 0);
+            writeLane(VEC_BYTES_R, i * 2, 2, rLo);
+            writeLane(VEC_BYTES_R, i * 2 + 1, 2, rHi);
+          }
+        } else {
+          const dstSize: number = elemSize + 1;
+          for (let i = 0; i < nLanes; i++) {
+            const raw: number = readLane(VEC_BYTES_A, baseLane + i, elemSize);
+            const ext: number = u === 0 ? signExtLane(raw, elemSize) : raw;
+            writeLane(VEC_BYTES_R, i, dstSize, (ext << shift) >>> 0);
           }
         }
         writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
@@ -1304,6 +1352,53 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         return STEP_OK;
       }
     }
+  }
+
+  // NEON three different: [28:24]=01110, [21]=1, [11:10]=00
+  if (((word & 0x9f200c00) >>> 0) === 0x0e200000) {
+    const opcode: number = (word >>> 12) & 0xf;
+    if ((opcode === 0 || opcode === 1) && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const signed: boolean = u === 0;
+      const wideA: boolean = opcode === 1;
+      const srcElemBytes: number = 1 << size;
+      const nLanes: number = 8 / srcElemBytes;
+      const baseLane: number = q === 1 ? nLanes : 0;
+      if (size === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          let aLo: number;
+          let aHi: number;
+          if (wideA) {
+            aLo = readLane(VEC_BYTES_A, i * 2, 2);
+            aHi = readLane(VEC_BYTES_A, i * 2 + 1, 2);
+          } else {
+            aLo = readLane(VEC_BYTES_A, baseLane + i, 2);
+            aHi = signed && (aLo & 0x80000000) !== 0 ? 0xffffffff : 0;
+          }
+          const bLo: number = readLane(VEC_BYTES_B, baseLane + i, 2);
+          const bHi: number = signed && (bLo & 0x80000000) !== 0 ? 0xffffffff : 0;
+          i64Add(aLo, aHi, bLo, bHi);
+          writeLane(VEC_BYTES_R, i * 2, 2, I64_OUT[0] as number);
+          writeLane(VEC_BYTES_R, i * 2 + 1, 2, I64_OUT[1] as number);
+        }
+      } else {
+        const dstSize: number = size + 1;
+        for (let i = 0; i < nLanes; i++) {
+          const va: number = wideA
+            ? readLane(VEC_BYTES_A, i, dstSize)
+            : signed
+              ? signExtLane(readLane(VEC_BYTES_A, baseLane + i, size), size)
+              : readLane(VEC_BYTES_A, baseLane + i, size);
+          const rawB: number = readLane(VEC_BYTES_B, baseLane + i, size);
+          const vb: number = signed ? signExtLane(rawB, size) : rawB;
+          writeLane(VEC_BYTES_R, i, dstSize, (va + vb) >>> 0);
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+      return STEP_OK;
+    }
+    return ill(cpu);
   }
 
   // NEON three same: [28:24]=01110, [21]=1, [10]=1

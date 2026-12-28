@@ -1271,6 +1271,15 @@ function stepTaintInsn(
     return { ok: true, next };
   }
 
+  if (insn.segPrefix !== undefined) {
+    return fail(
+      "ct-unmodeled-insn",
+      insn,
+      "taint-transfer",
+      `${insn.segPrefix}:${insn.opName}`,
+      `segment-prefixed instruction '${insn.segPrefix}: ${insn.opName}' is not modeled at 0x${insn.offset.toString(16)}`,
+    );
+  }
   if (!isX64FormCtEligible(insn)) {
     return fail(
       "ct-unclassified-insn",

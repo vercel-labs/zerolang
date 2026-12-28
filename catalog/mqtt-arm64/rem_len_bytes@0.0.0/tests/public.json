@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "one_byte_0",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "nbytes": 1
+      }
+    },
+    {
+      "name": "one_byte_127",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "nbytes": 1
+      }
+    },
+    {
+      "name": "two_bytes_128",
+      "buffers": {
+        "buf": "8001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "nbytes": 2
+      }
+    },
+    {
+      "name": "three_bytes_16384",
+      "buffers": {
+        "buf": "808001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "nbytes": 3
+      }
+    },
+    {
+      "name": "four_bytes_max",
+      "buffers": {
+        "buf": "ffffff7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    },
+    {
+      "name": "truncated_2",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "five_byte_overflow",
+      "buffers": {
+        "buf": "8080808001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "field0_invalid",
+      "params": {
+        "tag": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "field1_varint_ok",
+      "params": {
+        "tag": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "field1_i32_ok",
+      "params": {
+        "tag": 13
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "wire6_invalid",
+      "params": {
+        "tag": 14
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "wire7_invalid",
+      "params": {
+        "tag": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "before_reserved_ok",
+      "params": {
+        "tag": 151994
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "reserved_min_no",
+      "params": {
+        "tag": 152000
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "reserved_max_no",
+      "params": {
+        "tag": 159992
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "after_reserved_ok",
+      "params": {
+        "tag": 160000
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "max_field_ok",
+      "params": {
+        "tag": 4294967293
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}

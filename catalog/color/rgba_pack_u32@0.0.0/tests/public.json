@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "transparent_black",
+      "params": {
+        "r": 0,
+        "g": 0,
+        "b": 0,
+        "a": 0
+      },
+      "returns": {
+        "argb": 0
+      }
+    },
+    {
+      "name": "opaque_white",
+      "params": {
+        "r": 255,
+        "g": 255,
+        "b": 255,
+        "a": 255
+      },
+      "returns": {
+        "argb": 4294967295
+      }
+    },
+    {
+      "name": "half_alpha_mixed",
+      "params": {
+        "r": 18,
+        "g": 52,
+        "b": 86,
+        "a": 128
+      },
+      "returns": {
+        "argb": 2148676694
+      }
+    },
+    {
+      "name": "alpha_only",
+      "params": {
+        "r": 0,
+        "g": 0,
+        "b": 0,
+        "a": 171
+      },
+      "returns": {
+        "argb": 2868903936
+      }
+    }
+  ]
+}

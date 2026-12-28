@@ -442,10 +442,16 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
     const opName = opc === 0 ? "movn" : opc === 2 ? "movz" : "movk";
     let imm: number | null = null;
     if (opc === 2) {
-      imm = shift < 48 ? imm16 * Math.pow(2, shift) : null;
+      // Exact IEEE-754 safe integer: shift in {0, 16, 32} always fits (< 2^48);
+      // for shift === 48, imm16 < 32 keeps imm16 * 2^48 < 2^53 (including imm16 === 0 -> 0).
+      imm = shift < 48 || imm16 < 32 ? imm16 * Math.pow(2, shift) : null;
     } else if (opc === 0) {
       if (!sf) {
         imm = (~((imm16 << shift) >>> 0)) >>> 0;
+      } else if (shift < 48 || imm16 < 32) {
+        // Signed 64-bit two's-complement value of `~(imm16 << shift)` is `-(imm16 * 2^shift) - 1`
+        // (exact safe integer for shift in {0, 16, 32} or shift === 48 with imm16 < 32; matches `movn` in `lift-arm64.ts`).
+        imm = -(imm16 * Math.pow(2, shift)) - 1;
       } else {
         imm = null;
       }
@@ -2171,6 +2177,58 @@ function decodeNeonThreeSame(word: number, offset: number, bytes: readonly numbe
   return fail("undecodable", offset, bytes, "unallocated Advanced SIMD three-same instruction");
 }
 
+/** Advanced SIMD three different (`bit 31 = 0, bits[28:24] = 01110, bit 21 = 1, bits[11:10] = 00`). */
+function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly number[]): OneResult {
+  const qBit = bit(word, 30);
+  const uBit = bit(word, 29);
+  const size = bits(word, 23, 22);
+  const rm = bits(word, 20, 16);
+  const opcode = bits(word, 15, 12);
+  const rn = bits(word, 9, 5);
+  const rd = bits(word, 4, 0);
+
+  if (size <= 2 && (opcode === 0 || opcode === 1)) {
+    const dst = arm64VecName(rd, "v");
+    const src1 = arm64VecName(rn, "v");
+    const src2 = arm64VecName(rm, "v");
+    let name: string;
+    if (opcode === 0) {
+      name = uBit === 0 ? (qBit === 1 ? "saddl2" : "saddl") : (qBit === 1 ? "uaddl2" : "uaddl");
+    } else {
+      name = uBit === 0 ? (qBit === 1 ? "saddw2" : "saddw") : (qBit === 1 ? "uaddw2" : "uaddw");
+    }
+    const srcWidth: OperandWidth = opcode === 1 || qBit === 1 ? 128 : 64;
+    return makeInsn(offset, bytes, "neon_arith", name, {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth: 128,
+      srcWidth,
+    });
+  }
+
+  // Distinguish valid ARMv8.0-A three-different ops that are not supported from truly unallocated encodings.
+  const isKnownUnsupported =
+    size <= 2 &&
+    (opcode === 2 ||
+      opcode === 3 ||
+      opcode === 4 ||
+      opcode === 5 ||
+      opcode === 6 ||
+      opcode === 7 ||
+      opcode === 8 ||
+      opcode === 10 ||
+      opcode === 12 ||
+      (uBit === 0 && (opcode === 9 || opcode === 11 || opcode === 13) && size >= 1) ||
+      (uBit === 0 && opcode === 14 && size === 0));
+  if (isKnownUnsupported) {
+    return fail("undecodable", offset, bytes, "Advanced SIMD three-different instruction is not supported");
+  }
+  return fail("undecodable", offset, bytes, "unallocated Advanced SIMD three-different instruction");
+}
+
 /** Advanced SIMD copy (`bit 31 = 0, bits[28:21] = 01110000, bit 15 = 0, bit 10 = 1`). */
 function decodeNeonCopy(word: number, offset: number, bytes: readonly number[]): OneResult {
   const qBit = bit(word, 30);
@@ -2354,6 +2412,18 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       writesRegs: [dst],
       opWidth,
       srcWidth: 128,
+    });
+  }
+  // SHLL / SHLL2: U=1, opcode=10011 (19), size in 0..2 (shift left long by element size).
+  if (uBit === 1 && opcode === 19 && size <= 2) {
+    return makeInsn(offset, bytes, "neon_shift", qBit === 1 ? "shll2" : "shll", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      immediate: 8 << size,
+      opWidth: 128,
+      srcWidth: qBit === 1 ? 128 : 64,
     });
   }
 
@@ -2763,6 +2833,10 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     if (bit(word, 21) === 1 && bit(word, 10) === 1) {
       return decodeNeonThreeSame(word, offset, bytes);
     }
+    // Three different: bit 21 = 1, bits[11:10] = 00.
+    if (bit(word, 21) === 1 && bits(word, 11, 10) === 0) {
+      return decodeNeonThreeDiff(word, offset, bytes);
+    }
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1.
     if (bits(word, 23, 21) === 0 && bit(word, 15) === 0 && bit(word, 10) === 1) {
       return decodeNeonCopy(word, offset, bytes);
@@ -2949,6 +3023,32 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         immediate: 2 * esizeBits - immhb,
         opWidth,
         srcWidth: 128,
+      });
+    }
+    // SSHLL / SSHLL2 (U=0) and USHLL / USHLL2 (U=1): opcode=10100 (20), immh in 1..7 (bit 3 must be 0).
+    // Canonical aliases SXTL / SXTL2 and UXTL / UXTL2 when shift === 0.
+    if (opcode === 20 && (immh & 8) === 0) {
+      let esizeBits = 8;
+      if ((immh & 4) !== 0) esizeBits = 32;
+      else if ((immh & 2) !== 0) esizeBits = 16;
+      const immhb = (immh << 3) | immb;
+      const shift = immhb - esizeBits;
+      const dst = arm64VecName(rd, "v");
+      const src = arm64VecName(rn, "v");
+      let name: string;
+      if (shift === 0) {
+        name = uBit === 0 ? (qBit === 1 ? "sxtl2" : "sxtl") : (qBit === 1 ? "uxtl2" : "uxtl");
+      } else {
+        name = uBit === 0 ? (qBit === 1 ? "sshll2" : "sshll") : (qBit === 1 ? "ushll2" : "ushll");
+      }
+      return makeInsn(offset, bytes, "neon_shift", name, {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [src],
+        writesRegs: [dst],
+        immediate: shift > 0 ? shift : null,
+        opWidth: 128,
+        srcWidth: qBit === 1 ? 128 : 64,
       });
     }
     // immh = 1xxx requires Q = 1 (64-bit element vector 2d).

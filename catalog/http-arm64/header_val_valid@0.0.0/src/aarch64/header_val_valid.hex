@@ -1,0 +1,18 @@
+; http-arm64/header_val_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if every byte is valid RFC 9110 §5.5 field-value byte (HTAB, 0x20..0x7e, obs-text 0x80..0xff; no CR/LF/NUL/DEL), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 5f 00 01 eb  ; loop: cmp x2, x1
+0008: 42 01 00 54  ; b.hs ok
+000c: 03 68 62 38  ; ldrb w3, [x0, x2]
+0010: 7f fc 01 71  ; cmp w3, #0x7f
+0014: 20 01 00 54  ; b.eq fail
+0018: 7f 80 00 71  ; cmp w3, #0x20
+001c: 62 00 00 54  ; b.hs next
+0020: 7f 24 00 71  ; cmp w3, #0x09
+0024: a1 00 00 54  ; b.ne fail
+0028: 42 04 00 91  ; next: add x2, x2, #1
+002c: f6 ff ff 17  ; b loop
+0030: 20 00 80 d2  ; ok: movz x0, #1
+0034: c0 03 5f d6  ; ret
+0038: 00 00 80 d2  ; fail: movz x0, #0
+003c: c0 03 5f d6  ; ret

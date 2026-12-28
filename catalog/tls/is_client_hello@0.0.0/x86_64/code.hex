@@ -1,0 +1,27 @@
+; tls/is_client_hello (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 9 and buf begins with a valid TLS Handshake record (0x0300..0x0303, len 4..18432) carrying ClientHello (1), else 0
+0000: 48 83 fe 09    ; cmp rsi, 9
+0004: 72 3c          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 16          ; cmp al, 22
+000b: 75 35          ; jne ret0
+000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0011: 3c 03          ; cmp al, 3
+0013: 75 2d          ; jne ret0
+0015: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0019: 3c 03          ; cmp al, 3
+001b: 77 25          ; ja ret0
+001d: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0021: c1 e0 08       ; shl eax, 8
+0024: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+0028: 09 d0          ; or eax, edx
+002a: 83 e8 04       ; sub eax, 4
+002d: 3d fc 47 00 00 ; cmp eax, 18428
+0032: 77 0e          ; ja ret0
+0034: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+0038: 3c 01          ; cmp al, 1
+003a: 75 06          ; jne ret0
+003c: b8 01 00 00 00 ; mov eax, 1
+0041: c3             ; ret
+0042: 31 c0          ; ret0: xor eax, eax
+0044: c3             ; ret

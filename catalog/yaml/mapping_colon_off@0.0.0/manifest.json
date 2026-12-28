@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "yaml/mapping_colon_off",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:62385d1925b87653a391127e36fcb887661e8341edb8492174392e539195167b",
+    "intent.md": "sha256:d66b51c08a34a732b1dd7ac0c5af8ed6ae7702baebe45a708d6bd11f40038e4c",
+    "tests/public.json": "sha256:18db0f836d8c62a81295de32f6dcf59bd31a971f16db840c83586d7bfe500826",
+    "x86_64/code.hex": "sha256:589dcddef816f3657d64175349d8d81a8fafca037614dac042849a0455085807",
+    "x86_64/convention.md": "sha256:eb64d714091a159478fc164ad643ec55dee7b9769ca3b4f4ffeb247f4f874e22",
+    "x86_64/proof-card.md": "sha256:d1a6102c2a2ccddc45dd3258e209b107e76ca05fe9842c26b0b4014c91973acc"
+  },
+  "bundle_digest": "sha256:bf97eaf055536378dc6e06668235d0a18914db751fc5a1c46546d5c90954d282",
+  "tests_digest": "sha256:689e3c1c58627240c83fc63f308e58fee8d6eef3c02ec7855d5c776a2c594794"
+}
