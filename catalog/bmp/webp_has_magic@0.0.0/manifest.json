@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "bmp/webp_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c65cbb3de78c51544bb080c9fe19f0d03539ff3a75be2d5753be8e9bfa9ed70e",
+    "intent.md": "sha256:7f54e355529fe5ffe56f5d88c06c84eefd8235cf50319d25c24d34dcb466f024",
+    "tests/public.json": "sha256:ea599cf4cdf2351335b5b00a954873fbfca4cb67132b72e35eb1a7b68bf0e570",
+    "x86_64/code.hex": "sha256:5effeb4340ce3c6d2948300dd68db4dd149724af33a6c066ec613614867bd936",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:f100126e8b47f6f1c13a5700e67dcc847b97b61337702a63b02a58bb3ae9b8f6"
+  },
+  "bundle_digest": "sha256:bff59e5b07ee8c248da4166d424eceeb4fb127bf93c0ed3f60c462b00eb70414",
+  "tests_digest": "sha256:1ebeca5b1b7810aa17d05c2180ab586a75130c95f2f0b6bae2753adaf9a11cac"
+}

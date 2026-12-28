@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "bmp/qoi_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:196652f69367e0b40a338135a3b55c308ae41b5f1ce952ae9f98cc38682bed80",
+    "intent.md": "sha256:d9e8d868cefa83a7e9164c34102a4948af1ce207f5e49283d96bf6e0659d16e4",
+    "tests/public.json": "sha256:bcf52bd324133967362e37e881518d07afdfbfb29d3294458dca665851349186",
+    "x86_64/code.hex": "sha256:d664979f52633e4fcbb879670a89ee7b984a858687b022c1242e82959ae69acc",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:dae27aa17a6c099431b74f39f6b9a770a800f68600f2899f68f6da82b2b3b360"
+  },
+  "bundle_digest": "sha256:f1c92b4a3b2eedb3309374b09db1131b965373030ef0f281d6433656e977338f",
+  "tests_digest": "sha256:35e488e20b9a9223afa117efc8b1cbbf17f35c3463c3264bcae105b02d4fca92"
+}

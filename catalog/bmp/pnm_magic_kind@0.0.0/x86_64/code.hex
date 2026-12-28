@@ -1,0 +1,26 @@
+; bmp/pnm_magic_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = Netpbm magic 1..6 for "P1".."P6" followed by ASCII whitespace or '#', else 0
+0000: 48 83 fe 03 ; cmp rsi, 3
+0004: 72 31       ; jb ret0
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 83 f8 50    ; cmp eax, 0x50
+000c: 75 29       ; jne ret0
+000e: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
+0012: 83 ea 31    ; sub edx, 0x31
+0015: 83 fa 05    ; cmp edx, 5
+0018: 77 1d       ; ja ret0
+001a: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
+001e: 83 f8 20    ; cmp eax, 0x20
+0021: 74 17       ; je ok
+0023: 83 f8 0a    ; cmp eax, 0x0a
+0026: 74 12       ; je ok
+0028: 83 f8 0d    ; cmp eax, 0x0d
+002b: 74 0d       ; je ok
+002d: 83 f8 09    ; cmp eax, 0x09
+0030: 74 08       ; je ok
+0032: 83 f8 23    ; cmp eax, 0x23
+0035: 74 03       ; je ok
+0037: 31 c0       ; ret0: xor eax, eax
+0039: c3          ; ret
+003a: 8d 42 01    ; ok: lea eax, [rdx + 1]
+003d: c3          ; ret

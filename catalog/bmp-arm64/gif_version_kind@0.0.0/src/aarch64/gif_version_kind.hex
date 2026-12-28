@@ -1,0 +1,22 @@
+; bmp-arm64/gif_version_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 6 and buf[0..6] == "GIF87a", 2 if "GIF89a", else 0
+0000: 3f 18 00 f1  ; cmp x1, #6
+0004: a3 01 00 54  ; b.lo ret0
+0008: 02 00 40 b9  ; ldr w2, [x0, #0]
+000c: e3 28 89 52  ; movz w3, #0x4947
+0010: c3 08 a7 72  ; movk w3, #0x3846, lsl #16
+0014: 5f 00 03 6b  ; cmp w2, w3
+0018: 01 01 00 54  ; b.ne ret0
+001c: 02 08 40 79  ; ldrh w2, [x0, #4]
+0020: e3 26 8c 52  ; movz w3, #0x6137
+0024: 5f 00 03 6b  ; cmp w2, w3
+0028: c0 00 00 54  ; b.eq ret1
+002c: 23 27 8c 52  ; movz w3, #0x6139
+0030: 5f 00 03 6b  ; cmp w2, w3
+0034: a0 00 00 54  ; b.eq ret2
+0038: 00 00 80 d2  ; ret0: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 40 00 80 d2  ; ret2: movz x0, #2
+004c: c0 03 5f d6  ; ret
