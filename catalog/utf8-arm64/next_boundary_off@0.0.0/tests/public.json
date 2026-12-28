@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "next_off": 0
+      }
+    },
+    {
+      "name": "ascii_1byte",
+      "buffers": {
+        "buf": "6162"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "next_off": 1
+      }
+    },
+    {
+      "name": "two_byte_char",
+      "buffers": {
+        "buf": "c3a961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "next_off": 2
+      }
+    },
+    {
+      "name": "three_byte_char",
+      "buffers": {
+        "buf": "e282ac78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "next_off": 3
+      }
+    },
+    {
+      "name": "four_byte_emoji",
+      "buffers": {
+        "buf": "f09f9a8021"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "single_emoji_eof",
+      "buffers": {
+        "buf": "f09f9a80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "next_off": 4
+      }
+    },
+    {
+      "name": "truncated_sequence",
+      "buffers": {
+        "buf": "e282"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "next_off": 2
+      }
+    }
+  ]
+}

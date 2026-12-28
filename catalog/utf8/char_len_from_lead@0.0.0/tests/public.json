@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul_1",
+      "params": {
+        "lead": 0
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "ascii_max_1",
+      "params": {
+        "lead": 127
+      },
+      "returns": {
+        "byte_len": 1
+      }
+    },
+    {
+      "name": "cont_0",
+      "params": {
+        "lead": 128
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    },
+    {
+      "name": "overlong_c1_0",
+      "params": {
+        "lead": 193
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    },
+    {
+      "name": "lead2_min",
+      "params": {
+        "lead": 194
+      },
+      "returns": {
+        "byte_len": 2
+      }
+    },
+    {
+      "name": "lead2_max",
+      "params": {
+        "lead": 223
+      },
+      "returns": {
+        "byte_len": 2
+      }
+    },
+    {
+      "name": "lead3_min",
+      "params": {
+        "lead": 224
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "lead3_max",
+      "params": {
+        "lead": 239
+      },
+      "returns": {
+        "byte_len": 3
+      }
+    },
+    {
+      "name": "lead4_min",
+      "params": {
+        "lead": 240
+      },
+      "returns": {
+        "byte_len": 4
+      }
+    },
+    {
+      "name": "lead4_max",
+      "params": {
+        "lead": 244
+      },
+      "returns": {
+        "byte_len": 4
+      }
+    },
+    {
+      "name": "invalid_f5_0",
+      "params": {
+        "lead": 245
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    },
+    {
+      "name": "invalid_ff_0",
+      "params": {
+        "lead": 255
+      },
+      "returns": {
+        "byte_len": 0
+      }
+    }
+  ]
+}

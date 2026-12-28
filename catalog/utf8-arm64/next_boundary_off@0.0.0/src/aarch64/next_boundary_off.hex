@@ -1,0 +1,16 @@
+; utf8-arm64/next_boundary_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of next UTF-8 boundary after index 0 (0 if empty, else 1..len)
+0000: 81 01 00 b4  ; cbz x1, ret0
+0004: 22 00 80 d2  ; movz x2, #1
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: e2 00 00 54  ; b.hs done
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 63 7c 06 53  ; lsr w3, w3, #6
+0018: 7f 08 00 71  ; cmp w3, #2
+001c: 61 00 00 54  ; b.ne done
+0020: 42 04 00 91  ; add x2, x2, #1
+0024: f9 ff ff 17  ; b loop
+0028: e0 03 02 aa  ; done: mov x0, x2
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret

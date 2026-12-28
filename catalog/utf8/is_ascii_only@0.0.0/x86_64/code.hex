@@ -1,0 +1,14 @@
+; utf8/is_ascii_only (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if every byte in [buf, buf + len) is < 0x80 (pure 7-bit ASCII), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; loop: cmp rcx, rsi
+0005: 73 0d          ; jae ok
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 7f          ; cmp al, 0x7f
+000d: 77 0b          ; ja fail
+000f: 48 ff c1       ; inc rcx
+0012: eb ee          ; jmp loop
+0014: b8 01 00 00 00 ; ok: mov eax, 1
+0019: c3             ; ret
+001a: 31 c0          ; fail: xor eax, eax
+001c: c3             ; ret
