@@ -1,0 +1,8 @@
+; cbor/is_break (linux-x86_64, zerolang-leaf-v1)
+; rdi = ib (0..255) -> rax = 1 if RFC 8949 §3.2.1 CBOR break stop code (0xff), else 0
+0000: 81 ff ff 00 00 00 ; cmp edi, 0xff
+0006: 74 03             ; je ret1
+0008: 31 c0             ; xor eax, eax
+000a: c3                ; ret
+000b: b8 01 00 00 00    ; ret1: mov eax, 1
+0010: c3                ; ret

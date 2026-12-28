@@ -1,0 +1,5 @@
+; cbor/addl_info (linux-x86_64, zerolang-leaf-v1)
+; rdi = ib (0..255) -> rax = 5-bit RFC 8949 §3 CBOR additional information (ib & 0x1f, 0..31)
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 1f ; and eax, 0x1f
+0005: c3       ; ret

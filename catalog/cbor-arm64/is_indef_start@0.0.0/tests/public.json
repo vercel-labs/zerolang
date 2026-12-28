@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bstr_5f",
+      "params": {
+        "ib": 95
+      },
+      "returns": {
+        "is_indef": 1
+      }
+    },
+    {
+      "name": "tstr_7f",
+      "params": {
+        "ib": 127
+      },
+      "returns": {
+        "is_indef": 1
+      }
+    },
+    {
+      "name": "array_9f",
+      "params": {
+        "ib": 159
+      },
+      "returns": {
+        "is_indef": 1
+      }
+    },
+    {
+      "name": "map_bf",
+      "params": {
+        "ib": 191
+      },
+      "returns": {
+        "is_indef": 1
+      }
+    },
+    {
+      "name": "uint_1f_no",
+      "params": {
+        "ib": 31
+      },
+      "returns": {
+        "is_indef": 0
+      }
+    },
+    {
+      "name": "tag_df_no",
+      "params": {
+        "ib": 223
+      },
+      "returns": {
+        "is_indef": 0
+      }
+    },
+    {
+      "name": "break_ff_no",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "is_indef": 0
+      }
+    }
+  ]
+}

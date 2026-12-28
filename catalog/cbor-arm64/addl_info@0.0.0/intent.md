@@ -1,0 +1,6 @@
+# cbor-arm64/addl_info@0.0.0
+
+Extract the 5-bit RFC 8949 §3 CBOR additional information (`ib & 0x1f`, `0..31`) from initial byte `ib` (`0..255`).
+
+- ABI: `x0 = ib` (`0..255`) -> `x0 = ai` (`0..31`).
+- Edge cases: `0x00` -> `0`; `0x17` -> `23`; `0x18` -> `24`; `0xf5` (true) -> `21`; `0xff` (break) -> `31`.

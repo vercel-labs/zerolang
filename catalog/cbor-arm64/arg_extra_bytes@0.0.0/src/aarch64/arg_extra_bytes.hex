@@ -1,0 +1,33 @@
+; cbor-arm64/arg_extra_bytes (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ib (0..255) -> x0 = RFC 8949 §3 argument byte width following initial byte (0, 1, 2, 4, or 8), or -1 if ill-formed
+0000: 01 10 00 12  ; and w1, w0, #0x1f
+0004: 3f 5c 00 71  ; cmp w1, #23
+0008: 29 02 00 54  ; b.ls ret0
+000c: 3f 60 00 71  ; cmp w1, #24
+0010: 20 02 00 54  ; b.eq ret1
+0014: 3f 64 00 71  ; cmp w1, #25
+0018: 20 02 00 54  ; b.eq ret2
+001c: 3f 68 00 71  ; cmp w1, #26
+0020: 20 02 00 54  ; b.eq ret4
+0024: 3f 6c 00 71  ; cmp w1, #27
+0028: 20 02 00 54  ; b.eq ret8
+002c: 3f 7c 00 71  ; cmp w1, #31
+0030: 21 02 00 54  ; b.ne fail
+0034: 01 7c 05 53  ; lsr w1, w0, #5
+0038: 3f 1c 00 71  ; cmp w1, #7
+003c: 80 00 00 54  ; b.eq ret0
+0040: 21 08 00 51  ; sub w1, w1, #2
+0044: 3f 0c 00 71  ; cmp w1, #3
+0048: 68 01 00 54  ; b.hi fail
+004c: 00 00 80 d2  ; ret0: movz x0, #0
+0050: c0 03 5f d6  ; ret
+0054: 20 00 80 d2  ; ret1: movz x0, #1
+0058: c0 03 5f d6  ; ret
+005c: 40 00 80 d2  ; ret2: movz x0, #2
+0060: c0 03 5f d6  ; ret
+0064: 80 00 80 d2  ; ret4: movz x0, #4
+0068: c0 03 5f d6  ; ret
+006c: 00 01 80 d2  ; ret8: movz x0, #8
+0070: c0 03 5f d6  ; ret
+0074: 00 00 80 92  ; fail: movn x0, #0
+0078: c0 03 5f d6  ; ret

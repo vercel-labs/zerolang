@@ -1,0 +1,36 @@
+; cbor/arg_extra_bytes (linux-x86_64, zerolang-leaf-v1)
+; rdi = ib (0..255) -> rax = RFC 8949 §3 argument byte width following initial byte (0, 1, 2, 4, or 8), or -1 if ill-formed
+0000: 89 f8          ; mov eax, edi
+0002: 83 e0 1f       ; and eax, 0x1f
+0005: 3c 17          ; cmp al, 23
+0007: 76 24          ; jbe ret0
+0009: 3c 18          ; cmp al, 24
+000b: 74 23          ; je ret1
+000d: 3c 19          ; cmp al, 25
+000f: 74 25          ; je ret2
+0011: 3c 1a          ; cmp al, 26
+0013: 74 27          ; je ret4
+0015: 3c 1b          ; cmp al, 27
+0017: 74 29          ; je ret8
+0019: 3c 1f          ; cmp al, 31
+001b: 75 2b          ; jne fail
+001d: 89 f8          ; mov eax, edi
+001f: c1 e8 05       ; shr eax, 5
+0022: 3c 07          ; cmp al, 7
+0024: 74 07          ; je ret0
+0026: 83 e8 02       ; sub eax, 2
+0029: 3c 03          ; cmp al, 3
+002b: 77 1b          ; ja fail
+002d: 31 c0          ; ret0: xor eax, eax
+002f: c3             ; ret
+0030: b8 01 00 00 00 ; ret1: mov eax, 1
+0035: c3             ; ret
+0036: b8 02 00 00 00 ; ret2: mov eax, 2
+003b: c3             ; ret
+003c: b8 04 00 00 00 ; ret4: mov eax, 4
+0041: c3             ; ret
+0042: b8 08 00 00 00 ; ret8: mov eax, 8
+0047: c3             ; ret
+0048: 31 c0          ; fail: xor eax, eax
+004a: 48 ff c8       ; dec rax
+004d: c3             ; ret

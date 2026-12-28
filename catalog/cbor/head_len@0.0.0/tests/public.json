@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "inline_1",
+      "buffers": {
+        "buf": "17"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hlen": 1
+      }
+    },
+    {
+      "name": "u8_2",
+      "buffers": {
+        "buf": "1864"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 2
+      }
+    },
+    {
+      "name": "u8_truncated",
+      "buffers": {
+        "buf": "18"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "u16_3",
+      "buffers": {
+        "buf": "190100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "hlen": 3
+      }
+    },
+    {
+      "name": "f32_5",
+      "buffers": {
+        "buf": "fa3f800000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "hlen": 5
+      }
+    },
+    {
+      "name": "f64_9",
+      "buffers": {
+        "buf": "fb3ff0000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "hlen": 9
+      }
+    },
+    {
+      "name": "f64_truncated_8",
+      "buffers": {
+        "buf": "fb3ff00000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "reserved_ai28",
+      "buffers": {
+        "buf": "1c00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "illformed_indef_uint",
+      "buffers": {
+        "buf": "1f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hlen": 0
+      }
+    },
+    {
+      "name": "indef_array_1",
+      "buffers": {
+        "buf": "9f01ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "hlen": 1
+      }
+    },
+    {
+      "name": "break_1",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hlen": 1
+      }
+    }
+  ]
+}

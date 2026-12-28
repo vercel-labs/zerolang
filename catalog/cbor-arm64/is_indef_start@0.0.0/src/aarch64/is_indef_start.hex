@@ -1,0 +1,13 @@
+; cbor-arm64/is_indef_start (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ib (0..255) -> x0 = 1 if RFC 8949 §3.2 indefinite-length item opener (0x5f, 0x7f, 0x9f, 0xbf), else 0
+0000: 01 10 00 12  ; and w1, w0, #0x1f
+0004: 3f 7c 00 71  ; cmp w1, #31
+0008: e1 00 00 54  ; b.ne ret0
+000c: 01 7c 05 53  ; lsr w1, w0, #5
+0010: 21 08 00 51  ; sub w1, w1, #2
+0014: 3f 0c 00 71  ; cmp w1, #3
+0018: 68 00 00 54  ; b.hi ret0
+001c: 20 00 80 d2  ; movz x0, #1
+0020: c0 03 5f d6  ; ret
+0024: 00 00 80 d2  ; ret0: movz x0, #0
+0028: c0 03 5f d6  ; ret
