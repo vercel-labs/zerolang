@@ -484,8 +484,8 @@ function runHeadlessAppInternal(
   const effectiveArgv: readonly string[] = opts.argv !== undefined ? [...opts.argv] : ["app"];
   const effectiveEnv: readonly string[] = opts.env !== undefined ? [...opts.env] : [];
 
-  const stringArraysEqual = (a: unknown, b: readonly string[]): boolean => {
-    if (!Array.isArray(a) || a.length !== b.length) return false;
+  const stringArraysEqual = (a: readonly string[] | null | undefined, b: readonly string[]): boolean => {
+    if (a === null || a === undefined || !Array.isArray(a) || a.length !== b.length) return false;
     for (let i = 0; i < b.length; i++) {
       if (a[i] !== b[i]) return false;
     }

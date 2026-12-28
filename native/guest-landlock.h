@@ -122,9 +122,14 @@ static __attribute__((unused)) int guest_landlock_dyn_pie_ro_libs(const char *ex
   return rc == 0 ? 0 : -1;
 }
 
-static __attribute__((unused)) int guest_dyn_pie_remount_ro(const char *target) {
-  /* Bind-remount read-only (keeping execute so ld.so and shared libs can map PROT_EXEC). */
-  if (mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL) == 0) {
+static __attribute__((unused)) int guest_dyn_pie_remount_ro(const char *target, int is_char_dev) {
+  /* Bind-remount read-only: keep execute on libraries so ld.so can map PROT_EXEC, and omit
+   * MS_NODEV on explicit character-device bind mounts (/dev/null, /dev/urandom) so opening them
+   * does not fail with EACCES. */
+  unsigned long flags = is_char_dev
+      ? (unsigned long)(MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NOEXEC)
+      : (unsigned long)(MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV);
+  if (mount(NULL, target, NULL, flags, NULL) == 0) {
     return 0;
   }
   /* Some user-namespace kernels require preserving the parent mount's flags; try minimal RO remount. */
@@ -155,13 +160,14 @@ static __attribute__((unused)) int guest_dyn_pie_mount_entry_ro(
   if (S_ISDIR(st.st_mode)) {
     if (mkdir(dst, 0755) != 0 && errno != EEXIST) return required ? -1 : 0;
     if (mount(host_path, dst, NULL, MS_BIND | MS_REC, NULL) != 0) return required ? -1 : 0;
-    if (guest_dyn_pie_remount_ro(dst) != 0) {
+    if (guest_dyn_pie_remount_ro(dst, 0) != 0) {
       umount2(dst, MNT_DETACH);
       return -1;
     }
     return 0;
   }
-  /* Regular file or character device (e.g. /etc/ld.so.cache, /dev/null, guard-alloc .so). */
+  /* Regular file or character device (e.g. /etc/ld.so.cache, /dev/null, /dev/urandom, guard-alloc .so). */
+  int is_chr = S_ISCHR(st.st_mode) ? 1 : 0;
   int f = open(dst, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0444);
   if (f < 0) return required ? -1 : 0;
   close(f);
@@ -169,7 +175,7 @@ static __attribute__((unused)) int guest_dyn_pie_mount_entry_ro(
     unlink(dst);
     return required ? -1 : 0;
   }
-  if (guest_dyn_pie_remount_ro(dst) != 0) {
+  if (guest_dyn_pie_remount_ro(dst, is_chr) != 0) {
     umount2(dst, MNT_DETACH);
     unlink(dst);
     return -1;
@@ -179,8 +185,9 @@ static __attribute__((unused)) int guest_dyn_pie_mount_entry_ro(
 
 /* Enter a read-only chroot in a private mount namespace exposing ONLY canonical system library
  * directories (/usr/lib, /usr/lib64, /lib, /lib64), /etc/ld.so.{cache,preload}, /dev/{null,urandom},
- * and optional guard-heap preload library. Host /tmp, /run, /var, /home, and host Unix sockets are
- * completely absent inside the chroot. Returns 0 on success, -1 if chroot isolation is unavailable. */
+ * read-only /proc (for /proc/self/maps and /proc/self/auxv, with all other /proc paths denied by
+ * ptrace policy), and optional guard-heap preload library. Host /tmp, /run, /var, /home, and host
+ * Unix sockets are completely absent inside the chroot. Returns 0 on success, -1 if unavailable. */
 static __attribute__((unused)) int guest_dyn_pie_enter_ro_chroot(
     const char *root_dir,
     const char *guard_heap_path,
@@ -199,6 +206,7 @@ static __attribute__((unused)) int guest_dyn_pie_enter_ro_chroot(
   if (snprintf(sub, sizeof sub, "%s/usr", root_dir) <= 0 || mkdir(sub, 0755) != 0) return -1;
   if (snprintf(sub, sizeof sub, "%s/etc", root_dir) <= 0 || mkdir(sub, 0755) != 0) return -1;
   if (snprintf(sub, sizeof sub, "%s/dev", root_dir) <= 0 || mkdir(sub, 0755) != 0) return -1;
+  if (snprintf(sub, sizeof sub, "%s/proc", root_dir) <= 0 || mkdir(sub, 0555) != 0) return -1;
 
   if (guest_dyn_pie_mount_entry_ro(root_dir, "/usr/lib", "usr/lib", 1) != 0) return -1;
   if (guest_dyn_pie_mount_entry_ro(root_dir, "/usr/lib64", "usr/lib64", 0) != 0) return -1;
@@ -208,6 +216,17 @@ static __attribute__((unused)) int guest_dyn_pie_enter_ro_chroot(
   if (guest_dyn_pie_mount_entry_ro(root_dir, "/etc/ld.so.preload", "etc/ld.so.preload", 0) != 0) return -1;
   if (guest_dyn_pie_mount_entry_ro(root_dir, "/dev/null", "dev/null", 0) != 0) return -1;
   if (guest_dyn_pie_mount_entry_ro(root_dir, "/dev/urandom", "dev/urandom", 0) != 0) return -1;
+  /* Mount read-only procfs for /proc/self/maps (needed by glibc pthread_getattr_np on main thread)
+   * and /proc/self/auxv. Inside CLONE_NEWPID this shows only the guest's own PID namespace, and
+   * ptrace syscall filtering confines /proc reads strictly to /proc/self/{maps,auxv}. */
+  if (mount("proc", sub, "proc", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0) {
+    /* Fallback when not PID 1 in a fresh PID namespace: bind-mount /proc/self/{maps,auxv} RO. */
+    char pself[4096];
+    if (snprintf(pself, sizeof pself, "%s/proc/self", root_dir) > 0 && mkdir(pself, 0555) == 0) {
+      (void)guest_dyn_pie_mount_entry_ro(root_dir, "/proc/self/maps", "proc/self/maps", 0);
+      (void)guest_dyn_pie_mount_entry_ro(root_dir, "/proc/self/auxv", "proc/self/auxv", 0);
+    }
+  }
 
   if (guard_heap_path != NULL && guard_heap_path[0] != '\0') {
     if (guest_dyn_pie_mount_entry_ro(root_dir, guard_heap_path, "libguest-guard-alloc.so", 1) != 0) {

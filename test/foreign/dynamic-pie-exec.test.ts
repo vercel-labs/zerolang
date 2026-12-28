@@ -998,7 +998,7 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
   const dir = mkdtempSync(join(tmpdir(), "zerolang-dyn-pie-ipc-"));
   try {
     const customAllow =
-      "read,write,openat,close,fstat,newfstatat,statx,access,faccessat,readlink,readlinkat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,pread64,futex,socketpair,sendmsg,exit,exit_group";
+      "read,write,openat,close,lseek,fstat,newfstatat,statx,access,faccessat,readlink,readlinkat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,pread64,futex,sched_getaffinity,socketpair,sendmsg,exit,exit_group";
     const hostSecretPath = join(dir, "host_secret.txt");
     const hostSockPath = join(dir, "host.sock");
     writeFileSync(hostSecretPath, "HOST_SECRET_DO_NOT_READ\n", "utf8");
@@ -1094,13 +1094,17 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
     assert.notEqual(namedRes.status, 0, namedRes.stdout + namedRes.stderr);
     assert.equal((JSON.parse(namedRes.stdout || namedRes.stderr) as { outcome: string }).outcome, "seccomp");
 
-    // 3. Positive control + host-FS isolation check: SOCK_STREAM socketpair + connected sendmsg (msg_name=NULL)
-    //    succeeds, while opening the host /tmp file returns an error (blocked by chroot/Landlock).
-    const streamOkBin = compilePie(
-      dir,
-      "dyn_stream_ok",
+    // 3. Positive control + host-FS isolation check: SOCK_STREAM socketpair + connected sendmsg (msg_name=NULL),
+    //    /dev/null, /dev/urandom, and /proc/self/maps (pthread_getattr_np) succeed inside the chroot,
+    //    while opening the host /tmp file and /proc/self/environ return errors.
+    const streamOkSrc = join(dir, "dyn_stream_ok.c");
+    const streamOkBin = join(dir, "dyn_stream_ok");
+    writeFileSync(
+      streamOkSrc,
       [
+        "#define _GNU_SOURCE",
         "#include <fcntl.h>",
+        "#include <pthread.h>",
         "#include <stdio.h>",
         "#include <string.h>",
         "#include <sys/socket.h>",
@@ -1109,6 +1113,20 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
         "  (void)argc;",
         "  int fd = open(argv[1], O_RDONLY);",
         "  if (fd >= 0) { close(fd); return 99; }",
+        "  int envfd = open(\"/proc/self/environ\", O_RDONLY);",
+        "  if (envfd >= 0) { close(envfd); return 98; }",
+        "  int ufd = open(\"/dev/urandom\", O_RDONLY);",
+        "  if (ufd < 0) return 91;",
+        "  unsigned char rbuf[8];",
+        "  if (read(ufd, rbuf, sizeof(rbuf)) != sizeof(rbuf)) return 92;",
+        "  close(ufd);",
+        "  int nfd = open(\"/dev/null\", O_RDONLY);",
+        "  if (nfd < 0) return 93;",
+        "  if (read(nfd, rbuf, 1) != 0) return 94;",
+        "  close(nfd);",
+        "  pthread_attr_t attr;",
+        "  if (pthread_getattr_np(pthread_self(), &attr) != 0) return 95;",
+        "  pthread_attr_destroy(&attr);",
         "  int sv[2] = {-1, -1};",
         "  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) return 10;",
         "  char payload[4] = {'O','K','!','\\n'};",
@@ -1126,6 +1144,8 @@ test("foreign clang: dynamic-pie enforces stream-only socketpair, blocks sendmsg
         "",
       ].join("\n"),
     );
+    const ccStream = spawnSync("clang", ["-O1", "-g", "-fPIE", "-pie", "-pthread", "-o", streamOkBin, streamOkSrc], { encoding: "utf8" });
+    assert.equal(ccStream.status, 0, ccStream.stderr || ccStream.stdout);
     const streamOkRes = runCli([
       "run-elf",
       "--elf", streamOkBin,
