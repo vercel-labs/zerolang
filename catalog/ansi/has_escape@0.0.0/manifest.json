@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ansi/has_escape",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b3e071e211934470256f022e27e231587307930aac94b802211580b879363b1e",
+    "intent.md": "sha256:d13aec9228d7315695f7ead5f512efeee25b848f91f9194cdbfd7318c25eb268",
+    "tests/public.json": "sha256:583dc16c434d1590d38a7b741717778dd3c9e2135d730c04af91fbd4949b0a0e",
+    "x86_64/code.hex": "sha256:d4d5071bea771ded49b16384749446157dd5c636cb94f2d7a39043ac2d870854",
+    "x86_64/convention.md": "sha256:3943ad116ee6585dae0feee09c6e4da6f3e44e7206c288d842ed29c4b045ba79",
+    "x86_64/proof-card.md": "sha256:e6e8956a3f4fd1f00eb8e148258b36622c7ed2cd6c0617654fcdadd5179b5901"
+  },
+  "bundle_digest": "sha256:e550e59889aefe94b9f6903d5a06e483fa35f92b7f83fe2c1315f4c1c4e7d318",
+  "tests_digest": "sha256:f6a838f5c3fb7c4a3fa867ee9cd637e47887a2524a95298f92e3a833ab3d54d1"
+}

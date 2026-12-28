@@ -1,0 +1,41 @@
+; gql/punctuator_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = GraphQL §2.1.8 Punctuator byte length: 3 for "...", 1 for ! $ & ( ) : = @ [ ] { | }, else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 4a          ; jz ret0
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 2e          ; cmp al, 0x2e
+000a: 75 13          ; jne chk1
+000c: 48 83 fe 03    ; cmp rsi, 3
+0010: 72 3d          ; jb ret0
+0012: 0f b7 47 01    ; movzx eax, word ptr [rdi + 1]
+0016: 3d 2e 2e 00 00 ; cmp eax, 0x2e2e
+001b: 74 3b          ; je ret3
+001d: eb 30          ; jmp ret0
+001f: 8d 50 85       ; chk1: lea edx, [rax - 0x7b]
+0022: 83 fa 02       ; cmp edx, 2
+0025: 76 2b          ; jbe ret1
+0027: 8d 50 d8       ; lea edx, [rax - 0x28]
+002a: 83 fa 01       ; cmp edx, 1
+002d: 76 23          ; jbe ret1
+002f: 3c 21          ; cmp al, 0x21
+0031: 74 1f          ; je ret1
+0033: 3c 24          ; cmp al, 0x24
+0035: 74 1b          ; je ret1
+0037: 3c 26          ; cmp al, 0x26
+0039: 74 17          ; je ret1
+003b: 3c 3a          ; cmp al, 0x3a
+003d: 74 13          ; je ret1
+003f: 3c 3d          ; cmp al, 0x3d
+0041: 74 0f          ; je ret1
+0043: 3c 40          ; cmp al, 0x40
+0045: 74 0b          ; je ret1
+0047: 3c 5b          ; cmp al, 0x5b
+0049: 74 07          ; je ret1
+004b: 3c 5d          ; cmp al, 0x5d
+004d: 74 03          ; je ret1
+004f: 31 c0          ; ret0: xor eax, eax
+0051: c3             ; ret
+0052: b8 01 00 00 00 ; ret1: mov eax, 1
+0057: c3             ; ret
+0058: b8 03 00 00 00 ; ret3: mov eax, 3
+005d: c3             ; ret

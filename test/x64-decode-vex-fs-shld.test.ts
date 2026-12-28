@@ -108,3 +108,44 @@ test("security regressions: fs:/gs: refused in write-safety and on register-only
     assert.notEqual(liftX64Insn(dec.insns[0]!).tier, "exact");
   }
 });
+
+test("x64 decoder & oracle: 66 90 nop, vpextrd/vpextrq, vpinsrd/vpinsrq, and vblendvps/vblendvpd", () => {
+  const seq = hexBytes(
+    "66 90 " +                     // 2-byte data16 nop
+    "c4 e3 f9 16 c0 01 " +         // vpextrq rax, xmm0, 1
+    "c4 e3 79 16 c0 01 " +         // vpextrd eax, xmm0, 1
+    "c4 e3 f1 22 c0 01 " +         // vpinsrq xmm0, xmm1, rax, 1
+    "c4 e3 71 22 c0 01 " +         // vpinsrd xmm0, xmm1, eax, 1
+    "c4 63 39 22 82 d0 fd ff ff 01 " + // vpinsrd xmm8, xmm8, [rdx - 0x230], 1
+    "c4 e3 69 4b c0 30 " +         // vblendvpd xmm0, xmm2, xmm0, xmm3
+    "c4 e3 6d 4b c0 30 " +         // vblendvpd ymm0, ymm2, ymm0, ymm3
+    "c4 e3 69 4a c0 30 " +         // vblendvps xmm0, xmm2, xmm0, xmm3
+    "c3",                          // ret
+  );
+  const d = decodeLeaf(seq);
+  assert.equal(d.ok, true, d.ok ? "" : d.message);
+  if (d.ok) {
+    assert.deepEqual(
+      d.insns.map((i) => i.opName),
+      ["nop", "vpextrq", "vpextrd", "vpinsrq", "vpinsrd", "vpinsrd", "vblendvpd", "vblendvpd", "vblendvps", "ret"],
+    );
+    assert.equal(d.insns[6]!.ctrlReg, "xmm3");
+    assert.equal(d.insns[7]!.ctrlReg, "ymm3");
+    assert.equal(d.insns[8]!.ctrlReg, "xmm3");
+    const cc = crossCheck(seq, d.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+  }
+
+  // Negative 1: vpextrq with non-zero vvvv (`c4 e3 f1 16 c0 01`) must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 f1 16 c0 01 c3")).ok, false);
+  // Negative 2: 256-bit vpextrq (`L=1`: `c4 e3 fd 16 c0 01`) must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 fd 16 c0 01 c3")).ok, false);
+  // Negative 3: truncated vblendvpd missing is4 byte must fail closed.
+  assert.equal(decodeLeaf(hexBytes("c4 e3 69 4b c0")).ok, false);
+  // Negative 4: 66 90 remains refused by frozen zerolang-leaf-v1 profile, allowed in zerolang-func-v2.
+  const v1 = verifyLeaf(hexBytes("66 90 c3"), LEAF_PROFILE);
+  assert.equal(v1.ok, false);
+  if (!v1.ok) assert.equal(v1.code, "opcode-not-allowed");
+  const v2 = verifyLeaf(hexBytes("66 90 c3"), FUNC_V2_PROFILE);
+  assert.equal(v2.ok, true, v2.ok ? "" : v2.message);
+});

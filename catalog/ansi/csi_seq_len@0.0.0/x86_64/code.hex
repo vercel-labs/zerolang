@@ -1,0 +1,31 @@
+; ansi/csi_seq_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total byte length of ECMA-48 §5.4 CSI sequence (ESC '[' param* intermediate* final), or 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 47          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 1b 5b 00 00 ; cmp eax, 0x5b1b
+000e: 75 3d          ; jne ret0
+0010: b9 02 00 00 00 ; mov ecx, 2
+0015: 31 d2          ; xor edx, edx
+0017: 48 39 f1       ; loop: cmp rcx, rsi
+001a: 73 31          ; jae ret0
+001c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0020: 44 8d 40 c0    ; lea r8d, [rax - 0x40]
+0024: 41 83 f8 3e    ; cmp r8d, 0x3e
+0028: 76 1e          ; jbe found
+002a: 44 8d 40 e0    ; lea r8d, [rax - 0x20]
+002e: 41 83 f8 0f    ; cmp r8d, 15
+0032: 77 04          ; ja chk_param
+0034: b2 01          ; mov dl, 1
+0036: eb 0b          ; jmp next
+0038: 85 d2          ; chk_param: test edx, edx
+003a: 75 11          ; jnz ret0
+003c: 83 e8 30       ; sub eax, 0x30
+003f: 3c 0f          ; cmp al, 15
+0041: 77 0a          ; ja ret0
+0043: 48 ff c1       ; next: inc rcx
+0046: eb cf          ; jmp loop
+0048: 48 8d 41 01    ; found: lea rax, [rcx + 1]
+004c: c3             ; ret
+004d: 31 c0          ; ret0: xor eax, eax
+004f: c3             ; ret

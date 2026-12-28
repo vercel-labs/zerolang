@@ -1,0 +1,15 @@
+; gql-arm64/is_name_continue (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if GraphQL §2.1.9 NameContinue ([A-Za-z0-9_]), else 0
+0000: 01 00 1b 32  ; orr w1, w0, #0x20
+0004: 21 84 01 51  ; sub w1, w1, #0x61
+0008: 3f 64 00 71  ; cmp w1, #25
+000c: 09 01 00 54  ; b.ls ret1
+0010: 01 c0 00 51  ; sub w1, w0, #0x30
+0014: 3f 24 00 71  ; cmp w1, #9
+0018: a9 00 00 54  ; b.ls ret1
+001c: 1f 7c 01 71  ; cmp w0, #0x5f
+0020: 60 00 00 54  ; b.eq ret1
+0024: 00 00 80 d2  ; movz x0, #0
+0028: c0 03 5f d6  ; ret
+002c: 20 00 80 d2  ; ret1: movz x0, #1
+0030: c0 03 5f d6  ; ret

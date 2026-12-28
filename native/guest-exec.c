@@ -386,6 +386,9 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"pselect6", SYS_pselect6},
 #endif
     {"clone", SYS_clone},
+#ifdef SYS_clone3
+    {"clone3", SYS_clone3},
+#endif
 #ifdef SYS_epoll_create
     {"epoll_create", SYS_epoll_create},
 #endif
@@ -1071,6 +1074,29 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
     build_filter(1, 1, 0);
     return 0;
   }
+  if (strcmp(spec, "runtime-libc-threads") == 0) {
+    static const char *const THREAD_EXTRAS[] = {
+        "clone",
+        "sched_yield",
+        "sched_getaffinity",
+        "nanosleep",
+        "clock_nanosleep",
+#ifdef SYS_rseq
+        "rseq",
+#endif
+#ifdef SYS_madvise
+        "madvise",
+#endif
+    };
+    g_is_runtime_profile = 1;
+    g_allow_multithread = 1;
+    for (size_t i = 0; i < RUNTIME_LIBC_SYSCALL_COUNT; i++)
+      if (add_declared(RUNTIME_LIBC_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    for (size_t i = 0; i < sizeof THREAD_EXTRAS / sizeof THREAD_EXTRAS[0]; i++)
+      if (add_declared(THREAD_EXTRAS[i], bad, bad_size) != 0) return -1;
+    build_filter(1, 1, 0);
+    return 0;
+  }
   if (strcmp(spec, "runtime-go") == 0) {
     g_is_runtime_profile = 2;
     g_allow_multithread = 1;
@@ -1088,7 +1114,7 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   char *save = NULL;
   for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
     if (add_declared(token, bad, bad_size) != 0) return -1;
-    if (strcmp(token, "clone") == 0) g_allow_multithread = 1;
+    if (strcmp(token, "clone") == 0 || strcmp(token, "clone3") == 0) g_allow_multithread = 1;
   }
   if (g_declared_count == 0) {
     snprintf(bad, bad_size, "the declared list is empty");
@@ -5909,21 +5935,29 @@ static int is_allowed_dynamic_interp(const char *interp) {
 static int install_dyn_pie_arch_seccomp(void) {
   /* Kernel-enforced architecture lock + SECCOMP_RET_TRACE installed AFTER parent attaches
    * PTRACE_O_TRACESECCOMP and BEFORE execveat: traps any 32-bit compat (int 0x80) or x32 ABI
-   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), and traps EVERY native
-   * syscall entry in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
-  struct sock_filter filter[] = {
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), returns -ENOSYS
+   * directly in kernel for clone3 under opt-in runtime-libc-threads (so glibc falls back to
+   * register-only clone(2) with zero user-memory TOCTOU), and traps EVERY native syscall entry
+   * in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
+  struct sock_filter filter[16];
+  unsigned short n = 0;
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch));
+  filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr));
 #ifdef __x86_64__
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
-      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+  filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
 #endif
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
-  };
+#ifdef SYS_clone3
+  if (g_allow_multithread) {
+    filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, 0, 1);
+    filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
+  }
+#endif
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE);
   struct sock_fprog prog = {
-      .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+      .len = n,
       .filter = filter,
   };
   return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
@@ -6135,8 +6169,51 @@ static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char *
   return 0;
 }
 
-static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const guest_regs_t *regs, int nr) {
-  /* Unconditionally forbid process/thread creation, network, kernel-escape, and fs-mutation syscalls. */
+#define MAX_DYN_THREADS 16
+#define MAX_DYN_TOTAL_CLONES 64
+
+static int is_dyn_thread_clone_flags_allowed(uint64_t flags) {
+  if (!g_allow_multithread) return 0;
+  const uint64_t required = (uint64_t)(CLONE_VM | CLONE_THREAD | CLONE_SIGHAND);
+  if ((flags & required) != required) return 0;
+  /* Strict positive allowlist: only standard POSIX/glibc pthread flags (no exit signal,
+   * no CLONE_NEW*, no CLONE_VFORK/PTRACE/UNTRACED/PIDFD/INTO_CGROUP/etc.). */
+  uint64_t allowed = (uint64_t)(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+                                CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS |
+                                CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID |
+                                CLONE_CHILD_SETTID);
+#ifdef CLONE_DETACHED
+  allowed |= (uint64_t)CLONE_DETACHED;
+#endif
+  if ((flags & ~allowed) != 0) return 0;
+  return 1;
+}
+
+static int is_dyn_madvise_allowed(uint64_t advice) {
+  /* Allow standard allocator hints plus Linux 6.13+ lightweight pthread stack guard pages
+   * (MADV_GUARD_INSTALL = 102, MADV_GUARD_REMOVE = 103). */
+  switch ((int)advice) {
+    case MADV_NORMAL:
+    case MADV_RANDOM:
+    case MADV_SEQUENTIAL:
+    case MADV_WILLNEED:
+    case MADV_DONTNEED:
+#ifdef MADV_FREE
+    case MADV_FREE:
+#endif
+    case 102: /* MADV_GUARD_INSTALL */
+    case 103: /* MADV_GUARD_REMOVE */
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
+                                       const int64_t *ns_tids, int ns_tid_count,
+                                       int total_clones,
+                                       const guest_regs_t *regs, int nr) {
+  /* Unconditionally forbid process creation, network, kernel-escape, and fs-mutation syscalls. */
   if (nr == SYS_execve
 #ifdef SYS_execveat
       || nr == SYS_execveat
@@ -6146,10 +6223,6 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
 #endif
 #ifdef SYS_vfork
       || nr == SYS_vfork
-#endif
-      || nr == SYS_clone
-#ifdef SYS_clone3
-      || nr == SYS_clone3
 #endif
       || nr == SYS_ptrace
 #ifdef SYS_io_uring_setup
@@ -6288,12 +6361,15 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
       return 0;
     }
   }
-  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx. */
+  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx.
+   * Once >1 thread exists in the address space, forbid all path-pointer syscalls fail-closed
+   * to prevent multi-thread path-buffer TOCTOU between PTRACE_PEEKDATA and kernel getname(). */
   if (nr == SYS_openat
 #ifdef SYS_open
       || nr == SYS_open
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0, flags = 0;
 #if defined(__x86_64__)
     if (nr == SYS_openat) {
@@ -6328,6 +6404,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
       || nr == SYS_readlinkat
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0, at_flags = 0;
 #if defined(__x86_64__)
     path_ptr = regs->rsi;
@@ -6366,6 +6443,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
       || nr == SYS_access
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0;
 #if defined(__x86_64__)
     path_ptr = regs->rdi;
@@ -6377,7 +6455,37 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 2;
   }
 #endif
-  /* Restrict tgkill strictly to the guest's own namespace PID/TID (never another process). */
+#ifdef SYS_madvise
+  if (nr == SYS_madvise) {
+    uint64_t advice = 0;
+#if defined(__x86_64__)
+    advice = regs->rdx;
+#elif defined(__aarch64__)
+    advice = regs->regs[2];
+#endif
+    if (!is_dyn_madvise_allowed(advice)) return 0;
+  }
+#endif
+  /* Opt-in in-process thread creation only (register-only clone(2); clone3 is turned into
+   * -ENOSYS in kernel BPF and denied here as defense in depth). */
+  if (nr == SYS_clone) {
+    if (!g_allow_multithread || ns_tid_count >= MAX_DYN_THREADS || total_clones >= MAX_DYN_TOTAL_CLONES) {
+      return 0;
+    }
+    uint64_t flags = 0;
+#if defined(__x86_64__)
+    flags = regs->rdi;
+#elif defined(__aarch64__)
+    flags = regs->regs[0];
+#endif
+    if (!is_dyn_thread_clone_flags_allowed(flags)) return 0;
+  }
+#ifdef SYS_clone3
+  if (nr == SYS_clone3) {
+    return 0;
+  }
+#endif
+  /* Restrict tgkill strictly to the guest's own namespace PID and tracked TIDs (never another process). */
   if (nr == SYS_tgkill) {
     int64_t tgid = 0, tid = 0;
 #if defined(__x86_64__)
@@ -6387,7 +6495,12 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid, const gu
     tgid = (int64_t)regs->regs[0];
     tid = (int64_t)regs->regs[1];
 #endif
-    if (tgid != child_ns_pid || tid != child_ns_pid) return 0;
+    if (tgid != child_ns_pid) return 0;
+    int tid_ok = (tid == child_ns_pid);
+    for (int ti = 0; ti < ns_tid_count && !tid_ok; ti++) {
+      if (ns_tids[ti] == tid) tid_ok = 1;
+    }
+    if (!tid_ok) return 0;
   }
   /* Restrict prlimit64 strictly to read-only queries (new_limit == NULL) on self (pid 0 or child_ns_pid). */
   if (nr == SYS_prlimit64) {
@@ -6465,6 +6578,21 @@ static int guest_set_syscall_ret(pid_t pid, int64_t ret_val) {
   return guest_set_regs(pid, &regs);
 }
 
+static void kill_all_dyn_tids(pid_t leader, const pid_t *tids, int count) {
+  for (int i = 0; i < count; i++) {
+    if (tids[i] > 0) (void)kill(tids[i], SIGKILL);
+  }
+  (void)kill(leader, SIGKILL);
+  (void)kill(-leader, SIGKILL);
+}
+
+static int dyn_tid_index(const pid_t *tids, int count, pid_t t) {
+  for (int i = 0; i < count; i++) {
+    if (tids[i] == t) return i;
+  }
+  return -1;
+}
+
 static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   int status = 0;
   if (waitpid(pid, &status, 0) < 0 || !WIFSTOPPED(status)) {
@@ -6485,17 +6613,22 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   int seen_exec = 0;
   int pending_deny_errno = 0;
   int64_t child_ns_pid = (int64_t)pid;
+  pid_t dyn_tids[MAX_DYN_THREADS];
+  int64_t dyn_ns_tids[MAX_DYN_THREADS];
+  dyn_tids[0] = pid;
+  dyn_ns_tids[0] = child_ns_pid;
+  int dyn_tid_count = 1;
+  int dyn_total_clones = 0;
   for (;;) {
     drain(st->out_fd, &st->out);
     drain(st->err_fd, &st->err);
     if (now_us() >= deadline) {
       st->timed_out = 1;
       st->outcome = OUT_TIMEOUT;
-      kill(pid, SIGKILL);
-      kill(-pid, SIGKILL);
+      kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
       return;
     }
-    pid_t w = waitpid(pid, &status, WNOHANG);
+    pid_t w = waitpid(-1, &status, WNOHANG | __WALL);
     if (w == 0) {
       struct timespec nap = {.tv_sec = 0, .tv_nsec = 500000L};
       nanosleep(&nap, NULL);
@@ -6510,42 +6643,103 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
     drain(st->err_fd, &st->err);
 
     if (WIFEXITED(status)) {
-      st->reaped = 1;
-      st->status = status;
-      st->exit_code = WEXITSTATUS(status);
-      st->outcome = OUT_EXITED;
-      return;
+      if (w == pid) {
+        st->reaped = 1;
+        st->status = status;
+        st->exit_code = WEXITSTATUS(status);
+        st->outcome = OUT_EXITED;
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+        return;
+      }
+      int idx = dyn_tid_index(dyn_tids, dyn_tid_count, w);
+      if (idx > 0) {
+        dyn_tids[idx] = dyn_tids[dyn_tid_count - 1];
+        dyn_ns_tids[idx] = dyn_ns_tids[dyn_tid_count - 1];
+        dyn_tid_count--;
+      }
+      continue;
     }
     if (WIFSIGNALED(status)) {
-      st->reaped = 1;
-      st->status = status;
-      int s = WTERMSIG(status);
-      st->sig = s;
-      st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
-      return;
+      if (w == pid) {
+        st->reaped = 1;
+        st->status = status;
+        int s = WTERMSIG(status);
+        st->sig = s;
+        st->outcome = (s == SIGSYS) ? OUT_SECCOMP : (s == SIGXCPU ? OUT_CPU_LIMIT : OUT_FAULT);
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+        return;
+      }
+      int idx = dyn_tid_index(dyn_tids, dyn_tid_count, w);
+      if (idx > 0) {
+        dyn_tids[idx] = dyn_tids[dyn_tid_count - 1];
+        dyn_ns_tids[idx] = dyn_ns_tids[dyn_tid_count - 1];
+        dyn_tid_count--;
+      }
+      continue;
     }
     if (!WIFSTOPPED(status)) continue;
 
+    /* Track newly cloned worker threads if their initial SIGSTOP arrives before PTRACE_EVENT_CLONE. */
+    if (w != pid && dyn_tid_index(dyn_tids, dyn_tid_count, w) < 0) {
+      if (!g_allow_multithread || dyn_tid_count >= MAX_DYN_THREADS || dyn_total_clones >= MAX_DYN_TOTAL_CLONES) {
+        st->outcome = OUT_SECCOMP;
+        st->sig = SIGSYS;
+        (void)kill(w, SIGKILL);
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+        return;
+      }
+      dyn_tids[dyn_tid_count] = w;
+      dyn_ns_tids[dyn_tid_count] = read_child_ns_pid(w);
+      dyn_tid_count++;
+      dyn_total_clones++;
+    }
+
     int sig = WSTOPSIG(status);
     unsigned int ev = (unsigned int)(status >> 16);
-    if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC) {
+    if (sig == SIGTRAP && ev == PTRACE_EVENT_EXEC && w == pid) {
       seen_exec = 1;
       child_ns_pid = read_child_ns_pid(pid);
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      dyn_ns_tids[0] = child_ns_pid;
+      ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
     }
-    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK || ev == PTRACE_EVENT_CLONE)) {
+    if (sig == SIGTRAP && (ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK)) {
       st->outcome = OUT_SECCOMP;
       st->sig = SIGSYS;
-      kill(pid, SIGKILL);
+      kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
       return;
+    }
+    if (sig == SIGTRAP && ev == PTRACE_EVENT_CLONE) {
+      unsigned long new_tid_ul = 0;
+      if (!g_allow_multithread || ptrace(PTRACE_GETEVENTMSG, w, NULL, &new_tid_ul) != 0 || new_tid_ul == 0) {
+        st->outcome = OUT_SECCOMP;
+        st->sig = SIGSYS;
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+        return;
+      }
+      pid_t new_tid = (pid_t)new_tid_ul;
+      if (dyn_tid_index(dyn_tids, dyn_tid_count, new_tid) < 0) {
+        if (dyn_tid_count >= MAX_DYN_THREADS || dyn_total_clones >= MAX_DYN_TOTAL_CLONES) {
+          st->outcome = OUT_SECCOMP;
+          st->sig = SIGSYS;
+          (void)kill(new_tid, SIGKILL);
+          kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
+          return;
+        }
+        dyn_tids[dyn_tid_count] = new_tid;
+        dyn_ns_tids[dyn_tid_count] = read_child_ns_pid(new_tid);
+        dyn_tid_count++;
+        dyn_total_clones++;
+      }
+      ptrace(PTRACE_CONT, w, NULL, NULL);
+      continue;
     }
     if (sig == SIGTRAP && ev == PTRACE_EVENT_SECCOMP) {
       guest_regs_t regs;
-      if (guest_get_regs(pid, &regs) != 0) {
+      if (guest_get_regs(w, &regs) != 0) {
         st->outcome = OUT_SECCOMP;
         st->sig = SIGSYS;
-        kill(pid, SIGKILL);
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
         return;
       }
       int nr = (int)guest_reg_syscall_nr(&regs);
@@ -6561,79 +6755,79 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
           st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
           st->sig = SIGSYS;
           st->outcome = OUT_SECCOMP;
-          kill(pid, SIGKILL);
+          kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
           return;
         }
       } else {
-        int decision = dynamic_pie_syscall_allowed(pid, child_ns_pid, &regs, nr);
+        int decision = dynamic_pie_syscall_allowed(w, child_ns_pid, dyn_ns_tids, dyn_tid_count, dyn_total_clones, &regs, nr);
         if (decision == 2) {
-          /* Denied read-only path probe: neutralize syscall at entry and return -EACCES at exit. */
-          if (guest_cancel_syscall_entry(pid, &regs) != 0) {
+          /* Denied read-only path probe (single-threaded only): neutralize syscall at entry and return -EACCES at exit. */
+          if (guest_cancel_syscall_entry(w, &regs) != 0) {
             st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
             st->sig = SIGSYS;
             st->outcome = OUT_SECCOMP;
-            kill(pid, SIGKILL);
+            kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
             return;
           }
           pending_deny_errno = -EACCES;
-          ptrace(PTRACE_SYSCALL, pid, NULL, NULL);
+          ptrace(PTRACE_SYSCALL, w, NULL, NULL);
           continue;
         }
         if (decision == 0) {
           st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
           st->sig = SIGSYS;
           st->outcome = OUT_SECCOMP;
-          kill(pid, SIGKILL);
+          kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
           return;
         }
       }
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
     }
     if (sig == (SIGTRAP | 0x80) && pending_deny_errno != 0) {
       int err = pending_deny_errno;
       pending_deny_errno = 0;
-      if (guest_set_syscall_ret(pid, (int64_t)err) != 0) {
+      if (guest_set_syscall_ret(w, (int64_t)err) != 0) {
         st->sig = SIGSYS;
         st->outcome = OUT_SECCOMP;
-        kill(pid, SIGKILL);
+        kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
         return;
       }
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
     }
-    if (sig == SIGSTOP && !seen_exec) {
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+    if (sig == SIGSTOP && (!seen_exec || w != pid)) {
+      ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
     }
     if (sig == SIGTRAP && ev != 0) {
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+      ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
     }
     if (sig == SIGXCPU) {
       st->sig = SIGXCPU;
       st->outcome = OUT_CPU_LIMIT;
-      kill(pid, SIGKILL);
+      kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
       return;
     }
     if (sig == SIGSYS) {
       st->sig = SIGSYS;
       st->outcome = OUT_SECCOMP;
-      kill(pid, SIGKILL);
+      kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
       return;
     }
     if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
         (g_is_runtime_profile >= 2 && sig == SIGURG)) {
-      ptrace(PTRACE_CONT, pid, NULL, (void *)(uintptr_t)sig);
+      ptrace(PTRACE_CONT, w, NULL, (void *)(uintptr_t)sig);
       continue;
     }
     /* Fatal signal (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, etc.) — record exact fault info. */
-    fault_from_stop(pid, sig, &st->fault);
+    fault_from_stop(w, sig, &st->fault);
     st->have_fault = 1;
     st->offset_known = 0;
     st->sig = sig;
     st->outcome = OUT_FAULT;
-    kill(pid, SIGKILL);
+    kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
     return;
   }
 }

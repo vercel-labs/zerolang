@@ -1,0 +1,16 @@
+; gql/is_name_continue (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if GraphQL §2.1.9 NameContinue ([A-Za-z0-9_]), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 c8 20       ; or eax, 0x20
+0005: 83 e8 61       ; sub eax, 0x61
+0008: 3c 19          ; cmp al, 25
+000a: 76 10          ; jbe ret1
+000c: 8d 47 d0       ; lea eax, [rdi - 0x30]
+000f: 83 f8 09       ; cmp eax, 9
+0012: 76 08          ; jbe ret1
+0014: 83 ff 5f       ; cmp edi, 0x5f
+0017: 74 03          ; je ret1
+0019: 31 c0          ; xor eax, eax
+001b: c3             ; ret
+001c: b8 01 00 00 00 ; ret1: mov eax, 1
+0021: c3             ; ret

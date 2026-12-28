@@ -1522,6 +1522,10 @@ refused as `cov-empty-target`.
     source with zero third-party dependencies and zero binaries committed to git, pinned by
     SHA-256, and verified byte-for-byte via `verifyPinnedTemplateImage` (`app-template-digest-mismatch`
     and `app-image-rederive-mismatch` fail closed on any 1-byte mutation).
+  - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
+    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
+    (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
+    header structures, the ELF program header table or section header table, or `.shstrtab`.
 - Multi-arch pinned `rodata` (`256 KiB` tier), sealed external read-only data packs
   (`zerolang-data-pack-v1`), and WebAssembly multi-memory `#1` store-free proofs:
   - `zerolang-manifest-v2` bundles with `kind: "data"` may seal `data-pack.json`

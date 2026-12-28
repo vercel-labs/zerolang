@@ -1,0 +1,9 @@
+; ansi-arm64/is_csi_param (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if ECMA-48 §5.4 CSI parameter byte (0x30..0x3f), else 0
+0000: 01 c0 00 51  ; sub w1, w0, #0x30
+0004: 3f 3c 00 71  ; cmp w1, #15
+0008: 69 00 00 54  ; b.ls ret1
+000c: 00 00 80 d2  ; movz x0, #0
+0010: c0 03 5f d6  ; ret
+0014: 20 00 80 d2  ; ret1: movz x0, #1
+0018: c0 03 5f d6  ; ret

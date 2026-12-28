@@ -1,0 +1,28 @@
+; ansi/osc_seq_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total byte length of OSC sequence (ESC ']' ... BEL or ESC '\'), or 0 if incomplete/invalid
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 38          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 1b 5d 00 00 ; cmp eax, 0x5d1b
+000e: 75 2e          ; jne ret0
+0010: b9 02 00 00 00 ; mov ecx, 2
+0015: 31 d2          ; xor edx, edx
+0017: 48 39 f1       ; loop: cmp rcx, rsi
+001a: 73 22          ; jae ret0
+001c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0020: 85 d2          ; test edx, edx
+0022: 74 06          ; jz normal
+0024: 3c 5c          ; cmp al, 0x5c
+0026: 74 11          ; je found
+0028: eb 14          ; jmp ret0
+002a: 3c 07          ; normal: cmp al, 0x07
+002c: 74 0b          ; je found
+002e: 3c 1b          ; cmp al, 0x1b
+0030: 75 02          ; jne next
+0032: b2 01          ; mov dl, 1
+0034: 48 ff c1       ; next: inc rcx
+0037: eb de          ; jmp loop
+0039: 48 8d 41 01    ; found: lea rax, [rcx + 1]
+003d: c3             ; ret
+003e: 31 c0          ; ret0: xor eax, eax
+0040: c3             ; ret

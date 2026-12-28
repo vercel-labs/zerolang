@@ -1,0 +1,28 @@
+; ansi-arm64/osc_seq_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = total byte length of OSC sequence (ESC ']' ... BEL or ESC '\'), or 0 if incomplete/invalid
+0000: 3f 0c 00 f1  ; cmp x1, #3
+0004: e3 02 00 54  ; b.lo ret0
+0008: 02 00 40 79  ; ldrh w2, [x0, #0]
+000c: 63 a3 8b 52  ; movz w3, #0x5d1b
+0010: 5f 00 03 6b  ; cmp w2, w3
+0014: 61 02 00 54  ; b.ne ret0
+0018: 42 00 80 d2  ; movz x2, #2
+001c: 04 00 80 d2  ; movz x4, #0
+0020: 5f 00 01 eb  ; loop: cmp x2, x1
+0024: e2 01 00 54  ; b.hs ret0
+0028: 03 68 62 38  ; ldrb w3, [x0, x2]
+002c: 84 00 00 b4  ; cbz x4, normal
+0030: 7f 70 01 71  ; cmp w3, #0x5c
+0034: 20 01 00 54  ; b.eq found
+0038: 0a 00 00 14  ; b ret0
+003c: 7f 1c 00 71  ; normal: cmp w3, #0x07
+0040: c0 00 00 54  ; b.eq found
+0044: 7f 6c 00 71  ; cmp w3, #0x1b
+0048: 41 00 00 54  ; b.ne next
+004c: 24 00 80 d2  ; movz x4, #1
+0050: 42 04 00 91  ; next: add x2, x2, #1
+0054: f3 ff ff 17  ; b loop
+0058: 40 04 00 91  ; found: add x0, x2, #1
+005c: c0 03 5f d6  ; ret
+0060: 00 00 80 d2  ; ret0: movz x0, #0
+0064: c0 03 5f d6  ; ret

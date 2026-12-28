@@ -1,0 +1,43 @@
+; gql-arm64/punctuator_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = GraphQL §2.1.8 Punctuator byte length: 3 for "...", 1 for ! $ & ( ) : = @ [ ] { | }, else 0
+0000: 61 04 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 5f b8 00 71  ; cmp w2, #0x2e
+000c: 41 01 00 54  ; b.ne chk1
+0010: 3f 0c 00 f1  ; cmp x1, #3
+0014: c3 03 00 54  ; b.lo ret0
+0018: 03 04 40 39  ; ldrb w3, [x0, #1]
+001c: 7f b8 00 71  ; cmp w3, #0x2e
+0020: 61 03 00 54  ; b.ne ret0
+0024: 03 08 40 39  ; ldrb w3, [x0, #2]
+0028: 7f b8 00 71  ; cmp w3, #0x2e
+002c: 80 03 00 54  ; b.eq ret3
+0030: 17 00 00 14  ; b ret0
+0034: 43 ec 01 51  ; chk1: sub w3, w2, #0x7b
+0038: 7f 08 00 71  ; cmp w3, #2
+003c: c9 02 00 54  ; b.ls ret1
+0040: 43 a0 00 51  ; sub w3, w2, #0x28
+0044: 7f 04 00 71  ; cmp w3, #1
+0048: 69 02 00 54  ; b.ls ret1
+004c: 5f 84 00 71  ; cmp w2, #0x21
+0050: 20 02 00 54  ; b.eq ret1
+0054: 5f 90 00 71  ; cmp w2, #0x24
+0058: e0 01 00 54  ; b.eq ret1
+005c: 5f 98 00 71  ; cmp w2, #0x26
+0060: a0 01 00 54  ; b.eq ret1
+0064: 5f e8 00 71  ; cmp w2, #0x3a
+0068: 60 01 00 54  ; b.eq ret1
+006c: 5f f4 00 71  ; cmp w2, #0x3d
+0070: 20 01 00 54  ; b.eq ret1
+0074: 5f 00 01 71  ; cmp w2, #0x40
+0078: e0 00 00 54  ; b.eq ret1
+007c: 5f 6c 01 71  ; cmp w2, #0x5b
+0080: a0 00 00 54  ; b.eq ret1
+0084: 5f 74 01 71  ; cmp w2, #0x5d
+0088: 60 00 00 54  ; b.eq ret1
+008c: 00 00 80 d2  ; ret0: movz x0, #0
+0090: c0 03 5f d6  ; ret
+0094: 20 00 80 d2  ; ret1: movz x0, #1
+0098: c0 03 5f d6  ; ret
+009c: 60 00 80 d2  ; ret3: movz x0, #3
+00a0: c0 03 5f d6  ; ret

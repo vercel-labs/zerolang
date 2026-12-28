@@ -1,0 +1,296 @@
+/**
+ * Whitelisted certified fragment registry (`x64-scalar-leaf-v1`) and catalog executable-byte
+ * coverage reporter (`FB2-03`, `A2-05`).
+ *
+ * Security & honesty invariants:
+ * - Only routines whose EVERY decoded instruction falls strictly inside the whitelisted
+ *   pure scalar integer register-only leaf subset AND whose CFG is closed (no mid-instruction
+ *   or external branches/calls, no fallthrough past end of slice) are admitted.
+ * - Any instruction outside the fragment returns `admitted: false, status: "unsupported"`
+ *   fail-closed — never inherited certification.
+ * - Reports exact `% of catalog executable bytes` admitted to the fragment per architecture.
+ *
+ * Plain erasable TypeScript for `scriptc --strict`.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { decodeLeaf } from "./decode-x64.ts";
+import { parseHexWithMap } from "./source-map.ts";
+
+export const X64_SCALAR_LEAF_V1_ID = "x64-scalar-leaf-v1";
+
+export type CertifiedFragmentSpec = {
+  readonly id: string;
+  readonly isa: "linux-x86_64";
+  readonly machineModel: string;
+  readonly propertyAxes: readonly string[];
+  readonly specGrammar: string;
+  readonly allowedOpClasses: readonly string[];
+  readonly allowsMemoryAccess: boolean;
+  readonly allowsCalls: boolean;
+  readonly allowsSyscalls: boolean;
+  readonly theoryDigest: string;
+};
+
+const X64_SCALAR_LEAF_ALLOWED_CLASSES: readonly string[] = [
+  "alu",
+  "bitscan",
+  "bittest",
+  "bswap",
+  "cdq",
+  "cmovcc",
+  "cmp",
+  "div",
+  "incdec",
+  "jcc",
+  "jmp",
+  "lea",
+  "mov",
+  "movsx",
+  "movzx",
+  "mul",
+  "nop",
+  "popcnt",
+  "ret",
+  "rotate",
+  "setcc",
+  "shift",
+  "test",
+  "unary",
+  "xchg",
+];
+
+const ALLOWED_CLASS_SET: ReadonlySet<string> = new Set(X64_SCALAR_LEAF_ALLOWED_CLASSES);
+
+function computeFragmentTheoryDigest(): string {
+  const payload = JSON.stringify({
+    id: X64_SCALAR_LEAF_V1_ID,
+    isa: "linux-x86_64",
+    machineModel: "x86_64-regs-flags-scalar-v1",
+    propertyAxes: ["cf", "spatial", "temporal", "syscalls", "functional", "ct_timing"],
+    specGrammar: "zerolang-spec-scalar-bv-v1",
+    allowedOpClasses: X64_SCALAR_LEAF_ALLOWED_CLASSES,
+    allowsMemoryAccess: false,
+    allowsCalls: false,
+    allowsSyscalls: false,
+  });
+  return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export const X64_SCALAR_LEAF_V1_FRAGMENT: CertifiedFragmentSpec = {
+  id: X64_SCALAR_LEAF_V1_ID,
+  isa: "linux-x86_64",
+  machineModel: "x86_64-regs-flags-scalar-v1",
+  propertyAxes: ["cf", "spatial", "temporal", "syscalls", "functional", "ct_timing"],
+  specGrammar: "zerolang-spec-scalar-bv-v1",
+  allowedOpClasses: X64_SCALAR_LEAF_ALLOWED_CLASSES,
+  allowsMemoryAccess: false,
+  allowsCalls: false,
+  allowsSyscalls: false,
+  theoryDigest: computeFragmentTheoryDigest(),
+};
+
+export type FragmentClassificationResult =
+  | {
+      readonly admitted: true;
+      readonly fragmentId: string;
+      readonly theoryDigest: string;
+      readonly insnCount: number;
+      readonly execBytes: number;
+    }
+  | {
+      readonly admitted: false;
+      readonly status: "unsupported";
+      readonly code: string;
+      readonly offset: number;
+      readonly reason: string;
+    };
+
+/**
+ * Classifies an x86-64 machine-code byte sequence against `x64-scalar-leaf-v1`.
+ * Fails closed (`status: "unsupported"`) on empty input, decode errors, memory
+ * operands, calls, indirect jumps, syscalls, fallthrough past end, or any non-scalar opClass.
+ */
+export function classifyX64ScalarLeafFragment(bytes: readonly number[]): FragmentClassificationResult {
+  if (bytes.length === 0) {
+    return {
+      admitted: false,
+      status: "unsupported",
+      code: "fragment-empty-input",
+      offset: 0,
+      reason: "empty byte stream cannot be admitted to x64-scalar-leaf-v1",
+    };
+  }
+  const decoded = decodeLeaf(bytes);
+  if (!decoded.ok) {
+    return {
+      admitted: false,
+      status: "unsupported",
+      code: "fragment-decode-failed",
+      offset: decoded.offset,
+      reason: `${decoded.code}: ${decoded.message}`,
+    };
+  }
+  if (decoded.insns.length === 0) {
+    return {
+      admitted: false,
+      status: "unsupported",
+      code: "fragment-empty-input",
+      offset: 0,
+      reason: "decoded instruction stream is empty",
+    };
+  }
+  const insnOffsets = new Set<number>();
+  for (let i = 0; i < decoded.insns.length; i++) {
+    insnOffsets.add(decoded.insns[i]!.offset);
+  }
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    if (!ALLOWED_CLASS_SET.has(insn.opClass)) {
+      return {
+        admitted: false,
+        status: "unsupported",
+        code: "fragment-disallowed-opclass",
+        offset: insn.offset,
+        reason: `opClass '${insn.opClass}' (${insn.opName}) is outside ${X64_SCALAR_LEAF_V1_ID}`,
+      };
+    }
+    if (insn.opClass === "lea") {
+      if (insn.memAccess.some((m) => m.ripRelative)) {
+        return {
+          admitted: false,
+          status: "unsupported",
+          code: "fragment-memory-access-unsupported",
+          offset: insn.offset,
+          reason: `RIP-relative '${insn.opName}' computes an image address (outside scalar register-only fragment)`,
+        };
+      }
+    } else if (insn.memAccess.length > 0) {
+      return {
+        admitted: false,
+        status: "unsupported",
+        code: "fragment-memory-access-unsupported",
+        offset: insn.offset,
+        reason: `instruction '${insn.opName}' accesses memory (outside scalar register-only fragment)`,
+      };
+    }
+    if (insn.branchKind === "call") {
+      return {
+        admitted: false,
+        status: "unsupported",
+        code: "fragment-disallowed-control-transfer",
+        offset: insn.offset,
+        reason: `branchKind '${insn.branchKind}' is outside ${X64_SCALAR_LEAF_V1_ID}`,
+      };
+    }
+    if (insn.branchKind === "jmp" || insn.branchKind === "jcc") {
+      if (insn.branchTarget === null || !insnOffsets.has(insn.branchTarget)) {
+        return {
+          admitted: false,
+          status: "unsupported",
+          code: "fragment-branch-out-of-bounds",
+          offset: insn.offset,
+          reason: `branch target ${String(insn.branchTarget)} is outside decoded instruction boundaries`,
+        };
+      }
+    }
+  }
+  const last = decoded.insns[decoded.insns.length - 1]!;
+  if (last.opClass !== "ret" && last.branchKind !== "jmp") {
+    return {
+      admitted: false,
+      status: "unsupported",
+      code: "fragment-unclosed-cfg",
+      offset: last.offset,
+      reason: `instruction '${last.opName}' falls through past end of slice`,
+    };
+  }
+  return {
+    admitted: true,
+    fragmentId: X64_SCALAR_LEAF_V1_ID,
+    theoryDigest: X64_SCALAR_LEAF_V1_FRAGMENT.theoryDigest,
+    insnCount: decoded.insns.length,
+    execBytes: bytes.length,
+  };
+}
+
+export type CatalogFragmentCoverageReport = {
+  readonly fragmentId: string;
+  readonly theoryDigest: string;
+  readonly totalBundles: number;
+  readonly admittedBundles: number;
+  readonly totalExecBytes: number;
+  readonly admittedExecBytes: number;
+  readonly admittedBytePct: number;
+  readonly admittedBundleIds: readonly string[];
+};
+
+function findX64CodeHex(bundleDir: string): string | null {
+  const direct = join(bundleDir, "x86_64", "code.hex");
+  if (existsSync(direct)) return direct;
+  const srcX64 = join(bundleDir, "src", "x86_64");
+  if (existsSync(srcX64)) {
+    const entries = readdirSync(srcX64).filter((f) => f.endsWith(".hex")).sort();
+    if (entries.length > 0) return join(srcX64, entries[0]!);
+  }
+  return null;
+}
+
+/**
+ * Measures exact executable-byte coverage of `x64-scalar-leaf-v1` across all
+ * `linux-x86_64` bundles under `catalogRoot`.
+ */
+export function measureX64CatalogFragmentCoverage(catalogRoot: string): CatalogFragmentCoverageReport {
+  let totalBundles = 0;
+  let admittedBundles = 0;
+  let totalExecBytes = 0;
+  let admittedExecBytes = 0;
+  const admittedBundleIds: string[] = [];
+
+  const walk = (dir: string): void => {
+    for (const ent of readdirSync(dir).sort()) {
+      const full = join(dir, ent);
+      const st = statSync(full);
+      if (!st.isDirectory()) continue;
+      const contractPath = join(full, "contract.json");
+      if (existsSync(contractPath)) {
+        const hexPath = findX64CodeHex(full);
+        if (hexPath === null) continue;
+        const parsed = parseHexWithMap(readFileSync(hexPath, "utf8"), hexPath);
+        if (!parsed.ok) {
+          throw new Error(`failed to parse catalog hex '${hexPath}': ${parsed.error.message}`);
+        }
+        const bytes = parsed.map.bytes;
+        totalBundles += 1;
+        totalExecBytes += bytes.length;
+        const cls = classifyX64ScalarLeafFragment(bytes);
+        if (cls.admitted) {
+          admittedBundles += 1;
+          admittedExecBytes += bytes.length;
+          const c = JSON.parse(readFileSync(contractPath, "utf8")) as { id?: string; version?: string };
+          admittedBundleIds.push(`${c.id ?? ent}@${c.version ?? "0.0.0"}`);
+        }
+      } else {
+        walk(full);
+      }
+    }
+  };
+  walk(catalogRoot);
+  admittedBundleIds.sort();
+
+  const admittedBytePct =
+    totalExecBytes > 0 ? Math.round((admittedExecBytes / totalExecBytes) * 10000) / 100 : 0;
+
+  return {
+    fragmentId: X64_SCALAR_LEAF_V1_ID,
+    theoryDigest: X64_SCALAR_LEAF_V1_FRAGMENT.theoryDigest,
+    totalBundles,
+    admittedBundles,
+    totalExecBytes,
+    admittedExecBytes,
+    admittedBytePct,
+    admittedBundleIds,
+  };
+}

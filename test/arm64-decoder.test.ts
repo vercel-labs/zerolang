@@ -353,6 +353,33 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "ldst:atomic", label: "ldset x0, x1, [x2]", word: 0xf8203041, opClass: "atomic", opName: "ldset" },
   { group: "ldst:atomic", label: "ldsmax x0, x1, [x2]", word: 0xf8204041, opClass: "atomic", opName: "ldsmax" },
   { group: "ldst:atomic", label: "ldumin x0, x1, [x2]", word: 0xf8207041, opClass: "atomic", opName: "ldumin" },
+
+  // NEON widening shifts and three-different widening adds
+  { group: "neon:widen", label: "uxtl v0.8h, v1.8b", word: 0x2f08a420, opClass: "neon_shift", opName: "uxtl" },
+  { group: "neon:widen", label: "uxtl2 v0.8h, v1.16b", word: 0x6f08a420, opClass: "neon_shift", opName: "uxtl2" },
+  { group: "neon:widen", label: "uxtl v0.4s, v1.4h", word: 0x2f10a420, opClass: "neon_shift", opName: "uxtl" },
+  { group: "neon:widen", label: "uxtl2 v0.2d, v1.4s", word: 0x6f20a420, opClass: "neon_shift", opName: "uxtl2" },
+  { group: "neon:widen", label: "sxtl v0.8h, v1.8b", word: 0x0f08a420, opClass: "neon_shift", opName: "sxtl" },
+  { group: "neon:widen", label: "sxtl2 v0.4s, v1.8h", word: 0x4f10a420, opClass: "neon_shift", opName: "sxtl2" },
+  { group: "neon:widen", label: "sxtl v0.2d, v1.2s", word: 0x0f20a420, opClass: "neon_shift", opName: "sxtl" },
+  { group: "neon:widen", label: "ushll v0.8h, v1.8b, #3", word: 0x2f0ba420, opClass: "neon_shift", opName: "ushll" },
+  { group: "neon:widen", label: "ushll2 v0.4s, v1.8h, #5", word: 0x6f15a420, opClass: "neon_shift", opName: "ushll2" },
+  { group: "neon:widen", label: "ushll v0.2d, v1.2s, #31", word: 0x2f3fa420, opClass: "neon_shift", opName: "ushll" },
+  { group: "neon:widen", label: "sshll v0.4s, v1.4h, #9", word: 0x0f19a420, opClass: "neon_shift", opName: "sshll" },
+  { group: "neon:widen", label: "sshll2 v0.2d, v1.4s, #31", word: 0x4f3fa420, opClass: "neon_shift", opName: "sshll2" },
+  { group: "neon:widen", label: "shll v0.8h, v1.8b, #8", word: 0x2e213820, opClass: "neon_shift", opName: "shll" },
+  { group: "neon:widen", label: "shll2 v0.4s, v1.8h, #16", word: 0x6e613820, opClass: "neon_shift", opName: "shll2" },
+  { group: "neon:widen", label: "shll v0.2d, v1.2s, #32", word: 0x2ea13820, opClass: "neon_shift", opName: "shll" },
+  { group: "neon:widen", label: "shll2 v0.2d, v1.4s, #32", word: 0x6ea13820, opClass: "neon_shift", opName: "shll2" },
+  { group: "neon:widen", label: "saddl v0.8h, v1.8b, v2.8b", word: 0x0e220020, opClass: "neon_arith", opName: "saddl" },
+  { group: "neon:widen", label: "saddl2 v0.4s, v1.8h, v2.8h", word: 0x4e620020, opClass: "neon_arith", opName: "saddl2" },
+  { group: "neon:widen", label: "saddl v0.2d, v1.2s, v2.2s", word: 0x0ea20020, opClass: "neon_arith", opName: "saddl" },
+  { group: "neon:widen", label: "uaddl v0.8h, v1.8b, v2.8b", word: 0x2e220020, opClass: "neon_arith", opName: "uaddl" },
+  { group: "neon:widen", label: "uaddl2 v0.2d, v1.4s, v2.4s", word: 0x6ea20020, opClass: "neon_arith", opName: "uaddl2" },
+  { group: "neon:widen", label: "saddw v0.8h, v1.8h, v2.8b", word: 0x0e221020, opClass: "neon_arith", opName: "saddw" },
+  { group: "neon:widen", label: "saddw2 v0.4s, v1.4s, v2.8h", word: 0x4e621020, opClass: "neon_arith", opName: "saddw2" },
+  { group: "neon:widen", label: "uaddw v0.2d, v1.2d, v2.2s", word: 0x2ea21020, opClass: "neon_arith", opName: "uaddw" },
+  { group: "neon:widen", label: "uaddw2 v0.2d, v1.2d, v2.4s", word: 0x6ea21020, opClass: "neon_arith", opName: "uaddw2" },
 ];
 
 const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
@@ -456,6 +483,17 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:shimm", label: "shimm unallocated opcode=15", word: 0x4f0b7c20, code: "undecodable" },
   { group: "neon:scalar", label: "scalar frecps with U=1 (unallocated)", word: 0x7e21fc02, code: "undecodable" },
   { group: "neon:scalar", label: "scalar frecpe with hiSize=0 (unallocated)", word: 0x5e21d820, code: "undecodable" },
+  { group: "neon:widen", label: "sshll immh=8 (64-bit unallocated)", word: 0x0f40a420, code: "undecodable" },
+  { group: "neon:widen", label: "ushll2 immh=8 (64-bit unallocated)", word: 0x6f40a420, code: "undecodable" },
+  { group: "neon:widen", label: "shll reserved size=3, Q=0", word: 0x2ee13820, code: "undecodable" },
+  { group: "neon:widen", label: "shll2 reserved size=3, Q=1", word: 0x6ee13820, code: "undecodable" },
+  { group: "neon:widen", label: "two-reg misc U=0 opcode=19 unallocated", word: 0x0e213820, code: "undecodable" },
+  { group: "neon:widen", label: "saddl reserved size=3, Q=0", word: 0x0ee20020, code: "undecodable" },
+  { group: "neon:widen", label: "uaddl2 reserved size=3, Q=1", word: 0x6ee20020, code: "undecodable" },
+  { group: "neon:widen", label: "saddw reserved size=3, Q=0", word: 0x0ee21020, code: "undecodable" },
+  { group: "neon:widen", label: "uaddw2 reserved size=3, Q=1", word: 0x6ee21020, code: "undecodable" },
+  { group: "neon:widen", label: "three-diff unallocated opcode=15", word: 0x0e22f020, code: "undecodable" },
+  { group: "neon:widen", label: "three-diff valid but unsupported ssubl", word: 0x0e222020, code: "undecodable" },
 ];
 
 test("zerolang-leaf-arm64-v1 and zerolang-neon-arm64-v1 ABI constants match specification", () => {
@@ -513,6 +551,56 @@ test("positive fixtures decode and cross-check across every A64 base and NEON gr
 test("negative fixtures fail closed in both decoders across every A64 base and NEON group", () => {
   for (const fx of NEGATIVE_FIXTURES) {
     expectRejected(fx.word, fx.code);
+  }
+});
+
+test("movz and movn with shift 48 decode exact safe integers and fail closed above 2^53 - 1", () => {
+  // movz x2, #0, lsl #48 -> immediate 0
+  const movzZero = decodeValid(0xd2e00002);
+  assert.equal(movzZero.opName, "movz");
+  assert.equal(movzZero.immediate, 0);
+
+  // movz x2, #1, lsl #48 -> immediate 2^48
+  const movzOne = decodeValid(0xd2e00022);
+  assert.equal(movzOne.opName, "movz");
+  assert.equal(movzOne.immediate, 281474976710656);
+
+  // movz x2, #31, lsl #48 -> immediate 31 * 2^48 (exact safe integer < 2^53)
+  const movz31 = decodeValid(0xd2e003e2);
+  assert.equal(movz31.opName, "movz");
+  assert.equal(movz31.immediate, 31 * 281474976710656);
+  assert.equal(Number.isSafeInteger(movz31.immediate), true);
+
+  // movz x2, #32, lsl #48 -> 2^53 exceeds MAX_SAFE_INTEGER, stays null
+  const movz32 = decodeValid(0xd2e00402);
+  assert.equal(movz32.opName, "movz");
+  assert.equal(movz32.immediate, null);
+
+  // movz x2, #0xffff, lsl #48 -> stays null
+  const movzMax = decodeValid(0xd2ffffe2);
+  assert.equal(movzMax.opName, "movz");
+  assert.equal(movzMax.immediate, null);
+
+  // movn x2, #0, lsl #48 -> immediate -1
+  const movnZero = decodeValid(0x92e00002);
+  assert.equal(movnZero.opName, "movn");
+  assert.equal(movnZero.immediate, -1);
+
+  // movn x2, #32, lsl #48 -> exceeds safe integer range, stays null
+  const movn32 = decodeValid(0x92e00402);
+  assert.equal(movn32.opName, "movn");
+  assert.equal(movn32.immediate, null);
+
+  // Three-different diagnostics distinguish unsupported ARMv8.0 ops from unallocated encodings.
+  const unsupported = decodeArm64Leaf(wordToBytes(0x0e222020)); // ssubl v0.8h, v1.8b, v2.8b
+  assert.equal(unsupported.ok, false);
+  if (!unsupported.ok) {
+    assert.match(unsupported.message, /not supported/);
+  }
+  const unalloc = decodeArm64Leaf(wordToBytes(0x0ee20020)); // saddl size=3
+  assert.equal(unalloc.ok, false);
+  if (!unalloc.ok) {
+    assert.match(unalloc.message, /unallocated/);
   }
 });
 

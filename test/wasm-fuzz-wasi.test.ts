@@ -39,9 +39,10 @@ function section(id: number, body: number[]): number[] {
  * - if `trapOnBang` is true and nread > 0 and memory[64] == 0x21 ('!'), executes `unreachable`
  * - otherwise calls `proc_exit(0)`.
  */
-function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; panicOnBang?: boolean; loopOnBang?: boolean; exitCode?: number; badImport?: boolean } = {}): Uint8Array {
+function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; panicOnBang?: boolean; echoExitByte?: boolean; loopOnBang?: boolean; exitCode?: number; badImport?: boolean } = {}): Uint8Array {
   const trapOnBang = opts.trapOnBang ?? false;
   const panicOnBang = opts.panicOnBang ?? false;
+  const echoExitByte = opts.echoExitByte ?? false;
   const loopOnBang = opts.loopOnBang ?? false;
   const exitCode = opts.exitCode ?? 0;
   const badImport = opts.badImport ?? false;
@@ -90,7 +91,21 @@ function buildWasiStdinFuzzModule(opts: { trapOnBang?: boolean; panicOnBang?: bo
       0x0b, // end
     );
   }
-  bodyInsns.push(0x41, exitCode & 0x3f, 0x10, 0x01, 0x0b); // call proc_exit(exitCode); end
+  if (echoExitByte) {
+    // Call ONE shared proc_exit site with (nread > 0 ? buf[0] : 0) so different panic codes share funcIndex/byteOffset.
+    bodyInsns.push(
+      0x41, 0x10, 0x28, 0x02, 0x00, // i32.load [16] (nread)
+      0x41, 0x00, 0x4a, // i32.gt_s 0
+      0x04, 0x7f, // if (result i32)
+      0x41, 0x20, 0x2d, 0x00, 0x00, // i32.load8_u [32]
+      0x05, // else
+      0x41, 0x00, // i32.const 0
+      0x0b, // end
+      0x10, 0x01, 0x0b, // call proc_exit(code); end
+    );
+  } else {
+    bodyInsns.push(0x41, exitCode & 0x3f, 0x10, 0x01, 0x0b); // call proc_exit(exitCode); end
+  }
 
   const codeSec = section(10, [1, ...uleb(bodyInsns.length), ...bodyInsns]);
   return Uint8Array.from([
@@ -167,6 +182,23 @@ test("fuzz --wasm binds WASI preview1 host imports, handles clean proc_exit(0), 
     if (errExitRes.kind === "report") {
       assert.equal(errExitRes.report.ok, true);
       assert.equal(errExitRes.report.crashes, 0);
+    }
+    // Distinct panic exit codes reaching the SAME proc_exit call site must stay distinct and preserve their exit code while shrinking.
+    const multiPanicWasm = buildWasiStdinFuzzModule({ echoExitByte: true });
+    const multiPanicRes = runWasmFuzz({
+      wasmBytes: multiPanicWasm,
+      filePath: "multi_panic.wasm",
+      seeds: [[101, 0x41], [134, 0x42]],
+      iterations: 3,
+      seed: 1,
+    });
+    assert.equal(multiPanicRes.kind, "report");
+    if (multiPanicRes.kind === "report") {
+      assert.equal(multiPanicRes.report.ok, false);
+      assert.equal(multiPanicRes.report.crashes, 2);
+      const byDetail = new Map(multiPanicRes.report.faults.map((f) => [f.detail, f.input]));
+      assert.equal(byDetail.get("wasi proc_exit(101) panic"), "65");
+      assert.equal(byDetail.get("wasi proc_exit(134) panic"), "86");
     }
 
     // 4. Opt-in --crash-on-exhaustion flags fuel exhaustion as a crash and shrinks the reproducer,
