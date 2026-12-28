@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { APP_V1_PROFILE_ID, HOST_APP_V1_SLOTS } from "./app-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
@@ -94,14 +95,17 @@ function allowedSlotNamesFromMask(
   for (let idx = 0; idx < 64; idx++) {
     const bit = idx < 32 ? ((slotMaskLo >>> idx) & 1) : ((slotMaskHi >>> (idx - 32)) & 1);
     if (bit === 0) continue;
-    if (idx >= HOST_ABI_SLOTS.length) {
+    if (idx < HOST_ABI_SLOTS.length) {
+      slotNames.push(HOST_ABI_SLOTS[idx]!.name);
+    } else if (idx - HOST_ABI_SLOTS.length < HOST_APP_V1_SLOTS.length) {
+      slotNames.push(HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name);
+    } else {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(HOST_ABI_SLOTS.length - 1)}`,
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
       };
     }
-    slotNames.push(HOST_ABI_SLOTS[idx]!.name);
   }
   return { ok: true, slotNames };
 }
@@ -120,6 +124,7 @@ export function verifyAppPayloadCodeSafety(opts: {
     isa: opts.isa,
     bytes: Array.from(opts.coreBytes),
     allowedHostSlots: opts.allowedHostSlots,
+    activeProfiles: [APP_V1_PROFILE_ID],
     entryMode: "core-program",
     rodataOffsetFromCore: APP_PAYLOAD_MAX_CORE_BYTES,
     rodataLimitBytes: opts.rodataLength,
@@ -167,14 +172,18 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   const baseSlotNames: string[] = [];
   for (let i = 0; i < opts.allowedSlotIndices.length; i++) {
     const idx = opts.allowedSlotIndices[i]!;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= HOST_ABI_SLOTS.length) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= APP_PAYLOAD_ACTIVE_SLOTS) {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(HOST_ABI_SLOTS.length - 1)}`,
+        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_PAYLOAD_ACTIVE_SLOTS - 1)}`,
       };
     }
-    baseSlotNames.push(HOST_ABI_SLOTS[idx]!.name);
+    baseSlotNames.push(
+      idx < HOST_ABI_SLOTS.length
+        ? HOST_ABI_SLOTS[idx]!.name
+        : HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name,
+    );
     if (idx < 32) {
       maskLo = (maskLo | (1 << idx)) >>> 0;
     } else {

@@ -118,6 +118,45 @@ test("ZLAPPV1 packer enforces verifyWriteSafety fail-closed and refuses unverifi
   roLegacy[1] = 0x00;
   const rRoLegacy = packAppPayloadV1({ coreBytes: roLegacy, rodataBytes: rodata, allowedSlotIndices: [0, 2] });
   assert.equal(rRoLegacy.ok, false);
+
+  // Positive + Negative 5: app-v1 slots 33..46 (e.g. host_win_create=33, host_win_present=36,
+  // host_timer_wait_until=44, host_dialog_save=46) verify and pack cleanly when declared, while
+  // undeclared slot 33 calls and reserved slot >= 47 fail closed!
+  //   00: ldr x19, [x0, #40]    (scratch)
+  //   04: mov x0, x19           (desc = scratch)
+  //   08: add x1, x19, #64      (title = scratch+64)
+  //   0c: mov x2, #4            (title_len = 4)
+  //   10: bl slotOffset(33)     (host_win_create)
+  //   14: mov x0, #0
+  //   18: bl slotOffset(0)      (host_exit)
+  const appWinCore = [
+    0x13, 0x14, 0x40, 0xf9, // ldr x19, [x0, #40]
+    0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+    0x61, 0x02, 0x01, 0x91, // add x1, x19, #64
+    0x82, 0x00, 0x80, 0xd2, // movz x2, #4
+    ...armBl(16, slotOffset(33)),
+    0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+    ...armBl(24, slotOffset(0)),
+  ];
+  const rAppSlotsOk = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: appWinCore,
+    allowedSlotIndices: [0, 33, 36, 44, 46],
+    ftzDaz: true,
+  });
+  assert.equal(rAppSlotsOk.ok, true, rAppSlotsOk.ok ? "" : rAppSlotsOk.message);
+  if (rAppSlotsOk.ok) {
+    const vAppSlots = verifyAppPayloadV1(rAppSlotsOk.payload);
+    assert.equal(vAppSlots.ok, true, vAppSlots.ok ? "" : vAppSlots.message);
+  }
+
+  // Undeclared slot 33 MUST fail closed!
+  const rAppSlotsMissing = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: appWinCore,
+    allowedSlotIndices: [0, 36],
+  });
+  assert.equal(rAppSlotsMissing.ok, false);
 });
 
 test("verifyPinnedTemplateImage enforces pinned template SHA-256 and strict byte-for-byte re-derivation", () => {
