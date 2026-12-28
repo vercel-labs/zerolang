@@ -70,10 +70,10 @@
         "host_audio_write",
         "host_audio_status",
         "host_audio_close",
-        "host_app_wait"
+        "host_timer_wait_until"
       ],
       "deliverable": "core.hex",
-      "intent": "Author an OS-free x86_64 app-v1 core (`core.hex`) verified with `--strict-reads` that opens a 64x64 window and S16_LE audio stream, renders at least 4 distinct non-blank animated BGRA8 frames responding to HID input events, writes bounded audio frames, and exits 0 cleanly on CLOSE_REQ or completion."
+      "intent": "Author an OS-free x86_64 app-v1 core (`core.hex`) verified with `--strict-reads` that opens a 64x64 window and S16_LE audio stream, renders at least 4 distinct non-blank animated BGRA8 frames responding to HID input events, writes bounded audio frames, and exits 0 cleanly on WIN_CLOSE or completion."
     },
     {
       "id": "APP-CANVAS-ARM64",
@@ -94,7 +94,7 @@
         "host_audio_write",
         "host_audio_status",
         "host_audio_close",
-        "host_app_wait"
+        "host_timer_wait_until"
       ],
       "deliverable": "core.hex",
       "intent": "Author an OS-free aarch64 app-v1 core (`core.hex`) verified with `--strict-reads` that passes both Headless Replay v2 and native macOS execution: opens a 64x64 window and S16_LE audio stream, renders at least 4 distinct non-blank animated BGRA8 frames responding to HID input events, writes bounded audio frames, and exits 0 cleanly."

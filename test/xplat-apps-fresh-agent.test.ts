@@ -67,6 +67,12 @@ test("skills/zerolang-apps reflects shipped xplat-app-* CLI, reproducible templa
   assert.ok(skillMd.includes("zerolang-apps-gate-v1"));
   assert.ok(skillMd.includes("references/app-abi.md"));
 
+  assert.ok(skillMd.includes("gui-fullscreen,gui-cursor-lock,gui-cursor-shape,gui-close-ack"));
+  assert.ok(refMd.includes("out_info[96]"));
+  assert.ok(refMd.includes("+64..+95"));
+  assert.ok(refMd.includes("host_timer_wait_until"));
+  assert.ok(refMd.includes("8=WIN_RESIZE"));
+  assert.ok(refMd.includes("9=WIN_CLOSE"));
   assert.ok(refMd.includes("host_win_create"));
   assert.ok(refMd.includes("host_dialog_save"));
   assert.ok(refMd.includes("host_gpu_init"));
@@ -109,6 +115,19 @@ test("preregistered bench/apps-fresh-agent/manifest.json passes validation, buil
   assert.equal(weakVal.ok, false);
   if (!weakVal.ok) {
     assert.ok(weakVal.errors.length >= 4);
+  }
+
+  // Negative: nonexistent slot name in manifest MUST fail closed!
+  const badSlotManifest: AppsFreshAgentManifest = {
+    ...manifest,
+    tasks: manifest.tasks.map((t, idx) =>
+      idx === 0 ? { ...t, allowed_host_slots: [...t.allowed_host_slots, "host_nonexistent_slot"] } : t,
+    ),
+  };
+  const badSlotVal = validateAppsFreshAgentManifest(badSlotManifest);
+  assert.equal(badSlotVal.ok, false);
+  if (!badSlotVal.ok) {
+    assert.ok(badSlotVal.errors.some((e) => e.includes("invalid host slot")));
   }
 });
 
@@ -159,4 +178,24 @@ test("scoreAppsFreshAgentGate computes Pass@1, Pass@3, bootstrap CIs, and fails 
   const sShort = scoreAppsFreshAgentGate(manifest, passing.slice(1));
   assert.equal(sShort.ok, false);
   assert.ok(sShort.failures.some((f) => f.includes("(< required 5)")));
+
+  // Negative 6: Distinct trial_id values sharing the same (model, arm, task_id, seed) MUST fail closed!
+  const dupSeed = passing.map((tr) =>
+    tr.arm === "M_APP" && tr.task_id === "APP-CANVAS-ARM64" && tr.seed === 5
+      ? { ...tr, seed: 1 }
+      : tr,
+  );
+  const sDup = scoreAppsFreshAgentGate(manifest, dupSeed);
+  assert.equal(sDup.ok, false);
+  assert.ok(sDup.failures.some((f) => f.includes("duplicate independent trial seed")));
+
+  // Negative 7: Disjoint L_APP vs W_APP seed sets MUST fail closed instead of bypassing core identity!
+  const disjointSeeds = passing.map((tr) =>
+    tr.arm === "W_APP" && tr.task_id === "APP-GPU-SCENE-X64"
+      ? { ...tr, seed: tr.seed + 100, core_sha256: "sha256:" + "d".repeat(64) }
+      : tr,
+  );
+  const sDisjoint = scoreAppsFreshAgentGate(manifest, disjointSeeds);
+  assert.equal(sDisjoint.ok, false);
+  assert.ok(sDisjoint.failures.some((f) => f.includes("unpaired seed")));
 });

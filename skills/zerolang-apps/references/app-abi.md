@@ -20,16 +20,16 @@ All slots are invoked via direct relative `call` (`x86_64`, SysV args `rdi, rsi,
 | --- | --- | --- | --- |
 | `33` | `-0x220` | `host_win_create` | `(desc_ptr[48], title_ptr, title_len) -> win_h \| -errno` |
 | `34` | `-0x230` | `host_win_destroy` | `(win_h) -> 0 \| -errno` |
-| `35` | `-0x240` | `host_win_info` | `(win_h, out_info[64]) -> 0 \| -errno` (includes 256-bit HID `key_bitmap` at `+32..+63`) |
-| `36` | `-0x250` | `host_win_present` | `(win_h, desc_ptr[32], pixels_ptr, pixels_len) -> 0 \| 2 (nonblock-full) \| -errno` |
+| `35` | `-0x240` | `host_win_info` | `(win_h, out_info[96]) -> 0 \| -errno` (includes 256-bit HID `key_bitmap` at `+64..+95`) |
+| `36` | `-0x250` | `host_win_present` | `(win_h, desc_ptr[32], pixels_ptr, pixels_len) -> 0 \| 1 (resized) \| 2 (nonblock-full) \| -errno` |
 | `37` | `-0x260` | `host_win_set_title` | `(win_h, title_ptr, title_len) -> 0 \| -errno` |
-| `38` | `-0x270` | `host_win_set_mode` | `(win_h, op, val) -> 0 \| -errno` (`1=CURSOR_SHAPE`, `2=FULLSCREEN`, `3=CURSOR_LOCK`, `4=CLOSE_ACK`) |
+| `38` | `-0x270` | `host_win_set_mode` | `(win_h, op, val) -> 0 \| -errno` (`1=gui-cursor-shape`, `2=gui-fullscreen`, `3=gui-cursor-lock`, `4=gui-close-ack`) |
 | `39` | `-0x280` | `host_input_poll` | `(win_h, out_events[N*32], max_events) -> count \| -errno` |
-| `40` | `-0x290` | `host_audio_open` | `(desc_ptr[32]) -> aud_h \| -errno` (`fmt: 1=S16_LE, 2=F32_LE`; `flags: bit0=WAKE_ON_WATERMARK`) |
-| `41` | `-0x2a0` | `host_audio_write` | `(aud_h, samples_ptr, frame_count) -> frames_written \| -errno` |
+| `40` | `-0x290` | `host_audio_open` | `(desc_ptr[24]) -> aud_h \| -errno` (`fmt: 1=S16_LE, 2=F32_LE`; `flags: bit0=WAKE_ON_WATERMARK`) |
+| `41` | `-0x2a0` | `host_audio_write` | `(aud_h, samples_ptr, byte_len) -> bytes_written \| -errno` |
 | `42` | `-0x2b0` | `host_audio_status` | `(aud_h, out_status[32]) -> 0 \| -errno` (`status_flags bit0 = NO_DEVICE` Null Audio Sink) |
 | `43` | `-0x2c0` | `host_audio_close` | `(aud_h) -> 0 \| -errno` |
-| `44` | `-0x2d0` | `host_app_wait` | `(win_h, aud_h, deadline_ns, wake_mask) -> wake_reasons \| -errno` (`bit0=DEADLINE, 1=AUDIO, 2=INPUT, 3=CLOSE, 4=RESIZE`) |
+| `44` | `-0x2d0` | `host_timer_wait_until` | `(win_h, deadline_ns, flags) -> wake_reasons \| -errno` (`flags: bit0=WAKE_ON_AUDIO, bit1=WAKE_ON_INPUT`; return `bit0=DEADLINE, 1=AUDIO, 2=INPUT, 3=CLOSE, 4=RESIZE`) |
 | `45` | `-0x2e0` | `host_dialog_open` | `(win_h, desc_ptr[32]) -> file_h \| -ECANCELED \| -errno` (regular non-symlink file only) |
 | `46` | `-0x2f0` | `host_dialog_save` | `(win_h, desc_ptr[32]) -> file_h \| -ECANCELED \| -errno` (atomic temp-file + rename on `host_close`) |
 
@@ -51,5 +51,5 @@ All slots are invoked via direct relative `call` (`x86_64`, SysV args `rdi, rsi,
 
 ## Portable Input Events (`HostInputEvent`, `32 B`) & HID Keys
 
-- Event kinds: `1=KEY_DOWN`, `2=KEY_UP`, `3=MOUSE_MOVE`, `4=MOUSE_BUTTON`, `5=MOUSE_WHEEL`, `6=RESIZE`, `7=FOCUS`, `8=CLOSE_REQ`, `9=MOUSE_MOVE_REL`.
+- Event kinds (`HOST_INPUT_KIND`): `1=KEY_DOWN`, `2=KEY_UP`, `3=TEXT_UTF8`, `4=MOUSE_MOVE`, `5=MOUSE_MOVE_REL`, `6=MOUSE_BUTTON`, `7=MOUSE_WHEEL`, `8=WIN_RESIZE`, `9=WIN_CLOSE`, `10=WIN_FOCUS`.
 - All three OS templates translate native keycodes to **USB HID Usage Page `0x07`**: `A..Z = 0x04..0x1d`, `1..9,0 = 0x1e..0x27`, `Enter = 0x28`, `Esc = 0x29`, `Backspace = 0x2a`, `Tab = 0x2b`, `Space = 0x2c`, `Right/Left/Down/Up = 0x4f..0x52`, `LCtrl..RGUI = 0xe0..0xe7`. Losing focus clears the authoritative 256-bit key bitmap and releases any active cursor lock.

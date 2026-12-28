@@ -20,7 +20,7 @@ zero xplat-app-pack \
   --target linux-x86_64|win32-x86_64|darwin-aarch64 \
   --file core.hex [--rodata rodata.bin] \
   --slots host_exit,host_write,host_win_create,host_win_destroy,host_win_present,... \
-  [--sub-ops fullscreen,cursor_lock,cursor_shape,close_ack] \
+  [--sub-ops gui-fullscreen,gui-cursor-lock,gui-cursor-shape,gui-close-ack] \
   [--ftz-daz] [--strict-reads] [--gpu] [--allow-unverified-shaders] \
   --template dist/app-template-<target> \
   [--expected-template-sha256 sha256:<64-hex>] \

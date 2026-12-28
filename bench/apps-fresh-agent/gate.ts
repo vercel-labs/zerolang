@@ -24,7 +24,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { IsaId } from "../../src/xplat/index.ts";
+import {
+  APP_V1_PROFILE_ID,
+  GPU_V1_PROFILE_ID,
+  resolveHostSlotsWithProfiles,
+  type IsaId,
+} from "../../src/xplat/index.ts";
 
 export const APPS_FRESH_AGENT_MANIFEST_SCHEMA = "zerolang-apps-fresh-agent-v1";
 export const APPS_FRESH_AGENT_SCORE_SCHEMA = "zerolang-apps-fresh-agent-score-v1";
@@ -235,6 +240,15 @@ export function validateAppsFreshAgentManifest(
       if (t.profile === "app-v1+gpu-v1") hasGpu = true;
       if (!Array.isArray(t.allowed_host_slots) || !t.allowed_host_slots.includes("host_win_create")) {
         errors.push(`task '${t.id}' must declare app-v1 host slots (including host_win_create)`);
+      } else {
+        const profiles =
+          t.profile === "app-v1+gpu-v1"
+            ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID]
+            : [APP_V1_PROFILE_ID];
+        const resolved = resolveHostSlotsWithProfiles(t.allowed_host_slots, profiles);
+        if (!resolved.ok) {
+          errors.push(`task '${t.id}' declares invalid host slot(s): ${resolved.message}`);
+        }
       }
       if (t.profile === "app-v1+gpu-v1" && !t.allowed_host_slots.includes("host_gpu_submit")) {
         errors.push(`gpu task '${t.id}' must declare host_gpu_submit`);
@@ -364,8 +378,16 @@ export function scoreAppsFreshAgentGate(
 
   // Validate individual trial invariants fail-closed.
   const seenTrialIds = new Set<string>();
+  const seenModelArmTaskSeed = new Set<string>();
   const byCell = new Map<string, AppsFreshAgentTrialRecord[]>();
-  const x64CoresByTaskAndSeed = new Map<string, Map<AppsFreshAgentArmId, string>>();
+  const x64SeedsByModelTask = new Map<
+    string,
+    {
+      readonly task_id: string;
+      readonly lSeeds: Map<number, { readonly passed: boolean; readonly coreSha: string }>;
+      readonly wSeeds: Map<number, { readonly passed: boolean; readonly coreSha: string }>;
+    }
+  >();
 
   let totalAttempts = 0;
   let totalVerifierEscapes = 0;
@@ -379,6 +401,13 @@ export function scoreAppsFreshAgentGate(
       failures.push(`duplicate trial_id '${tr.trial_id}'`);
     }
     seenTrialIds.add(tr.trial_id);
+    const seedKey = `${tr.model}::${tr.arm}::${tr.task_id}::${String(tr.seed)}`;
+    if (seenModelArmTaskSeed.has(seedKey)) {
+      failures.push(
+        `duplicate independent trial seed for (${tr.model}, ${tr.arm}, ${tr.task_id}, seed=${String(tr.seed)})`,
+      );
+    }
+    seenModelArmTaskSeed.add(seedKey);
     const task = taskById.get(tr.task_id);
     if (task === undefined) {
       failures.push(`trial '${tr.trial_id}' references unknown task '${tr.task_id}'`);
@@ -424,11 +453,15 @@ export function scoreAppsFreshAgentGate(
     arr.push(tr);
     byCell.set(key, arr);
 
-    if (task.isa === "x86_64" && effectiveP3 === 1) {
-      const k2 = `${tr.task_id}::${String(tr.seed)}`;
-      const m = x64CoresByTaskAndSeed.get(k2) ?? new Map<AppsFreshAgentArmId, string>();
-      m.set(tr.arm, tr.core_sha256);
-      x64CoresByTaskAndSeed.set(k2, m);
+    if (task.isa === "x86_64" && (tr.arm === "L_APP" || tr.arm === "W_APP")) {
+      const mtKey = `${tr.model}::${tr.task_id}`;
+      let rec = x64SeedsByModelTask.get(mtKey);
+      if (rec === undefined) {
+        rec = { task_id: tr.task_id, lSeeds: new Map(), wSeeds: new Map() };
+        x64SeedsByModelTask.set(mtKey, rec);
+      }
+      const targetMap = tr.arm === "L_APP" ? rec.lSeeds : rec.wSeeds;
+      targetMap.set(tr.seed, { passed: effectiveP3 === 1, coreSha: tr.core_sha256 });
     }
   }
 
@@ -501,13 +534,28 @@ export function scoreAppsFreshAgentGate(
     }
   }
 
-  // Cross-OS x86_64 core_sha256 identity check across Linux (L_APP) & Windows (W_APP) for paired seeds.
+  // Cross-OS x86_64 core_sha256 identity check across Linux (L_APP) & Windows (W_APP):
+  // require matching seed sets across L_APP and W_APP (disjoint seeds fail closed) AND
+  // exact core_sha256 equality on every passing seed.
   if (rules.require_cross_os_x64_core_identity) {
-    for (const [k2, armMap] of x64CoresByTaskAndSeed) {
-      const lHash = armMap.get("L_APP");
-      const wHash = armMap.get("W_APP");
-      if (lHash !== undefined && wHash !== undefined && lHash !== wHash) {
-        failures.push(`cross-OS x86_64 core_sha256 mismatch on ${k2}: L_APP=${lHash} != W_APP=${wHash}`);
+    for (const [mtKey, rec] of x64SeedsByModelTask) {
+      const task = taskById.get(rec.task_id);
+      if (task === undefined) continue;
+      if (!task.required_arms.includes("L_APP") || !task.required_arms.includes("W_APP")) continue;
+      for (const [seed, lInfo] of rec.lSeeds) {
+        const wInfo = rec.wSeeds.get(seed);
+        if (wInfo === undefined) {
+          failures.push(`cross-OS x86_64 unpaired seed on ${mtKey}::${String(seed)}: present in L_APP but missing in W_APP`);
+        } else if (lInfo.passed && wInfo.passed && lInfo.coreSha !== wInfo.coreSha) {
+          failures.push(
+            `cross-OS x86_64 core_sha256 mismatch on ${mtKey}::${String(seed)}: L_APP=${lInfo.coreSha} != W_APP=${wInfo.coreSha}`,
+          );
+        }
+      }
+      for (const [seed] of rec.wSeeds) {
+        if (!rec.lSeeds.has(seed)) {
+          failures.push(`cross-OS x86_64 unpaired seed on ${mtKey}::${String(seed)}: present in W_APP but missing in L_APP`);
+        }
       }
     }
   }
