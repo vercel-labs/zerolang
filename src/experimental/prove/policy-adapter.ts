@@ -46,7 +46,13 @@ import {
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
 import { validateProveReportV2 } from "./schema.ts";
-import { computeQuerySetDigest, type ActiveSolver, type SmtCheckStatus, type SolvedQueryRecord } from "./solver.ts";
+import {
+  computeQuerySetDigest,
+  type ActiveSolver,
+  type SmtCheckStatus,
+  type SolvedQueryRecord,
+  type SolvedQueryRole,
+} from "./solver.ts";
 import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
 
 const MAX_RECEIPT_JSON_BYTES = 16 * 1024 * 1024;
@@ -88,6 +94,28 @@ function addUniquePremise(out: AssurancePremiseFlag[], flag: AssurancePremiseFla
   if (out.indexOf(flag) < 0) out.push(flag);
 }
 
+const VALID_SOLVED_QUERY_ROLES: ReadonlySet<SolvedQueryRole> = new Set([
+  "non_vacuity",
+  "original",
+  "reduced_part",
+  "lia_fastpath",
+  "refute_confirmation",
+  "fallback_original",
+  "crosscheck",
+  "callee_non_vacuity",
+  "callee_original",
+  "callee_reduced_part",
+  "callee_lia_fastpath",
+  "callee_refute_confirmation",
+  "callee_fallback_original",
+  "callee_crosscheck",
+  "callee_entailment",
+]);
+
+function isSolvedQueryRole(value: string | null): value is SolvedQueryRole {
+  return value !== null && VALID_SOLVED_QUERY_ROLES.has(value as SolvedQueryRole);
+}
+
 function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | null {
   const arr = asArr(objGet(root, "solved_queries"));
   if (arr === null) return null;
@@ -111,11 +139,7 @@ function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | 
     if (
       vcName === null ||
       vcName.length === 0 ||
-      (role !== "non_vacuity" &&
-        role !== "original" &&
-        role !== "reduced_part" &&
-        role !== "lia_fastpath" &&
-        role !== "refute_confirmation") ||
+      !isSolvedQueryRole(role) ||
       (partIdxVal !== null && partIdxVal.kind !== "null" && (partIdx === null || partIdx < 0)) ||
       qSha === null ||
       !SHA256_RE.test(qSha) ||
@@ -169,23 +193,56 @@ type SealedQueryAnalysis = {
   readonly dualSolverAgreed: boolean;
 };
 
+type QueryRoleCategory = "non_vacuity" | "refute" | "whole_proof" | "reduced_part";
+
 type QueryGroupState = {
   readonly vcKey: string;
-  readonly role: SolvedQueryRecord["role"];
+  primaryRole: SolvedQueryRole | null;
+  category: QueryRoleCategory | null;
   readonly partIndex: number | null;
   readonly unsatSolvers: Set<ActiveSolver>;
   readonly satSolvers: Set<ActiveSolver>;
   readonly otherSolvers: Set<ActiveSolver>;
 };
 
-function isProofQueryRole(role: SolvedQueryRecord["role"]): boolean {
-  return role === "original" || role === "reduced_part" || role === "lia_fastpath";
+function isCrosscheckRole(role: SolvedQueryRole): boolean {
+  return role === "crosscheck" || role === "callee_crosscheck";
+}
+
+function roleScopeTag(role: SolvedQueryRole): "main" | "callee" {
+  return role.startsWith("callee_") ? "callee" : "main";
+}
+
+function classifyPrimaryRole(role: SolvedQueryRole): QueryRoleCategory | null {
+  if (role === "non_vacuity" || role === "callee_non_vacuity") return "non_vacuity";
+  if (role === "refute_confirmation" || role === "callee_refute_confirmation") return "refute";
+  if (role === "reduced_part" || role === "callee_reduced_part") return "reduced_part";
+  if (
+    role === "original" ||
+    role === "lia_fastpath" ||
+    role === "fallback_original" ||
+    role === "callee_original" ||
+    role === "callee_lia_fastpath" ||
+    role === "callee_fallback_original" ||
+    role === "callee_entailment"
+  ) {
+    return "whole_proof";
+  }
+  return null;
+}
+
+function isProofCategory(cat: QueryRoleCategory | null): boolean {
+  return cat === "whole_proof" || cat === "reduced_part";
 }
 
 /**
  * Analyzes HMAC-sealed `solved_queries` (already matched against `solved_query_set_sha256`)
  * cross-checked with `vcs` so tampering unsealed `vcs` or `crosscheck` can never hide a
  * solver disagreement, forge non-vacuity, drop an un-crosschecked VC, or merge split parts.
+ *
+ * `crosscheck` / `callee_crosscheck` records are merged into the primary query group with
+ * the exact same `(scope, callee_target, vc_name, part_index, query_sha256)` so dual-solver
+ * agreements and disagreements are evaluated faithfully on the exact SMT-LIB query.
  */
 function analyzeSealedQueries(
   root: JsonObject,
@@ -194,18 +251,75 @@ function analyzeSealedQueries(
   const groups = new Map<string, QueryGroupState>();
   const allProofVcKeys = new Set<string>();
   let contradicted = false;
+  let hasOrphanCrosscheck = false;
   const topLevelNonVacGroups = new Map<string, QueryGroupState>();
+  const calleeNonVacGroups = new Map<string, QueryGroupState>();
 
+  const recordStatus = (g: QueryGroupState, q: SolvedQueryRecord): void => {
+    if (q.status === "unsat") g.unsatSolvers.add(q.solver);
+    else if (q.status === "sat") g.satSolvers.add(q.solver);
+    else g.otherSolvers.add(q.solver);
+  };
+
+  // Pass 1: register all primary (non-crosscheck) query records.
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i]!;
+    if (isCrosscheckRole(q.role)) continue;
+    const scope = roleScopeTag(q.role);
     const calleeKey = q.callee_target ?? "";
-    const vcKey = `${calleeKey}\0${q.vc_name}`;
-    const groupKey = `${vcKey}\0${q.role}\0${q.part_index === null ? "" : String(q.part_index)}\0${q.query_sha256}`;
+    const vcKey = `${scope}\0${calleeKey}\0${q.vc_name}`;
+    const groupKey = `${vcKey}\0${q.part_index === null ? "" : String(q.part_index)}\0${q.query_sha256}`;
+    const cat = classifyPrimaryRole(q.role);
     let g = groups.get(groupKey);
     if (g === undefined) {
       g = {
         vcKey,
-        role: q.role,
+        primaryRole: q.role,
+        category: cat,
+        partIndex: q.part_index,
+        unsatSolvers: new Set<ActiveSolver>(),
+        satSolvers: new Set<ActiveSolver>(),
+        otherSolvers: new Set<ActiveSolver>(),
+      };
+      groups.set(groupKey, g);
+    } else if (g.category !== cat) {
+      contradicted = true;
+    }
+    recordStatus(g, q);
+
+    if (cat === "non_vacuity") {
+      if (q.status === "unsat") {
+        contradicted = true;
+      }
+      if (q.role === "non_vacuity" && q.callee_target === null) {
+        topLevelNonVacGroups.set(groupKey, g);
+      } else {
+        calleeNonVacGroups.set(groupKey, g);
+      }
+    } else if (cat === "refute") {
+      if (q.status === "sat") {
+        contradicted = true;
+      }
+    } else if (isProofCategory(cat)) {
+      allProofVcKeys.add(vcKey);
+    }
+  }
+
+  // Pass 2: merge `crosscheck` / `callee_crosscheck` records with their exact primary query group.
+  for (let i = 0; i < queries.length; i++) {
+    const q = queries[i]!;
+    if (!isCrosscheckRole(q.role)) continue;
+    const scope = roleScopeTag(q.role);
+    const calleeKey = q.callee_target ?? "";
+    const vcKey = `${scope}\0${calleeKey}\0${q.vc_name}`;
+    const groupKey = `${vcKey}\0${q.part_index === null ? "" : String(q.part_index)}\0${q.query_sha256}`;
+    let g = groups.get(groupKey);
+    if (g === undefined) {
+      hasOrphanCrosscheck = true;
+      g = {
+        vcKey,
+        primaryRole: null,
+        category: null,
         partIndex: q.part_index,
         unsatSolvers: new Set<ActiveSolver>(),
         satSolvers: new Set<ActiveSolver>(),
@@ -213,45 +327,41 @@ function analyzeSealedQueries(
       };
       groups.set(groupKey, g);
     }
-    if (q.status === "unsat") g.unsatSolvers.add(q.solver);
-    else if (q.status === "sat") g.satSolvers.add(q.solver);
-    else g.otherSolvers.add(q.solver);
-
-    if (q.role === "non_vacuity") {
-      if (q.status === "unsat") {
-        contradicted = true;
-      }
-      if (q.callee_target === null) {
-        topLevelNonVacGroups.set(groupKey, g);
-      }
-    } else if (q.role === "refute_confirmation") {
-      if (q.status === "sat") {
-        contradicted = true;
-      }
-    } else if (isProofQueryRole(q.role)) {
-      allProofVcKeys.add(vcKey);
+    recordStatus(g, q);
+    if (g.category === "non_vacuity" && q.status === "unsat") {
+      contradicted = true;
+    } else if (g.category === "refute" && q.status === "sat") {
+      contradicted = true;
     }
   }
 
-  // Portfolio mode: a losing solver may record `cancelled`/`unknown`/`timeout` alongside the
-  // winning solver's `sat` on the exact same top-level `non_vacuity` query group. Require at
-  // least one top-level `non_vacuity` group AND every distinct top-level `non_vacuity` group
-  // to have at least one `sat` solver (and zero `unsat` solvers, enforced above).
-  let topLevelNonVacAllSat = topLevelNonVacGroups.size > 0;
+  // Portfolio / crosscheck mode: a losing solver may record `timeout`/`unknown` alongside the
+  // winning solver's `sat` on the exact same `non_vacuity` query group. Require at least one
+  // top-level `non_vacuity` group AND every distinct top-level and callee `non_vacuity` group
+  // to have at least one `sat` solver (and zero `unsat` solvers).
+  let allNonVacSat = topLevelNonVacGroups.size > 0;
   for (const nvGroup of topLevelNonVacGroups.values()) {
     if (nvGroup.satSolvers.size === 0 || nvGroup.unsatSolvers.size > 0) {
-      topLevelNonVacAllSat = false;
+      allNonVacSat = false;
       break;
     }
   }
+  if (allNonVacSat) {
+    for (const nvGroup of calleeNonVacGroups.values()) {
+      if (nvGroup.satSolvers.size === 0 || nvGroup.unsatSolvers.size > 0) {
+        allNonVacSat = false;
+        break;
+      }
+    }
+  }
 
-  let anyProofQueryDisagreedOrPartial = false;
+  let anyProofQueryDisagreedOrPartial = hasOrphanCrosscheck;
   const groupsByVc = new Map<string, QueryGroupState[]>();
   for (const g of groups.values()) {
     if (g.unsatSolvers.size > 0 && g.satSolvers.size > 0) {
       contradicted = true;
     }
-    if (isProofQueryRole(g.role)) {
+    if (isProofCategory(g.category)) {
       if (g.unsatSolvers.size > 0 && (g.satSolvers.size > 0 || g.otherSolvers.size > 0)) {
         anyProofQueryDisagreedOrPartial = true;
       }
@@ -268,7 +378,7 @@ function analyzeSealedQueries(
     return { contradicted: true, formulaChecked: false, dualSolverAgreed: false };
   }
 
-  if (!checkCompleteVcs(root).ok || hasRejectedReduction(root) || !topLevelNonVacAllSat) {
+  if (!checkCompleteVcs(root).ok || hasRejectedReduction(root) || !allNonVacSat) {
     return { contradicted: false, formulaChecked: false, dualSolverAgreed: false };
   }
 
@@ -288,7 +398,7 @@ function analyzeSealedQueries(
     }
     if (kind === "proof") {
       topLevelProofVcCount += 1;
-      allProofVcKeys.add(`\0${name}`);
+      allProofVcKeys.add(`main\0\0${name}`);
     }
   }
   if (topLevelProofVcCount === 0 || allProofVcKeys.size === 0) {
@@ -314,10 +424,10 @@ function analyzeSealedQueries(
 
     for (let i = 0; i < vcGroups.length; i++) {
       const g = vcGroups[i]!;
-      if (g.role === "original" || g.role === "lia_fastpath") {
+      if (g.category === "whole_proof") {
         if (g.unsatSolvers.size >= 1) wholeSingle = true;
         if (g.unsatSolvers.size >= 2) wholeDual = true;
-      } else if (g.role === "reduced_part") {
+      } else if (g.category === "reduced_part") {
         hasReducedParts = true;
         if (g.unsatSolvers.size < 1) allPartsSingle = false;
         if (g.unsatSolvers.size < 2) allPartsDual = false;

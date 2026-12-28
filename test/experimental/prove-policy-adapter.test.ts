@@ -564,6 +564,98 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
     requireFunctional: true,
   });
   assert.equal(rPartialNv.ok, false);
+
+  // Real `--crosscheck-solver` receipts emit secondary solver records with `role: "crosscheck"`
+  // sharing `(vc_name, part_index, query_sha256)` with the primary query (`#discussion_r5066611172`).
+  const crosscheckReceipt = sealCustom(
+    [
+      nvQ,
+      { ...nvQ, role: "crosscheck", solver: "bitwuzla", status: "sat" },
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "crosscheck", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rCrosscheck = evaluateProofReceiptPolicy("deployed-execution", crosscheckReceipt, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rCrosscheck.ok, true, JSON.stringify(rCrosscheck.failures));
+  assert.equal(rCrosscheck.effectiveAxes.functional.includes("solver_crosschecked"), true);
+
+  // Primary-vs-crosscheck disagreement (`z3=unsat` vs `bitwuzla=sat` with `role: "crosscheck"`) MUST fail closed as contradiction.
+  const crosscheckDisagree = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "crosscheck", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "sat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, vc1],
+  );
+  const rCcDisagree = evaluateProofReceiptPolicy("local-replay", crosscheckDisagree, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+  });
+  assert.equal(rCcDisagree.ok, false);
+  assert.equal(rCcDisagree.failures.some((f) => f.code === "contradiction-invalidated"), true);
+
+  // `fallback_original` (after a timed-out `reduced_part`) + `crosscheck` MUST succeed and earn `solver_crosschecked`.
+  const fallbackReceipt = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "reduced_part", part_index: 0, query_sha256: sha2, solver: "z3", status: "timeout", ms: 1, reduction_checked: true, callee_target: null },
+      { vc_name: "vc_1", role: "fallback_original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "crosscheck", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+    ],
+    [nvVc, { ...vc1, reduction_status: "fallback" }],
+  );
+  const rFallback = evaluateProofReceiptPolicy("deployed-execution", fallbackReceipt, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rFallback.ok, true, JSON.stringify(rFallback.failures));
+  assert.equal(rFallback.effectiveAxes.functional.includes("solver_crosschecked"), true);
+
+  // Valid callee query roles (`callee_non_vacuity`, `callee_original`, `callee_crosscheck`, `callee_entailment`) MUST NOT become contradictions.
+  const calleeSha = "sha256:" + "8".repeat(64);
+  const entailSha = "sha256:" + "7".repeat(64);
+  const calleeReceipt = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_1", role: "crosscheck", part_index: null, query_sha256: sha1, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_non_vacuity", role: "callee_non_vacuity", part_index: null, query_sha256: calleeSha, solver: "z3", status: "sat", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+      { vc_name: "vc_callee_1", role: "callee_original", part_index: null, query_sha256: calleeSha, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+      { vc_name: "vc_callee_1", role: "callee_crosscheck", part_index: null, query_sha256: calleeSha, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+      { vc_name: "vc_callee_entails_ensures", role: "callee_entailment", part_index: null, query_sha256: entailSha, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+      { vc_name: "vc_callee_entails_ensures", role: "callee_crosscheck", part_index: null, query_sha256: entailSha, solver: "bitwuzla", status: "unsat", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+    ],
+    [nvVc, vc1],
+  );
+  const rCallee = evaluateProofReceiptPolicy("deployed-execution", calleeReceipt, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+  });
+  assert.equal(rCallee.ok, true, JSON.stringify(rCallee.failures));
+  assert.equal(rCallee.effectiveAxes.functional.includes("solver_crosschecked"), true);
+
+  // Unproved `callee_entailment` MUST fail closed (never grant functional credit).
+  const badCalleeReceipt = sealCustom(
+    [
+      nvQ,
+      { vc_name: "vc_1", role: "original", part_index: null, query_sha256: sha1, solver: "z3", status: "unsat", ms: 1, reduction_checked: false, callee_target: null },
+      { vc_name: "vc_callee_entails_ensures", role: "callee_entailment", part_index: null, query_sha256: entailSha, solver: "z3", status: "unknown", ms: 1, reduction_checked: false, callee_target: "helper@0x200" },
+    ],
+    [nvVc, vc1],
+  );
+  const rBadCallee = evaluateProofReceiptPolicy("local-replay", badCalleeReceipt, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+  });
+  assert.equal(rBadCallee.ok, false);
 });
 
 test("security regression: wasm32-threads / wasm64-threads taint-only side-channel fast-path receipts with public OOB loads never earn base memory-safety facts", () => {
