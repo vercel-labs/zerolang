@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ansi/osc_seq_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ce4dc9a1ed293466b364f7487cb758546cd7b8a7a6479933041aa3183062e694",
+    "intent.md": "sha256:36f282a23217fd11d9e5a3d2a834c54b4759eb5dbd9e9518df4bd9d477bbe186",
+    "tests/public.json": "sha256:51d0b3f4a09fe205ad2b43f6829f9582e685e6ddbf2f3f5aa150c6b52305dbeb",
+    "x86_64/code.hex": "sha256:6537193973abc063afada7bb7cd7be8c13e21b14d80dba8c95f251b791f0dada",
+    "x86_64/convention.md": "sha256:bbea256f79d4f0d458bc83417d7f1fc8ebeae4c2a4553c50f3001e5c6a65b0e6",
+    "x86_64/proof-card.md": "sha256:7130361d78d4a3de04e90b6cc326e360e12d02018597e7ea25be7868cca5bc2c"
+  },
+  "bundle_digest": "sha256:3aeca9585508c62b6fb79c6992484fceb2e012bd1dfeea106ce53d034254ca27",
+  "tests_digest": "sha256:100e175ead2c0bf0e6ff0b2f32c50269d3d2c2312a703040f921bab14a338726"
+}
