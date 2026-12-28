@@ -3,10 +3,10 @@
   "id": "compress/fixed_huff_litlen",
   "version": "0.0.0",
   "target": "linux-x86_64",
-  "isa_profile": "zerolang-func-v2",
+  "isa_profile": "zerolang-leaf-v1",
   "verification_mode": "self_verified",
-  "code_bytes": 142,
-  "code_sha256": "sha256:360ac9a31118b1cff5a39d16ea9c6a7d1d00a36981206cb863ea0f12f1af3660",
+  "code_bytes": 122,
+  "code_sha256": "sha256:0fc62ab2b68018819028a73d02b3e912be1b67446db1a9797cf688a7f14e010d",
   "rodata": null,
   "allowed_entry_offsets": [
     0

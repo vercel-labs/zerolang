@@ -4,14 +4,14 @@
   "id": "compress/fixed_huff_litlen",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:2670d64ae30034258e5b7bb5e7c1fc8f7c93303077d36eec5f519fbde3c6da19",
+    "contract.json": "sha256:15e41711018f7c50a9fc9d00fcad0cda925fc6f7dc97451c76ae1cfc4cb9aed3",
     "deps.json": "sha256:750110197993b89324c137a67b2532eb4b70a515c75fe45b922f0127c1d67a77",
     "intent.md": "sha256:68385f827892639d2c6ee7b068f604a6dc88779e55a0a37ee60f0756e42ce9b8",
-    "src/x86_64/fixed_huff_litlen.hex": "sha256:408f5fb7401ccff9350eb88b2c56e6bf664c736c8efa2aee6fc00da838332f64",
+    "src/x86_64/fixed_huff_litlen.hex": "sha256:189d8e115c996507a633b09dd304b137aedaada86d657a559178d0766a0a6e6d",
     "tests/public.json": "sha256:6901420284b3a23c4f4adcc5f816f0318e83fa4db5fd5a4ac9ccf736a7e50c53",
     "x86_64/convention.md": "sha256:a0a48caeb2d411e7bf31e968cb2d3bfbf050b2f9cc633afb5cfd0d77e2363e5a",
-    "x86_64/proof-card.md": "sha256:417eb95fa0155252910dd0cfafadcbda433dc504267127badb8dc81552ae7dab"
+    "x86_64/proof-card.md": "sha256:e0c6c4d11fc79efc3cce8f845a4cc44ac04639f2554635fa5a110c0a3344f21c"
   },
-  "bundle_digest": "sha256:2b059ee1118681331c25cab0b02b87a3b5473fc72a52240ae850a60272a87b5a",
+  "bundle_digest": "sha256:453ceef69a08a180134b910f722b22a0b894de78fd96eb68ea0ee713f34668d5",
   "tests_digest": "sha256:3e2338cadb5a8c0558bac3740d6987a178dae38ca540419844db1501110fd242"
 }
