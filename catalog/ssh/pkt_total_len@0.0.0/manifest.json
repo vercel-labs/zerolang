@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ssh/pkt_total_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:4af1c03613cd1bd199aac9db5ec1db909ac6d7e6100a01983516bd5c35b66c34",
+    "intent.md": "sha256:01429c39747be80bdc33ead8c6ed78c19b48470dc0b538f1a0823682e9b9d776",
+    "tests/public.json": "sha256:9cbec3ab96561e87b0625d1917bc20ac4541f3070a3e0157889f2f3a0c7eafe4",
+    "x86_64/code.hex": "sha256:1c51fca433f8ac74143ec23342fcfc8af3feb1a7a625bde37ed8bbef266746b0",
+    "x86_64/convention.md": "sha256:b93b4dfbcaca98480ce6769bd782f3b93a902e1bb264ca54eadbeaea39507fb6",
+    "x86_64/proof-card.md": "sha256:da2f70f5cc7027de6438e41921873916710ef47f0446c293753760fc7db88b63"
+  },
+  "bundle_digest": "sha256:4e9af6df861d679b0f5386b7788b82027bb91b34ee3c57b5f8b0e5db7adc8230",
+  "tests_digest": "sha256:d7b033b53e928f4bd804654842f44a5655311baa9db5f1769fab505f046cd581"
+}

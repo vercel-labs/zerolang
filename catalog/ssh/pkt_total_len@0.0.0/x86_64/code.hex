@@ -1,0 +1,28 @@
+; ssh/pkt_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 4253 §6 SSH binary packet byte length (pkt_len + 4, 16..35004) if len >= 5, pkt_len in 12..35000, and pad_len in 4..pkt_len-1, else -1
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 39          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 85 c0          ; test eax, eax
+000b: 75 32          ; jnz fail
+000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0011: 85 c0          ; test eax, eax
+0013: 75 2a          ; jnz fail
+0015: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0019: c1 e0 08       ; shl eax, 8
+001c: 0f b6 57 03    ; movzx edx, byte ptr [rdi + 3]
+0020: 09 d0          ; or eax, edx
+0022: 83 f8 0c       ; cmp eax, 12
+0025: 72 18          ; jb fail
+0027: 3d b8 88 00 00 ; cmp eax, 35000
+002c: 77 11          ; ja fail
+002e: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+0032: 83 fa 04       ; cmp edx, 4
+0035: 72 08          ; jb fail
+0037: 39 c2          ; cmp edx, eax
+0039: 73 04          ; jae fail
+003b: 83 c0 04       ; add eax, 4
+003e: c3             ; ret
+003f: 31 c0          ; fail: xor eax, eax
+0041: 48 ff c8       ; dec rax
+0044: c3             ; ret

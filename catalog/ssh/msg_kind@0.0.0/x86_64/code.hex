@@ -1,0 +1,31 @@
+; ssh/msg_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..255) -> rax = RFC 4250 §4.1.2 SSH message range class: 1=transport (1..19), 2=alg-neg (20..29), 3=kex (30..49), 4=auth (50..59), 5=auth-method (60..79), 6=conn (80..127), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 85 ff    ; test edi, edi
+0004: 74 1e    ; jz ret0
+0006: 83 ff 13 ; cmp edi, 19
+0009: 76 1c    ; jbe ret1
+000b: 83 ff 1d ; cmp edi, 29
+000e: 76 1b    ; jbe ret2
+0010: 83 ff 31 ; cmp edi, 49
+0013: 76 1a    ; jbe ret3
+0015: 83 ff 3b ; cmp edi, 59
+0018: 76 19    ; jbe ret4
+001a: 83 ff 4f ; cmp edi, 79
+001d: 76 18    ; jbe ret5
+001f: 83 ff 7f ; cmp edi, 127
+0022: 76 17    ; jbe ret6
+0024: 31 c0    ; ret0: xor eax, eax
+0026: c3       ; ret
+0027: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+002a: c3       ; ret
+002b: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+002e: c3       ; ret
+002f: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0032: c3       ; ret
+0033: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0036: c3       ; ret
+0037: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+003a: c3       ; ret
+003b: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+003e: c3       ; ret

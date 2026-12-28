@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "ssh-arm64/disconnect_reason_valid",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:902f303c4eddcb3a6f0ee8808eeb7e63c8b854fd92700ed2fd239333bb48eb44",
+    "aarch64/proof-card.md": "sha256:854a5b00ee7afe8b31c0919c99f7f59a8faf8775e3ebe5abc39fa0a6dc224441",
+    "contract.json": "sha256:6d8b6c1d3d7adbbd038cf859d5b366ee97b79c37ff875d569838ce09cf5326d8",
+    "intent.md": "sha256:e66e115ac3e30a22c89c37043cb590d5d9a9cb8158e81dcabb4f54bf3ae84a0d",
+    "src/aarch64/disconnect_reason_valid.hex": "sha256:9d3f0295b8d4c71d2fe0b6e342588051ef2f58cab4bbff3561d6f2692703ca3b",
+    "tests/public.json": "sha256:aa04f994763b44cf1bb1ac92dea6c327e365d7906e154047f56329fb4c3143c8"
+  },
+  "bundle_digest": "sha256:51a8d88d9880e69f7701ee1c91cd4ef002396fe0faec04a8e59c292af8ee23f5",
+  "tests_digest": "sha256:e3229c4a5d0aae2c3c0bbde06e1ef6904a44014c48b8ace3530039dd55077224"
+}
