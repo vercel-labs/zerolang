@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mpeg1_layer3_fb",
+      "buffers": {
+        "buf": "fffb9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "mpeg1_layer3_fa",
+      "buffers": {
+        "buf": "fffa9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "mpeg2_layer3_f3",
+      "buffers": {
+        "buf": "fff34800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "mpeg25_layer3_e3",
+      "buffers": {
+        "buf": "ffe34800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "mpeg1_layer1_ff",
+      "buffers": {
+        "buf": "ffff9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "reserved_ver_eb",
+      "buffers": {
+        "buf": "ffeb9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_layer_f8",
+      "buffers": {
+        "buf": "fff89000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "bad_sync_df",
+      "buffers": {
+        "buf": "ffdf9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "bad_byte0",
+      "buffers": {
+        "buf": "fefb9000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "too_short_3b",
+      "buffers": {
+        "buf": "fffb90"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

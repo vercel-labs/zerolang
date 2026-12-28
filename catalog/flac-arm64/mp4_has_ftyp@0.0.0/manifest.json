@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "flac-arm64/mp4_has_ftyp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:965de37e7dac468128f90bf92d932733c47c2faec8f5eedd42a9c257c96bc551",
+    "contract.json": "sha256:6a8d8956a30ba0a4bb8e583f238210160c61becec25fb7ec2f22679dae1e924a",
+    "intent.md": "sha256:fc488e91d548b93053ad3248f742881c488933c6557bfd8c9d37a379ab2dd1f1",
+    "src/aarch64/mp4_has_ftyp.hex": "sha256:5dd897b2161782dc8a33b14de89924c6643fdc6bfeb9f179fab82110ac13f3f0",
+    "tests/public.json": "sha256:8a84812a119cb17b882f0f2bf72ab60d9f1de932ec574c46855fe9f31da1398b"
+  },
+  "bundle_digest": "sha256:9324c19fef461a563d8454f3f61c86df8d48ff4f4d3290a09d2bd01a1cc26a58",
+  "tests_digest": "sha256:0ad64912da7137a39dfd89183b7db956dfdc1e0b0d16bc098f25348c5d98d787"
+}

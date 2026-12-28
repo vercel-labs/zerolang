@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "flac/mp3_has_sync",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f770a35b3d50ebf0f16ff0d2c6a94f92bf02834028046b112d61e0fbb9cdee54",
+    "intent.md": "sha256:037b883571a99eaadc16daabeba75a123ce63e3bf3418f228bd38e4764e0c469",
+    "tests/public.json": "sha256:4fca16c5043a63413a10b8dbe21839ef91fc34cd33e9cf7c26f3e6302972e144",
+    "x86_64/code.hex": "sha256:69688696538b737af4905ec5ffe1d507b0ec47116b461732ca02c69687beb7e7",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:525f08c49924bda8e5055f2111a2b7b2b051e7f3594951bdb4fb1b0d2a281558"
+  },
+  "bundle_digest": "sha256:f6990a84f2d58960bd93a8bcdca1896727c8c122d557166f6b3b4be411c111a0",
+  "tests_digest": "sha256:88a4611fd4578f7e37833e7a69687b783b3546ce5718e8bcc6781df817bf53d4"
+}
