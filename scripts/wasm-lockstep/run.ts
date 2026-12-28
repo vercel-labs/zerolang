@@ -77,8 +77,12 @@ function checkNanMode(v: bigint, mode: ValueCheckMode): boolean {
 
 function runNodeInterp(c: CorpusCase): EngineOutcome {
   const features =
-    c.wasmFeatures !== undefined && c.wasmFeatures.includes("tail-call")
-      ? { tailCall: true as const, relaxedSimd: false as const }
+    c.wasmFeatures !== undefined && c.wasmFeatures.length > 0
+      ? {
+          tailCall: c.wasmFeatures.includes("tail-call"),
+          relaxedSimd: c.wasmFeatures.includes("relaxed-simd"),
+          wideArithmetic: c.wasmFeatures.includes("wide-arithmetic"),
+        }
       : undefined;
   const decoded = decodeWasmModule(c.wasm, features !== undefined ? { features } : undefined);
   if (!decoded.ok) return { trapped: true, detail: `decode: ${decoded.error}` };

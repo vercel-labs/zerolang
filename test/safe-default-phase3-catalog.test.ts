@@ -93,6 +93,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
       ? verifyCatalogBundle(abs, true, {
           tailCall: wasmFeats.includes("tail-call"),
           relaxedSimd: wasmFeats.includes("relaxed-simd"),
+          wideArithmetic: wasmFeats.includes("wide-arithmetic"),
         })
       : verifyCatalogBundle(abs);
     const expectedRefusal = AUDITED_L2_EXCEPTIONS.get(rel);

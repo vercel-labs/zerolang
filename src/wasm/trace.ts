@@ -733,7 +733,7 @@ export function traceWasmModule(
   };
 
   try {
-  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks, features });
   if (!instRes.ok) {
     const faultSource =
       sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;

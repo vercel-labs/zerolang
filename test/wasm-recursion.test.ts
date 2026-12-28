@@ -1049,7 +1049,7 @@ test("security review regressions (4 findings): tail calls in recursion, memory.
   const rTailCycle = verifyWasmModuleLeaf(mixedTailCycle, {
     profile: WASM32_LEAF_PROFILE,
     recursion: { measureParam: 0, maxDepth: 8 },
-    features: { tailCall: true, relaxedSimd: false },
+    features: { tailCall: true, relaxedSimd: false, wideArithmetic: false },
   });
   assert.equal(rTailCycle.ok, false, "mixed call + return_call cycle undoing measure decrease MUST fail closed");
   assert.equal(rTailCycle.code, "recursion-measure-not-decreasing");
@@ -1079,7 +1079,7 @@ test("security review regressions (4 findings): tail calls in recursion, memory.
   const rTailExt = verifyWasmModuleLeaf(tailExtCaller, {
     profile: WASM32_LEAF_PROFILE,
     recursion: { measureParam: 0, maxDepth: 8 },
-    features: { tailCall: true, relaxedSimd: false },
+    features: { tailCall: true, relaxedSimd: false, wideArithmetic: false },
   });
   assert.equal(rTailExt.ok, false, "external return_call into unguarded recursive helper MUST fail closed");
   assert.equal(rTailExt.code, "recursion-entry-unbounded");

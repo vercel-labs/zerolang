@@ -7417,6 +7417,7 @@ export function verifyCatalogBundleWithSource(
     const missingFeatures: string[] = [];
     if (contractFeatures.tailCall && !callerFeatures.tailCall) missingFeatures.push("tail-call");
     if (contractFeatures.relaxedSimd && !callerFeatures.relaxedSimd) missingFeatures.push("relaxed-simd");
+    if (contractFeatures.wideArithmetic && !callerFeatures.wideArithmetic) missingFeatures.push("wide-arithmetic");
     if (missingFeatures.length > 0) {
       return {
         report: fail(

@@ -329,7 +329,7 @@ function main(argv: readonly string[]): number {
     maxMemoryBytes,
     maxCallDepth,
   };
-  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks, features: parsedFeatures.features });
   if (!instRes.ok) {
     process.stdout.write(
       JSON.stringify({

@@ -319,34 +319,37 @@ export type WasmTargetDescriptor = {
 };
 
 /** Opt-in WebAssembly extension names controlled independently of target and profile. */
-export type WasmFeatureName = "tail-call" | "relaxed-simd";
+export type WasmFeatureName = "tail-call" | "relaxed-simd" | "wide-arithmetic";
 
-export const WASM_FEATURE_NAMES: readonly WasmFeatureName[] = ["tail-call", "relaxed-simd"];
+export const WASM_FEATURE_NAMES: readonly WasmFeatureName[] = ["tail-call", "relaxed-simd", "wide-arithmetic"];
 
 /** Authorization set for opt-in WebAssembly extensions (default empty). */
 export type WasmFeatureSet = {
   readonly tailCall: boolean;
   readonly relaxedSimd: boolean;
+  readonly wideArithmetic: boolean;
 };
 
 export const EMPTY_WASM_FEATURES: WasmFeatureSet = {
   tailCall: false,
   relaxedSimd: false,
+  wideArithmetic: false,
 };
 
 export function normalizeWasmFeatures(features?: Partial<WasmFeatureSet> | null): WasmFeatureSet {
   if (features === undefined || features === null) return EMPTY_WASM_FEATURES;
   const tailCall = features.tailCall === true;
   const relaxedSimd = features.relaxedSimd === true;
-  if (!tailCall && !relaxedSimd) return EMPTY_WASM_FEATURES;
-  return { tailCall, relaxedSimd };
+  const wideArithmetic = features.wideArithmetic === true;
+  if (!tailCall && !relaxedSimd && !wideArithmetic) return EMPTY_WASM_FEATURES;
+  return { tailCall, relaxedSimd, wideArithmetic };
 }
 
 export function hasAnyWasmFeature(features?: Partial<WasmFeatureSet> | null): boolean {
   return (
     features !== undefined &&
     features !== null &&
-    (features.tailCall === true || features.relaxedSimd === true)
+    (features.tailCall === true || features.relaxedSimd === true || features.wideArithmetic === true)
   );
 }
 
@@ -359,6 +362,7 @@ export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): Wasm
   if (features !== undefined && features !== null) {
     if (features.tailCall === true) out.push("tail-call");
     if (features.relaxedSimd === true) out.push("relaxed-simd");
+    if (features.wideArithmetic === true) out.push("wide-arithmetic");
   }
   return out;
 }
@@ -368,7 +372,8 @@ export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): Wasm
  * enabled in this build, or null when the requested feature set is supported.
  *
  * Supported opt-in features: `tail-call`, `relaxed-simd` (W3C Candidate Recommendation Draft,
- * 11 December 2026, WebAssembly Core 3.0 §§4.3.5.10, 4.3.6.8-4.3.6.9, post-WebAssembly/spec#2311).
+ * 11 December 2026, WebAssembly Core 3.0 §§4.3.5.10, 4.3.6.8-4.3.6.9, post-WebAssembly/spec#2311),
+ * and `wide-arithmetic` (WebAssembly Wide Arithmetic proposal, Phase 4: `0xfc 19..22`).
  */
 export function unsupportedWasmFeatureMessage(_features?: Partial<WasmFeatureSet> | null): string | null {
   return null;
@@ -388,6 +393,7 @@ export function parseWasmFeaturesFlags(values: readonly string[]): ParseWasmFeat
   }
   let tailCall = false;
   let relaxedSimd = false;
+  let wideArithmetic = false;
   for (let i = 0; i < values.length; i++) {
     const raw = (values[i] as string).trim();
     if (raw.length === 0) {
@@ -425,6 +431,15 @@ export function parseWasmFeaturesFlags(values: readonly string[]): ParseWasmFeat
           };
         }
         relaxedSimd = true;
+      } else if (tok === "wide-arithmetic") {
+        if (wideArithmetic) {
+          return {
+            ok: false,
+            code: "usage",
+            message: 'duplicate WebAssembly feature "wide-arithmetic" in --wasm-features',
+          };
+        }
+        wideArithmetic = true;
       } else {
         return {
           ok: false,
@@ -434,7 +449,7 @@ export function parseWasmFeaturesFlags(values: readonly string[]): ParseWasmFeat
       }
     }
   }
-  const features = normalizeWasmFeatures({ tailCall, relaxedSimd });
+  const features = normalizeWasmFeatures({ tailCall, relaxedSimd, wideArithmetic });
   const unsupported = unsupportedWasmFeatureMessage(features);
   if (unsupported !== null) {
     return { ok: false, code: "wasm-feature-unsupported", message: unsupported };
@@ -534,6 +549,9 @@ export function requiredWasmFeatureForOpcode(
 ): WasmFeatureName | null {
   if (opcode === 0x12 || opcode === 0x13) {
     return "tail-call";
+  }
+  if (opcode === 0xfc && subOpcode !== null && subOpcode >= 19 && subOpcode <= 22) {
+    return "wide-arithmetic";
   }
   if (opcode === 0xfd && subOpcode !== null && subOpcode >= 0x100 && subOpcode <= 0x113) {
     return "relaxed-simd";

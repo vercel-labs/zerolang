@@ -94,11 +94,13 @@ import {
   i64TruncSatF64U,
 } from "./float.ts";
 import {
+  I128_OUT,
   I64_OK,
   I64_OUT,
   I64_TRAP_DIV_ZERO,
   ctz32,
   i64Add,
+  i64Add128,
   i64Clz,
   i64Ctz,
   i64DivS,
@@ -112,6 +114,8 @@ import {
   i64LtS,
   i64LtU,
   i64Mul,
+  i64MulWideS,
+  i64MulWideU,
   i64Popcnt,
   i64RemS,
   i64RemU,
@@ -121,6 +125,7 @@ import {
   i64ShrS,
   i64ShrU,
   i64Sub,
+  i64Sub128,
   popcnt32,
   rotl32,
   rotr32,
@@ -3435,6 +3440,65 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Pre
       return checkBulkEndTimeout(inst);
     }
     inst.sp -= 3;
+    return null;
+  }
+
+  if (sub === 19 || sub === 20) {
+    // Opt-in Wide Arithmetic: i64.add128 (19) / i64.sub128 (20)
+    // Stack: [..., lhs_lo, lhs_hi, rhs_lo, rhs_hi] -> [..., res_lo, res_hi]
+    const i0 = inst.sp - 4;
+    const i1 = inst.sp - 3;
+    const i2 = inst.sp - 2;
+    const i3 = inst.sp - 1;
+    if (sub === 19) {
+      i64Add128(
+        valA[i0] as number,
+        valB[i0] as number,
+        valA[i1] as number,
+        valB[i1] as number,
+        valA[i2] as number,
+        valB[i2] as number,
+        valA[i3] as number,
+        valB[i3] as number,
+      );
+    } else {
+      i64Sub128(
+        valA[i0] as number,
+        valB[i0] as number,
+        valA[i1] as number,
+        valB[i1] as number,
+        valA[i2] as number,
+        valB[i2] as number,
+        valA[i3] as number,
+        valB[i3] as number,
+      );
+    }
+    valTag[i0] = VAL_I64;
+    valA[i0] = I128_OUT[0] as number;
+    valB[i0] = I128_OUT[1] as number;
+    valTag[i1] = VAL_I64;
+    valA[i1] = I128_OUT[2] as number;
+    valB[i1] = I128_OUT[3] as number;
+    inst.sp = i2;
+    return null;
+  }
+
+  if (sub === 21 || sub === 22) {
+    // Opt-in Wide Arithmetic: i64.mul_wide_s (21) / i64.mul_wide_u (22)
+    // Stack: [..., lhs, rhs] -> [..., res_lo, res_hi]
+    const i0 = inst.sp - 2;
+    const i1 = inst.sp - 1;
+    if (sub === 21) {
+      i64MulWideS(valA[i0] as number, valB[i0] as number, valA[i1] as number, valB[i1] as number);
+    } else {
+      i64MulWideU(valA[i0] as number, valB[i0] as number, valA[i1] as number, valB[i1] as number);
+    }
+    valTag[i0] = VAL_I64;
+    valA[i0] = I128_OUT[0] as number;
+    valB[i0] = I128_OUT[1] as number;
+    valTag[i1] = VAL_I64;
+    valA[i1] = I128_OUT[2] as number;
+    valB[i1] = I128_OUT[3] as number;
     return null;
   }
 

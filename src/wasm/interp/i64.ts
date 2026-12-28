@@ -8,6 +8,12 @@
 /** Shared scratch output pair `[lo, hi]` written by 64-bit arithmetic helpers. */
 export const I64_OUT: Uint32Array = new Uint32Array(2);
 
+/** Shared scratch output quad `[lo0, lo1, hi0, hi1]` written by 128-bit wide-arithmetic helpers. */
+export const I128_OUT: Uint32Array = new Uint32Array(4);
+
+/** Scratch 16-bit limb buffer for exact 64×64 -> 128-bit multiplication (zero heap allocation). */
+const MUL128_LIMBS: Uint32Array = new Uint32Array(8);
+
 /** Status codes returned by trapping 64-bit division/remainder helpers. */
 export const I64_OK: number = 0;
 export const I64_TRAP_DIV_ZERO: number = 1;
@@ -89,6 +95,182 @@ export function i64Mul(aLo: number, aHi: number, bLo: number, bHi: number): void
 
   I64_OUT[0] = ((c0 & 0xffff) | ((c1 & 0xffff) << 16)) >>> 0;
   I64_OUT[1] = ((c2 & 0xffff) | ((c3 & 0xffff) << 16)) >>> 0;
+}
+
+/**
+ * Exact 128-bit wrapping addition: `(a0:a1:a2:a3) + (b0:b1:b2:b3) mod 2^128`.
+ * Each argument is a 32-bit unsigned limb from LSB (`0`) to MSB (`3`).
+ * Writes `[resLo0, resLo1, resHi0, resHi1]` into `I128_OUT`.
+ */
+export function i64Add128(
+  a0: number,
+  a1: number,
+  a2: number,
+  a3: number,
+  b0: number,
+  b1: number,
+  b2: number,
+  b3: number,
+): void {
+  const s0 = (a0 >>> 0) + (b0 >>> 0);
+  const c0 = s0 >= 0x100000000 ? 1 : 0;
+  const s1 = (a1 >>> 0) + (b1 >>> 0) + c0;
+  const c1 = s1 >= 0x100000000 ? 1 : 0;
+  const s2 = (a2 >>> 0) + (b2 >>> 0) + c1;
+  const c2 = s2 >= 0x100000000 ? 1 : 0;
+  const s3 = (a3 >>> 0) + (b3 >>> 0) + c2;
+  I128_OUT[0] = s0 >>> 0;
+  I128_OUT[1] = s1 >>> 0;
+  I128_OUT[2] = s2 >>> 0;
+  I128_OUT[3] = s3 >>> 0;
+}
+
+/**
+ * Exact 128-bit wrapping subtraction: `(a0:a1:a2:a3) - (b0:b1:b2:b3) mod 2^128`.
+ * Each argument is a 32-bit unsigned limb from LSB (`0`) to MSB (`3`).
+ * Writes `[resLo0, resLo1, resHi0, resHi1]` into `I128_OUT`.
+ */
+export function i64Sub128(
+  a0: number,
+  a1: number,
+  a2: number,
+  a3: number,
+  b0: number,
+  b1: number,
+  b2: number,
+  b3: number,
+): void {
+  const d0 = (a0 >>> 0) - (b0 >>> 0);
+  const br0 = d0 < 0 ? 1 : 0;
+  const r0 = br0 !== 0 ? d0 + 0x100000000 : d0;
+  const d1 = (a1 >>> 0) - (b1 >>> 0) - br0;
+  const br1 = d1 < 0 ? 1 : 0;
+  const r1 = br1 !== 0 ? d1 + 0x100000000 : d1;
+  const d2 = (a2 >>> 0) - (b2 >>> 0) - br1;
+  const br2 = d2 < 0 ? 1 : 0;
+  const r2 = br2 !== 0 ? d2 + 0x100000000 : d2;
+  const d3 = (a3 >>> 0) - (b3 >>> 0) - br2;
+  const r3 = d3 < 0 ? d3 + 0x100000000 : d3;
+  I128_OUT[0] = r0 >>> 0;
+  I128_OUT[1] = r1 >>> 0;
+  I128_OUT[2] = r2 >>> 0;
+  I128_OUT[3] = r3 >>> 0;
+}
+
+/**
+ * Exact unsigned 64×64 -> 128-bit multiplication via four 16-bit limbs.
+ * Every intermediate `r[i+j] + ai*bj + carry <= 0xffff + 0xfffe0001 + 0xffff = 0xffffffff`,
+ * fitting strictly within unsigned 32-bit integers with zero rounding or BigInt.
+ * Writes `[lo0, lo1, hi0, hi1]` into `I128_OUT`.
+ */
+export function i64MulWideU(aLo: number, aHi: number, bLo: number, bHi: number): void {
+  const a0 = aLo & 0xffff;
+  const a1 = (aLo >>> 16) & 0xffff;
+  const a2 = aHi & 0xffff;
+  const a3 = (aHi >>> 16) & 0xffff;
+
+  const b0 = bLo & 0xffff;
+  const b1 = (bLo >>> 16) & 0xffff;
+  const b2 = bHi & 0xffff;
+  const b3 = (bHi >>> 16) & 0xffff;
+
+  const r = MUL128_LIMBS;
+  r[0] = 0; r[1] = 0; r[2] = 0; r[3] = 0;
+  r[4] = 0; r[5] = 0; r[6] = 0; r[7] = 0;
+
+  // Row 0 (a0 * b[0..3])
+  let t = a0 * b0;
+  r[0] = t & 0xffff;
+  let c = t >>> 16;
+  t = a0 * b1 + c;
+  r[1] = t & 0xffff;
+  c = t >>> 16;
+  t = a0 * b2 + c;
+  r[2] = t & 0xffff;
+  c = t >>> 16;
+  t = a0 * b3 + c;
+  r[3] = t & 0xffff;
+  r[4] = t >>> 16;
+
+  // Row 1 (a1 * b[0..3])
+  t = (r[1] as number) + a1 * b0;
+  r[1] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[2] as number) + a1 * b1 + c;
+  r[2] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[3] as number) + a1 * b2 + c;
+  r[3] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[4] as number) + a1 * b3 + c;
+  r[4] = t & 0xffff;
+  r[5] = t >>> 16;
+
+  // Row 2 (a2 * b[0..3])
+  t = (r[2] as number) + a2 * b0;
+  r[2] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[3] as number) + a2 * b1 + c;
+  r[3] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[4] as number) + a2 * b2 + c;
+  r[4] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[5] as number) + a2 * b3 + c;
+  r[5] = t & 0xffff;
+  r[6] = t >>> 16;
+
+  // Row 3 (a3 * b[0..3])
+  t = (r[3] as number) + a3 * b0;
+  r[3] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[4] as number) + a3 * b1 + c;
+  r[4] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[5] as number) + a3 * b2 + c;
+  r[5] = t & 0xffff;
+  c = t >>> 16;
+  t = (r[6] as number) + a3 * b3 + c;
+  r[6] = t & 0xffff;
+  r[7] = t >>> 16;
+
+  I128_OUT[0] = ((r[0] as number) | ((r[1] as number) << 16)) >>> 0;
+  I128_OUT[1] = ((r[2] as number) | ((r[3] as number) << 16)) >>> 0;
+  I128_OUT[2] = ((r[4] as number) | ((r[5] as number) << 16)) >>> 0;
+  I128_OUT[3] = ((r[6] as number) | ((r[7] as number) << 16)) >>> 0;
+}
+
+/**
+ * Exact signed 64×64 -> 128-bit multiplication via two's-complement adjustment of the
+ * unsigned 128-bit product:
+ *   lo_s = lo_u
+ *   hi_s = (hi_u - (a < 0 ? b : 0) - (b < 0 ? a : 0)) mod 2^64.
+ * Writes `[lo0, lo1, hi0, hi1]` into `I128_OUT`.
+ */
+export function i64MulWideS(aLo: number, aHi: number, bLo: number, bHi: number): void {
+  const al = aLo >>> 0;
+  const ah = aHi >>> 0;
+  const bl = bLo >>> 0;
+  const bh = bHi >>> 0;
+  i64MulWideU(al, ah, bl, bh);
+  let hiLo = I128_OUT[2] as number;
+  let hiHi = I128_OUT[3] as number;
+  if ((ah & 0x80000000) !== 0) {
+    const d0 = hiLo - bl;
+    const br0 = d0 < 0 ? 1 : 0;
+    hiLo = (br0 !== 0 ? d0 + 0x100000000 : d0) >>> 0;
+    const d1 = hiHi - bh - br0;
+    hiHi = (d1 < 0 ? d1 + 0x100000000 : d1) >>> 0;
+  }
+  if ((bh & 0x80000000) !== 0) {
+    const d0 = hiLo - al;
+    const br0 = d0 < 0 ? 1 : 0;
+    hiLo = (br0 !== 0 ? d0 + 0x100000000 : d0) >>> 0;
+    const d1 = hiHi - ah - br0;
+    hiHi = (d1 < 0 ? d1 + 0x100000000 : d1) >>> 0;
+  }
+  I128_OUT[2] = hiLo;
+  I128_OUT[3] = hiHi;
 }
 
 export function i64LtU(aLo: number, aHi: number, bLo: number, bHi: number): number {

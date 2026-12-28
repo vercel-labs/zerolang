@@ -497,6 +497,7 @@ test("all self_verified catalog routines pass static verification or fail closed
         ? verifyCatalogBundle(bundleDir, true, {
             tailCall: wasmFeats.includes("tail-call"),
             relaxedSimd: wasmFeats.includes("relaxed-simd"),
+            wideArithmetic: wasmFeats.includes("wide-arithmetic"),
           })
         : verifyCatalogBundle(bundleDir);
       const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);

@@ -249,7 +249,7 @@ export function runWasmCasesWithCoverage(
 
     acc.beginCase();
     const hooks = makeWasmDebugHooks(acc, map);
-    const instRes = instantiateModule(mod, { limits: null, imports: null, hooks });
+    const instRes = instantiateModule(mod, { limits: null, imports: null, hooks, features });
     if (!instRes.ok) {
       acc.discardCase();
       results.push({ name: tc.name, ok: false, detail: "instantiate failed: " + instRes.detail });

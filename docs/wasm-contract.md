@@ -238,6 +238,18 @@ This build implements:
   threaded dispatch loops (`call-cycle`). Functional proofs currently refuse tail calls with
   `prove-unmodeled-insn`, and constant-time proofs (`--mode side-channel` and `--mode full` with
   secrets) refuse tail calls with `ct-tail-call-unsupported`.
+- Opt-in WebAssembly Wide Arithmetic (`--wasm-features wide-arithmetic`): disabled by default across
+  every decoder, validator, verifier, interpreter, catalog verifier, hex tool, and prover entrypoint
+  (refusing `0xfc 19..22` with `wasm-unknown-opcode` and additive `requiredFeature:
+  "wide-arithmetic"` when omitted). When `--wasm-features wide-arithmetic` is explicitly supplied,
+  `0xfc 19 i64.add128` (`[i64 i64 i64 i64] -> [i64 i64]`), `0xfc 20 i64.sub128`
+  (`[i64 i64 i64 i64] -> [i64 i64]`), `0xfc 21 i64.mul_wide_s` (`[i64 i64] -> [i64 i64]`), and
+  `0xfc 22 i64.mul_wide_u` (`[i64 i64] -> [i64 i64]`) are accepted across both independent decoders,
+  all module and interpreter validators, the static leaf/module verifier (pure, non-trapping across
+  all `wasm32-*` and `wasm64-*` profiles), the stepping interpreter, hex tools, index/search/slice,
+  trace/profile/fuzz/coverage, catalog bundles declaring `"wasm_features": ["wide-arithmetic"]`,
+  and the SMT prover (`zero --experimental=prove prove`, including multi-value `ret0..retN` return
+  bindings). Unassigned `0xfc` sub-opcodes (`18`, `23+`) remain refused unconditionally.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,

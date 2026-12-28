@@ -1040,9 +1040,38 @@ function decodeFcPrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
       if (t.ok === false) return t;
       return { ok: true, value: makeInsn(cur, start, 0xfc, op, "table.fill", "bulk", false, { kind: "u32", value: t.value }) };
     }
+    case 19:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.add128", "numeric", false, { kind: "none" }) };
+      }
+      break;
+    case 20:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.sub128", "numeric", false, { kind: "none" }) };
+      }
+      break;
+    case 21:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.mul_wide_s", "numeric", false, { kind: "none" }) };
+      }
+      break;
+    case 22:
+      if (cur.features.wideArithmetic === true) {
+        return { ok: true, value: makeInsn(cur, start, 0xfc, op, "i64.mul_wide_u", "numeric", false, { kind: "none" }) };
+      }
+      break;
     default:
-      return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+      break;
   }
+  const reqFeat = requiredWasmFeatureForOpcode(0xfc, op);
+  return fail(
+    cur.bytes,
+    "wasm-unknown-opcode",
+    start,
+    `unknown 0xfc sub-opcode ${String(op)} at offset ${String(start)}`,
+    cur.pos - start,
+    reqFeat !== null ? reqFeat : undefined,
+  );
 }
 
 /** Zero-immediate Fixed-Width SIMD opcodes (0xfd sub-opcodes). */

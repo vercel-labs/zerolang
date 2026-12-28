@@ -539,7 +539,12 @@ export function isValidWasmHexAddr(raw: string, allow64: boolean = false): boole
 }
 
 export function isValidWasmLocal(name: string): boolean {
-  if (name === "ret0") return true;
+  if (name.startsWith("ret")) {
+    const rest = name.slice(3);
+    if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
+    const idx = Number(rest);
+    return Number.isInteger(idx) && idx >= 0 && idx < 64;
+  }
   if (!name.startsWith("local")) return false;
   const rest = name.slice(5);
   if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;

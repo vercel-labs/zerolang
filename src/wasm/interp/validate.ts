@@ -111,6 +111,7 @@ type ValidationCtx = {
   elemCount: number;
   declaredFuncs: Set<number>;
   allowRelaxedSimd: boolean;
+  allowWideArithmetic: boolean;
   workRemaining: number;
   brTableSeen: Uint32Array;
   brTableStamp: number;
@@ -1303,6 +1304,24 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         popExpect(VAL_I32, off);
         popExpect(tbl.elemType, off);
         popExpect(VAL_I32, off);
+      } else if (ctx.allowWideArithmetic && (sub === 19 || sub === 20)) {
+        // Opt-in Wide Arithmetic (i64.add128, i64.sub128): [i64, i64, i64, i64] -> [i64, i64]
+        popExpect(VAL_I64, off);
+        popExpect(VAL_I64, off);
+        popExpect(VAL_I64, off);
+        popExpect(VAL_I64, off);
+        if (errMsg === "") {
+          pushVal(VAL_I64);
+          pushVal(VAL_I64);
+        }
+      } else if (ctx.allowWideArithmetic && (sub === 21 || sub === 22)) {
+        // Opt-in Wide Arithmetic (i64.mul_wide_s, i64.mul_wide_u): [i64, i64] -> [i64, i64]
+        popExpect(VAL_I64, off);
+        popExpect(VAL_I64, off);
+        if (errMsg === "") {
+          pushVal(VAL_I64);
+          pushVal(VAL_I64);
+        }
       } else {
         failAt(`unknown 0xFC sub-opcode ${sub}`, off);
         break;
@@ -1422,7 +1441,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
  */
 export function validateWasmModule(
   mod: WasmModule,
-  features?: { readonly relaxedSimd?: boolean } | null,
+  features?: { readonly relaxedSimd?: boolean; readonly wideArithmetic?: boolean } | null,
 ): ValidationResult {
   let workRemaining = MAX_VALIDATION_WORK;
   const types: FuncSig[] = [];
@@ -1706,6 +1725,7 @@ export function validateWasmModule(
     elemCount: mod.elements.length,
     declaredFuncs,
     allowRelaxedSimd: features !== undefined && features !== null && features.relaxedSimd === true,
+    allowWideArithmetic: features !== undefined && features !== null && features.wideArithmetic === true,
     workRemaining,
     brTableSeen: new Uint32Array(MAX_BLOCK_DEPTH + 1),
     brTableStamp: 0,
