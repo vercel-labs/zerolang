@@ -1,0 +1,12 @@
+; icmp-arm64/v4_is_error (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = t (0..255) -> x0 = 1 if RFC 792/1812 ICMPv4 error message type (3, 4, 5, 11, or 12), else 0
+0000: 01 0c 00 51  ; sub w1, w0, #3
+0004: 3f 08 00 71  ; cmp w1, #2
+0008: 89 00 00 54  ; b.ls ret1
+000c: 01 2c 00 51  ; sub w1, w0, #11
+0010: 3f 04 00 71  ; cmp w1, #1
+0014: 68 00 00 54  ; b.hi ret0
+0018: 20 00 80 d2  ; ret1: movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

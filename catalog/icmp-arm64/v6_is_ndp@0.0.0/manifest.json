@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "icmp-arm64/v6_is_ndp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:a3aa8997e8b84f1f7a420de1fca86ff3b431896fc887497117690488890b59b8",
+    "aarch64/proof-card.md": "sha256:69d0d0ceb3f880b9a94000ff008a8b2f5774902aa265ad37c5a850383e391ca9",
+    "contract.json": "sha256:744f6746f421c1f730853f809f2d3d738f50d857b6d3508e8b2ea41a9a202d21",
+    "intent.md": "sha256:09a03309c8e871932b8f5d69b64af56361916079e3fde127a40126446c52afd6",
+    "src/aarch64/v6_is_ndp.hex": "sha256:bc8d202c20b4badc2fcbf29c3ef304b22cb16e1e3dd482340c4ca77c1051cb14",
+    "tests/public.json": "sha256:b3986ee10fe64d16ab29740887631b7ae04bdbb7ea1ffe9f33630e9897f4968e"
+  },
+  "bundle_digest": "sha256:e58cd47d60a0ba34411778f139e68c98460235e81268368f9f897ae09a727540",
+  "tests_digest": "sha256:65f9feaa35eba95cdcc6e431b27d79c95e8266eb78b82877399794bef0424411"
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "echo_reply",
+      "params": {
+        "t": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "dest_unreach",
+      "params": {
+        "t": 3
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "redirect",
+      "params": {
+        "t": 5
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "echo_req",
+      "params": {
+        "t": 8
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "time_exceeded",
+      "params": {
+        "t": 11
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "param_prob",
+      "params": {
+        "t": 12
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "timestamp_other",
+      "params": {
+        "t": 13
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

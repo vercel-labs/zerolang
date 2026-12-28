@@ -1,0 +1,28 @@
+; icmp-arm64/v4_type_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = t (0..255) -> x0 = RFC 792 ICMPv4 type class: 1=EchoReply(0), 2=DestUnreach(3), 3=Redirect(5), 4=EchoReq(8), 5=TimeExceeded(11), 6=ParamProb(12), else 0
+0000: 1f 00 00 71  ; cmp w0, #0
+0004: a0 01 00 54  ; b.eq ret1
+0008: 1f 0c 00 71  ; cmp w0, #3
+000c: a0 01 00 54  ; b.eq ret2
+0010: 1f 14 00 71  ; cmp w0, #5
+0014: a0 01 00 54  ; b.eq ret3
+0018: 1f 20 00 71  ; cmp w0, #8
+001c: a0 01 00 54  ; b.eq ret4
+0020: 1f 2c 00 71  ; cmp w0, #11
+0024: a0 01 00 54  ; b.eq ret5
+0028: 1f 30 00 71  ; cmp w0, #12
+002c: a0 01 00 54  ; b.eq ret6
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 40 00 80 d2  ; ret2: movz x0, #2
+0044: c0 03 5f d6  ; ret
+0048: 60 00 80 d2  ; ret3: movz x0, #3
+004c: c0 03 5f d6  ; ret
+0050: 80 00 80 d2  ; ret4: movz x0, #4
+0054: c0 03 5f d6  ; ret
+0058: a0 00 80 d2  ; ret5: movz x0, #5
+005c: c0 03 5f d6  ; ret
+0060: c0 00 80 d2  ; ret6: movz x0, #6
+0064: c0 03 5f d6  ; ret
