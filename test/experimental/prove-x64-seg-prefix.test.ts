@@ -6,9 +6,22 @@ import { test } from "node:test";
 
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { collectCalleeClobberRegs, emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
+import { resolveSolver } from "../../src/experimental/prove/solver.ts";
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
 import { liftX64Insn } from "../../src/verify/lift-x64.ts";
 import { runCli } from "../harness.ts";
+
+function requireZ3OrSkip(t: { skip(msg?: string): void }): boolean {
+  const solver = resolveSolver("z3");
+  if (!solver.ok) {
+    if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+      assert.fail(`z3 solver required by ZERO_REQUIRE_Z3=1: ${solver.code}: ${solver.message}`);
+    }
+    t.skip("z3 solver not available (set ZERO_REQUIRE_Z3=1 to fail instead of skipping)");
+    return false;
+  }
+  return true;
+}
 
 const SPEC_JSON = JSON.stringify({
   schema: "zerolang-spec-v1",
@@ -74,7 +87,8 @@ test("liftX64Insn and emitX64ProofVcs refuse FS/GS segment-prefixed memory acces
   }
 });
 
-test("CLI: zero prove --callee proves flat callee and refuses FS/GS segment-prefixed callee", () => {
+test("CLI: zero prove --callee proves flat callee and refuses FS/GS segment-prefixed callee", (t) => {
+  if (!requireZ3OrSkip(t)) return;
   const work = mkdtempSync(join(tmpdir(), "zerolang-prove-seg-"));
   try {
     const mkScalarSpec = (stackBytes: number, withMemUnchanged: boolean): string =>

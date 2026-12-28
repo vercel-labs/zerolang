@@ -4,8 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { resolveSolver } from "../../src/experimental/prove/solver.ts";
 import { computeStatementId } from "../../src/experimental/prove/statement.ts";
 import { runCli } from "../harness.ts";
+
+function requireZ3OrSkip(t: { skip(msg?: string): void }): boolean {
+  const solver = resolveSolver("z3");
+  if (!solver.ok) {
+    if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+      assert.fail(`z3 solver required by ZERO_REQUIRE_Z3=1: ${solver.code}: ${solver.message}`);
+    }
+    t.skip("z3 solver not available (set ZERO_REQUIRE_Z3=1 to fail instead of skipping)");
+    return false;
+  }
+  return true;
+}
 
 test("computeStatementId is deterministic across fragment_exits ordering and sensitive to every statement field", () => {
   const shaA = "sha256:" + "a".repeat(64);
@@ -150,7 +163,8 @@ test("CLI: verify-receipt emits statement_id and enforces --expected-statement-i
   }
 });
 
-test("CLI: worker-context shared-memory wait receipt cannot match a main-context statement_id", () => {
+test("CLI: worker-context shared-memory wait receipt cannot match a main-context statement_id", (t) => {
+  if (!requireZ3OrSkip(t)) return;
   const work = mkdtempSync(join(tmpdir(), "zerolang-stmt-bc-"));
   try {
     // Minimal wasm32-threads shared-memory module with memory.atomic.wait32 (0xfe 0x01):
