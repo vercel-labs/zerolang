@@ -230,6 +230,14 @@ const RESERVED_OR_INTERPRETED_SYMBOLS: ReadonlySet<string> = new Set([
 
 const SIMPLE_SYMBOL_RE = /^[A-Za-z~!@$%^&*_+=<>.?/-][A-Za-z0-9~!@$%^&*_+=<>.?/-]*$/;
 
+/**
+ * Positive allowlist for fresh uninterpreted Ackermann scalar symbols:
+ * strictly ASCII alphanumeric/underscore within dedicated uninterpreted prefixes
+ * (`ack_`, `arr_`, `mem_`, `sel_`), disjoint from every SMT-LIB interpreted constant
+ * or theory operator of any sort (Core, BV, Array, FP, Int, Real, String, RegLan, Seq, Set, Bag).
+ */
+const FRESH_ACKERMANN_SYMBOL_RE = /^(?:ack|arr|mem|sel)_[A-Za-z0-9_]+$/;
+
 function unquoteSymbol(atom: string): string {
   if (atom.length >= 2 && atom[0] === "|" && atom[atom.length - 1] === "|") {
     return atom.slice(1, -1);
@@ -242,10 +250,14 @@ function isReservedOrInterpretedSymbol(sym: string): boolean {
   if (RESERVED_OR_INTERPRETED_SYMBOLS.has(sym) || RESERVED_OR_INTERPRETED_SYMBOLS.has(u)) {
     return true;
   }
-  if (/^bv[0-9]+$/.test(u) || /^fp\./.test(u) || /^#/.test(u) || /^[0-9]/.test(u)) {
+  if (/^bv[0-9]+$/.test(u) || /^[A-Za-z]+\./.test(u) || /^#/.test(u) || /^[0-9]/.test(u)) {
     return true;
   }
   return false;
+}
+
+function isAllowedFreshAckermannSymbol(sym: string): boolean {
+  return FRESH_ACKERMANN_SYMBOL_RE.test(sym) && !isReservedOrInterpretedSymbol(sym);
 }
 
 function checkAstLimits(
@@ -611,14 +623,13 @@ export function verifyArrayReductionCertificate(
         };
       }
       if (
-        !SIMPLE_SYMBOL_RE.test(step.freshSymbol) ||
-        isReservedOrInterpretedSymbol(step.freshSymbol) ||
+        !isAllowedFreshAckermannSymbol(step.freshSymbol) ||
         usedAtoms.has(step.freshSymbol)
       ) {
         return {
           ok: false,
           code: "array-symbol-not-fresh",
-          message: `step[${String(i)}] freshSymbol '${step.freshSymbol}' is reserved, interpreted, invalid, or already used`,
+          message: `step[${String(i)}] freshSymbol '${step.freshSymbol}' must be an unused uninterpreted fresh identifier matching /^(?:ack|arr|mem|sel)_[A-Za-z0-9_]+$/`,
         };
       }
       const targetAst: SExpr = {

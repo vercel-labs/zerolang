@@ -49,10 +49,10 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
   const missingCong = verifyArrayReductionCertificate({
     originalSmt2: "(= (select mem i) (select mem j))",
     steps: [
-      { kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "s0" },
-      { kind: "ackermann", baseArray: "mem", index: "j", freshSymbol: "s1" },
+      { kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "ack_0" },
+      { kind: "ackermann", baseArray: "mem", index: "j", freshSymbol: "ack_1" },
     ],
-    reducedSmt2: "(= s0 s1)",
+    reducedSmt2: "(= ack_0 ack_1)",
     claimedObligations: [],
   });
   assert.equal(missingCong.ok, false);
@@ -60,9 +60,9 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
 
   // 3. Reusing an existing variable as Ackermann freshSymbol (capture) MUST fail.
   const nonFresh = verifyArrayReductionCertificate({
-    originalSmt2: "(= (select mem i) x)",
-    steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "x" }],
-    reducedSmt2: "(= x x)",
+    originalSmt2: "(= (select mem i) ack_x)",
+    steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "ack_x" }],
+    reducedSmt2: "(= ack_x ack_x)",
     claimedObligations: [],
   });
   assert.equal(nonFresh.ok, false);
@@ -81,8 +81,8 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
   // 5. Reduced formula mismatch MUST fail.
   const mismatch = verifyArrayReductionCertificate({
     originalSmt2: "(= (select mem i) #x00)",
-    steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "s0" }],
-    reducedSmt2: "(= s0 #x01)",
+    steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: "ack_0" }],
+    reducedSmt2: "(= ack_0 #x01)",
     claimedObligations: [],
   });
   assert.equal(mismatch.ok, false);
@@ -120,15 +120,16 @@ test("verifyArrayReductionCertificate negative controls reject wrong row value, 
   });
   assert.equal(quotedSelect.ok, false);
 
-  // 9. Interpreted SMT-LIB constants/operators (`true`, `false`, `and`, `bvadd`) MUST NOT be accepted as fresh Ackermann symbols.
-  for (const reserved of ["true", "false", "and", "bvadd"]) {
+  // 9. Interpreted SMT-LIB constants/operators across all sorts (Bool, RegLan, Strings, FP, BV, Seq)
+  // MUST NOT be accepted as fresh Ackermann symbols (enforced by strict uninterpreted allowlist).
+  for (const reserved of ["true", "false", "and", "bvadd", "re.none", "re.all", "re.allchar", "seq.empty", "RNE"]) {
     const resReserved = verifyArrayReductionCertificate({
       originalSmt2: "(= (select mem i) p)",
       steps: [{ kind: "ackermann", baseArray: "mem", index: "i", freshSymbol: reserved }],
       reducedSmt2: `(= ${reserved} p)`,
       claimedObligations: [],
     });
-    assert.equal(resReserved.ok, false, `reserved symbol '${reserved}' must be rejected as freshSymbol`);
+    assert.equal(resReserved.ok, false, `interpreted symbol '${reserved}' must be rejected as freshSymbol`);
     if (!resReserved.ok) assert.equal(resReserved.code, "array-symbol-not-fresh");
   }
 
