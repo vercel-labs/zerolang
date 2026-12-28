@@ -2103,6 +2103,7 @@ int main(int argc, char **argv) {
   int term_sig = 0;
   int seccomp_nr = -1;
   int stepping = (max_steps > 0 && !step_from_set) ? 1 : 0;
+  pid_t step_tid = stepping ? child : 0;
   int entered = 0;
   loaded_elf priv_meta;
   memset(&priv_meta, 0, sizeof priv_meta);
@@ -2169,6 +2170,10 @@ int main(int argc, char **argv) {
 
     if (WIFEXITED(status)) {
       if (cur != child) {
+        if (cur == step_tid) {
+          stepping = 0;
+          step_tid = 0;
+        }
         for (int ti = 1; ti < dbg_tid_count; ti++) {
           if (dbg_tids[ti] == cur) {
             dbg_tids[ti] = dbg_tids[dbg_tid_count - 1];
@@ -2385,7 +2390,7 @@ int main(int argc, char **argv) {
             (void)guest_arm_debug_regs(new_tid, &hw, &armed);
           }
         }
-        (void)ptrace(stepping && cur == child ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+        (void)ptrace(stepping && cur == step_tid ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
                      cur, NULL, NULL);
         continue;
       }
@@ -2402,7 +2407,7 @@ int main(int argc, char **argv) {
           running = 0;
           break;
         }
-        (void)ptrace(stepping && cur == child ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+        (void)ptrace(stepping && cur == step_tid ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
                      cur, NULL, NULL);
         continue;
       }
@@ -2537,7 +2542,7 @@ int main(int argc, char **argv) {
           }
         }
       }
-      (void)ptrace(stepping && cur == child ? PTRACE_SINGLESTEP : PTRACE_SYSCALL, cur, NULL, NULL);
+      (void)ptrace(stepping && cur == step_tid ? PTRACE_SINGLESTEP : PTRACE_SYSCALL, cur, NULL, NULL);
       continue;
     }
 
@@ -2587,8 +2592,9 @@ int main(int argc, char **argv) {
               size_t got = peek_guest_bytes(cur, final_sp, (uint8_t *)stack_words, stack_words_req * 8);
               stack_words_read = got / 8;
             }
-            if (s == step_from_slot && max_steps > 0 && cur == child) {
+            if (s == step_from_slot && max_steps > 0 && !stepping && step_count < max_steps) {
               stepping = 1;
+              step_tid = cur;
             }
           }
         }
@@ -2608,7 +2614,7 @@ int main(int argc, char **argv) {
         }
       }
 
-      if (stepping && cur == child && (!any_hw || step_from_slot >= 0)) {
+      if (stepping && cur == step_tid && (!any_hw || step_from_slot >= 0)) {
         if (steps != NULL && step_count < max_steps) {
           steps[step_count].pc = final_pc;
           memcpy(steps[step_count].regs, final_regs, sizeof final_regs);
@@ -2616,10 +2622,11 @@ int main(int argc, char **argv) {
         }
         if (step_count >= max_steps) {
           stepping = 0;
+          step_tid = 0;
         }
       }
 
-      (void)ptrace(stepping && cur == child ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+      (void)ptrace(stepping && cur == step_tid ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
                    cur, NULL, NULL);
       continue;
     }
@@ -2654,7 +2661,7 @@ int main(int argc, char **argv) {
       break;
     }
 
-    (void)ptrace(stepping && cur == child ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+    (void)ptrace(stepping && cur == step_tid ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
                  cur, NULL, (void *)(uintptr_t)sig);
   }
 

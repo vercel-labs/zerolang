@@ -759,17 +759,21 @@ test("foreign clang: opt-in runtime-libc-threads enables pthread workers across 
       "--allow-syscalls", "runtime-libc-threads",
       "--rss-bytes", "268435456",
       "--break", "sym:worker_fn",
+      "--step-from", "sym:worker_fn",
+      "--max-steps", "4",
     ]);
     assert.equal(traceOk.status, 0, traceOk.stderr + traceOk.stdout);
     const traceJson = JSON.parse(traceOk.stdout) as {
       ok: boolean;
       code: string;
       events: { kind: string }[];
+      stepCount: number;
       stdoutHex: string;
     };
     assert.equal(traceJson.ok, true);
     assert.equal(traceJson.code, "traced");
     assert.ok(traceJson.events.some((e) => e.kind === "breakpoint"), "expected breakpoint hit inside worker_fn");
+    assert.ok(traceJson.stepCount > 0 && traceJson.stepCount <= 4, `expected --step-from steps inside worker_fn, got ${String(traceJson.stepCount)}`);
     assert.equal(Buffer.from(traceJson.stdoutHex, "hex").toString("utf8"), "63\n");
 
     // 4. Positive: fuzz --elf catches & shrinks a worker-thread crash under runtime-libc-threads.
