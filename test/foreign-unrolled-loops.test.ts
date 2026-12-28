@@ -199,3 +199,61 @@ test("positive & negative: x86-64 RIP-relative RODATA lea with symmetric scale=1
   const noJaeRes = verifyLeaf(noJaeTail, FUNC_V2_PROFILE);
   assert.equal(noJaeRes.ok, false, "zero-gap r8 without jae guard must fail closed");
 });
+
+test("positive & negative: 64-bit add reg,-8 down-counting unrolled loop with 2-register exact sum walk + scalar tail", () => {
+  // Positive: LLVM/rustc -O 8x unrolled pattern (`and edx, 7; cmp rsi, 8; jb tail; and rsi, -8;
+  // loop: movzx ecx, [rdi+7]; add rdi, 8; add rsi, -8; jne loop; tail: test rdx, rdx; je ret;
+  // xor esi, esi; tail_loop: movzx ecx, [rdi+rsi]; inc rsi; cmp rdx, rsi; jne tail_loop; ret`).
+  const okCode = hexBytes(
+    "31 c0 " +                 // 0x00: xor eax, eax
+    "48 85 f6 " +              // 0x02: test rsi, rsi
+    "74 2b " +                 // 0x05: je ret (0x32)
+    "89 f2 " +                 // 0x07: mov edx, esi
+    "83 e2 07 " +              // 0x09: and edx, 7
+    "48 83 fe 08 " +           // 0x0c: cmp rsi, 8
+    "72 15 " +                 // 0x10: jb tail (0x27)
+    "48 83 e6 f8 " +           // 0x12: and rsi, -8
+    // loop (0x16):
+    "0f b6 4f 07 " +           // 0x16: movzx ecx, byte ptr [rdi + 7]
+    "48 01 c8 " +              // 0x1a: add rax, rcx
+    "48 83 c7 08 " +           // 0x1d: add rdi, 8
+    "48 83 c6 f8 " +           // 0x21: add rsi, -8
+    "75 ef " +                 // 0x25: jne loop (0x16)
+    // tail (0x27):
+    "48 85 d2 " +              // 0x27: test rdx, rdx
+    "74 13 " +                 // 0x2a: je ret (0x3f)
+    "31 f6 " +                 // 0x2c: xor esi, esi
+    // tail_loop (0x2e):
+    "0f b6 0c 37 " +           // 0x2e: movzx ecx, byte ptr [rdi + rsi]
+    "48 01 c8 " +              // 0x32: add rax, rcx
+    "48 ff c6 " +              // 0x35: inc rsi
+    "48 39 f2 " +              // 0x38: cmp rdx, rsi
+    "75 f1 " +                 // 0x3b: jne tail_loop (0x2e)
+    "c3",                      // 0x3d: ret -> wait fix je rel8!
+  );
+  // Compute exact branch offsets: ret is at 0x3d: 0x07 + 0x36 = 0x3d; 0x2c + 0x11 = 0x3d; 0x12 + 0x15 = 0x27.
+  okCode[6] = 0x36;
+  okCode[0x2b] = 0x11;
+  const okRes = verifyLeaf(okCode, FUNC_V2_PROFILE);
+  assert.equal(okRes.ok, true, okRes.ok ? "" : `${okRes.code} @ ${String(okRes.offset)}: ${okRes.message}`);
+
+  // Negative 1: unaligned `add rsi, -8` (replace `and rsi, -8` with 4 NOPs -> rsi can be 9 -> underflows on 2nd iter!).
+  const unaligned = okCode.slice();
+  unaligned[0x12] = 0x90; unaligned[0x13] = 0x90; unaligned[0x14] = 0x90; unaligned[0x15] = 0x90;
+  assert.equal(verifyLeaf(unaligned, FUNC_V2_PROFILE).ok, false, "unaligned add rsi,-8 must fail closed");
+
+  // Negative 2: OOB read `[rdi + 8]` inside 8x loop (1 byte past proven 8-byte block!).
+  const oob = okCode.slice();
+  oob[0x19] = 0x08;
+  assert.equal(verifyLeaf(oob, FUNC_V2_PROFILE).ok, false, "read at [rdi+8] in 8x loop must fail closed");
+
+  // Negative 3: clobber `rdx` (`xor edx, edx` instead of `add rax, rcx` + nop) -> drops 2-register walk -> tail read must fail!
+  const clobberRdx = okCode.slice();
+  clobberRdx[0x1a] = 0x31; clobberRdx[0x1b] = 0xd2; clobberRdx[0x1c] = 0x90;
+  assert.equal(verifyLeaf(clobberRdx, FUNC_V2_PROFILE).ok, false, "clobbering rdx in 2-reg walk must fail closed");
+
+  // Negative 4: 32-bit `add esi, -8` (`90 83 c6 f8`) truncates upper 32 bits -> must fail closed!
+  const narrow32 = okCode.slice();
+  narrow32[0x21] = 0x90; narrow32[0x22] = 0x83; narrow32[0x23] = 0xc6; narrow32[0x24] = 0xf8;
+  assert.equal(verifyLeaf(narrow32, FUNC_V2_PROFILE).ok, false, "32-bit add esi,-8 must fail closed");
+});

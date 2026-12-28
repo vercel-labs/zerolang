@@ -409,6 +409,38 @@ test("foreign clang: fuzz --elf --elf-mode dynamic-pie catches double-free UAF a
     assert.equal(soJson.ok, false);
     assert.ok(soJson.crashes >= 1);
     assert.equal(soJson.faults[0]!.input, "53");
+
+    // 3. Positive: --elf-mode dynamic-pie defaults --allow-syscalls to runtime-libc (matching run-elf),
+    // catching crashes without requiring an explicit --allow-syscalls flag.
+    const defRes = runCli([
+      "fuzz",
+      "--elf", soBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-no-namespaces",
+      "--stdin-seed", soSeed,
+      "--iterations", "20",
+      "--seed", "1",
+    ]);
+    assert.equal(defRes.status, 1, defRes.stderr + defRes.stdout);
+    const defJson = JSON.parse(defRes.stdout) as { ok: boolean; crashes: number; outcomes: { outcome: string; cases: number }[] };
+    assert.equal(defJson.ok, false);
+    assert.ok(defJson.crashes >= 1);
+    assert.equal(defJson.outcomes.some((o) => o.outcome === "seccomp"), false);
+
+    // 4. Negative: an explicit --allow-syscalls leaf still overrides the dynamic-pie default and triggers seccomp.
+    const narrowRes = runCli([
+      "fuzz",
+      "--elf", soBin,
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "leaf",
+      "--allow-no-namespaces",
+      "--stdin-seed", soSeed,
+      "--iterations", "5",
+      "--seed", "1",
+    ]);
+    const narrowJson = JSON.parse(narrowRes.stdout) as { code: string; outcomes: { outcome: string; cases: number }[] };
+    assert.equal(narrowJson.code, "fuzz-no-execution");
+    assert.equal(narrowJson.outcomes.some((o) => o.outcome === "seccomp"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -450,6 +482,203 @@ test("foreign clang: trace-elf --unverified --elf-mode dynamic-pie hits symbol b
     assert.equal(rep.code, "traced");
     assert.ok(rep.events.some((e) => e.kind === "breakpoint"), `expected breakpoint event in ${JSON.stringify(rep.events)}`);
     assert.equal(Buffer.from(rep.stdoutHex, "hex").toString("utf8"), "40\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreign clang: fuzz --elf --assert-stdout-not-contains / --assert-stdout-contains / --assert-exit catches silent corruption and shrinks input", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-oracle-"));
+  try {
+    const bin = compilePie(
+      dir,
+      "silent_corrupt",
+      [
+        "#include <stdio.h>",
+        "#include <unistd.h>",
+        "int main(void) {",
+        "  unsigned char buf[64];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  for (ssize_t i = 0; i < n; i++) {",
+        '    if (buf[i] == \'X\') { puts("CORRUPTED"); return 0; }',
+        "  }",
+        '  puts("INTACT");',
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const seedPath = join(dir, "seed.bin");
+    writeFileSync(seedPath, "abXcd");
+
+    // 1. Without oracle, exit 0 is not a crash.
+    const noOracle = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+    ]);
+    assert.equal(noOracle.status, 0, noOracle.stderr + noOracle.stdout);
+    assert.equal((JSON.parse(noOracle.stdout) as { crashes: number }).crashes, 0);
+
+    // 2. With --assert-stdout-not-contains CORRUPTED, silent corruption is flagged & shrunk to "58" ('X').
+    const forbidden = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+      "--assert-stdout-not-contains", "CORRUPTED",
+    ]);
+    assert.equal(forbidden.status, 1, forbidden.stderr + forbidden.stdout);
+    const fJson = JSON.parse(forbidden.stdout) as { ok: boolean; crashes: number; faults: { faultClass: string; input: string }[] };
+    assert.equal(fJson.ok, false);
+    assert.equal(fJson.crashes, 1);
+    assert.equal(fJson.faults[0]!.faultClass, "oracle-stdout-forbidden:0");
+    assert.equal(fJson.faults[0]!.input, "58");
+
+    // 3. With --assert-stdout-contains INTACT, missing expected output is also flagged & shrunk to "58".
+    const required = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+      "--assert-stdout-contains", "INTACT",
+    ]);
+    assert.equal(required.status, 1, required.stderr + required.stdout);
+    assert.equal((JSON.parse(required.stdout) as { faults: { input: string }[] }).faults[0]!.input, "58");
+
+    // 4. Truncated stdout under --assert-stdout-not-contains fails closed (oracle-stdout-truncated).
+    const truncRes = runCli([
+      "fuzz", "--elf", bin, "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "2", "--max-input", "8",
+      "--stdout-cap", "4",
+      "--assert-stdout-not-contains", "NEVER_PRINTED",
+    ]);
+    assert.equal(truncRes.status, 1, truncRes.stderr + truncRes.stdout);
+    const truncJson = JSON.parse(truncRes.stdout) as { ok: boolean; crashes: number; faults: { faultClass: string }[] };
+    assert.equal(truncJson.ok, false);
+    assert.equal(truncJson.crashes, 1);
+    assert.equal(truncJson.faults[0]!.faultClass, "oracle-stdout-truncated");
+
+    // 5. Negative bounds fail closed with exit 2.
+    assert.equal(runCli(["fuzz", "--elf", bin, "--assert-exit", "999"]).status, 2);
+    assert.equal(runCli(["fuzz", "--elf", bin, "--assert-stdout-contains", ""]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreign clang: opt-in --guard-heap catches silent 512 B UAF and 1-byte heap overread across run-elf, fuzz, and trace-elf", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64" || !hasTool("clang")) {
+    t.skip("requires Linux x86-64 with clang");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-guard-heap-"));
+  try {
+    // 1. Silent 512 B UAF: without --guard-heap, reads reclaimed/freed heap memory and exits 0;
+    //    with --guard-heap (PROT_NONE quarantine on free), triggers deterministic SIGSEGV (signal 11).
+    const uafBin = compilePie(
+      dir,
+      "uaf_512",
+      [
+        "#include <stdint.h>",
+        "#include <stdio.h>",
+        "#include <stdlib.h>",
+        "#include <string.h>",
+        "#include <unistd.h>",
+        "static volatile uint8_t * volatile g_ptr = NULL;",
+        "__attribute__((noinline)) static void save_and_free(void) {",
+        "  uint8_t *p = (uint8_t *)malloc(512);",
+        "  if (!p) _exit(2);",
+        "  memset(p, 0x41, 512);",
+        "  g_ptr = p;",
+        "  free(p);",
+        "}",
+        "__attribute__((noinline)) static uint8_t read_dangling(void) {",
+        "  return g_ptr[0] + g_ptr[511];",
+        "}",
+        "int main(void) {",
+        "  unsigned char buf[32];",
+        "  ssize_t n = read(0, buf, sizeof buf);",
+        "  if (n > 0 && buf[0] == 'X') {",
+        "    save_and_free();",
+        "    uint8_t v = read_dangling();",
+        '    printf("%u\\n", (unsigned)v);',
+        "  }",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    // Without --guard-heap: silent UAF exits 0.
+    const noGuard = runCli([
+      "run-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(noGuard.status, 0, noGuard.stderr + noGuard.stdout);
+    assert.equal((JSON.parse(noGuard.stdout) as { outcome: string }).outcome, "exited");
+
+    // With --guard-heap: run-elf catches deterministic SIGSEGV (signal 11)!
+    const withGuard = runCli([
+      "run-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(withGuard.status, 1, withGuard.stderr + withGuard.stdout);
+    const guardJson = JSON.parse(withGuard.stdout) as { ok: boolean; outcome: string; signal: number };
+    assert.equal(guardJson.ok, false);
+    assert.equal(guardJson.outcome, "fault");
+    assert.equal(guardJson.signal, 11);
+
+    // With --guard-heap: fuzz --elf catches & shrinks the 512 B UAF reproducer to "58" ('X')!
+    const seedPath = join(dir, "uaf.seed");
+    writeFileSync(seedPath, "Xabc");
+    const fuzzGuard = runCli([
+      "fuzz", "--elf", uafBin, "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-seed", seedPath, "--iterations", "3", "--max-input", "8",
+    ]);
+    assert.equal(fuzzGuard.status, 1, fuzzGuard.stderr + fuzzGuard.stdout);
+    const fzJson = JSON.parse(fuzzGuard.stdout) as { ok: boolean; crashes: number; faults: { signal: number; input: string }[] };
+    assert.equal(fzJson.ok, false);
+    assert.equal(fzJson.crashes, 1);
+    assert.equal(fzJson.faults[0]!.signal, 11);
+    assert.equal(fzJson.faults[0]!.input, "58");
+
+    // With --guard-heap: trace-elf also catches SIGSEGV (signal 11)!
+    const traceGuard = runCli([
+      "trace-elf", "--elf", uafBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+      "--stdin-hex", "58",
+    ]);
+    assert.equal(traceGuard.status, 1, traceGuard.stderr + traceGuard.stdout);
+    const trJson = JSON.parse(traceGuard.stdout) as { ok: boolean; outcome: string; signal: number };
+    assert.equal(trJson.ok, false);
+    assert.equal(trJson.outcome, "fault");
+    assert.equal(trJson.signal, 11);
+
+    // 2. 1-byte heap overread past right-aligned allocation hits trailing PROT_NONE guard page immediately.
+    const oobBin = compilePie(
+      dir,
+      "oob_read",
+      [
+        "#include <stdint.h>",
+        "#include <stdlib.h>",
+        "int main(void) {",
+        "  volatile uint8_t *p = (volatile uint8_t *)malloc(32);",
+        "  if (!p) return 2;",
+        "  uint8_t bad = p[32];",
+        "  return bad == 99 ? 1 : 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const oobRes = runCli([
+      "run-elf", "--elf", oobBin, "--unverified", "--elf-mode", "dynamic-pie", "--guard-heap", "--allow-no-namespaces",
+    ]);
+    assert.equal(oobRes.status, 1, oobRes.stderr + oobRes.stdout);
+    assert.equal((JSON.parse(oobRes.stdout) as { signal: number }).signal, 11);
+
+    // 3. Negative: --guard-heap without --elf-mode dynamic-pie fails closed with exit 2 across all 3 commands.
+    assert.equal(runCli(["run-elf", "--elf", uafBin, "--unverified", "--guard-heap"]).status, 2);
+    assert.equal(runCli(["fuzz", "--elf", uafBin, "--guard-heap"]).status, 2);
+    assert.equal(runCli(["trace-elf", "--elf", uafBin, "--unverified", "--guard-heap"]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -634,6 +863,71 @@ test("foreign clang: opt-in runtime-libc-threads enables pthread workers across 
     ]);
     assert.notEqual(nsCloneRes.status, 0);
     assert.equal((JSON.parse(nsCloneRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 7. Negative: disallowed madvise advice (MADV_DONTFORK) is refused with seccomp.
+    const badMadvBin = compileThreadedPie(
+      "bad_madvise",
+      [
+        "#include <stddef.h>",
+        "#include <sys/mman.h>",
+        "int main(void) {",
+        "  void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+        "  if (p == MAP_FAILED) return 2;",
+        "  madvise(p, 4096, MADV_DONTFORK);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badMadvRes = runCli([
+      "run-elf",
+      "--elf", badMadvBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(badMadvRes.status, 0);
+    assert.equal((JSON.parse(badMadvRes.stdout) as { outcome: string }).outcome, "seccomp");
+
+    // 8. Negative: openat while >1 thread is live is refused fail-closed (closes path-pointer TOCTOU).
+    const mtOpenBin = compileThreadedPie(
+      "mt_openat_toctou",
+      [
+        "#include <fcntl.h>",
+        "#include <pthread.h>",
+        "#include <sched.h>",
+        "#include <stdatomic.h>",
+        "#include <unistd.h>",
+        "static atomic_int g_ready = 0;",
+        "static void *sleeper(void *arg) {",
+        "  (void)arg;",
+        "  atomic_store(&g_ready, 1);",
+        "  usleep(200000);",
+        "  return NULL;",
+        "}",
+        "int main(void) {",
+        "  pthread_t t;",
+        "  if (pthread_create(&t, NULL, sleeper, NULL) != 0) return 2;",
+        "  while (!atomic_load(&g_ready)) sched_yield();",
+        "  int fd = openat(AT_FDCWD, \"/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY);",
+        "  if (fd >= 0) close(fd);",
+        "  pthread_join(t, NULL);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const mtOpenRes = runCli([
+      "run-elf",
+      "--elf", mtOpenBin,
+      "--unverified",
+      "--elf-mode", "dynamic-pie",
+      "--allow-syscalls", "runtime-libc-threads",
+      "--allow-no-namespaces",
+    ]);
+    assert.notEqual(mtOpenRes.status, 0);
+    assert.equal((JSON.parse(mtOpenRes.stdout) as { outcome: string }).outcome, "seccomp");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

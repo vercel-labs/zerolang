@@ -1077,9 +1077,6 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   if (strcmp(spec, "runtime-libc-threads") == 0) {
     static const char *const THREAD_EXTRAS[] = {
         "clone",
-#ifdef SYS_clone3
-        "clone3",
-#endif
         "sched_yield",
         "sched_getaffinity",
         "nanosleep",
@@ -5938,21 +5935,29 @@ static int is_allowed_dynamic_interp(const char *interp) {
 static int install_dyn_pie_arch_seccomp(void) {
   /* Kernel-enforced architecture lock + SECCOMP_RET_TRACE installed AFTER parent attaches
    * PTRACE_O_TRACESECCOMP and BEFORE execveat: traps any 32-bit compat (int 0x80) or x32 ABI
-   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), and traps EVERY native
-   * syscall entry in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
-  struct sock_filter filter[] = {
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+   * syscall with SECCOMP_RET_TRAP (SIGSYS to ptrace without do_coredump), returns -ENOSYS
+   * directly in kernel for clone3 under opt-in runtime-libc-threads (so glibc falls back to
+   * register-only clone(2) with zero user-memory TOCTOU), and traps EVERY native syscall entry
+   * in the parent via PTRACE_EVENT_SECCOMP regardless of PTRACE_CONT / PTRACE_SYSCALL / PTRACE_SINGLESTEP. */
+  struct sock_filter filter[16];
+  unsigned short n = 0;
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch));
+  filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr));
 #ifdef __x86_64__
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
-      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+  filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1);
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
 #endif
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
-  };
+#ifdef SYS_clone3
+  if (g_allow_multithread) {
+    filter[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, 0, 1);
+    filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
+  }
+#endif
+  filter[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE);
   struct sock_fprog prog = {
-      .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+      .len = n,
       .filter = filter,
   };
   return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
@@ -6020,11 +6025,41 @@ static int is_allowed_canonical_ro_path(const char *path) {
          strcmp(path, "/dev/urandom") == 0;
 }
 
+static char g_guard_heap_path[PATH_MAX];
+
+static int resolve_sibling_guard_heap(char *out, size_t out_size) {
+  char exe_path[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe_path, sizeof exe_path - 1);
+  if (n <= 0 || (size_t)n >= sizeof exe_path) return -1;
+  exe_path[n] = '\0';
+  char *slash = strrchr(exe_path, '/');
+  if (slash == NULL) return -1;
+  *slash = '\0';
+  char cand[PATH_MAX];
+  int wn = snprintf(cand, sizeof cand, "%s/libguest-guard-alloc.so", exe_path);
+  if (wn <= 0 || (size_t)wn >= sizeof cand) return -1;
+  int fd = open(cand, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  struct stat st;
+  int ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+  close(fd);
+  if (!ok) return -1;
+  char resolved[PATH_MAX];
+  if (realpath(cand, resolved) == NULL) return -1;
+  if (strlen(resolved) >= out_size) return -1;
+  snprintf(out, out_size, "%s", resolved);
+  return 0;
+}
+
 static int is_allowed_dyn_pie_ro_path(const char *path) {
   if (path == NULL || path[0] != '/') return 0;
   if (strstr(path, "/..") != NULL || strstr(path, "../") != NULL) return 0;
   if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/auxv") == 0) {
     return 1;
+  }
+  if (g_guard_heap_path[0] != '\0' && strcmp(path, g_guard_heap_path) == 0) {
+    char resolved_gh[PATH_MAX];
+    return realpath(path, resolved_gh) != NULL && strcmp(resolved_gh, g_guard_heap_path) == 0;
   }
   if (!is_allowed_canonical_ro_path(path)) return 0;
   /* Resolve all symlinks via realpath() so a symlink inside /lib* pointing outside the allowlist
@@ -6135,40 +6170,48 @@ static int validate_dynamic_pie_elf(const uint8_t *p, uint64_t len, const char *
 }
 
 #define MAX_DYN_THREADS 16
+#define MAX_DYN_TOTAL_CLONES 64
 
 static int is_dyn_thread_clone_flags_allowed(uint64_t flags) {
   if (!g_allow_multithread) return 0;
   const uint64_t required = (uint64_t)(CLONE_VM | CLONE_THREAD | CLONE_SIGHAND);
   if ((flags & required) != required) return 0;
-  uint64_t forbidden = (uint64_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
-                                  CLONE_NEWUTS | CLONE_NEWPID | CLONE_PTRACE | CLONE_UNTRACED | CLONE_VFORK);
-#ifdef CLONE_NEWCGROUP
-  forbidden |= (uint64_t)CLONE_NEWCGROUP;
+  /* Strict positive allowlist: only standard POSIX/glibc pthread flags (no exit signal,
+   * no CLONE_NEW*, no CLONE_VFORK/PTRACE/UNTRACED/PIDFD/INTO_CGROUP/etc.). */
+  uint64_t allowed = (uint64_t)(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+                                CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS |
+                                CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID |
+                                CLONE_CHILD_SETTID);
+#ifdef CLONE_DETACHED
+  allowed |= (uint64_t)CLONE_DETACHED;
 #endif
-#ifdef CLONE_NEWTIME
-  forbidden |= (uint64_t)CLONE_NEWTIME;
-#endif
-#ifdef CLONE_PIDFD
-  forbidden |= (uint64_t)CLONE_PIDFD;
-#endif
-#ifdef CLONE_INTO_CGROUP
-  forbidden |= (uint64_t)CLONE_INTO_CGROUP;
-#endif
-  if ((flags & forbidden) != 0) return 0;
+  if ((flags & ~allowed) != 0) return 0;
   return 1;
 }
 
-static int read_tracee_u64(pid_t pid, uint64_t addr, uint64_t *out) {
-  if (addr == 0 || (addr & 7U) != 0) return -1;
-  errno = 0;
-  long w = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)addr, NULL);
-  if (w == -1 && errno != 0) return -1;
-  *out = (uint64_t)(unsigned long)w;
-  return 0;
+static int is_dyn_madvise_allowed(uint64_t advice) {
+  /* Allow standard allocator hints plus Linux 6.13+ lightweight pthread stack guard pages
+   * (MADV_GUARD_INSTALL = 102, MADV_GUARD_REMOVE = 103). */
+  switch ((int)advice) {
+    case MADV_NORMAL:
+    case MADV_RANDOM:
+    case MADV_SEQUENTIAL:
+    case MADV_WILLNEED:
+    case MADV_DONTNEED:
+#ifdef MADV_FREE
+    case MADV_FREE:
+#endif
+    case 102: /* MADV_GUARD_INSTALL */
+    case 103: /* MADV_GUARD_REMOVE */
+      return 1;
+    default:
+      return 0;
+  }
 }
 
 static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
                                        const int64_t *ns_tids, int ns_tid_count,
+                                       int total_clones,
                                        const guest_regs_t *regs, int nr) {
   /* Unconditionally forbid process creation, network, kernel-escape, and fs-mutation syscalls. */
   if (nr == SYS_execve
@@ -6318,12 +6361,15 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       return 0;
     }
   }
-  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx. */
+  /* Strict read-only system-library confinement on openat/open/access/stat/lstat/readlink/newfstatat/statx.
+   * Once >1 thread exists in the address space, forbid all path-pointer syscalls fail-closed
+   * to prevent multi-thread path-buffer TOCTOU between PTRACE_PEEKDATA and kernel getname(). */
   if (nr == SYS_openat
 #ifdef SYS_open
       || nr == SYS_open
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0, flags = 0;
 #if defined(__x86_64__)
     if (nr == SYS_openat) {
@@ -6340,7 +6386,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     if ((flags & (uint64_t)(O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND)) != (uint64_t)O_RDONLY) {
       return 0;
     }
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
   }
@@ -6358,6 +6404,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       || nr == SYS_readlinkat
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0, at_flags = 0;
 #if defined(__x86_64__)
     path_ptr = regs->rsi;
@@ -6366,7 +6413,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
     path_ptr = regs->regs[1];
     at_flags = nr == SYS_newfstatat ? regs->regs[3] : (nr == SYS_statx ? regs->regs[2] : regs->regs[3]);
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (path_buf[0] == '\0') {
       /* Empty path is only valid with AT_EMPTY_PATH (acts on an already-open fd like fstat). */
@@ -6396,19 +6443,35 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
       || nr == SYS_access
 #endif
   ) {
+    if (ns_tid_count > 1) return 0;
     uint64_t path_ptr = 0;
 #if defined(__x86_64__)
     path_ptr = regs->rdi;
 #elif defined(__aarch64__)
     path_ptr = regs->regs[0];
 #endif
-    char path_buf[256];
+    char path_buf[PATH_MAX];
     if (read_tracee_cstr(pid, path_ptr, path_buf, sizeof path_buf) != 0) return 0;
     if (!is_allowed_dyn_pie_ro_path(path_buf)) return 0;
   }
 #endif
-  /* Opt-in in-process thread creation only (never fork/vfork/new namespaces). */
+#ifdef SYS_madvise
+  if (nr == SYS_madvise) {
+    uint64_t advice = 0;
+#if defined(__x86_64__)
+    advice = regs->rdx;
+#elif defined(__aarch64__)
+    advice = regs->regs[2];
+#endif
+    if (!is_dyn_madvise_allowed(advice)) return 0;
+  }
+#endif
+  /* Opt-in in-process thread creation only (register-only clone(2); clone3 is turned into
+   * -ENOSYS in kernel BPF and denied here as defense in depth). */
   if (nr == SYS_clone) {
+    if (!g_allow_multithread || ns_tid_count >= MAX_DYN_THREADS || total_clones >= MAX_DYN_TOTAL_CLONES) {
+      return 0;
+    }
     uint64_t flags = 0;
 #if defined(__x86_64__)
     flags = regs->rdi;
@@ -6419,20 +6482,7 @@ static int dynamic_pie_syscall_allowed(pid_t pid, int64_t child_ns_pid,
   }
 #ifdef SYS_clone3
   if (nr == SYS_clone3) {
-    uint64_t args_ptr = 0, args_size = 0;
-#if defined(__x86_64__)
-    args_ptr = regs->rdi;
-    args_size = regs->rsi;
-#elif defined(__aarch64__)
-    args_ptr = regs->regs[0];
-    args_size = regs->regs[1];
-#endif
-    if (!g_allow_multithread || args_size < 64 || args_size > 128) return 0;
-    uint64_t flags = 0, exit_signal = 0, set_tid_size = 0;
-    if (read_tracee_u64(pid, args_ptr + 0, &flags) != 0) return 0;
-    if (read_tracee_u64(pid, args_ptr + 32, &exit_signal) != 0) return 0;
-    if (args_size >= 80 && read_tracee_u64(pid, args_ptr + 72, &set_tid_size) != 0) return 0;
-    if (!is_dyn_thread_clone_flags_allowed(flags) || exit_signal != 0 || set_tid_size != 0) return 0;
+    return 0;
   }
 #endif
   /* Restrict tgkill strictly to the guest's own namespace PID and tracked TIDs (never another process). */
@@ -6542,6 +6592,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
   dyn_tids[0] = pid;
   dyn_ns_tids[0] = child_ns_pid;
   int dyn_tid_count = 1;
+  int dyn_total_clones = 0;
   for (;;) {
     drain(st->out_fd, &st->out);
     drain(st->err_fd, &st->err);
@@ -6604,7 +6655,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
 
     /* Track newly cloned worker threads if their initial SIGSTOP arrives before PTRACE_EVENT_CLONE. */
     if (w != pid && dyn_tid_index(dyn_tids, dyn_tid_count, w) < 0) {
-      if (!g_allow_multithread || dyn_tid_count >= MAX_DYN_THREADS) {
+      if (!g_allow_multithread || dyn_tid_count >= MAX_DYN_THREADS || dyn_total_clones >= MAX_DYN_TOTAL_CLONES) {
         st->outcome = OUT_SECCOMP;
         st->sig = SIGSYS;
         (void)kill(w, SIGKILL);
@@ -6614,6 +6665,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       dyn_tids[dyn_tid_count] = w;
       dyn_ns_tids[dyn_tid_count] = read_child_ns_pid(w);
       dyn_tid_count++;
+      dyn_total_clones++;
     }
 
     int sig = WSTOPSIG(status);
@@ -6641,7 +6693,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
       }
       pid_t new_tid = (pid_t)new_tid_ul;
       if (dyn_tid_index(dyn_tids, dyn_tid_count, new_tid) < 0) {
-        if (dyn_tid_count >= MAX_DYN_THREADS) {
+        if (dyn_tid_count >= MAX_DYN_THREADS || dyn_total_clones >= MAX_DYN_TOTAL_CLONES) {
           st->outcome = OUT_SECCOMP;
           st->sig = SIGSYS;
           (void)kill(new_tid, SIGKILL);
@@ -6651,6 +6703,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
         dyn_tids[dyn_tid_count] = new_tid;
         dyn_ns_tids[dyn_tid_count] = read_child_ns_pid(new_tid);
         dyn_tid_count++;
+        dyn_total_clones++;
       }
       ptrace(PTRACE_CONT, w, NULL, NULL);
       continue;
@@ -6679,7 +6732,7 @@ static void run_dynamic_pie_guest(pid_t pid, uint64_t deadline, run_state *st) {
           kill_all_dyn_tids(pid, dyn_tids, dyn_tid_count);
           return;
         }
-      } else if (!dynamic_pie_syscall_allowed(w, child_ns_pid, dyn_ns_tids, dyn_tid_count, &regs, nr)) {
+      } else if (!dynamic_pie_syscall_allowed(w, child_ns_pid, dyn_ns_tids, dyn_tid_count, dyn_total_clones, &regs, nr)) {
         st->seccomp_nr = (uint64_t)(nr >= 0 ? nr : 0);
         st->sig = SIGSYS;
         st->outcome = OUT_SECCOMP;
@@ -6765,6 +6818,7 @@ int main(int argc, char **argv) {
   int max_code_given = 0, max_input_given = 0;
   int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
   int elf_mode_static_pie = 0, elf_mode_dynamic_pie = 0, elf_mode_given = 0;
+  int guard_heap = 0;
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
@@ -6796,6 +6850,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(a, "--coverage") == 0) {
       coverage = 1;
+      continue;
+    }
+    if (strcmp(a, "--guard-heap") == 0) {
+      guard_heap = 1;
       continue;
     }
     if (strcmp(a, "--rw-input") == 0) {
@@ -7222,9 +7280,15 @@ int main(int argc, char **argv) {
       if (coverage) {
         return fail(2, "usage", "--coverage is not supported with --elf-mode dynamic-pie");
       }
+      if (guard_heap && resolve_sibling_guard_heap(g_guard_heap_path, sizeof g_guard_heap_path) != 0) {
+        return fail(2, "guard-heap-unavailable", "libguest-guard-alloc.so not found beside guest-exec");
+      }
       memset(&image, 0, sizeof image);
       if (validate_dynamic_pie_elf(code, code_len, &error) != 0) return fail(2, error, NULL);
     } else {
+      if (guard_heap) {
+        return fail(2, "usage", "--guard-heap requires --elf-mode dynamic-pie");
+      }
       if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
       if (coverage) {
         /* Under --coverage, refuse executable PT_LOAD segments with p_memsz > p_filesz (zero-fill
@@ -7725,7 +7789,13 @@ int main(int argc, char **argv) {
         dyn_argv[ai + 1] = (char *)extra_argv[ai];
       }
       dyn_argv[1 + max_a] = NULL;
-      char *dyn_envp[1] = {NULL};
+      char preload_env[PATH_MAX + 16];
+      char *dyn_envp[2] = {NULL, NULL};
+      if (g_guard_heap_path[0] != '\0') {
+        int pn = snprintf(preload_env, sizeof preload_env, "LD_PRELOAD=%s", g_guard_heap_path);
+        if (pn <= 0 || (size_t)pn >= sizeof preload_env) _exit(125);
+        dyn_envp[0] = preload_env;
+      }
 #ifdef SYS_execveat
       syscall(SYS_execveat, dyn_mfd, "", dyn_argv, dyn_envp, AT_EMPTY_PATH);
 #endif

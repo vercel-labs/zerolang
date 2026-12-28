@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_break": 0
+      }
+    },
+    {
+      "name": "three_dashes",
+      "buffers": {
+        "line": "2d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_break": 1
+      }
+    },
+    {
+      "name": "spaced_stars",
+      "buffers": {
+        "line": "202a20202a2009202a200a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "is_break": 1
+      }
+    },
+    {
+      "name": "indented_3_underscores_crlf",
+      "buffers": {
+        "line": "2020205f5f5f0d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "is_break": 1
+      }
+    },
+    {
+      "name": "two_dashes_short",
+      "buffers": {
+        "line": "2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_break": 0
+      }
+    },
+    {
+      "name": "mixed_markers_rejected",
+      "buffers": {
+        "line": "2d2a2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "is_break": 0
+      }
+    },
+    {
+      "name": "trailing_text_rejected",
+      "buffers": {
+        "line": "2d2d2d2061"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_break": 0
+      }
+    },
+    {
+      "name": "four_spaces_rejected",
+      "buffers": {
+        "line": "202020202d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "is_break": 0
+      }
+    }
+  ]
+}

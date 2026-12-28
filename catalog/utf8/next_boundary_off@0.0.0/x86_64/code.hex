@@ -1,0 +1,18 @@
+; utf8/next_boundary_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of next UTF-8 boundary after index 0 (0 if empty, else 1..len)
+0000: 48 85 f6    ; test rsi, rsi
+0003: 74 1d       ; jz ret0
+0005: 31 c9       ; xor ecx, ecx
+0007: ff c1       ; inc ecx
+0009: 48 39 f1    ; loop: cmp rcx, rsi
+000c: 73 10       ; jae done
+000e: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0012: c1 e8 06    ; shr eax, 6
+0015: 3c 02       ; cmp al, 2
+0017: 75 05       ; jne done
+0019: 48 ff c1    ; inc rcx
+001c: eb eb       ; jmp loop
+001e: 48 89 c8    ; done: mov rax, rcx
+0021: c3          ; ret
+0022: 31 c0       ; ret0: xor eax, eax
+0024: c3          ; ret

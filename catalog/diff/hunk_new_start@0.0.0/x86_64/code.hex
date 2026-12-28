@@ -1,0 +1,51 @@
+; diff/hunk_new_start (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = new-file start line number (0..999999999) from unified diff "@@ -... +<num>[,<cnt>] ...", or -1
+0000: 48 83 fe 09    ; cmp rsi, 9
+0004: 72 71          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 40 40 20 2d ; cmp eax, 0x2d204040
+000d: 75 68          ; jne fail
+000f: b9 04 00 00 00 ; mov ecx, 4
+0014: 31 d2          ; xor edx, edx
+0016: 45 31 c0       ; xor r8d, r8d
+0019: 48 39 f1       ; loop: cmp rcx, rsi
+001c: 73 59          ; jae fail
+001e: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0022: 45 85 c0       ; test r8d, r8d
+0025: 75 0f          ; jnz st_nz
+0027: 3c 20          ; cmp al, 0x20
+0029: 75 05          ; jne st0_at
+002b: 41 ff c0       ; inc r8d
+002e: eb 2a          ; jmp next
+0030: 3c 40          ; st0_at: cmp al, 0x40
+0032: 74 43          ; je fail
+0034: eb 24          ; jmp next
+0036: 41 83 f8 01    ; st_nz: cmp r8d, 1
+003a: 75 09          ; jne st_dig
+003c: 3c 2b          ; cmp al, 0x2b
+003e: 75 37          ; jne fail
+0040: 41 ff c0       ; inc r8d
+0043: eb 15          ; jmp next
+0045: 83 e8 30       ; st_dig: sub eax, 0x30
+0048: 3c 09          ; cmp al, 9
+004a: 77 13          ; ja chk_end
+004c: 41 83 f8 0b    ; cmp r8d, 11
+0050: 73 25          ; jae fail
+0052: 6b d2 0a       ; imul edx, edx, 10
+0055: 01 c2          ; add edx, eax
+0057: 41 ff c0       ; inc r8d
+005a: 48 ff c1       ; next: inc rcx
+005d: eb ba          ; jmp loop
+005f: 41 83 f8 02    ; chk_end: cmp r8d, 2
+0063: 76 12          ; jbe fail
+0065: 3c fc          ; cmp al, 0xfc
+0067: 74 04          ; je done
+0069: 3c f0          ; cmp al, 0xf0
+006b: 75 0a          ; jne fail
+006d: 89 d0          ; done: mov eax, edx
+006f: 3d ff c9 9a 3b ; cmp eax, 0x3b9ac9ff
+0074: 77 01          ; ja fail
+0076: c3             ; ret
+0077: 31 c0          ; fail: xor eax, eax
+0079: 48 ff c8       ; dec rax
+007c: c3             ; ret

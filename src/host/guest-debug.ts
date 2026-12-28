@@ -83,10 +83,12 @@ export type VerifiedRangeFrameInfo = {
 export type GuestDebugRequest = {
   readonly elf: Uint8Array;
   readonly elfMode?: ElfMode;
+  readonly guardHeap?: boolean;
   readonly argv?: readonly string[];
   readonly stdin?: Uint8Array;
   readonly targetArch?: "linux-x86_64" | "linux-aarch64";
   readonly allowSyscalls?: string;
+  readonly allowNoNamespaces?: boolean;
   readonly provedSyscalls?: readonly string[];
   readonly operatorGrants?: readonly OperatorGrantId[];
   readonly explicitAllowSyscalls?: readonly string[] | null;
@@ -702,6 +704,12 @@ export function guestDebugArguments(
   ];
   if (req.elfMode === "static-pie" || req.elfMode === "dynamic-pie") {
     args.push("--elf-mode", req.elfMode);
+  }
+  if (req.guardHeap === true) {
+    args.push("--guard-heap");
+  }
+  if (req.allowNoNamespaces === true) {
+    args.push("--allow-no-namespaces");
   }
   if (req.stackBytes !== undefined) {
     args.push("--stack-bytes", String(req.stackBytes));

@@ -1,0 +1,26 @@
+; utf8-arm64/encoded_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cp (u32) -> x0 = UTF-8 encoded byte length (1..4) for valid Unicode scalar value, or 0 for surrogates / > U+10FFFF
+0000: 1f fc 01 71  ; cmp w0, #0x7f
+0004: e9 01 00 54  ; b.ls ret1
+0008: 1f fc 1f 71  ; cmp w0, #0x7ff
+000c: e9 01 00 54  ; b.ls ret2
+0010: 01 00 9b 52  ; movz w1, #0xd800
+0014: 01 00 01 4b  ; sub w1, w0, w1
+0018: 3f fc 1f 71  ; cmp w1, #0x7ff
+001c: e9 00 00 54  ; b.ls ret0
+0020: e1 ff 9f 52  ; movz w1, #0xffff
+0024: 1f 00 01 6b  ; cmp w0, w1
+0028: 49 01 00 54  ; b.ls ret3
+002c: 01 02 a0 72  ; movk w1, #0x10, lsl #16
+0030: 1f 00 01 6b  ; cmp w0, w1
+0034: 29 01 00 54  ; b.ls ret4
+0038: 00 00 80 d2  ; ret0: movz x0, #0
+003c: c0 03 5f d6  ; ret
+0040: 20 00 80 d2  ; ret1: movz x0, #1
+0044: c0 03 5f d6  ; ret
+0048: 40 00 80 d2  ; ret2: movz x0, #2
+004c: c0 03 5f d6  ; ret
+0050: 60 00 80 d2  ; ret3: movz x0, #3
+0054: c0 03 5f d6  ; ret
+0058: 80 00 80 d2  ; ret4: movz x0, #4
+005c: c0 03 5f d6  ; ret

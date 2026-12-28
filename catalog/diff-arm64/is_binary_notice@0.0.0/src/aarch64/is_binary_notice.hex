@@ -1,0 +1,39 @@
+; diff-arm64/is_binary_notice (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = 1 if line starts with "Binary files " or "GIT binary patch", else 0
+0000: 3f 34 00 f1  ; cmp x1, #13
+0004: 03 04 00 54  ; b.lo ret0
+0008: 02 00 40 f9  ; ldr x2, [x0, #0]
+000c: 43 28 8d d2  ; movz x3, #0x6942
+0010: c3 2d ac f2  ; movk x3, #0x616e, lsl #16
+0014: 43 2e cf f2  ; movk x3, #0x7972, lsl #32
+0018: 03 c4 ec f2  ; movk x3, #0x6620, lsl #48
+001c: 5f 00 03 eb  ; cmp x2, x3
+0020: 41 01 00 54  ; b.ne try_git
+0024: 02 08 40 b9  ; ldr w2, [x0, #8]
+0028: 23 8d 8d 52  ; movz w3, #0x6c69
+002c: a3 6c ae 72  ; movk w3, #0x7365, lsl #16
+0030: 5f 00 03 6b  ; cmp w2, w3
+0034: 81 02 00 54  ; b.ne ret0
+0038: 02 30 40 39  ; ldrb w2, [x0, #12]
+003c: 5f 80 00 71  ; cmp w2, #0x20
+0040: 60 02 00 54  ; b.eq ret1
+0044: 10 00 00 14  ; b ret0
+0048: 3f 40 00 f1  ; try_git: cmp x1, #16
+004c: c3 01 00 54  ; b.lo ret0
+0050: e3 28 89 d2  ; movz x3, #0x4947
+0054: 83 0a a4 f2  ; movk x3, #0x2054, lsl #16
+0058: 43 2c cd f2  ; movk x3, #0x6962, lsl #32
+005c: c3 2d ec f2  ; movk x3, #0x616e, lsl #48
+0060: 5f 00 03 eb  ; cmp x2, x3
+0064: 01 01 00 54  ; b.ne ret0
+0068: 02 04 40 f9  ; ldr x2, [x0, #8]
+006c: 43 2e 8f d2  ; movz x3, #0x7972
+0070: 03 04 ae f2  ; movk x3, #0x7020, lsl #16
+0074: 23 8c ce f2  ; movk x3, #0x7461, lsl #32
+0078: 63 0c ed f2  ; movk x3, #0x6863, lsl #48
+007c: 5f 00 03 eb  ; cmp x2, x3
+0080: 60 00 00 54  ; b.eq ret1
+0084: 00 00 80 d2  ; ret0: movz x0, #0
+0088: c0 03 5f d6  ; ret
+008c: 20 00 80 d2  ; ret1: movz x0, #1
+0090: c0 03 5f d6  ; ret

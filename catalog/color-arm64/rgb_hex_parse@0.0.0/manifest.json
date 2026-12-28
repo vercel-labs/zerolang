@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "color-arm64/rgb_hex_parse",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:47e64b0a80ff2b6e0ffb4a89cb9dbc01f19a3fa9a251fa5c28c66a3ff443454d",
+    "aarch64/proof-card.md": "sha256:a461ef752f285df4e7347e775d45c4f88bf4d5c385a0ff109bd9f54a3416a0b6",
+    "contract.json": "sha256:4c21e59a601965ec422bf10c5e844c43d8d5375468fd2abab2e4afae6c458cc5",
+    "intent.md": "sha256:5f3e2071190bf100aefcbcf76334e9e51477b096d524924a56b5098ef32c5215",
+    "src/aarch64/rgb_hex_parse.hex": "sha256:7b6ae6a3e89975ab3e63eca11b4fb9b0b69a85b1459f77e81f0b38e4c19adb3e",
+    "tests/public.json": "sha256:4abc7c555ab70a7318f464db92d26a953991d8cabedeecf9a6f2b078c4968104"
+  },
+  "bundle_digest": "sha256:5ebce1b6bf7e9893ea812b4f3c66c20db132157f4d6805acc054b7e0718e9ce5",
+  "tests_digest": "sha256:03dcb6c062b1f934819e16454a2fa677afecab1a4c1eb7f9f5a79d7b31d30a98"
+}

@@ -442,3 +442,57 @@ test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI: trace-elf accepts --allow-no-namespaces and traces ELF cleanly", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-trace-nons-"));
+  try {
+    // AArch64 exit_group(0): mov x0, #0; mov x8, #94; svc #0
+    const exitArm64 = [
+      0x00, 0x00, 0x80, 0xd2,
+      0xc8, 0x0b, 0x80, 0xd2,
+      0x01, 0x00, 0x00, 0xd4,
+    ];
+    const elfPath = join(dir, "exit0.elf");
+    writeFileSync(elfPath, buildArm64ElfWithSymbols(exitArm64, [{ name: "_start", vaddr: 0x401000, size: 12 }]));
+    const res = runZero(["trace-elf", "--elf", elfPath, "--unverified", "--allow-no-namespaces", "--max-steps", "8"]);
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    const parsed = JSON.parse(res.stdout) as { ok: boolean; code: string; exitCode: number };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.code, "traced");
+    assert.equal(parsed.exitCode, 0);
+
+    // Negative: out-of-range --stack-bytes fails closed with exit 2.
+    assert.equal(runZero(["trace-elf", "--elf", elfPath, "--unverified", "--stack-bytes", "0"]).status, 2);
+    assert.equal(runZero(["trace-elf", "--elf", elfPath, "--unverified", "--stack-bytes", "999999999"]).status, 2);
+
+    // Positive: --stack-bytes enforces RLIMIT_STACK on dynamic-PIE so deep recursion faults with SIGSEGV.
+    if (process.platform === "linux" && process.arch === "x64") {
+      const cSrc = join(dir, "deep.c");
+      const bin = join(dir, "deep");
+      writeFileSync(
+        cSrc,
+        "volatile int sink = 0;\n" +
+          "__attribute__((noinline)) int rec(int n) { volatile char pad[256]; pad[0] = (char)n; pad[255] = (char)n; sink += pad[0] + pad[255]; return n > 0 ? rec(n - 1) + 1 : 0; }\n" +
+          "int main(void) { return rec(4000) == 0; }\n",
+      );
+      const cc = spawnSync("clang", ["-O0", "-fPIE", "-pie", "-o", bin, cSrc], { encoding: "utf8" });
+      if (cc.status === 0) {
+        const resSo = runZero([
+          "trace-elf",
+          "--elf", bin,
+          "--unverified",
+          "--elf-mode", "dynamic-pie",
+          "--allow-no-namespaces",
+          "--stack-bytes", "262144",
+        ]);
+        assert.equal(resSo.status, 1, resSo.stderr + resSo.stdout);
+        const soJson = JSON.parse(resSo.stdout) as { ok: boolean; outcome: string; signal: number };
+        assert.equal(soJson.ok, false);
+        assert.equal(soJson.outcome, "fault");
+        assert.equal(soJson.signal, 11);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

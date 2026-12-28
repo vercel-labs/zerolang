@@ -1,0 +1,28 @@
+; sh/shebang_interp_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of non-empty interpreter path after "#!" + (SP|HTAB)* before NUL/CR/LF/EOF, or -1
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 34          ; jb fail
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 23 21 00 00 ; cmp eax, 0x2123
+000e: 75 2a          ; jne fail
+0010: b9 02 00 00 00 ; mov ecx, 2
+0015: 48 39 f1       ; loop: cmp rcx, rsi
+0018: 73 20          ; jae fail
+001a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+001e: 3c 20          ; cmp al, 0x20
+0020: 74 13          ; je next
+0022: 3c 09          ; cmp al, 0x09
+0024: 74 0f          ; je next
+0026: 85 c0          ; test eax, eax
+0028: 74 10          ; jz fail
+002a: 3c 0a          ; cmp al, 0x0a
+002c: 74 0c          ; je fail
+002e: 3c 0d          ; cmp al, 0x0d
+0030: 74 08          ; je fail
+0032: 89 c8          ; mov eax, ecx
+0034: c3             ; ret
+0035: 48 ff c1       ; next: inc rcx
+0038: eb db          ; jmp loop
+003a: 31 c0          ; fail: xor eax, eax
+003c: 48 ff c8       ; dec rax
+003f: c3             ; ret

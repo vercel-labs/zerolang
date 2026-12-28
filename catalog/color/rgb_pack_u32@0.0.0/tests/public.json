@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "black",
+      "params": {
+        "r": 0,
+        "g": 0,
+        "b": 0
+      },
+      "returns": {
+        "argb": 4278190080
+      }
+    },
+    {
+      "name": "white",
+      "params": {
+        "r": 255,
+        "g": 255,
+        "b": 255
+      },
+      "returns": {
+        "argb": 4294967295
+      }
+    },
+    {
+      "name": "red",
+      "params": {
+        "r": 255,
+        "g": 0,
+        "b": 0
+      },
+      "returns": {
+        "argb": 4294901760
+      }
+    },
+    {
+      "name": "green",
+      "params": {
+        "r": 0,
+        "g": 255,
+        "b": 0
+      },
+      "returns": {
+        "argb": 4278255360
+      }
+    },
+    {
+      "name": "blue",
+      "params": {
+        "r": 0,
+        "g": 0,
+        "b": 255
+      },
+      "returns": {
+        "argb": 4278190335
+      }
+    },
+    {
+      "name": "mixed",
+      "params": {
+        "r": 18,
+        "g": 52,
+        "b": 86
+      },
+      "returns": {
+        "argb": 4279383126
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+; yaml/mapping_colon_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = byte offset of first unquoted YAML mapping ':' followed by EOF/SP/HTAB/CR/LF before any YAML comment (# at start or after SP/HTAB), or -1
+0000: 31 c9          ; xor ecx, ecx
+0002: 31 d2          ; xor edx, edx
+0004: ff c2          ; inc edx
+0006: 48 39 f1       ; loop: cmp rcx, rsi
+0009: 73 6e          ; jae fail
+000b: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000f: 83 fa 02       ; cmp edx, 2
+0012: 72 1b          ; jb unquoted
+0014: 77 04          ; ja in_q
+0016: b2 22          ; mov dl, 0x22
+0018: eb 57          ; jmp next
+001a: 83 fa 22       ; in_q: cmp edx, 0x22
+001d: 75 08          ; jne chk_qend
+001f: 3c 5c          ; cmp al, 0x5c
+0021: 75 04          ; jne chk_qend
+0023: b2 02          ; mov dl, 2
+0025: eb 4a          ; jmp next
+0027: 39 d0          ; chk_qend: cmp eax, edx
+0029: 75 46          ; jne next
+002b: 31 d2          ; xor edx, edx
+002d: eb 42          ; jmp next
+002f: 3c 23          ; unquoted: cmp al, 0x23
+0031: 75 04          ; jne chk_q
+0033: 85 d2          ; test edx, edx
+0035: 75 42          ; jnz fail
+0037: 31 d2          ; chk_q: xor edx, edx
+0039: 3c 22          ; cmp al, 0x22
+003b: 74 04          ; je set_q
+003d: 3c 27          ; cmp al, 0x27
+003f: 75 04          ; jne chk_col
+0041: 89 c2          ; set_q: mov edx, eax
+0043: eb 2c          ; jmp next
+0045: 3c 3a          ; chk_col: cmp al, 0x3a
+0047: 75 1e          ; jne chk_ws
+0049: 4c 8d 41 01    ; lea r8, [rcx + 1]
+004d: 49 39 f0       ; cmp r8, rsi
+0050: 73 24          ; jae done
+0052: 42 0f b6 04 07 ; movzx eax, byte ptr [rdi + r8]
+0057: 3c 20          ; cmp al, 0x20
+0059: 74 1b          ; je done
+005b: 3c 09          ; cmp al, 0x09
+005d: 74 17          ; je done
+005f: 3c 0a          ; cmp al, 0x0a
+0061: 74 13          ; je done
+0063: 3c 0d          ; cmp al, 0x0d
+0065: 74 0f          ; je done
+0067: 3c 20          ; chk_ws: cmp al, 0x20
+0069: 74 04          ; je set_ws
+006b: 3c 09          ; cmp al, 0x09
+006d: 75 02          ; jne next
+006f: ff c2          ; set_ws: inc edx
+0071: 48 ff c1       ; next: inc rcx
+0074: eb 90          ; jmp loop
+0076: 89 c8          ; done: mov eax, ecx
+0078: c3             ; ret
+0079: 31 c0          ; fail: xor eax, eax
+007b: 48 ff c8       ; dec rax
+007e: c3             ; ret

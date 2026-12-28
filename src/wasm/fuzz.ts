@@ -69,6 +69,12 @@ export const MIN_WASM_FUZZ_REPORT_BYTES = 4096;
 /** Maximum aggregate serialized JSON bytes for a single fuzz report. */
 export const MAX_WASM_FUZZ_REPORT_BYTES = 1_048_576;
 
+export type WasmFuzzOracle = {
+  assertStdoutContains?: readonly string[];
+  assertStdoutNotContains?: readonly string[];
+  assertExit?: number | null;
+};
+
 export type WasmFuzzOptions = {
   wasmBytes: Uint8Array;
   filePath: string;
@@ -101,6 +107,10 @@ export type WasmFuzzOptions = {
   fixtureDir?: string | null;
   /** Optional deterministic seed for WASI `clock_time_get` and `random_get`. */
   wasiTestSeed?: number | null;
+  /** When true, treat fuel exhaustion / timeout stops as fuzz crashes (opt-in; default false). */
+  crashOnExhaustion?: boolean;
+  /** Optional stdout/exit-code invariant assertions; any violation on a clean exit is recorded and shrunk as a crash. */
+  oracle?: WasmFuzzOracle | null;
 };
 
 export type WasmFuzzFault = {
@@ -372,6 +382,44 @@ function combineWasmFuzzImports(
   return out.length > 0 ? out : null;
 }
 
+function checkWasiOracle(
+  wasiHost: WasiPreview1Host | null,
+  oracle: WasmFuzzOracle | null | undefined,
+): string | null {
+  if (oracle === undefined || oracle === null) return null;
+  const exitCode = wasiHost !== null && wasiHost.exited && wasiHost.exitCode !== null ? wasiHost.exitCode : 0;
+  if (oracle.assertExit !== undefined && oracle.assertExit !== null && exitCode !== oracle.assertExit) {
+    return "oracle-exit:" + String(exitCode) + "!=" + String(oracle.assertExit);
+  }
+  const hasContains = oracle.assertStdoutContains !== undefined && oracle.assertStdoutContains.length > 0;
+  const hasNotContains = oracle.assertStdoutNotContains !== undefined && oracle.assertStdoutNotContains.length > 0;
+  if (!hasContains && !hasNotContains) return null;
+  const summary = wasiHost !== null ? wasiHost.summary() : null;
+  const stdoutHex = summary !== null ? summary.stdoutHex : "";
+  const stdoutTruncated = summary !== null ? summary.stdoutTruncated : false;
+  const stdoutText = Buffer.from(stdoutHex, "hex").toString("utf8");
+  if (hasNotContains && oracle.assertStdoutNotContains !== undefined) {
+    for (let i = 0; i < oracle.assertStdoutNotContains.length; i++) {
+      const forbidden = oracle.assertStdoutNotContains[i] as string;
+      if (stdoutText.indexOf(forbidden) >= 0) {
+        return "oracle-stdout-forbidden:" + String(i);
+      }
+    }
+    if (stdoutTruncated) {
+      return "oracle-stdout-truncated";
+    }
+  }
+  if (hasContains && oracle.assertStdoutContains !== undefined) {
+    for (let i = 0; i < oracle.assertStdoutContains.length; i++) {
+      const required = oracle.assertStdoutContains[i] as string;
+      if (stdoutText.indexOf(required) < 0) {
+        return stdoutTruncated ? "oracle-stdout-truncated" : "oracle-stdout-missing:" + String(i);
+      }
+    }
+  }
+  return null;
+}
+
 function runOneFuzzCase(
   mod: WasmModule,
   exportName: string,
@@ -380,6 +428,8 @@ function runOneFuzzCase(
   limits: Partial<RuntimeLimits>,
   hooks: DebugHooks | null = null,
   wasiCfg: WasmFuzzWasiConfig = {},
+  oracle: WasmFuzzOracle | null = null,
+  crashOnExhaustion: boolean = false,
 ): SingleCaseOutcome {
   const maxMemBytes = limits.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const memImports = buildHostMemoryImports(mod, maxMemBytes);
@@ -402,6 +452,10 @@ function runOneFuzzCase(
     const instRes = instantiateModule(mod, { limits, imports, hooks });
     if (!instRes.ok) {
       if (wasiHost !== null && wasiHost.exited) {
+        const viol = checkWasiOracle(wasiHost, oracle);
+        if (viol !== null) {
+          return { kind: "trapped", trap: "unreachable", detail: viol, funcIndex: -1, pc: -1, byteOffset: 0 };
+        }
         return { kind: "returned" };
       }
       if (instRes.trap !== null) {
@@ -424,9 +478,19 @@ function runOneFuzzCase(
       return { kind: "refusal", code: "prepare-error", detail: prep.detail };
     }
     const res = run(inst);
-    if (res.status === "returned") return { kind: "returned" };
+    if (res.status === "returned") {
+      const viol = checkWasiOracle(wasiHost, oracle);
+      if (viol !== null) {
+        return { kind: "trapped", trap: "unreachable", detail: viol, funcIndex: -1, pc: -1, byteOffset: 0 };
+      }
+      return { kind: "returned" };
+    }
     if (res.status === "trapped") {
       if (wasiHost !== null && wasiHost.exited) {
+        const viol = checkWasiOracle(wasiHost, oracle);
+        if (viol !== null) {
+          return { kind: "trapped", trap: "unreachable", detail: viol, funcIndex: -1, pc: -1, byteOffset: 0 };
+        }
         return { kind: "returned" };
       }
       return {
@@ -439,6 +503,16 @@ function runOneFuzzCase(
       };
     }
     if (res.status === "stopped") {
+      if (crashOnExhaustion && (res.reason === "out-of-fuel" || res.reason === "timeout")) {
+        return {
+          kind: "trapped",
+          trap: "unreachable",
+          detail: "exhaustion: " + res.reason,
+          funcIndex: res.funcIndex,
+          pc: res.pc,
+          byteOffset: res.byteOffset,
+        };
+      }
       if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };
       if (res.reason === "timeout") return { kind: "timeout" };
       return { kind: "returned" };
@@ -605,7 +679,17 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       options.coverageHooksFactory !== undefined && options.coverageHooksFactory !== null
         ? options.coverageHooksFactory()
         : null;
-    const res = runOneFuzzCase(mod, exportName, funcType, input, limits, covHooks, wasiCfg);
+    const res = runOneFuzzCase(
+      mod,
+      exportName,
+      funcType,
+      input,
+      limits,
+      covHooks,
+      wasiCfg,
+      options.oracle ?? null,
+      options.crashOnExhaustion === true,
+    );
     totalCases += 1;
 
     if (res.kind === "refusal") {
@@ -636,7 +720,10 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
 
     // Trapped!
     bumpOutcome("trapped");
-    const key = res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
+    const isOracleViolation = res.detail.startsWith("oracle-");
+    const key = isOracleViolation
+      ? "oracle:" + res.detail
+      : res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
     const existing = faults.get(key);
     if (existing !== undefined) {
       existing.occurrences += 1;
@@ -653,9 +740,22 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       const shrunk = shrinkInput(
         input,
         (candidate) => {
-          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits, null, wasiCfg);
+          const probeRes = runOneFuzzCase(
+            mod,
+            exportName,
+            funcType,
+            candidate,
+            limits,
+            null,
+            wasiCfg,
+            options.oracle ?? null,
+            options.crashOnExhaustion === true,
+          );
+          if (probeRes.kind !== "trapped") return false;
+          if (isOracleViolation) {
+            return probeRes.detail === res.detail;
+          }
           return (
-            probeRes.kind === "trapped" &&
             probeRes.trap === res.trap &&
             probeRes.funcIndex === res.funcIndex &&
             probeRes.byteOffset === res.byteOffset

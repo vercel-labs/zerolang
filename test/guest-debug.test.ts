@@ -110,13 +110,13 @@ test("P3.2 security audit: native/guest-debug.c includes OS headers, enforces pr
   assert.ok(src.includes("static int g_allow_multithread = 0;"), "multithread admission must default to off");
   assert.ok(src.includes("if (!g_allow_multithread) return 0;"), "clone admission must consult the multithread gate on every call");
   assert.ok(
-    src.includes("if (!g_allow_multithread || args_size < 64 || args_size > 128) return 0;"),
-    "clone3 argument sizes must be bounded and gated on the multithread opt-in",
+    src.includes("SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)") && src.includes("if (nr == SYS_clone3)"),
+    "clone3 must be turned into -ENOSYS in kernel BPF (zero user-memory TOCTOU) and denied in ptrace fallback",
   );
-  assert.ok(src.includes("MAX_DBG_DYN_THREADS"), "thread bookkeeping must be capped");
+  assert.ok(src.includes("MAX_DBG_DYN_THREADS") && src.includes("MAX_DBG_DYN_TOTAL_CLONES"), "thread bookkeeping must be capped");
   assert.ok(
-    src.includes("CLONE_NEWUSER") && src.includes("CLONE_PTRACE") && src.includes("CLONE_UNTRACED") && src.includes("CLONE_VFORK"),
-    "opt-in clone must refuse namespace, ptrace and vfork flags",
+    src.includes("(flags & ~allowed) != 0"),
+    "opt-in clone must enforce a strict positive flag allowlist (refusing namespace, ptrace, vfork, and exit-signal flags)",
   );
   const runtimeLibcListStart = src.indexOf("static const char *const RUNTIME_LIBC_DEBUG_SYSCALLS[] = {");
   assert.ok(runtimeLibcListStart > 0, "runtime-libc syscall list must exist");

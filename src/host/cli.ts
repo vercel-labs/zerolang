@@ -1301,6 +1301,7 @@ export type ElfOptions = {
   watchpoints: Watchpoint[];
   /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
   elfMode: ElfMode;
+  guardHeap: boolean;
   /** Opt-in upper bound on non-executable zero-filled BSS segment size (`--max-bss-bytes`). */
   maxBssBytes?: number;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
@@ -1352,6 +1353,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     breakOffsets: [],
     watchpoints: [],
     elfMode: "strict",
+    guardHeap: false,
     maxVirtualBytes: 0,
     allowAdvisoryRss: false,
     cgroupRoot: "",
@@ -1375,6 +1377,10 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--guard-heap") {
+      options.guardHeap = true;
       continue;
     }
     if (flag === "--allow-advisory-rss") {
@@ -1746,9 +1752,22 @@ function runElfCommand(args: readonly string[]): number {
     }
   }
 
+  if (options.guardHeap && options.elfMode !== "dynamic-pie") {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "usage",
+        detail: "--guard-heap requires --elf-mode dynamic-pie",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+
   const reply = runElf({
     elf: options.elf as Uint8Array,
     elfMode: options.elfMode === "static-pie" || options.elfMode === "dynamic-pie" ? options.elfMode : undefined,
+    guardHeap: options.guardHeap,
     maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
     allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
     cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
@@ -1967,6 +1986,10 @@ function wasmFuzzCommand(args: readonly string[]): number {
   const argv: string[] = [];
   let fixtureDir: string | null = null;
   let wasiTestSeed: number | null = null;
+  let crashOnExhaustion = false;
+  const assertStdoutContains: string[] = [];
+  const assertStdoutNotContains: string[] = [];
+  let assertExit: number | null = null;
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -2061,6 +2084,27 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null) return failUsage("--wasi-test-seed must be a non-negative integer");
       wasiTestSeed = n;
+    } else if (flag === "--crash-on-exhaustion") {
+      crashOnExhaustion = true;
+    } else if (flag === "--assert-stdout-contains") {
+      const v = takeVal();
+      if (v === null || v.length === 0 || v.length > 256) {
+        return failUsage("--assert-stdout-contains must be 1..256 bytes");
+      }
+      if (assertStdoutContains.length >= 16) return failUsage("at most 16 --assert-stdout-contains flags allowed");
+      assertStdoutContains.push(v);
+    } else if (flag === "--assert-stdout-not-contains") {
+      const v = takeVal();
+      if (v === null || v.length === 0 || v.length > 256) {
+        return failUsage("--assert-stdout-not-contains must be 1..256 bytes");
+      }
+      if (assertStdoutNotContains.length >= 16) return failUsage("at most 16 --assert-stdout-not-contains flags allowed");
+      assertStdoutNotContains.push(v);
+    } else if (flag === "--assert-exit") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0 || n > 255) return failUsage("--assert-exit must be an integer between 0 and 255");
+      assertExit = n;
     } else {
       return failUsage("unknown flag " + flag);
     }
@@ -2136,6 +2180,11 @@ function wasmFuzzCommand(args: readonly string[]): number {
     argv: argv.length > 0 ? argv : undefined,
     fixtureDir,
     wasiTestSeed,
+    crashOnExhaustion,
+    oracle:
+      assertStdoutContains.length > 0 || assertStdoutNotContains.length > 0 || assertExit !== null
+        ? { assertStdoutContains, assertStdoutNotContains, assertExit }
+        : null,
   });
   if (result.kind === "refusal") {
     const refusal: { ok: boolean; code: string; message: string; line?: number } = {
@@ -2660,6 +2709,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   };
   let elfPath: string | null = null;
   let seedPath: string | null = null;
+  let explicitAllowSyscalls = false;
 
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -2678,6 +2728,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--guard-heap") {
+      options.guardHeap = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -2713,6 +2767,36 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+      explicitAllowSyscalls = true;
+    } else if (flag === "--assert-stdout-contains") {
+      if (value.length === 0 || value.length > 256) {
+        return fuzzUsage("--assert-stdout-contains must be 1..256 bytes");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      const list = options.oracle.assertStdoutContains as string[];
+      if (list.length >= 16) return fuzzUsage("at most 16 --assert-stdout-contains flags allowed");
+      list.push(value);
+    } else if (flag === "--assert-stdout-not-contains") {
+      if (value.length === 0 || value.length > 256) {
+        return fuzzUsage("--assert-stdout-not-contains must be 1..256 bytes");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      const list = options.oracle.assertStdoutNotContains as string[];
+      if (list.length >= 16) return fuzzUsage("at most 16 --assert-stdout-not-contains flags allowed");
+      list.push(value);
+    } else if (flag === "--assert-exit") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 0 || count > 255) {
+        return fuzzUsage("--assert-exit must be an integer between 0 and 255");
+      }
+      if (options.oracle === undefined || options.oracle === null) {
+        options.oracle = { assertStdoutContains: [], assertStdoutNotContains: [], assertExit: null };
+      }
+      options.oracle.assertExit = count;
     } else if (flag === "--elf-mode") {
       if (value !== "strict" && value !== "static-pie" && value !== "dynamic-pie") {
         return fuzzUsage("unknown --elf-mode " + value + " (expected strict, static-pie, or dynamic-pie)");
@@ -2798,6 +2882,12 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     return fuzzUnreadable("elf-unreadable", elfPath);
   }
   options.elf = elfRead.bytes;
+  if (options.elfMode === "dynamic-pie" && !explicitAllowSyscalls) {
+    options.allowSyscalls = "runtime-libc";
+  }
+  if (options.guardHeap === true && options.elfMode !== "dynamic-pie") {
+    return fuzzUsage("--guard-heap requires --elf-mode dynamic-pie");
+  }
   options.limits = clampLimits(options.limits);
   /* The generator must not build an input the helper would refuse. */
   if (options.maxInput > ELF_CEILING_MAX_INPUT) {

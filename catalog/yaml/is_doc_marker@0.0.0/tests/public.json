@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "marker": 0
+      }
+    },
+    {
+      "name": "two_dashes",
+      "buffers": {
+        "line": "2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "marker": 0
+      }
+    },
+    {
+      "name": "doc_start_eof",
+      "buffers": {
+        "line": "2d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "marker": 1
+      }
+    },
+    {
+      "name": "doc_start_space",
+      "buffers": {
+        "line": "2d2d2d202320646f63"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "marker": 1
+      }
+    },
+    {
+      "name": "doc_start_lf",
+      "buffers": {
+        "line": "2d2d2d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "marker": 1
+      }
+    },
+    {
+      "name": "doc_end_eof",
+      "buffers": {
+        "line": "2e2e2e"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "marker": 2
+      }
+    },
+    {
+      "name": "doc_end_crlf",
+      "buffers": {
+        "line": "2e2e2e0d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "marker": 2
+      }
+    },
+    {
+      "name": "doc_end_tab",
+      "buffers": {
+        "line": "2e2e2e09"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "marker": 2
+      }
+    },
+    {
+      "name": "four_dashes_no",
+      "buffers": {
+        "line": "2d2d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "marker": 0
+      }
+    },
+    {
+      "name": "dashes_word_no",
+      "buffers": {
+        "line": "2d2d2d666f6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "marker": 0
+      }
+    },
+    {
+      "name": "dots_word_no",
+      "buffers": {
+        "line": "2e2e2e626172"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "marker": 0
+      }
+    }
+  ]
+}

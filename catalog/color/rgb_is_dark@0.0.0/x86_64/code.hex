@@ -1,0 +1,13 @@
+; color/rgb_is_dark (linux-x86_64, zerolang-leaf-v1)
+; rdi = r (0..255), rsi = g (0..255), rdx = b (0..255) -> rax = 1 if BT.709 integer luminance < 128 (dark background), else 0
+0000: 6b c7 36          ; imul eax, edi, 54
+0003: 69 ce b7 00 00 00 ; imul ecx, esi, 183
+0009: 01 c8             ; add eax, ecx
+000b: 6b ca 13          ; imul ecx, edx, 19
+000e: 01 c8             ; add eax, ecx
+0010: 3d 00 80 00 00    ; cmp eax, 0x8000
+0015: 72 03             ; jb ret_one
+0017: 31 c0             ; xor eax, eax
+0019: c3                ; ret
+001a: b8 01 00 00 00    ; ret_one: mov eax, 1
+001f: c3                ; ret

@@ -1,0 +1,20 @@
+; diff/is_git_header (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 if [line, line + len) starts with "diff --git ", else 0
+0000: 48 83 fe 0b    ; cmp rsi, 11
+0004: 72 2c          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 64 69 66 66 ; cmp eax, 0x66666964
+000d: 75 23          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 20 2d 2d 67 ; cmp eax, 0x672d2d20
+0017: 75 19          ; jne ret0
+0019: 0f b7 47 08    ; movzx eax, word ptr [rdi + 8]
+001d: 3d 69 74 00 00 ; cmp eax, 0x7469
+0022: 75 0e          ; jne ret0
+0024: 0f b6 47 0a    ; movzx eax, byte ptr [rdi + 10]
+0028: 3c 20          ; cmp al, 0x20
+002a: 75 06          ; jne ret0
+002c: b8 01 00 00 00 ; mov eax, 1
+0031: c3             ; ret
+0032: 31 c0          ; ret0: xor eax, eax
+0034: c3             ; ret

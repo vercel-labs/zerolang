@@ -622,6 +622,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "audio/mix_add_gain_f32", code: "opcode-not-allowed" },
   { id: "phys/aabb2d_overlap_mtv", code: "capacity-overflow" },
   { id: "phys/verlet_step_2d", code: "opcode-not-allowed" },
+  { id: "regex/group_end_off", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

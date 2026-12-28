@@ -1,0 +1,44 @@
+; md/is_thematic_break (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 if CommonMark §4.1 thematic break (0..3 SP, >= 3 matching '-', '*', or '_' with only SP/HTAB and optional CR/LF), else 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; sp_loop: cmp rcx, rsi
+0005: 73 58          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20          ; cmp al, 0x20
+000d: 75 0b          ; jne chk_m
+000f: 48 ff c1       ; inc rcx
+0012: 48 83 f9 04    ; cmp rcx, 4
+0016: 73 47          ; jae ret_zero
+0018: eb e8          ; jmp sp_loop
+001a: 3c 2d          ; chk_m: cmp al, 0x2d
+001c: 74 08          ; je m_ok
+001e: 3c 2a          ; cmp al, 0x2a
+0020: 74 04          ; je m_ok
+0022: 3c 5f          ; cmp al, 0x5f
+0024: 75 39          ; jne ret_zero
+0026: 41 89 c0       ; m_ok: mov r8d, eax
+0029: 31 d2          ; xor edx, edx
+002b: 48 39 f1       ; loop: cmp rcx, rsi
+002e: 73 24          ; jae finish
+0030: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0034: 44 39 c0       ; cmp eax, r8d
+0037: 75 04          ; jne chk_ws
+0039: ff c2          ; inc edx
+003b: eb 12          ; jmp next
+003d: 3c 20          ; chk_ws: cmp al, 0x20
+003f: 74 0e          ; je next
+0041: 3c 09          ; cmp al, 0x09
+0043: 74 0a          ; je next
+0045: 3c 0a          ; cmp al, 0x0a
+0047: 74 0b          ; je finish
+0049: 3c 0d          ; cmp al, 0x0d
+004b: 74 07          ; je finish
+004d: eb 10          ; jmp ret_zero
+004f: 48 ff c1       ; next: inc rcx
+0052: eb d7          ; jmp loop
+0054: 83 fa 03       ; finish: cmp edx, 3
+0057: 72 06          ; jb ret_zero
+0059: b8 01 00 00 00 ; mov eax, 1
+005e: c3             ; ret
+005f: 31 c0          ; ret_zero: xor eax, eax
+0061: c3             ; ret

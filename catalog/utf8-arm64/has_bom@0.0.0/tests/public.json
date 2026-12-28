@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "has_bom": 0
+      }
+    },
+    {
+      "name": "short_two_bytes",
+      "buffers": {
+        "buf": "efbb"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "has_bom": 0
+      }
+    },
+    {
+      "name": "exact_bom",
+      "buffers": {
+        "buf": "efbbbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "has_bom": 1
+      }
+    },
+    {
+      "name": "bom_plus_text",
+      "buffers": {
+        "buf": "efbbbf6869"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_bom": 1
+      }
+    },
+    {
+      "name": "wrong_third_byte",
+      "buffers": {
+        "buf": "efbbbe"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "has_bom": 0
+      }
+    },
+    {
+      "name": "utf16_bom",
+      "buffers": {
+        "buf": "fffe0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "has_bom": 0
+      }
+    },
+    {
+      "name": "ascii_text",
+      "buffers": {
+        "buf": "68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "has_bom": 0
+      }
+    }
+  ]
+}

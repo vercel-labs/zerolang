@@ -153,22 +153,23 @@ test("native/guest-exec.c and src/arm64/emu/syscall.ts parity with LINUX_SYSCALL
     assert.equal(rec.guestExec, "supported", `catalog must mark guest-exec.c syscall ${name} supported`);
   }
 
-  // The opt-in stays narrow: only THREAD_EXTRAS declares clone/clone3, both default guest ceilings
-  // refuse them, and the supervisor size-checks the clone3 argument struct and every thread flag.
+  // The opt-in stays narrow: only THREAD_EXTRAS declares clone, clone3 is turned into -ENOSYS
+  // directly in kernel BPF (zero user-memory TOCTOU) and denied in ptrace, and clone enforces
+  // a strict positive flag allowlist.
   const threadExtras = extractCStringList(guestSrc, "THREAD_EXTRAS");
   assert.ok(threadExtras.includes("clone"), "runtime-libc-threads must declare clone");
-  assert.ok(threadExtras.includes("clone3"), "runtime-libc-threads must declare clone3");
+  assert.equal(threadExtras.includes("clone3"), false, "runtime-libc-threads must not allow clone3 past kernel BPF");
   for (const list of [elfStatic, extractCStringList(guestSrc, "RUNTIME_LIBC_SYSCALLS")]) {
     assert.equal(list.includes("clone"), false, "default guest ceilings must never declare clone");
     assert.equal(list.includes("clone3"), false, "default guest ceilings must never declare clone3");
   }
   assert.ok(
-    guestSrc.includes("if (!g_allow_multithread || args_size < 64 || args_size > 128) return 0;"),
-    "clone3 argument structs must be size-checked and gated on the multithread opt-in",
+    guestSrc.includes("SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)") && guestSrc.includes("if (nr == SYS_clone3)"),
+    "clone3 must be turned into -ENOSYS in kernel BPF and denied in ptrace",
   );
   assert.ok(
-    guestSrc.includes("CLONE_NEWUSER") && guestSrc.includes("CLONE_PTRACE") && guestSrc.includes("CLONE_UNTRACED") && guestSrc.includes("CLONE_VFORK"),
-    "thread clone must refuse namespace, ptrace and vfork flags",
+    guestSrc.includes("(flags & ~allowed) != 0"),
+    "thread clone must enforce a strict positive flag allowlist",
   );
   for (const entry of LINUX_SYSCALL_CATALOG) {
     if (entry.guestExec === "supported") {

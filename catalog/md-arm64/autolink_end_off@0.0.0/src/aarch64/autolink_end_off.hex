@@ -1,0 +1,53 @@
+; md-arm64/autolink_end_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte offset of closing '>' in CommonMark §6.5 URI autolink (<scheme:uri>, 2..32 char scheme), or -1
+0000: 3f 14 00 f1  ; cmp x1, #5
+0004: c3 05 00 54  ; b.lo fail
+0008: 03 00 40 39  ; ldrb w3, [x0, #0]
+000c: 7f f0 00 71  ; cmp w3, #0x3c
+0010: 61 05 00 54  ; b.ne fail
+0014: 03 04 40 39  ; ldrb w3, [x0, #1]
+0018: 63 00 1b 32  ; orr w3, w3, #0x20
+001c: 63 84 01 51  ; sub w3, w3, #0x61
+0020: 7f 64 00 71  ; cmp w3, #25
+0024: c8 04 00 54  ; b.hi fail
+0028: 42 00 80 d2  ; movz x2, #2
+002c: 5f 00 01 eb  ; s_loop: cmp x2, x1
+0030: 62 04 00 54  ; b.hs fail
+0034: 03 68 62 38  ; ldrb w3, [x0, x2]
+0038: 7f e8 00 71  ; cmp w3, #0x3a
+003c: 40 02 00 54  ; b.eq got_col
+0040: 5f 84 00 f1  ; cmp x2, #33
+0044: c2 03 00 54  ; b.hs fail
+0048: 7f ac 00 71  ; cmp w3, #0x2b
+004c: 80 01 00 54  ; b.eq s_next
+0050: 7f b4 00 71  ; cmp w3, #0x2d
+0054: 40 01 00 54  ; b.eq s_next
+0058: 7f b8 00 71  ; cmp w3, #0x2e
+005c: 00 01 00 54  ; b.eq s_next
+0060: 64 c0 00 51  ; sub w4, w3, #0x30
+0064: 9f 24 00 71  ; cmp w4, #9
+0068: a9 00 00 54  ; b.ls s_next
+006c: 63 00 1b 32  ; orr w3, w3, #0x20
+0070: 63 84 01 51  ; sub w3, w3, #0x61
+0074: 7f 64 00 71  ; cmp w3, #25
+0078: 28 02 00 54  ; b.hi fail
+007c: 42 04 00 91  ; s_next: add x2, x2, #1
+0080: eb ff ff 17  ; b s_loop
+0084: 5f 0c 00 f1  ; got_col: cmp x2, #3
+0088: a3 01 00 54  ; b.lo fail
+008c: 42 04 00 91  ; u_loop: add x2, x2, #1
+0090: 5f 00 01 eb  ; cmp x2, x1
+0094: 42 01 00 54  ; b.hs fail
+0098: 03 68 62 38  ; ldrb w3, [x0, x2]
+009c: 7f f8 00 71  ; cmp w3, #0x3e
+00a0: 20 01 00 54  ; b.eq done
+00a4: 7f 80 00 71  ; cmp w3, #0x20
+00a8: a9 00 00 54  ; b.ls fail
+00ac: 7f f0 00 71  ; cmp w3, #0x3c
+00b0: 60 00 00 54  ; b.eq fail
+00b4: 7f fc 01 71  ; cmp w3, #0x7f
+00b8: a1 fe ff 54  ; b.ne u_loop
+00bc: 00 00 80 92  ; fail: movn x0, #0
+00c0: c0 03 5f d6  ; ret
+00c4: e0 03 02 aa  ; done: mov x0, x2
+00c8: c0 03 5f d6  ; ret

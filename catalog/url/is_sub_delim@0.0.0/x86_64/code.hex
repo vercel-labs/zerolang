@@ -1,0 +1,17 @@
+; url/is_sub_delim (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 3986 §2.2 sub-delim (! $ & ' ( ) * + , ; =), else 0
+0000: 8d 47 da       ; lea eax, [rdi - 0x26]
+0003: 83 f8 06       ; cmp eax, 6
+0006: 76 17          ; jbe ret_one
+0008: 83 ff 21       ; cmp edi, 0x21
+000b: 74 12          ; je ret_one
+000d: 83 ff 24       ; cmp edi, 0x24
+0010: 74 0d          ; je ret_one
+0012: 83 ff 3b       ; cmp edi, 0x3b
+0015: 74 08          ; je ret_one
+0017: 83 ff 3d       ; cmp edi, 0x3d
+001a: 74 03          ; je ret_one
+001c: 31 c0          ; xor eax, eax
+001e: c3             ; ret
+001f: b8 01 00 00 00 ; ret_one: mov eax, 1
+0024: c3             ; ret
