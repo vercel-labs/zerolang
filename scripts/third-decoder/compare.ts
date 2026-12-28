@@ -150,6 +150,9 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
       } else if (insn.memAccess.length > 0) {
         out.push(memoryOperand(insn.memAccess[0] as MemAccess));
       }
+      if ((insn.opName === "vblendvps" || insn.opName === "vblendvpd") && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+        out.push(registerOperand(insn.ctrlReg, insn.opWidth));
+      }
     } else {
       // The r/m operand takes the place after the destination: it is the memory source of
       // a three-operand form, and the second register comes after it.

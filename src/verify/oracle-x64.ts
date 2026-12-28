@@ -1056,6 +1056,12 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 3, opcode: 0x02, pp: 1, w: 0, mnemonic: "vpblendd", layout: "vvec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0c, pp: 1, w: 0, mnemonic: "vblendps", layout: "vvec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vblendpd", layout: "vvec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4a, pp: 1, w: 0, mnemonic: "vblendvps", layout: "vvec4_is4", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4b, pp: 1, w: 0, mnemonic: "vblendvpd", layout: "vvec4_is4", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x16, pp: 1, w: 0, mnemonic: "vpextrd", layout: "vvpextr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x16, pp: 1, w: 1, mnemonic: "vpextrq", layout: "vvpextr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x22, pp: 1, w: 0, mnemonic: "vpinsrd", layout: "vvpinsr_gpr", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x22, pp: 1, w: 1, mnemonic: "vpinsrq", layout: "vvpinsr_gpr", encoding: "vex", ll: 1 },
   { map: 3, opcode: 0x08, pp: 1, w: 0, mnemonic: "vroundps", layout: "vvec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x09, pp: 1, w: 0, mnemonic: "vroundpd", layout: "vvec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0a, pp: 1, w: 0, mnemonic: "vroundss", layout: "vvec3imm_s4", encoding: "vex", ll: 1 },
@@ -1720,6 +1726,40 @@ function decodeVectorOracle(
     if (eff.ok === false) return eff;
     const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
+  }
+
+  if (layout === "vvpextr_gpr") {
+    const gprBytes = st.w ? 8 : 4;
+    const eff = effective(cur, p, gprBytes, false, 0);
+    if (eff.ok === false) return eff;
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
+    const src = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), 1);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated imm8");
+    return finish(cur, offset, form.mnemonic, eff.value.text + "," + src + "," + hexNum(imm));
+  }
+
+  if (layout === "vvpinsr_gpr") {
+    const gprBytes = st.w ? 8 : 4;
+    const eff = effective(cur, p, gprBytes, false, 0);
+    if (eff.ok === false) return eff;
+    const dst = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), 1);
+    const src1 = vecName(st.vvvv, 1);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated imm8");
+    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+  }
+
+  if (layout === "vvec4_is4") {
+    const memSize = st.ll === 2 ? 32 : 16;
+    const eff = effective(cur, p, memSize, true, st.ll);
+    if (eff.ok === false) return eff;
+    const dst = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const src1 = vecName(st.vvvv, st.ll);
+    const imm = readImm(cur, 1, false);
+    if (imm === null) return fail(cur, offset, "truncated is4 byte");
+    const ctrl = vecName((imm >> 4) & 0xf, st.ll);
+    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + "," + ctrl);
   }
 
   if (layout === "vextract") {

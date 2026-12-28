@@ -1078,6 +1078,10 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0x59, pp: 1, w: 0, mnemonic: "vpbroadcastq", opClass: "avx_broadcast", layout: "bcast64", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti128", opClass: "avx_broadcast", layout: "bcast128", encoding: "vex", ll: 256 },
   { map: 3, opcode: 0x39, pp: 1, w: 0, mnemonic: "vextracti128", opClass: "avx_extract", layout: "extract", encoding: "vex", ll: 256 },
+  { map: 3, opcode: 0x16, pp: 1, w: 0, mnemonic: "vpextrd", opClass: "avx_extract", layout: "vpextr_gpr", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x16, pp: 1, w: 1, mnemonic: "vpextrq", opClass: "avx_extract", layout: "vpextr_gpr", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x22, pp: 1, w: 0, mnemonic: "vpinsrd", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x22, pp: 1, w: 1, mnemonic: "vpinsrq", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", opClass: "avx_vzero", layout: "vzero", encoding: "vex", ll: 128 },
   // AVX / AVX2 floating-point, scalar, shuffle, broadcast, and FMA3 forms (VEX-encoded; refused by integer profiles).
   { map: 1, opcode: 0x10, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
@@ -1180,6 +1184,8 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x02, pp: 1, w: 0, mnemonic: "vpblendd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0c, pp: 1, w: 0, mnemonic: "vblendps", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0d, pp: 1, w: 0, mnemonic: "vblendpd", opClass: "avx_fp", layout: "vec3imm", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4a, pp: 1, w: 0, mnemonic: "vblendvps", opClass: "avx_fp", layout: "vec4_is4", encoding: "vex", ll: 0 },
+  { map: 3, opcode: 0x4b, pp: 1, w: 0, mnemonic: "vblendvpd", opClass: "avx_fp", layout: "vec4_is4", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x08, pp: 1, w: 0, mnemonic: "vroundps", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x09, pp: 1, w: 0, mnemonic: "vroundpd", opClass: "avx_fp", layout: "vec2imm", encoding: "vex", ll: 0 },
   { map: 3, opcode: 0x0a, pp: 1, w: 0, mnemonic: "vroundss", opClass: "avx_fp", layout: "vec3imm_s4", encoding: "vex", ll: 128 },
@@ -2213,6 +2219,92 @@ function decodeVectorLayout(
       srcWidth: 128,
       readsRegs: [src1, src2],
       writesRegs: [dst],
+    });
+  }
+
+  if (layout === "vpextr_gpr") {
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
+    const gprBits: 32 | 64 = st.w ? 64 : 32;
+    const memBytes = gprBits === 64 ? 8 : 4;
+    const op0r = readModRM(cur, p, memBytes, "write");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    const src = xmmName(op0.reg);
+    const dst = op0.mod === 3 ? regName(op0.rm, gprBits, true) : null;
+    const reads = [src];
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src,
+      opWidth: gprBits,
+      srcWidth: 128,
+      immediate: imm,
+      readsRegs: reads,
+      writesRegs: dst === null ? [] : [normalizeReg(dst)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vpinsr_gpr") {
+    const gprBits: 32 | 64 = st.w ? 64 : 32;
+    const memBytes = gprBits === 64 ? 8 : 4;
+    const op0r = readModRM(cur, p, memBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    const dst = xmmName(op0.reg);
+    const src1 = xmmName(st.vvvv);
+    const src2 = op0.mod === 3 ? regName(op0.rm, gprBits, true) : null;
+    const reads = [src1];
+    if (src2 !== null) reads.push(normalizeReg(src2));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      opWidth: 128,
+      srcWidth: gprBits,
+      immediate: imm,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (layout === "vec4_is4") {
+    const vecWidth: 128 | 256 = st.ll === 256 ? 256 : 128;
+    const memBytes = vecWidth / 8;
+    const op0r = readModRM(cur, p, memBytes, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    const dst = vectorName(op0.reg, vecWidth);
+    const src1 = vectorName(st.vvvv, vecWidth);
+    const src2 = op0.mod === 3 ? vectorName(op0.rm, vecWidth) : null;
+    const ctrl = vectorName((imm >> 4) & 0xf, vecWidth);
+    const reads = [src1];
+    if (src2 !== null) reads.push(src2);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    reads.push(ctrl);
+    return readableInsn(offset, cur, opClass, {
+      opName: name,
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      ctrlReg: ctrl,
+      opWidth: vecWidth,
+      srcWidth: vecWidth,
+      readsRegs: reads,
+      writesRegs: [dst],
+      memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
 
@@ -5010,16 +5102,20 @@ export function decodeOneX64(bytes: readonly number[], offset: number = 0): Deco
     return failure("undecodable", offset, bytes, "zero-length instruction");
   }
   if ((bytes[offset] as number) === 0x66) {
-    // The 66 prefix matters only where the operand size follows it, or where it is a
-    // mandatory SSE2 opcode selector.
-    const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
-    if (!shapeHere.widen && !shapeHere.mandatory66) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        "a 66 prefix is not allowed on this instruction",
-      );
+    // Exact 2-byte `66 90` (data16 nop, no other prefix) is a canonical x86-64 alignment nop.
+    const is66Nop = insn.length === 2 && insn.opClass === "nop" && (bytes[offset + 1] as number) === 0x90;
+    if (!is66Nop) {
+      // The 66 prefix matters only where the operand size follows it, or where it is a
+      // mandatory SSE2 opcode selector.
+      const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
+      if (!shapeHere.widen && !shapeHere.mandatory66) {
+        return failure(
+          "opcode-not-allowed",
+          offset,
+          bytes,
+          "a 66 prefix is not allowed on this instruction",
+        );
+      }
     }
   }
   const rexProblem = rexPrefixProblem(bytes, offset);
