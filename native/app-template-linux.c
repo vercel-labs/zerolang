@@ -76,8 +76,12 @@
 #define ZL_STATE_OCCLUDED       (1U << 5)
 #define ZL_STATE_OVERFLOW       (1U << 6)
 
-#define ZL_PRESENT_WAIT_VSYNC   (1U << 0)
-#define ZL_PRESENT_ALL_MASK     0x1fU
+#define ZL_PRESENT_WAIT_VSYNC    (1U << 0)
+#define ZL_PRESENT_SCALE_INTEGER (1U << 1)
+#define ZL_PRESENT_SCALE_NEAREST (1U << 2)
+#define ZL_PRESENT_SCALE_LINEAR  (1U << 3)
+#define ZL_PRESENT_NONBLOCKING   (1U << 4)
+#define ZL_PRESENT_ALL_MASK      0x1fU
 
 #define ZL_INPUT_KEY_DOWN       1U
 #define ZL_INPUT_KEY_UP         2U
@@ -196,9 +200,18 @@ typedef void ZL_XDisplay;
 typedef unsigned long ZL_XID;
 typedef ZL_XID ZL_XWindow;
 typedef ZL_XID ZL_XAtom;
+typedef ZL_XID ZL_XCursor;
+typedef ZL_XID ZL_XPixmap;
 typedef unsigned long ZL_XKeySym;
 typedef void *ZL_XGC;
 typedef void *ZL_XVisual;
+
+typedef struct {
+    unsigned long pixel;
+    unsigned short red, green, blue;
+    char flags;
+    char pad;
+} ZL_XColor;
 
 typedef struct {
     int width, height;
@@ -305,6 +318,16 @@ typedef struct {
     ZL_XKeySym (*XLookupKeysym)(ZL_XKeyOrButtonEvent *, int);
     ZL_XImage *(*XCreateImage)(ZL_XDisplay *, ZL_XVisual, unsigned int, int, int, char *, unsigned int, unsigned int, int, int);
     int (*XPutImage)(ZL_XDisplay *, ZL_XWindow, ZL_XGC, ZL_XImage *, int, int, int, int, unsigned int, unsigned int);
+    int (*XGrabPointer)(ZL_XDisplay *, ZL_XWindow, int, unsigned int, int, int, ZL_XWindow, ZL_XCursor, unsigned long);
+    int (*XUngrabPointer)(ZL_XDisplay *, unsigned long);
+    int (*XWarpPointer)(ZL_XDisplay *, ZL_XWindow, ZL_XWindow, int, int, unsigned int, unsigned int, int, int);
+    ZL_XCursor (*XCreateFontCursor)(ZL_XDisplay *, unsigned int);
+    int (*XDefineCursor)(ZL_XDisplay *, ZL_XWindow, ZL_XCursor);
+    int (*XUndefineCursor)(ZL_XDisplay *, ZL_XWindow);
+    int (*XFreeCursor)(ZL_XDisplay *, ZL_XCursor);
+    ZL_XPixmap (*XCreateBitmapFromData)(ZL_XDisplay *, ZL_XID, const char *, unsigned int, unsigned int);
+    ZL_XCursor (*XCreatePixmapCursor)(ZL_XDisplay *, ZL_XPixmap, ZL_XPixmap, ZL_XColor *, ZL_XColor *, unsigned int, unsigned int);
+    int (*XFreePixmap)(ZL_XDisplay *, ZL_XPixmap);
 } ZL_X11Api;
 
 /* Standard X11 event type & mask constants. */
@@ -471,6 +494,10 @@ static ZL_XWindow g_x_win = 0;
 static ZL_XAtom g_x_wm_delete = 0;
 static ZL_XAtom g_x_net_wm_state = 0;
 static ZL_XAtom g_x_net_wm_fullscreen = 0;
+static ZL_XCursor g_x_cursor = 0;
+static ZL_XCursor g_x_blank_cursor = 0;
+static int g_cursor_locked = 0;
+static uint32_t g_cursor_shape = 0;
 static int g_win_open = 0;
 static int g_audio_open = 0;
 static uint32_t g_win_logical_w = 0, g_win_logical_h = 0;
@@ -487,7 +514,7 @@ static ZLInputEvent g_input_ring[ZL_INPUT_CAP];
 static uint32_t g_input_head = 0, g_input_count = 0;
 static int g_input_queued = 0;
 static uint8_t *g_stage_pixels = NULL;
-static uint32_t g_stage_w = 0, g_stage_h = 0, g_stage_stride = 0;
+static uint32_t g_stage_w = 0, g_stage_h = 0, g_stage_stride = 0, g_stage_flags = 0;
 static size_t   g_stage_cap = 0;
 
 static int range_within(uint64_t addr, uint64_t len, uint64_t base, uint64_t size) {
@@ -722,9 +749,78 @@ static int load_x11_api(void) {
     ZL_XSYM(XLookupKeysym);
     ZL_XSYM(XCreateImage);
     ZL_XSYM(XPutImage);
+    ZL_XSYM(XGrabPointer);
+    ZL_XSYM(XUngrabPointer);
+    ZL_XSYM(XWarpPointer);
+    ZL_XSYM(XCreateFontCursor);
+    ZL_XSYM(XDefineCursor);
+    ZL_XSYM(XUndefineCursor);
+    ZL_XSYM(XFreeCursor);
+    ZL_XSYM(XCreateBitmapFromData);
+    ZL_XSYM(XCreatePixmapCursor);
+    ZL_XSYM(XFreePixmap);
 #undef ZL_XSYM
     g_x11.lib = lib;
     return 1;
+}
+
+static ZL_XCursor x11_ensure_blank_cursor(void) {
+    if (!g_x_dpy || !g_x_win) return 0;
+    if (g_x_blank_cursor) return g_x_blank_cursor;
+    static const char zero_bits[1] = { 0 };
+    ZL_XPixmap pm = g_x11.XCreateBitmapFromData(g_x_dpy, g_x_win, zero_bits, 1U, 1U);
+    if (!pm) return 0;
+    ZL_XColor black;
+    memset(&black, 0, sizeof(black));
+    g_x_blank_cursor = g_x11.XCreatePixmapCursor(g_x_dpy, pm, pm, &black, &black, 0U, 0U);
+    g_x11.XFreePixmap(g_x_dpy, pm);
+    return g_x_blank_cursor;
+}
+
+static void x11_apply_cursor_shape(uint32_t shape) {
+    g_cursor_shape = shape;
+    if (!g_x_dpy || !g_x_win) return;
+    if (g_x_cursor) {
+        g_x11.XFreeCursor(g_x_dpy, g_x_cursor);
+        g_x_cursor = 0;
+    }
+    if (shape == 0U) {
+        g_x11.XUndefineCursor(g_x_dpy, g_x_win);
+    } else if (shape == 4U) {
+        ZL_XCursor blank = x11_ensure_blank_cursor();
+        if (blank) g_x11.XDefineCursor(g_x_dpy, g_x_win, blank);
+    } else {
+        /* Standard X11 cursorfont glyphs: I-beam=152, hand2=60, crosshair=34. */
+        unsigned int glyph = (shape == 1U) ? 152U : (shape == 2U) ? 60U : 34U;
+        g_x_cursor = g_x11.XCreateFontCursor(g_x_dpy, glyph);
+        if (g_x_cursor) g_x11.XDefineCursor(g_x_dpy, g_x_win, g_x_cursor);
+    }
+    g_x11.XFlush(g_x_dpy);
+}
+
+static int x11_apply_cursor_lock(int enable) {
+    if (!g_x_dpy || !g_x_win) {
+        g_cursor_locked = enable ? 1 : 0;
+        return 0;
+    }
+    if (enable) {
+        ZL_XCursor blank = x11_ensure_blank_cursor();
+        unsigned int mask = (unsigned int)(ZL_X_ButtonPressMask | ZL_X_ButtonReleaseMask | ZL_X_PointerMotionMask);
+        int rc = g_x11.XGrabPointer(g_x_dpy, g_x_win, 1, mask, 1 /* GrabModeAsync */, 1,
+                                    g_x_win, blank, 0UL /* CurrentTime */);
+        if (rc != 0 /* GrabSuccess */) return -EBUSY;
+        g_cursor_locked = 1;
+        g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U,
+                           (int)(g_win_fb_w / 2U), (int)(g_win_fb_h / 2U));
+        g_x11.XFlush(g_x_dpy);
+        return 0;
+    } else {
+        g_cursor_locked = 0;
+        g_x11.XUngrabPointer(g_x_dpy, 0UL);
+        x11_apply_cursor_shape(g_cursor_shape);
+        g_x11.XFlush(g_x_dpy);
+        return 0;
+    }
 }
 
 static void x11_send_fullscreen(int enable) {
@@ -748,23 +844,107 @@ static void x11_blit_staged(void) {
     if (!g_x_dpy || !g_x_win || !g_stage_pixels || g_stage_w == 0 || g_stage_h == 0) return;
     int depth = g_x11.XDefaultDepth(g_x_dpy, g_x_screen);
     if (depth < 24) return;
-    /* XDestroyImage frees `data`, so allocate a scratch copy for XCreateImage. */
-    size_t sz = (size_t)g_stage_stride * (size_t)g_stage_h;
-    char *copy = (char *)malloc(sz);
-    if (!copy) return;
-    memcpy(copy, g_stage_pixels, sz);
-    ZL_XImage *img = g_x11.XCreateImage(
-        g_x_dpy, g_x11.XDefaultVisual(g_x_dpy, g_x_screen), (unsigned int)depth,
-        2 /* ZPixmap */, 0, copy, g_stage_w, g_stage_h, 32, (int)g_stage_stride);
-    if (!img) {
-        free(copy);
+
+    uint32_t out_w = g_win_fb_w > 0 ? g_win_fb_w : g_stage_w;
+    uint32_t out_h = g_win_fb_h > 0 ? g_win_fb_h : g_stage_h;
+    int want_int = (g_stage_flags & ZL_PRESENT_SCALE_INTEGER) != 0;
+    int want_near = (g_stage_flags & ZL_PRESENT_SCALE_NEAREST) != 0;
+    int want_lin = (g_stage_flags & ZL_PRESENT_SCALE_LINEAR) != 0;
+
+    if (!want_int && !want_near && !want_lin) {
+        size_t sz = (size_t)g_stage_stride * (size_t)g_stage_h;
+        char *copy = (char *)malloc(sz);
+        if (!copy) return;
+        memcpy(copy, g_stage_pixels, sz);
+        ZL_XImage *img = g_x11.XCreateImage(
+            g_x_dpy, g_x11.XDefaultVisual(g_x_dpy, g_x_screen), (unsigned int)depth,
+            2 /* ZPixmap */, 0, copy, g_stage_w, g_stage_h, 32, (int)g_stage_stride);
+        if (!img) { free(copy); return; }
+        g_x11.XPutImage(g_x_dpy, g_x_win, g_x11.XDefaultGC(g_x_dpy, g_x_screen), img,
+                        0, 0, 0, 0, g_stage_w, g_stage_h);
+        g_x11.XFlush(g_x_dpy);
+        if (img->f.destroy_image) img->f.destroy_image(img);
+        else free(copy);
         return;
     }
+
+    uint64_t out_bytes = (uint64_t)out_w * (uint64_t)out_h * 4ULL;
+    if (out_bytes == 0 || out_bytes > ZL_MAX_FB_BYTES) return;
+    uint8_t *dst = (uint8_t *)malloc((size_t)out_bytes);
+    if (!dst) return;
+    /* Fill letterbox border with dark #14161b BGRX. */
+    for (uint64_t p = 0; p < (uint64_t)out_w * (uint64_t)out_h; p++) {
+        dst[p * 4 + 0] = 0x1bU;
+        dst[p * 4 + 1] = 0x16U;
+        dst[p * 4 + 2] = 0x14U;
+        dst[p * 4 + 3] = 0xffU;
+    }
+
+    uint32_t dst_w = out_w;
+    uint32_t dst_h = out_h;
+    uint32_t off_x = 0;
+    uint32_t off_y = 0;
+    if (want_int) {
+        uint32_t kx = out_w / g_stage_w;
+        uint32_t ky = out_h / g_stage_h;
+        uint32_t k = kx < ky ? kx : ky;
+        if (k >= 1U) {
+            dst_w = g_stage_w * k;
+            dst_h = g_stage_h * k;
+            off_x = (out_w - dst_w) / 2U;
+            off_y = (out_h - dst_h) / 2U;
+        }
+    }
+
+    if (want_lin && !want_int && !want_near) {
+        /* Bilinear BGRA8 resample (`SCALE_LINEAR`). */
+        for (uint32_t y = 0; y < dst_h; y++) {
+            uint64_t sy_fp = ((uint64_t)y * (uint64_t)(g_stage_h > 1U ? g_stage_h - 1U : 0U) << 16) /
+                             (uint64_t)(dst_h > 1U ? dst_h - 1U : 1U);
+            uint32_t y0 = (uint32_t)(sy_fp >> 16);
+            uint32_t y1 = y0 + 1U < g_stage_h ? y0 + 1U : y0;
+            uint32_t fy = (uint32_t)(sy_fp & 0xffffU);
+            uint32_t iy = 65536U - fy;
+            const uint8_t *row0 = g_stage_pixels + (size_t)y0 * g_stage_stride;
+            const uint8_t *row1 = g_stage_pixels + (size_t)y1 * g_stage_stride;
+            uint8_t *drow = dst + ((size_t)(off_y + y) * out_w + off_x) * 4U;
+            for (uint32_t x = 0; x < dst_w; x++) {
+                uint64_t sx_fp = ((uint64_t)x * (uint64_t)(g_stage_w > 1U ? g_stage_w - 1U : 0U) << 16) /
+                                 (uint64_t)(dst_w > 1U ? dst_w - 1U : 1U);
+                uint32_t x0 = (uint32_t)(sx_fp >> 16);
+                uint32_t x1 = x0 + 1U < g_stage_w ? x0 + 1U : x0;
+                uint32_t fx = (uint32_t)(sx_fp & 0xffffU);
+                uint32_t ix = 65536U - fx;
+                for (uint32_t c = 0; c < 3U; c++) {
+                    uint64_t top = (uint64_t)row0[x0 * 4U + c] * ix + (uint64_t)row0[x1 * 4U + c] * fx;
+                    uint64_t bot = (uint64_t)row1[x0 * 4U + c] * ix + (uint64_t)row1[x1 * 4U + c] * fx;
+                    drow[x * 4U + c] = (uint8_t)((top * iy + bot * fy + (1ULL << 31)) >> 32);
+                }
+                drow[x * 4U + 3U] = 0xffU;
+            }
+        }
+    } else {
+        /* Exact nearest-neighbor / integer-multiple resample (`SCALE_INTEGER` / `SCALE_NEAREST`). */
+        for (uint32_t y = 0; y < dst_h; y++) {
+            uint32_t sy = (uint32_t)(((uint64_t)y * g_stage_h) / dst_h);
+            const uint8_t *srow = g_stage_pixels + (size_t)sy * g_stage_stride;
+            uint8_t *drow = dst + ((size_t)(off_y + y) * out_w + off_x) * 4U;
+            for (uint32_t x = 0; x < dst_w; x++) {
+                uint32_t sx = (uint32_t)(((uint64_t)x * g_stage_w) / dst_w);
+                memcpy(drow + x * 4U, srow + sx * 4U, 4U);
+            }
+        }
+    }
+
+    ZL_XImage *img = g_x11.XCreateImage(
+        g_x_dpy, g_x11.XDefaultVisual(g_x_dpy, g_x_screen), (unsigned int)depth,
+        2 /* ZPixmap */, 0, (char *)dst, out_w, out_h, 32, (int)(out_w * 4U));
+    if (!img) { free(dst); return; }
     g_x11.XPutImage(g_x_dpy, g_x_win, g_x11.XDefaultGC(g_x_dpy, g_x_screen), img,
-                    0, 0, 0, 0, g_stage_w, g_stage_h);
+                    0, 0, 0, 0, out_w, out_h);
     g_x11.XFlush(g_x_dpy);
     if (img->f.destroy_image) img->f.destroy_image(img);
-    else free(copy);
+    else free(dst);
 }
 
 static void pump_x11_events(void) {
@@ -797,11 +977,25 @@ static void pump_x11_events(void) {
         case ZL_X_FocusOut:
             g_win_state_flags &= ~ZL_STATE_FOCUSED;
             memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
+            if (g_cursor_locked) x11_apply_cursor_lock(0);
             push_input(ZL_INPUT_WIN_FOCUS, 0U, 0U, NULL, 0U);
             break;
         case ZL_X_MotionNotify: {
-            int32_t xy[2] = { ev.xmotion.x, ev.xmotion.y };
-            push_input(ZL_INPUT_MOUSE_MOVE, x11_state_to_mods(ev.xmotion.state), 0U, xy, sizeof(xy));
+            if (g_cursor_locked) {
+                int cx = (int)(g_win_fb_w / 2U);
+                int cy = (int)(g_win_fb_h / 2U);
+                int32_t dx = ev.xmotion.x - cx;
+                int32_t dy = ev.xmotion.y - cy;
+                if (dx != 0 || dy != 0) {
+                    int32_t dxy[2] = { dx, dy };
+                    push_input(ZL_INPUT_MOUSE_MOVE_REL, x11_state_to_mods(ev.xmotion.state), 0U, dxy, sizeof(dxy));
+                    g_x11.XWarpPointer(g_x_dpy, 0UL, g_x_win, 0, 0, 0U, 0U, cx, cy);
+                    g_x11.XFlush(g_x_dpy);
+                }
+            } else {
+                int32_t xy[2] = { ev.xmotion.x, ev.xmotion.y };
+                push_input(ZL_INPUT_MOUSE_MOVE, x11_state_to_mods(ev.xmotion.state), 0U, xy, sizeof(xy));
+            }
             break;
         }
         case ZL_X_ButtonPress:
@@ -880,15 +1074,22 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
     }
     close(pfd[1]);
     size_t got = 0;
-    while (got < 511U) {
-        ssize_t n = read(pfd[0], out_path + got, 511U - got);
+    int truncated = 0;
+    while (got < 512U) {
+        ssize_t n = read(pfd[0], out_path + got, 512U - got);
         if (n <= 0) break;
         got += (size_t)n;
+    }
+    if (got >= 512U) {
+        char extra = 0;
+        if (read(pfd[0], &extra, 1) > 0 || out_path[511] != '\n') truncated = 1;
+        got = 511U;
     }
     close(pfd[0]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || got == 0) return -ECANCELED;
+    if (truncated) return -ENAMETOOLONG;
     while (got > 0 && (out_path[got - 1] == '\n' || out_path[got - 1] == '\r')) got--;
     out_path[got] = '\0';
     if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL) return -ECANCELED;
@@ -1077,10 +1278,15 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         ZLHandle *s = resolve_handle(a0, ZL_HTAG_WINDOW);
         if (!s) return -EBADF;
         if (g_x_dpy) {
+            if (g_cursor_locked) { g_x11.XUngrabPointer(g_x_dpy, 0UL); g_cursor_locked = 0; }
+            if (g_x_cursor) { g_x11.XFreeCursor(g_x_dpy, g_x_cursor); g_x_cursor = 0; }
+            if (g_x_blank_cursor) { g_x11.XFreeCursor(g_x_dpy, g_x_blank_cursor); g_x_blank_cursor = 0; }
             if (g_x_win) { g_x11.XDestroyWindow(g_x_dpy, g_x_win); g_x_win = 0; }
             g_x11.XCloseDisplay(g_x_dpy);
             g_x_dpy = NULL;
         }
+        g_cursor_locked = 0;
+        g_cursor_shape = 0;
         g_win_open = 0;
         retire_handle_slot(s);
         return 0;
@@ -1133,8 +1339,22 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         g_stage_w = d.w;
         g_stage_h = d.h;
         g_stage_stride = d.stride;
+        g_stage_flags = d.flags;
         uint32_t sid = ++g_win_submitted_id;
         x11_blit_staged();
+        if ((d.flags & ZL_PRESENT_WAIT_VSYNC) && !(d.flags & ZL_PRESENT_NONBLOCKING) && g_win_last_present_ns > 0) {
+            uint64_t vblank_ns = g_win_refresh_mhz > 0 ? (1000000000000ULL / g_win_refresh_mhz) : 16666667ULL;
+            if (vblank_ns <= UINT64_MAX - g_win_last_present_ns) {
+                uint64_t next_vblank = g_win_last_present_ns + vblank_ns;
+                uint64_t now = mono_ns();
+                if (now < next_vblank) {
+                    struct timespec ts;
+                    ts.tv_sec = (time_t)(next_vblank / 1000000000ULL);
+                    ts.tv_nsec = (long)(next_vblank % 1000000000ULL);
+                    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+                }
+            }
+        }
         g_win_presented_id = sid;
         g_win_last_present_ns = mono_ns();
         pump_x11_events();
@@ -1164,11 +1384,16 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         else if (a1 == 4ULL) bit = ZL_SUBOP_CLOSE_ACK;
         else return -EINVAL;
         if ((g_sub_op_mask & bit) == 0) return -EPERM;
-        if (a1 == 2ULL) {
+        if (a1 == 1ULL) {
+            if (a2 > 4ULL) return -EINVAL;
+            x11_apply_cursor_shape((uint32_t)a2);
+        } else if (a1 == 2ULL) {
             int on = (a2 != 0);
             if (on) g_win_state_flags |= ZL_STATE_FULLSCREEN;
             else g_win_state_flags &= ~ZL_STATE_FULLSCREEN;
             x11_send_fullscreen(on);
+        } else if (a1 == 3ULL) {
+            return x11_apply_cursor_lock(a2 != 0);
         } else if (a1 == 4ULL) {
             g_win_state_flags &= ~ZL_STATE_CLOSE_REQ;
         }
@@ -1312,8 +1537,15 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         int drc = run_brokered_dialog(slot == 46, chosen);
         if (drc < 0) return drc;
         if (slot == 45) {
-            int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
             if (fd < 0) return -errno;
+            struct stat st;
+            if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+                close(fd);
+                return -EINVAL;
+            }
+            int fl = fcntl(fd, F_GETFL);
+            if (fl >= 0) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
             ZLHandle *s = NULL;
             int64_t h = alloc_handle(ZL_HTAG_FD, &s);
             if (h < 0) { close(fd); return h; }

@@ -436,6 +436,10 @@ test("native/app-template-linux.c implements interactive host-abi-app-v1 GUI run
   assert.ok(srcText.includes("x11_keysym_to_hid"), "must translate X11 KeySyms to USB HID Usage Page 0x07");
   assert.ok(srcText.includes("memset(g_key_bitmap, 0, sizeof(g_key_bitmap));"), "must clear held keys on FocusOut");
   assert.ok(srcText.includes("x11_send_fullscreen"), "must apply _NET_WM_STATE_FULLSCREEN on create and set_mode");
+  assert.ok(srcText.includes("x11_apply_cursor_shape"), "must implement CURSOR_SHAPE in slot 38");
+  assert.ok(srcText.includes("x11_apply_cursor_lock"), "must implement CURSOR_LOCK + relative motion in slot 38");
+  assert.ok(srcText.includes("ZL_PRESENT_SCALE_INTEGER"), "must implement SCALE_INTEGER/NEAREST/LINEAR resampling");
+  assert.ok(srcText.includes("next_vblank"), "must pace WAIT_VSYNC presentations to advertised refresh period");
   assert.ok(srcText.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check conditions in a loop");
   for (const slot of [7, 8, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]) {
     assert.ok(srcText.includes(`case ${String(slot)}:`), `must dispatch host slot ${String(slot)}`);
