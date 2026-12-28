@@ -618,3 +618,165 @@ test("native/app-template-linux.c implements interactive host-abi-app-v1 GUI run
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("native/app-template-linux.c security regressions: cursor lock refused after FocusOut and dialog parsing preserves CR/LF filenames + enforces lstat regular files", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    t.skip(`Linux x86-64 C harness runs on linux/x64 (host=${process.platform}/${process.arch})`);
+    return;
+  }
+
+  const tmp = mkdtempSync(join(tmpdir(), "zl-linux-sec-reg-"));
+  try {
+    const harnessSrc = join(tmp, "sec-harness.c");
+    const harnessBin = join(tmp, "sec-harness");
+    const tplPath = resolve(ROOT, "native/app-template-linux.c").replace(/\\/g, "\\\\");
+    writeFileSync(
+      harnessSrc,
+      `
+#define main zl_app_template_main
+#include "${tplPath}"
+#undef main
+
+static int g_mock_grab_calls = 0;
+static int g_mock_ungrab_calls = 0;
+static int g_mock_pending = 0;
+static ZL_XEvent g_mock_ev;
+static ZL_XWindow g_mock_focus_win = 0x1234UL;
+
+static int mock_pending(ZL_XDisplay *d) { (void)d; return g_mock_pending; }
+static int mock_next_event(ZL_XDisplay *d, ZL_XEvent *ev) {
+    (void)d;
+    *ev = g_mock_ev;
+    g_mock_pending = 0;
+    return 0;
+}
+static int mock_grab(ZL_XDisplay *d, ZL_XWindow w, int o, unsigned int m, int pm, int km, ZL_XWindow c, ZL_XCursor cur, unsigned long tm) {
+    (void)d; (void)w; (void)o; (void)m; (void)pm; (void)km; (void)c; (void)cur; (void)tm;
+    g_mock_grab_calls++;
+    return 0;
+}
+static int mock_ungrab(ZL_XDisplay *d, unsigned long tm) {
+    (void)d; (void)tm;
+    g_mock_ungrab_calls++;
+    return 0;
+}
+static int mock_warp(ZL_XDisplay *d, ZL_XWindow sw, ZL_XWindow dw, int sx, int sy, unsigned int sw2, unsigned int sh2, int dx, int dy) {
+    (void)d; (void)sw; (void)dw; (void)sx; (void)sy; (void)sw2; (void)sh2; (void)dx; (void)dy;
+    return 0;
+}
+static int mock_flush(ZL_XDisplay *d) { (void)d; return 0; }
+static int mock_undefine_cursor(ZL_XDisplay *d, ZL_XWindow w) { (void)d; (void)w; return 0; }
+static int mock_get_focus(ZL_XDisplay *d, ZL_XWindow *w, int *rev) {
+    (void)d;
+    *w = g_mock_focus_win;
+    *rev = 0;
+    return 1;
+}
+static ZL_XPixmap mock_create_bm(ZL_XDisplay *d, ZL_XID id, const char *bits, unsigned int w, unsigned int h) {
+    (void)d; (void)id; (void)bits; (void)w; (void)h;
+    return 0x55UL;
+}
+static ZL_XCursor mock_create_pm_cur(ZL_XDisplay *d, ZL_XPixmap a, ZL_XPixmap b, ZL_XColor *fg, ZL_XColor *bg, unsigned int x, unsigned int y) {
+    (void)d; (void)a; (void)b; (void)fg; (void)bg; (void)x; (void)y;
+    return 0x66UL;
+}
+static int mock_free_pm(ZL_XDisplay *d, ZL_XPixmap p) { (void)d; (void)p; return 0; }
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 10;
+    const char *dir = argv[1];
+
+    /* 1. Cursor lock: lock -> FocusOut -> lock again must NOT re-grab! */
+    static int dummy_dpy = 1;
+    g_x_dpy = &dummy_dpy;
+    g_x_win = 0x1234UL;
+    g_win_fb_w = 320U;
+    g_win_fb_h = 240U;
+    g_win_state_flags = ZL_STATE_FOCUSED;
+    g_x11.XPending = mock_pending;
+    g_x11.XNextEvent = mock_next_event;
+    g_x11.XGrabPointer = mock_grab;
+    g_x11.XUngrabPointer = mock_ungrab;
+    g_x11.XWarpPointer = mock_warp;
+    g_x11.XFlush = mock_flush;
+    g_x11.XUndefineCursor = mock_undefine_cursor;
+    g_x11.XGetInputFocus = mock_get_focus;
+    g_x11.XCreateBitmapFromData = mock_create_bm;
+    g_x11.XCreatePixmapCursor = mock_create_pm_cur;
+    g_x11.XFreePixmap = mock_free_pm;
+
+    if (x11_apply_cursor_lock(1) != 0 || g_mock_grab_calls != 1 || !g_cursor_locked) return 20;
+
+    /* Deliver FocusOut -> releases grab and clears ZL_STATE_FOCUSED */
+    memset(&g_mock_ev, 0, sizeof(g_mock_ev));
+    g_mock_ev.type = ZL_X_FocusOut;
+    g_mock_pending = 1;
+    g_mock_focus_win = 0x9999UL;
+    pump_x11_events();
+    if (g_cursor_locked != 0 || g_mock_ungrab_calls != 1 || (g_win_state_flags & ZL_STATE_FOCUSED) != 0) return 21;
+
+    /* Attempt to lock again while unfocused -> MUST fail with -EPERM and ZERO additional grab! */
+    if (x11_apply_cursor_lock(1) != -EPERM || g_mock_grab_calls != 1 || g_cursor_locked != 0) return 22;
+
+    /* Even with stale ZL_STATE_FOCUSED bit, XGetInputFocus mismatch MUST refuse grab! */
+    g_win_state_flags |= ZL_STATE_FOCUSED;
+    if (x11_apply_cursor_lock(1) != -EPERM || g_mock_grab_calls != 1 || g_cursor_locked != 0) return 23;
+
+    /* 2. Dialog output trimming: decoy 'secret\\n' & 'secret\\r' next to 'secret' must NEVER alias 'secret'! */
+    char p_lf[512];
+    int n_lf = snprintf(p_lf, sizeof(p_lf), "%s/secret\\n\\n", dir);
+    if (parse_dialog_chooser_output(p_lf, (size_t)n_lf, 0) != 0) return 30;
+    int fd_lf = open_verified_dialog_read_file(p_lf);
+    if (fd_lf < 0) return 31;
+    char buf[32] = {0};
+    ssize_t r1 = read(fd_lf, buf, sizeof(buf) - 1);
+    close(fd_lf);
+    if (r1 != 8 || memcmp(buf, "DECOY_LF", 8) != 0) return 32;
+
+    char p_cr[512];
+    int n_cr = snprintf(p_cr, sizeof(p_cr), "%s/secret\\r\\n", dir);
+    if (parse_dialog_chooser_output(p_cr, (size_t)n_cr, 0) != 0) return 33;
+    int fd_cr = open_verified_dialog_read_file(p_cr);
+    if (fd_cr < 0) return 34;
+    memset(buf, 0, sizeof(buf));
+    ssize_t r2 = read(fd_cr, buf, sizeof(buf) - 1);
+    close(fd_cr);
+    if (r2 != 8 || memcmp(buf, "DECOY_CR", 8) != 0) return 35;
+
+    /* Symlink chosen for open OR save MUST be rejected by lstat (-EINVAL)! */
+    char p_sym[512];
+    int n_sym = snprintf(p_sym, sizeof(p_sym), "%s/link\\n", dir);
+    if (parse_dialog_chooser_output(p_sym, (size_t)n_sym, 0) != 0) return 36;
+    if (open_verified_dialog_read_file(p_sym) != -EINVAL) return 37;
+    char tmp_save[512];
+    if (open_verified_dialog_save_file(p_sym, tmp_save) != -EINVAL) return 38;
+
+    /* Save targeting 'secret\\n' must create temp file for 'secret\\n', never touching 'secret' */
+    int fd_save = open_verified_dialog_save_file(p_lf, tmp_save);
+    if (fd_save < 0) return 39;
+    close(fd_save);
+    unlink(tmp_save);
+
+    return 0;
+}
+`,
+      "utf8",
+    );
+
+    writeFileSync(join(tmp, "secret"), "REAL_SECRET", "utf8");
+    writeFileSync(join(tmp, "secret\n"), "DECOY_LF", "utf8");
+    writeFileSync(join(tmp, "secret\r"), "DECOY_CR", "utf8");
+    const ln = spawnSync("ln", ["-s", join(tmp, "secret"), join(tmp, "link")], { encoding: "utf8" });
+    assert.equal(ln.status, 0);
+
+    const cc = spawnSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-o", harnessBin, harnessSrc], {
+      encoding: "utf8",
+    });
+    assert.equal(cc.status, 0, `security harness compile failed:\n${cc.stderr}`);
+    const run = spawnSync(harnessBin, [tmp], { encoding: "utf8" });
+    assert.equal(run.status, 0, `security harness failed with exit=${String(run.status)} stderr=${run.stderr}`);
+    assert.equal(readFileSync(join(tmp, "secret"), "utf8"), "REAL_SECRET");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -328,6 +328,7 @@ typedef struct {
     ZL_XPixmap (*XCreateBitmapFromData)(ZL_XDisplay *, ZL_XID, const char *, unsigned int, unsigned int);
     ZL_XCursor (*XCreatePixmapCursor)(ZL_XDisplay *, ZL_XPixmap, ZL_XPixmap, ZL_XColor *, ZL_XColor *, unsigned int, unsigned int);
     int (*XFreePixmap)(ZL_XDisplay *, ZL_XPixmap);
+    int (*XGetInputFocus)(ZL_XDisplay *, ZL_XWindow *, int *);
 } ZL_X11Api;
 
 /* Standard X11 event type & mask constants. */
@@ -762,10 +763,13 @@ static int load_x11_api(void) {
     ZL_XSYM(XCreateBitmapFromData);
     ZL_XSYM(XCreatePixmapCursor);
     ZL_XSYM(XFreePixmap);
+    ZL_XSYM(XGetInputFocus);
 #undef ZL_XSYM
     g_x11.lib = lib;
     return 1;
 }
+
+static void pump_x11_events(void);
 
 static ZL_XCursor x11_ensure_blank_cursor(void) {
     if (!g_x_dpy || !g_x_win) return 0;
@@ -802,11 +806,24 @@ static void x11_apply_cursor_shape(uint32_t shape) {
 }
 
 static int x11_apply_cursor_lock(int enable) {
-    if (!g_x_dpy || !g_x_win) {
-        g_cursor_locked = enable ? 1 : 0;
-        return 0;
-    }
     if (enable) {
+        pump_x11_events();
+        if ((g_win_state_flags & ZL_STATE_FOCUSED) == 0U) {
+            return -EPERM;
+        }
+        if (!g_x_dpy || !g_x_win) {
+            g_cursor_locked = 1;
+            return 0;
+        }
+        if (g_x11.XGetInputFocus) {
+            ZL_XWindow focus_win = 0;
+            int revert = 0;
+            g_x11.XGetInputFocus(g_x_dpy, &focus_win, &revert);
+            if (focus_win != g_x_win) {
+                g_win_state_flags &= ~ZL_STATE_FOCUSED;
+                return -EPERM;
+            }
+        }
         ZL_XCursor blank = x11_ensure_blank_cursor();
         unsigned int mask = (unsigned int)(ZL_X_ButtonPressMask | ZL_X_ButtonReleaseMask | ZL_X_PointerMotionMask);
         int rc = g_x11.XGrabPointer(g_x_dpy, g_x_win, 1, mask, 1 /* GrabModeAsync */, 1,
@@ -824,9 +841,11 @@ static int x11_apply_cursor_lock(int enable) {
     } else {
         g_cursor_locked = 0;
         g_cursor_warp_pending = 0;
-        g_x11.XUngrabPointer(g_x_dpy, 0UL);
-        x11_apply_cursor_shape(g_cursor_shape);
-        g_x11.XFlush(g_x_dpy);
+        if (g_x_dpy && g_x_win) {
+            g_x11.XUngrabPointer(g_x_dpy, 0UL);
+            x11_apply_cursor_shape(g_cursor_shape);
+            g_x11.XFlush(g_x_dpy);
+        }
         return 0;
     }
 }
@@ -1059,6 +1078,49 @@ static void pump_x11_events(void) {
     }
 }
 
+/* Strip ONLY the single terminating '\n' appended by zenity/kdialog, never arbitrary
+ * trailing CR/LF characters that belong to the chosen filename itself. */
+static int parse_dialog_chooser_output(char out_path[512], size_t got, int truncated) {
+    if (truncated) return -ENAMETOOLONG;
+    if (got == 0 || got >= 512U) return -ECANCELED;
+    if (out_path[got - 1] == '\n') got--;
+    out_path[got] = '\0';
+    if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL) return -ECANCELED;
+    return 0;
+}
+
+static int open_verified_dialog_read_file(const char *chosen) {
+    struct stat lst;
+    if (lstat(chosen, &lst) != 0) return -errno;
+    if (!S_ISREG(lst.st_mode)) return -EINVAL;
+    int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return -errno;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_dev != lst.st_dev || st.st_ino != lst.st_ino) {
+        close(fd);
+        return -EINVAL;
+    }
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    return fd;
+}
+
+static int open_verified_dialog_save_file(const char *chosen, char tmp_out[512]) {
+    struct stat lst;
+    if (lstat(chosen, &lst) == 0) {
+        if (!S_ISREG(lst.st_mode)) return -EINVAL;
+    } else if (errno != ENOENT) {
+        return -errno;
+    }
+    int wn = snprintf(tmp_out, 512U, "%s.zltmp.XXXXXX", chosen);
+    if (wn <= 0 || (size_t)wn >= 512U) return -ENAMETOOLONG;
+    int fd = mkstemp(tmp_out);
+    if (fd < 0) return -errno;
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
 /* Brokered open/save file dialog via system zenity/kdialog (strict fork+execv, zero shell). */
 static int run_brokered_dialog(int is_save, char out_path[512]) {
     out_path[0] = '\0';
@@ -1114,11 +1176,7 @@ static int run_brokered_dialog(int is_save, char out_path[512]) {
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || got == 0) return -ECANCELED;
-    if (truncated) return -ENAMETOOLONG;
-    while (got > 0 && (out_path[got - 1] == '\n' || out_path[got - 1] == '\r')) got--;
-    out_path[got] = '\0';
-    if (got == 0 || out_path[0] != '/' || memchr(out_path, '\0', got) != NULL) return -ECANCELED;
-    return 0;
+    return parse_dialog_chooser_output(out_path, got, truncated);
 }
 
 /* ---- Host dispatch (executed on isolated 1 MiB host stack) ---- */
@@ -1562,15 +1620,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         int drc = run_brokered_dialog(slot == 46, chosen);
         if (drc < 0) return drc;
         if (slot == 45) {
-            int fd = open(chosen, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-            if (fd < 0) return -errno;
-            struct stat st;
-            if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-                close(fd);
-                return -EINVAL;
-            }
-            int fl = fcntl(fd, F_GETFL);
-            if (fl >= 0) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+            int fd = open_verified_dialog_read_file(chosen);
+            if (fd < 0) return fd;
             ZLHandle *s = NULL;
             int64_t h = alloc_handle(ZL_HTAG_FD, &s);
             if (h < 0) { close(fd); return h; }
@@ -1578,11 +1629,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return h;
         } else {
             char tmp[512];
-            int wn = snprintf(tmp, sizeof(tmp), "%s.zltmp.XXXXXX", chosen);
-            if (wn <= 0 || (size_t)wn >= sizeof(tmp)) return -ENAMETOOLONG;
-            int fd = mkstemp(tmp);
-            if (fd < 0) return -errno;
-            (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+            int fd = open_verified_dialog_save_file(chosen, tmp);
+            if (fd < 0) return fd;
             ZLHandle *s = NULL;
             int64_t h = alloc_handle(ZL_HTAG_SAVE_FILE, &s);
             if (h < 0) { close(fd); unlink(tmp); return h; }
