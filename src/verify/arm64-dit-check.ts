@@ -37,11 +37,30 @@ export type Arm64DitCheckResult =
 
 const FORBIDDEN_DIT_OPS: ReadonlySet<string> = new Set([
   "msr",
+  "msrr",
   "sys",
   "sysl",
   "eret",
   "eretaa",
   "eretab",
+]);
+
+const FORBIDDEN_CFG_OPS: ReadonlySet<string> = new Set([
+  "svc",
+  "hvc",
+  "smc",
+  "brk",
+  "hlt",
+  "br",
+  "blr",
+  "braa",
+  "brab",
+  "blraa",
+  "blrab",
+  "braaz",
+  "brabz",
+  "blraaz",
+  "blrabz",
 ]);
 
 const FORBIDDEN_DIT_REGS: ReadonlySet<string> = new Set([
@@ -51,11 +70,23 @@ const FORBIDDEN_DIT_REGS: ReadonlySet<string> = new Set([
   "s3_3_c4_c2_5",
 ]);
 
+function isLinkReg(reg: string): boolean {
+  const lower = reg.toLowerCase();
+  return lower === "x30" || lower === "w30" || lower === "lr";
+}
+
 function isRawPstateOrDitWriteWord(word: number): boolean {
   // MSR (immediate) to PSTATE: 1101 0101 0000 0 op1[2:0] 0100 CRm[3:0] op2[2:0] 11111
   if (((word & 0xfff8f01f) >>> 0) === 0xd500401f) return true;
   // MSR (register): 1101 0101 0001 o0 op1[2:0] CRn[3:0] CRm[3:0] op2[2:0] Rt[4:0]
   if (((word & 0xfff00000) >>> 0) === 0xd5100000) return true;
+  // MSRR (128-bit system register write, FEAT_D128): 1101 0101 0101 ...
+  if (((word & 0xfff00000) >>> 0) === 0xd5500000) return true;
+  // SYS / SYSL: 1101 0101 00L0 1 op1[2:0] CRn[3:0] CRm[3:0] op2[2:0] Rt[4:0]
+  if (((word & 0xfff80000) >>> 0) === 0xd5080000) return true;
+  if (((word & 0xfff80000) >>> 0) === 0xd5280000) return true;
+  // ERET / ERETAA / ERETAB (restores SPSR_ELx into PSTATE, including PSTATE.DIT)
+  if (((word & 0xffc00000) >>> 0) === 0xd6800000) return true;
   return false;
 }
 
@@ -70,11 +101,6 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
       offset: 0,
       message: "empty AArch64 instruction stream cannot discharge DIT preservation",
     };
-  }
-
-  const insnOffsets = new Set<number>();
-  for (let i = 0; i < insns.length; i++) {
-    insnOffsets.add(insns[i]!.offset);
   }
 
   for (let i = 0; i < insns.length; i++) {
@@ -99,12 +125,47 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         };
       }
     }
-    if (insn.opClass === "syscall") {
+  }
+
+  const insnOffsets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (!Number.isSafeInteger(insn.offset) || insn.offset < 0 || insn.offset % 4 !== 0) {
+      return {
+        ok: false,
+        code: "dit-unclosed-cfg",
+        offset: Number.isSafeInteger(insn.offset) ? insn.offset : 0,
+        message: `instruction '${insn.opName}' has invalid AArch64 offset ${String(insn.offset)}`,
+      };
+    }
+    if (insn.length !== 4) {
       return {
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `syscall '${insn.opName}' at 0x${insn.offset.toString(16)} leaves routine boundary`,
+        message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has non-A64 length ${String(insn.length)}`,
+      };
+    }
+    if (insnOffsets.has(insn.offset)) {
+      return {
+        ok: false,
+        code: "dit-unclosed-cfg",
+        offset: insn.offset,
+        message: `duplicate instruction offset 0x${insn.offset.toString(16)} in decoded stream`,
+      };
+    }
+    insnOffsets.add(insn.offset);
+  }
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    const opLower = insn.opName.toLowerCase();
+    if (insn.opClass === "syscall" || insn.opClass === "trap" || FORBIDDEN_CFG_OPS.has(opLower)) {
+      return {
+        ok: false,
+        code: "dit-unclosed-cfg",
+        offset: insn.offset,
+        message: `control/exception instruction '${insn.opName}' at 0x${insn.offset.toString(16)} leaves routine boundary`,
       };
     }
     if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
@@ -115,13 +176,33 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         message: `indirect transfer '${insn.opName}' at 0x${insn.offset.toString(16)} escapes DIT scan`,
       };
     }
-    if (insn.opClass === "ret" && insn.srcReg !== null && insn.srcReg !== "x30") {
+    const isRet = insn.opClass === "ret" || insn.branchKind === "ret";
+    if (isRet && insn.srcReg !== null && !isLinkReg(insn.srcReg)) {
       return {
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
         message: `non-LR return '${insn.opName} ${insn.srcReg}' at 0x${insn.offset.toString(16)} escapes DIT scan`,
       };
+    }
+    if (insn.branchKind !== "call") {
+      let overwritesLr = insn.dstReg !== null && isLinkReg(insn.dstReg);
+      if (!overwritesLr) {
+        for (let r = 0; r < insn.writesRegs.length; r++) {
+          if (isLinkReg(insn.writesRegs[r]!)) {
+            overwritesLr = true;
+            break;
+          }
+        }
+      }
+      if (overwritesLr) {
+        return {
+          ok: false,
+          code: "dit-unclosed-cfg",
+          offset: insn.offset,
+          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} overwrites link register x30, allowing indirect return escape`,
+        };
+      }
     }
     if (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") {
       if (insn.branchTarget === null || !insnOffsets.has(insn.branchTarget)) {
@@ -133,16 +214,17 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         };
       }
     }
-  }
-
-  const last = insns[insns.length - 1]!;
-  if (last.opClass !== "ret" && last.branchKind !== "jmp") {
-    return {
-      ok: false,
-      code: "dit-unclosed-cfg",
-      offset: last.offset,
-      message: `instruction '${last.opName}' at 0x${last.offset.toString(16)} falls through past end of slice`,
-    };
+    if (!isRet && insn.branchKind !== "jmp") {
+      const fallthroughOffset = insn.offset + insn.length;
+      if (!insnOffsets.has(fallthroughOffset)) {
+        return {
+          ok: false,
+          code: "dit-unclosed-cfg",
+          offset: insn.offset,
+          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} falls through into unscanned offset 0x${fallthroughOffset.toString(16)}`,
+        };
+      }
+    }
   }
 
   return {
@@ -172,6 +254,17 @@ export function checkBytesArm64DitPreserved(bytes: readonly number[]): Arm64DitC
       message: `AArch64 instruction byte length ${String(bytes.length)} must be a multiple of 4`,
     };
   }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return {
+        ok: false,
+        code: "dit-decode-failed",
+        offset: i - (i % 4),
+        message: `invalid byte value ${String(b)} at offset 0x${i.toString(16)}`,
+      };
+    }
+  }
   for (let off = 0; off < bytes.length; off += 4) {
     const word = readArm64Word(bytes, off);
     if (isRawPstateOrDitWriteWord(word)) {
@@ -179,7 +272,7 @@ export function checkBytesArm64DitPreserved(bytes: readonly number[]): Arm64DitC
         ok: false,
         code: "dit-state-write",
         offset: off,
-        message: `raw A64 MSR word 0x${word.toString(16).padStart(8, "0")} at 0x${off.toString(16)} may modify PSTATE.DIT`,
+        message: `raw A64 system/PSTATE word 0x${word.toString(16).padStart(8, "0")} at 0x${off.toString(16)} may modify PSTATE.DIT`,
       };
     }
   }
