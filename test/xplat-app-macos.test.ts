@@ -234,4 +234,6 @@ test("native/app-template-macos.m enforces pinned embedded payload, safe stack r
   assert.ok(src.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check predicates in a loop");
   assert.ok(src.includes("case 7:"), "must dispatch slot 7 host_clock_wall_ns");
   assert.ok(src.includes("S_ISREG(lst.st_mode)"), "must verify lstat regular file on dialog open/save");
+  assert.ok(src.includes("dev_mask = 0x0002u"), "flagsChanged must distinguish left/right modifiers via device-dependent masks");
+  assert.ok(src.includes("[[NSCursor arrowCursor] set];"), "host_win_destroy must restore hidden cursor state unconditionally");
 });

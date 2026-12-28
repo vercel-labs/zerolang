@@ -588,13 +588,35 @@ static void zl_release_cursor_lock_main(void) {
     uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
     if (hid == 0u || hid >= 256u) return;
     NSEventModifierFlags fl = event.modifierFlags;
-    int down = 0;
-    if (hid == 0xE1u || hid == 0xE5u) down = (fl & NSEventModifierFlagShift) != 0;
-    else if (hid == 0xE0u || hid == 0xE4u) down = (fl & NSEventModifierFlagControl) != 0;
-    else if (hid == 0xE2u || hid == 0xE6u) down = (fl & NSEventModifierFlagOption) != 0;
-    else if (hid == 0xE3u || hid == 0xE7u) down = (fl & NSEventModifierFlagCommand) != 0;
-    else if (hid == 0x39u) down = (fl & NSEventModifierFlagCapsLock) != 0;
+    /* Use macOS device-dependent lower-16-bit modifier masks (NX_DEVICE*KEYMASK) so releasing
+     * left Shift/Ctrl/Option/Cmd while the right-side key remains held reports KEY_UP accurately. */
+    uint32_t dev_mask = 0u;
+    NSEventModifierFlags group_mask = 0u;
+    if (hid == 0xE1u) { dev_mask = 0x0002u; group_mask = NSEventModifierFlagShift; }
+    else if (hid == 0xE5u) { dev_mask = 0x0004u; group_mask = NSEventModifierFlagShift; }
+    else if (hid == 0xE0u) { dev_mask = 0x0001u; group_mask = NSEventModifierFlagControl; }
+    else if (hid == 0xE4u) { dev_mask = 0x2000u; group_mask = NSEventModifierFlagControl; }
+    else if (hid == 0xE2u) { dev_mask = 0x0020u; group_mask = NSEventModifierFlagOption; }
+    else if (hid == 0xE6u) { dev_mask = 0x0040u; group_mask = NSEventModifierFlagOption; }
+    else if (hid == 0xE3u) { dev_mask = 0x0008u; group_mask = NSEventModifierFlagCommand; }
+    else if (hid == 0xE7u) { dev_mask = 0x0010u; group_mask = NSEventModifierFlagCommand; }
+    else if (hid == 0x39u) { group_mask = NSEventModifierFlagCapsLock; }
+    else { return; }
+
     pthread_mutex_lock(&g_lock);
+    int prev = (g_key_bitmap[hid >> 3] & (1u << (hid & 7u))) != 0;
+    int down = 0;
+    if (dev_mask != 0u) {
+        if ((fl & group_mask) == 0) down = 0;
+        else if ((fl & 0xffffu) != 0u) down = (fl & dev_mask) != 0u;
+        else down = !prev;
+    } else {
+        down = (fl & group_mask) != 0;
+    }
+    if (down == prev) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
     else g_key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
     ZLInputEvent ev;
@@ -1168,6 +1190,12 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_mutex_unlock(&g_lock);
             dispatch_sync(dispatch_get_main_queue(), ^{
                 zl_release_cursor_lock_main();
+                if (g_cursor_hidden) {
+                    [NSCursor unhide];
+                    g_cursor_hidden = 0;
+                }
+                g_cursor_shape = 0;
+                [[NSCursor arrowCursor] set];
                 if (g_ns_window != nil) {
                     [g_ns_window setDelegate:nil];
                     [g_ns_window orderOut:nil];
