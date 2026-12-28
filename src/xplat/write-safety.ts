@@ -21,57 +21,29 @@
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
 import type { DecodedInsn } from "../arch/insn.ts";
-import type { IntLimit, RoutineContract, SpanExpr } from "../catalog/schema.ts";
-import { limitValue } from "../verify/contract-check.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
-import { MAX_TRACKED } from "../verify/domain.ts";
-import { profileById } from "../verify/isa-profile.ts";
-import { arm64ProfileById } from "../verify/isa-arm64.ts";
 
 import {
+  HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_CONTEXT_LAYOUT,
   XPLAT_112K_LAYOUT,
   resolveAllowedHostSlots,
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
-import {
-  HOST_APP_INFO_LAYOUT,
-  XPLAT_GUI_V1_LAYOUT,
-  hasAppV1Profile,
-  resolveHostSlotsWithProfiles,
-} from "./app-v1.ts";
+import { XPLAT_GUI_V1_LAYOUT, hasAppV1Profile, resolveHostSlotsWithProfiles } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
-import { verifyCore, type PlacedCoreRange, type VerifyCoreOptions } from "./verify-core.ts";
+import { verifyCore, type VerifyCoreOptions } from "./verify-core.ts";
 
 export type MemoryRegion =
   | "stack"
-  | "caller_stack"
   | "scratch"
   | "context"
   | "rodata"
   | "alloc"
   | "argv_table"
   | "argv_str";
-
-export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
-  /**
-   * When `true`, fail closed on ALL explicit and implicit memory reads (including RMW,
-   * pair/vector widths, indirect catalog reads, and uninitialized stack reads).
-   */
-  readonly strictReadSafety?: boolean;
-  /** Readable HostContext byte length (`64` base v1, `128` for `app-v1`). */
-  readonly contextBytes?: number;
-  /** Exact mapped readable `.rodata` byte length (`<= 16 KiB` in base v1, `<= 1 MiB` in `app-v1`). */
-  readonly actualRodataBytes?: number;
-  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
-  readonly rodataOffsetFromCore?: number;
-  /** Override maximum readable `.rodata` byte length (alias for `actualRodataBytes`). */
-  readonly rodataLimitBytes?: number;
-  /** Pre-verified placed catalog routine contracts keyed by `entryOffset`. */
-  readonly placedContracts?: ReadonlyMap<number, RoutineContract>;
-};
 
 export type AbsVal =
   | { readonly kind: "const"; readonly value: number }
@@ -81,6 +53,10 @@ export type AbsVal =
   | { readonly kind: "cstr_bound"; readonly strId: number }
   | { readonly kind: "cstr_lt"; readonly strId: number }
   | { readonly kind: "cstr_byte"; readonly strId: number; readonly idxReg: string }
+  | { readonly kind: "cstr_ptr_byte"; readonly strId: number; readonly ptrReg: string; readonly subOffset: number }
+  | { readonly kind: "cstr_ptr_lt"; readonly strId: number }
+  | { readonly kind: "table_count"; readonly table: "argv" | "envp" }
+  | { readonly kind: "table_idx"; readonly table: "argv" | "envp" }
   | { readonly kind: "undef" }
   | { readonly kind: "top" };
 
@@ -88,10 +64,10 @@ export type WriteSafetySuccess = {
   readonly ok: true;
   readonly isa: IsaId;
   readonly writeSafety: "proved-in-bounds";
+  readonly loadSafety: "proved-in-bounds";
   readonly storesChecked: number;
-  readonly readsChecked: number;
+  readonly loadsChecked: number;
   readonly hostBuffersChecked: number;
-  readonly contractCallsChecked: number;
 };
 
 export type WriteSafetyFailure = {
@@ -259,6 +235,15 @@ function valEquals(a: AbsVal, b: AbsVal): boolean {
   if (a.kind === "cstr_byte" && b.kind === "cstr_byte") {
     return a.strId === b.strId && a.idxReg === b.idxReg;
   }
+  if (a.kind === "cstr_ptr_byte" && b.kind === "cstr_ptr_byte") {
+    return a.strId === b.strId && a.ptrReg === b.ptrReg && a.subOffset === b.subOffset;
+  }
+  if (a.kind === "cstr_ptr_lt" && b.kind === "cstr_ptr_lt") {
+    return a.strId === b.strId;
+  }
+  if ((a.kind === "table_count" && b.kind === "table_count") || (a.kind === "table_idx" && b.kind === "table_idx")) {
+    return a.table === b.table;
+  }
   return true;
 }
 
@@ -340,6 +325,9 @@ function addOffset(v: AbsVal, deltaLo: number, deltaHi: number): AbsVal {
   if (v.kind === "interval") {
     return { kind: "interval", lo: clampLo(v.lo + deltaLo), hi: clampHi(v.hi + deltaHi) };
   }
+  if (v.kind === "cstr_ptr_lt" && deltaLo === 1 && deltaHi === 1) {
+    return { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: v.strId };
+  }
   if (v.kind === "ptr") {
     return { kind: "ptr", region: v.region, lo: clampLo(v.lo + deltaLo), hi: clampHi(v.hi + deltaHi), allocId: v.allocId };
   }
@@ -364,12 +352,8 @@ function addAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    const lo = clampLo(ab.lo + bb.lo);
-    const hi = clampHi(ab.hi + bb.hi);
-    if (ab.lo === ab.hi && bb.lo === bb.hi && lo === hi && Number.isSafeInteger(lo)) {
-      return { kind: "const", value: lo };
-    }
-    return { kind: "interval", lo, hi };
+    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo + bb.lo };
+    return { kind: "interval", lo: ab.lo + bb.lo, hi: ab.hi + bb.hi };
   }
   return VAL_TOP;
 }
@@ -382,12 +366,8 @@ function subAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    const lo = clampLo(ab.lo - bb.hi);
-    const hi = clampHi(ab.hi - bb.lo);
-    if (ab.lo === ab.hi && bb.lo === bb.hi && lo === hi && Number.isSafeInteger(lo)) {
-      return { kind: "const", value: lo };
-    }
-    return { kind: "interval", lo, hi };
+    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo - bb.lo };
+    return { kind: "interval", lo: ab.lo - bb.hi, hi: ab.hi - bb.lo };
   }
   return VAL_TOP;
 }
@@ -399,56 +379,17 @@ function scaleInterval(v: AbsVal, scale: number): { readonly lo: number; readonl
   return { lo: b.hi * scale, hi: b.lo * scale };
 }
 
-/** Sound multiplication by a positive constant (`1 <= c <= MAX_TRACKED_INT`), overflow-checked. */
-function mulByPosConstAbsVal(v: AbsVal, c: number): AbsVal {
-  if (!Number.isInteger(c) || c < 1 || c > MAX_TRACKED_INT) return VAL_TOP;
-  const b = valBounds(v);
-  if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) return VAL_TOP;
-  const lo = b.lo * c;
-  const hi = b.hi * c;
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < -MAX_TRACKED_INT || hi > MAX_TRACKED_INT) {
-    return VAL_TOP;
-  }
-  return lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi };
-}
-
-/** Sound left-shift by a small non-negative constant (`0 <= shift <= 20`) on non-negative bounds. */
-function shlByConstAbsVal(v: AbsVal, shift: number): AbsVal {
-  if (!Number.isInteger(shift) || shift < 0 || shift > 20) return VAL_TOP;
-  const b = valBounds(v);
-  if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi) || b.lo < 0) return VAL_TOP;
-  const mult = 1 << shift;
-  const lo = b.lo * mult;
-  const hi = b.hi * mult;
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi > MAX_TRACKED_INT) return VAL_TOP;
-  return lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi };
-}
-
-/** Returns true iff abstract value `sub` is subsumed by `sup` (`sub <= sup` in the lattice). */
-function isSubVal(sub: AbsVal, sup: AbsVal): boolean {
-  if (valEquals(sub, sup)) return true;
-  if (sup.kind === "top") return true;
-  if (sub.kind === "undef") return false;
-  if (sub.kind === "const" && sup.kind === "interval") {
-    return sub.value >= sup.lo && sub.value <= sup.hi;
-  }
-  if (sub.kind === "interval" && sup.kind === "interval") {
-    return sub.lo >= sup.lo && sub.hi <= sup.hi;
-  }
-  if (sub.kind === "ptr" && sup.kind === "ptr" && sub.region === sup.region && sub.allocId === sup.allocId) {
-    return sub.lo >= sup.lo && sub.hi <= sup.hi;
-  }
-  if (sub.kind === "alloc_result" && sup.kind === "alloc_result" && sub.allocId === sup.allocId) {
-    return sub.minSize >= sup.minSize;
-  }
-  return false;
-}
-
 type CmpFact = {
   readonly reg: string;
   readonly rhsConst: number | null;
+  readonly rhsHiBound: number | null;
+  readonly rhsTableCount: "argv" | "envp" | null;
   readonly isTestSelf: boolean;
   readonly cstrStrId: number;
+  readonly sub32NsHi: number | null;
+  readonly cmpArgcConst: number | null;
+  readonly cstrPtrNonZeroReg: string | null;
+  readonly cstrPtrNonZeroStrId: number;
 };
 
 const CORE_BASE_VA = 0x4000;
@@ -467,8 +408,30 @@ const HOST_RET_BOUNDED_BY_ARG: ReadonlyMap<number, number> = new Map<number, num
   [32, 2], // host_poll_wait(ph, out, max, timeout_ms)
 ]);
 
-function makeCmpFact(reg: string, rhsConst: number | null, isTestSelf: boolean, cstrStrId: number = -1): CmpFact {
-  return { reg, rhsConst, isTestSelf, cstrStrId };
+function makeCmpFact(
+  reg: string,
+  rhsConst: number | null,
+  isTestSelf: boolean,
+  cstrStrId: number = -1,
+  rhsHiBound: number | null = null,
+  rhsTableCount: "argv" | "envp" | null = null,
+  sub32NsHi: number | null = null,
+  cmpArgcConst: number | null = null,
+  cstrPtrNonZeroReg: string | null = null,
+  cstrPtrNonZeroStrId: number = -1,
+): CmpFact {
+  return {
+    reg,
+    rhsConst,
+    rhsHiBound,
+    rhsTableCount,
+    isTestSelf,
+    cstrStrId,
+    sub32NsHi,
+    cmpArgcConst,
+    cstrPtrNonZeroReg,
+    cstrPtrNonZeroStrId,
+  };
 }
 
 function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
@@ -476,22 +439,36 @@ function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
 }
 
 function degradeForStackSpill(val: AbsVal): AbsVal {
-  return val.kind === "cstr_byte" ? { kind: "interval", lo: 0, hi: 255 } : val;
+  if (val.kind === "cstr_byte") return { kind: "interval", lo: 0, hi: 255 };
+  if (val.kind === "cstr_ptr_byte") return VAL_TOP;
+  return val;
 }
 
 function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
   for (const [rk, rv] of state.regs) {
-    if (rv.kind === "cstr_byte" && rv.idxReg === idxReg) {
+    if (
+      (rv.kind === "cstr_byte" && rv.idxReg === idxReg) ||
+      (rv.kind === "cstr_ptr_byte" && rv.ptrReg === idxReg)
+    ) {
       state.regs.set(rk, VAL_TOP);
     }
   }
   for (const [sk, sv] of state.stackVals) {
-    if (sv.kind === "cstr_byte" && sv.idxReg === idxReg) {
+    if (
+      (sv.kind === "cstr_byte" && sv.idxReg === idxReg) ||
+      (sv.kind === "cstr_ptr_byte" && sv.ptrReg === idxReg)
+    ) {
       state.stackVals.set(sk, VAL_TOP);
     }
   }
 }
 
+export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
+  readonly rodataOffsetFromCore?: number;
+  /** Override maximum readable `.rodata` byte length (defaults to 16 KiB for `xplat-112k-v1`). */
+  readonly rodataLimitBytes?: number;
+};
 function resolvePcRelRodata(
   targetVa: number,
   rodataBaseVa: number = RODATA_BASE_VA,
@@ -504,26 +481,12 @@ function resolvePcRelRodata(
   return VAL_TOP;
 }
 
-type SafeSlice = {
-  readonly lo: number;
-  readonly hi: number;
-  readonly initBytes: ReadonlySet<number>;
-};
-
 type WsState = {
   readonly regs: Map<string, AbsVal>;
   readonly stackVals: Map<number, AbsVal>;
-  /** Protected saved slots (UNION at joins: no store may overwrite any slot saved on ANY path). */
   readonly savedSlots: Map<number, string>;
-  /** Restorable saved slots (INTERSECTION at joins: pop/ldr restores callee-saved reg ONLY if intact on ALL paths). */
-  readonly restorableSlots: Map<number, string>;
-  /** Callee-saved registers guaranteed equal to their entry values (INTERSECTION at joins). */
-  readonly preservedRegs: Set<string>;
   readonly liveAllocs: Map<number, number>;
-  /** Borrowed non-protected stack slices from internal callers, keyed by slice ID (INTERSECTION at joins). */
-  readonly callerStackSlices: Map<number, SafeSlice>;
-  /** Definite initialized stack byte offsets relative to entry SP (INTERSECTION at joins, for strictReadSafety). */
-  readonly initStackBytes: Set<number>;
+  minArgc: number;
   cmpFact: CmpFact | null;
 };
 
@@ -532,25 +495,19 @@ function cloneState(s: WsState): WsState {
     regs: new Map<string, AbsVal>(s.regs),
     stackVals: new Map<number, AbsVal>(s.stackVals),
     savedSlots: new Map<number, string>(s.savedSlots),
-    restorableSlots: new Map<number, string>(s.restorableSlots),
-    preservedRegs: new Set<string>(s.preservedRegs),
     liveAllocs: new Map<number, number>(s.liveAllocs),
-    callerStackSlices: new Map<number, SafeSlice>(s.callerStackSlices),
-    initStackBytes: new Set<number>(s.initStackBytes),
+    minArgc: s.minArgc,
     cmpFact: s.cmpFact,
   };
 }
 
 function stateEquals(a: WsState, b: WsState): boolean {
   if (
+    a.minArgc !== b.minArgc ||
     a.regs.size !== b.regs.size ||
     a.stackVals.size !== b.stackVals.size ||
     a.savedSlots.size !== b.savedSlots.size ||
-    a.restorableSlots.size !== b.restorableSlots.size ||
-    a.preservedRegs.size !== b.preservedRegs.size ||
-    a.liveAllocs.size !== b.liveAllocs.size ||
-    a.callerStackSlices.size !== b.callerStackSlices.size ||
-    a.initStackBytes.size !== b.initStackBytes.size
+    a.liveAllocs.size !== b.liveAllocs.size
   ) {
     return false;
   }
@@ -565,73 +522,25 @@ function stateEquals(a: WsState, b: WsState): boolean {
   for (const [k, v] of a.savedSlots) {
     if (b.savedSlots.get(k) !== v) return false;
   }
-  for (const [k, v] of a.restorableSlots) {
-    if (b.restorableSlots.get(k) !== v) return false;
-  }
-  for (const r of a.preservedRegs) {
-    if (!b.preservedRegs.has(r)) return false;
-  }
   for (const [k, v] of a.liveAllocs) {
     if (b.liveAllocs.get(k) !== v) return false;
-  }
-  for (const [k, v] of a.callerStackSlices) {
-    const bv = b.callerStackSlices.get(k);
-    if (bv === undefined || bv.lo !== v.lo || bv.hi !== v.hi || bv.initBytes.size !== v.initBytes.size) return false;
-    for (const off of v.initBytes) {
-      if (!bv.initBytes.has(off)) return false;
-    }
-  }
-  for (const off of a.initStackBytes) {
-    if (!b.initStackBytes.has(off)) return false;
   }
   const ac = a.cmpFact;
   const bc = b.cmpFact;
   if (ac === null && bc === null) return true;
   if (ac === null || bc === null) return false;
-  return ac.reg === bc.reg && ac.rhsConst === bc.rhsConst && ac.isTestSelf === bc.isTestSelf && ac.cstrStrId === bc.cstrStrId;
-}
-
-/** Returns true iff `sub` is subsumed by `sup` (`sub <= sup`), certifying a valid inductive post-fixpoint. */
-function isSubState(sub: WsState, sup: WsState): boolean {
-  for (const [k, sv] of sub.regs) {
-    const pv = sup.regs.get(k) ?? VAL_TOP;
-    if (!isSubVal(sv, pv)) return false;
-  }
-  for (const [k, pv] of sup.stackVals) {
-    const sv = sub.stackVals.get(k);
-    if (sv === undefined || !isSubVal(sv, pv)) return false;
-  }
-  for (const [k, v] of sub.savedSlots) {
-    if (sup.savedSlots.get(k) !== v) return false;
-  }
-  for (const [k, v] of sup.restorableSlots) {
-    if (sub.restorableSlots.get(k) !== v) return false;
-  }
-  for (const r of sup.preservedRegs) {
-    if (!sub.preservedRegs.has(r)) return false;
-  }
-  for (const [id, pSize] of sup.liveAllocs) {
-    const sSize = sub.liveAllocs.get(id);
-    if (sSize === undefined || sSize < pSize) return false;
-  }
-  for (const [id, pSlice] of sup.callerStackSlices) {
-    const sSlice = sub.callerStackSlices.get(id);
-    if (sSlice === undefined || sSlice.lo > pSlice.lo || sSlice.hi < pSlice.hi) return false;
-    for (const off of pSlice.initBytes) {
-      if (!sSlice.initBytes.has(off)) return false;
-    }
-  }
-  for (const off of sup.initStackBytes) {
-    if (!sub.initStackBytes.has(off)) return false;
-  }
-  if (sup.cmpFact !== null) {
-    const ac = sub.cmpFact;
-    const bc = sup.cmpFact;
-    if (ac === null || ac.reg !== bc.reg || ac.rhsConst !== bc.rhsConst || ac.isTestSelf !== bc.isTestSelf || ac.cstrStrId !== bc.cstrStrId) {
-      return false;
-    }
-  }
-  return true;
+  return (
+    ac.reg === bc.reg &&
+    ac.rhsConst === bc.rhsConst &&
+    ac.rhsHiBound === bc.rhsHiBound &&
+    ac.rhsTableCount === bc.rhsTableCount &&
+    ac.isTestSelf === bc.isTestSelf &&
+    ac.cstrStrId === bc.cstrStrId &&
+    ac.sub32NsHi === bc.sub32NsHi &&
+    ac.cmpArgcConst === bc.cmpArgcConst &&
+    ac.cstrPtrNonZeroReg === bc.cstrPtrNonZeroReg &&
+    ac.cstrPtrNonZeroStrId === bc.cstrPtrNonZeroStrId
+  );
 }
 
 function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
@@ -651,29 +560,14 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     }
   }
 
-  // Protected saved callee-saved slots: UNION keeps any slot protected on EITHER incoming path
+  // Protected saved callee-saved slots: union keeps any slot protected on EITHER incoming path
   // so no store after a join can overwrite a slot that may hold a saved callee-saved register!
   const savedSlots = new Map<number, string>(prev.savedSlots);
   for (const [k, v] of incoming.savedSlots) {
     savedSlots.set(k, v);
   }
 
-  // Restorable saved slots: INTERSECTION ensures pop/ldr restores a callee-saved register ONLY
-  // if that exact slot held that exact register on ALL incoming paths!
-  const restorableSlots = new Map<number, string>();
-  for (const [k, v] of prev.restorableSlots) {
-    if (incoming.restorableSlots.get(k) === v) {
-      restorableSlots.set(k, v);
-    }
-  }
-
-  // Preserved callee-saved registers: INTERSECTION across all incoming paths.
-  const preservedRegs = new Set<string>();
-  for (const r of prev.preservedRegs) {
-    if (incoming.preservedRegs.has(r)) preservedRegs.add(r);
-  }
-
-  // Live allocations: INTERSECTION (an allocation is guaranteed live only if live on ALL paths!).
+  // Live allocations: intersection (an allocation is guaranteed live only if live on ALL paths!).
   const liveAllocs = new Map<number, number>();
   for (const [id, pSize] of prev.liveAllocs) {
     const iSize = incoming.liveAllocs.get(id);
@@ -682,36 +576,19 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     }
   }
 
-  // Borrowed caller stack slices: INTERSECTION of safe ranges AND initialized bytes across all incoming paths.
-  const callerStackSlices = new Map<number, SafeSlice>();
-  for (const [id, ps] of prev.callerStackSlices) {
-    const is = incoming.callerStackSlices.get(id);
-    if (is !== undefined) {
-      const lo = Math.max(ps.lo, is.lo);
-      const hi = Math.min(ps.hi, is.hi);
-      if (lo < hi) {
-        const initBytes = new Set<number>();
-        for (const off of ps.initBytes) {
-          if (off >= lo && off < hi && is.initBytes.has(off)) initBytes.add(off);
-        }
-        callerStackSlices.set(id, { lo, hi, initBytes });
-      }
-    }
-  }
-
-  // Definite initialized stack bytes: INTERSECTION across all incoming paths.
-  const initStackBytes = new Set<number>();
-  for (const off of prev.initStackBytes) {
-    if (incoming.initStackBytes.has(off)) initStackBytes.add(off);
-  }
-
   const cmpFact =
     prev.cmpFact !== null &&
     incoming.cmpFact !== null &&
     prev.cmpFact.reg === incoming.cmpFact.reg &&
     prev.cmpFact.rhsConst === incoming.cmpFact.rhsConst &&
+    prev.cmpFact.rhsHiBound === incoming.cmpFact.rhsHiBound &&
+    prev.cmpFact.rhsTableCount === incoming.cmpFact.rhsTableCount &&
     prev.cmpFact.isTestSelf === incoming.cmpFact.isTestSelf &&
-    prev.cmpFact.cstrStrId === incoming.cmpFact.cstrStrId
+    prev.cmpFact.cstrStrId === incoming.cmpFact.cstrStrId &&
+    prev.cmpFact.sub32NsHi === incoming.cmpFact.sub32NsHi &&
+    prev.cmpFact.cmpArgcConst === incoming.cmpFact.cmpArgcConst &&
+    prev.cmpFact.cstrPtrNonZeroReg === incoming.cmpFact.cstrPtrNonZeroReg &&
+    prev.cmpFact.cstrPtrNonZeroStrId === incoming.cmpFact.cstrPtrNonZeroStrId
       ? prev.cmpFact
       : null;
 
@@ -719,11 +596,8 @@ function joinStates(prev: WsState, incoming: WsState, widen: boolean): WsState {
     regs,
     stackVals,
     savedSlots,
-    restorableSlots,
-    preservedRegs,
     liveAllocs,
-    callerStackSlices,
-    initStackBytes,
+    minArgc: Math.min(prev.minArgc, incoming.minArgc),
     cmpFact,
   };
 }
@@ -735,51 +609,6 @@ function getReg(state: WsState, isa: IsaId, reg: string, curDepth: number): AbsV
   }
   if (n === "xzr") return { kind: "const", value: 0 };
   return state.regs.get(n) ?? VAL_TOP;
-}
-
-/**
- * Applies AArch64 32-bit index extension (`SXTW` when `indexSigned32`, else `UXTW` for `wN`).
- * Only narrows when bounds are exact safe integers (`Number.isSafeInteger`); rounded IEEE-754
- * values (`>= 2^53`) fall back to the full 32-bit range so low-32-bit truncation never forges
- * a false constant (e.g. `(2^53 + 1) >>> 0` rounding to `0` instead of `1`).
- */
-function extendArm64MemIndex(val: AbsVal, indexReg: string, indexSigned32: boolean): AbsVal {
-  if (indexSigned32) {
-    const b = valBounds(val);
-    if (b === null || !Number.isSafeInteger(b.lo) || !Number.isSafeInteger(b.hi)) {
-      return { kind: "interval", lo: -0x80000000, hi: 0x7fffffff };
-    }
-    if (b.lo === b.hi) {
-      const mod32 = ((b.lo % 4294967296) + 4294967296) % 4294967296;
-      const s = mod32 >= 0x80000000 ? mod32 - 0x100000000 : mod32;
-      return { kind: "const", value: s };
-    }
-    if (b.lo >= -0x80000000 && b.hi <= 0x7fffffff) {
-      return { kind: "interval", lo: b.lo, hi: b.hi };
-    }
-    if (b.lo >= 0x80000000 && b.hi <= 0xffffffff) {
-      return { kind: "interval", lo: b.lo - 0x100000000, hi: b.hi - 0x100000000 };
-    }
-    return { kind: "interval", lo: -0x80000000, hi: 0x7fffffff };
-  }
-  if (indexReg.toLowerCase().startsWith("w")) {
-    const b = valBounds(val);
-    if (b === null || !Number.isSafeInteger(b.lo) || !Number.isSafeInteger(b.hi)) {
-      return { kind: "interval", lo: 0, hi: 0xffffffff };
-    }
-    if (b.lo === b.hi) {
-      const u = ((b.lo % 4294967296) + 4294967296) % 4294967296;
-      return { kind: "const", value: u };
-    }
-    if (b.lo >= 0 && b.hi <= 0xffffffff) {
-      return { kind: "interval", lo: b.lo, hi: b.hi };
-    }
-    if (b.lo >= -0x80000000 && b.hi < 0) {
-      return { kind: "interval", lo: b.lo + 0x100000000, hi: b.hi + 0x100000000 };
-    }
-    return { kind: "interval", lo: 0, hi: 0xffffffff };
-  }
-  return val;
 }
 
 /** Evaluates a memory operand address in the abstract domain. */
@@ -796,7 +625,6 @@ function evalMemAddr(
   insnLength: number = 0,
   rodataBaseVa: number = RODATA_BASE_VA,
   rodataEndVa: number = RODATA_END_VA,
-  indexSigned32: boolean = false,
 ): AbsVal {
   if (ripRelative) {
     return resolvePcRelRodata(CORE_BASE_VA + insnOffset + insnLength + disp, rodataBaseVa, rodataEndVa);
@@ -806,9 +634,7 @@ function evalMemAddr(
     acc = addAbsVals(getReg(state, isa, base, curDepth), acc);
   }
   if (index !== null) {
-    const rawIdxVal = getReg(state, isa, index, curDepth);
-    const idxVal =
-      isa === "aarch64" ? extendArm64MemIndex(rawIdxVal, index, indexSigned32) : rawIdxVal;
+    const idxVal = getReg(state, isa, index, curDepth);
     const scaled = scaleInterval(idxVal, scale);
     if (scaled === null) return VAL_TOP;
     acc = addOffset(acc, scaled.lo, scaled.hi);
@@ -826,7 +652,6 @@ function checkWritableRange(
   curDepth: number,
   savedSlots: Map<number, string>,
   liveAllocs: Map<number, number>,
-  callerStackSlices?: Map<number, SafeSlice>,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
   if (!Number.isFinite(byteWidth) || byteWidth < 0 || byteWidth > MAX_TRACKED_INT) {
     return { ok: false, reason: `unbounded or negative write width (${String(byteWidth)})` };
@@ -868,20 +693,6 @@ function checkWritableRange(
     return { ok: true };
   }
 
-  if (addr.region === "caller_stack") {
-    const slice = callerStackSlices?.get(addr.allocId);
-    if (slice === undefined) {
-      return { ok: false, reason: `borrowed caller stack slice id=${String(addr.allocId)} has no proved non-protected bounds` };
-    }
-    if (addr.lo < slice.lo || addr.hi + byteWidth > slice.hi) {
-      return {
-        ok: false,
-        reason: `caller_stack(${String(addr.allocId)}) write [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds safe slice [${String(slice.lo)}, ${String(slice.hi)})`,
-      };
-    }
-    return { ok: true };
-  }
-
   if (addr.region === "scratch") {
     const limit = XPLAT_112K_LAYOUT.scratchBytes;
     if (addr.lo < 0 || addr.hi + byteWidth > limit) {
@@ -910,19 +721,11 @@ function checkWritableRange(
   return { ok: false, reason: `region '${addr.region}' is strictly read-only` };
 }
 
-type ReadCheckContext = {
-  readonly contextBytes: number;
-  readonly actualRodataBytes: number;
-  readonly allowContextRead: boolean;
-  readonly requireInitializedStack: boolean;
-  readonly initStackBytes: Set<number>;
-  readonly callerStackSlices: Map<number, SafeSlice>;
-};
-
 /**
- * Checks whether `[addr, addr + byteWidth)` is provably inside a readable region
- * (`stack` excluding return/callee-saved slots, `caller_stack`, `scratch`, `rodata`,
- * live `alloc(id)`, `context` when permitted, or NUL-bounded `argv_str`).
+ * Checks whether `[addr, addr + byteWidth)` is provably inside a host-readable region
+ * (`stack` excluding return/callee-saved slots, `scratch`, `rodata`, live `alloc(id)`,
+ * or NUL-bounded `argv_str`). Refuses `context`, `argv_table`, freed/unchecked allocs,
+ * raw integer constants, and `top`/`undef`.
  */
 function checkReadableRange(
   addr: AbsVal,
@@ -931,10 +734,8 @@ function checkReadableRange(
   curDepth: number,
   savedSlots: Map<number, string>,
   liveAllocs: Map<number, number>,
-  ctx?: ReadCheckContext,
+  rodataLimitBytes: number = XPLAT_112K_LAYOUT.rodataBytes,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  const rodataLimit = ctx !== undefined ? ctx.actualRodataBytes : XPLAT_112K_LAYOUT.rodataBytes;
-  const contextLimit = ctx !== undefined ? ctx.contextBytes : HOST_CONTEXT_LAYOUT.sizeBytes;
   if (addr.kind !== "ptr") {
     return { ok: false, reason: `read buffer is '${addr.kind}', not a proved readable region pointer` };
   }
@@ -957,19 +758,6 @@ function checkReadableRange(
     return { ok: false, reason: `read offset interval [${String(addr.lo)}, ${String(addr.hi)}] in '${addr.region}' is unbounded` };
   }
 
-  if (addr.region === "context") {
-    if (ctx === undefined || !ctx.allowContextRead) {
-      return { ok: false, reason: "region 'context' is not a host-readable buffer region" };
-    }
-    if (addr.lo < 0 || addr.hi + byteWidth > contextLimit) {
-      return {
-        ok: false,
-        reason: `context read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds HostContext [0, ${String(contextLimit)})`,
-      };
-    }
-    return { ok: true };
-  }
-
   if (addr.region === "stack") {
     if (addr.lo < -curDepth) {
       return { ok: false, reason: `stack read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) reaches below current SP (-${String(curDepth)})` };
@@ -989,40 +777,6 @@ function checkReadableRange(
         };
       }
     }
-    if (ctx !== undefined && ctx.requireInitializedStack && byteWidth > 0) {
-      for (let off = readLo; off < readHi; off++) {
-        if (!ctx.initStackBytes.has(off)) {
-          return {
-            ok: false,
-            reason: `stack read [${String(readLo)}, ${String(readHi)}) includes uninitialized stack byte at offset ${String(off)}`,
-          };
-        }
-      }
-    }
-    return { ok: true };
-  }
-
-  if (addr.region === "caller_stack") {
-    const slice = ctx?.callerStackSlices.get(addr.allocId);
-    if (slice === undefined) {
-      return { ok: false, reason: `borrowed caller stack slice id=${String(addr.allocId)} has no proved safe bounds` };
-    }
-    if (addr.lo < slice.lo || addr.hi + byteWidth > slice.hi) {
-      return {
-        ok: false,
-        reason: `caller_stack(${String(addr.allocId)}) read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds safe slice [${String(slice.lo)}, ${String(slice.hi)})`,
-      };
-    }
-    if (ctx?.requireInitializedStack === true) {
-      for (let off = addr.lo; off < addr.hi + byteWidth; off++) {
-        if (!slice.initBytes.has(off)) {
-          return {
-            ok: false,
-            reason: `caller_stack(${String(addr.allocId)}) read byte at offset ${String(off)} is not proved initialized on all paths`,
-          };
-        }
-      }
-    }
     return { ok: true };
   }
 
@@ -1038,10 +792,11 @@ function checkReadableRange(
   }
 
   if (addr.region === "rodata") {
-    if (addr.lo < 0 || addr.hi + byteWidth > rodataLimit) {
+    const limit = rodataLimitBytes;
+    if (addr.lo < 0 || addr.hi + byteWidth > limit) {
       return {
         ok: false,
-        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds mapped rodata region [0, ${String(rodataLimit)})`,
+        reason: `rodata read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds rodata region [0, ${String(limit)})`,
       };
     }
     return { ok: true };
@@ -1061,283 +816,152 @@ function checkReadableRange(
     return { ok: true };
   }
 
-  return { ok: false, reason: `region '${addr.region}' is not a readable buffer region` };
+  return { ok: false, reason: `region '${addr.region}' is not a host-readable buffer region` };
 }
 
 /**
- * Computes the maximal contiguous safe stack slice `[safeLo, safeHi)` containing `[ptrLo, ptrHi]`
- * strictly inside `[-curDepth, 0)` and disjoint from ALL `savedSlots`. Returns null if none exists.
+ * Checks whether a CPU load instruction's memory operand `[addr, addr + byteWidth)` is
+ * provably within a valid mapped readable region (`stack`, `scratch`, `rodata`, `context`,
+ * live `alloc(id)`, `argc`/`envc`-bounded `argv_table`, or NUL-scan-bounded `argv_str`).
+ * Refuses NULL/raw constants, arbitrary intervals, `top`, `undef`, unchecked `alloc_result`,
+ * freed allocations, and out-of-bounds offsets fail-closed.
  */
-function computeSafeCallerStackSlice(
-  ptrLo: number,
-  ptrHi: number,
-  curDepth: number,
-  savedSlots: Map<number, string>,
-  initStackBytes: ReadonlySet<number>,
-): SafeSlice | null {
-  if (!Number.isFinite(ptrLo) || !Number.isFinite(ptrHi) || ptrLo > ptrHi) return null;
-  if (ptrLo < -curDepth || ptrHi >= 0) return null;
-  let safeLo = -curDepth;
-  let safeHi = 0;
-  for (const [slotOff] of savedSlots) {
-    const sLo = -slotOff;
-    const sHi = -slotOff + 8;
-    // If saved slot overlaps [ptrLo, ptrHi], no safe slice exists.
-    if (ptrLo < sHi && sLo <= ptrHi) return null;
-    if (sHi <= ptrLo) {
-      if (sHi > safeLo) safeLo = sHi;
-    } else if (sLo > ptrHi) {
-      if (sLo < safeHi) safeHi = sLo;
-    }
-  }
-  if (!(safeLo <= ptrLo && ptrHi < safeHi)) return null;
-  const initBytes = new Set<number>();
-  for (const off of initStackBytes) {
-    if (off >= safeLo && off < safeHi) initBytes.add(off);
-  }
-  return { lo: safeLo, hi: safeHi, initBytes };
-}
-
-function resolveCatalogIntPrecondition(
+function checkLoadRange(
   isa: IsaId,
-  isaProfile: string,
-  width: number,
-  signed: boolean,
-  min: number,
-  max: IntLimit,
-):
-  | { readonly kind: "range"; readonly lo: number; readonly hi: number }
-  | { readonly kind: "unconstrained_64" }
-  | null {
-  const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
-  if (prof === null) return null;
-  if (width !== 8 && width !== 16 && width !== 32 && width !== 64) return null;
-  if (min < 0 && !signed) return null;
-
-  if (min >= 0) {
-    // Match `src/catalog/verify.ts` exact entry-state assumptions:
-    // Only wide unsigned 64-bit (`width === 64 && !signed && min === 0 && max === "profile.max_u64"`)
-    // is verified as unbounded `"other"`; every other non-negative int param is bounded by
-    // `min .. Math.min(limitValue(max, prof), widthCap)` where `widthCap <= MAX_TRACKED (0xffffffff)`.
-    if (width === 64 && !signed && min === 0 && max === "profile.max_u64") {
-      return { kind: "unconstrained_64" };
-    }
-    const declared = limitValue(max, prof);
-    if (!Number.isFinite(declared) || declared < 0) return null;
-    const widthCap =
-      width === 8
-        ? (signed ? 127 : 255)
-        : width === 16
-          ? (signed ? 32767 : 65535)
-          : width === 32
-            ? (signed ? 0x7fffffff : MAX_TRACKED)
-            : MAX_TRACKED;
-    const hi = Math.min(declared, widthCap);
-    return min <= hi ? { kind: "range", lo: min, hi } : null;
-  }
-
-  // Signed parameter with min < 0.
-  if (width === 64) {
-    // Catalog binds signed 64-bit params with min < 0 as `"other"` ONLY when unbounded 64-bit;
-    // any narrower declared [min, max] must still be proved at the call site.
-    if (min <= -9223372036854775808 && max === "profile.max_u64") {
-      return { kind: "unconstrained_64" };
-    }
-    const hi = max === "profile.max_u64" ? INF : limitValue(max, prof);
-    if (Number.isNaN(hi) || min > hi) return null;
-    return { kind: "range", lo: min, hi };
-  }
-  const widthLo = width === 8 ? -128 : width === 16 ? -32768 : -2147483648;
-  const widthHi = width === 8 ? 127 : width === 16 ? 32767 : 2147483647;
-  const declared = limitValue(max, prof);
-  if (!Number.isFinite(declared)) return null;
-  const lo = Math.max(min, widthLo);
-  const hi = Math.min(declared, widthHi);
-  return lo <= hi ? { kind: "range", lo, hi } : null;
-}
-
-function resolveProvedCatalogIntReturn(
-  isa: IsaId,
-  isaProfile: string,
-  width: number,
-  _signed: boolean,
-  min: number,
-  max: IntLimit,
-): { readonly lo: number; readonly hi: number } | null {
-  // Match `src/catalog/verify.ts:2896-2918`:
-  // - If `ret.min < 0`, catalog skips ALL range verification -> return is UNPROVED (null -> VAL_TOP)!
-  // - If `max === "profile.max_u64"` or `typeof max === "number" && max > MAX_TRACKED`,
-  //   catalog has NO upper-bound proof above MAX_TRACKED regardless of `min` (e.g. min=0xffffffff
-  //   must NEVER be clamped to a false constant [0xffffffff, 0xffffffff]) -> UNPROVED (null -> VAL_TOP)!
-  if (min < 0) return null;
-  if (max === "profile.max_u64") return null;
-  if (typeof max === "number" && max > MAX_TRACKED) return null;
-  const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
-  if (prof === null) return null;
-  if (width !== 8 && width !== 16 && width !== 32 && width !== 64) return null;
-  const declared = limitValue(max, prof);
-  if (!Number.isFinite(declared) || declared > MAX_TRACKED) return null;
-  const widthCap = width === 8 ? 255 : width === 16 ? 65535 : MAX_TRACKED;
-  const hi = Math.min(declared, widthCap);
-  if (!Number.isFinite(min) || !Number.isFinite(hi) || min > hi || hi > MAX_TRACKED) return null;
-  return { lo: min, hi };
-}
-
-const PURE_SCALAR_STRUCT_TYPES: ReadonlySet<string> = new Set([
-  "grid3_hdr_v1",
-  "ray3_v1",
-  "hit3_v1",
-  "ray_v1",
-  "aabb_v1",
-  "hf2_hdr_v1",
-  "tri_edge_v1",
-  "sip_state_v1",
-  "atrous_params_v1",
-  "tri_clip_v1",
-  "screen_tri_v1",
-  "pcg32_v1",
-  "mat_pbr_v1",
-  "hit_mat_v1",
-  "pool_hdr_v1",
-  "deque_hdr_v1",
-]);
-
-function isKnownGprName(isa: IsaId, name: string): boolean {
-  const lc = name.toLowerCase();
-  if (isa === "x86_64") {
-    return (
-      lc === "rax" || lc === "rbx" || lc === "rcx" || lc === "rdx" ||
-      lc === "rsi" || lc === "rdi" || lc === "rbp" || lc === "rsp" ||
-      lc === "r8" || lc === "r9" || lc === "r10" || lc === "r11" ||
-      lc === "r12" || lc === "r13" || lc === "r14" || lc === "r15" ||
-      lc === "eax" || lc === "ebx" || lc === "ecx" || lc === "edx" ||
-      lc === "esi" || lc === "edi" || lc === "ebp" || lc === "esp"
-    );
-  }
-  return /^([xw])([0-9]|[12][0-9]|30|zr)$/.test(lc) || lc === "sp" || lc === "lr" || lc === "fp";
-}
-
-function evalContractSpanExpr(
-  expr: SpanExpr,
+  ma: DecodedInsn["memAccess"][number],
+  readWidth: number,
+  addr: AbsVal,
   state: WsState,
-  isa: IsaId,
   curDepth: number,
-  depth: number,
-): { readonly lo: number; readonly hi: number } | null {
-  if (depth > 8) return null;
-  if (expr.op === "const") {
-    if (!Number.isFinite(expr.value) || expr.value < 0 || expr.value > MAX_TRACKED_INT) return null;
-    return { lo: expr.value, hi: expr.value };
+  readCheckDepth: number,
+  liveAllocs: Map<number, number>,
+  rodataLimitBytes: number,
+  contextLimitBytes: number,
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+  if (!Number.isFinite(readWidth) || readWidth <= 0 || readWidth > MAX_TRACKED_INT) {
+    return { ok: false, reason: `invalid load width (${String(readWidth)})` };
   }
-  if (expr.op === "param") {
-    const b = valBounds(getReg(state, isa, expr.reg, curDepth));
-    if (b === null || !Number.isFinite(b.lo) || !Number.isFinite(b.hi) || b.lo < 0 || b.hi > MAX_TRACKED_INT) {
-      return null;
-    }
-    return b;
-  }
-  const a = evalContractSpanExpr(expr.a, state, isa, curDepth, depth + 1);
-  const b = evalContractSpanExpr(expr.b, state, isa, curDepth, depth + 1);
-  if (a === null || b === null) return null;
-  if (expr.op === "add") {
-    const lo = a.lo + b.lo;
-    const hi = a.hi + b.hi;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi > MAX_TRACKED_INT) return null;
-    return { lo, hi };
-  }
-  if (expr.op === "sub") {
-    const lo = a.lo - b.hi;
-    const hi = a.hi - b.lo;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi > MAX_TRACKED_INT) return null;
-    return { lo, hi };
-  }
-  if (expr.op === "mul") {
-    const lo = a.lo * b.lo;
-    const hi = a.hi * b.hi;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi > MAX_TRACKED_INT) return null;
-    return { lo, hi };
-  }
-  return null;
-}
 
-function ptrRangesProvablyDisjoint(
-  a: AbsVal,
-  spanA: number,
-  b: AbsVal,
-  spanB: number,
-): boolean {
-  if (a.kind !== "ptr" || b.kind !== "ptr") return false;
-  if (a.region !== b.region) return true;
-  if (a.region === "alloc" && a.allocId !== b.allocId) return true;
-  if (a.region === "caller_stack" && a.allocId !== b.allocId) return false;
-  if (!Number.isFinite(a.lo) || !Number.isFinite(a.hi) || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
-    return false;
-  }
-  return a.hi + spanA <= b.lo || b.hi + spanB <= a.lo;
-}
-
-function markInitializedStackBytes(initBytes: Set<number>, lo: number, width: number): void {
-  if (!Number.isInteger(lo) || !Number.isInteger(width) || width <= 0 || width > 64) return;
-  for (let i = 0; i < width; i++) {
-    initBytes.add(lo + i);
-  }
-}
-
-function markInitializedStackRange(initBytes: Set<number>, lo: number, len: number): void {
-  if (!Number.isInteger(lo) || !Number.isInteger(len) || len <= 0 || len > 4096) return;
-  for (let i = 0; i < len; i++) {
-    initBytes.add(lo + i);
-  }
-}
-
-function topologicalSortEntries(
-  entries: readonly number[],
-  edges: ReadonlyMap<number, ReadonlySet<number>>,
-): number[] {
-  const inDegree = new Map<number, number>();
-  for (let i = 0; i < entries.length; i++) {
-    inDegree.set(entries[i]!, 0);
-  }
-  for (const [, callees] of edges) {
-    for (const callee of callees) {
-      if (inDegree.has(callee)) {
-        inDegree.set(callee, (inDegree.get(callee) ?? 0) + 1);
+  // Exact argv/envp table pointer load: `[argv_table(t) + table_idx(t) * 8]` OR `[argv_table(argv) + k*8]` when `k < minArgc`.
+  if (readWidth === 8 && !ma.ripRelative && ma.base !== null) {
+    const baseVal = getReg(state, isa, ma.base, curDepth);
+    if (baseVal.kind === "ptr" && baseVal.region === "argv_table" && baseVal.lo === 0 && baseVal.hi === 0) {
+      if (ma.index !== null && ma.scale === 8 && ma.disp === 0) {
+        const idxVal = getReg(state, isa, ma.index, curDepth);
+        if (
+          idxVal.kind === "table_idx" &&
+          ((idxVal.table === "argv" && baseVal.allocId === 0) ||
+            (idxVal.table === "envp" && baseVal.allocId === 1))
+        ) {
+          return { ok: true };
+        }
+      } else if (
+        ma.index === null &&
+        baseVal.allocId === 0 &&
+        ma.disp >= 0 &&
+        ma.disp % 8 === 0 &&
+        ma.disp / 8 < state.minArgc
+      ) {
+        return { ok: true };
       }
     }
   }
-  const queue: number[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if ((inDegree.get(e) ?? 0) === 0) queue.push(e);
-  }
-  const order: number[] = [];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    order.push(cur);
-    const callees = edges.get(cur);
-    if (callees !== undefined) {
-      for (const callee of callees) {
-        if (!inDegree.has(callee)) continue;
-        const d = (inDegree.get(callee) ?? 1) - 1;
-        inDegree.set(callee, d);
-        if (d === 0) queue.push(callee);
+
+  // Exact NUL-terminated C-string byte scan load: `byte [argv_str(id) + idx]` where `idx` is
+  // either 0 or proved `<= strlen(id)` (`cstr_bound(id)`).
+  if (readWidth === 1 && !ma.ripRelative && ma.base !== null && ma.disp === 0) {
+    const baseVal = getReg(state, isa, ma.base, curDepth);
+    if (baseVal.kind === "ptr" && baseVal.region === "argv_str" && baseVal.lo === 0 && baseVal.hi === 0) {
+      if (ma.index === null) {
+        return { ok: true };
+      }
+      if (ma.scale === 1) {
+        const idxVal = getReg(state, isa, ma.index, curDepth);
+        if (isValidCstrScanIdx(idxVal, baseVal.allocId)) {
+          return { ok: true };
+        }
       }
     }
   }
-  // Append any unvisited entries deterministically (defensive; Phase 2 already proved acyclicity).
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if (!order.includes(e)) order.push(e);
+
+  if (addr.kind !== "ptr") {
+    return { ok: false, reason: `load target is '${addr.kind}', not a proved readable region pointer` };
   }
-  return order;
+  if (!Number.isFinite(addr.lo) || !Number.isFinite(addr.hi) || addr.lo > addr.hi) {
+    return {
+      ok: false,
+      reason: `load offset interval [${String(addr.lo)}, ${String(addr.hi)}] in '${addr.region}' is unbounded`,
+    };
+  }
+
+  if (addr.region === "stack") {
+    if (addr.lo < -readCheckDepth) {
+      return {
+        ok: false,
+        reason: `stack load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) reaches below current SP (-${String(readCheckDepth)})`,
+      };
+    }
+    if (addr.hi + readWidth > 0) {
+      return {
+        ok: false,
+        reason: `stack load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) overflows frame into saved return slot [0, 8)`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (addr.region === "scratch") {
+    const limit = XPLAT_112K_LAYOUT.scratchBytes;
+    if (addr.lo < 0 || addr.hi + readWidth > limit) {
+      return {
+        ok: false,
+        reason: `scratch load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) exceeds 64 KiB scratch region [0, ${String(limit)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (addr.region === "rodata") {
+    if (addr.lo < 0 || addr.hi + readWidth > rodataLimitBytes) {
+      return {
+        ok: false,
+        reason: `rodata load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) exceeds rodata region [0, ${String(rodataLimitBytes)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (addr.region === "context") {
+    if (addr.lo < 0 || addr.hi + readWidth > contextLimitBytes) {
+      return {
+        ok: false,
+        reason: `context load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) exceeds HostContext bounds [0, ${String(contextLimitBytes)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (addr.region === "alloc") {
+    const allocSize = liveAllocs.get(addr.allocId);
+    if (allocSize === undefined) {
+      return { ok: false, reason: `load through freed or non-live allocation id=${String(addr.allocId)}` };
+    }
+    if (addr.lo < 0 || addr.hi + readWidth > allocSize) {
+      return {
+        ok: false,
+        reason: `alloc(${String(addr.allocId)}) load [${String(addr.lo)}, ${String(addr.hi + readWidth)}) exceeds proved allocation size [0, ${String(allocSize)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  return { ok: false, reason: `unproved load from '${addr.region}' at [${String(addr.lo)}, ${String(addr.hi + readWidth)})` };
 }
 
 /** Narrows an abstract value on a branch edge given a comparison `reg <op> rhsConst`. */
 function refineOnBranch(state: WsState, cond: string | null, taken: boolean): WsState {
   if (state.cmpFact === null || cond === null) return state;
   const fact = state.cmpFact;
-  const cur = state.regs.get(fact.reg);
-  if (cur === undefined) return state;
 
   const invertCond = (c: string): string => {
     if (c === "e" || c === "eq" || c === "z") return "ne";
@@ -1356,6 +980,60 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   };
 
   const eff = taken ? cond : invertCond(cond);
+
+  // Refine `cmp qword [context + argcOffset], K` on >= / > / == branches.
+  if (fact.cmpArgcConst !== null) {
+    const k = fact.cmpArgcConst;
+    if (!fact.isTestSelf && Number.isFinite(k) && k >= 0) {
+      if (eff === "ae" || eff === "hs" || eff === "nc" || eff === "nb" || eff === "ge" || eff === "nl" || eff === "e" || eff === "eq" || eff === "z") {
+        const next = cloneState(state);
+        next.minArgc = Math.max(state.minArgc, k);
+        return next;
+      }
+      if (eff === "a" || eff === "hi" || eff === "nbe" || eff === "g" || eff === "gt" || eff === "nle") {
+        const next = cloneState(state);
+        next.minArgc = Math.max(state.minArgc, k + 1);
+        return next;
+      }
+    }
+    return state;
+  }
+
+  const cur = state.regs.get(fact.reg);
+  if (cur === undefined) return state;
+
+  // Refine 32-bit `sub r32, imm` / `subs wN, wN, #imm` + `jns`/`b.pl`/`b.ge` when prior value was in `[0, 0x7fffffff]` (so overflow V=0).
+  if (fact.sub32NsHi !== null) {
+    if (eff === "ns" || eff === "pl" || eff === "ge" || eff === "nl") {
+      const next = cloneState(state);
+      next.regs.set(fact.reg, { kind: "interval", lo: 0, hi: fact.sub32NsHi });
+      return next;
+    }
+    return state;
+  }
+
+  // Refine NUL-checked `argv_str` pointer cursor (`sub ecx, K; cmp ecx, M; ja exit` where K > 0 && K + M < 256).
+  if (fact.cstrPtrNonZeroReg !== null && fact.cstrPtrNonZeroStrId >= 0) {
+    if (
+      !fact.isTestSelf &&
+      (eff === "be" || eff === "ls" || eff === "na" || eff === "b" || eff === "lo" || eff === "c" || eff === "nae")
+    ) {
+      const pCur = state.regs.get(fact.cstrPtrNonZeroReg);
+      if (
+        pCur !== undefined &&
+        pCur.kind === "ptr" &&
+        pCur.region === "argv_str" &&
+        pCur.lo === 0 &&
+        pCur.hi === 0 &&
+        pCur.allocId === fact.cstrPtrNonZeroStrId
+      ) {
+        const next = cloneState(state);
+        next.regs.set(fact.cstrPtrNonZeroReg, { kind: "cstr_ptr_lt", strId: fact.cstrPtrNonZeroStrId });
+        return next;
+      }
+    }
+    return state;
+  }
 
   // Refine NUL-terminated C-string index on `cmp byte [argv_str + idx], 0` branches.
   if (fact.cstrStrId >= 0) {
@@ -1383,6 +1061,42 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
       const next = cloneState(state);
       next.regs.set(fact.reg, { kind: "ptr", region: "alloc", lo: 0, hi: 0, allocId: cur.allocId });
       return next;
+    }
+    return state;
+  }
+
+  // Refine unsigned `< argc` / `< envc` branch into a proved `table_idx`.
+  if (fact.rhsTableCount !== null) {
+    if (!fact.isTestSelf && (eff === "b" || eff === "lo" || eff === "c" || eff === "nae")) {
+      const next = cloneState(state);
+      next.regs.set(fact.reg, { kind: "table_idx", table: fact.rhsTableCount });
+      return next;
+    }
+    return state;
+  }
+
+  // Refine unsigned `< r1` / `<= r1` when `r1` has a proved non-negative upper bound `rhsHiBound`.
+  if (fact.rhsConst === null && fact.rhsHiBound !== null) {
+    const kHi = fact.rhsHiBound;
+    if (!fact.isTestSelf && Number.isFinite(kHi) && kHi >= 0 && kHi <= MAX_TRACKED_INT) {
+      const b = cur.kind === "top" ? { lo: NEG_INF, hi: INF } : valBounds(cur);
+      if (b !== null) {
+        let lo = b.lo;
+        let hi = b.hi;
+        if (eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
+          lo = Math.max(lo, 0);
+          hi = Math.min(hi, kHi - 1);
+        } else if (eff === "be" || eff === "ls" || eff === "na") {
+          lo = Math.max(lo, 0);
+          hi = Math.min(hi, kHi);
+        } else {
+          return state;
+        }
+        if (lo > hi) return state;
+        const next = cloneState(state);
+        next.regs.set(fact.reg, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
+        return next;
+      }
     }
     return state;
   }
@@ -1415,6 +1129,10 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   } else if (eff === "e" || eff === "eq" || eff === "z") {
     lo = Math.max(lo, k);
     hi = Math.min(hi, k);
+  } else if (eff === "ne" || eff === "nz") {
+    if (lo === k) lo = k + 1;
+    else if (hi === k) hi = k - 1;
+    else return state;
   } else if (eff === "ns" || eff === "pl") {
     // Sign flag (`SF`/`N`) reflects `reg`'s own sign ONLY after `test reg, reg` or `cmp reg, 0`;
     // after `cmp reg, K` with K != 0, `SF` is the sign of `(reg - K) mod 2^64` and proves NO bound on `reg`.
@@ -1510,73 +1228,28 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
  * bounds inside `stack` (excluding return/callee-saved slots), `scratch`, or live `alloc(id)`.
  */
 export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyResult {
-  const isa = opts.isa;
-  const strictReadSafety = opts.strictReadSafety === true;
-  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
-  const contextBytes =
-    opts.contextBytes ??
-    (isAppV1
-      ? HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes
-      : HOST_CONTEXT_LAYOUT.sizeBytes);
-  const actualRodataBytes =
-    opts.rodataLimitBytes ??
-    opts.actualRodataBytes ??
-    (isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes);
-  if (
-    !Number.isSafeInteger(contextBytes) ||
-    contextBytes < 0 ||
-    contextBytes > 4096 ||
-    !Number.isSafeInteger(actualRodataBytes) ||
-    actualRodataBytes < 0 ||
-    actualRodataBytes > 4 * 1024 * 1024
-  ) {
-    return fail(
-      "core-invalid-memory-bounds",
-      0,
-      `invalid contextBytes (${String(contextBytes)}) or actualRodataBytes (${String(actualRodataBytes)})`,
-    );
+  // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
+  const coreRes = verifyCore(opts);
+  if (!coreRes.ok) {
+    return fail(coreRes.code, coreRes.offset, coreRes.message);
   }
+
+  const isa = opts.isa;
+  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
   const rodataBaseVa =
     opts.rodataOffsetFromCore !== undefined
       ? CORE_BASE_VA + opts.rodataOffsetFromCore
       : isAppV1
         ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
         : RODATA_BASE_VA;
-  const rodataEndVa = rodataBaseVa + actualRodataBytes;
-  const placedContracts = opts.placedContracts;
-  const placedRanges: readonly PlacedCoreRange[] = opts.placedRanges ?? [];
-  for (let pi = 0; pi < placedRanges.length; pi++) {
-    const pr = placedRanges[pi]!;
-    if (placedContracts === undefined || !placedContracts.has(pr.entryOffset)) {
-      return fail(
-        "core-missing-placed-contract",
-        pr.entryOffset,
-        `placed range at 0x${pr.entryOffset.toString(16)} is missing a verified RoutineContract in placedContracts`,
-      );
-    }
-  }
-
-  // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
-  // In non-leaf mode, defer non-SP store saved-slot invalidation to Phase 3 (which proves
-  // per-store disjointness from savedSlots AND checks callee-saved preservation at every `ret`).
-  const coreRes = verifyCore({
-    isa: opts.isa,
-    bytes: opts.bytes,
-    allowedHostSlots: opts.allowedHostSlots,
-    activeProfiles: opts.activeProfiles,
-    entryMode: opts.entryMode,
-    maxStackBytes: opts.maxStackBytes,
-    cpuLevel: opts.cpuLevel,
-    deferCalleeSpillCheck: opts.entryMode !== "leaf",
-    placedRanges: placedRanges.length > 0 ? placedRanges : undefined,
-    nonStackPtrRegs: opts.nonStackPtrRegs,
-    nonStackIntRegs: opts.nonStackIntRegs,
-    provedNonStackStoreOffsets: opts.provedNonStackStoreOffsets,
-  });
-  if (!coreRes.ok) {
-    return fail(coreRes.code, coreRes.offset, coreRes.message);
-  }
-
+  const rodataLimitBytes =
+    opts.rodataLimitBytes !== undefined
+      ? opts.rodataLimitBytes
+      : isAppV1
+        ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
+        : XPLAT_112K_LAYOUT.rodataBytes;
+  const contextLimitBytes = HOST_CONTEXT_EXTENSION_RESERVE_BYTES;
+  const rodataEndVa = rodataBaseVa + rodataLimitBytes;
   const slotRes =
     opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
       ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
@@ -1588,33 +1261,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     allowedSlotByIndex.set(s.index, s);
   }
 
-  // Decode authored segments (skipping placed catalog ranges, matching Phase 2 offsets exactly).
-  const insns: DecodedInsn[] = [];
-  if (placedRanges.length === 0) {
-    const decoded = isa === "x86_64" ? decodeLeaf(opts.bytes) : decodeArm64Leaf(opts.bytes);
-    if (!decoded.ok) return fail(decoded.code, decoded.offset, decoded.message);
-    for (let i = 0; i < decoded.insns.length; i++) insns.push(decoded.insns[i]!);
-  } else {
-    const sortedPlaced = placedRanges.slice().sort((a, b) => a.rangeStart - b.rangeStart);
-    let cursor = 0;
-    for (let pi = 0; pi <= sortedPlaced.length; pi++) {
-      const segEnd = pi < sortedPlaced.length ? sortedPlaced[pi]!.rangeStart : opts.bytes.length;
-      if (segEnd > cursor) {
-        const slice = opts.bytes.slice(cursor, segEnd);
-        const decoded = isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
-        if (!decoded.ok) return fail(decoded.code, cursor + decoded.offset, decoded.message);
-        for (let i = 0; i < decoded.insns.length; i++) {
-          const di = decoded.insns[i]!;
-          insns.push({
-            ...di,
-            offset: di.offset + cursor,
-            branchTarget: di.branchTarget !== null ? di.branchTarget + cursor : null,
-          });
-        }
-      }
-      if (pi < sortedPlaced.length) cursor = sortedPlaced[pi]!.rangeEnd;
-    }
-  }
+  const decoded = isa === "x86_64" ? decodeLeaf(opts.bytes) : decodeArm64Leaf(opts.bytes);
+  if (!decoded.ok) return fail(decoded.code, decoded.offset, decoded.message);
+  const insns = decoded.insns;
   const indexByOffset = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
     if (insns[i]!.segPrefix !== undefined) {
@@ -1627,19 +1276,20 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     indexByOffset.set(insns[i]!.offset, i);
   }
 
-  // Precompute per-function CFG, stack depths, internal call DAG, and host_mem_free reachability.
-  const authoredEntrySet = new Set<number>(coreRes.functionEntries);
-  const fnDepthMaps = new Map<number, Map<number, number>>();
-  const fnSuccMaps = new Map<number, Map<number, number[]>>();
-  const fnCallEdges = new Map<number, Set<number>>();
-  const fnMayFreeAlloc = new Set<number>();
+  let totalStoresChecked = 0;
+  let totalLoadsChecked = 0;
+  let totalHostBuffersChecked = 0;
+  let nextAllocId = 1;
+  let nextStrId = 1;
 
   for (let fi = 0; fi < coreRes.functionEntries.length; fi++) {
     const entryOff = coreRes.functionEntries[fi]!;
     const entryIdx = indexByOffset.get(entryOff)!;
+    const isMain = entryOff === 0;
+
+    // Recompute exact stack depth and successors for this function (already verified constant by Phase 2).
     const depthAtEntry = new Map<number, number>();
     const succMap = new Map<number, number[]>();
-    const callees = new Set<number>();
     const dfsQueue: Array<{ idx: number; depth: number }> = [{ idx: entryIdx, depth: 0 }];
     while (dfsQueue.length > 0) {
       const cur = dfsQueue.pop()!;
@@ -1652,15 +1302,8 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         // terminal
       } else if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
-        if (target < 0) {
-          const slotIdx = slotIndexFromOffset(target);
-          if (slotIdx === 5) fnMayFreeAlloc.add(entryOff); // host_mem_free
-          const spec = allowedSlotByIndex.get(slotIdx);
-          if (spec === undefined || !spec.noreturn) {
-            succs.push(cur.idx + 1);
-          }
-        } else {
-          if (authoredEntrySet.has(target)) callees.add(target);
+        const spec = target < 0 ? allowedSlotByIndex.get(slotIndexFromOffset(target)) : undefined;
+        if (spec === undefined || !spec.noreturn) {
           succs.push(cur.idx + 1);
         }
       } else if (insn.branchKind === "jmp") {
@@ -1679,57 +1322,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         }
       }
     }
-    fnDepthMaps.set(entryOff, depthAtEntry);
-    fnSuccMaps.set(entryOff, succMap);
-    fnCallEdges.set(entryOff, callees);
-  }
-
-  // Propagate transitive `host_mem_free` reachability across the acyclic internal call graph.
-  let freeChanged = true;
-  while (freeChanged) {
-    freeChanged = false;
-    for (const [caller, callees] of fnCallEdges) {
-      if (fnMayFreeAlloc.has(caller)) continue;
-      for (const callee of callees) {
-        if (fnMayFreeAlloc.has(callee)) {
-          fnMayFreeAlloc.add(caller);
-          freeChanged = true;
-          break;
-        }
-      }
-    }
-  }
-
-  const orderedEntries = topologicalSortEntries(coreRes.functionEntries, fnCallEdges);
-  const calleeSavedList = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
-
-  // Joined entry states propagated from callers to acyclic internal helper functions.
-  type HelperEntrySummary = {
-    readonly argVals: Map<string, AbsVal>;
-    readonly liveAllocs: Map<number, number>;
-    readonly callerStackSlices: Map<number, SafeSlice>;
-  };
-  const helperEntrySummaries = new Map<number, HelperEntrySummary>();
-
-  let totalStoresChecked = 0;
-  let totalReadsChecked = 0;
-  let totalHostBuffersChecked = 0;
-  let totalContractCallsChecked = 0;
-  let nextAllocId = 1;
-  let nextStrId = 1;
-  let nextCallerSliceId = 1;
-
-  for (let fi = 0; fi < orderedEntries.length; fi++) {
-    const entryOff = orderedEntries[fi]!;
-    const entryIdx = indexByOffset.get(entryOff)!;
-    const isMain = entryOff === 0;
-    const depthAtEntry = fnDepthMaps.get(entryOff)!;
-    const succMap = fnSuccMaps.get(entryOff)!;
 
     // Initial abstract state at function entry.
     const initRegs = new Map<string, AbsVal>();
-    const initLiveAllocs = new Map<number, number>();
-    const initCallerSlices = new Map<number, SafeSlice>();
     if (isMain) {
       initRegs.set(isa === "x86_64" ? "rdi" : "x0", {
         kind: "ptr",
@@ -1738,23 +1333,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         hi: 0,
         allocId: -1,
       });
-    } else {
-      const summary = helperEntrySummaries.get(entryOff);
-      if (summary !== undefined) {
-        for (const [r, v] of summary.argVals) initRegs.set(r, v);
-        for (const [id, sz] of summary.liveAllocs) initLiveAllocs.set(id, sz);
-        for (const [id, sl] of summary.callerStackSlices) initCallerSlices.set(id, sl);
-      }
     }
     const initState: WsState = {
       regs: initRegs,
       stackVals: new Map<number, AbsVal>(),
       savedSlots: new Map<number, string>(),
-      restorableSlots: new Map<number, string>(),
-      preservedRegs: new Set<string>(calleeSavedList),
-      liveAllocs: initLiveAllocs,
-      callerStackSlices: initCallerSlices,
-      initStackBytes: new Set<number>(),
+      liveAllocs: new Map<number, number>(),
+      minArgc: 0,
       cmpFact: null,
     };
 
@@ -1786,60 +1371,25 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       const next = cloneState(state);
 
       // Single post-step exit point: ANY SP increase (pop, post-index, pre-index, add sp/rsp)
-      // drops every tracked stack/callee-saved/initialized slot below the new SP before returning.
+      // drops every tracked stack/callee-saved slot below the new SP before returning.
       const finalizeStep = (out: WsState): { readonly next: WsState } => {
         if (nextDepth < curDepth) {
           for (const sOff of Array.from(out.savedSlots.keys())) {
             if (sOff > nextDepth) out.savedSlots.delete(sOff);
           }
-          for (const sOff of Array.from(out.restorableSlots.keys())) {
-            if (sOff > nextDepth) out.restorableSlots.delete(sOff);
-          }
           for (const sOff of Array.from(out.stackVals.keys())) {
             if (sOff > nextDepth) out.stackVals.delete(sOff);
-          }
-          for (const bOff of Array.from(out.initStackBytes)) {
-            if (bOff < -nextDepth) out.initStackBytes.delete(bOff);
           }
         }
         return { next: out };
       };
 
-      const makeReadCtx = (allowContextRead: boolean, requireInitStack: boolean): ReadCheckContext => ({
-        contextBytes,
-        actualRodataBytes,
-        allowContextRead,
-        requireInitializedStack: requireInitStack,
-        initStackBytes: state.initStackBytes,
-        callerStackSlices: state.callerStackSlices,
-      });
-
-      // Verify deferred callee-saved preservation at every `ret` in non-leaf mode.
-      if (isRetInsn(insn)) {
-        if (enforceChecks && opts.entryMode !== "leaf") {
-          for (let ci = 0; ci < calleeSavedList.length; ci++) {
-            const cr = calleeSavedList[ci]!;
-            if (!state.preservedRegs.has(cr)) {
-              return fail(
-                "core-callee-saved-clobbered",
-                insn.offset,
-                `ret at 0x${insn.offset.toString(16)} returns with callee-saved register '${cr}' not proved preserved`,
-              );
-            }
-          }
-        }
-        return finalizeStep(next);
-      }
-
-      // Host call, placed catalog contract call, and internal helper call handling.
+      // Host call handling: check output buffers (`ptr_w`), track `host_mem_alloc` / `host_mem_free`, clobber caller-saved regs.
       if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
         const callerSaved = isa === "x86_64" ? X64_CALLER_SAVED : ARM64_CALLER_SAVED;
         const argRegs = isa === "x86_64" ? X64_ARG_REGS : ARM64_ARG_REGS;
         const retReg = isa === "x86_64" ? "rax" : "x0";
-        if (isa === "aarch64") {
-          next.preservedRegs.delete("x30");
-        }
 
         if (target < 0) {
           const spec = allowedSlotByIndex.get(slotIndexFromOffset(target))!;
@@ -1879,7 +1429,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   curDepth,
                   state.savedSlots,
                   state.liveAllocs,
-                  makeReadCtx(false, strictReadSafety),
+                  rodataLimitBytes,
                 );
                 if (!chk.ok) {
                   return fail(
@@ -1901,14 +1451,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   `host call '${spec.name}' at 0x${insn.offset.toString(16)} has unproved output length '${spec.args[argSpec.lenArgIndex]!.name}'`,
                 );
               }
-              const chk = checkWritableRange(
-                ptrVal,
-                maxAccessBytes,
-                curDepth,
-                state.savedSlots,
-                state.liveAllocs,
-                state.callerStackSlices,
-              );
+              const chk = checkWritableRange(ptrVal, maxAccessBytes, curDepth, state.savedSlots, state.liveAllocs);
               if (!chk.ok) {
                 return fail(
                   "core-unproved-host-buffer",
@@ -1919,15 +1462,12 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
 
             // Every tracked stack slot AND saved return/callee-saved slot overlapping this host output buffer becomes untrusted.
-            // Do NOT mark bytes initialized: host calls may fail or write partially, leaving destination bytes stale.
             if (ptrVal.kind === "ptr" && ptrVal.region === "stack") {
               invalidateOverlappingStackVals(next.stackVals, ptrVal.lo, ptrVal.hi + maxAccessBytes);
               invalidateOverlappingSavedSlots(next.savedSlots, ptrVal.lo, ptrVal.hi + maxAccessBytes);
-              invalidateOverlappingSavedSlots(next.restorableSlots, ptrVal.lo, ptrVal.hi + maxAccessBytes);
             } else if (ptrVal.kind !== "ptr") {
               next.stackVals.clear();
               next.savedSlots.clear();
-              next.restorableSlots.clear();
             }
           }
 
@@ -1994,367 +1534,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           return finalizeStep(next);
         }
 
-        // Placed catalog routine call: O(1) contract verification against `zerolang-contract-v2` `abi.params[]`!
-        const placedContract = placedContracts?.get(target);
-        if (placedContract !== undefined) {
-          if (enforceChecks) {
-            // Finding #1: Reject any contract whose parameter names shadow register names (or another param's reg).
-            const declaredParamRegs = new Set<string>();
-            for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
-              declaredParamRegs.add(normReg(isa, placedContract.abi.params[pi]!.reg));
-            }
-            for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
-              const pCheck = placedContract.abi.params[pi]!;
-              const pNormReg = normReg(isa, pCheck.reg);
-              const pNameNorm = normReg(isa, pCheck.name);
-              if (
-                (isKnownGprName(isa, pCheck.name) && pNameNorm !== pNormReg) ||
-                (declaredParamRegs.has(pNameNorm) && pNameNorm !== pNormReg)
-              ) {
-                return fail(
-                  "core-unproved-contract-call",
-                  insn.offset,
-                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: parameter name '${pCheck.name}' on '${pCheck.reg}' shadows another register name`,
-                );
-              }
-            }
-          }
-          const checkedPtrs = new Map<string, { readonly ptr: AbsVal; readonly spanHi: number; readonly access: "read" | "write" | "readwrite" }>();
-          for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
-            const param = placedContract.abi.params[pi]!;
-            if (param.kind === "f32" || param.kind === "f64" || param.kind === "vec4f") continue;
-            const normP = normReg(isa, param.reg);
-            const argVal = getReg(state, isa, normP, curDepth);
-            if (param.kind === "int") {
-              if (enforceChecks) {
-                const req = resolveCatalogIntPrecondition(
-                  isa,
-                  placedContract.isa_profile,
-                  param.width,
-                  param.signed,
-                  param.min,
-                  param.max,
-                );
-                if (req === null) {
-                  return fail(
-                    "core-unproved-contract-call",
-                    insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) has unresolvable profile/width bounds`,
-                  );
-                }
-                if (argVal.kind === "ptr" || argVal.kind === "alloc_result" || argVal.kind === "undef") {
-                  return fail(
-                    "core-unproved-contract-call",
-                    insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) received non-integer '${argVal.kind}'`,
-                  );
-                }
-                if (req.kind === "range") {
-                  const ab = valBounds(argVal);
-                  if (ab === null) {
-                    return fail(
-                      "core-unproved-contract-call",
-                      insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}, width=${String(param.width)}) has unproved bounds for [${String(req.lo)}, ${String(req.hi)}]`,
-                    );
-                  }
-                  if (ab.lo < req.lo || ab.hi > req.hi) {
-                    return fail(
-                      "core-unproved-contract-call",
-                      insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' [${String(ab.lo)}, ${String(ab.hi)}] violates [${String(req.lo)}, ${String(req.hi)}] (width=${String(param.width)})`,
-                    );
-                  }
-                }
-              }
-              continue;
-            }
-            if (param.kind !== "ptr" && (param.kind !== "struct_ptr" || !PURE_SCALAR_STRUCT_TYPES.has(param.struct_type))) {
-              if (enforceChecks) {
-                return fail(
-                  "core-unproved-contract-call",
-                  insn.offset,
-                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: unsupported param kind '${param.kind}' on '${param.name}' (arena_v1 / non-scalar descriptors require proved embedded pointers)`,
-                );
-              }
-              continue;
-            }
-            // Pointer parameter (`ptr` or pure-scalar `struct_ptr`).
-            const spanBounds = evalContractSpanExpr(param.span_bytes, state, isa, curDepth, 0);
-            if (enforceChecks) {
-              if (spanBounds === null) {
-                return fail(
-                  "core-unproved-contract-call",
-                  insn.offset,
-                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ptr param '${param.name}' span_bytes is unproved or overflows tracked range`,
-                );
-              }
-              const spanHi = spanBounds.hi;
-              // Check alignment when `param.align > 1` (argv_str and borrowed caller_stack have unknown base alignment;
-              // x86-64 entry RSP is 8 mod 16 due to pushed return address; AArch64 entry SP is 16-byte aligned; page-aligned regions up to 4096).
-              if (param.align > 1) {
-                const isPow2 = Number.isInteger(param.align) && (param.align & (param.align - 1)) === 0;
-                const maxRegionAlign =
-                  argVal.kind === "ptr"
-                    ? (argVal.region === "argv_str" || argVal.region === "caller_stack"
-                        ? 1
-                        : argVal.region === "stack"
-                          ? 16
-                          : 4096)
-                    : 0;
-                const effOff =
-                  argVal.kind === "ptr" && argVal.region === "stack" && isa === "x86_64"
-                    ? argVal.lo + 8
-                    : argVal.kind === "ptr"
-                      ? argVal.lo
-                      : NaN;
-                const aligned =
-                  isPow2 &&
-                  argVal.kind === "ptr" &&
-                  param.align <= maxRegionAlign &&
-                  argVal.lo === argVal.hi &&
-                  Number.isInteger(effOff) &&
-                  ((effOff % param.align) === 0);
-                if (!aligned) {
-                  return fail(
-                    "core-unproved-contract-call",
-                    insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ptr param '${param.name}' not proved ${String(param.align)}-byte aligned`,
-                  );
-                }
-              }
-              if (param.access === "read") {
-                const chk = checkReadableRange(
-                  argVal,
-                  spanHi,
-                  null,
-                  curDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  makeReadCtx(false, strictReadSafety),
-                );
-                if (!chk.ok) {
-                  return fail(
-                    "core-unproved-contract-call",
-                    insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: read param '${param.name}' failed: ${chk.reason}`,
-                  );
-                }
-              } else {
-                const chk = checkWritableRange(
-                  argVal,
-                  spanHi,
-                  curDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  state.callerStackSlices,
-                );
-                if (!chk.ok) {
-                  return fail(
-                    "core-unproved-contract-call",
-                    insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ${param.access} param '${param.name}' failed: ${chk.reason}`,
-                  );
-                }
-                if ((param.access === "write" || param.access === "readwrite") && strictReadSafety) {
-                  const rChk = checkReadableRange(
-                    argVal,
-                    spanHi,
-                    null,
-                    curDepth,
-                    state.savedSlots,
-                    state.liveAllocs,
-                    makeReadCtx(false, true),
-                  );
-                  if (!rChk.ok) {
-                    return fail(
-                      "core-unproved-contract-call",
-                      insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ${param.access} param '${param.name}' failed strict init/read safety: ${rChk.reason}`,
-                    );
-                  }
-                }
-              }
-              checkedPtrs.set(normP, { ptr: argVal, spanHi, access: param.access });
-            }
-            if (param.access === "write" || param.access === "readwrite") {
-              const spanHi = spanBounds !== null ? spanBounds.hi : INF;
-              if (argVal.kind === "ptr" && argVal.region === "stack") {
-                // Do NOT mark writable catalog spans initialized: routines may return early or write partially.
-                invalidateOverlappingStackVals(next.stackVals, argVal.lo, argVal.hi + spanHi);
-                invalidateOverlappingSavedSlots(next.savedSlots, argVal.lo, argVal.hi + spanHi);
-                invalidateOverlappingSavedSlots(next.restorableSlots, argVal.lo, argVal.hi + spanHi);
-              } else if (argVal.kind !== "ptr") {
-                next.stackVals.clear();
-                next.savedSlots.clear();
-                next.restorableSlots.clear();
-              }
-            }
-          }
-
-          if (enforceChecks) {
-            // Check every declared `memory.disjoint_pairs` pair at caller site!
-            for (let di = 0; di < placedContract.memory.disjoint_pairs.length; di++) {
-              const pair = placedContract.memory.disjoint_pairs[di]!;
-              const rA = normReg(isa, pair[0]!);
-              const rB = normReg(isa, pair[1]!);
-              const pA = checkedPtrs.get(rA);
-              const pB = checkedPtrs.get(rB);
-              if (pA === undefined || pB === undefined || !ptrRangesProvablyDisjoint(pA.ptr, pA.spanHi, pB.ptr, pB.spanHi)) {
-                return fail(
-                  "core-unproved-contract-call",
-                  insn.offset,
-                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: disjoint_pair (${pair[0]}, ${pair[1]}) is not proved non-overlapping`,
-                );
-              }
-            }
-            totalContractCallsChecked += 1;
-          }
-
-          // Apply contract postconditions: clobber caller-saved regs, every explicitly clobbered reg,
-          // and any callee-saved reg not listed in `abi.preserves`, then set declared returns.
-          const preservedByCallee = new Set<string>();
-          for (let pri = 0; pri < placedContract.abi.preserves.length; pri++) {
-            preservedByCallee.add(normReg(isa, placedContract.abi.preserves[pri]!));
-          }
-          for (let ci = 0; ci < callerSaved.length; ci++) {
-            const cReg = callerSaved[ci]!;
-            next.regs.set(cReg, VAL_UNDEF);
-            invalidateCstrBytesForIdx(next, cReg);
-          }
-          for (let ci = 0; ci < placedContract.abi.clobbers.length; ci++) {
-            const cReg = normReg(isa, placedContract.abi.clobbers[ci]!);
-            next.regs.set(cReg, VAL_UNDEF);
-            next.preservedRegs.delete(cReg);
-            invalidateCstrBytesForIdx(next, cReg);
-          }
-          for (let ci = 0; ci < calleeSavedList.length; ci++) {
-            const csReg = calleeSavedList[ci]!;
-            if (!preservedByCallee.has(csReg)) {
-              next.regs.set(csReg, VAL_UNDEF);
-              next.preservedRegs.delete(csReg);
-              invalidateCstrBytesForIdx(next, csReg);
-            }
-          }
-          next.regs.set(retReg, VAL_TOP);
-          for (let ri = 0; ri < placedContract.abi.returns.length; ri++) {
-            const retSpec = placedContract.abi.returns[ri]!;
-            const rNorm = normReg(isa, retSpec.reg);
-            next.preservedRegs.delete(rNorm);
-            if (retSpec.kind === "int") {
-              const retBounds = resolveProvedCatalogIntReturn(
-                isa,
-                placedContract.isa_profile,
-                retSpec.width,
-                retSpec.signed,
-                retSpec.min,
-                retSpec.max,
-              );
-              if (retBounds !== null) {
-                next.regs.set(
-                  rNorm,
-                  retBounds.lo === retBounds.hi
-                    ? { kind: "const", value: retBounds.lo }
-                    : { kind: "interval", lo: clampLo(retBounds.lo), hi: clampHi(retBounds.hi) },
-                );
-              } else {
-                next.regs.set(rNorm, VAL_TOP);
-              }
-            } else if (retSpec.kind === "ptr_alias") {
-              const aliasedParam = placedContract.abi.params.find(
-                (p) => p.kind === "ptr" && normReg(isa, p.reg) === normReg(isa, retSpec.same_as_param),
-              );
-              if (aliasedParam !== undefined) {
-                next.regs.set(rNorm, getReg(state, isa, normReg(isa, aliasedParam.reg), curDepth));
-              } else {
-                next.regs.set(rNorm, VAL_TOP);
-              }
-            }
-          }
-          next.cmpFact = null;
-          return finalizeStep(next);
-        }
-
-        // Authored internal helper call: propagate joined argument states on enforce pass (DAG callers run before callees!).
-        let passedCallerStackPtr = false;
-        const callArgVals = new Map<string, AbsVal>();
-        const callCallerSlices = new Map<number, SafeSlice>();
-        for (let ai = 0; ai < argRegs.length; ai++) {
-          const aReg = argRegs[ai]!;
-          const rawVal = getReg(state, isa, aReg, curDepth);
-          if (rawVal.kind === "ptr" && rawVal.region === "stack") {
-            passedCallerStackPtr = true;
-            const safeSlice = computeSafeCallerStackSlice(rawVal.lo, rawVal.hi, curDepth, state.savedSlots, state.initStackBytes);
-            if (safeSlice !== null) {
-              const sliceId = nextCallerSliceId;
-              nextCallerSliceId += 1;
-              callCallerSlices.set(sliceId, safeSlice);
-              callArgVals.set(aReg, { kind: "ptr", region: "caller_stack", lo: rawVal.lo, hi: rawVal.hi, allocId: sliceId });
-            } else {
-              callArgVals.set(aReg, VAL_TOP);
-            }
-          } else if (rawVal.kind === "ptr" && rawVal.region === "caller_stack") {
-            const sl = state.callerStackSlices.get(rawVal.allocId);
-            if (sl !== undefined) {
-              callCallerSlices.set(rawVal.allocId, sl);
-              callArgVals.set(aReg, rawVal);
-            } else {
-              callArgVals.set(aReg, VAL_TOP);
-            }
-          } else if (rawVal.kind === "cstr_byte") {
-            callArgVals.set(aReg, { kind: "interval", lo: 0, hi: 255 });
-          } else {
-            callArgVals.set(aReg, rawVal);
-          }
-        }
-        if (enforceChecks && authoredEntrySet.has(target)) {
-          const prevSum = helperEntrySummaries.get(target);
-          if (prevSum === undefined) {
-            helperEntrySummaries.set(target, {
-              argVals: callArgVals,
-              liveAllocs: new Map<number, number>(state.liveAllocs),
-              callerStackSlices: callCallerSlices,
-            });
-          } else {
-            for (let ai = 0; ai < argRegs.length; ai++) {
-              const aReg = argRegs[ai]!;
-              const pv = prevSum.argVals.get(aReg) ?? VAL_TOP;
-              const nv = callArgVals.get(aReg) ?? VAL_TOP;
-              prevSum.argVals.set(aReg, joinVal(pv, nv));
-            }
-            for (const [id, pSize] of Array.from(prevSum.liveAllocs.entries())) {
-              const nSize = state.liveAllocs.get(id);
-              if (nSize === undefined) prevSum.liveAllocs.delete(id);
-              else prevSum.liveAllocs.set(id, Math.min(pSize, nSize));
-            }
-            for (const [id, pSl] of Array.from(prevSum.callerStackSlices.entries())) {
-              const nSl = callCallerSlices.get(id);
-              if (nSl === undefined) prevSum.callerStackSlices.delete(id);
-              else {
-                const lo = Math.max(pSl.lo, nSl.lo);
-                const hi = Math.min(pSl.hi, nSl.hi);
-                if (lo < hi) {
-                  const initBytes = new Set<number>();
-                  for (const off of pSl.initBytes) {
-                    if (off >= lo && off < hi && nSl.initBytes.has(off)) initBytes.add(off);
-                  }
-                  prevSum.callerStackSlices.set(id, { lo, hi, initBytes });
-                } else {
-                  prevSum.callerStackSlices.delete(id);
-                }
-              }
-            }
-          }
-        }
-        if (passedCallerStackPtr) {
-          // Callee may overwrite caller's non-protected stack slice; drop tracked caller stackVals conservatively.
-          next.stackVals.clear();
-        }
-        if (fnMayFreeAlloc.has(target)) {
-          for (const allocId of Array.from(next.liveAllocs.keys())) {
-            scrubFreedAlloc(next, allocId);
-          }
-        }
+        // Internal call: clobber caller-saved regs, return value is Top.
         for (let ci = 0; ci < callerSaved.length; ci++) {
           const cReg = callerSaved[ci]!;
           next.regs.set(cReg, VAL_UNDEF);
@@ -2404,31 +1584,53 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
 
       if (isRegPush) {
         invalidateOverlappingStackVals(next.stackVals, -nextDepth, -nextDepth + 8);
-        markInitializedStackBytes(next.initStackBytes, -nextDepth, 8);
         const pushed = normalizeX64Reg(insn.readsRegs[0]!);
-        if (isCalleeSaved("x86_64", pushed) && state.preservedRegs.has(pushed)) {
+        if (isCalleeSaved("x86_64", pushed)) {
           next.savedSlots.set(nextDepth, pushed);
-          next.restorableSlots.set(nextDepth, pushed);
         } else {
           next.stackVals.set(nextDepth, degradeForStackSpill(getReg(state, isa, pushed, curDepth)));
         }
         return finalizeStep(next);
       }
       if (isX64Push) {
-        // Memory `push [reg]` / `push [rsp]` or immediate `push imm`: pushes a loaded/immediate value,
-        // NEVER saves a callee-saved register or copies `reg`'s pointer provenance.
-        if (strictReadSafety && enforceChecks) {
+        // Memory `push [reg]` / `push [rsp]` or immediate `push imm`: first verify any memory read operand,
+        // then push onto stack without saving a callee-saved register or copying pointer provenance.
+        if (enforceChecks) {
           for (let m = 0; m < insn.memAccess.length; m++) {
             const ma = insn.memAccess[m]!;
             if (ma.kind === "read" || ma.kind === "readwrite") {
-              totalReadsChecked += 1;
-              const rAddr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
-              const rChk = checkReadableRange(rAddr, ma.width, null, curDepth, state.savedSlots, state.liveAllocs, makeReadCtx(true, true));
-              if (!rChk.ok) {
+              totalLoadsChecked += 1;
+              const addr = evalMemAddr(
+                isa,
+                ma.base,
+                ma.index,
+                ma.scale,
+                ma.disp,
+                ma.ripRelative,
+                state,
+                curDepth,
+                insn.offset,
+                insn.length,
+                rodataBaseVa,
+                rodataEndVa,
+              );
+              const chk = checkLoadRange(
+                isa,
+                ma,
+                ma.width,
+                addr,
+                state,
+                curDepth,
+                curDepth,
+                state.liveAllocs,
+                rodataLimitBytes,
+                contextLimitBytes,
+              );
+              if (!chk.ok) {
                 return fail(
-                  rChk.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
+                  "core-unproved-load",
                   insn.offset,
-                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed strict read safety: ${rChk.reason}`,
+                  `load '${insn.opName}' at 0x${insn.offset.toString(16)} failed load safety: ${chk.reason}`,
                 );
               }
             }
@@ -2436,175 +1638,20 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         }
         invalidateOverlappingStackVals(next.stackVals, -nextDepth, -nextDepth + 8);
         invalidateOverlappingSavedSlots(next.savedSlots, -nextDepth, -nextDepth + 8);
-        invalidateOverlappingSavedSlots(next.restorableSlots, -nextDepth, -nextDepth + 8);
-        markInitializedStackBytes(next.initStackBytes, -nextDepth, 8);
         if (insn.immediate !== null && !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite")) {
           next.stackVals.set(nextDepth, { kind: "const", value: insn.immediate });
         }
         return finalizeStep(next);
       }
-      // Strict read check for EVERY x86-64 POP form (register POP AND memory POP):
-      // POP always reads 8 bytes from [rsp, rsp + 8) = [-curDepth, -curDepth + 8) BEFORE incrementing RSP.
-      if (isX64Pop && strictReadSafety && enforceChecks) {
-        totalReadsChecked += 1;
-        if (curDepth < 8) {
-          return fail(
-            "core-unproved-read",
-            insn.offset,
-            `pop at 0x${insn.offset.toString(16)} reads [${String(-curDepth)}, ${String(-curDepth + 8)}) outside allocated stack frame`,
-          );
-        }
-        const popRestoringCallee =
-          isRegPop &&
-          state.restorableSlots.get(curDepth) === normalizeX64Reg(insn.writesRegs[0]!);
-        if (!popRestoringCallee) {
-          const pChk = checkReadableRange(
-            { kind: "ptr", region: "stack", lo: -curDepth, hi: -curDepth, allocId: -1 },
-            8,
-            null,
-            curDepth,
-            state.savedSlots,
-            state.liveAllocs,
-            makeReadCtx(false, true),
-          );
-          if (!pChk.ok) {
-            return fail(
-              "core-unproved-read",
-              insn.offset,
-              `pop source [rsp, rsp+8) at 0x${insn.offset.toString(16)} failed strict read safety: ${pChk.reason}`,
-            );
-          }
-        } else {
-          for (let off = -curDepth; off < -curDepth + 8; off++) {
-            if (!state.initStackBytes.has(off)) {
-              return fail(
-                "core-unproved-read",
-                insn.offset,
-                `pop source byte at stack offset ${String(off)} at 0x${insn.offset.toString(16)} is not proved initialized`,
-              );
-            }
-          }
-        }
-      }
       if (isRegPop) {
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
-        const restored = state.restorableSlots.get(curDepth);
         next.savedSlots.delete(curDepth);
-        next.restorableSlots.delete(curDepth);
-        if (restored !== undefined && restored === popped) {
-          next.preservedRegs.add(popped);
-        } else if (isCalleeSaved("x86_64", popped)) {
-          next.preservedRegs.delete(popped);
-        }
         const reloaded = state.stackVals.get(curDepth);
         next.stackVals.delete(curDepth);
         if (next.cmpFact !== null && next.cmpFact.reg === popped) next.cmpFact = null;
         invalidateCstrBytesForIdx(next, popped);
         next.regs.set(popped, reloaded ?? VAL_TOP);
         return finalizeStep(next);
-      }
-      const isArm64SpLdpLdr =
-        isa === "aarch64" &&
-        (insn.opName === "ldp" || insn.opName === "ldr") &&
-        insn.memAccess.length >= 1 &&
-        insn.memAccess.every((m) => m.kind === "read" && m.base === "sp" && m.index === null);
-      if (isArm64SpLdpLdr && insn.opWidth >= 64) {
-        const ma = insn.memAccess[0]!;
-        const off0 = curDepth - ma.disp;
-        const readBytes = insn.opName === "ldp" ? ma.width * 2 : ma.width;
-        const activeDepth = insn.writeback === "pre" ? nextDepth : curDepth;
-        const strictlyInFrame = off0 <= activeDepth && off0 - readBytes >= 0;
-        if (strictlyInFrame && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
-          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-          const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
-          const restores0 = isCalleeSaved("aarch64", r0) && state.restorableSlots.get(off0) === r0;
-          const restores1 = isCalleeSaved("aarch64", r1) && state.restorableSlots.get(off0 - ma.width) === r1;
-          if (restores0 || restores1) {
-            if (strictReadSafety && enforceChecks) {
-              totalReadsChecked += 2;
-              for (let off = -off0; off < -off0 + readBytes; off++) {
-                if (!state.initStackBytes.has(off)) {
-                  return fail(
-                    "core-uninitialized-read",
-                    insn.offset,
-                    `ldp restore at 0x${insn.offset.toString(16)} reads uninitialized stack byte at offset ${String(off)}`,
-                  );
-                }
-              }
-              if (!restores0) {
-                const chk0 = checkReadableRange(
-                  { kind: "ptr", region: "stack", lo: -off0, hi: -off0, allocId: -1 },
-                  ma.width,
-                  null,
-                  activeDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  makeReadCtx(false, true),
-                );
-                if (!chk0.ok) {
-                  return fail(
-                    chk0.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
-                    insn.offset,
-                    `ldp at 0x${insn.offset.toString(16)} lane 0 failed strict read safety: ${chk0.reason}`,
-                  );
-                }
-              }
-              if (!restores1) {
-                const chk1 = checkReadableRange(
-                  { kind: "ptr", region: "stack", lo: -(off0 - ma.width), hi: -(off0 - ma.width), allocId: -1 },
-                  ma.width,
-                  null,
-                  activeDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  makeReadCtx(false, true),
-                );
-                if (!chk1.ok) {
-                  return fail(
-                    chk1.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
-                    insn.offset,
-                    `ldp at 0x${insn.offset.toString(16)} lane 1 failed strict read safety: ${chk1.reason}`,
-                  );
-                }
-              }
-            }
-            if (restores0) next.preservedRegs.add(r0);
-            else if (isCalleeSaved("aarch64", r0)) next.preservedRegs.delete(r0);
-            if (restores1) next.preservedRegs.add(r1);
-            else if (isCalleeSaved("aarch64", r1)) next.preservedRegs.delete(r1);
-            if (r0 !== "xzr") {
-              next.regs.set(r0, VAL_TOP);
-              invalidateCstrBytesForIdx(next, r0);
-            }
-            if (r1 !== "xzr") {
-              next.regs.set(r1, VAL_TOP);
-              invalidateCstrBytesForIdx(next, r1);
-            }
-            if (next.cmpFact !== null && (next.cmpFact.reg === r0 || next.cmpFact.reg === r1)) next.cmpFact = null;
-            return finalizeStep(next);
-          }
-        } else if (strictlyInFrame && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
-          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-          if (isCalleeSaved("aarch64", r0) && state.restorableSlots.get(off0) === r0) {
-            if (strictReadSafety && enforceChecks) {
-              totalReadsChecked += 1;
-              for (let off = -off0; off < -off0 + readBytes; off++) {
-                if (!state.initStackBytes.has(off)) {
-                  return fail(
-                    "core-uninitialized-read",
-                    insn.offset,
-                    `ldr restore at 0x${insn.offset.toString(16)} reads uninitialized stack byte at offset ${String(off)}`,
-                  );
-                }
-              }
-            }
-            next.preservedRegs.add(r0);
-            next.regs.set(r0, VAL_TOP);
-            invalidateCstrBytesForIdx(next, r0);
-            if (next.cmpFact !== null && next.cmpFact.reg === r0) next.cmpFact = null;
-            return finalizeStep(next);
-          }
-        }
       }
       if (isArm64SpStpStr && insn.opWidth >= 64) {
         const ma = insn.memAccess[0]!;
@@ -2619,70 +1666,17 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         if (strictlyInFrame && insn.opName === "stp" && insn.readsRegs.length >= 2) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
-          const cs0 = isCalleeSaved("aarch64", r0);
-          const cs1 = isCalleeSaved("aarch64", r1);
-          if (cs0 || cs1) {
-            if (enforceChecks) {
-              if (!cs0) {
-                const wChk0 = checkWritableRange(
-                  { kind: "ptr", region: "stack", lo: -off0, hi: -off0, allocId: -1 },
-                  ma.width,
-                  activeDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  state.callerStackSlices,
-                );
-                if (!wChk0.ok) {
-                  return fail(
-                    "core-unproved-store",
-                    insn.offset,
-                    `stp at 0x${insn.offset.toString(16)} lane 0 failed write safety: ${wChk0.reason}`,
-                  );
-                }
-              }
-              if (!cs1) {
-                const wChk1 = checkWritableRange(
-                  { kind: "ptr", region: "stack", lo: -(off0 - ma.width), hi: -(off0 - ma.width), allocId: -1 },
-                  ma.width,
-                  activeDepth,
-                  state.savedSlots,
-                  state.liveAllocs,
-                  state.callerStackSlices,
-                );
-                if (!wChk1.ok) {
-                  return fail(
-                    "core-unproved-store",
-                    insn.offset,
-                    `stp at 0x${insn.offset.toString(16)} lane 1 failed write safety: ${wChk1.reason}`,
-                  );
-                }
-              }
-            }
+          if (isCalleeSaved("aarch64", r0) && isCalleeSaved("aarch64", r1)) {
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
-            invalidateOverlappingSavedSlots(next.savedSlots, -off0, -off0 + storeBytes);
-            invalidateOverlappingSavedSlots(next.restorableSlots, -off0, -off0 + storeBytes);
-            markInitializedStackBytes(next.initStackBytes, -off0, storeBytes);
-            if (cs0 && state.preservedRegs.has(r0)) {
-              next.savedSlots.set(off0, r0);
-              next.restorableSlots.set(off0, r0);
-            }
-            if (cs1 && state.preservedRegs.has(r1)) {
-              next.savedSlots.set(off0 - ma.width, r1);
-              next.restorableSlots.set(off0 - ma.width, r1);
-            }
+            next.savedSlots.set(off0, r0);
+            next.savedSlots.set(off0 - ma.width, r1);
             return finalizeStep(next);
           }
         } else if (strictlyInFrame && insn.opName === "str" && insn.readsRegs.length >= 1) {
           const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
           if (isCalleeSaved("aarch64", r0)) {
             invalidateOverlappingStackVals(next.stackVals, -off0, -off0 + storeBytes);
-            invalidateOverlappingSavedSlots(next.savedSlots, -off0, -off0 + storeBytes);
-            invalidateOverlappingSavedSlots(next.restorableSlots, -off0, -off0 + storeBytes);
-            markInitializedStackBytes(next.initStackBytes, -off0, storeBytes);
-            if (state.preservedRegs.has(r0)) {
-              next.savedSlots.set(off0, r0);
-              next.restorableSlots.set(off0, r0);
-            }
+            next.savedSlots.set(off0, r0);
             return finalizeStep(next);
           }
         }
@@ -2694,53 +1688,47 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         isa === "x86_64" &&
         insn.opClass === "bittest" &&
         insn.srcReg !== null &&
-        insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite")
+        insn.memAccess.length > 0
       ) {
+        const isWriteBitTest = insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite");
         if (enforceChecks) {
-          totalStoresChecked += 1;
+          if (isWriteBitTest) {
+            totalStoresChecked += 1;
+            return fail(
+              "core-unproved-store",
+              insn.offset,
+              `register-indexed memory bit-test '${insn.opName}' at 0x${insn.offset.toString(16)} applies a signed bit-offset address displacement not proved in bounds`,
+            );
+          }
+          totalLoadsChecked += 1;
           return fail(
-            "core-unproved-store",
+            "core-unproved-load",
             insn.offset,
             `register-indexed memory bit-test '${insn.opName}' at 0x${insn.offset.toString(16)} applies a signed bit-offset address displacement not proved in bounds`,
           );
         }
-        next.stackVals.clear();
-        next.savedSlots.clear();
-        next.restorableSlots.clear();
+        if (isWriteBitTest) {
+          next.stackVals.clear();
+          next.savedSlots.clear();
+        }
         next.cmpFact = null;
         return finalizeStep(next);
       }
-      if (
-        strictReadSafety &&
-        enforceChecks &&
-        isa === "x86_64" &&
-        insn.opClass === "bittest" &&
-        insn.srcReg !== null &&
-        insn.memAccess.some((m) => m.kind === "read")
-      ) {
-        totalReadsChecked += 1;
-        return fail(
-          "core-unproved-read",
-          insn.offset,
-          `register-indexed memory bit-test '${insn.opName}' at 0x${insn.offset.toString(16)} applies a signed bit-offset address displacement not proved in bounds`,
-        );
-      }
 
-      // Strict full read safety (when enabled): check EVERY explicit/implicit memory read including RMW!
-      // `lea` is a pure address calculation (never dereferences memory), and x86-64 `pop`'s
-      // implicit pre-increment `[rsp, rsp + 8)` source read was already checked above.
-      if (strictReadSafety && enforceChecks && insn.opName !== "lea") {
+      // Check EVERY memory load and store instruction against the closed readable/writable region sets.
+      // (`lea` computes an address only and never dereferences memory.)
+      if (insn.opClass !== "lea") {
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
-          if (isX64Pop && ma.kind === "read") continue;
           if (ma.kind === "read" || ma.kind === "readwrite") {
-            totalReadsChecked += 1;
-            const addrBaseDepth = isX64Pop ? nextDepth : curDepth;
+            const readBaseDepth = curDepth;
             const readCheckDepth =
-              isX64Pop || (isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp")
-                ? nextDepth
-                : curDepth;
-            const rAddr = evalMemAddr(
+              isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp" ? nextDepth : curDepth;
+            const readWidth =
+              isa === "aarch64" && insn.opName === "ldp" && insn.memAccess.length === 1
+                ? ma.width * 2
+                : ma.width;
+            const addr = evalMemAddr(
               isa,
               ma.base,
               ma.index,
@@ -2748,40 +1736,31 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               ma.disp,
               ma.ripRelative,
               state,
-              addrBaseDepth,
+              readBaseDepth,
               insn.offset,
               insn.length,
               rodataBaseVa,
               rodataEndVa,
-              ma.indexSigned32 === true,
             );
-            // Allow proved NUL-scan byte reads `[argv_str(id) + idx]` where `idx` is `Const(0)` or `cstr_bound(id)`.
-            const isValidArgvScanByte =
-              ma.width === 1 &&
-              ma.base !== null &&
-              ma.index !== null &&
-              ma.scale === 1 &&
-              ma.disp === 0 &&
-              (() => {
-                const bv = getReg(state, isa, ma.base!, curDepth);
-                const iv = getReg(state, isa, ma.index!, curDepth);
-                return bv.kind === "ptr" && bv.region === "argv_str" && bv.lo === 0 && bv.hi === 0 && isValidCstrScanIdx(iv, bv.allocId);
-              })();
-            if (!isValidArgvScanByte) {
-              const rChk = checkReadableRange(
-                rAddr,
-                ma.width,
-                null,
+            if (enforceChecks) {
+              totalLoadsChecked += 1;
+              const chk = checkLoadRange(
+                isa,
+                ma,
+                readWidth,
+                addr,
+                state,
+                readBaseDepth,
                 readCheckDepth,
-                state.savedSlots,
                 state.liveAllocs,
-                makeReadCtx(true, true),
+                rodataLimitBytes,
+                contextLimitBytes,
               );
-              if (!rChk.ok) {
+              if (!chk.ok) {
                 return fail(
-                  rChk.reason.includes("uninitialized") ? "core-uninitialized-read" : "core-unproved-read",
+                  "core-unproved-load",
                   insn.offset,
-                  `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed strict read safety: ${rChk.reason}`,
+                  `load '${insn.opName}' at 0x${insn.offset.toString(16)} failed load safety: ${chk.reason}`,
                 );
               }
             }
@@ -2814,20 +1793,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             addrBaseDepth,
             insn.offset,
             insn.length,
-            rodataBaseVa,
-            rodataEndVa,
-            ma.indexSigned32 === true,
           );
           if (enforceChecks) {
             totalStoresChecked += 1;
-            const chk = checkWritableRange(
-              addr,
-              ma.width,
-              storeCheckDepth,
-              state.savedSlots,
-              state.liveAllocs,
-              state.callerStackSlices,
-            );
+            const chk = checkWritableRange(addr, ma.width, storeCheckDepth, state.savedSlots, state.liveAllocs);
             if (!chk.ok) {
               return fail(
                 "core-unproved-store",
@@ -2840,10 +1809,6 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           if (addr.kind === "ptr" && addr.region === "stack") {
             invalidateOverlappingStackVals(next.stackVals, addr.lo, addr.hi + ma.width);
             invalidateOverlappingSavedSlots(next.savedSlots, addr.lo, addr.hi + ma.width);
-            invalidateOverlappingSavedSlots(next.restorableSlots, addr.lo, addr.hi + ma.width);
-            if (addr.lo === addr.hi) {
-              markInitializedStackBytes(next.initStackBytes, addr.lo, ma.width);
-            }
             if (
               addr.lo === addr.hi &&
               ma.width === 8 &&
@@ -2852,17 +1817,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             ) {
               next.stackVals.set(-addr.lo, degradeForStackSpill(getReg(state, isa, insn.srcReg, curDepth)));
             }
-          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi) {
-            const curSlice = next.callerStackSlices.get(addr.allocId);
-            if (curSlice !== undefined) {
-              const updatedInit = new Set<number>(curSlice.initBytes);
-              markInitializedStackBytes(updatedInit, addr.lo, ma.width);
-              next.callerStackSlices.set(addr.allocId, { lo: curSlice.lo, hi: curSlice.hi, initBytes: updatedInit });
-            }
           } else if (addr.kind !== "ptr") {
             next.stackVals.clear();
             next.savedSlots.clear();
-            next.restorableSlots.clear();
           }
         }
       }
@@ -2903,6 +1860,47 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             next.cmpFact = null;
           }
         } else if (
+          isa === "x86_64" &&
+          op === "cmp" &&
+          insn.immediate !== null &&
+          insn.immediate >= 0 &&
+          insn.opWidth === 64 &&
+          insn.memAccess.length === 1 &&
+          insn.memAccess[0]!.kind === "read" &&
+          insn.memAccess[0]!.width === 8 &&
+          insn.memAccess[0]!.base !== null &&
+          insn.memAccess[0]!.index === null &&
+          !insn.memAccess[0]!.ripRelative
+        ) {
+          const ma = insn.memAccess[0]!;
+          const addr = evalMemAddr(isa, ma.base, null, 1, ma.disp, false, state, curDepth, insn.offset, insn.length);
+          if (
+            addr.kind === "ptr" &&
+            addr.region === "context" &&
+            addr.lo === HOST_CONTEXT_LAYOUT.argcOffset &&
+            addr.hi === HOST_CONTEXT_LAYOUT.argcOffset
+          ) {
+            next.cmpFact = makeCmpFact("", null, false, -1, null, null, null, insn.immediate);
+          } else {
+            next.cmpFact = null;
+          }
+        } else if (
+          isa === "x86_64" &&
+          op === "cmp" &&
+          insn.memAccess.length === 0 &&
+          insn.opWidth === 32 &&
+          insn.immediate !== null &&
+          insn.immediate >= 0 &&
+          insn.readsRegs.length === 1
+        ) {
+          const r0 = normReg(isa, insn.readsRegs[0]!);
+          const v0 = getReg(state, isa, r0, curDepth);
+          if (v0.kind === "cstr_ptr_byte" && v0.subOffset > 0 && v0.subOffset + insn.immediate < 256) {
+            next.cmpFact = makeCmpFact(r0, null, false, -1, null, null, null, null, v0.ptrReg, v0.strId);
+          } else {
+            next.cmpFact = null;
+          }
+        } else if (
           op === "test" &&
           insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
@@ -2915,7 +1913,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           (op === "cmp" || op === "subs") &&
           insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
-          insn.srcWidth === 64 &&
+          (insn.immediate !== null || insn.srcWidth === 64) &&
           !insn.operandModifier &&
           insn.readsRegs.length >= 1
         ) {
@@ -2924,7 +1922,15 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             next.cmpFact = makeCmpFact(r0, insn.immediate, false);
           } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
-            next.cmpFact = r1Val.kind === "const" ? makeCmpFact(r0, r1Val.value, false) : null;
+            if (r1Val.kind === "const") {
+              next.cmpFact = makeCmpFact(r0, r1Val.value, false);
+            } else if (r1Val.kind === "table_count") {
+              next.cmpFact = makeCmpFact(r0, null, false, -1, null, r1Val.table);
+            } else if (r1Val.kind === "interval" && r1Val.lo >= 0 && Number.isFinite(r1Val.hi)) {
+              next.cmpFact = makeCmpFact(r0, null, false, -1, r1Val.hi, null);
+            } else {
+              next.cmpFact = null;
+            }
           } else {
             next.cmpFact = null;
           }
@@ -2943,9 +1949,6 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         if (w !== "rsp" && w !== "sp" && w !== "xzr") {
           if (!writtenNonSp.includes(w)) writtenNonSp.push(w);
           next.regs.set(w, VAL_TOP);
-          if (isCalleeSaved(isa, w)) {
-            next.preservedRegs.delete(w);
-          }
           if (next.cmpFact !== null && next.cmpFact.reg === w) {
             next.cmpFact = null;
           }
@@ -2965,7 +1968,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const ma = insn.memAccess[0]!;
             next.regs.set(
               dst,
-              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true),
+              evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa),
             );
           }
         } else if (isa === "aarch64" && (op === "adrp" || op === "adr") && insn.immediate !== null) {
@@ -2980,7 +1983,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           insn.memAccess[0]!.kind === "read"
         ) {
           const ma = insn.memAccess[0]!;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length, rodataBaseVa, rodataEndVa, ma.indexSigned32 === true);
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth, insn.offset, insn.length);
           if (
             isa === "aarch64" &&
             op === "ldrb" &&
@@ -3008,8 +2011,14 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               next.regs.set(dst, { kind: "ptr", region: "scratch", lo: 0, hi: 0, allocId: -1 });
             } else if (addr.lo === HOST_CONTEXT_LAYOUT.scratchLenOffset) {
               next.regs.set(dst, { kind: "const", value: XPLAT_112K_LAYOUT.scratchBytes });
-            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argvPtrOffset || addr.lo === HOST_CONTEXT_LAYOUT.envpPtrOffset) {
-              next.regs.set(dst, { kind: "ptr", region: "argv_table", lo: 0, hi: 0, allocId: -1 });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argcOffset) {
+              next.regs.set(dst, { kind: "table_count", table: "argv" });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.envcOffset) {
+              next.regs.set(dst, { kind: "table_count", table: "envp" });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.argvPtrOffset) {
+              next.regs.set(dst, { kind: "ptr", region: "argv_table", lo: 0, hi: 0, allocId: 0 });
+            } else if (addr.lo === HOST_CONTEXT_LAYOUT.envpPtrOffset) {
+              next.regs.set(dst, { kind: "ptr", region: "argv_table", lo: 0, hi: 0, allocId: 1 });
             }
           } else if (
             !isNarrowX64 &&
@@ -3049,7 +2058,25 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           } else if (ma.width === 1 && (op === "movzx" || op === "ldrb") && (!isNarrowX64 || is32BitZeroExtX64)) {
             // Only 32-bit/64-bit `movzx` (and AArch64 `ldrb`) zero-extend the full 64-bit register;
             // 16-bit x86-64 `movzx r16, m8` (`66 0f b6`) leaves upper 48 bits untouched.
-            next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
+            if (
+              !ma.ripRelative &&
+              ma.base !== null &&
+              ma.index === null &&
+              ma.disp === 0 &&
+              addr.kind === "ptr" &&
+              addr.region === "argv_str" &&
+              addr.lo === 0 &&
+              addr.hi === 0
+            ) {
+              next.regs.set(dst, {
+                kind: "cstr_ptr_byte",
+                strId: addr.allocId,
+                ptrReg: normReg(isa, ma.base),
+                subOffset: 0,
+              });
+            } else {
+              next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
+            }
           } else if (ma.width === 2 && op === "movzx" && (!isNarrowX64 || is32BitZeroExtX64)) {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 65535 });
           }
@@ -3125,6 +2152,34 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             !insn.operandModifier
           ) {
             next.regs.set(dst, { kind: "const", value: 0 });
+          } else if (
+            (is32BitZeroExtX64 || (isa === "aarch64" && insn.opWidth === 32)) &&
+            insn.immediate !== null &&
+            (isa === "x86_64" ? insn.srcReg === null : insn.srcReg2 === null) &&
+            insn.memAccess.length === 0
+          ) {
+            const lhsReg = isa === "aarch64" && insn.srcReg !== null ? insn.srcReg : dst;
+            const lhs = getReg(state, isa, lhsReg, curDepth);
+            if (lhs.kind === "cstr_ptr_byte" && lhs.subOffset === 0 && insn.immediate > 0 && insn.immediate < 256) {
+              next.regs.set(dst, {
+                kind: "cstr_ptr_byte",
+                strId: lhs.strId,
+                ptrReg: lhs.ptrReg,
+                subOffset: insn.immediate,
+              });
+            } else {
+              const lb = valBounds(lhs);
+              if (lb !== null && lb.lo >= 0 && lb.hi <= 0x7fff_ffff && insn.immediate >= 0 && insn.immediate <= 0x7fff_ffff) {
+                if (lb.lo >= insn.immediate) {
+                  const lo = lb.lo - insn.immediate;
+                  const hi = lb.hi - insn.immediate;
+                  next.regs.set(dst, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
+                }
+                if (lb.hi >= insn.immediate && (isa === "x86_64" || op === "subs")) {
+                  next.cmpFact = makeCmpFact(dst, null, false, -1, null, null, lb.hi - insn.immediate);
+                }
+              }
+            }
           } else if (!isNarrowX64 && !isNarrowArm64) {
             const lhs = insn.srcReg !== null && isa === "aarch64" ? getReg(state, isa, insn.srcReg, curDepth) : getReg(state, isa, dst, curDepth);
             if (insn.immediate !== null && (isa === "x86_64" ? insn.srcReg === null : insn.srcReg2 === null)) {
@@ -3144,55 +2199,59 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), -1, -1));
         } else if (op === "and" && insn.immediate !== null && insn.immediate >= 0 && (!isNarrowX64 || is32BitZeroExtX64)) {
           next.regs.set(dst, { kind: "interval", lo: 0, hi: insn.immediate });
-        } else if (isa === "x86_64" && op === "imul" && insn.memAccess.length === 0 && !isNarrowX64) {
-          // Sound transfer function (i): multiply by positive constant (`imul r, r, imm` or `imul r, r`).
-          if (insn.immediate !== null && insn.immediate >= 1) {
-            const srcVal = insn.srcReg !== null ? getReg(state, isa, insn.srcReg, curDepth) : getReg(state, isa, dst, curDepth);
-            next.regs.set(dst, mulByPosConstAbsVal(srcVal, insn.immediate));
-          } else if (insn.srcReg !== null) {
-            const aVal = getReg(state, isa, dst, curDepth);
-            const bVal = getReg(state, isa, insn.srcReg, curDepth);
-            if (bVal.kind === "const" && bVal.value >= 1) {
-              next.regs.set(dst, mulByPosConstAbsVal(aVal, bVal.value));
-            } else if (aVal.kind === "const" && aVal.value >= 1) {
-              next.regs.set(dst, mulByPosConstAbsVal(bVal, aVal.value));
+        } else if (
+          (op === "shl" || op === "lsl") &&
+          insn.memAccess.length === 0 &&
+          insn.immediate !== null &&
+          insn.immediate >= 0 &&
+          insn.immediate <= 30 &&
+          (!isNarrowX64 || is32BitZeroExtX64)
+        ) {
+          const lhsReg = isa === "aarch64" && insn.srcReg !== null ? insn.srcReg : dst;
+          const lb = valBounds(getReg(state, isa, lhsReg, curDepth));
+          const maxShiftRes = is32BitZeroExtX64 || isNarrowArm64 ? 0xffff_ffff : MAX_TRACKED_INT;
+          if (lb !== null && lb.lo >= 0 && Number.isFinite(lb.hi)) {
+            const factor = 2 ** insn.immediate;
+            const hi = lb.hi * factor;
+            if (hi <= maxShiftRes) {
+              const lo = lb.lo * factor;
+              next.regs.set(dst, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
             }
           }
-        } else if (isa === "aarch64" && op === "mul" && insn.memAccess.length === 0 && !isNarrowArm64 && insn.srcReg !== null && insn.srcReg2 !== null) {
-          const aVal = getReg(state, isa, insn.srcReg, curDepth);
-          const bVal = getReg(state, isa, insn.srcReg2, curDepth);
-          if (bVal.kind === "const" && bVal.value >= 1) {
-            next.regs.set(dst, mulByPosConstAbsVal(aVal, bVal.value));
-          } else if (aVal.kind === "const" && aVal.value >= 1) {
-            next.regs.set(dst, mulByPosConstAbsVal(bVal, aVal.value));
+        } else if (
+          (op === "or" || op === "orr") &&
+          insn.memAccess.length === 0 &&
+          (!isNarrowX64 || is32BitZeroExtX64) &&
+          (!isNarrowArm64 || insn.opWidth === 32)
+        ) {
+          const lhsReg = isa === "aarch64" && insn.srcReg !== null ? insn.srcReg : dst;
+          const lb = valBounds(getReg(state, isa, lhsReg, curDepth));
+          let rb: { readonly lo: number; readonly hi: number } | null = null;
+          if (insn.immediate !== null && insn.immediate >= 0) {
+            rb = { lo: insn.immediate, hi: insn.immediate };
+          } else {
+            const rhsReg = isa === "aarch64" ? insn.srcReg2 : insn.srcReg;
+            if (rhsReg !== null) {
+              const rawRhs = getReg(state, isa, rhsReg, curDepth);
+              const effRhs = isa === "aarch64" ? applyArm64Src2Modifier(rawRhs, insn) : rawRhs;
+              rb = valBounds(effRhs);
+            }
           }
-        } else if (isa === "x86_64" && op === "shl" && insn.memAccess.length === 0 && !isNarrowX64 && insn.immediate !== null && insn.shiftCountKind === "imm") {
-          // Sound transfer function (ii): left-shift by non-negative constant (`0 <= shift <= 20`).
-          next.regs.set(dst, shlByConstAbsVal(getReg(state, isa, dst, curDepth), insn.immediate));
-        } else if (isa === "aarch64" && op === "lsl" && insn.memAccess.length === 0 && !isNarrowArm64 && insn.srcReg !== null && insn.immediate !== null) {
-          next.regs.set(dst, shlByConstAbsVal(getReg(state, isa, insn.srcReg, curDepth), insn.immediate));
+          const maxOrRes = is32BitZeroExtX64 || isNarrowArm64 ? 0xffff_ffff : MAX_TRACKED_INT;
+          if (lb !== null && rb !== null && lb.lo >= 0 && rb.lo >= 0 && Number.isFinite(lb.hi) && Number.isFinite(rb.hi)) {
+            const lo = Math.max(lb.lo, rb.lo);
+            const hi = lb.hi + rb.hi;
+            if (hi <= maxOrRes) {
+              next.regs.set(dst, { kind: "interval", lo, hi });
+            }
+          }
         }
       }
 
       return finalizeStep(next);
     };
 
-    const computeEdgeState = (idx: number, outState: WsState, sIdx: number): WsState => {
-      const insn = insns[idx]!;
-      const succs = succMap.get(idx) ?? [];
-      if (insn.branchKind === "jcc" && succs.length === 2) {
-        const takenIdx = indexByOffset.get(insn.branchTarget as number)!;
-        if (isa === "aarch64" && (insn.opName === "cbz" || insn.opName === "cbnz")) {
-          return refineOnCbz(outState, isa, insn, sIdx === takenIdx);
-        }
-        if (insn.condition !== null) {
-          return refineOnBranch(outState, insn.condition, sIdx === takenIdx);
-        }
-      }
-      return outState;
-    };
-
-    // Ascending fixpoint iteration with widening on loop headers.
+    // Fixpoint iteration with widening on loop headers.
     while (wlHead < worklist.length) {
       const idx = worklist[wlHead]!;
       wlHead += 1;
@@ -3212,11 +2271,22 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       const stepRes = stepInsn(idx, state, false);
       if ("ok" in stepRes) return stepRes;
       const outState = stepRes.next;
+      const insn = insns[idx]!;
       const succs = succMap.get(idx) ?? [];
 
       for (let si = 0; si < succs.length; si++) {
         const sIdx = succs[si]!;
-        const edgeState = computeEdgeState(idx, outState, sIdx);
+        let edgeState = outState;
+        if (insn.branchKind === "jcc") {
+          const takenIdx = indexByOffset.get(insn.branchTarget as number)!;
+          if (succs.length === 2) {
+            if (isa === "aarch64" && (insn.opName === "cbz" || insn.opName === "cbnz")) {
+              edgeState = refineOnCbz(outState, isa, insn, sIdx === takenIdx);
+            } else if (insn.condition !== null) {
+              edgeState = refineOnBranch(outState, insn.condition, sIdx === takenIdx);
+            }
+          }
+        }
 
         const prevIn = inStates.get(sIdx);
         if (prevIn === undefined) {
@@ -3235,7 +2305,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           }
         } else {
-          const useWiden = (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
+          const useWiden = sIdx <= idx && (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
           const merged = joinStates(prevIn, edgeState, useWiden);
           if (!stateEquals(merged, prevIn)) {
             inStates.set(sIdx, merged);
@@ -3248,72 +2318,50 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
     }
 
-    // Sound transfer function (iii): self-certifying descending narrowing pass for guarded loop back-edges.
-    // Recomputes incoming states by unwidened join of predecessor edges (up to 4 iterations) and ONLY
-    // commits the narrowed map after verifying EVERY CFG edge remains a valid post-fixpoint (`isSubState`).
-    let activeStates = inStates;
-    const candidateStates = new Map<number, WsState>();
-    for (const [k, v] of inStates) candidateStates.set(k, cloneState(v));
-    let narrowedAny = false;
-    for (let round = 0; round < 4; round++) {
-      const nextRound = new Map<number, WsState>();
-      nextRound.set(entryIdx, cloneState(initState));
-      let abortRound = false;
-      for (const [idx, st] of candidateStates) {
-        const sRes = stepInsn(idx, st, false);
-        if ("ok" in sRes) {
-          abortRound = true;
-          break;
-        }
+    // Sound Cousot-Cousot narrowing pass (up to 4 iterations): given post-fixpoint `inStates`
+    // (`F(inStates) <= inStates`), each monotone application `F(x)` recovers exact loop-guard
+    // bounds widened to `+/-Infinity` while preserving `lfp(F) <= F(x) <= x`.
+    for (let narrowIter = 0; narrowIter < 4; narrowIter++) {
+      const nextIn = new Map<number, WsState>();
+      nextIn.set(entryIdx, cloneState(initState));
+      for (const [idx, state] of inStates) {
+        const stepRes = stepInsn(idx, state, false);
+        if ("ok" in stepRes) return stepRes;
+        const outState = stepRes.next;
+        const insn = insns[idx]!;
         const succs = succMap.get(idx) ?? [];
         for (let si = 0; si < succs.length; si++) {
           const sIdx = succs[si]!;
-          const edgeState = computeEdgeState(idx, sRes.next, sIdx);
-          const curAcc = nextRound.get(sIdx);
-          nextRound.set(sIdx, curAcc === undefined ? cloneState(edgeState) : joinStates(curAcc, edgeState, false));
-        }
-      }
-      if (abortRound) break;
-      let changed = false;
-      for (const [k, nv] of nextRound) {
-        const prev = candidateStates.get(k);
-        if (prev === undefined || !stateEquals(nv, prev)) {
-          candidateStates.set(k, nv);
-          changed = true;
-          narrowedAny = true;
-        }
-      }
-      if (!changed) break;
-    }
-    if (narrowedAny) {
-      let certifiedPostFixpoint = isSubState(initState, candidateStates.get(entryIdx)!);
-      if (certifiedPostFixpoint) {
-        for (const [idx, st] of candidateStates) {
-          const sRes = stepInsn(idx, st, false);
-          if ("ok" in sRes) {
-            certifiedPostFixpoint = false;
-            break;
-          }
-          const succs = succMap.get(idx) ?? [];
-          for (let si = 0; si < succs.length; si++) {
-            const sIdx = succs[si]!;
-            const edgeState = computeEdgeState(idx, sRes.next, sIdx);
-            const targetState = candidateStates.get(sIdx);
-            if (targetState === undefined || !isSubState(edgeState, targetState)) {
-              certifiedPostFixpoint = false;
-              break;
+          let edgeState = outState;
+          if (insn.branchKind === "jcc" && succs.length === 2) {
+            const takenIdx = indexByOffset.get(insn.branchTarget as number)!;
+            if (isa === "aarch64" && (insn.opName === "cbz" || insn.opName === "cbnz")) {
+              edgeState = refineOnCbz(outState, isa, insn, sIdx === takenIdx);
+            } else if (insn.condition !== null) {
+              edgeState = refineOnBranch(outState, insn.condition, sIdx === takenIdx);
             }
           }
-          if (!certifiedPostFixpoint) break;
+          const prevNext = nextIn.get(sIdx);
+          if (prevNext === undefined) {
+            nextIn.set(sIdx, cloneState(edgeState));
+          } else {
+            nextIn.set(sIdx, joinStates(prevNext, edgeState, false));
+          }
         }
       }
-      if (certifiedPostFixpoint) {
-        activeStates = candidateStates;
+      let anyChanged = false;
+      for (const [idx, st] of nextIn) {
+        const old = inStates.get(idx);
+        if (old === undefined || !stateEquals(st, old)) {
+          inStates.set(idx, st);
+          anyChanged = true;
+        }
       }
+      if (!anyChanged) break;
     }
 
-    // Final verification pass: check every store, read, host buffer, contract call, and ret at the certified fixpoint!
-    for (const [idx, state] of activeStates) {
+    // Final verification pass: check every load, store, and host buffer at the converged sound fixpoint!
+    for (const [idx, state] of inStates) {
       const checkRes = stepInsn(idx, state, true);
       if ("ok" in checkRes) return checkRes;
     }
@@ -3323,9 +2371,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     ok: true,
     isa,
     writeSafety: "proved-in-bounds",
+    loadSafety: "proved-in-bounds",
     storesChecked: totalStoresChecked,
-    readsChecked: totalReadsChecked,
+    loadsChecked: totalLoadsChecked,
     hostBuffersChecked: totalHostBuffersChecked,
-    contractCallsChecked: totalContractCallsChecked,
   };
 }

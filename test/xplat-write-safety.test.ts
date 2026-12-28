@@ -1206,14 +1206,17 @@ test("verifyWriteSafety enforces mandatory ptr_r host input buffer bounds on x86
   assert.equal(rScratchOob.ok, false);
   if (!rScratchOob.ok) assert.equal(rScratchOob.code, "core-unproved-host-buffer");
 
-  // 7. x86-64 negative: argv[0] with arbitrary unproved length 1000 (no NUL scan)
+  // 7. x86-64 negative: argv[0] with arbitrary unproved length 1000 (no NUL scan), after checking argc >= 1
   const x64ArgvOob: number[] = [
+    0x48, 0x83, 0x7f, 0x08, 0x01, // cmp qword [rdi + 8], 1
+    0x72, 0x16,                   // jb +22 -> .exit
     0x48, 0x8b, 0x77, 0x10,       // mov rsi, [rdi + 16] (argv_ptr)
     0x48, 0x8b, 0x36,             // mov rsi, [rsi]      (argv[0])
     0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
     0xba, 0xe8, 0x03, 0x00, 0x00, // mov edx, 1000
   ];
-  x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(2)), 0x31, 0xff);
+  x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(2)));
+  x64ArgvOob.push(0x31, 0xff); // .exit: xor edi, edi
   x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(0)));
   const rArgvOob = verifyWriteSafety({ isa: "x86_64", bytes: x64ArgvOob, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArgvOob.ok, false);
@@ -1412,7 +1415,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   x64CrossStr.push(...x64Call(x64CrossStr.length, slotOffset(0)));
   const rX64Cross = verifyWriteSafety({ isa: "x86_64", bytes: x64CrossStr, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rX64Cross.ok, false);
-  if (!rX64Cross.ok) assert.equal(rX64Cross.code, "core-unproved-host-buffer");
+  if (!rX64Cross.ok) assert.equal(rX64Cross.code, "core-unproved-load");
 
   // 2. AArch64 negative: cross-string `ldrb` + `cbz` using x11 scanned on argv[0] against argv[1].
   const armCrossStr = [
@@ -1438,7 +1441,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   ];
   const rArmCross = verifyWriteSafety({ isa: "aarch64", bytes: armCrossStr, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArmCross.ok, false);
-  if (!rArmCross.ok) assert.equal(rArmCross.code, "core-unproved-host-buffer");
+  if (!rArmCross.ok) assert.equal(rArmCross.code, "core-unproved-load");
 
   // 3. AArch64 negative: spill `cstr_byte` loaded at index 0 to `[sp]`, advance index to 1, reload
   //    stale `cstr_byte` from `[sp]`, and branch `cbz` to falsely certify advancing to index 2.
@@ -1471,7 +1474,7 @@ test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AAr
   ];
   const rArmSpill = verifyWriteSafety({ isa: "aarch64", bytes: armSpilledCstrByte, allowedHostSlots: ["host_exit", "host_write"] });
   assert.equal(rArmSpill.ok, false);
-  if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-host-buffer");
+  if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-load");
 });
 
 test("security review: x64 memory-address register compares never refine TOP into forged store bounds", () => {
@@ -1487,7 +1490,7 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rCmpMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpMemImm, allowedHostSlots: [] });
   assert.equal(rCmpMem.ok, false, "cmp qword [rax], 16 must NOT refine TOP register rax");
-  if (!rCmpMem.ok) assert.equal(rCmpMem.code, "core-unproved-store");
+  if (!rCmpMem.ok) assert.equal(rCmpMem.code, "core-unproved-load");
 
   // 2. `test qword [rax], rax; js .done; cmp rax, 16; jge .done; mov byte [rcx + rax], 0; .done: ret`
   //    Tests `(*rax) & rax`, NOT `rax & rax`; must NOT refine `rax >= 0`.
@@ -1503,7 +1506,7 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rTestMem = verifyWriteSafety({ isa: "x86_64", bytes: testMemReg, allowedHostSlots: [] });
   assert.equal(rTestMem.ok, false, "test qword [rax], rax must NOT refine TOP register rax >= 0");
-  if (!rTestMem.ok) assert.equal(rTestMem.code, "core-unproved-store");
+  if (!rTestMem.ok) assert.equal(rTestMem.code, "core-unproved-load");
 
   // 3. `mov edx, 16; cmp rax, qword [rdx]; jae .done; mov byte [rcx + rax], 0; .done: ret`
   //    Compares `rax` against `*rdx`, NOT `rdx = 16`; must NOT refine `rax` to [0, 15].
@@ -1518,5 +1521,5 @@ test("security review: x64 memory-address register compares never refine TOP int
   ];
   const rCmpRegMem = verifyWriteSafety({ isa: "x86_64", bytes: cmpRegMem, allowedHostSlots: [] });
   assert.equal(rCmpRegMem.ok, false, "cmp rax, qword [rdx] must NOT refine TOP register rax using address-reg rdx const");
-  if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-store");
+  if (!rCmpRegMem.ok) assert.equal(rCmpRegMem.code, "core-unproved-load");
 });

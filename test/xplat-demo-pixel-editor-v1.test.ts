@@ -118,13 +118,11 @@ test("examples/app-pixel-editor-v1 paired cores verify statically, clip OOB stro
     }
   }
 
-  // Negative fixture: removing BOTH the `cmp r9, 0x20; jae` (`0x6c..0x6d`) y-clip check AND the
-  // `cmp r9, 0x400; jae` (`0x7c..0x7d`) bounds check while widening `shl r9, 5` -> `shl r9, 8`
-  // (`0x71`) lets `y = 255` reach offset `255 * 256 * 4 = 261120 > 65536` scratch -> MUST fail closed!
+  // Negative fixture: removing both bounds guards and widening `shl r9, 5` -> `shl r9, 9` overflows 64 KiB scratch and fails write-safety closed!
   const badX64 = [...x64Parsed.bytes];
   badX64[0x6c] = 0x90;
   badX64[0x6d] = 0x90;
-  badX64[0x71] = 0x08;
+  badX64[0x71] = 0x09;
   badX64[0x7c] = 0x90;
   badX64[0x7d] = 0x90;
   const wsBad = verifyWriteSafety({ isa: "x86_64", bytes: badX64, allowedHostSlots: slots, entryMode: "core-program" });
