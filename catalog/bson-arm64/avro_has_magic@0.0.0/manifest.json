@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "bson-arm64/avro_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:cacd791dc93ce1cef5dcc24671969f2cfd2b47c968807834cf971e18105bcd25",
+    "contract.json": "sha256:145723ba4a39bc0be47707c13100ec9e7578a56283730a8b975626ac67088df4",
+    "intent.md": "sha256:08566ca20498d286eee842be1e3118b34e84bb7143e8c44c2dfec2c705d34399",
+    "src/aarch64/avro_has_magic.hex": "sha256:a8cbef78f0eb3e1c4aade3c3ef8456dca65b59dd45087d72be18f0bc174e5400",
+    "tests/public.json": "sha256:ebeefeaa29695bfb553cfeff31b5a34cd45963d79129806278ef819c1bace250"
+  },
+  "bundle_digest": "sha256:b9f16049afa8cc29cd8efeb56e01166f694b9dd4ae99ee0f14f70d648cf9d9fa",
+  "tests_digest": "sha256:d9abed642617754df608473f72ae2c04b380c294e75a731978f441dab3b9a17f"
+}
