@@ -76,8 +76,20 @@
 #define ZL_STATE_OCCLUDED       (1u << 5)
 #define ZL_STATE_OVERFLOW       (1u << 6)
 
-#define ZL_PRESENT_WAIT_VSYNC   (1u << 0)
-#define ZL_PRESENT_ALL_MASK     0x1fu
+#define ZL_PRESENT_WAIT_VSYNC    (1u << 0)
+#define ZL_PRESENT_SCALE_INTEGER (1u << 1)
+#define ZL_PRESENT_SCALE_NEAREST (1u << 2)
+#define ZL_PRESENT_SCALE_LINEAR  (1u << 3)
+#define ZL_PRESENT_NONBLOCKING   (1u << 4)
+#define ZL_PRESENT_ALL_MASK      0x1fu
+
+#define ZL_IO_MAX_BYTES          (16ULL * 1024ULL * 1024ULL)
+
+#define ZL_MOD_SHIFT            (1u << 0)
+#define ZL_MOD_CTRL             (1u << 1)
+#define ZL_MOD_ALT              (1u << 2)
+#define ZL_MOD_META             (1u << 3)
+#define ZL_MOD_REPEAT           (1u << 4)
 
 #define ZL_INPUT_KEY_DOWN       1u
 #define ZL_INPUT_KEY_UP         2u
@@ -223,9 +235,18 @@ typedef struct {
 static ZLAllocEntry g_allocs[ZL_MAX_ALLOCS];
 static size_t       g_total_alloc_bytes = 0;
 
+/* Mapped guest address bounds for strict pointer validation before host dereference. */
+static uint64_t     g_rodata_base = 0;
+static uint64_t     g_rodata_len = 0;
+static uint64_t     g_scratch_base = 0;
+static uint64_t     g_gstack_base = 0;
+
 /* Window / Metal / Input state (protected by g_lock). */
 static int          g_win_open = 0;
 static uint32_t     g_win_handle = 0;
+static int          g_cursor_locked = 0;
+static int          g_cursor_hidden = 0;
+static uint32_t     g_cursor_shape = 0;
 static uint32_t     g_win_w = 0, g_win_h = 0;
 static uint32_t     g_win_fb_w = 0, g_win_fb_h = 0;
 static uint32_t     g_win_scale_num = 1000;
@@ -352,11 +373,152 @@ static void zl_push_input_locked(const ZLInputEvent *ev) {
     pthread_cond_broadcast(&g_wake_cond);
 }
 
+static int zl_range_within(uint64_t addr, uint64_t len, uint64_t base, uint64_t size) {
+    if (base == 0 || size == 0 || addr < base) return 0;
+    uint64_t off = addr - base;
+    return off <= size && len <= size - off;
+}
+
+static int zl_guest_range_writable(uint64_t addr, uint64_t len) {
+    if (len == 0) return 1;
+    if (addr == 0 || addr > UINT64_MAX - len) return 0;
+    if (zl_range_within(addr, len, g_scratch_base, ZL_SCRATCH_SIZE)) return 1;
+    if (zl_range_within(addr, len, g_gstack_base, ZL_GUEST_STACK_SIZE)) return 1;
+    pthread_mutex_lock(&g_lock);
+    int ok = 0;
+    for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
+        if (g_allocs[i].active &&
+            zl_range_within(addr, len, (uint64_t)(uintptr_t)g_allocs[i].addr, (uint64_t)g_allocs[i].len)) {
+            ok = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return ok;
+}
+
+static int zl_guest_range_readable(uint64_t addr, uint64_t len) {
+    if (len == 0) return 1;
+    if (zl_guest_range_writable(addr, len)) return 1;
+    if (g_rodata_len > 0 && zl_range_within(addr, len, g_rodata_base, g_rodata_len)) return 1;
+    return 0;
+}
+
+static uint64_t zl_wall_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+/* Maps macOS Carbon/AppKit virtual keycodes to USB HID Usage Page 0x07 (0..255). */
+static uint32_t zl_macos_keycode_to_hid(uint16_t kc) {
+    switch (kc) {
+        case 0x00: return 0x04u; /* A */
+        case 0x0B: return 0x05u; /* B */
+        case 0x08: return 0x06u; /* C */
+        case 0x02: return 0x07u; /* D */
+        case 0x0E: return 0x08u; /* E */
+        case 0x03: return 0x09u; /* F */
+        case 0x05: return 0x0Au; /* G */
+        case 0x04: return 0x0Bu; /* H */
+        case 0x22: return 0x0Cu; /* I */
+        case 0x26: return 0x0Du; /* J */
+        case 0x28: return 0x0Eu; /* K */
+        case 0x25: return 0x0Fu; /* L */
+        case 0x2E: return 0x10u; /* M */
+        case 0x2D: return 0x11u; /* N */
+        case 0x1F: return 0x12u; /* O */
+        case 0x23: return 0x13u; /* P */
+        case 0x0C: return 0x14u; /* Q */
+        case 0x0F: return 0x15u; /* R */
+        case 0x01: return 0x16u; /* S */
+        case 0x11: return 0x17u; /* T */
+        case 0x20: return 0x18u; /* U */
+        case 0x09: return 0x19u; /* V */
+        case 0x0D: return 0x1Au; /* W */
+        case 0x07: return 0x1Bu; /* X */
+        case 0x10: return 0x1Cu; /* Y */
+        case 0x06: return 0x1Du; /* Z */
+        case 0x12: return 0x1Eu; /* 1 */
+        case 0x13: return 0x1Fu; /* 2 */
+        case 0x14: return 0x20u; /* 3 */
+        case 0x15: return 0x21u; /* 4 */
+        case 0x17: return 0x22u; /* 5 */
+        case 0x16: return 0x23u; /* 6 */
+        case 0x1A: return 0x24u; /* 7 */
+        case 0x1C: return 0x25u; /* 8 */
+        case 0x19: return 0x26u; /* 9 */
+        case 0x1D: return 0x27u; /* 0 */
+        case 0x24: return 0x28u; /* Return */
+        case 0x35: return 0x29u; /* Escape */
+        case 0x33: return 0x2Au; /* BackSpace */
+        case 0x30: return 0x2Bu; /* Tab */
+        case 0x31: return 0x2Cu; /* Space */
+        case 0x1B: return 0x2Du; /* - */
+        case 0x18: return 0x2Eu; /* = */
+        case 0x21: return 0x2Fu; /* [ */
+        case 0x1E: return 0x30u; /* ] */
+        case 0x2A: return 0x31u; /* \ */
+        case 0x29: return 0x33u; /* ; */
+        case 0x27: return 0x34u; /* ' */
+        case 0x32: return 0x35u; /* ` */
+        case 0x2B: return 0x36u; /* , */
+        case 0x2F: return 0x37u; /* . */
+        case 0x2C: return 0x38u; /* / */
+        case 0x39: return 0x39u; /* CapsLock */
+        case 0x7A: return 0x3Au; /* F1 */
+        case 0x78: return 0x3Bu; /* F2 */
+        case 0x63: return 0x3Cu; /* F3 */
+        case 0x76: return 0x3Du; /* F4 */
+        case 0x60: return 0x3Eu; /* F5 */
+        case 0x61: return 0x3Fu; /* F6 */
+        case 0x62: return 0x40u; /* F7 */
+        case 0x64: return 0x41u; /* F8 */
+        case 0x65: return 0x42u; /* F9 */
+        case 0x6D: return 0x43u; /* F10 */
+        case 0x67: return 0x44u; /* F11 */
+        case 0x6F: return 0x45u; /* F12 */
+        case 0x73: return 0x4Au; /* Home */
+        case 0x74: return 0x4Bu; /* PageUp */
+        case 0x75: return 0x4Cu; /* ForwardDelete */
+        case 0x77: return 0x4Du; /* End */
+        case 0x79: return 0x4Eu; /* PageDown */
+        case 0x7C: return 0x4Fu; /* Right */
+        case 0x7B: return 0x50u; /* Left */
+        case 0x7D: return 0x51u; /* Down */
+        case 0x7E: return 0x52u; /* Up */
+        case 0x3B: return 0xE0u; /* LControl */
+        case 0x38: return 0xE1u; /* LShift */
+        case 0x3A: return 0xE2u; /* LOption */
+        case 0x37: return 0xE3u; /* LCommand */
+        case 0x3E: return 0xE4u; /* RControl */
+        case 0x3C: return 0xE5u; /* RShift */
+        case 0x3D: return 0xE6u; /* ROption */
+        case 0x36: return 0xE7u; /* RCommand */
+        default:   return 0u;
+    }
+}
+
+static uint16_t zl_nsmods_to_mods(NSEventModifierFlags fl) {
+    uint16_t m = 0;
+    if (fl & NSEventModifierFlagShift)   m |= ZL_MOD_SHIFT;
+    if (fl & NSEventModifierFlagControl) m |= ZL_MOD_CTRL;
+    if (fl & NSEventModifierFlagOption)  m |= ZL_MOD_ALT;
+    if (fl & NSEventModifierFlagCommand) m |= ZL_MOD_META;
+    return m;
+}
+
 static void zl_drain_null_audio_locked(uint64_t now_ns) {
-    if (!g_audio_open || !g_audio_null_sink) return;
+    if (!g_audio_open || !g_audio_null_sink || g_audio_rate == 0) return;
     if (now_ns <= g_audio_last_drain_ns) return;
     uint64_t elapsed_ns = now_ns - g_audio_last_drain_ns;
-    uint64_t due = (elapsed_ns * (uint64_t)g_audio_rate) / 1000000000ULL;
+    /* Overflow-safe (elapsed_ns * g_audio_rate) / 1e9 via quotient+remainder split: */
+    uint64_t rate = (uint64_t)g_audio_rate;
+    uint64_t whole_s = elapsed_ns / 1000000000ULL;
+    uint64_t rem_ns  = elapsed_ns % 1000000000ULL;
+    uint64_t due = (whole_s > (uint64_t)g_audio_queued_frames + 1ULL)
+        ? ((uint64_t)g_audio_queued_frames + 1ULL)
+        : (whole_s * rate + (rem_ns * rate) / 1000000000ULL);
     if (due == 0) return;
     g_audio_last_drain_ns = now_ns;
     if (due <= g_audio_queued_frames) {
@@ -369,7 +531,148 @@ static void zl_drain_null_audio_locked(uint64_t now_ns) {
     }
 }
 
-/* ---- Cocoa Window Delegate & Metal View ---- */
+static void zl_release_cursor_lock_main(void) {
+    int was_locked = 0;
+    pthread_mutex_lock(&g_lock);
+    was_locked = g_cursor_locked;
+    g_cursor_locked = 0;
+    pthread_mutex_unlock(&g_lock);
+    if (was_locked) {
+        CGAssociateMouseAndMouseCursorPosition(true);
+        if (g_cursor_hidden) {
+            [NSCursor unhide];
+            g_cursor_hidden = 0;
+        }
+    }
+}
+
+/* ---- Cocoa Window Delegate & Interactive Metal View ---- */
+@interface ZLMetalView : NSView
+@end
+
+@implementation ZLMetalView
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)keyDown:(NSEvent *)event {
+    uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
+    uint16_t mods = zl_nsmods_to_mods(event.modifierFlags);
+    if (event.isARepeat) mods |= ZL_MOD_REPEAT;
+    pthread_mutex_lock(&g_lock);
+    if (hid > 0u && hid < 256u) g_key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = ZL_INPUT_KEY_DOWN;
+    ev.mods = mods;
+    ev.code = hid;
+    ev.timestamp_ns = zl_mono_ns();
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+
+- (void)keyUp:(NSEvent *)event {
+    uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
+    uint16_t mods = zl_nsmods_to_mods(event.modifierFlags);
+    pthread_mutex_lock(&g_lock);
+    if (hid > 0u && hid < 256u) g_key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = ZL_INPUT_KEY_UP;
+    ev.mods = mods;
+    ev.code = hid;
+    ev.timestamp_ns = zl_mono_ns();
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
+    if (hid == 0u || hid >= 256u) return;
+    NSEventModifierFlags fl = event.modifierFlags;
+    int down = 0;
+    if (hid == 0xE1u || hid == 0xE5u) down = (fl & NSEventModifierFlagShift) != 0;
+    else if (hid == 0xE0u || hid == 0xE4u) down = (fl & NSEventModifierFlagControl) != 0;
+    else if (hid == 0xE2u || hid == 0xE6u) down = (fl & NSEventModifierFlagOption) != 0;
+    else if (hid == 0xE3u || hid == 0xE7u) down = (fl & NSEventModifierFlagCommand) != 0;
+    else if (hid == 0x39u) down = (fl & NSEventModifierFlagCapsLock) != 0;
+    pthread_mutex_lock(&g_lock);
+    if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
+    else g_key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP;
+    ev.mods = zl_nsmods_to_mods(fl);
+    ev.code = hid;
+    ev.timestamp_ns = zl_mono_ns();
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+
+- (void)zlPushMouseMove:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat h = self.bounds.size.height;
+    int32_t x = (int32_t)pt.x;
+    int32_t y = (int32_t)(h - pt.y);
+    int32_t dx = (int32_t)event.deltaX;
+    int32_t dy = (int32_t)event.deltaY;
+    pthread_mutex_lock(&g_lock);
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+    ev.timestamp_ns = zl_mono_ns();
+    if (g_cursor_locked) {
+        ev.kind = ZL_INPUT_MOUSE_MOVE_REL;
+        int32_t dxy[2] = { dx, dy };
+        memcpy(ev.payload, dxy, sizeof(dxy));
+    } else {
+        ev.kind = ZL_INPUT_MOUSE_MOVE;
+        int32_t xy[2] = { x, y };
+        memcpy(ev.payload, xy, sizeof(xy));
+    }
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+
+- (void)zlPushMouseButton:(NSEvent *)event button:(uint32_t)btn down:(int32_t)down {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat h = self.bounds.size.height;
+    int32_t p[3] = { (int32_t)pt.x, (int32_t)(h - pt.y), down };
+    pthread_mutex_lock(&g_lock);
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = ZL_INPUT_MOUSE_BUTTON;
+    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+    ev.code = btn;
+    ev.timestamp_ns = zl_mono_ns();
+    memcpy(ev.payload, p, sizeof(p));
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+
+- (void)mouseMoved:(NSEvent *)event { [self zlPushMouseMove:event]; }
+- (void)mouseDragged:(NSEvent *)event { [self zlPushMouseMove:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self zlPushMouseMove:event]; }
+- (void)otherMouseDragged:(NSEvent *)event { [self zlPushMouseMove:event]; }
+- (void)mouseDown:(NSEvent *)event { [self zlPushMouseButton:event button:0u down:1]; }
+- (void)mouseUp:(NSEvent *)event { [self zlPushMouseButton:event button:0u down:0]; }
+- (void)rightMouseDown:(NSEvent *)event { [self zlPushMouseButton:event button:1u down:1]; }
+- (void)rightMouseUp:(NSEvent *)event { [self zlPushMouseButton:event button:1u down:0]; }
+- (void)otherMouseDown:(NSEvent *)event { [self zlPushMouseButton:event button:2u down:1]; }
+- (void)otherMouseUp:(NSEvent *)event { [self zlPushMouseButton:event button:2u down:0]; }
+
+- (void)scrollWheel:(NSEvent *)event {
+    int32_t wh[2] = { (int32_t)(event.scrollingDeltaX * 120.0), (int32_t)(event.scrollingDeltaY * 120.0) };
+    pthread_mutex_lock(&g_lock);
+    ZLInputEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = ZL_INPUT_MOUSE_WHEEL;
+    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+    ev.timestamp_ns = zl_mono_ns();
+    memcpy(ev.payload, wh, sizeof(wh));
+    zl_push_input_locked(&ev);
+    pthread_mutex_unlock(&g_lock);
+}
+@end
+
 @interface ZLWindowDelegate : NSObject <NSWindowDelegate>
 @end
 
@@ -377,6 +680,7 @@ static void zl_drain_null_audio_locked(uint64_t now_ns) {
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     (void)sender;
     pthread_mutex_lock(&g_lock);
+    g_win_state_flags |= ZL_STATE_CLOSE_REQ;
     ZLInputEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.kind = ZL_INPUT_WIN_CLOSE;
@@ -413,6 +717,7 @@ static void zl_drain_null_audio_locked(uint64_t now_ns) {
 
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
+    zl_release_cursor_lock_main();
     pthread_mutex_lock(&g_lock);
     g_win_state_flags &= ~ZL_STATE_FOCUSED;
     uint64_t now = zl_mono_ns();
@@ -470,27 +775,9 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
         pthread_mutex_unlock(&g_lock);
         if (copy_buf == NULL) return;
 
-        if (g_upload_tex == nil || g_upload_tex_w != w || g_upload_tex_h != h) {
-            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
-                                                                                          width:w
-                                                                                         height:h
-                                                                                      mipmapped:NO];
-            td.usage = MTLTextureUsageShaderRead;
-            td.storageMode = MTLStorageModeShared;
-            g_upload_tex = [g_mtl_device newTextureWithDescriptor:td];
-            g_upload_tex_w = w;
-            g_upload_tex_h = h;
-        }
-        if (g_upload_tex != nil) {
-            [g_upload_tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
-                            mipmapLevel:0
-                              withBytes:copy_buf
-                            bytesPerRow:stride];
-        }
-        free(copy_buf);
-
         id<CAMetalDrawable> drawable = [g_metal_layer nextDrawable];
         if (drawable == nil) {
+            free(copy_buf);
             if (flags & ZL_PRESENT_WAIT_VSYNC) {
                 struct timespec ts = { 0, 16666667L };
                 nanosleep(&ts, NULL);
@@ -502,10 +789,108 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
             return;
         }
 
+        uint32_t out_w = (uint32_t)drawable.texture.width;
+        uint32_t out_h = (uint32_t)drawable.texture.height;
+        int want_int  = (flags & ZL_PRESENT_SCALE_INTEGER) != 0;
+        int want_near = (flags & ZL_PRESENT_SCALE_NEAREST) != 0;
+        int want_lin  = (flags & ZL_PRESENT_SCALE_LINEAR) != 0;
+        uint32_t upload_w = w, upload_h = h, upload_stride = stride;
+        uint8_t *upload_buf = copy_buf;
+        uint8_t *scaled_buf = NULL;
+
+        if ((want_int || want_near || want_lin) && out_w > 0 && out_h > 0 &&
+            out_w <= 16384u && out_h <= 16384u && (out_w != w || out_h != h)) {
+            uint64_t out_bytes = (uint64_t)out_w * (uint64_t)out_h * 4ULL;
+            if (out_bytes <= ZL_MAX_FB_BYTES) {
+                scaled_buf = (uint8_t *)malloc((size_t)out_bytes);
+                if (scaled_buf != NULL) {
+                    for (uint64_t p = 0; p < (uint64_t)out_w * (uint64_t)out_h; p++) {
+                        scaled_buf[p * 4 + 0] = 0x1bu;
+                        scaled_buf[p * 4 + 1] = 0x16u;
+                        scaled_buf[p * 4 + 2] = 0x14u;
+                        scaled_buf[p * 4 + 3] = 0xffu;
+                    }
+                    uint32_t dst_w = out_w, dst_h = out_h, off_x = 0, off_y = 0;
+                    if (want_int) {
+                        uint32_t kx = out_w / w;
+                        uint32_t ky = out_h / h;
+                        uint32_t k = kx < ky ? kx : ky;
+                        if (k >= 1u) {
+                            dst_w = w * k;
+                            dst_h = h * k;
+                            off_x = (out_w - dst_w) / 2u;
+                            off_y = (out_h - dst_h) / 2u;
+                        }
+                    }
+                    if (want_lin && !want_int && !want_near) {
+                        for (uint32_t y = 0; y < dst_h; y++) {
+                            uint64_t sy_fp = ((uint64_t)y * (uint64_t)(h > 1u ? h - 1u : 0u) << 16) /
+                                             (uint64_t)(dst_h > 1u ? dst_h - 1u : 1u);
+                            uint32_t y0 = (uint32_t)(sy_fp >> 16);
+                            uint32_t y1 = y0 + 1u < h ? y0 + 1u : y0;
+                            uint32_t fy = (uint32_t)(sy_fp & 0xffffu);
+                            uint32_t iy = 65536u - fy;
+                            const uint8_t *row0 = copy_buf + (size_t)y0 * stride;
+                            const uint8_t *row1 = copy_buf + (size_t)y1 * stride;
+                            uint8_t *drow = scaled_buf + ((size_t)(off_y + y) * out_w + off_x) * 4u;
+                            for (uint32_t x = 0; x < dst_w; x++) {
+                                uint64_t sx_fp = ((uint64_t)x * (uint64_t)(w > 1u ? w - 1u : 0u) << 16) /
+                                                 (uint64_t)(dst_w > 1u ? dst_w - 1u : 1u);
+                                uint32_t x0 = (uint32_t)(sx_fp >> 16);
+                                uint32_t x1 = x0 + 1u < w ? x0 + 1u : x0;
+                                uint32_t fx = (uint32_t)(sx_fp & 0xffffu);
+                                uint32_t ix = 65536u - fx;
+                                for (uint32_t c = 0; c < 3u; c++) {
+                                    uint64_t top = (uint64_t)row0[x0 * 4u + c] * ix + (uint64_t)row0[x1 * 4u + c] * fx;
+                                    uint64_t bot = (uint64_t)row1[x0 * 4u + c] * ix + (uint64_t)row1[x1 * 4u + c] * fx;
+                                    drow[x * 4u + c] = (uint8_t)((top * iy + bot * fy + (1ULL << 31)) >> 32);
+                                }
+                                drow[x * 4u + 3u] = 0xffu;
+                            }
+                        }
+                    } else {
+                        for (uint32_t y = 0; y < dst_h; y++) {
+                            uint32_t sy = (uint32_t)(((uint64_t)y * h) / dst_h);
+                            const uint8_t *srow = copy_buf + (size_t)sy * stride;
+                            uint8_t *drow = scaled_buf + ((size_t)(off_y + y) * out_w + off_x) * 4u;
+                            for (uint32_t x = 0; x < dst_w; x++) {
+                                uint32_t sx = (uint32_t)(((uint64_t)x * w) / dst_w);
+                                memcpy(drow + x * 4u, srow + sx * 4u, 4u);
+                            }
+                        }
+                    }
+                    upload_w = out_w;
+                    upload_h = out_h;
+                    upload_stride = out_w * 4u;
+                    upload_buf = scaled_buf;
+                }
+            }
+        }
+
+        if (g_upload_tex == nil || g_upload_tex_w != upload_w || g_upload_tex_h != upload_h) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+                                                                                          width:upload_w
+                                                                                         height:upload_h
+                                                                                      mipmapped:NO];
+            td.usage = MTLTextureUsageShaderRead;
+            td.storageMode = MTLStorageModeShared;
+            g_upload_tex = [g_mtl_device newTextureWithDescriptor:td];
+            g_upload_tex_w = upload_w;
+            g_upload_tex_h = upload_h;
+        }
+        if (g_upload_tex != nil) {
+            [g_upload_tex replaceRegion:MTLRegionMake2D(0, 0, upload_w, upload_h)
+                            mipmapLevel:0
+                              withBytes:upload_buf
+                            bytesPerRow:upload_stride];
+        }
+        free(scaled_buf);
+        free(copy_buf);
+
         id<MTLCommandBuffer> cmd = [g_mtl_queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
-        NSUInteger cw = (NSUInteger)w < drawable.texture.width ? (NSUInteger)w : drawable.texture.width;
-        NSUInteger ch = (NSUInteger)h < drawable.texture.height ? (NSUInteger)h : drawable.texture.height;
+        NSUInteger cw = (NSUInteger)upload_w < drawable.texture.width ? (NSUInteger)upload_w : drawable.texture.width;
+        NSUInteger ch = (NSUInteger)upload_h < drawable.texture.height ? (NSUInteger)upload_h : drawable.texture.height;
         [blit copyFromTexture:g_upload_tex
                   sourceSlice:0
                   sourceLevel:0
@@ -563,20 +948,26 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_exit(NULL);
         }
         case 1: { /* host_read(h, buf, len) */
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && s->fd == 0))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 == 0) return 0;
             ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? (int64_t)(-errno) : (int64_t)n;
         }
         case 2: { /* host_write(h, buf, len) */
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && (s->fd == 1 || s->fd == 2)))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 == 0) return 0;
             ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? (int64_t)(-errno) : (int64_t)n;
         }
@@ -664,6 +1055,9 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         case 6: { /* host_clock_mono_ns() */
             return (int64_t)zl_mono_ns();
         }
+        case 7: { /* host_clock_wall_ns() */
+            return (int64_t)zl_wall_ns();
+        }
         case 8: { /* host_sleep_ns(ns) */
             uint64_t ns = a0 > 10000000000ULL ? 10000000000ULL : a0;
             struct timespec ts = { (time_t)(ns / 1000000000ULL), (long)(ns % 1000000000ULL) };
@@ -671,10 +1065,15 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return 0;
         }
         case 33: { /* host_win_create(desc, title, title_len) */
-            const ZLWinDesc *d = (const ZLWinDesc *)(uintptr_t)a0;
-            if (!d || a2 > ZL_MAX_TITLE_BYTES) return ZL_ERR_EINVAL;
-            if (d->w == 0 || d->h == 0 || (d->flags & ~ZL_WIN_FLAG_ALL) != 0) return ZL_ERR_EINVAL;
-            if ((d->flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_allowed_sub_ops & ZL_SUBOP_FULLSCREEN)) {
+            if (!zl_guest_range_readable(a0, sizeof(ZLWinDesc))) return ZL_ERR_EFAULT;
+            if (a2 > ZL_MAX_TITLE_BYTES) return ZL_ERR_EINVAL;
+            if (a2 > 0 && !zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+            ZLWinDesc d;
+            memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+            if (d.w < 16u || d.w > 16384u || d.h < 16u || d.h > 16384u || (d.flags & ~ZL_WIN_FLAG_ALL) != 0) {
+                return ZL_ERR_EINVAL;
+            }
+            if ((d.flags & ZL_WIN_FLAG_FULLSCREEN) && !(g_allowed_sub_ops & ZL_SUBOP_FULLSCREEN)) {
                 return ZL_ERR_EPERM;
             }
             char title_buf[ZL_MAX_TITLE_BYTES + 1];
@@ -693,22 +1092,24 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             g_win_open = 1;
             g_win_handle = (uint32_t)h;
-            g_win_w = d->w;
-            g_win_h = d->h;
-            g_win_fb_w = d->w;
-            g_win_fb_h = d->h;
+            g_win_w = d.w;
+            g_win_h = d.h;
+            g_win_fb_w = d.w;
+            g_win_fb_h = d.h;
             g_win_scale_num = 1000;
-            g_win_state_flags = ZL_STATE_FOCUSED;
+            g_win_state_flags = ZL_STATE_FOCUSED | ((d.flags & ZL_WIN_FLAG_FULLSCREEN) ? ZL_STATE_FULLSCREEN : 0u);
             g_win_submitted_id = 0;
             g_win_presented_id = 0;
             g_win_dropped_frames = 0;
             g_win_last_present_ns = 0;
+            g_cursor_locked = 0;
+            g_cursor_shape = 0;
             memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
             g_input_head = 0;
             g_input_count = 0;
             pthread_mutex_unlock(&g_lock);
 
-            uint32_t w = d->w, ht = d->h, wflags = d->flags;
+            uint32_t w = d.w, ht = d.h, wflags = d.flags;
             NSString *nsTitle = [NSString stringWithUTF8String:title_buf] ?: @"zerolang";
             dispatch_sync(dispatch_get_main_queue(), ^{
                 @autoreleasepool {
@@ -722,8 +1123,11 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                     g_win_delegate = [[ZLWindowDelegate alloc] init];
                     [g_ns_window setDelegate:g_win_delegate];
                     [g_ns_window setTitle:nsTitle];
-                    NSView *cv = [g_ns_window contentView];
+                    [g_ns_window setAcceptsMouseMovedEvents:YES];
+                    ZLMetalView *cv = [[ZLMetalView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)w, (CGFloat)ht)];
                     [cv setWantsLayer:YES];
+                    [g_ns_window setContentView:cv];
+                    [g_ns_window makeFirstResponder:cv];
                     g_mtl_device = MTLCreateSystemDefaultDevice();
                     if (g_mtl_device != nil) {
                         g_mtl_queue = [g_mtl_device newCommandQueue];
@@ -743,6 +1147,10 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                         pthread_mutex_unlock(&g_lock);
                     }
                     [g_ns_window makeKeyAndOrderFront:nil];
+                    if (wflags & ZL_WIN_FLAG_FULLSCREEN) {
+                        [g_ns_window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+                        [g_ns_window toggleFullScreen:nil];
+                    }
                 }
             });
             return h;
@@ -759,6 +1167,7 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             zl_retire_handle(s);
             pthread_mutex_unlock(&g_lock);
             dispatch_sync(dispatch_get_main_queue(), ^{
+                zl_release_cursor_lock_main();
                 if (g_ns_window != nil) {
                     [g_ns_window setDelegate:nil];
                     [g_ns_window orderOut:nil];
@@ -770,8 +1179,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return 0;
         }
         case 35: { /* host_win_info(win_h, out[96]) */
+            if (!zl_guest_range_writable(a1, sizeof(ZLWinInfo))) return ZL_ERR_EFAULT;
             ZLWinInfo *out = (ZLWinInfo *)(uintptr_t)a1;
-            if (!out) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             if (!s || s->kind != HK_WINDOW) {
@@ -793,19 +1202,22 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             out->last_present_ns = g_win_last_present_ns;
             out->vblank_period_ns = 16666667u;
             memcpy(out->key_bitmap, g_key_bitmap, 32);
+            g_win_state_flags &= ~ZL_STATE_RESIZED;
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
         case 36: { /* host_win_present(win_h, desc[32], pixels, pixel_bytes) */
-            const ZLPresentDesc *d = (const ZLPresentDesc *)(uintptr_t)a1;
-            const uint8_t *pix = (const uint8_t *)(uintptr_t)a2;
-            if (!d || !pix) return ZL_ERR_EFAULT;
-            if (d->w == 0 || d->h == 0 || d->w > 16384u || d->h > 16384u ||
-                d->stride < d->w * 4u || (d->flags & ~ZL_PRESENT_ALL_MASK) != 0) {
+            if (!zl_guest_range_readable(a1, sizeof(ZLPresentDesc))) return ZL_ERR_EFAULT;
+            ZLPresentDesc d;
+            memcpy(&d, (const void *)(uintptr_t)a1, sizeof(d));
+            if (d.w == 0 || d.h == 0 || d.w > 16384u || d.h > 16384u ||
+                d.stride < d.w * 4u || (d.stride & 3u) != 0 || (d.flags & ~ZL_PRESENT_ALL_MASK) != 0) {
                 return ZL_ERR_EINVAL;
             }
-            uint64_t need = (uint64_t)d->stride * (uint64_t)d->h;
+            uint64_t need = (uint64_t)d.stride * (uint64_t)d.h;
             if (need > ZL_MAX_FB_BYTES || need > a3) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_readable(a2, need)) return ZL_ERR_EFAULT;
+            const uint8_t *pix = (const uint8_t *)(uintptr_t)a2;
 
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
@@ -823,18 +1235,19 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 g_stage_cap = (size_t)need;
             }
             memcpy(g_stage_pixels, pix, (size_t)need);
-            g_stage_w = d->w;
-            g_stage_h = d->h;
-            g_stage_stride = d->stride;
+            g_stage_w = d.w;
+            g_stage_h = d.h;
+            g_stage_stride = d.stride;
             g_stage_gen++;
             uint32_t sid = ++g_win_submitted_id;
             pthread_mutex_unlock(&g_lock);
 
-            zl_metal_present_staged(sid, d->flags);
+            zl_metal_present_staged(sid, d.flags);
             return 0;
         }
         case 37: { /* host_win_set_title(win_h, title, title_len) */
             if (a2 > ZL_MAX_TITLE_BYTES) return ZL_ERR_EINVAL;
+            if (a2 > 0 && !zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             pthread_mutex_unlock(&g_lock);
@@ -851,6 +1264,7 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         case 38: { /* host_win_set_mode(win_h, mode_op, val) */
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
+            int is_focused = (g_win_state_flags & ZL_STATE_FOCUSED) != 0;
             pthread_mutex_unlock(&g_lock);
             if (!s || s->kind != HK_WINDOW) return ZL_ERR_EBADF;
             uint32_t bit = 0;
@@ -860,11 +1274,75 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             else if (a1 == 4) bit = ZL_SUBOP_CLOSE_ACK;
             else return ZL_ERR_EINVAL;
             if ((g_allowed_sub_ops & bit) == 0) return ZL_ERR_EPERM;
+            if (a1 == 1) { /* CURSOR_SHAPE */
+                if (a2 > 4u) return ZL_ERR_EINVAL;
+                uint32_t shape = (uint32_t)a2;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    g_cursor_shape = shape;
+                    if (shape == 4u) {
+                        if (!g_cursor_hidden) { [NSCursor hide]; g_cursor_hidden = 1; }
+                    } else {
+                        if (g_cursor_hidden && !g_cursor_locked) { [NSCursor unhide]; g_cursor_hidden = 0; }
+                        if (shape == 0u) [[NSCursor arrowCursor] set];
+                        else if (shape == 1u) [[NSCursor IBeamCursor] set];
+                        else if (shape == 2u) [[NSCursor pointingHandCursor] set];
+                        else [[NSCursor crosshairCursor] set];
+                    }
+                });
+                return 0;
+            }
+            if (a1 == 2) { /* FULLSCREEN */
+                int want_fs = (a2 != 0);
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    if (g_ns_window != nil) {
+                        BOOL is_fs = (g_ns_window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+                        if ((want_fs && !is_fs) || (!want_fs && is_fs)) {
+                            [g_ns_window toggleFullScreen:nil];
+                        }
+                    }
+                });
+                pthread_mutex_lock(&g_lock);
+                if (want_fs) g_win_state_flags |= ZL_STATE_FULLSCREEN;
+                else g_win_state_flags &= ~ZL_STATE_FULLSCREEN;
+                pthread_mutex_unlock(&g_lock);
+                return 0;
+            }
+            if (a1 == 3) { /* CURSOR_LOCK (focus-checked) */
+                if (a2 != 0) {
+                    if (!is_focused) return ZL_ERR_EPERM;
+                    __block int64_t lock_rc = 0;
+                    dispatch_sync(dispatch_get_main_queue(), ^{
+                        if (g_ns_window == nil || ![g_ns_window isKeyWindow]) {
+                            pthread_mutex_lock(&g_lock);
+                            g_win_state_flags &= ~ZL_STATE_FOCUSED;
+                            pthread_mutex_unlock(&g_lock);
+                            lock_rc = ZL_ERR_EPERM;
+                            return;
+                        }
+                        CGAssociateMouseAndMouseCursorPosition(false);
+                        if (!g_cursor_hidden) { [NSCursor hide]; g_cursor_hidden = 1; }
+                        pthread_mutex_lock(&g_lock);
+                        g_cursor_locked = 1;
+                        pthread_mutex_unlock(&g_lock);
+                    });
+                    return lock_rc;
+                } else {
+                    dispatch_sync(dispatch_get_main_queue(), ^{
+                        zl_release_cursor_lock_main();
+                    });
+                    return 0;
+                }
+            }
+            /* a1 == 4: CLOSE_ACK */
+            pthread_mutex_lock(&g_lock);
+            g_win_state_flags &= ~ZL_STATE_CLOSE_REQ;
+            pthread_mutex_unlock(&g_lock);
             return 0;
         }
         case 39: { /* host_input_poll(win_h, out, max) */
-            ZLInputEvent *out = (ZLInputEvent *)(uintptr_t)a1;
             uint32_t max_n = a2 > ZL_INPUT_CAP ? ZL_INPUT_CAP : (uint32_t)a2;
+            if (max_n > 0 && !zl_guest_range_writable(a1, (uint64_t)max_n * sizeof(ZLInputEvent))) return ZL_ERR_EFAULT;
+            ZLInputEvent *out = (ZLInputEvent *)(uintptr_t)a1;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             if (!s || s->kind != HK_WINDOW) {
@@ -884,11 +1362,12 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return (int64_t)n;
         }
         case 40: { /* host_audio_open(desc[24]) */
-            const ZLAudioDesc *d = (const ZLAudioDesc *)(uintptr_t)a0;
-            if (!d) return ZL_ERR_EFAULT;
-            if (d->sample_rate < 8000u || d->sample_rate > 192000u || d->channels != 2u ||
-                (d->fmt != ZL_AUDIO_FMT_S16_LE && d->fmt != ZL_AUDIO_FMT_F32_LE) ||
-                d->buf_frames < 64u || d->buf_frames > 65536u) {
+            if (!zl_guest_range_readable(a0, sizeof(ZLAudioDesc))) return ZL_ERR_EFAULT;
+            ZLAudioDesc d;
+            memcpy(&d, (const void *)(uintptr_t)a0, sizeof(d));
+            if (d.sample_rate < 8000u || d.sample_rate > 192000u || d.channels != 2u ||
+                (d.fmt != ZL_AUDIO_FMT_S16_LE && d.fmt != ZL_AUDIO_FMT_F32_LE) ||
+                d.buf_frames < 64u || d.buf_frames > 65536u || d.reserved != 0) {
                 return ZL_ERR_EINVAL;
             }
             pthread_mutex_lock(&g_lock);
@@ -903,9 +1382,9 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             g_audio_open = 1;
             g_audio_handle = (uint32_t)h;
-            g_audio_rate = d->sample_rate;
-            g_audio_bpf = d->channels * (d->fmt == ZL_AUDIO_FMT_F32_LE ? 4u : 2u);
-            g_audio_cap_frames = d->buf_frames;
+            g_audio_rate = d.sample_rate;
+            g_audio_bpf = d.channels * (d.fmt == ZL_AUDIO_FMT_F32_LE ? 4u : 2u);
+            g_audio_cap_frames = d.buf_frames;
             g_audio_queued_frames = 0;
             g_audio_played_frames = 0;
             g_audio_underruns = 0;
@@ -915,6 +1394,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return h;
         }
         case 41: { /* host_audio_write(audio_h, samples, byte_len) */
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (a2 > 0 && !zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             if (!s || s->kind != HK_AUDIO) {
@@ -933,8 +1414,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return accepted;
         }
         case 42: { /* host_audio_status(audio_h, out[32]) */
+            if (!zl_guest_range_writable(a1, sizeof(ZLAudioStatus))) return ZL_ERR_EFAULT;
             ZLAudioStatus *out = (ZLAudioStatus *)(uintptr_t)a1;
-            if (!out) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             if (!s || s->kind != HK_AUDIO) {
@@ -973,30 +1454,32 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            uint64_t now = zl_mono_ns();
-            zl_drain_null_audio_locked(now);
             int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
             int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
+            uint64_t now = zl_mono_ns();
+            zl_drain_null_audio_locked(now);
             int audio_ready = wake_au && g_audio_open && (g_audio_queued_frames * 2u <= g_audio_cap_frames);
-            if (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
-                !(wake_in && g_input_count > 0) &&
-                !audio_ready &&
-                now < a1) {
+            while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
+                   !(wake_in && g_input_count > 0) &&
+                   !audio_ready &&
+                   now < a1) {
                 uint64_t target_ns = a1;
                 if (wake_au && g_audio_open && g_audio_queued_frames > g_audio_cap_frames / 2u) {
                     uint32_t to_drain = g_audio_queued_frames - (g_audio_cap_frames / 2u);
                     uint64_t dns = ((uint64_t)to_drain * 1000000000ULL + g_audio_rate - 1ULL) / g_audio_rate;
-                    if (now + dns < target_ns) target_ns = now + dns;
+                    if (dns <= UINT64_MAX - now && now + dns < target_ns) target_ns = now + dns;
                 }
                 uint64_t wait_ns = target_ns > now ? (target_ns - now) : 0;
-                if (wait_ns > 0) {
-                    struct timespec absts;
-                    clock_gettime(CLOCK_REALTIME, &absts);
-                    uint64_t nsec = (uint64_t)absts.tv_nsec + wait_ns;
-                    absts.tv_sec += (time_t)(nsec / 1000000000ULL);
-                    absts.tv_nsec = (long)(nsec % 1000000000ULL);
-                    pthread_cond_timedwait(&g_wake_cond, &g_lock, &absts);
-                }
+                if (wait_ns == 0) break;
+                struct timespec absts;
+                clock_gettime(CLOCK_REALTIME, &absts);
+                uint64_t nsec = (uint64_t)absts.tv_nsec + wait_ns;
+                absts.tv_sec += (time_t)(nsec / 1000000000ULL);
+                absts.tv_nsec = (long)(nsec % 1000000000ULL);
+                pthread_cond_timedwait(&g_wake_cond, &g_lock, &absts);
+                now = zl_mono_ns();
+                zl_drain_null_audio_locked(now);
+                audio_ready = wake_au && g_audio_open && (g_audio_queued_frames * 2u <= g_audio_cap_frames);
             }
             now = zl_mono_ns();
             zl_drain_null_audio_locked(now);
@@ -1029,16 +1512,34 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                     if (!is_save) {
                         NSOpenPanel *panel = [NSOpenPanel openPanel];
                         if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
-                            fd = open(panel.URL.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+                            const char *p = panel.URL.fileSystemRepresentation;
+                            struct stat lst;
+                            if (lstat(p, &lst) == 0 && S_ISREG(lst.st_mode)) {
+                                int ofd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+                                if (ofd >= 0) {
+                                    struct stat st;
+                                    if (fstat(ofd, &st) == 0 && S_ISREG(st.st_mode) &&
+                                        st.st_dev == lst.st_dev && st.st_ino == lst.st_ino) {
+                                        int fl = fcntl(ofd, F_GETFL);
+                                        if (fl >= 0) (void)fcntl(ofd, F_SETFL, fl & ~O_NONBLOCK);
+                                        fd = ofd;
+                                    } else {
+                                        close(ofd);
+                                    }
+                                }
+                            }
                         }
                     } else {
                         NSSavePanel *panel = [NSSavePanel savePanel];
                         if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
                             const char *p = panel.URL.fileSystemRepresentation;
+                            struct stat lst;
+                            int target_ok = (lstat(p, &lst) == 0) ? S_ISREG(lst.st_mode) : (errno == ENOENT);
                             int n1 = snprintf(dst_ptr, 1024, "%s", p);
                             int n2 = snprintf(tmp_ptr, 1024, "%s.zltmp.XXXXXX", p);
-                            if (n1 > 0 && n1 < 1024 && n2 > 0 && n2 < 1024) {
+                            if (target_ok && n1 > 0 && n1 < 1024 && n2 > 0 && n2 < 1024) {
                                 fd = mkstemp(tmp_ptr);
+                                if (fd >= 0) (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
                             }
                         }
                     }
@@ -1280,6 +1781,11 @@ static void *zl_guest_worker_main(void *arg) {
     uint8_t *guest_stack_base = stack_region + ZL_PAGE_SIZE;
     if (mprotect(guest_stack_base, ZL_GUEST_STACK_SIZE, PROT_READ | PROT_WRITE) != 0) { g_guest_exit_code = 2; goto stop_app; }
     void *guest_sp_top = guest_stack_base + ZL_GUEST_STACK_SIZE;
+
+    g_rodata_base = (uint64_t)(uintptr_t)rodata_va;
+    g_rodata_len = (uint64_t)hdr.rodata_bytes;
+    g_scratch_base = (uint64_t)(uintptr_t)scratch_va;
+    g_gstack_base = (uint64_t)(uintptr_t)guest_stack_base;
 
     zl_enter_guest_asm(core_va, ctx_va, guest_sp_top, g_ftz_enabled, &g_host_stack_top);
 
