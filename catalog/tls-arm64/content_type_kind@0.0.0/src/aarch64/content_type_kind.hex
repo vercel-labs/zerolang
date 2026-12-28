@@ -1,0 +1,9 @@
+; tls-arm64/content_type_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ct (0..255) -> x0 = TLS record ContentType class: 1=ChangeCipherSpec (20), 2=Alert (21), 3=Handshake (22), 4=ApplicationData (23), 5=Heartbeat (24), else 0
+0000: 01 50 00 51  ; sub w1, w0, #20
+0004: 3f 10 00 71  ; cmp w1, #4
+0008: 68 00 00 54  ; b.hi ret0
+000c: 20 04 00 91  ; add x0, x1, #1
+0010: c0 03 5f d6  ; ret
+0014: 00 00 80 d2  ; ret0: movz x0, #0
+0018: c0 03 5f d6  ; ret

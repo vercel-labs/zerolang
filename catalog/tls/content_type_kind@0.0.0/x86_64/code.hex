@@ -1,0 +1,9 @@
+; tls/content_type_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = ct (0..255) -> rax = TLS record ContentType class: 1=ChangeCipherSpec (20), 2=Alert (21), 3=Handshake (22), 4=ApplicationData (23), 5=Heartbeat (24), else 0
+0000: 8d 47 ec ; lea eax, [rdi - 20]
+0003: 83 f8 04 ; cmp eax, 4
+0006: 77 03    ; ja ret0
+0008: ff c0    ; inc eax
+000a: c3       ; ret
+000b: 31 c0    ; ret0: xor eax, eax
+000d: c3       ; ret
