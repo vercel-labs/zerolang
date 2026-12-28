@@ -1,0 +1,9 @@
+; h2-arm64/setting_id_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = id (0..65535) -> x0 = 1 if RFC 9113 §6.5.2 standard HTTP/2 SETTINGS parameter ID (1..6), else 0
+0000: 01 04 00 51  ; sub w1, w0, #1
+0004: 3f 14 00 71  ; cmp w1, #5
+0008: 69 00 00 54  ; b.ls ret1
+000c: 00 00 80 d2  ; movz x0, #0
+0010: c0 03 5f d6  ; ret
+0014: 20 00 80 d2  ; ret1: movz x0, #1
+0018: c0 03 5f d6  ; ret

@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "exact_preface",
+      "buffers": {
+        "buf": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "preface_plus_frame",
+      "buffers": {
+        "buf": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a00000004"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "matched": 1
+      }
+    },
+    {
+      "name": "truncated_23",
+      "buffers": {
+        "buf": "505249202a20485454502f322e300d0a0d0a534d0d0a0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "tampered_version",
+      "buffers": {
+        "buf": "505249202a20485454502f312e310d0a0d0a534d0d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "tampered_tail",
+      "buffers": {
+        "buf": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "matched": 0
+      }
+    },
+    {
+      "name": "http1_get",
+      "buffers": {
+        "buf": "474554202f20485454502f312e310d0a486f73743a20780d0a0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "matched": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "h2-arm64/is_ack_flag",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:272caa9eeb18d5ecb30e9eff82b7ab854ec5bd2227a6a76f696670a448c71577",
+    "aarch64/proof-card.md": "sha256:e05c04714f1486f773207ff8f50f7b93a412c1aa85c95902fa7d1b7301fe8a68",
+    "contract.json": "sha256:4409210750ede19aa9e08d15139e12add157a3dbbda630b6d7b4008709df4048",
+    "intent.md": "sha256:8d2a27ceb7785f14dda2bbd3758aa9494e461b39150f5807eaf7acf41835f563",
+    "src/aarch64/is_ack_flag.hex": "sha256:a2aef50047585ce28a8274faeeb348a5f0cecb44f921d6d7dc0116bcb099cdaf",
+    "tests/public.json": "sha256:d176dbee72a979389bf1f16014a690806ec6e2450599d050139ca6f44a4fea45"
+  },
+  "bundle_digest": "sha256:69f7767a0b37bd78ebec1032ef1cd3b5c45c8fd4d92880d458fa47269620f0e7",
+  "tests_digest": "sha256:a6338c87b88b0690e0be569dc5ef3cc1600cc1f29f378573f5d461395d5f3604"
+}

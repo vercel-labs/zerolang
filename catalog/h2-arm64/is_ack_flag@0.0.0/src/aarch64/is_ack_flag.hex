@@ -1,0 +1,4 @@
+; h2-arm64/is_ack_flag (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = flags (0..255) -> x0 = 1 if RFC 9113 bit-0 flag (ACK / END_STREAM, 0x01) is set, else 0
+0000: 00 00 40 92  ; and x0, x0, #1
+0004: c0 03 5f d6  ; ret

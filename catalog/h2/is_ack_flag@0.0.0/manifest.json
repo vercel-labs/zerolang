@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "h2/is_ack_flag",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7fadf29a788f92ab4794fd7d66f72042c46589b2a68c14dec25e21f715dd31e5",
+    "intent.md": "sha256:76e5dcd9ba9a1600c7f643a1f8c6db96eecf5aa337abf4441cd3f913c2f8cd04",
+    "tests/public.json": "sha256:d176dbee72a979389bf1f16014a690806ec6e2450599d050139ca6f44a4fea45",
+    "x86_64/code.hex": "sha256:b03168be8f71c95c51755a89d74465b72bde746ff919f43c721fcd517f9a7935",
+    "x86_64/convention.md": "sha256:124cba4bc81e99b731a2d59ecf94781ec143d3d5d5402f6f58dc1a8b1f1bcda4",
+    "x86_64/proof-card.md": "sha256:147aeddd3de563ffbff7a6d24e661dc31719bc984a9edfa0e5df899a0a2bd2a3"
+  },
+  "bundle_digest": "sha256:882116b93c62d30ad52cd6abffb854ea6a0e7853f50ad49adbb8a9ae2c3be6f4",
+  "tests_digest": "sha256:a6338c87b88b0690e0be569dc5ef3cc1600cc1f29f378573f5d461395d5f3604"
+}
