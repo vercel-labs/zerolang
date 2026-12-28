@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "font/parquet_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:950996fc7130c083bbc4dd504d9b28a2e840b2589a9530c77528dec5bc7c7af4",
+    "intent.md": "sha256:2c77441422e48ed6fd6cefd0ef531dbf20ede3001a73405d3c2b90d3c0873070",
+    "tests/public.json": "sha256:d19aa06e3df6742167fa1f3267b4378b68c3333f1cdf7012a95108bca31f7862",
+    "x86_64/code.hex": "sha256:9dec0abc3298d3741e9ed0d1a4a5ee8d8c912aa06aa877e3b6a4ae1b56b1e640",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:2a8824b6958536ae33a1a8a537198611cd846706f94f15dc8a5554d48d68e036"
+  },
+  "bundle_digest": "sha256:7a872fb7005d4c4063ef92f1881edab347b638bea485b030071963749200570f",
+  "tests_digest": "sha256:5e34b579115a928f5c13390403546cabd05b4ef58c2487a99d6f2ca99ed176e4"
+}

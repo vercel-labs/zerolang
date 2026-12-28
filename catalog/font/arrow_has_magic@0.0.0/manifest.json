@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "font/arrow_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2c136e28d0ced8551f63148146e1a4d6750a6cb44b018d4c7bc5ecddd3caf956",
+    "intent.md": "sha256:cba46021e35a9aca7044fb1def2afa85b81ab05a1dcd204f7682e7467ca42485",
+    "tests/public.json": "sha256:23902e2d199db4625521ed66c2b9339376ac66d4f3b341f1eaed7b5e3d007a21",
+    "x86_64/code.hex": "sha256:611be6328b9f1caecd4bffcfbf11038763a8e07894242751e0c78fd6e2c564af",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:9b5ef6959d7d5f48c8fa65c52ea43b8bc1a5f8253b1f3f7a2b18f83abe363c5e"
+  },
+  "bundle_digest": "sha256:8f3eb13aa872572e61cbb9390f8ef42b58c842bcd83e91502e8021e95171772d",
+  "tests_digest": "sha256:28bfd8d082ac84a235e57f09735034a63050857a16a354b4798cc7301f082cf5"
+}
