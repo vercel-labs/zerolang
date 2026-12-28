@@ -322,3 +322,66 @@ test("a bundle above the generic JSON cap still parses on replay, and one above 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a valid LRAT payload above the generic JSON cap reaches replay instead of failing as JSON", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-ev-lrat-big-"));
+  try {
+    // A payload the bundle may carry (createEvidenceCacheBundle accepts up to 16 MiB) but larger
+    // than the generic 1 MiB document cap. The proof here is deliberately not a valid LRAT proof,
+    // so replay must fail at the certificate check, not at JSON parsing.
+    const longProof = "3 0 1 2 0\n".repeat(110_000);
+    const payload = encodeLratCertificatePayload(new Map([[SAMPLE_VC_DIGEST, longProof]]));
+    assert.ok(payload.length > 1_048_576, "fixture payload must exceed the generic JSON cap");
+    const bundle = createEvidenceCacheBundle({
+      statement_id: STATEMENT_ID,
+      verifier_build_fingerprint: BUILD_FP,
+      tools_lock_sha256: TOOLS_LOCK,
+      vc_digests: [SAMPLE_VC_DIGEST],
+      certificate_kind: "lrat",
+      certificate_payload: payload,
+    });
+    assert.equal(writeEvidenceCacheEntry(dir, bundle).written, true);
+    const replayer = createLratBundleReplayer(new Map([[SAMPLE_VC_DIGEST, SAMPLE_DIMACS]]));
+    const r = readAndReplayEvidenceCacheEntry(dir, bundle.bundle_sha256, makeReplayReq(), replayer);
+    assert.equal(r.ok, false);
+    if (!r.ok) {
+      assert.notEqual(r.message, "LRAT certificate payload must be valid JSON", "a carryable payload must parse");
+      assert.notEqual(r.code, "cache-schema-invalid");
+    }
+    // The replayer itself must not report a JSON failure for the same payload.
+    const direct = replayer({
+      certificate_kind: "lrat",
+      certificate_payload: payload,
+      vc_digests: [SAMPLE_VC_DIGEST],
+    });
+    assert.equal(direct.ok, false);
+    if (!direct.ok) assert.notEqual(direct.detail, "LRAT certificate payload must be valid JSON");
+
+    // CI graduation replays the same certificate: it must also get past JSON and fail on the proof.
+    const kp = generateEd25519KeyPairPem();
+    const att = signCiAttestation(
+      {
+        schema: CI_ATTESTATION_SCHEMA,
+        provenance: CI_ATTESTATION_PROVENANCE,
+        signer_key_id: kp.keyId,
+        image_sha256: IMAGE_SHA,
+        evidence_sha256: `sha256:${bundle.bundle_sha256}`,
+        statement_id: `sha256:${STATEMENT_ID}`,
+        signed_at_utc: "2026-12-28T00:00:00Z",
+      },
+      kp.privateKeyPem,
+    );
+    const grad = graduateCiAttestationAfterReplay({
+      attestation: att,
+      publicKeyPem: kp.publicKeyPem,
+      expectedImageSha256: IMAGE_SHA,
+      bundle,
+      request: makeReplayReq(),
+      replayer,
+    });
+    assert.equal(grad.ok, false);
+    if (!grad.ok) assert.notEqual(grad.code, "cache-schema-invalid", "graduation must not fail at bundle decode");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

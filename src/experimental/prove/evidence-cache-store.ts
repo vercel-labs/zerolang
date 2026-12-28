@@ -479,7 +479,9 @@ export function createLratBundleReplayer(
     if (certificate_kind !== "lrat") {
       return { ok: false, detail: `expected certificate_kind 'lrat', got '${certificate_kind}'` };
     }
-    const jp = parseJson(certificate_payload);
+    // Parse the certificate at the same bound the bundle may carry it in: a payload accepted by
+    // createEvidenceCacheBundle (up to MAX_CERTIFICATE_BYTES) must not be rejected here as JSON.
+    const jp = parseJson(certificate_payload, EVIDENCE_CACHE_MAX_ENTRY_BYTES);
     if (!jp.ok) {
       return { ok: false, detail: "LRAT certificate payload must be valid JSON" };
     }
