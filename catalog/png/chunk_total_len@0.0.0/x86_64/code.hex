@@ -1,0 +1,41 @@
+; png/chunk_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = total PNG chunk byte length (data_len + 12, 12..2147483659) if len >= 8, valid ASCII type, and data_len <= 0x7fffffff, else -1
+0000: 48 83 fe 08 ; cmp rsi, 8
+0004: 72 56       ; jb fail
+0006: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
+000a: 0c 20       ; or al, 0x20
+000c: 2c 61       ; sub al, 0x61
+000e: 3c 19       ; cmp al, 25
+0010: 77 4a       ; ja fail
+0012: 0f b6 47 05 ; movzx eax, byte ptr [rdi + 5]
+0016: 0c 20       ; or al, 0x20
+0018: 2c 61       ; sub al, 0x61
+001a: 3c 19       ; cmp al, 25
+001c: 77 3e       ; ja fail
+001e: 0f b6 47 06 ; movzx eax, byte ptr [rdi + 6]
+0022: 0c 20       ; or al, 0x20
+0024: 2c 61       ; sub al, 0x61
+0026: 3c 19       ; cmp al, 25
+0028: 77 32       ; ja fail
+002a: 0f b6 47 07 ; movzx eax, byte ptr [rdi + 7]
+002e: 0c 20       ; or al, 0x20
+0030: 2c 61       ; sub al, 0x61
+0032: 3c 19       ; cmp al, 25
+0034: 77 26       ; ja fail
+0036: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0039: 3c 7f       ; cmp al, 0x7f
+003b: 77 1f       ; ja fail
+003d: c1 e0 08    ; shl eax, 8
+0040: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
+0044: 09 d0       ; or eax, edx
+0046: c1 e0 08    ; shl eax, 8
+0049: 0f b6 57 02 ; movzx edx, byte ptr [rdi + 2]
+004d: 09 d0       ; or eax, edx
+004f: c1 e0 08    ; shl eax, 8
+0052: 0f b6 57 03 ; movzx edx, byte ptr [rdi + 3]
+0056: 09 d0       ; or eax, edx
+0058: 83 c0 0c    ; add eax, 12
+005b: c3          ; ret
+005c: 31 c0       ; fail: xor eax, eax
+005e: 48 ff c8    ; dec rax
+0061: c3          ; ret

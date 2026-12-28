@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "none_0",
+      "params": {
+        "ft": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "paeth_4",
+      "params": {
+        "ft": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "invalid_5",
+      "params": {
+        "ft": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "invalid_255",
+      "params": {
+        "ft": 255
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

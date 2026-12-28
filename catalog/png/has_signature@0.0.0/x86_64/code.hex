@@ -1,0 +1,14 @@
+; png/has_signature (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..8] == "\x89PNG\r\n\x1a\n", else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 19          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 89 50 4e 47 ; cmp eax, 0x474e5089
+000d: 75 10          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 0d 0a 1a 0a ; cmp eax, 0x0a1a0a0d
+0017: 75 06          ; jne ret0
+0019: b8 01 00 00 00 ; mov eax, 1
+001e: c3             ; ret
+001f: 31 c0          ; ret0: xor eax, eax
+0021: c3             ; ret
