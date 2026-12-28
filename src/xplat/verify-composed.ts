@@ -5,6 +5,7 @@
  *
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
+import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
@@ -74,8 +75,392 @@ function fail(code: string, offset: number, message: string): VerifyComposedCore
   return { ok: false, code, offset, message };
 }
 
+const COMPOSED_PURE_SCALAR_STRUCT_TYPES: ReadonlySet<string> = new Set([
+  "grid3_hdr_v1",
+  "ray3_v1",
+  "hit3_v1",
+  "ray_v1",
+  "aabb_v1",
+  "hf2_hdr_v1",
+  "tri_edge_v1",
+  "sip_state_v1",
+  "atrous_params_v1",
+  "tri_clip_v1",
+  "screen_tri_v1",
+  "pcg32_v1",
+  "mat_pbr_v1",
+  "hit_mat_v1",
+  "pool_hdr_v1",
+  "deque_hdr_v1",
+]);
+
 function isPortableSideEffectClass(cls: string): boolean {
-  return cls === "pure" || cls === "mem_write" || cls === "stateful_arena";
+  // Refuse `stateful_arena` (arena_v1 descriptors contain embedded cursor/end pointers not proved by authored code).
+  return cls === "pure" || cls === "mem_write";
+}
+
+function isKnownGprRegName(isa: IsaId, name: string): boolean {
+  const lc = name.toLowerCase();
+  if (isa === "x86_64") {
+    return (
+      lc === "rax" || lc === "rbx" || lc === "rcx" || lc === "rdx" ||
+      lc === "rsi" || lc === "rdi" || lc === "rbp" || lc === "rsp" ||
+      lc === "r8" || lc === "r9" || lc === "r10" || lc === "r11" ||
+      lc === "r12" || lc === "r13" || lc === "r14" || lc === "r15" ||
+      lc === "eax" || lc === "ebx" || lc === "ecx" || lc === "edx" ||
+      lc === "esi" || lc === "edi" || lc === "ebp" || lc === "esp"
+    );
+  }
+  return /^([xw])([0-9]|[12][0-9]|30|zr)$/.test(lc) || lc === "sp" || lc === "lr" || lc === "fp";
+}
+
+function normSliceReg(isa: IsaId, raw: string): string {
+  const lc = raw.toLowerCase();
+  if (isa === "x86_64") {
+    if (lc === "eax" || lc === "ax" || lc === "al" || lc === "ah") return "rax";
+    if (lc === "ebx" || lc === "bx" || lc === "bl" || lc === "bh") return "rbx";
+    if (lc === "ecx" || lc === "cx" || lc === "cl" || lc === "ch") return "rcx";
+    if (lc === "edx" || lc === "dx" || lc === "dl" || lc === "dh") return "rdx";
+    if (lc === "esi" || lc === "si" || lc === "sil") return "rsi";
+    if (lc === "edi" || lc === "di" || lc === "dil") return "rdi";
+    if (lc === "ebp" || lc === "bp" || lc === "bpl") return "rbp";
+    if (lc === "esp" || lc === "sp" || lc === "spl") return "rsp";
+    const m = /^r(8|9|1[0-5])[dwb]$/.exec(lc);
+    if (m !== null) return "r" + m[1]!;
+    return lc;
+  }
+  if (lc === "wzr" || lc === "xzr") return "xzr";
+  if (lc === "sp" || lc === "wsp") return "sp";
+  if (lc.startsWith("w")) {
+    const n = Number.parseInt(lc.slice(1), 10);
+    if (Number.isInteger(n) && n >= 0 && n <= 30) return "x" + String(n);
+  }
+  return lc;
+}
+
+type SliceRegProv =
+  | { readonly kind: "non_stack" }
+  | { readonly kind: "stack"; readonly lo: number; readonly hi: number }
+  | { readonly kind: "maybe_stack" };
+
+type SliceStackState = {
+  readonly depth: number;
+  readonly initBytes: Set<number>;
+  readonly regs: Map<string, SliceRegProv>;
+};
+
+function joinProv(a: SliceRegProv, b: SliceRegProv): SliceRegProv {
+  if (a.kind === "non_stack" && b.kind === "non_stack") return a;
+  if (a.kind === "stack" && b.kind === "stack") {
+    return { kind: "stack", lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) };
+  }
+  return { kind: "maybe_stack" };
+}
+
+function provEqual(a: SliceRegProv, b: SliceRegProv): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "stack" && b.kind === "stack") return a.lo === b.lo && a.hi === b.hi;
+  return true;
+}
+
+/**
+ * Finding #6: Strict catalog-local stack initialization verifier executed on every placed catalog
+ * routine when `verifyComposedCore(..., { strictReadSafety: true })` is requested.
+ *
+ * Tracks exact local stack depth, definite initialized stack bytes (intersection at CFG joins),
+ * and register stack-pointer provenance (`stack(lo..hi)`, `non_stack`, or `maybe_stack`).
+ * Fails closed on any read of uninitialized local stack bytes or any ambiguous `maybe_stack` read.
+ */
+function verifyCatalogSliceStrictStackInit(
+  isa: IsaId,
+  insns: readonly DecodedInsn[],
+  baseOffset: number,
+): VerifyComposedCoreFailure | null {
+  if (insns.length === 0) return null;
+  const spReg = isa === "x86_64" ? "rsp" : "sp";
+  const idxByOff = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    idxByOff.set(insns[i]!.offset, i);
+  }
+
+  const initRegs = new Map<string, SliceRegProv>();
+  initRegs.set(spReg, { kind: "stack", lo: 0, hi: 0 });
+  const states = new Map<number, SliceStackState>();
+  states.set(0, { depth: 0, initBytes: new Set<number>(), regs: initRegs });
+
+  const worklist: number[] = [0];
+  let steps = 0;
+  const MAX_STEPS = insns.length * 32 + 256;
+
+  function evalAddrProv(
+    st: SliceStackState,
+    base: string | null,
+    index: string | null,
+    disp: number,
+    ripRel: boolean,
+    depthForBase: number,
+  ): SliceRegProv {
+    if (ripRel) return { kind: "non_stack" };
+    let p: SliceRegProv = { kind: "non_stack" };
+    if (base !== null) {
+      const nb = normSliceReg(isa, base);
+      if (nb === spReg) {
+        p = { kind: "stack", lo: -depthForBase + disp, hi: -depthForBase + disp };
+      } else {
+        const bp = st.regs.get(nb) ?? { kind: "non_stack" };
+        if (bp.kind === "stack") {
+          p = { kind: "stack", lo: bp.lo + disp, hi: bp.hi + disp };
+        } else if (bp.kind === "maybe_stack") {
+          return { kind: "maybe_stack" };
+        }
+      }
+    }
+    if (index !== null) {
+      const ni = normSliceReg(isa, index);
+      const ip = st.regs.get(ni) ?? { kind: "non_stack" };
+      if (p.kind === "stack") {
+        return { kind: "stack", lo: Number.NEGATIVE_INFINITY, hi: Number.POSITIVE_INFINITY };
+      }
+      if (ip.kind !== "non_stack") {
+        return { kind: "maybe_stack" };
+      }
+    }
+    return p;
+  }
+
+  while (worklist.length > 0) {
+    steps += 1;
+    if (steps > MAX_STEPS) {
+      return fail(
+        "composed-uninitialized-catalog-stack-read",
+        baseOffset,
+        "strict catalog-local stack initialization fixpoint exceeded iteration ceiling",
+      );
+    }
+    const idx = worklist.shift()!;
+    const insn = insns[idx]!;
+    const st = states.get(idx)!;
+    const at = baseOffset + insn.offset;
+
+    let nextDepth = st.depth;
+    if (insn.stackDelta !== 0) {
+      nextDepth = st.depth - insn.stackDelta;
+    } else if (isa === "x86_64" && insn.opClass === "push") {
+      nextDepth = st.depth + 8;
+    } else if (isa === "x86_64" && insn.opClass === "pop") {
+      nextDepth = st.depth - 8;
+    } else if (
+      (insn.opName === "sub" || insn.opName === "add") &&
+      insn.memAccess.length === 0 &&
+      insn.dstReg !== null &&
+      normSliceReg(isa, insn.dstReg) === spReg &&
+      insn.immediate !== null
+    ) {
+      nextDepth = insn.opName === "sub" ? st.depth + insn.immediate : st.depth - insn.immediate;
+    }
+    if (nextDepth < 0 || !Number.isInteger(nextDepth)) {
+      return fail(
+        "composed-uninitialized-catalog-stack-read",
+        at,
+        `placed catalog routine has invalid stack depth (${String(nextDepth)}) at '${insn.opName}'`,
+      );
+    }
+
+    const nextInit = new Set<number>(st.initBytes);
+    const nextRegs = new Map<string, SliceRegProv>(st.regs);
+
+    // x86-64 POP reads [rsp, rsp+8) = [-st.depth, -st.depth + 8) BEFORE incrementing RSP.
+    if (isa === "x86_64" && insn.opClass === "pop") {
+      if (st.depth < 8) {
+        return fail(
+          "composed-uninitialized-catalog-stack-read",
+          at,
+          `placed catalog routine pop reads outside local stack frame`,
+        );
+      }
+      for (let off = -st.depth; off < -st.depth + 8; off++) {
+        if (!st.initBytes.has(off)) {
+          return fail(
+            "composed-uninitialized-catalog-stack-read",
+            at,
+            `placed catalog routine pop reads uninitialized local stack byte at offset ${String(off)}`,
+          );
+        }
+      }
+    }
+
+    // Check every explicit/implicit memory read BEFORE applying writes.
+    const isX64Pop = isa === "x86_64" && insn.opClass === "pop";
+    const isX64Push = isa === "x86_64" && insn.opClass === "push";
+    const addrBaseDepth = isX64Pop ? nextDepth : st.depth;
+    const activeCheckDepth =
+      isX64Pop || (isa === "aarch64" && insn.writeback === "pre" && insn.memAccess.some((m) => m.base === "sp"))
+        ? nextDepth
+        : st.depth;
+
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const ma = insn.memAccess[m]!;
+      if (ma.kind === "read" || ma.kind === "readwrite") {
+        const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
+        if (prov.kind === "maybe_stack") {
+          return fail(
+            "composed-uninitialized-catalog-stack-read",
+            at,
+            `placed catalog routine read '${insn.opName}' uses ambiguous stack/non-stack pointer`,
+          );
+        }
+        if (prov.kind === "stack") {
+          if (!Number.isFinite(prov.lo) || !Number.isFinite(prov.hi) || prov.lo < -activeCheckDepth || prov.hi + ma.width > 0) {
+            return fail(
+              "composed-uninitialized-catalog-stack-read",
+              at,
+              `placed catalog routine stack read '${insn.opName}' has unproved local stack bounds`,
+            );
+          }
+          for (let off = prov.lo; off < prov.hi + ma.width; off++) {
+            if (!st.initBytes.has(off)) {
+              return fail(
+                "composed-uninitialized-catalog-stack-read",
+                at,
+                `placed catalog routine '${insn.opName}' reads uninitialized local stack byte at offset ${String(off)}`,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // Apply writes to initialized stack bytes.
+    if (isX64Push) {
+      for (let off = -nextDepth; off < -nextDepth + 8; off++) {
+        nextInit.add(off);
+      }
+    }
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const ma = insn.memAccess[m]!;
+      if (ma.kind === "write" || ma.kind === "readwrite") {
+        const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
+        if (prov.kind === "stack" && Number.isFinite(prov.lo) && prov.lo === prov.hi && prov.lo >= -activeCheckDepth && prov.lo + ma.width <= 0) {
+          for (let off = prov.lo; off < prov.lo + ma.width; off++) {
+            nextInit.add(off);
+          }
+        }
+      }
+    }
+
+    // Drop initialized bytes below SP when the stack shrinks.
+    if (nextDepth < st.depth) {
+      for (const off of Array.from(nextInit)) {
+        if (off < -nextDepth) nextInit.delete(off);
+      }
+    }
+
+    // Update register stack-pointer provenance.
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const dst = normSliceReg(isa, insn.writesRegs[w]!);
+      if (dst === spReg || dst === "xzr") continue;
+      const op = insn.opName;
+      if (op === "lea" && insn.memAccess.length === 1) {
+        const ma = insn.memAccess[0]!;
+        nextRegs.set(dst, evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, st.depth));
+      } else if ((op === "mov" || op === "movzx" || op === "movsx") && insn.memAccess.length === 0 && insn.srcReg !== null) {
+        const src = normSliceReg(isa, insn.srcReg);
+        if (src === spReg) {
+          nextRegs.set(dst, { kind: "stack", lo: -st.depth, hi: -st.depth });
+        } else {
+          nextRegs.set(dst, st.regs.get(src) ?? { kind: "non_stack" });
+        }
+      } else if ((op === "add" || op === "sub") && insn.memAccess.length === 0 && insn.srcReg !== null && insn.immediate !== null) {
+        const src = normSliceReg(isa, insn.srcReg);
+        const spv = src === spReg ? ({ kind: "stack", lo: -st.depth, hi: -st.depth } as const) : (st.regs.get(src) ?? { kind: "non_stack" });
+        if (spv.kind === "stack") {
+          const delta = op === "add" ? insn.immediate : -insn.immediate;
+          nextRegs.set(dst, { kind: "stack", lo: spv.lo + delta, hi: spv.hi + delta });
+        } else {
+          nextRegs.set(dst, spv);
+        }
+      } else if (insn.memAccess.some((m) => m.kind === "read")) {
+        // A load from stack could reload a spilled stack pointer -> conservative maybe_stack if loaded from stack.
+        const fromStack = insn.memAccess.some((m) => {
+          if (m.kind !== "read") return false;
+          const p = evalAddrProv(st, m.base, m.index, m.disp, m.ripRelative, addrBaseDepth);
+          return p.kind !== "non_stack";
+        });
+        nextRegs.set(dst, fromStack ? { kind: "maybe_stack" } : { kind: "non_stack" });
+      } else if (insn.opClass === "pop") {
+        // Popped register could be a restored saved register or spilled stack pointer; track non_stack only if callee-saved? Conservative: non_stack for scalar/saved, unless used as base.
+        nextRegs.set(dst, { kind: "non_stack" });
+      } else {
+        // Any arithmetic on a stack pointer keeps stack provenance conservatively as unknown stack offset.
+        const readsStack = insn.readsRegs.some((r) => {
+          const nr = normSliceReg(isa, r);
+          if (nr === spReg) return true;
+          const pv = st.regs.get(nr);
+          return pv !== undefined && pv.kind !== "non_stack";
+        });
+        nextRegs.set(dst, readsStack && op !== "xor" ? { kind: "maybe_stack" } : { kind: "non_stack" });
+      }
+    }
+    nextRegs.set(spReg, { kind: "stack", lo: -nextDepth, hi: -nextDepth });
+
+    const succs: number[] = [];
+    if (insn.opClass === "ret") {
+      // Terminal return.
+    } else if (insn.opClass === "jmp") {
+      if (insn.branchTarget !== null) {
+        const ti = idxByOff.get(insn.branchTarget);
+        if (ti !== undefined) succs.push(ti);
+      }
+    } else if (insn.opClass === "jcc") {
+      if (insn.branchTarget !== null) {
+        const ti = idxByOff.get(insn.branchTarget);
+        if (ti !== undefined) succs.push(ti);
+      }
+      if (idx + 1 < insns.length) succs.push(idx + 1);
+    } else {
+      if (idx + 1 < insns.length) succs.push(idx + 1);
+    }
+
+    for (let si = 0; si < succs.length; si++) {
+      const sIdx = succs[si]!;
+      const prev = states.get(sIdx);
+      if (prev === undefined) {
+        states.set(sIdx, {
+          depth: nextDepth,
+          initBytes: new Set<number>(nextInit),
+          regs: new Map<string, SliceRegProv>(nextRegs),
+        });
+        worklist.push(sIdx);
+      } else {
+        if (prev.depth !== nextDepth) {
+          return fail(
+            "composed-uninitialized-catalog-stack-read",
+            baseOffset + insns[sIdx]!.offset,
+            `placed catalog routine has mismatched stack depths (${String(prev.depth)} vs ${String(nextDepth)}) at join`,
+          );
+        }
+        let changed = false;
+        for (const off of Array.from(prev.initBytes)) {
+          if (!nextInit.has(off)) {
+            prev.initBytes.delete(off);
+            changed = true;
+          }
+        }
+        const allKeys = new Set<string>([...prev.regs.keys(), ...nextRegs.keys()]);
+        for (const k of allKeys) {
+          const pv = prev.regs.get(k) ?? { kind: "non_stack" };
+          const nv = nextRegs.get(k) ?? { kind: "non_stack" };
+          const jv = joinProv(pv, nv);
+          if (!provEqual(pv, jv)) {
+            prev.regs.set(k, jv);
+            changed = true;
+          }
+        }
+        if (changed) worklist.push(sIdx);
+      }
+    }
+  }
+  return null;
 }
 
 function validatePortableContractSubset(
@@ -95,7 +480,9 @@ function validatePortableContractSubset(
   }
   if (!isPortableSideEffectClass(contract.memory.side_effect_class)) {
     return fail(
-      "composed-syscall-contract-forbidden",
+      contract.memory.side_effect_class === "stateful_arena"
+        ? "composed-unsupported-contract"
+        : "composed-syscall-contract-forbidden",
       offset,
       `placed routine '${contract.id}@${contract.version}' declares disallowed side_effect_class '${contract.memory.side_effect_class}'`,
     );
@@ -144,13 +531,47 @@ function validatePortableContractSubset(
       `placed routine '${contract.id}@${contract.version}' profile '${contract.isa_profile}' requires ${reqLevel} (exceeds ${declaredPortableLevel})`,
     );
   }
+  const declaredParamRegs = new Set<string>(contract.abi.params.map((p) => normSliceReg(isa, p.reg)));
+  const declaredPtrRegs = new Set<string>();
   for (let i = 0; i < contract.abi.params.length; i++) {
     const p = contract.abi.params[i]!;
-    if (p.kind === "ptr" && p.exact_rodata_digest !== undefined) {
+    const pNormReg = normSliceReg(isa, p.reg);
+    const pNormName = normSliceReg(isa, p.name);
+    if (
+      (isKnownGprRegName(isa, p.name) && pNormName !== pNormReg) ||
+      (declaredParamRegs.has(pNormName) && pNormName !== pNormReg)
+    ) {
       return fail(
         "composed-unsupported-contract",
         offset,
-        `placed routine '${contract.id}@${contract.version}' requires exact_rodata_digest on param '${p.name}' (unsupported in portable composed mode)`,
+        `placed routine '${contract.id}@${contract.version}' parameter name '${p.name}' on '${p.reg}' shadows another register name`,
+      );
+    }
+    if (p.kind === "struct_ptr" && !COMPOSED_PURE_SCALAR_STRUCT_TYPES.has(p.struct_type)) {
+      return fail(
+        "composed-unsupported-contract",
+        offset,
+        `placed routine '${contract.id}@${contract.version}' uses struct_ptr param '${p.name}' of type '${p.struct_type}' (arena_v1 / non-scalar descriptor pointers unsupported in portable composed mode)`,
+      );
+    }
+    if (p.kind === "ptr") {
+      declaredPtrRegs.add(pNormReg);
+      if (p.exact_rodata_digest !== undefined) {
+        return fail(
+          "composed-unsupported-contract",
+          offset,
+          `placed routine '${contract.id}@${contract.version}' requires exact_rodata_digest on param '${p.name}' (unsupported in portable composed mode)`,
+        );
+      }
+    }
+  }
+  for (let ri = 0; ri < contract.abi.returns.length; ri++) {
+    const r = contract.abi.returns[ri]!;
+    if (r.kind === "ptr_alias" && !declaredPtrRegs.has(normSliceReg(isa, r.same_as_param))) {
+      return fail(
+        "composed-unsupported-contract",
+        offset,
+        `placed routine '${contract.id}@${contract.version}' ptr_alias '${r.same_as_param}' does not reference a declared ptr parameter register`,
       );
     }
   }
@@ -309,6 +730,11 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
           p.rangeStart + (catReport.offset ?? 0),
           `placed catalog routine '${p.contract.id}@${p.contract.version}' failed catalog verification: ${catReport.message}`,
         );
+      }
+
+      if (strictReadSafety) {
+        const strictStackErr = verifyCatalogSliceStrictStackInit(opts.isa, decSlice.insns, p.rangeStart);
+        if (strictStackErr !== null) return strictStackErr;
       }
 
       placedRanges.push({

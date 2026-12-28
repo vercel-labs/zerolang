@@ -22,8 +22,10 @@
  */
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { IntLimit, RoutineContract, SpanExpr } from "../catalog/schema.ts";
+import { limitValue } from "../verify/contract-check.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import { MAX_TRACKED } from "../verify/domain.ts";
 import { profileById } from "../verify/isa-profile.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 
@@ -1035,18 +1037,65 @@ function computeSafeCallerStackSlice(
   return { lo: safeLo, hi: safeHi, initBytes };
 }
 
-function resolveContractIntLimit(limit: IntLimit, isa: IsaId, isaProfile: string): number | null {
-  if (typeof limit === "number") return limit;
+function resolveCatalogIntPrecondition(
+  isa: IsaId,
+  isaProfile: string,
+  width: number,
+  signed: boolean,
+  min: number,
+  max: IntLimit,
+):
+  | { readonly kind: "range"; readonly lo: number; readonly hi: number }
+  | { readonly kind: "unconstrained_64" }
+  | null {
   const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
-  if (limit === "profile.max_input_bytes" || limit === "profile.max_copy_bytes") {
-    return prof !== null ? prof.maxInputBytes : null;
+  if (prof === null) return null;
+  if (width !== 8 && width !== 16 && width !== 32 && width !== 64) return null;
+  if (min < 0 && !signed) return null;
+
+  if (min >= 0) {
+    // Match `src/catalog/verify.ts` exact entry-state assumptions:
+    // Only wide unsigned 64-bit (`width === 64 && !signed && min === 0 && max === "profile.max_u64"`)
+    // is verified as unbounded `"other"`; every other non-negative int param is bounded by
+    // `min .. Math.min(limitValue(max, prof), widthCap)` where `widthCap <= MAX_TRACKED (0xffffffff)`.
+    if (width === 64 && !signed && min === 0 && max === "profile.max_u64") {
+      return { kind: "unconstrained_64" };
+    }
+    const declared = limitValue(max, prof);
+    if (!Number.isFinite(declared) || declared < 0) return null;
+    const widthCap =
+      width === 8
+        ? (signed ? 127 : 255)
+        : width === 16
+          ? (signed ? 32767 : 65535)
+          : width === 32
+            ? (signed ? 0x7fffffff : MAX_TRACKED)
+            : MAX_TRACKED;
+    const hi = Math.min(declared, widthCap);
+    return min <= hi ? { kind: "range", lo: min, hi } : null;
   }
-  if (limit === "profile.max_tracked") return MAX_TRACKED_INT;
-  if (limit === "profile.max_u64") return INF;
-  return null;
+
+  // Signed parameter with min < 0.
+  if (width === 64) {
+    // Catalog binds signed 64-bit params with min < 0 as `"other"` ONLY when unbounded 64-bit;
+    // any narrower declared [min, max] must still be proved at the call site.
+    if (min <= -9223372036854775808 && max === "profile.max_u64") {
+      return { kind: "unconstrained_64" };
+    }
+    const hi = max === "profile.max_u64" ? INF : limitValue(max, prof);
+    if (Number.isNaN(hi) || min > hi) return null;
+    return { kind: "range", lo: min, hi };
+  }
+  const widthLo = width === 8 ? -128 : width === 16 ? -32768 : -2147483648;
+  const widthHi = width === 8 ? 127 : width === 16 ? 32767 : 2147483647;
+  const declared = limitValue(max, prof);
+  if (!Number.isFinite(declared)) return null;
+  const lo = Math.max(min, widthLo);
+  const hi = Math.min(declared, widthHi);
+  return lo <= hi ? { kind: "range", lo, hi } : null;
 }
 
-function resolveContractIntBounds(
+function resolveProvedCatalogIntReturn(
   isa: IsaId,
   isaProfile: string,
   width: number,
@@ -1054,28 +1103,53 @@ function resolveContractIntBounds(
   min: number,
   max: IntLimit,
 ): { readonly lo: number; readonly hi: number } | null {
-  const rawMax = resolveContractIntLimit(max, isa, isaProfile);
-  if (rawMax === null) return null;
-  let widthLo: number;
-  let widthHi: number;
-  if (width === 8) {
-    widthLo = signed ? -128 : 0;
-    widthHi = signed ? 127 : 255;
-  } else if (width === 16) {
-    widthLo = signed ? -32768 : 0;
-    widthHi = signed ? 32767 : 65535;
-  } else if (width === 32) {
-    widthLo = signed ? -2147483648 : 0;
-    widthHi = signed ? 2147483647 : 4294967295;
-  } else if (width === 64) {
-    widthLo = signed ? NEG_INF : 0;
-    widthHi = INF;
-  } else {
-    return null;
+  // Match `src/catalog/verify.ts:2896-2918`:
+  // - If `ret.min < 0`, catalog skips ALL range verification -> return is UNPROVED (null -> VAL_TOP)!
+  // - If `width === 64 && !signed && min === 0 && max === "profile.max_u64"`, catalog accepts `"other"` -> UNPROVED!
+  if (min < 0) return null;
+  if (width === 64 && !signed && min === 0 && max === "profile.max_u64") return null;
+  const prof = isa === "aarch64" ? arm64ProfileById(isaProfile) : profileById(isaProfile);
+  if (prof === null) return null;
+  if (width !== 8 && width !== 16 && width !== 32 && width !== 64) return null;
+  const declared = limitValue(max, prof);
+  const widthCap = width === 8 ? 255 : width === 16 ? 65535 : MAX_TRACKED;
+  const hi = Math.min(declared, widthCap);
+  if (!Number.isFinite(min) || !Number.isFinite(hi) || min > hi || hi > MAX_TRACKED) return null;
+  return { lo: min, hi };
+}
+
+const PURE_SCALAR_STRUCT_TYPES: ReadonlySet<string> = new Set([
+  "grid3_hdr_v1",
+  "ray3_v1",
+  "hit3_v1",
+  "ray_v1",
+  "aabb_v1",
+  "hf2_hdr_v1",
+  "tri_edge_v1",
+  "sip_state_v1",
+  "atrous_params_v1",
+  "tri_clip_v1",
+  "screen_tri_v1",
+  "pcg32_v1",
+  "mat_pbr_v1",
+  "hit_mat_v1",
+  "pool_hdr_v1",
+  "deque_hdr_v1",
+]);
+
+function isKnownGprName(isa: IsaId, name: string): boolean {
+  const lc = name.toLowerCase();
+  if (isa === "x86_64") {
+    return (
+      lc === "rax" || lc === "rbx" || lc === "rcx" || lc === "rdx" ||
+      lc === "rsi" || lc === "rdi" || lc === "rbp" || lc === "rsp" ||
+      lc === "r8" || lc === "r9" || lc === "r10" || lc === "r11" ||
+      lc === "r12" || lc === "r13" || lc === "r14" || lc === "r15" ||
+      lc === "eax" || lc === "ebx" || lc === "ecx" || lc === "edx" ||
+      lc === "esi" || lc === "edi" || lc === "ebp" || lc === "esp"
+    );
   }
-  const lo = Math.max(min, widthLo);
-  const hi = Math.min(rawMax, widthHi);
-  return lo <= hi ? { lo, hi } : null;
+  return /^([xw])([0-9]|[12][0-9]|30|zr)$/.test(lc) || lc === "sp" || lc === "lr" || lc === "fp";
 }
 
 function evalContractSpanExpr(
@@ -1854,6 +1928,28 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         // Placed catalog routine call: O(1) contract verification against `zerolang-contract-v2` `abi.params[]`!
         const placedContract = placedContracts?.get(target);
         if (placedContract !== undefined) {
+          if (enforceChecks) {
+            // Finding #1: Reject any contract whose parameter names shadow register names (or another param's reg).
+            const declaredParamRegs = new Set<string>();
+            for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
+              declaredParamRegs.add(normReg(isa, placedContract.abi.params[pi]!.reg));
+            }
+            for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
+              const pCheck = placedContract.abi.params[pi]!;
+              const pNormReg = normReg(isa, pCheck.reg);
+              const pNameNorm = normReg(isa, pCheck.name);
+              if (
+                (isKnownGprName(isa, pCheck.name) && pNameNorm !== pNormReg) ||
+                (declaredParamRegs.has(pNameNorm) && pNameNorm !== pNormReg)
+              ) {
+                return fail(
+                  "core-unproved-contract-call",
+                  insn.offset,
+                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: parameter name '${pCheck.name}' on '${pCheck.reg}' shadows another register name`,
+                );
+              }
+            }
+          }
           const checkedPtrs = new Map<string, { readonly ptr: AbsVal; readonly spanHi: number; readonly access: "read" | "write" | "readwrite" }>();
           for (let pi = 0; pi < placedContract.abi.params.length; pi++) {
             const param = placedContract.abi.params[pi]!;
@@ -1862,7 +1958,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const argVal = getReg(state, isa, normP, curDepth);
             if (param.kind === "int") {
               if (enforceChecks) {
-                const reqBounds = resolveContractIntBounds(
+                const req = resolveCatalogIntPrecondition(
                   isa,
                   placedContract.isa_profile,
                   param.width,
@@ -1870,45 +1966,51 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   param.min,
                   param.max,
                 );
-                if (reqBounds === null) {
+                if (req === null) {
                   return fail(
                     "core-unproved-contract-call",
                     insn.offset,
                     `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) has unresolvable profile/width bounds`,
                   );
                 }
-                const ab = valBounds(argVal);
-                if (ab === null) {
-                  const completelyUnconstrained =
-                    param.width === 64 && param.signed && reqBounds.lo === NEG_INF && reqBounds.hi === INF;
-                  if (!completelyUnconstrained) {
-                    return fail(
-                      "core-unproved-contract-call",
-                      insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}, width=${String(param.width)}) has unproved bounds for [${String(reqBounds.lo)}, ${String(reqBounds.hi)}]`,
-                    );
-                  }
-                } else if (ab.lo < reqBounds.lo || ab.hi > reqBounds.hi) {
+                if (argVal.kind === "ptr" || argVal.kind === "alloc_result" || argVal.kind === "undef") {
                   return fail(
                     "core-unproved-contract-call",
                     insn.offset,
-                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' [${String(ab.lo)}, ${String(ab.hi)}] violates [${String(reqBounds.lo)}, ${String(reqBounds.hi)}] (width=${String(param.width)})`,
+                    `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}) received non-integer '${argVal.kind}'`,
                   );
+                }
+                if (req.kind === "range") {
+                  const ab = valBounds(argVal);
+                  if (ab === null) {
+                    return fail(
+                      "core-unproved-contract-call",
+                      insn.offset,
+                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' (${param.reg}, width=${String(param.width)}) has unproved bounds for [${String(req.lo)}, ${String(req.hi)}]`,
+                    );
+                  }
+                  if (ab.lo < req.lo || ab.hi > req.hi) {
+                    return fail(
+                      "core-unproved-contract-call",
+                      insn.offset,
+                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: int param '${param.name}' [${String(ab.lo)}, ${String(ab.hi)}] violates [${String(req.lo)}, ${String(req.hi)}] (width=${String(param.width)})`,
+                    );
+                  }
                 }
               }
               continue;
             }
-            if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+            if (param.kind !== "ptr" && (param.kind !== "struct_ptr" || !PURE_SCALAR_STRUCT_TYPES.has(param.struct_type))) {
               if (enforceChecks) {
                 return fail(
                   "core-unproved-contract-call",
                   insn.offset,
-                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: unsupported param kind on '${param.name}'`,
+                  `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: unsupported param kind '${param.kind}' on '${param.name}' (arena_v1 / non-scalar descriptors require proved embedded pointers)`,
                 );
               }
               continue;
             }
-            // Pointer parameter (`ptr` or `struct_ptr`).
+            // Pointer parameter (`ptr` or pure-scalar `struct_ptr`).
             const spanBounds = evalContractSpanExpr(param.span_bytes, state, isa, curDepth, 0);
             if (enforceChecks) {
               if (spanBounds === null) {
@@ -1985,7 +2087,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                     `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ${param.access} param '${param.name}' failed: ${chk.reason}`,
                   );
                 }
-                if (param.access === "readwrite" && strictReadSafety) {
+                if ((param.access === "write" || param.access === "readwrite") && strictReadSafety) {
                   const rChk = checkReadableRange(
                     argVal,
                     spanHi,
@@ -1999,7 +2101,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                     return fail(
                       "core-unproved-contract-call",
                       insn.offset,
-                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: readwrite param '${param.name}' failed read safety: ${rChk.reason}`,
+                      `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ${param.access} param '${param.name}' failed strict init/read safety: ${rChk.reason}`,
                     );
                   }
                 }
@@ -2071,7 +2173,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             const rNorm = normReg(isa, retSpec.reg);
             next.preservedRegs.delete(rNorm);
             if (retSpec.kind === "int") {
-              const retBounds = resolveContractIntBounds(
+              const retBounds = resolveProvedCatalogIntReturn(
                 isa,
                 placedContract.isa_profile,
                 retSpec.width,
@@ -2079,16 +2181,25 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 retSpec.min,
                 retSpec.max,
               );
-              const hiLim = retBounds !== null ? retBounds.hi : INF;
-              const loLim = retBounds !== null ? retBounds.lo : NEG_INF;
-              next.regs.set(
-                rNorm,
-                loLim === hiLim && Number.isFinite(hiLim)
-                  ? { kind: "const", value: loLim }
-                  : { kind: "interval", lo: clampLo(loLim), hi: clampHi(hiLim) },
-              );
+              if (retBounds !== null) {
+                next.regs.set(
+                  rNorm,
+                  retBounds.lo === retBounds.hi
+                    ? { kind: "const", value: retBounds.lo }
+                    : { kind: "interval", lo: clampLo(retBounds.lo), hi: clampHi(retBounds.hi) },
+                );
+              } else {
+                next.regs.set(rNorm, VAL_TOP);
+              }
             } else if (retSpec.kind === "ptr_alias") {
-              next.regs.set(rNorm, getReg(state, isa, normReg(isa, retSpec.same_as_param), curDepth));
+              const aliasedParam = placedContract.abi.params.find(
+                (p) => p.kind === "ptr" && normReg(isa, p.reg) === normReg(isa, retSpec.same_as_param),
+              );
+              if (aliasedParam !== undefined) {
+                next.regs.set(rNorm, getReg(state, isa, normReg(isa, aliasedParam.reg), curDepth));
+              } else {
+                next.regs.set(rNorm, VAL_TOP);
+              }
             }
           }
           next.cmpFact = null;

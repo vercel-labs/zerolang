@@ -3072,12 +3072,31 @@ function checkOneReturn(
       message: `return ${ret.name} (${ret.reg}) does not prove its declared readable span`,
     };
   }
-  // ptr_alias
-  const aliasedReg = paramRegForName(contract, ret.same_as_param);
+  // ptr_alias: schema mandates `same_as_param` is a declared pointer parameter register name.
+  // Resolve strictly by register (never by param name) and reject any param-name/register shadowing.
+  const declaredPtrParam = contract.abi.params.find(
+    (p) => (p.kind === "ptr" || p.kind === "struct_ptr") && p.reg === ret.same_as_param,
+  );
+  if (declaredPtrParam === undefined) {
+    return {
+      code: "return-value",
+      message: `return ${ret.name} (${ret.reg}) ptr_alias '${ret.same_as_param}' does not match any declared pointer parameter register`,
+    };
+  }
+  const shadowedParam = contract.abi.params.find(
+    (p) => p.name === ret.same_as_param && p.reg !== ret.same_as_param,
+  );
+  if (shadowedParam !== undefined) {
+    return {
+      code: "return-value",
+      message: `parameter '${shadowedParam.name}' on '${shadowedParam.reg}' shadows pointer alias register '${ret.same_as_param}'`,
+    };
+  }
+  const aliasedReg = declaredPtrParam.reg;
   if (value.tag !== "ptr" || value.paramReg !== aliasedReg || value.nullable || value.offLo !== 0 || value.offHi !== 0) {
     return {
       code: "return-value",
-      message: `return ${ret.name} (${ret.reg}) is not proven to alias parameter ${ret.same_as_param} (${aliasedReg}) at offset 0`,
+      message: `return ${ret.name} (${ret.reg}) is not proven to alias parameter register ${aliasedReg} at offset 0`,
     };
   }
   return null;

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -808,7 +809,7 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
     placements: [{ rangeStart: memcpyOffB2, rangeEnd: composedB2.length, entryOffset: memcpyOffB2, contract: x64Memcpy.contract }],
   });
   assert.equal(rB2.ok, false);
-  if (!rB2.ok) assert.equal(rB2.code, "core-uninitialized-read");
+  if (!rB2.ok) assert.equal(rB2.code, "core-unproved-contract-call");
 
   // (c) Helper reading an UNINITIALIZED borrowed `caller_stack` byte MUST fail under strictReadSafety,
   // while reading an INITIALIZED borrowed `caller_stack` byte MUST pass!
@@ -1130,4 +1131,261 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
     strictReadSafety: true,
   });
   assert.equal(rMixedPair.ok, true, rMixedPair.ok ? "" : `mixed stp/ldp x19, xzr should pass: ${rMixedPair.message}`);
+});
+
+test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/struct_ptr refusal, signed return ranges, exact int preconditions, strict write-arg init, and catalog-local stack init", () => {
+  const x64Memcpy = loadCatalogFixture("core/memcpy@0.0.0");
+
+  // Finding (1) [HIGH]: Parameter name shadowing another register (`name: "rsi"` on `reg: "rdi"`)
+  // MUST be rejected by verifyComposedCore, verifyWriteSafety, AND verifyContractBytes!
+  const shadowedContract = {
+    ...x64Memcpy.contract,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: x64Memcpy.contract.abi.params.map((p) => (p.reg === "rdi" ? { ...p, name: "rsi" } : p)),
+      returns: [{ reg: "rax", name: "dst_out", kind: "ptr_alias" as const, same_as_param: "rsi" }],
+    },
+  };
+  const shadowMain: number[] = [
+    0x48, 0x8b, 0x77, 0x28, // 00: mov rsi, [rdi+40] (scratch)
+    0x48, 0x8d, 0x7e, 0x40, // 04: lea rdi, [rsi+64]
+    0xba, 0x08, 0x00, 0x00, 0x00, // 08: mov edx, 8
+    ...x64Call(0x0d, 0x19), // 0d: call placed (0x19)
+    0x31, 0xff, // 12: xor edi, edi
+    ...x64Call(0x14, slotOffset(0)), // 14..18 (len 0x19)
+  ];
+  assert.equal(shadowMain.length, 0x19);
+  const rShadowComp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...shadowMain, ...x64Memcpy.bytes],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: 0x19, rangeEnd: 0x19 + x64Memcpy.bytes.length, entryOffset: 0x19, contract: shadowedContract }],
+  });
+  assert.equal(rShadowComp.ok, false, "Finding #1: param name shadowing another register must fail in verifyComposedCore");
+  const rShadowWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...shadowMain, ...x64Memcpy.bytes],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x19, rangeEnd: 0x19 + x64Memcpy.bytes.length, entryOffset: 0x19, stackBytes: 0, preserves: shadowedContract.abi.preserves }],
+    placedContracts: new Map([[0x19, shadowedContract]]),
+  });
+  assert.equal(rShadowWs.ok, false, "Finding #1: param name shadowing another register must fail in verifyWriteSafety");
+
+  // Finding (2) [HIGH]: `stateful_arena` contracts and `struct_ptr` (arena_v1) descriptors MUST fail closed!
+  const arenaContract = {
+    ...x64Memcpy.contract,
+    memory: { ...x64Memcpy.contract.memory, side_effect_class: "stateful_arena" as const },
+  };
+  const rArenaComp = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...shadowMain, ...x64Memcpy.bytes],
+    allowedHostSlots: ["host_exit"],
+    placements: [{ rangeStart: 0x19, rangeEnd: 0x19 + x64Memcpy.bytes.length, entryOffset: 0x19, contract: arenaContract }],
+  });
+  assert.equal(rArenaComp.ok, false, "Finding #2: stateful_arena contract must be rejected in verifyComposedCore");
+  if (!rArenaComp.ok) assert.equal(rArenaComp.code, "composed-unsupported-contract");
+
+  const structPtrContract = {
+    ...x64Memcpy.contract,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [
+        {
+          reg: "rdi",
+          name: "arena_desc",
+          kind: "struct_ptr" as const,
+          struct_type: "arena_v1" as const,
+          access: "readwrite" as const,
+          regions: ["arena" as const],
+          span_bytes: { op: "const" as const, value: 16 },
+          align: 8 as const,
+          nullable: false,
+        },
+      ],
+      returns: [],
+    },
+    memory: { ...x64Memcpy.contract.memory, disjoint_pairs: [] },
+  };
+  const rStructWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...shadowMain, ...x64Memcpy.bytes],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x19, rangeEnd: 0x19 + x64Memcpy.bytes.length, entryOffset: 0x19, stackBytes: 0, preserves: structPtrContract.abi.preserves }],
+    placedContracts: new Map([[0x19, structPtrContract]]),
+  });
+  assert.equal(rStructWs.ok, false, "Finding #2: struct_ptr/arena_v1 descriptor must be rejected in verifyWriteSafety");
+  if (!rStructWs.ok) assert.equal(rStructWs.code, "core-unproved-contract-call");
+
+  // Finding (3) [HIGH]: Signed return with `min < 0` is NOT range-checked by catalog/verify.ts,
+  // so verifyWriteSafety MUST treat it as unbounded (VAL_TOP) and refuse indexing scratch with it!
+  const signedRetContract = {
+    ...x64Memcpy.contract,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [],
+      returns: [{ reg: "rax", name: "res", kind: "int" as const, width: 64 as const, signed: true, min: -1, max: 10 }],
+    },
+    memory: { ...x64Memcpy.contract.memory, disjoint_pairs: [] },
+  };
+  // Caller calls signedRetContract, then stores to [rbx + rax] without bounds-checking rax!
+  const useSignedRet: number[] = [
+    0x53, // 00: push rbx
+    0x48, 0x8b, 0x5f, 0x28, // 01: mov rbx, [rdi+40] (scratch)
+    ...x64Call(0x05, 0x17), // 05: call placed (0x17)
+    0xc6, 0x04, 0x03, 0x41, // 0a: mov byte [rbx + rax], 0x41 (UNBOUNDED if rax is VAL_TOP!)
+    0x5b, // 0e: pop rbx
+    0x31, 0xff, // 0f: xor edi, edi
+    ...x64Call(0x11, slotOffset(0)), // 11..15
+    0x90, // 16: pad to 0x17
+  ];
+  assert.equal(useSignedRet.length, 0x17);
+  const rSignedRet = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...useSignedRet, 0xb8, 0x00, 0x00, 0x10, 0x00, 0xc3], // mov eax, 0x100000; ret
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x17, rangeEnd: 0x1d, entryOffset: 0x17, stackBytes: 0, preserves: signedRetContract.abi.preserves }],
+    placedContracts: new Map([[0x17, signedRetContract]]),
+  });
+  assert.equal(rSignedRet.ok, false, "Finding #3: signed return with min < 0 must NOT be trusted as bounded [min, max]");
+  if (!rSignedRet.ok) assert.equal(rSignedRet.code, "core-unproved-store");
+
+  // Finding (4) [HIGH]: Integer args must enforce catalog exact MAX_TRACKED (0xffffffff) AND width cap!
+  // (4a) `max: "profile.max_tracked"` must reject `1 << 32 = 0x1_0000_0000` (> 0xffffffff)!
+  const trackedIntContract = {
+    ...x64Memcpy.contract,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [{ reg: "rdi", name: "n", kind: "int" as const, width: 64 as const, signed: false, min: 0, max: "profile.max_tracked" as const }],
+      returns: [],
+    },
+    memory: { ...x64Memcpy.contract.memory, disjoint_pairs: [] },
+  };
+  const pass2Pow32: number[] = [
+    0xbf, 0x01, 0x00, 0x00, 0x00, // 00: mov edi, 1
+    0x48, 0xc1, 0xe7, 0x20, // 05: shl rdi, 32 -> 0x1_0000_0000 (> 0xffffffff!)
+    ...x64Call(0x09, 0x15), // 09: call placed (0x15)
+    0x31, 0xff, // 0e: xor edi, edi
+    ...x64Call(0x10, slotOffset(0)), // 10..14 (len 0x15)
+  ];
+  assert.equal(pass2Pow32.length, 0x15);
+  const rOverTracked = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...pass2Pow32, 0xc3],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x15, rangeEnd: 0x16, entryOffset: 0x15, stackBytes: 0, preserves: trackedIntContract.abi.preserves }],
+    placedContracts: new Map([[0x15, trackedIntContract]]),
+  });
+  assert.equal(rOverTracked.ok, false, "Finding #4a: 0x1_0000_0000 must fail profile.max_tracked (0xffffffff) cap");
+  if (!rOverTracked.ok) assert.equal(rOverTracked.code, "core-unproved-contract-call");
+
+  // (4b) `width: 8, signed: false, max: "profile.max_tracked"` must reject `300` (> 255)!
+  const u8IntContract = {
+    ...trackedIntContract,
+    abi: {
+      ...trackedIntContract.abi,
+      params: [{ reg: "rdi", name: "b", kind: "int" as const, width: 8 as const, signed: false, min: 0, max: "profile.max_tracked" as const }],
+    },
+  };
+  const pass300: number[] = [
+    0xbf, 0x2c, 0x01, 0x00, 0x00, // 00: mov edi, 300 (> 255!)
+    ...x64Call(0x05, 0x11), // 05: call placed (0x11)
+    0x31, 0xff, // 0a: xor edi, edi
+    ...x64Call(0x0c, slotOffset(0)), // 0c..10 (len 0x11)
+  ];
+  assert.equal(pass300.length, 0x11);
+  const rOverU8 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [...pass300, 0xc3],
+    allowedHostSlots: ["host_exit"],
+    placedRanges: [{ rangeStart: 0x11, rangeEnd: 0x12, entryOffset: 0x11, stackBytes: 0, preserves: u8IntContract.abi.preserves }],
+    placedContracts: new Map([[0x11, u8IntContract]]),
+  });
+  assert.equal(rOverU8.ok, false, "Finding #4b: 300 must fail width=8 unsigned cap (255)");
+  if (!rOverU8.ok) assert.equal(rOverU8.code, "core-unproved-contract-call");
+
+  // Finding (5) [MEDIUM]: Under strictReadSafety, passing an UNINITIALIZED caller stack buffer as a
+  // `write`-access catalog param (`core/memcpy` `rdi`) MUST fail closed!
+  const uninitWriteArg: number[] = [
+    0x48, 0x8b, 0x77, 0x28, // 00: mov rsi, [rdi+40] (scratch, initialized)
+    0x48, 0x83, 0xec, 0x10, // 04: sub rsp, 16 (UNINITIALIZED stack!)
+    0x48, 0x89, 0xe7, // 08: mov rdi, rsp (write param = uninit stack!)
+    0xba, 0x08, 0x00, 0x00, 0x00, // 0b: mov edx, 8
+    ...x64Call(0x10, 0x20), // 10: call core/memcpy (0x20)
+    0x48, 0x83, 0xc4, 0x10, // 15: add rsp, 16
+    0x31, 0xff, // 19: xor edi, edi
+    ...x64Call(0x1b, slotOffset(0)), // 1b..1f (len 0x20)
+  ];
+  assert.equal(uninitWriteArg.length, 0x20);
+  const rUninitWrite = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...uninitWriteArg, ...x64Memcpy.bytes],
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: 0x20, rangeEnd: 0x20 + x64Memcpy.bytes.length, entryOffset: 0x20, contract: x64Memcpy.contract }],
+  });
+  assert.equal(rUninitWrite.ok, false, "Finding #5: uninitialized stack write-arg must fail closed under strictReadSafety");
+  if (!rUninitWrite.ok) assert.equal(rUninitWrite.code, "core-unproved-contract-call");
+
+  // Finding (6) [MEDIUM]: Under strictReadSafety, a placed catalog routine reading an UNINITIALIZED
+  // local stack slot (`sub rsp, 16; mov rax, [rsp]; add rsp, 16; ret`) MUST fail closed!
+  const uninitCatSlice = [
+    0x48, 0x83, 0xec, 0x10, // sub rsp, 16
+    0x48, 0x8b, 0x04, 0x24, // mov rax, [rsp]  <-- UNINITIALIZED catalog-local stack read!
+    0x48, 0x83, 0xc4, 0x10, // add rsp, 16
+    0xc3, // ret
+  ];
+  const uninitCatSha = createHash("sha256").update(Uint8Array.from(uninitCatSlice)).digest("hex");
+  const uninitCatContract = {
+    ...x64Memcpy.contract,
+    id: "test/uninit_local_stack",
+    code_sha256: `sha256:${uninitCatSha}`,
+    code_bytes: uninitCatSlice.length,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      params: [],
+      returns: [{ reg: "rax", name: "v", kind: "int" as const, width: 64 as const, signed: false, min: 0, max: "profile.max_u64" as const }],
+      stack_bytes: 16,
+    },
+    memory: { side_effect_class: "pure" as const, writes_only_declared_params: true, disjoint_pairs: [] },
+    termination: { kind: "straight_line" as const, max_iterations: null },
+  };
+  const callUninitCat: number[] = [
+    ...x64Call(0, 12), // 00: call placed (0x0c)
+    0x31, 0xff, // 05: xor edi, edi
+    ...x64Call(7, slotOffset(0)), // 07..0b (len 12)
+  ];
+  assert.equal(callUninitCat.length, 12);
+  const rUninitCatStrict = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...uninitCatSlice],
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: 12, rangeEnd: 12 + uninitCatSlice.length, entryOffset: 12, contract: uninitCatContract }],
+  });
+  assert.equal(rUninitCatStrict.ok, false, "Finding #6: catalog-local uninitialized stack read must fail closed under strictReadSafety");
+  if (!rUninitCatStrict.ok) assert.equal(rUninitCatStrict.code, "composed-uninitialized-catalog-stack-read");
+
+  // Positive counterpart for Finding #6: initializing [rsp] before reading it passes strictReadSafety!
+  const initCatSlice = [
+    0x48, 0x83, 0xec, 0x10, // sub rsp, 16
+    0x48, 0xc7, 0x04, 0x24, 0x2a, 0x00, 0x00, 0x00, // mov qword [rsp], 42
+    0x48, 0x8b, 0x04, 0x24, // mov rax, [rsp] (INITIALIZED!)
+    0x48, 0x83, 0xc4, 0x10, // add rsp, 16
+    0xc3, // ret
+  ];
+  const initCatSha = createHash("sha256").update(Uint8Array.from(initCatSlice)).digest("hex");
+  const initCatContract = {
+    ...uninitCatContract,
+    id: "test/init_local_stack",
+    code_sha256: `sha256:${initCatSha}`,
+    code_bytes: initCatSlice.length,
+  };
+  const rInitCatStrict = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callUninitCat, ...initCatSlice],
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: 12, rangeEnd: 12 + initCatSlice.length, entryOffset: 12, contract: initCatContract }],
+  });
+  assert.equal(rInitCatStrict.ok, true, rInitCatStrict.ok ? "" : `initialized catalog-local stack read should pass: ${rInitCatStrict.message}`);
 });
