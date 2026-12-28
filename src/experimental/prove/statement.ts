@@ -63,8 +63,8 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
 
   for (let i = 0; i < input.fragment_exits.length; i++) {
     const v = input.fragment_exits[i] as number;
-    if (!Number.isSafeInteger(v) || v < 0) {
-      throw new Error("canonicalStatementPayload: fragment_exits entries must be non-negative safe integers");
+    if (!Number.isSafeInteger(v)) {
+      throw new Error("canonicalStatementPayload: fragment_exits entries must be safe integers");
     }
   }
   const exits = [...input.fragment_exits].sort((a, b) => a - b);

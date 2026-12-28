@@ -47,8 +47,12 @@ test("computeStatementId is deterministic across fragment_exits ordering and sen
     computeStatementId({ ...base, assumed_callees: [{ func_index: 1, spec_sha256: shaA, hints_sha256: null }] }),
     id1,
   );
-  // Invalid non-integer or negative fragment_exits MUST fail closed.
-  assert.throws(() => computeStatementId({ ...base, fragment_exits: [-1] }));
+  // Signed negative relative fragment exits are supported and canonicalized deterministically.
+  const negId1 = computeStatementId({ ...base, fragment_exits: [48, -16, -16] });
+  const negId2 = computeStatementId({ ...base, fragment_exits: [-16, 48] });
+  assert.equal(negId1, negId2);
+  assert.notEqual(negId1, id1);
+  // Invalid non-integer fragment_exits MUST fail closed.
   assert.throws(() => computeStatementId({ ...base, fragment_exits: [Number.NaN] }));
   assert.throws(() => computeStatementId({ ...base, fragment_exits: [1.5] }));
 });
