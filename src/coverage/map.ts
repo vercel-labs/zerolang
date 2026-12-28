@@ -801,6 +801,7 @@ export function sanitizeRoutineDisplayName(raw: string): string {
 export type WasmCoverageMapOptions = {
   readonly allowUnboundedMemory?: boolean;
   readonly maxModuleBytes?: number | null;
+  readonly profileId?: string | null;
 };
 
 export function buildWasmCoverageMap(
@@ -827,7 +828,11 @@ export function buildWasmCoverageMap(
       offset: null,
     };
   }
-  const wasmAbi = validateWasmTargetAndAbi(target, targetInfo.defaultAbi);
+  const requestedAbi =
+    options.profileId !== undefined && options.profileId !== null && options.profileId.length > 0
+      ? options.profileId
+      : targetInfo.defaultAbi;
+  const wasmAbi = validateWasmTargetAndAbi(target, requestedAbi);
   if (wasmAbi.ok === false) {
     return { ok: false, code: wasmAbi.code, message: wasmAbi.message, offset: null };
   }

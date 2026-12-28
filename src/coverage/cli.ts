@@ -72,6 +72,7 @@ import {
   buildWasmCoverageMap,
 } from "./map.ts";
 import { parseWasmFeaturesFlags } from "../wasm/types.ts";
+import { wasmProfileById } from "../wasm/targets.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
@@ -1351,6 +1352,8 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   let minRoutinesBp: number | null = null;
   let minLinesBp: number | null = null;
   let funcSelector: string | null = null;
+  let profileId: string | null = null;
+  let targetExplicit = false;
   const wasmFeatureArgs: string[] = [];
   let allowUnboundedMemory = false;
   let maxModuleBytes: number | null = null;
@@ -1377,9 +1380,18 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--target needs a wasm target id");
       targetId = val;
+      targetExplicit = true;
       i += 1;
     } else if (tok.startsWith("--target=")) {
       targetId = tok.slice("--target=".length);
+      targetExplicit = true;
+    } else if (tok === "--profile") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null || val.startsWith("-")) return usageErr("--profile needs a wasm profile id");
+      profileId = val;
+      i += 1;
+    } else if (tok.startsWith("--profile=")) {
+      profileId = tok.slice("--profile=".length);
     } else if (tok === "--func") {
       const val = i < args.length ? (args[i] as string) : null;
       if (val === null || val.startsWith("-")) return usageErr("--func needs a function export name or index");
@@ -1502,9 +1514,17 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   if (parsedFeatures.ok === false) return usageErr(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
 
+  if (profileId !== null && !targetExplicit) {
+    const resolvedProfile = wasmProfileById(profileId);
+    if (resolvedProfile !== null) {
+      targetId = resolvedProfile.target;
+    }
+  }
+
   const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures, funcSelector, {
     allowUnboundedMemory,
     maxModuleBytes,
+    profileId,
   });
   if (built.ok === false) return refuse(built.code, built.message);
   const map = built.map;

@@ -356,3 +356,57 @@ test("CLI: --max-module-bytes raises 1 MiB module cap across validate-wasm, veri
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI: coverage --wasm supports --profile (e.g. zerolang-wasm32-simd-v1 for 16-page compiler modules) and rejects unknown/mismatched profiles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-cov-prof-"));
+  try {
+    // Unbounded 16-page wasm32 module (matches default rustc/zig freestanding output; exceeds 1-page leaf-v1)
+    const mod16 = Uint8Array.from(buildNoMaxMemoryModule({ minPages: 16 }));
+    const wasmPath = join(dir, "m16.wasm");
+    const casesPath = join(dir, "cases.json");
+    writeFileSync(wasmPath, mod16);
+    writeFileSync(
+      casesPath,
+      JSON.stringify({
+        cases: [{ name: "c1", invoke: "add_u32", args: ["i32:19", "i32:23"], expect: ["i32:42"] }],
+      }),
+    );
+
+    // Default leaf-v1 profile rejects 16-page memory even with --allow-unbounded-memory
+    const defRes = runCli([
+      "coverage", "--wasm", wasmPath, "--cases", casesPath, "--target", "wasm32-core", "--allow-unbounded-memory",
+    ]);
+    assert.equal(defRes.status, 1, defRes.stderr + defRes.stdout);
+
+    // Explicit --profile zerolang-wasm32-simd-v1 (16-page ceiling) passes with 100% instruction coverage
+    const simdRes = runCli([
+      "coverage", "--wasm", wasmPath, "--cases", casesPath,
+      "--profile", "zerolang-wasm32-simd-v1", "--allow-unbounded-memory", "--format", "json",
+    ]);
+    assert.equal(simdRes.status, 0, simdRes.stderr + simdRes.stdout);
+    const report = JSON.parse(simdRes.stdout) as {
+      ok: boolean;
+      target: string;
+      summary: { instructions: { covered: number; total: number }; routines: { covered: number; total: number } };
+    };
+    assert.equal(report.ok, true);
+    assert.equal(report.target, "wasm32-core");
+    assert.equal(report.summary.routines.covered, 1);
+    assert.equal(report.summary.instructions.covered, report.summary.instructions.total);
+
+    // Negative: unknown profile and mismatched --target/--profile fail closed (exit 1)
+    assert.equal(
+      runCli(["coverage", "--wasm", wasmPath, "--cases", casesPath, "--profile", "not-a-profile"]).status,
+      1,
+    );
+    assert.equal(
+      runCli([
+        "coverage", "--wasm", wasmPath, "--cases", casesPath,
+        "--target", "wasm64-core", "--profile", "zerolang-wasm32-simd-v1", "--allow-unbounded-memory",
+      ]).status,
+      1,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
