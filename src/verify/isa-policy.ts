@@ -596,7 +596,7 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "pcmpeqq", "pcmpgtq", "packusdw",
   "pminsb", "pminsd", "pminuw", "pminud",
   "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
-  "pmulld",
+  "pmulld", "phminposuw", "pinsrw",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
 ]);
@@ -647,6 +647,7 @@ export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "cbw" || op === "cwde" || op === "cdqe" || op === "leave" ||
              op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";
@@ -700,6 +701,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
+             op === "cbw" || op === "cwde" || op === "cdqe" || op === "leave" ||
              op === "movsb" || op === "movsq" || op === "stosb" || op === "stosq" ||
              op === "cmpsb" || op === "lodsb" || op === "scasb") {
     shape = "none";

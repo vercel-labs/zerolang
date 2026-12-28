@@ -33,6 +33,8 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
   { opClass: "nop", prefixes: ["nop"] },
   { opClass: "xchg", prefixes: ["xchg"] },
   { opClass: "cdq", prefixes: ["cdq", "cqo", "cwd"] },
+  { opClass: "cbw", prefixes: ["cbw", "cwde", "cdqe"] },
+  { opClass: "leave", prefixes: ["leave"] },
   { opClass: "syscall", prefixes: ["syscall"] },
   {
     opClass: "sse_mov",
@@ -53,7 +55,7 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
       "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
       "pabsb", "pabsw", "pabsd",
-      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld",
+      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld", "phminposuw",
     ],
   },
   {
@@ -70,7 +72,7 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
-      "movddup", "movsldup", "movshdup", "palignr", "pblendw",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pinsrw",
     ],
   },
   {
@@ -122,7 +124,7 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vpsubb", "vpsubw", "vpsubd", "vpsubq", "vpsubusb", "vpsubusw", "vpsubsb", "vpsubsw",
       "vpminub", "vpmaxub", "vpminsw", "vpmaxsw", "vpminsb", "vpminsd", "vpminuw", "vpminud",
       "vpmaxsb", "vpmaxsd", "vpmaxuw", "vpmaxud", "vpmullw", "vpmulld", "vpmuludq", "vpmaddwd",
-      "vpmaddubsw", "vpsadbw", "vpabsb", "vpabsw", "vpabsd", "vpavgb", "vpavgw",
+      "vpmaddubsw", "vpsadbw", "vpabsb", "vpabsw", "vpabsd", "vpavgb", "vpavgw", "vphminposuw",
     ],
   },
   {

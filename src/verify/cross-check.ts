@@ -56,6 +56,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "nop", prefixes: ["nop"] },
   { opClass: "xchg", prefixes: ["xchg"] },
   { opClass: "cdq", prefixes: ["cdq", "cqo", "cwd"] },
+  { opClass: "cbw", prefixes: ["cbw", "cwde", "cdqe"] },
+  { opClass: "leave", prefixes: ["leave"] },
   { opClass: "syscall", prefixes: ["syscall"] },
   {
     opClass: "sse_mov",
@@ -76,7 +78,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
       "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
       "pabsb", "pabsw", "pabsd",
-      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld",
+      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld", "phminposuw",
     ],
   },
   {
@@ -93,7 +95,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
-      "movddup", "movsldup", "movshdup", "palignr", "pblendw",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pinsrw",
     ],
   },
   {
@@ -147,7 +149,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpaddsb", "vpaddsw", "vpsubsb", "vpsubsw",
       "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
       "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
-      "vpmullw", "vpmulld", "vpmuludq", "vpsadbw", "vpmaddubsw",
+      "vpmullw", "vpmulld", "vpmuludq", "vpsadbw", "vpmaddubsw", "vphminposuw",
     ],
   },
   {
@@ -363,7 +365,7 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   if (insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7) {
     names.push("k" + String(insn.evexMask));
   }
-  if (insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "pushfq" && insn.opName !== "popfq") {
+  if (insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "pushfq" && insn.opName !== "popfq" && insn.opName !== "leave") {
     for (const access of insn.memAccess) {
       if (access.base !== null) {
         names.push(access.base);
