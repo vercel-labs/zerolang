@@ -268,9 +268,9 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
   return { ok: false, message: "unexpected token in JSON", offset: cur.pos };
 }
 
-export function parseJson(text: string): JsonParseResult {
-  if (text.length > MAX_JSON_CHARS) {
-    return { ok: false, message: `JSON input exceeds ${String(MAX_JSON_CHARS)} characters`, offset: 0 };
+export function parseJson(text: string, maxChars: number = MAX_JSON_CHARS): JsonParseResult {
+  if (text.length > maxChars) {
+    return { ok: false, message: `JSON input exceeds ${String(maxChars)} characters`, offset: 0 };
   }
   const cur: Cursor = { text, pos: 0 };
   const result = parseValue(cur, 0);

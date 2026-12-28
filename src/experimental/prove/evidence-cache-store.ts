@@ -193,7 +193,9 @@ function asStringField(obj: JsonObject, key: string): string | null {
 }
 
 function decodeEvidenceCacheBundleJson(rawText: string): EvidenceCacheBundle | null {
-  const jp = parseJson(rawText);
+  // Parse at the same bound the writer allows: a bundle the store accepted must parse on replay,
+  // so the cap here is the entry cap rather than the generic document cap.
+  const jp = parseJson(rawText, EVIDENCE_CACHE_MAX_ENTRY_BYTES);
   if (!jp.ok) return null;
   const obj = asObj(jp.value);
   if (obj === null) return null;
@@ -304,6 +306,14 @@ export function writeEvidenceCacheEntry(
   const byteLen = Buffer.byteLength(serialized, "utf8");
   if (byteLen <= 0 || byteLen > EVIDENCE_CACHE_MAX_ENTRY_BYTES) {
     return { written: false, reason: `serialized evidence bundle exceeds max bytes (${String(byteLen)})` };
+  }
+  // An entry larger than the whole budget can never fit: storing it would evict every older entry
+  // and still leave the cache over its configured size, so refuse before touching the disk.
+  if (byteLen > maxBytes) {
+    return {
+      written: false,
+      reason: `serialized evidence bundle (${String(byteLen)} bytes) exceeds the cache budget (${String(maxBytes)} bytes)`,
+    };
   }
   const fileName = evidenceFileName(bundle.bundle_sha256);
   const targetPath = join(cacheDir, fileName);

@@ -274,3 +274,51 @@ test("evidence cache and graduation fail closed on certifiedPath verdict cache, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a bundle above the generic JSON cap still parses on replay, and one above the cache budget is refused without evicting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-ev-big-"));
+  try {
+    // 1. A bundle whose serialized form is larger than MAX_JSON_CHARS (1 MiB) is written and read:
+    //    the read path must reach replay, not fail at the parser. The certificate here is
+    //    deliberately not a valid LRAT bundle, so replay must fail with the replayer's code, which
+    //    proves the bundle itself decoded.
+    const bigPayload = "x".repeat(1_100_000);
+    const big = createEvidenceCacheBundle({
+      statement_id: STATEMENT_ID,
+      verifier_build_fingerprint: BUILD_FP,
+      tools_lock_sha256: TOOLS_LOCK,
+      vc_digests: [SAMPLE_VC_DIGEST],
+      certificate_kind: "lrat",
+      certificate_payload: bigPayload,
+    });
+    assert.ok(JSON.stringify(big).length > 1_048_576, "fixture must exceed the generic JSON cap");
+    const wBig = writeEvidenceCacheEntry(dir, big);
+    assert.equal(wBig.written, true);
+    const rBig = readAndReplayEvidenceCacheEntry(dir, big.bundle_sha256, makeReplayReq(), createLratBundleReplayer(new Map()));
+    assert.equal(rBig.ok, false);
+    if (!rBig.ok) {
+      assert.notEqual(rBig.code, "cache-schema-invalid", "a written bundle must parse on replay");
+      assert.notEqual(rBig.code, "cache-miss");
+    }
+
+    // 2. A bundle larger than the cache budget is refused before it is stored, and the entry
+    //    already in the cache survives.
+    const kept = makeValidBundle();
+    assert.equal(writeEvidenceCacheEntry(dir, kept).written, true);
+    const tooBig = createEvidenceCacheBundle({
+      statement_id: STATEMENT_ID,
+      verifier_build_fingerprint: BUILD_FP,
+      tools_lock_sha256: TOOLS_LOCK,
+      vc_digests: [SAMPLE_VC_DIGEST],
+      certificate_kind: "lrat",
+      certificate_payload: "y".repeat(4096),
+    });
+    const wTooBig = writeEvidenceCacheEntry(dir, tooBig, 1024);
+    assert.equal(wTooBig.written, false);
+    if (!wTooBig.written) assert.match(wTooBig.reason, /exceeds the cache budget/);
+    const rKept = readAndReplayEvidenceCacheEntry(dir, kept.bundle_sha256, makeReplayReq(), createLratBundleReplayer(new Map([[SAMPLE_VC_DIGEST, SAMPLE_DIMACS]])));
+    assert.equal(rKept.ok, true, rKept.ok ? "" : rKept.message);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
