@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rtp-arm64/is_rtcp_pt",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:2a62df77472354ed8a6794d5528f3332154fddc398683468d62c2959c296a9a2",
+    "contract.json": "sha256:56acdf5c7091ac54841c321a16262f98449ab7985430d8a43687fd8ab2c75f5e",
+    "intent.md": "sha256:71369cfce3e69f6114d7c69a6b74e072f6191521f747a6ec8b8d8b197eb54cf1",
+    "src/aarch64/is_rtcp_pt.hex": "sha256:6e8d6ac5fa3ad4a421ee0d90d510fd9bb5d9fbdfb47e1224e27d72b638a5a8d1",
+    "tests/public.json": "sha256:41bfd71f645ee1dcb7421c826728782c1882eaeedf7f97c8115cbb76f73b5bd2"
+  },
+  "bundle_digest": "sha256:fe0723b6943f372bf23bb7caad2a5697b94fdee792b13b5f911253db79e6272c",
+  "tests_digest": "sha256:55e33f79ea37ebb5411b9300332a831a3913b1542007cdf5346a75d10346f9b8"
+}

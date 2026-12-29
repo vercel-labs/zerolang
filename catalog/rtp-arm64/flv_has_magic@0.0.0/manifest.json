@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rtp-arm64/flv_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:0a11eae387805280e97605240b7fe81ade92f44e0dc0122c5dd100e6acdc76c5",
+    "contract.json": "sha256:1bc09f253b376026c86cb3377adadbb1b313c0516ea2ed2b25d46dae7becd1cd",
+    "intent.md": "sha256:fa60bf0de8364817e4b87939f98a3f7072be090b84d1877a2ae7ca7ffa1e05e5",
+    "src/aarch64/flv_has_magic.hex": "sha256:3351d031c48d8cf7c1248c4b80c83873e7ef8d47439eea8864c4a202afc6b4fb",
+    "tests/public.json": "sha256:390d23b034f6f7c6a19ab43a3e9d3740ecfb63f2b8ff8761ea3f0807b2367fee"
+  },
+  "bundle_digest": "sha256:dfb63511932c9dea4d1f19e9ee391c395a314eeb3503f984f7ae6a1fbfeacaed",
+  "tests_digest": "sha256:fc26a1be2476aafb71cb4244c86b72aa9a8a21a46cf69104d3119048c66a8ea5"
+}

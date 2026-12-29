@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "one",
+      "params": {
+        "b0": 129
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "seven",
+      "params": {
+        "b0": 151
+      },
+      "returns": {
+        "result": 7
+      }
+    },
+    {
+      "name": "fifteen",
+      "params": {
+        "b0": 143
+      },
+      "returns": {
+        "result": 15
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "result": 15
+      }
+    },
+    {
+      "name": "low_zero",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
