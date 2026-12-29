@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "five_primaries",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "000000ffffffff000000ff000000ff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 15
+        },
+        "npixels": 5
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "00ff43ad0f"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

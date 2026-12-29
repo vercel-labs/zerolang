@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "p3_to_srgb_3_pixels_with_clamps",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "ffffffffffffffff00000000000000800040",
+        "mat": "654e00009ef1ffff0000000050fdffffaf42000000000000bffefffff8faffff49460000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 18
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 18
+        },
+        "npixels": 3,
+        "mat": {
+          "buffer": "mat",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "fffffbffffffffff0000000000005e85393c"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "mat": "654e00009ef1ffff0000000050fdffffaf42000000000000bffefffff8faffff49460000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "mat": {
+          "buffer": "mat",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}
