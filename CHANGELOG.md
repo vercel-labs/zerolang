@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.20.1
+
+### Build and run portable programs
+
+- Linux arm64 joins Linux x86-64, macOS arm64 and Windows x86-64/arm64 as a portable executable target
+- App templates wire in the GPU host ABI on Linux, Windows and macOS, with an interactive Linux GUI runtime and a reproducible app host template builder
+
+### Verify and prove more code
+
+- The verifier checks the bounds of arbitrary loads in app code and verifies pinned ELF startup envelopes
+- AArch64 standalone `adrp` on mid-page rodata, x86-64 scaled-index-only `lea`, nop alignment padding and AArch64 scalar `scvtf`/`ucvtf`/`fcvtzs`/`fcvtzu` are accepted
+- A static arm64 DIT preservation check and a held-out soundness recall gate are added
+
+### Run, fuzz and trace other binaries
+
+- `--max-leaf-bytes` for `run-leaf`, `trace-leaf` and `fuzz`, `--profile` for `zero coverage --wasm`, and `--allow-runtime-wasi` for `zero trace --wasm`
+- An opt-in coverage collector for foreign ELF64 binaries and opt-in WebAssembly wide arithmetic
+
+### Catalog
+
+- New verified x86-64 and arm64 routines: PNG and JPEG decode pieces, QOI, BMP/TGA, GIF, WebP, OpenEXR and Radiance HDR, color transforms, transfer LUTs and ICC headers, DEFLATE inflate, LZ4, Zstd, Brotli and Huffman validation, archive formats (ar, 7-Zip, RAR5, RPM, Java class, DEX), audio DSP, IEEE 754 classification, LEB128 and ZigZag
+- Network and file headers: IPv4/IPv6, BGP-4, DHCPv4, SOCKS5, QUIC, STUN, WireGuard, PostgreSQL wire, IMAP, POP3, FTP, IRC, Telnet, RTP/RTCP, EBML, FLV, COSE, OpenPGP, age, Git objects, fonts, Parquet and Arrow, BSON, Avro, Cap'n Proto and FlatBuffers
+- Exact catalog id and name matches rank first in search
+
 ## 0.20.0
 
 <!-- release:start -->
