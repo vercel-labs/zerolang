@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "erode_op0",
+      "mem_writes": [
+        { "offset": 64, "hex": "0064c8ff" },
+        { "offset": 128, "hex": "0a78dcf0" },
+        { "offset": 192, "hex": "148cb4c8" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:192", "i32:4", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "000064b4" }]
+    },
+    {
+      "name": "dilate_op1",
+      "mem_writes": [
+        { "offset": 64, "hex": "0064c8ff" },
+        { "offset": 128, "hex": "0a78dcf0" },
+        { "offset": 192, "hex": "148cb4c8" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:192", "i32:4", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "8cdcffff" }]
+    },
+    {
+      "name": "feather_op2",
+      "mem_writes": [
+        { "offset": 64, "hex": "0064c8ff" },
+        { "offset": 128, "hex": "0a78dcf0" },
+        { "offset": 192, "hex": "148cb4c8" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:192", "i32:4", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "2f6eb8dd" }]
+    },
+    {
+      "name": "invalid_op3",
+      "mem_writes": [{ "offset": 64, "hex": "10" }, { "offset": 128, "hex": "10" }, { "offset": 192, "hex": "10" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:192", "i32:1", "i32:3"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:192", "i32:0", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}

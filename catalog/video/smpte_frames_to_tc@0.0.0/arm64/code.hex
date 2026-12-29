@@ -1,0 +1,62 @@
+0000: 5f 04 00 f1 ; cmp x2, #1
+0004: 68 07 00 54 ; b.hi fail
+0008: 3f 60 00 f1 ; cmp x1, #24
+000c: 60 01 00 54 ; b.eq fps_ok
+0010: 3f 64 00 f1 ; cmp x1, #25
+0014: 20 01 00 54 ; b.eq fps_ok
+0018: 3f 78 00 f1 ; cmp x1, #30
+001c: e0 00 00 54 ; b.eq fps_ok
+0020: 3f c0 00 f1 ; cmp x1, #48
+0024: a0 00 00 54 ; b.eq fps_ok
+0028: 3f c8 00 f1 ; cmp x1, #50
+002c: 60 00 00 54 ; b.eq fps_ok
+0030: 3f f0 00 f1 ; cmp x1, #60
+0034: e1 05 00 54 ; b.ne fail
+0038: 03 30 8a d2 ; fps_ok: movz x3, #0x5180
+003c: 23 00 a0 f2 ; movk x3, #0x0001, lsl #16 (86400)
+0040: 63 7c 01 9b ; mul x3, x3, x1 (86400 * fps)
+0044: a2 00 00 b5 ; cbnz x2, is_df
+0048: 1f 00 03 eb ; cmp x0, x3
+004c: 22 05 00 54 ; b.hs fail
+0050: e4 03 00 aa ; mov x4, x0 (adj = frames)
+0054: 1c 00 00 14 ; b unpack
+0058: 3f 78 00 f1 ; is_df: cmp x1, #30
+005c: a0 00 00 54 ; b.eq df30
+0060: 3f f0 00 f1 ; cmp x1, #60
+0064: 61 04 00 54 ; b.ne fail
+0068: 85 00 80 d2 ; movz x5, #4 (drop = 4)
+006c: 02 00 00 14 ; b df_go
+0070: 45 00 80 d2 ; df30: movz x5, #2 (drop = 2)
+0074: 06 a2 80 d2 ; df_go: movz x6, #1296
+0078: c3 8c 05 9b ; msub x3, x6, x5, x3 (maxf)
+007c: 1f 00 03 eb ; cmp x0, x3
+0080: 82 03 00 54 ; b.hs fail
+0084: 06 4b 80 d2 ; movz x6, #600
+0088: 26 7c 06 9b ; mul x6, x1, x6
+008c: 27 01 80 d2 ; movz x7, #9
+0090: a7 7c 07 9b ; mul x7, x5, x7 (9 * drop)
+0094: c6 00 07 cb ; sub x6, x6, x7 (fp10)
+0098: 88 07 80 d2 ; movz x8, #60
+009c: 28 7c 08 9b ; mul x8, x1, x8
+00a0: 08 01 05 cb ; sub x8, x8, x5 (fp1)
+00a4: 09 08 c6 9a ; udiv x9, x0, x6 (ten_m)
+00a8: 2a 81 06 9b ; msub x10, x9, x6, x0 (rem)
+00ac: 24 01 07 9b ; madd x4, x9, x7, x0 (adj = frames + 9*drop*ten_m)
+00b0: 5f 01 05 eb ; cmp x10, x5 (rem < drop?)
+00b4: 83 00 00 54 ; b.lo unpack
+00b8: 4a 01 05 cb ; sub x10, x10, x5
+00bc: 4a 09 c8 9a ; udiv x10, x10, x8
+00c0: 44 11 05 9b ; madd x4, x10, x5, x4
+00c4: 85 08 c1 9a ; unpack: udiv x5, x4, x1 (ts)
+00c8: a6 90 01 9b ; msub x6, x5, x1, x4 (ff)
+00cc: 87 07 80 d2 ; movz x7, #60
+00d0: a8 08 c7 9a ; udiv x8, x5, x7 (tm)
+00d4: 09 95 07 9b ; msub x9, x8, x7, x5 (ss)
+00d8: 0a 09 c7 9a ; udiv x10, x8, x7 (hh)
+00dc: 4b a1 07 9b ; msub x11, x10, x7, x8 (mm)
+00e0: c6 20 09 aa ; orr x6, x6, x9, lsl #8
+00e4: c6 40 0b aa ; orr x6, x6, x11, lsl #16
+00e8: c0 60 0a aa ; orr x0, x6, x10, lsl #24
+00ec: c0 03 5f d6 ; ret
+00f0: 00 00 80 92 ; fail: movn x0, #0
+00f4: c0 03 5f d6 ; ret

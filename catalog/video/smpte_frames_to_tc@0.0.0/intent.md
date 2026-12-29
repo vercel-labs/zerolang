@@ -1,0 +1,3 @@
+# smpte_frames_to_tc@0.0.0
+
+Convert an absolute 64-bit frame number `frames` (`0..6000000`) with nominal frame rate `fps` in `{24, 25, 30, 48, 50, 60}` and `drop_frame` in `{0, 1}` into a packed SMPTE ST 12-1 timecode `(hh << 24) | (mm << 16) | (ss << 8) | ff`. Exact inverse of `video/smpte_tc_to_frames`. When `drop_frame == 1`, requires `fps` in `{30, 60}` (`drop = 2` for 30 fps, `drop = 4` for 60 fps), enforces `frames < 86400*fps - 1296*drop`, and computes the exact closed-form drop-frame adjustment via 10-minute (`600*fps - 9*drop`) and 1-minute (`60*fps - drop`) periods. When `drop_frame == 0`, enforces `frames < 86400*fps`. Returns packed timecode `>= 0` or `-1` on invalid input. Pure straight-line routine.

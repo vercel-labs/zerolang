@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 08                                                                   ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                 ; (i32, i32, i32) -> i32
+0012: 03 02                                                                   ; function section
+0014: 01 00                                                                   ; 1 func: type 0
+0016: 05 04                                                                   ; memory section
+0018: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001c: 07 22                                                                   ; export section
+001e: 02                                                                      ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0028: 15 64 65 70 74 68 5f 63 6f 6d 70 6f 73 69 74 65 5f 72 67 62 61 38 00 00 ; export "depth_composite_rgba8" func 0
+0040: 0a 8e 02                                                                ; code section
+0043: 01                                                                      ; 1 body
+0044: 8b 02                                                                   ; body size
+0046: 01 08 7f                                                                ; locals: 3=i, 4=sp, 5=dp, 6=sa, 7=sz, 8=inva, 9=c, 10=x
+0049: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                                  ; if dst >u 32768 return -1
+0056: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                                  ; if src >u 32768 return -1
+0063: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                     ; if npixels >u 1024 return -1
+006f: 02 40 03 40                                                             ; block $done; loop $px
+0073: 20 03 20 02 4f 0d 01                                                    ; if i >=u npixels br $done
+007a: 20 03 41 80 08 4f 0d 01                                                 ; if i >=u 1024 br $done
+0082: 20 01 20 03 41 03 74 6a 21 04                                           ; sp = src + 8*i
+008c: 20 00 20 03 41 03 74 6a 21 05                                           ; dp = dst + 8*i
+0096: 20 04 2d 00 03 22 06 04 40                                              ; sa = sp[3]; if sa != 0
+009f: 20 04 28 00 04 22 07 20 05 28 00 04 4d 04 40                            ; sz = u32[sp+4]; if sz <=u u32[dp+4]
+00ae: 20 06 41 ff 01 46 04 40                                                 ; if sa == 255
+00b6: 20 05 20 04 29 00 00 37 00 00                                           ; i64[dp] = i64[sp]
+00c0: 05                                                                      ; else
+00c1: 41 ff 01 20 06 6b 21 08                                                 ; inva = 255 - sa
+00c9: 41 00 21 09                                                             ; c = 0
+00cd: 02 40 03 40                                                             ; block $cd; loop $ch
+00d1: 20 09 41 03 4f 0d 01                                                    ; if c >=u 3 br $cd
+00d8: 20 04 20 09 6a 2d 00 00 20 06 6c 20 05 20 09 6a 2d 00 00 20 08 6c 6a 41 80 01 6a 22 0a 20 0a 41 08 76 6a 41 08 76 21 0a
+0100: 20 05 20 09 6a 20 0a 3a 00 00                                           ; dp[c] = x
+010a: 20 09 41 01 6a 21 09 0c 00 0b 0b                                        ; c+=1; br $ch; end; end
+0115: 20 05 2d 00 03 20 08 6c 41 80 01 6a 22 0a 20 0a 41 08 76 6a 41 08 76 20 06 6a 21 0a
+0131: 20 05 20 0a 3a 00 03                                                    ; dp[3] = out_a
+0138: 20 05 20 07 36 00 04                                                    ; u32[dp+4] = sz
+013f: 0b 0b 0b                                                                ; end ifs
+0142: 20 03 41 01 6a 21 03                                                    ; i += 1
+0149: 0c 00 0b 0b                                                             ; br 0; end loop; end block
+014d: 41 00 0f                                                                ; return 0
+0150: 0b                                                                      ; end
