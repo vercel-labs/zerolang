@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "math",
+  "name": "onb_frisvad",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "math/onb_frisvad",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math/onb_frisvad",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:212081e353f979912a7498688772495e32d8cbcf480ddbd31de1c6f520e02ca2",
+        "code_bytes": 153,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "xmm0",
+              "name": "normal",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "tangent",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm1",
+              "name": "bitangent",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "flags",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:58a6198688d99a3cf583d7e4b3d54a97fd7ed54665cd2cf33171f5c3f5232c67",
+        "tests/public.json": "sha256:422473a49abfc54a86e8a4ead5b7f9293ffe5db3e3340515695570c35e3a1ffc",
+        "x86_64/code.hex": "sha256:d81fbfcc3cae6a566596c0701f3157a4573b807bb6bab1fd612379d80fca0362"
+      },
+      "bundle_digest": "sha256:55067f7b1aa12a5dc5487ce74c6a9f92faf066978ac2026fcdaea14156ffd9ca",
+      "tests_digest": "sha256:965667346e72319ad2aa015469d0b876d587897cc9384eba63da4dae36a22e7e"
+    }
+  }
+}
