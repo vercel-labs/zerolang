@@ -104,6 +104,20 @@ test("classifyWasmScalarLeafFragment admits pure-scalar Wasm catalog routines an
   const negTrap = classifyWasmScalarLeafFragment(trapModule, "wasm32");
   assert.equal(negTrap.admitted, false);
   if (!negTrap.admitted) assert.equal(negTrap.code, "fragment-disallowed-opcode");
+
+  // Positive (wasm64) + Negative (wasm32): scalar module declaring an explicit memory64 section
+  // (memory flags = 0x05: memory64 + max, min=1, max=2) MUST be admitted under wasm64 and refused under wasm32!
+  const mem64ScalarModule: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7e, 0x01, 0x7e, // type: (i64) -> i64
+    0x03, 0x02, 0x01, 0x00, // func 0: type 0
+    0x05, 0x04, 0x01, 0x05, 0x01, 0x02, // memory 0: memory64 (flags=0x05), min=1, max=2
+    0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x42, 0x01, 0x7c, 0x0b, // local.get 0; i64.const 1; i64.add; end
+  ];
+  const okMem64 = classifyWasmScalarLeafFragment(mem64ScalarModule, "wasm64");
+  assert.equal(okMem64.admitted, true, okMem64.admitted ? "" : okMem64.reason);
+  const rejMem64On32 = classifyWasmScalarLeafFragment(mem64ScalarModule, "wasm32");
+  assert.equal(rejMem64On32.admitted, false, "wasm32 must refuse memory64 module");
 });
 
 test("measureWasmCatalogFragmentCoverage reports exact executable-byte coverage for wasm32 and wasm64 catalog bundles", () => {

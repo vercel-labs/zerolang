@@ -205,7 +205,7 @@ export function classifyWasmScalarLeafFragment(
       reason: `empty byte stream cannot be admitted to ${spec.id}`,
     };
   }
-  const decoded = decodeWasmModule(bytes);
+  const decoded = decodeWasmModule(bytes, { memory64: arch === "wasm64" });
   if (!decoded.ok) {
     return {
       admitted: false,
