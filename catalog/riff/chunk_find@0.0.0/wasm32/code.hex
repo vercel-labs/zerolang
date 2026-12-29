@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 09                                                                                                 ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                            ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                                 ; function section
+0015: 01 00                                                                                                 ; 1 func: type 0
+0017: 05 04                                                                                                 ; memory section
+0019: 01 01 01 01                                                                                           ; 1 mem: min=1 max=1
+001d: 07 17                                                                                                 ; export section
+001f: 02                                                                                                    ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+0029: 0a 63 68 75 6e 6b 5f 66 69 6e 64 00 00                                                                ; export "chunk_find" func 0
+0036: 0a db 01                                                                                              ; code section
+0039: 01                                                                                                    ; 1 body
+003a: d8 01                                                                                                 ; body size
+003c: 01 06 7f                                                                                              ; 6 i32 locals: 4=off, 5=iter, 6=p, 7=fcc, 8=sz, 9=lim
+003f: 02 40                                                                                                 ; block $fail
+0041: 20 01 41 0c 49 20 01 41 80 20 4b 72 0d 00                                                             ; len < 12 || len > 4096
+004f: 20 03 41 01 4b 0d 00                                                                                  ; is_be >u 1
+0056: 20 00 41 80 80 04 20 01 6b 4b 0d 00                                                                   ; buf >u 65536 - len
+0062: 20 00 41 f4 ff 03 4b 0d 00                                                                            ; buf >u 65524
+006b: 20 00 28 00 00 20 03 04 7f 41 c6 9e c9 ea 04 05 41 d2 92 99 b2 04 0b 47 0d 00                         ; magic != (is_be ? "FORM" : "RIFF")
+0085: 20 01 41 08 6b 21 09                                                                                  ; lim = len - 8
+008c: 41 0c 21 04                                                                                           ; off = 12
+0090: 03 40                                                                                                 ; loop $scan
+0092: 20 04 20 09 4b 0d 01                                                                                  ; off >u lim -> fail
+0099: 20 00 20 04 6a 22 06 41 f8 ff 03 4b 0d 01                                                             ; p = buf+off >u 65528 -> fail
+00a7: 20 06 28 00 00 21 07                                                                                  ; fcc = u32(p)
+00ae: 20 03 04 40                                                                                           ; if is_be
+00b2: 20 06 2d 00 04 41 18 74 20 06 2d 00 05 41 10 74 72 20 06 2d 00 06 41 08 74 72 20 06 2d 00 07 72 21 08 ; sz = be32(p+4)
+00d4: 05                                                                                                    ; else
+00d5: 20 06 28 00 04 21 08                                                                                  ; sz = le32(p+4)
+00dc: 0b                                                                                                    ; end if
+00dd: 20 08 20 09 20 04 6b 4b 0d 01                                                                         ; sz >u lim - off -> fail
+00e7: 20 07 20 02 46 04 40 20 04 0f 0b                                                                      ; if fcc == target return off
+00f2: 20 04 41 08 6a 20 08 41 01 6a 41 7e 71 6a 21 04                                                       ; off += 8 + ((sz+1)&~1)
+0102: 20 05 41 01 6a 22 05 41 80 04 49 0d 00                                                                ; iter++; if iter <u 512 br $scan
+010f: 0b                                                                                                    ; end loop
+0110: 0b                                                                                                    ; end $fail
+0111: 41 7f                                                                                                 ; -1
+0113: 0b                                                                                                    ; end

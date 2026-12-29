@@ -1,0 +1,77 @@
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 08                                                                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                          ; function section
+0014: 01 00                                                                                                          ; 1 func: type 0
+0016: 05 04                                                                                                          ; memory section
+0018: 01 01 01 01                                                                                                    ; 1 mem: min=1 max=1
+001c: 07 1c                                                                                                          ; export section
+001e: 02                                                                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; export "memory" mem 0
+0028: 0f 66 72 61 6d 65 5f 68 64 72 5f 70 61 72 73 65 00 00                                                          ; export "frame_hdr_parse" func 0
+003a: 0a dd 04                                                                                                       ; code section
+003d: 01                                                                                                             ; 1 body
+003e: da 04                                                                                                          ; body size
+0040: 01 0c 7f                                                                                                       ; 12 i32 locals: 3=blk, 4=bs, 5=sr, 6=ch, 7=ss, 8=pos, 9=i, 10=b, 11=crc, 12=p, 13=lead, 14=t
+0043: 02 40                                                                                                          ; block $fail
+0045: 20 01 41 06 49 20 01 41 80 20 4b 72 0d 00                                                                      ; len < 6 || len > 4096
+0053: 20 00 41 80 80 04 20 01 6b 4b 0d 00                                                                            ; buf > 65536 - len
+005f: 20 00 41 fa ff 03 4b 0d 00                                                                                     ; buf > 65530
+0068: 20 02 41 e8 ff 03 4b 0d 00                                                                                     ; out > 65512
+0071: 20 00 2d 00 00 41 ff 01 47 0d 00                                                                               ; buf[0] != 0xff
+007c: 20 00 2d 00 01 22 0e 41 fe 01 71 41 f8 01 47 0d 00                                                             ; (buf[1]&0xfe) != 0xf8
+008d: 20 0e 41 01 71 21 03                                                                                           ; blk = buf[1] & 1
+0094: 20 00 2d 00 02 22 0e 41 04 76 22 04 45 0d 00                                                                   ; bs = buf[2]>>4; bs==0 -> fail
+00a3: 20 0e 41 0f 71 22 05 41 0f 46 0d 00                                                                            ; sr = buf[2]&15; sr==15 -> fail
+00af: 20 00 2d 00 03 22 0e 41 01 71 0d 00                                                                            ; (buf[3]&1) != 0 -> fail
+00bb: 20 0e 41 04 76 22 06 41 0a 4b 0d 00                                                                            ; ch > 10 -> fail
+00c7: 20 0e 41 01 76 41 07 71 22 07 41 03 46 20 07 41 07 46 72 0d 00                                                 ; ss==3 || ss==7 -> fail
+00dc: 20 00 2d 00 04 21 0d                                                                                           ; lead = buf[4]
+00e3: 20 0d 41 80 01 49 04 40 41 05 21 08 05                                                                         ; if lead < 0x80: pos=5
+00f0: 20 0d 41 e0 01 71 41 c0 01 46 04 40 41 06 21 08 05                                                             ; else if (lead&0xe0)==0xc0: pos=6
+0101: 20 0d 41 f0 01 71 41 e0 01 46 04 40 41 07 21 08 05                                                             ; else if (lead&0xf0)==0xe0: pos=7
+0112: 20 0d 41 f8 01 71 41 f0 01 46 04 40 41 08 21 08 05                                                             ; else if (lead&0xf8)==0xf0: pos=8
+0123: 20 0d 41 fc 01 71 41 f8 01 46 04 40 41 09 21 08 05                                                             ; else if (lead&0xfc)==0xf8: pos=9
+0134: 20 0d 41 fe 01 71 41 fc 01 46 04 40 41 0a 21 08 05                                                             ; else if (lead&0xfe)==0xfc: pos=10
+0145: 20 0d 41 fe 01 46 04 40 41 0b 21 08 05 0c 07 0b                                                                ; else if lead==0xfe: pos=11 else br $fail
+0155: 0b 0b 0b 0b 0b 0b                                                                                              ; end 6 ifs
+015b: 20 08 20 01 4f 0d 00                                                                                           ; pos >= len -> fail
+0162: 41 05 21 09                                                                                                    ; i = 5
+0166: 02 40                                                                                                          ; block $utf_done
+0168: 03 40                                                                                                          ; loop $utf
+016a: 20 09 20 08 4f 0d 01                                                                                           ; i >= pos -> break
+0171: 20 00 20 09 6a 22 0c 41 80 80 04 4f 0d 02                                                                      ; p = buf+i >= 65536 -> fail
+017f: 20 0c 2d 00 00 41 c0 01 71 41 80 01 47 0d 02                                                                   ; (buf[i]&0xc0) != 0x80 -> fail
+018e: 20 09 41 01 6a 21 09 0c 00                                                                                     ; i++; br $utf
+0197: 0b 0b                                                                                                          ; end loop, end block
+0199: 20 04 41 06 46 04 40 20 08 41 01 6a 21 08 05 20 04 41 07 46 04 40 20 08 41 02 6a 21 08 0b 0b                   ; ext bs
+01b8: 20 05 41 0c 46 04 40 20 08 41 01 6a 21 08 05 20 05 41 0d 46 20 05 41 0e 46 72 04 40 20 08 41 02 6a 21 08 0b 0b ; ext sr
+01dd: 20 08 20 01 4f 0d 00                                                                                           ; pos >= len -> fail
+01e4: 41 00 21 0b 41 00 21 09                                                                                        ; crc = 0; i = 0
+01ec: 02 40                                                                                                          ; block $crc_done
+01ee: 03 40                                                                                                          ; loop $crc_outer
+01f0: 20 09 20 08 4f 0d 01                                                                                           ; i >= pos -> break
+01f7: 20 00 20 09 6a 22 0c 41 80 80 04 4f 0d 02                                                                      ; p = buf+i >= 65536
+0205: 20 0b 20 0c 2d 00 00 73 21 0b                                                                                  ; crc ^= buf[i]
+020f: 41 00 21 0a                                                                                                    ; b = 0
+0213: 03 40                                                                                                          ; loop $crc_inner
+0215: 20 0b 41 01 74 22 0b 41 80 02 71 04 40 20 0b 41 07 73 21 0b 0b                                                 ; crc <<= 1; if crc&0x100: crc ^= 7
+022a: 20 0b 41 ff 01 71 21 0b                                                                                        ; crc &= 0xff
+0232: 20 0a 41 01 6a 22 0a 41 08 49 0d 00                                                                            ; b++; if b < 8 br $crc_inner
+023e: 0b                                                                                                             ; end inner loop
+023f: 20 09 41 01 6a 21 09 0c 00                                                                                     ; i++; br $crc_outer
+0248: 0b 0b                                                                                                          ; end outer loop, end block
+024a: 20 00 20 08 6a 22 0c 41 80 80 04 4f 0d 00                                                                      ; p = buf+pos >= 65536
+0258: 20 0c 2d 00 00 20 0b 47 0d 00                                                                                  ; buf[pos] != crc -> fail
+0262: 20 08 41 01 6a 21 08                                                                                           ; hdr_bytes = pos + 1
+0269: 20 02 20 03 36 00 00                                                                                           ; out[0] = blk
+0270: 20 02 20 04 36 00 04                                                                                           ; out[4] = bs
+0277: 20 02 20 05 36 00 08                                                                                           ; out[8] = sr
+027e: 20 02 20 06 36 00 0c                                                                                           ; out[12] = ch
+0285: 20 02 20 07 36 00 10                                                                                           ; out[16] = ss
+028c: 20 02 20 08 36 00 14                                                                                           ; out[20] = hdr_bytes
+0293: 20 08 0f                                                                                                       ; return hdr_bytes
+0296: 0b                                                                                                             ; end $fail
+0297: 41 7f                                                                                                          ; -1
+0299: 0b                                                                                                             ; end

@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "four_lines_ms_decode",
+      "buffers": {
+        "left": "0000803f00000040000080bf00000000",
+        "right": "0000803f000000c00000803f00000000"
+      },
+      "params": {
+        "left": { "buffer": "left", "offset": 0, "len": 16 },
+        "right": { "buffer": "right", "offset": 0, "len": 16 },
+        "count": 4
+      },
+      "returns": { "processed": 4 },
+      "post": {
+        "left": "f304b53f000000000000000000000000",
+        "right": "00000000f3043540f304b5bf00000000"
+      }
+    },
+    {
+      "name": "zero_count",
+      "buffers": { "left": "aaaaaaaa", "right": "bbbbbbbb" },
+      "params": {
+        "left": { "buffer": "left", "offset": 0, "len": 0 },
+        "right": { "buffer": "right", "offset": 0, "len": 0 },
+        "count": 0
+      },
+      "returns": { "processed": 0 },
+      "post": { "left": "aaaaaaaa", "right": "bbbbbbbb" }
+    }
+  ]
+}

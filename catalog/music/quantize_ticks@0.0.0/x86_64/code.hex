@@ -1,0 +1,50 @@
+0000: 53                   ; push rbx
+0001: 41 54                ; push r12
+0003: 48 81 fe 00 08 00 00 ; cmp rsi,0x800
+000a: 0f 87 8b 00 00 00    ; ja 0x9b
+0010: 48 85 d2             ; test rdx,rdx
+0013: 0f 84 82 00 00 00    ; je 0x9b
+0019: 48 81 fa 00 00 01 00 ; cmp rdx,0x10000
+0020: 0f 87 75 00 00 00    ; ja 0x9b
+0026: 48 83 f9 32          ; cmp rcx,0x32
+002a: 72 6f                ; jb 0x9b
+002c: 48 83 f9 4b          ; cmp rcx,0x4b
+0030: 77 69                ; ja 0x9b
+0032: 49 81 f8 00 01 00 00 ; cmp r8,0x100
+0039: 77 60                ; ja 0x9b
+003b: 49 89 d1             ; mov r9,rdx
+003e: 48 8d 41 ce          ; lea rax,[rcx-0x32]
+0042: 49 0f af c1          ; imul rax,r9
+0046: bb 32 00 00 00       ; mov ebx,0x32
+004b: 31 d2                ; xor edx,edx
+004d: 48 f7 f3             ; div rbx
+0050: 49 89 c2             ; mov r10,rax
+0053: 4c 89 cb             ; mov rbx,r9
+0056: 48 d1 eb             ; shr rbx,1
+0059: 45 31 db             ; xor r11d,r11d
+005c: 49 39 f3             ; cmp r11,rsi
+005f: 73 33                ; jae 0x94
+0061: 46 8b 24 9f          ; mov r12d,DWORD PTR [rdi+r11*4]
+0065: 49 8d 04 1c          ; lea rax,[r12+rbx*1]
+0069: 31 d2                ; xor edx,edx
+006b: 49 f7 f1             ; div r9
+006e: 48 89 c2             ; mov rdx,rax
+0071: 49 0f af c1          ; imul rax,r9
+0075: f6 c2 01             ; test dl,0x1
+0078: 74 03                ; je 0x7d
+007a: 4c 01 d0             ; add rax,r10
+007d: 4c 29 e0             ; sub rax,r12
+0080: 49 0f af c0          ; imul rax,r8
+0084: 48 c1 f8 08          ; sar rax,0x8
+0088: 4c 01 e0             ; add rax,r12
+008b: 42 89 04 9f          ; mov DWORD PTR [rdi+r11*4],eax
+008f: 49 ff c3             ; inc r11
+0092: eb c8                ; jmp 0x5c
+0094: 48 89 f0             ; mov rax,rsi
+0097: 41 5c                ; pop r12
+0099: 5b                   ; pop rbx
+009a: c3                   ; ret
+009b: 48 c7 c0 ff ff ff ff ; mov rax,-1
+00a2: 41 5c                ; pop r12
+00a4: 5b                   ; pop rbx
+00a5: c3                   ; ret

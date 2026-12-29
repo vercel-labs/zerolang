@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "half_wave_rectified_four_bins",
+      "buffers": {
+        "cur": "0000803f000020400000003f00008040",
+        "prev": "0000003f000040400000003f0000803f",
+        "out_flux": "00000000"
+      },
+      "params": {
+        "cur": { "buffer": "cur", "offset": 0, "len": 16 },
+        "prev": { "buffer": "prev", "offset": 0, "len": 16 },
+        "bins": 4,
+        "out_flux": { "buffer": "out_flux", "offset": 0, "len": 4 }
+      },
+      "returns": { "processed": 4 },
+      "post": {
+        "prev": "0000803f000020400000003f00008040",
+        "out_flux": "00006040"
+      }
+    },
+    {
+      "name": "all_decreasing_zero_flux",
+      "buffers": {
+        "cur": "0000003f0000803f",
+        "prev": "0000803f00000040",
+        "out_flux": "ffffffff"
+      },
+      "params": {
+        "cur": { "buffer": "cur", "offset": 0, "len": 8 },
+        "prev": { "buffer": "prev", "offset": 0, "len": 8 },
+        "bins": 2,
+        "out_flux": { "buffer": "out_flux", "offset": 0, "len": 4 }
+      },
+      "returns": { "processed": 2 },
+      "post": {
+        "prev": "0000003f0000803f",
+        "out_flux": "00000000"
+      }
+    },
+    {
+      "name": "too_many_bins_fails_closed",
+      "buffers": {
+        "cur": "0000803f",
+        "prev": "0000003f",
+        "out_flux": "aaaaaaaa"
+      },
+      "params": {
+        "cur": { "buffer": "cur", "offset": 0, "len": 4 },
+        "prev": { "buffer": "prev", "offset": 0, "len": 4 },
+        "bins": 2049,
+        "out_flux": { "buffer": "out_flux", "offset": 0, "len": 4 }
+      },
+      "returns": { "processed": -1 },
+      "post": {
+        "prev": "0000003f",
+        "out_flux": "aaaaaaaa"
+      }
+    }
+  ]
+}

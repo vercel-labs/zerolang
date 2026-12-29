@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "transpose_up12_vel_half_clamp_overlap",
+      "mem_writes": [{ "offset": 16, "hex": "00000000e00100003c64000000000000f0000000e00100003c64000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:12", "i32:128", "i32:1"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000f00000004832000000000000f0000000e00100004832000000000000" }]
+    },
+    {
+      "name": "transpose_down12_clamp_pitch_vel",
+      "mem_writes": [{ "offset": 16, "hex": "00000000780000000564010000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:-12", "i32:384", "i32:0"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000078000000007f010000000000" }]
+    },
+    {
+      "name": "invalid_delta_pitch_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "00000000780000003c64000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:200", "i32:256", "i32:0"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000780000003c64000000000000" }]
+    }
+  ]
+}

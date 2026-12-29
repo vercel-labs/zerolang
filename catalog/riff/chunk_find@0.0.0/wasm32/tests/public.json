@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "riff_find_data_after_odd_junk_and_fmt",
+      "mem_writes": [
+        { "offset": 16, "hex": "5249464638000000574156454a554e4b0300000001020300666d7420100000000100020044ac000010b10200040010006461746104000000deadbeef" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:60", "i32:1635017060", "i32:0"], "expected": "i32:48" }]
+    },
+    {
+      "name": "aiff_find_comm_be",
+      "mem_writes": [
+        { "offset": 16, "hex": "464f524d00000022414946464e414d450000000361626300434f4d4d0000000400020010" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:36", "i32:1296912195", "i32:1"], "expected": "i32:24" }]
+    },
+    {
+      "name": "truncated_chunk_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "524946462000000057415645666d74201000000001000200" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:24", "i32:544501094", "i32:0"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "missing_chunk_returns_neg1",
+      "mem_writes": [
+        { "offset": 16, "hex": "5249464614000000574156454a554e4b0400000001020304" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:24", "i32:1635017060", "i32:0"], "expected": "i32:-1" }]
+    }
+  ]
+}

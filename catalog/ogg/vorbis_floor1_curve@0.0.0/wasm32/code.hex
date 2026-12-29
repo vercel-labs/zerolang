@@ -1,0 +1,72 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 09                                                                                        ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                   ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                        ; function section
+0015: 01 00                                                                                        ; 1 func: type 0
+0017: 05 04                                                                                        ; memory section
+0019: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001d: 07 20                                                                                        ; export section
+001f: 02                                                                                           ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0029: 13 76 6f 72 62 69 73 5f 66 6c 6f 6f 72 31 5f 63 75 72 76 65 00 00                            ; export "vorbis_floor1_curve" func 0
+003f: 0a a0 03                                                                                     ; code section
+0042: 01                                                                                           ; 1 body
+0043: 9d 03                                                                                        ; body size
+0045: 01 0e 7f                                                                                     ; 14 i32 locals: 4=k, 5=px, 6=x0, 7=y0, 8=x1, 9=y1, 10=adx, 11=ady, 12=sy, 13=err, 14=x, 15=t, 16=p, 17=lim
+0048: 02 40                                                                                        ; block $fail
+004a: 20 01 41 02 49 20 01 41 40 4b 72 20 03 45 72 20 03 41 80 08 4b 72 0d 00                      ; num_pts<2||>64||n==0||n>1024
+0062: 20 00 41 80 80 04 20 01 41 03 74 6b 4b 0d 00                                                 ; pts OOB
+0071: 20 00 41 f8 ff 03 4b 0d 00                                                                   ; pts > 65528
+007a: 20 02 41 80 80 04 20 03 41 02 74 6b 4b 0d 00                                                 ; dst OOB
+0089: 20 00 28 00 00 0d 00                                                                         ; pts[0].x != 0
+0090: 20 00 28 00 04 41 ff 01 4b 0d 00                                                             ; pts[0].y > 255
+009b: 41 00 21 05 41 01 21 04                                                                      ; px=0; k=1
+00a3: 02 40                                                                                        ; block $v_done
+00a5: 03 40                                                                                        ; loop $v_loop
+00a7: 20 04 20 01 4f 0d 01                                                                         ; k >= num_pts -> break
+00ae: 20 00 20 04 41 03 74 6a 22 10 41 f8 ff 03 4b 0d 02                                           ; p = pts+k*8 > 65528
+00bf: 20 10 28 00 00 22 06 20 05 4d 0d 02                                                          ; x <= px -> fail
+00cb: 20 06 20 03 4b 0d 02                                                                         ; x > n -> fail
+00d2: 20 10 28 00 04 41 ff 01 4b 0d 02                                                             ; y > 255 -> fail
+00dd: 20 06 21 05                                                                                  ; px = x
+00e1: 20 04 41 01 6a 21 04 0c 00                                                                   ; k++; br $v_loop
+00ea: 0b 0b                                                                                        ; end v_loop, end v_done
+00ec: 20 05 20 03 47 0d 00                                                                         ; px != n -> fail
+00f3: 20 01 41 01 6b 21 11                                                                         ; lim = num_pts - 1
+00fa: 41 00 21 04                                                                                  ; k = 0
+00fe: 02 40                                                                                        ; block $s_done
+0100: 03 40                                                                                        ; loop $s_loop
+0102: 20 04 20 11 4f 0d 01                                                                         ; k >= lim -> break
+0109: 20 00 20 04 41 03 74 6a 22 10 41 f0 ff 03 4b 0d 02                                           ; p = pts+k*8 > 65520 (room for 16B)
+011a: 20 10 28 00 00 21 06                                                                         ; x0
+0121: 20 10 28 00 04 21 07                                                                         ; y0
+0128: 20 10 28 00 08 21 08                                                                         ; x1
+012f: 20 10 28 00 0c 21 09                                                                         ; y1
+0136: 20 08 20 06 6b 21 0a                                                                         ; adx = x1 - x0
+013d: 20 09 20 07 4f 04 40 20 09 20 07 6b 21 0b 41 01 21 0c 05 20 07 20 09 6b 21 0b 41 7f 21 0c 0b ; ady, sy
+015c: 41 00 21 0d 20 06 21 0e                                                                      ; err = 0; x = x0
+0164: 02 40                                                                                        ; block $x_done
+0166: 03 40                                                                                        ; loop $x_loop
+0168: 20 0e 20 08 4f 0d 01                                                                         ; x >= x1 -> break
+016f: 20 0e 20 03 4f 0d 04                                                                         ; x >= n -> fail
+0176: 20 02 20 0e 41 02 74 6a 22 10 41 fc ff 03 4b 0d 04                                           ; p = dst+x*4 > 65532
+0187: 20 10 20 07 36 00 00                                                                         ; dst[x] = y0
+018e: 20 0d 20 0b 6a 21 0d                                                                         ; err += ady
+0195: 41 00 21 0f                                                                                  ; t = 0
+0199: 02 40                                                                                        ; block $t_done
+019b: 03 40                                                                                        ; loop $t_loop
+019d: 20 0f 41 80 02 4f 0d 01                                                                      ; t >= 256 -> break
+01a5: 20 0d 20 0a 49 0d 01                                                                         ; err < adx -> break
+01ac: 20 0d 20 0a 6b 21 0d                                                                         ; err -= adx
+01b3: 20 07 20 0c 6a 21 07                                                                         ; y0 += sy
+01ba: 20 0f 41 01 6a 21 0f 0c 00                                                                   ; t++; br $t_loop
+01c3: 0b 0b                                                                                        ; end t_loop, end t_done
+01c5: 20 0e 41 01 6a 21 0e 0c 00                                                                   ; x++; br $x_loop
+01ce: 0b 0b                                                                                        ; end x_loop, end x_done
+01d0: 20 04 41 01 6a 21 04 0c 00                                                                   ; k++; br $s_loop
+01d9: 0b 0b                                                                                        ; end s_loop, end s_done
+01db: 20 03 0f                                                                                     ; return n
+01de: 0b                                                                                           ; end $fail
+01df: 41 7f                                                                                        ; -1
+01e1: 0b                                                                                           ; end
