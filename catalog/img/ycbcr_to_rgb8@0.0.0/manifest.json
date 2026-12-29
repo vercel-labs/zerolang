@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/ycbcr_to_rgb8",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2808a6fe712ad15e1a8f096722108bee58648c526a6b2bfa3cc3416c96355175",
+    "intent.md": "sha256:4c75bfc1330fc64d763ed4d9d267bdeec4299524b4a5ba0faaa25e463d87ab2c",
+    "src/x86_64/ycbcr_to_rgb8.hex": "sha256:8c120bd37398598ddef42c1b8d91a8e3c43c3639aaad121f3765284b78cd33cd",
+    "tests/public.json": "sha256:19058c314dc55847d792b580822f5df3a93d933c5535658755368617c2af3171",
+    "x86_64/convention.md": "sha256:573dca0b134516bc48ddf69d1cfe752609483b916ec53b03474c570d8f3b1262",
+    "x86_64/proof-card.md": "sha256:239abc4a098256a5a445328edec3caf4b8a814a3ff7baff583b9d2b09a42271f"
+  },
+  "bundle_digest": "sha256:5c3d938587de09d9f0d67d668d69a7d4860a286e9cfa7b63c24349a0ffe3f29e",
+  "tests_digest": "sha256:d40a3b93121afc51cf71d513a74790416d83c57e56b54c92bb7bd1393d98f4ea"
+}
