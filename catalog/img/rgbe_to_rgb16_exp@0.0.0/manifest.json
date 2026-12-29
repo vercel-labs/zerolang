@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/rgbe_to_rgb16_exp",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:15ad4a04346f41a50eb6e7b0fbf9c221b5e3b60b637e2db75ff8cb3961563f39",
+    "intent.md": "sha256:0208a295cb3a577c886512c3ee02d0595621854cf45cb32ec44bd5e88dd703f4",
+    "src/x86_64/rgbe_to_rgb16_exp.hex": "sha256:e065a3a35ce0d092101936c297847602a04cb194b2c7f91935a4ed5ccd232161",
+    "tests/public.json": "sha256:e68164610b47862469c575329194d2d41e9e4b5cfcdf74cdf0017d0aa4727381",
+    "x86_64/convention.md": "sha256:40e44c58608f69f0d1575cb01a40d50e051714590bdcbd657907cf83e8d40cdb",
+    "x86_64/proof-card.md": "sha256:dd745c34f2689ab871dfa23e406c81879433c8192bb6a5d7b795f765b311448a"
+  },
+  "bundle_digest": "sha256:ce4377b9b4aed8a1008d1f2243de806be51fc1319fb73c1855188f814be175c9",
+  "tests_digest": "sha256:a4cd881afa97b9ce3717d924d030800bb193b8863092b10d5fc517da7b0d2080"
+}

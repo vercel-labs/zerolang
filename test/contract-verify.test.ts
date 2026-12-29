@@ -626,6 +626,8 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/jpeg_sof0_parse", code: "capacity-overflow" },
   { id: "img/ycbcr_to_rgb8", code: "capacity-overflow" },
   { id: "img/rgb8_to_ycbcr", code: "capacity-overflow" },
+  { id: "img/webp_vp8x_parse", code: "capacity-overflow" },
+  { id: "img/rgbe_to_rgb16_exp", code: "capacity-overflow" },
   { id: "audio/f32_to_s16_stereo", code: "opcode-not-allowed" },
   { id: "audio/mix_add_gain_f32", code: "opcode-not-allowed" },
   { id: "phys/aabb2d_overlap_mtv", code: "capacity-overflow" },

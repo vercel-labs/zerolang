@@ -1,0 +1,19 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 83 fe 08           ; cmp rsi, 8
+000b: 72 30                 ; jb fail
+000d: 81 3f 76 2f 31 01     ; cmp dword [rdi], 0x01312f76
+0013: 75 28                 ; jne fail
+0015: 80 7f 04 02           ; cmp byte [rdi+4], 2
+0019: 75 22                 ; jne fail
+001b: 66 83 7f 06 00        ; cmp word [rdi+6], 0
+0020: 75 1b                 ; jne fail
+0022: 0f b6 4f 05           ; movzx ecx, byte [rdi+5]
+0026: f7 c1 e1 00 00 00     ; test ecx, 0xe1
+002c: 75 0f                 ; jnz fail
+002e: c1 e9 01              ; shr ecx, 1
+0031: f6 c1 01              ; test cl, 1
+0034: 74 05                 ; jz ok
+0036: f6 c1 0c              ; test cl, 0x0c
+0039: 75 02                 ; jnz fail
+003b: 89 c8                 ; ok: mov eax, ecx
+003d: c3                    ; fail: ret
