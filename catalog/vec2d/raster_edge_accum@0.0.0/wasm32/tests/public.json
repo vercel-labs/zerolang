@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "vertical_half_pixel_edge",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:384", "i32:384", "i32:256", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000008000000080000000000000" }]
+    },
+    {
+      "name": "diagonal_across_two_pixels",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:0", "i32:512", "i32:256", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "00400000008000000040000000000000" }]
+    },
+    {
+      "name": "left_clipped_upward_edge",
+      "mem_writes": [{ "offset": 16, "hex": "000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:-256", "i32:256", "i32:-256", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0040ffff00c0ffff00000000" }]
+    }
+  ]
+}

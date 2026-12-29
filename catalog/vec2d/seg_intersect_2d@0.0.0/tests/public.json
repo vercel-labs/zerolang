@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "proper_x_crossing",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "segs": "00000000000000000a0000000a000000000000000a0000000a00000000000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "segs": { "buffer": "segs", "offset": 0, "len": 32 }
+      },
+      "returns": { "kind": 1 },
+      "post": {
+        "out": "6400000000000000c8000000000000006400000000000000ffffffffffffffff"
+      }
+    },
+    {
+      "name": "disjoint_nonparallel",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "segs": "00000000000000000a0000000000000014000000fbffffff1400000005000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "segs": { "buffer": "segs", "offset": 0, "len": 32 }
+      },
+      "returns": { "kind": 0 },
+      "post": {
+        "out": "c800000000000000640000000000000032000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "collinear_overlap",
+      "buffers": {
+        "out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "segs": "00000000000000000a0000000a00000005000000050000000f0000000f000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "segs": { "buffer": "segs", "offset": 0, "len": 32 }
+      },
+      "returns": { "kind": 2 },
+      "post": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "collinear_disjoint",
+      "buffers": {
+        "out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "segs": "000000000000000005000000050000000a0000000a0000000f0000000f000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "segs": { "buffer": "segs", "offset": 0, "len": 32 }
+      },
+      "returns": { "kind": 0 },
+      "post": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "parallel_noncollinear",
+      "buffers": {
+        "out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "segs": "00000000000000000a0000000000000000000000050000000a00000005000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "segs": { "buffer": "segs", "offset": 0, "len": 32 }
+      },
+      "returns": { "kind": 0 },
+      "post": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

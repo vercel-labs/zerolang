@@ -1,0 +1,27 @@
+0000: e2 03 02 2a ; mov w2, w2                  ; pos (x2)
+0004: 03 00 80 52 ; movz w3, #0                 ; seen_comma = 0
+0008: 5f 00 01 eb ; ws_loop: cmp x2, x1
+000c: c2 02 00 54 ; b.hs fail                   ; +23 insns -> 0x68
+0010: 04 68 62 38 ; ldrb w4, [x0, x2]
+0014: 9f 80 00 71 ; cmp w4, #0x20               ; ' '
+0018: 60 01 00 54 ; b.eq skip_b                 ; +9 insns -> 0x3c
+001c: 9f 24 00 71 ; cmp w4, #0x09               ; '\t'
+0020: 20 01 00 54 ; b.eq skip_b                 ; +7 insns -> 0x3c
+0024: 9f 28 00 71 ; cmp w4, #0x0a               ; '\n'
+0028: e0 00 00 54 ; b.eq skip_b                 ; +5 insns -> 0x3c
+002c: 9f 34 00 71 ; cmp w4, #0x0d               ; '\r'
+0030: a0 00 00 54 ; b.eq skip_b                 ; +3 insns -> 0x3c
+0034: 9f b0 00 71 ; cmp w4, #0x2c               ; ','
+0038: a1 00 00 54 ; b.ne check_flag             ; +6 insns -> 0x50
+003c: 43 01 00 35 ; cbnz w3, fail               ; +11 insns -> 0x68 (wait: skip_b is at 0x44!)
+0040: 23 00 80 52 ; movz w3, #1
+0044: 42 04 00 91 ; skip_b: add x2, x2, #1
+0048: f0 ff ff 17 ; b ws_loop                   ; -16 insns -> 0x08
+004c: 84 c0 00 51 ; check_flag: sub w4, w4, #0x30
+0050: 9f 04 00 71 ; cmp w4, #1
+0054: 88 00 00 54 ; b.hi fail                   ; +5 insns -> 0x68
+0058: 40 04 00 91 ; add x0, x2, #1              ; next_pos
+005c: 00 40 04 aa ; orr x0, x0, x4, lsl #16     ; (flag << 16) | next_pos
+0060: c0 03 5f d6 ; ret
+0064: 00 00 80 92 ; fail: movn x0, #0           ; -1 (at 0x64!)
+0068: c0 03 5f d6 ; ret

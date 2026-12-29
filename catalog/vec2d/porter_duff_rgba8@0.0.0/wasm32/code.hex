@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 09                                                                               ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                          ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                               ; function section
+0015: 01 00                                                                               ; 1 func: type 0
+0017: 05 04                                                                               ; memory section
+0019: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001d: 07 1e                                                                               ; export section
+001f: 02                                                                                  ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0029: 11 70 6f 72 74 65 72 5f 64 75 66 66 5f 72 67 62 61 38 00 00                         ; export "porter_duff_rgba8"
+003d: 0a f0 02                                                                            ; code section (fixed by fmt)
+0040: 01                                                                                  ; 1 body
+0041: ed 02                                                                               ; body size (fixed by fmt)
+0043: 01 0e 7f                                                                            ; 14 i32 locals: 4=fsc,5=fdc,6=i,7=pd,8=ps,9=sa,10=da,11=fs,12=fd,13=c,14=p,15=sc,16=dc,17=sum
+0046: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                 ; guard n >u 1024 -> -1
+0052: 20 03 41 0c 4b 04 40 41 7f 0f 0b                                                    ; guard mode >u 12 -> -1
+005d: 41 c4 96 e3 0f 20 03 41 01 74 76 41 03 71 21 04                                     ; fsc = (0x01f8cb44 >> (mode<<1)) & 3
+006d: 41 d0 c3 bc 0f 20 03 41 01 74 76 41 03 71 21 05                                     ; fdc = (0x01ef21d0 >> (mode<<1)) & 3
+007d: 02 40 03 40                                                                         ; block $done; loop $L
+0081: 20 06 20 02 4f 0d 01                                                                ; i >=u n break $done
+0088: 20 00 20 06 41 02 74 6a 22 07 41 fc ff 03 4b 04 40 41 7f 0f 0b                      ; pd = dst + 4*i; guard pd >u 65532
+009d: 20 01 20 06 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b                      ; ps = src + 4*i; guard ps >u 65532
+00b2: 20 08 2d 00 03 21 09                                                                ; sa
+00b9: 20 07 2d 00 03 21 0a                                                                ; da
+00c0: 41 ff 01 41 00 20 04 41 01 46 1b 21 0b                                              ; fs = fsc==1 ? 255 : 0
+00cd: 20 0a 20 0b 20 04 41 02 46 1b 21 0b                                                 ; fs = fsc==2 ? da : fs
+00d9: 41 ff 01 20 0a 6b 20 0b 20 04 41 03 46 1b 21 0b                                     ; fs = fsc==3 ? 255-da : fs
+00e9: 41 ff 01 41 00 20 05 41 01 46 1b 21 0c                                              ; fd = fdc==1 ? 255 : 0
+00f6: 20 09 20 0c 20 05 41 02 46 1b 21 0c                                                 ; fd = fdc==2 ? sa : fd
+0102: 41 ff 01 20 09 6b 20 0c 20 05 41 03 46 1b 21 0c                                     ; fd = fdc==3 ? 255-sa : fd
+0112: 41 00 21 0d                                                                         ; c = 0
+0116: 02 40 03 40                                                                         ; block $cdone; loop $CL
+011a: 20 0d 41 04 4f 0d 01                                                                ; c >=u 4 break $cdone
+0121: 20 08 20 0d 6a 22 0e 41 80 80 04 4f 04 40 41 7f 0f 0b                               ; p = ps + c; guard < 65536
+0133: 20 0e 2d 00 00 20 0b 6c 41 ff 00 6a 22 0f 20 0f 41 08 76 6a 41 01 6a 41 08 76 21 0f ; sc
+014f: 20 07 20 0d 6a 22 0e 41 80 80 04 4f 04 40 41 7f 0f 0b                               ; p = pd + c; guard < 65536
+0161: 20 0e 2d 00 00 20 0c 6c 41 ff 00 6a 22 10 20 10 41 08 76 6a 41 01 6a 41 08 76 21 10 ; dc
+017d: 20 0f 20 10 6a 22 11 41 ff 01 20 11 41 ff 01 4d 1b 21 11                            ; sum = min(255, sc+dc)
+0190: 20 0e 20 11 3a 00 00                                                                ; dst[c] = sum
+0197: 20 0d 41 01 6a 21 0d 0c 00 0b 0b                                                    ; c+=1; br $CL; end; end
+01a2: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                    ; i+=1; br $L; end; end
+01ad: 41 00 0b                                                                            ; return 0, end

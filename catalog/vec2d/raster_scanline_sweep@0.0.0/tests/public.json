@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nonzero_aa_span_and_double_winding",
+      "buffers": {
+        "out_cov": "000000000000",
+        "cov_deltas": "0080000000800000000001000000ffff0000ffff00000000"
+      },
+      "params": {
+        "out_cov": { "buffer": "out_cov", "offset": 0, "len": 6 },
+        "cov_deltas": { "buffer": "cov_deltas", "offset": 0, "len": 24 },
+        "width": 6,
+        "rule": 0
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_cov": "80ffffff0000"
+      }
+    },
+    {
+      "name": "evenodd_double_winding_cancels",
+      "buffers": {
+        "out_cov": "000000000000",
+        "cov_deltas": "0080000000800000000001000000ffff0000ffff00000000"
+      },
+      "params": {
+        "out_cov": { "buffer": "out_cov", "offset": 0, "len": 6 },
+        "cov_deltas": { "buffer": "cov_deltas", "offset": 0, "len": 24 },
+        "width": 6,
+        "rule": 1
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_cov": "80ff00ff0000"
+      }
+    }
+  ]
+}

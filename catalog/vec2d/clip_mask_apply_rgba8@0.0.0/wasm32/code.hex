@@ -1,0 +1,39 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 09                                                                               ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                          ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                               ; function section
+0015: 01 00                                                                               ; 1 func: type 0
+0017: 05 04                                                                               ; memory section
+0019: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001d: 07 22                                                                               ; export section
+001f: 02                                                                                  ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0029: 15 63 6c 69 70 5f 6d 61 73 6b 5f 61 70 70 6c 79 5f 72 67 62 61 38 00 00             ; export "clip_mask_apply_rgba8"
+0041: 0a a2 02                                                                            ; code section (fixed by fmt)
+0044: 01                                                                                  ; 1 body
+0045: 9f 02                                                                               ; body size (fixed by fmt)
+0047: 01 09 7f                                                                            ; 9 i32 locals: 4=i,5=pd,6=ps,7=pm,8=m,9=inv,10=sc,11=dc,12=c
+004a: 20 03 41 80 08 4b 04 40 41 7f 0f 0b                                                 ; guard n >u 1024 -> -1
+0056: 02 40 03 40                                                                         ; block $done; loop $L
+005a: 20 04 20 03 4f 0d 01                                                                ; i >=u n break $done
+0061: 20 00 20 04 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                      ; pd = dst + 4*i; guard pd >u 65532
+0076: 20 01 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                      ; ps = src + 4*i; guard ps >u 65532
+008b: 20 02 20 04 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b                               ; pm = mask + i; guard pm >=u 65536
+009d: 20 07 2d 00 00 21 08                                                                ; m = mask[i]
+00a4: 20 06 2d 00 03 20 08 6c 41 ff 00 6a 22 0a                                           ; t = src_a * m + 127
+00b2: 20 0a 41 08 76 6a 41 01 6a 41 08 76 21 0a                                           ; ms_a
+00c0: 41 ff 01 20 0a 6b 21 09                                                             ; inv = 255 - ms_a
+00c8: 41 00 21 0c                                                                         ; c = 0
+00cc: 02 40 03 40                                                                         ; block $cdone; loop $CL (inner 4-channel loop!)
+00d0: 20 0c 41 04 4f 0d 01                                                                ; c >=u 4 break $cdone
+00d7: 20 06 20 0c 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b                               ; psc = ps + c; guard < 65536
+00e9: 20 07 2d 00 00 20 08 6c 41 ff 00 6a 22 0a 20 0a 41 08 76 6a 41 01 6a 41 08 76 21 0a ; sc = div255(src[c]*m+127)
+0105: 20 05 20 0c 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b                               ; pdc = pd + c; guard < 65536
+0117: 20 07 2d 00 00 20 09 6c 41 ff 00 6a 22 0b 20 0b 41 08 76 6a 41 01 6a 41 08 76 21 0b ; dc = div255(dst[c]*inv+127)
+0133: 20 0a 20 0b 6a 22 0a                                                                ; sum = sc + dc
+013a: 41 ff 01 20 0a 41 ff 01 4d 1b 21 0a                                                 ; sum = sum <=u 255 ? sum : 255
+0146: 20 07 20 0a 3a 00 00                                                                ; dst[c] = sum
+014d: 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                    ; c+=1; br $CL; end; end
+0158: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                    ; i+=1; br $L; end; end
+0163: 41 00 0b                                                                            ; return 0, end

@@ -1,0 +1,88 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                 ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                      ; function section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 22                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 15 62 6c 65 6e 64 5f 73 65 70 61 72 61 62 6c 65 5f 72 67 62 61 38 00 00    ; export "blend_separable_rgba8"
+0041: 0a ae 07                                                                   ; code section (fixed by fmt)
+0044: 01                                                                         ; 1 body
+0045: ab 07                                                                      ; body size (fixed by fmt)
+0047: 01 0e 7f                                                                   ; 14 i32 locals: 4=i,5=pd,6=ps,7=c,8=p,9=cb,10=cs,11=res,12=t,13=den,14=num,15=q,16=k,17=inv
+004a: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                        ; guard n >u 1024 -> -1
+0056: 20 03 41 0b 4b 04 40 41 7f 0f 0b                                           ; guard mode >u 11 -> -1
+0061: 02 40 03 40                                                                ; block $done; loop $L
+0065: 20 04 20 02 4f 0d 01                                                       ; i >=u n break $done
+006c: 20 00 20 04 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b             ; pd = dst + 4*i
+0081: 20 01 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 04 40 41 7f 0f 0b             ; ps = src + 4*i
+0096: 41 00 21 07                                                                ; c = 0
+009a: 02 40 03 40                                                                ; block $cdone; loop $CL
+009e: 20 07 41 03 4f 0d 01                                                       ; c >=u 3 break $cdone
+00a5: 20 05 20 07 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = pd + c
+00b7: 20 08 2d 00 00 21 09                                                       ; cb
+00be: 20 06 20 07 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = ps + c
+00d0: 20 08 2d 00 00 21 0a                                                       ; cs
+00d7: 20 03 45 04 40                                                             ; if mode == 0 (normal)
+00dc: 20 0a 21 0b                                                                ; res = cs
+00e0: 05 20 03 41 01 46 04 40                                                    ; else if mode == 1 (multiply)
+00e8: 20 09 20 0a 6c 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0b
+0101: 05 20 03 41 02 46 04 40                                                    ; else if mode == 2 (screen)
+0109: 20 09 20 0a 6c 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0c
+0122: 20 09 20 0a 6a 20 0c 6b 21 0b
+012c: 05 20 03 41 04 46 04 40                                                    ; else if mode == 4 (darken)
+0134: 20 09 20 0a 20 09 20 0a 49 1b 21 0b
+0140: 05 20 03 41 05 46 04 40                                                    ; else if mode == 5 (lighten)
+0148: 20 09 20 0a 20 09 20 0a 4b 1b 21 0b
+0154: 05 20 03 41 06 46 20 03 41 07 46 72 04 40                                  ; else if mode == 6 || mode == 7 (dodge/burn)
+0162: 20 03 41 06 46 04 40                                                       ; if dodge
+0169: 20 09 45 04 40 41 00 21 0b                                                 ; if cb==0 res=0
+0172: 05 20 0a 41 ff 01 46 04 40 41 ff 01 21 0b                                  ; else if cs==255 res=255
+0180: 05 20 09 41 ff 01 6c 21 0e 41 ff 01 20 0a 6b 21 0d 41 00 21 11             ; num=cb*255, den=255-cs, inv=0
+0195: 20 0e 20 0d 41 08 74 4f 04 40 41 ff 01 21 0f                               ; if num >=u den<<8 q=255
+01a4: 05 20 0d 41 07 74 21 0d 41 00 21 0f 41 00 21 10                            ; else div8
+01b4: 02 40 03 40 20 10 41 08 4f 0d 01 20 0f 41 01 74 21 0f
+01c6: 20 0e 20 0d 4f 04 40 20 0e 20 0d 6b 21 0e 20 0f 41 01 72 21 0f 0b
+01dc: 20 0d 41 01 76 21 0d 20 10 41 01 6a 21 10 0c 00 0b 0b 0b
+01ef: 20 0f 21 0b 0b 0b                                                          ; res = q; end x2
+01f5: 05                                                                         ; else (burn)
+01f6: 20 09 41 ff 01 46 04 40 41 ff 01 21 0b                                     ; if cb==255 res=255
+0203: 05 20 0a 45 04 40 41 00 21 0b                                              ; else if cs==0 res=0
+020d: 05 41 ff 01 20 09 6b 41 ff 01 6c 21 0e 20 0a 21 0d                         ; num=(255-cb)*255, den=cs
+021e: 20 0e 20 0d 41 08 74 4f 04 40 41 ff 01 21 0f                               ; if num >=u den<<8 q=255
+022d: 05 20 0d 41 07 74 21 0d 41 00 21 0f 41 00 21 10                            ; else div8
+023d: 02 40 03 40 20 10 41 08 4f 0d 01 20 0f 41 01 74 21 0f
+024f: 20 0e 20 0d 4f 04 40 20 0e 20 0d 6b 21 0e 20 0f 41 01 72 21 0f 0b
+0265: 20 0d 41 01 76 21 0d 20 10 41 01 6a 21 10 0c 00 0b 0b 0b
+0278: 41 ff 01 20 0f 6b 21 0b 0b 0b                                              ; res = 255 - q; end x2
+0282: 0b                                                                         ; end if dodge/burn
+0283: 05 20 03 41 03 46 20 03 41 08 46 72 04 40                                  ; else if mode == 3 || mode == 8 (overlay/hard_light)
+0291: 20 03 41 03 46 04 40 20 09 21 0c 20 0a 21 09 20 0c 21 0a 0b                ; if overlay swap cb, cs
+02a5: 20 0a 41 ff 00 4d 04 40                                                    ; if cs <=u 127
+02ad: 20 09 20 0a 6c 41 01 74 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0b
+02c9: 05                                                                         ; else
+02ca: 41 ff 01 20 09 6b 41 ff 01 20 0a 6b 6c 41 01 74 41 ff 00 6a 22 0c
+02e0: 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0c 41 ff 01 20 0c 6b 21 0b 0b
+02f7: 05 20 03 41 09 46 04 40                                                    ; else if mode == 9 (soft_light Pegtop)
+02ff: 20 09 20 0a 6c 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0c ; m
+0318: 20 09 20 09 20 0a 6a 20 0c 6b 6c 41 ff 01 20 09 6b 20 0c 6c 6a 41 ff 00 6a 22 0c
+0333: 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0b
+0341: 05 20 03 41 0a 46 04 40                                                    ; else if mode == 10 (difference)
+0349: 20 09 20 0a 6b 20 0a 20 09 6b 20 09 20 0a 4f 1b 21 0b
+035b: 05                                                                         ; else (mode == 11: exclusion)
+035c: 20 09 20 0a 6c 41 01 74 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 21 0c
+0378: 20 09 20 0a 6a 20 0c 6b 21 0b
+0382: 0b 0b 0b 0b 0b 0b 0b 0b 0b                                                 ; end if x9
+038b: 20 05 20 07 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = pd + c
+039d: 20 08 20 0b 3a 00 00                                                       ; dst[c] = res
+03a4: 20 07 41 01 6a 21 07 0c 00 0b 0b                                           ; c+=1; br $CL; end; end
+03af: 20 06 2d 00 03 21 0a                                                       ; sa
+03b6: 20 05 2d 00 03 21 09                                                       ; da
+03bd: 20 09 41 ff 01 20 0a 6b 6c 41 ff 00 6a 22 0c 20 0c 41 08 76 6a 41 01 6a 41 08 76 20 0a 6a 21 0b
+03dd: 20 05 20 0b 3a 00 03                                                       ; dst[3] = sa + div255(da*(255-sa)+127)
+03e4: 20 04 41 01 6a 21 04 0c 00 0b 0b                                           ; i+=1; br $L; end; end
+03ef: 41 00 0b                                                                   ; return 0, end
