@@ -1,77 +1,77 @@
-; word-order: le32
-0000: d2800003 ; mov x3, #0             ; best_idx = 0
-0004: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-0008: 1e204001 ; fmov s1, s0            ; best_nx
-000c: 1e204002 ; fmov s2, s0            ; best_ny
-0010: 1e204003 ; fmov s3, s0            ; best_nz
-0014: 529fffe4 ; movz w4, #0xffff
-0018: 72afffe4 ; movk w4, #0x7f7f, lsl #16 ; FLT_MAX
-001c: 1e270084 ; fmov s4, w4            ; best_d = FLT_MAX
-0020: b40007c1 ; cbz x1, store (0x118)
-0024: d2800005 ; mov x5, #0             ; i = 0
-0028: aa0103e6 ; mov x6, x1             ; orig_count
-002c: eb0600bf ; loop: cmp x5, x6
-0030: 54000742 ; b.hs store (0x118)
-0034: bd400005 ; ldr s5, [x0, #0]       ; v0x
-002c: bd400406 ; ldr s6, [x0, #4]       ; v0y
-0030: bd400807 ; ldr s7, [x0, #8]       ; v0z
-0034: bd401010 ; ldr s16, [x0, #16]     ; v1x
-0038: 1e253a10 ; fsub s16, s16, s5      ; e1x
-003c: bd401411 ; ldr s17, [x0, #20]     ; v1y
-0040: 1e263a31 ; fsub s17, s17, s6      ; e1y
-0044: bd401812 ; ldr s18, [x0, #24]     ; v1z
-0048: 1e273a52 ; fsub s18, s18, s7      ; e1z
-004c: bd402013 ; ldr s19, [x0, #32]     ; v2x
-0050: 1e253a73 ; fsub s19, s19, s5      ; e2x
-0054: bd402414 ; ldr s20, [x0, #36]     ; v2y
-0058: 1e263a94 ; fsub s20, s20, s6      ; e2y
-005c: bd402815 ; ldr s21, [x0, #40]     ; v2z
-0060: 1e273ab5 ; fsub s21, s21, s7      ; e2z
-0064: 1e350a36 ; fmul s22, s17, s21     ; e1y*e2z
-0068: 1e340a59 ; fmul s25, s18, s20     ; e1z*e2y
-006c: 1e393ad6 ; fsub s22, s22, s25     ; nx = s22
-0070: 1e330a57 ; fmul s23, s18, s19     ; e1z*e2x
-0074: 1e350a19 ; fmul s25, s16, s21     ; e1x*e2z
-0078: 1e393af7 ; fsub s23, s23, s25     ; ny = s23
-007c: 1e340a18 ; fmul s24, s16, s20     ; e1x*e2y
-0080: 1e330a39 ; fmul s25, s17, s19     ; e1y*e2x
-0084: 1e393b18 ; fsub s24, s24, s25     ; nz = s24
-0088: 1e360ad9 ; fmul s25, s22, s22     ; nx^2
-008c: 1e370afa ; fmul s26, s23, s23     ; ny^2
-0090: 1e3a2b39 ; fadd s25, s25, s26
-0094: 1e380b1a ; fmul s26, s24, s24     ; nz^2
-0098: 1e3a2b39 ; fadd s25, s25, s26
-009c: 1e21c339 ; fsqrt s25, s25         ; len
-00a0: 1e202328 ; fcmp s25, #0.0
-00a4: 540002cd ; b.le next (0xfc)
-00a8: 1e391ad6 ; fdiv s22, s22, s25     ; nx
-00ac: 1e391af7 ; fdiv s23, s23, s25     ; ny
-00b0: 1e391b18 ; fdiv s24, s24, s25     ; nz
-00b4: 1e250ad9 ; fmul s25, s22, s5      ; nx*v0x
-00b8: 1e260afa ; fmul s26, s23, s6      ; ny*v0y
-00bc: 1e3a2b39 ; fadd s25, s25, s26
-00c0: 1e270b1a ; fmul s26, s24, s7      ; nz*v0z
-00c4: 1e3a2b39 ; fadd s25, s25, s26     ; d
-00c8: 1e202328 ; fcmp s25, #0.0
-00cc: 540000aa ; b.ge check_best (0xe0)
-00d0: 1e393819 ; fsub s25, s0, s25      ; -d
-00d4: 1e363816 ; fsub s22, s0, s22      ; -nx
-00d8: 1e373817 ; fsub s23, s0, s23      ; -ny
-00dc: 1e383818 ; fsub s24, s0, s24      ; -nz
-00e0: 1e242320 ; check_best: fcmp s25, s4
-00e4: 540000ca ; b.ge next (0xfc)
-00e8: 1e2042c1 ; fmov s1, s22
-00ec: 1e2042e2 ; fmov s2, s23
-00f0: 1e204303 ; fmov s3, s24
-00f4: 1e204324 ; fmov s4, s25
-00f8: aa0503e3 ; mov x3, x5             ; best_idx = i
-0108: 91010000 ; next: add x0, x0, #64
-010c: 910004a5 ; add x5, x5, #1
-0110: d1000421 ; sub x1, x1, #1
-0114: b5fff8c1 ; cbnz x1, loop (0x2c)
-0118: bd000041 ; store: str s1, [x2, #0]
-0110: bd000442 ; str s2, [x2, #4]
-0114: bd000843 ; str s3, [x2, #8]
-0118: bd000c44 ; str s4, [x2, #12]
-011c: aa0303e0 ; mov x0, x3
-0120: d65f03c0 ; ret
+; phys/epa_min_face_3d@0.0.0 (arm64)
+0000: 03 00 80 d2
+0004: e0 03 27 1e
+0008: 01 40 20 1e
+000c: 02 40 20 1e
+0010: 03 40 20 1e
+0014: e4 ff 9f 52
+0018: e4 ff af 72
+001c: 84 00 27 1e
+0020: c1 07 00 b4
+0024: 05 00 80 d2
+0028: e6 03 01 aa
+002c: bf 00 06 eb
+0030: 42 07 00 54
+0034: 05 00 40 bd
+0038: 06 04 40 bd
+003c: 07 08 40 bd
+0040: 10 10 40 bd
+0044: 10 3a 25 1e
+0048: 11 14 40 bd
+004c: 31 3a 26 1e
+0050: 12 18 40 bd
+0054: 52 3a 27 1e
+0058: 13 20 40 bd
+005c: 73 3a 25 1e
+0060: 14 24 40 bd
+0064: 94 3a 26 1e
+0068: 15 28 40 bd
+006c: b5 3a 27 1e
+0070: 36 0a 35 1e
+0074: 59 0a 34 1e
+0078: d6 3a 39 1e
+007c: 57 0a 33 1e
+0080: 19 0a 35 1e
+0084: f7 3a 39 1e
+0088: 18 0a 34 1e
+008c: 39 0a 33 1e
+0090: 18 3b 39 1e
+0094: d9 0a 36 1e
+0098: fa 0a 37 1e
+009c: 39 2b 3a 1e
+00a0: 1a 0b 38 1e
+00a4: 39 2b 3a 1e
+00a8: 39 c3 21 1e
+00ac: 28 23 20 1e
+00b0: cd 02 00 54
+00b4: d6 1a 39 1e
+00b8: f7 1a 39 1e
+00bc: 18 1b 39 1e
+00c0: d9 0a 25 1e
+00c4: fa 0a 26 1e
+00c8: 39 2b 3a 1e
+00cc: 1a 0b 27 1e
+00d0: 39 2b 3a 1e
+00d4: 28 23 20 1e
+00d8: aa 00 00 54
+00dc: 19 38 39 1e
+00e0: 16 38 36 1e
+00e4: 17 38 37 1e
+00e8: 18 38 38 1e
+00ec: 20 23 24 1e
+00f0: ca 00 00 54
+00f4: c1 42 20 1e
+00f8: e2 42 20 1e
+00fc: 03 43 20 1e
+0100: 24 43 20 1e
+0104: e3 03 05 aa
+0108: 00 00 01 91
+010c: a5 04 00 91
+0110: 21 04 00 d1
+0114: c1 f8 ff b5
+0118: 41 00 00 bd
+011c: 42 04 00 bd
+0120: 43 08 00 bd
+0124: 44 0c 00 bd
+0128: e0 03 03 aa
+012c: c0 03 5f d6

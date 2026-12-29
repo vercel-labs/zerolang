@@ -1,75 +1,71 @@
-; rdi=verts(vcount*64B: [px,py,pz,pad, w0..3, j0..3, ...]), rsi=vcount(0..256)
-; rdx=bones(bcount*64B: row-major 4x4), rcx=bcount(0..128), r8=out_pos(vcount*16B)
-0000: 53                      ; push rbx
-0001: 48 85 f6                ; test rsi, rsi
-0004: 0f 84 45 01 00 00       ; jz done (0x14f)
-000a: 0f 57 c0                ; xorps xmm0, xmm0          ; 0.0f
-000d: 45 31 c9                ; xor r9d, r9d              ; i = 0
-0010: 4d 89 ca                ; v_loop: mov r10, r9
-0013: 49 c1 e2 06             ; shl r10, 6                ; v_off = i*64
-0017: f3 42 0f 10 0c 17       ; movss xmm1, [rdi+r10]     ; px
-001d: f3 42 0f 10 54 17 04    ; movss xmm2, [rdi+r10+4]   ; py
-0024: f3 42 0f 10 5c 17 08    ; movss xmm3, [rdi+r10+8]   ; pz
-002b: 0f 28 e0                ; movaps xmm4, xmm0         ; ox = 0
-002e: 0f 28 e8                ; movaps xmm5, xmm0         ; oy = 0
-0031: 0f 28 f0                ; movaps xmm6, xmm0         ; oz = 0
-0034: 45 31 db                ; xor r11d, r11d            ; k = 0..3
-0037: 4c 89 d8                ; k_loop: mov rax, r11
-003a: 48 c1 e0 02             ; shl rax, 2
-003e: 4c 01 d0                ; add rax, r10              ; v_off + k*4
-0041: f3 0f 10 7c 07 10       ; movss xmm7, [rdi+rax+16]  ; w[k]
-0047: 8b 5c 07 20             ; mov ebx, [rdi+rax+32]     ; bi = j[k] (u32->rbx)
-004b: 48 39 cb                ; cmp rbx, rcx              ; bi < bcount?
-004e: 0f 83 c0 00 00 00       ; jae k_next (0x114)
-0050: 48 c1 e3 06             ; shl rbx, 6                ; b_off = bi*64
-; row0: (m00*px + m01*py + m02*pz + m03) * w
-0054: f3 44 0f 10 04 1a       ; movss xmm8, [rdx+rbx]
-005a: f3 44 0f 59 c1          ; mulss xmm8, xmm1
-005f: f3 44 0f 10 4c 1a 04    ; movss xmm9, [rdx+rbx+4]
-0066: f3 44 0f 59 ca          ; mulss xmm9, xmm2
-006b: f3 45 0f 58 c1          ; addss xmm8, xmm9
-0070: f3 44 0f 10 4c 1a 08    ; movss xmm9, [rdx+rbx+8]
-0077: f3 44 0f 59 cb          ; mulss xmm9, xmm3
-007c: f3 45 0f 58 c1          ; addss xmm8, xmm9
-0081: f3 44 0f 58 44 1a 0c    ; addss xmm8, [rdx+rbx+12]
-0088: f3 44 0f 59 c7          ; mulss xmm8, xmm7
-008d: f3 41 0f 58 e0          ; addss xmm4, xmm8          ; ox +=
-; row1
-0092: f3 44 0f 10 44 1a 10    ; movss xmm8, [rdx+rbx+16]
-0099: f3 44 0f 59 c1          ; mulss xmm8, xmm1
-009e: f3 44 0f 10 4c 1a 14    ; movss xmm9, [rdx+rbx+20]
-00a5: f3 44 0f 59 ca          ; mulss xmm9, xmm2
-00aa: f3 45 0f 58 c1          ; addss xmm8, xmm9
-00af: f3 44 0f 10 4c 1a 18    ; movss xmm9, [rdx+rbx+24]
-00b6: f3 44 0f 59 cb          ; mulss xmm9, xmm3
-00bb: f3 45 0f 58 c1          ; addss xmm8, xmm9
-00c0: f3 44 0f 58 44 1a 1c    ; addss xmm8, [rdx+rbx+28]
-00c7: f3 44 0f 59 c7          ; mulss xmm8, xmm7
-00cc: f3 41 0f 58 e8          ; addss xmm5, xmm8          ; oy +=
-; row2
-00d1: f3 44 0f 10 44 1a 20    ; movss xmm8, [rdx+rbx+32]
-00d8: f3 44 0f 59 c1          ; mulss xmm8, xmm1
-00dd: f3 44 0f 10 4c 1a 24    ; movss xmm9, [rdx+rbx+36]
-00e4: f3 44 0f 59 ca          ; mulss xmm9, xmm2
-00e9: f3 45 0f 58 c1          ; addss xmm8, xmm9
-00ee: f3 44 0f 10 4c 1a 28    ; movss xmm9, [rdx+rbx+40]
-00f5: f3 44 0f 59 cb          ; mulss xmm9, xmm3
-00fa: f3 45 0f 58 c1          ; addss xmm8, xmm9
-00ff: f3 44 0f 58 44 1a 2c    ; addss xmm8, [rdx+rbx+44]
-0106: f3 44 0f 59 c7          ; mulss xmm8, xmm7
-010b: f3 41 0f 58 f0          ; addss xmm6, xmm8          ; oz +=
-0110: 49 ff c3                ; k_next: inc r11
-0113: 49 83 fb 04             ; cmp r11, 4
-011b: 0f 82 16 ff ff ff       ; jb k_loop (0x37)
-0121: 4d 89 ca                ; mov r10, r9
-0124: 49 c1 e2 04             ; shl r10, 4                ; i*16
-0128: f3 43 0f 11 24 10       ; movss [r8+r10], xmm4
-012e: f3 43 0f 11 6c 10 04    ; movss [r8+r10+4], xmm5
-0135: f3 43 0f 11 74 10 08    ; movss [r8+r10+8], xmm6
-013c: f3 43 0f 11 44 10 0c    ; movss [r8+r10+12], xmm0
-0143: 49 ff c1                ; inc r9
-0146: 49 39 f1                ; cmp r9, rsi
-0149: 0f 82 c1 fe ff ff       ; jb v_loop (0x10)
-014f: 5b                      ; done: pop rbx
-014c: 31 c0                   ; xor eax, eax
-014e: c3                      ; ret
+; anim/skin_lbs_3d@0.0.0 (x86_64)
+0000: 53
+0001: 48 85 f6
+0004: 0f 84 45 01 00 00
+000a: 0f 57 c0
+000d: 45 31 c9
+0010: 4d 89 ca
+0013: 49 c1 e2 06
+0017: f3 42 0f 10 0c 17
+001d: f3 42 0f 10 54 17 04
+0024: f3 42 0f 10 5c 17 08
+002b: 0f 28 e0
+002e: 0f 28 e8
+0031: 0f 28 f0
+0034: 45 31 db
+0037: 4c 89 d8
+003a: 48 c1 e0 02
+003e: 4c 01 d0
+0041: f3 0f 10 7c 07 10
+0047: 8b 5c 07 20
+004b: 48 39 cb
+004e: 0f 83 c0 00 00 00
+0054: 48 c1 e3 06
+0058: f3 44 0f 10 04 1a
+005e: f3 44 0f 59 c1
+0063: f3 44 0f 10 4c 1a 04
+006a: f3 44 0f 59 ca
+006f: f3 45 0f 58 c1
+0074: f3 44 0f 10 4c 1a 08
+007b: f3 44 0f 59 cb
+0080: f3 45 0f 58 c1
+0085: f3 44 0f 58 44 1a 0c
+008c: f3 44 0f 59 c7
+0091: f3 41 0f 58 e0
+0096: f3 44 0f 10 44 1a 10
+009d: f3 44 0f 59 c1
+00a2: f3 44 0f 10 4c 1a 14
+00a9: f3 44 0f 59 ca
+00ae: f3 45 0f 58 c1
+00b3: f3 44 0f 10 4c 1a 18
+00ba: f3 44 0f 59 cb
+00bf: f3 45 0f 58 c1
+00c4: f3 44 0f 58 44 1a 1c
+00cb: f3 44 0f 59 c7
+00d0: f3 41 0f 58 e8
+00d5: f3 44 0f 10 44 1a 20
+00dc: f3 44 0f 59 c1
+00e1: f3 44 0f 10 4c 1a 24
+00e8: f3 44 0f 59 ca
+00ed: f3 45 0f 58 c1
+00f2: f3 44 0f 10 4c 1a 28
+00f9: f3 44 0f 59 cb
+00fe: f3 45 0f 58 c1
+0103: f3 44 0f 58 44 1a 2c
+010a: f3 44 0f 59 c7
+010f: f3 41 0f 58 f0
+0114: 49 ff c3
+0117: 49 83 fb 04
+011b: 0f 82 16 ff ff ff
+0121: 4d 89 ca
+0124: 49 c1 e2 04
+0128: f3 43 0f 11 24 10
+012e: f3 43 0f 11 6c 10 04
+0135: f3 43 0f 11 74 10 08
+013c: f3 43 0f 11 44 10 0c
+0143: 49 ff c1
+0146: 49 39 f1
+0149: 0f 82 c1 fe ff ff
+014f: 5b
+0150: 31 c0
+0152: c3

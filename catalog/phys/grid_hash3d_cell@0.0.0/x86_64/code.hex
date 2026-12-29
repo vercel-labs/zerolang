@@ -1,43 +1,44 @@
-0000: 48 85 f6                ; test rsi, rsi
-0003: 0f 84 98 00 00 00       ; jz done (0xa1)
-0009: 66 0f 6e c1             ; movd xmm0, ecx            ; inv_cell
-000d: 45 31 c9                ; xor r9d, r9d              ; i = 0
-0010: 4d 89 ca                ; loop: mov r10, r9
-0013: 49 c1 e2 04             ; shl r10, 4                ; off = i * 16
-0017: f3 42 0f 10 0c 17       ; movss xmm1, [rdi+r10]     ; px
-001d: f3 0f 59 c8             ; mulss xmm1, xmm0
-0021: f3 0f 2c c1             ; cvttss2si eax, xmm1
-0025: f3 0f 2a d0             ; cvtsi2ss xmm2, eax
-0029: 0f 2e d1                ; ucomiss xmm2, xmm1
-002c: 76 02                   ; jbe +2
-002e: ff c8                   ; dec eax
-0030: 42 89 04 12             ; mov [rdx+r10], eax        ; cx
-0034: 69 c0 5d f4 66 04       ; imul eax, eax, 73856093
-003a: 41 89 c3                ; mov r11d, eax             ; h = cx*P1
-003d: f3 42 0f 10 4c 17 04    ; movss xmm1, [rdi+r10+4]   ; py
-0044: f3 0f 59 c8             ; mulss xmm1, xmm0
-0048: f3 0f 2c c1             ; cvttss2si eax, xmm1
-004c: f3 0f 2a d0             ; cvtsi2ss xmm2, eax
-0050: 0f 2e d1                ; ucomiss xmm2, xmm1
-0053: 76 02                   ; jbe +2
-0055: ff c8                   ; dec eax
-0057: 42 89 44 12 04          ; mov [rdx+r10+4], eax      ; cy
-005c: 69 c0 9f 40 27 01       ; imul eax, eax, 19349663
-0062: 41 31 c3                ; xor r11d, eax             ; h ^= cy*P2
-0065: f3 42 0f 10 4c 17 08    ; movss xmm1, [rdi+r10+8]   ; pz
-006c: f3 0f 59 c8             ; mulss xmm1, xmm0
-0070: f3 0f 2c c1             ; cvttss2si eax, xmm1
-0074: f3 0f 2a d0             ; cvtsi2ss xmm2, eax
-0078: 0f 2e d1                ; ucomiss xmm2, xmm1
-007b: 76 02                   ; jbe +2
-007d: ff c8                   ; dec eax
-007f: 42 89 44 12 08          ; mov [rdx+r10+8], eax      ; cz
-0084: 69 c0 b7 ff f9 04       ; imul eax, eax, 83492791
-008a: 41 31 c3                ; xor r11d, eax             ; h ^= cz*P3
-008d: 45 21 c3                ; and r11d, r8d             ; h &= table_mask
-0090: 46 89 5c 12 0c          ; mov [rdx+r10+12], r11d
-0095: 49 ff c1                ; inc r9
-0098: 49 39 f1                ; cmp r9, rsi
-009b: 0f 82 6f ff ff ff       ; jb loop (0x10)
-00a1: 31 c0                   ; done: xor eax, eax
-00a3: c3                      ; ret
+; phys/grid_hash3d_cell@0.0.0 (x86_64)
+0000: 48 85 f6
+0003: 0f 84 98 00 00 00
+0009: 66 0f 6e c1
+000d: 45 31 c9
+0010: 4d 89 ca
+0013: 49 c1 e2 04
+0017: f3 42 0f 10 0c 17
+001d: f3 0f 59 c8
+0021: f3 0f 2c c1
+0025: f3 0f 2a d0
+0029: 0f 2e d1
+002c: 76 02
+002e: ff c8
+0030: 42 89 04 12
+0034: 69 c0 5d f4 66 04
+003a: 41 89 c3
+003d: f3 42 0f 10 4c 17 04
+0044: f3 0f 59 c8
+0048: f3 0f 2c c1
+004c: f3 0f 2a d0
+0050: 0f 2e d1
+0053: 76 02
+0055: ff c8
+0057: 42 89 44 12 04
+005c: 69 c0 9f 40 27 01
+0062: 41 31 c3
+0065: f3 42 0f 10 4c 17 08
+006c: f3 0f 59 c8
+0070: f3 0f 2c c1
+0074: f3 0f 2a d0
+0078: 0f 2e d1
+007b: 76 02
+007d: ff c8
+007f: 42 89 44 12 08
+0084: 69 c0 b7 ff f9 04
+008a: 41 31 c3
+008d: 45 21 c3
+0090: 46 89 5c 12 0c
+0095: 49 ff c1
+0098: 49 39 f1
+009b: 0f 82 6f ff ff ff
+00a1: 31 c0
+00a3: c3

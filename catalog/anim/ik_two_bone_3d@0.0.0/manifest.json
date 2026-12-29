@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:9227cd6a7d9b11bfb0c4ada437ee5e7681a0913bbe5b81ff608294fa2ce1b773",
-        "code_bytes": 662,
+        "code_sha256": "sha256:32d30fed1ee926baa69b325608174f508f31443ccd07b6d3cb3c53232101bf14",
+        "code_bytes": 762,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -127,11 +127,11 @@
       },
       "files": {
         "intent.md": "sha256:7319eb1aa62c0c458e129fedbf39ff943dbb9c229aaa1f7fcd35ac407d59757e",
-        "tests/public.json": "sha256:0a604d89c46de10acdf552562643d54cf42a067b457580dddd486fe529edcf8a",
-        "x86_64/code.hex": "sha256:4514a399b7547234e756ebeb5d2335836b13838c880575633166199d59c6dc99"
+        "tests/public.json": "sha256:d2ba5436985265f7d3e162dca44a2cf9f40550d9f8ac9f12f29140d2feaa1c83",
+        "x86_64/code.hex": "sha256:4a849671556f1dd2f368f6c81f16d769b7f1ba38c607a5f23a810cd200686958"
       },
-      "bundle_digest": "sha256:798fe4b43242bdea198870236464e036acc00e77d9af9f2bfed303115997228d",
-      "tests_digest": "sha256:6d36a903e73367646828002376783173c1e7c2d22152b71447fbbae20beac318"
+      "bundle_digest": "sha256:1b24c5a9c34d6082b0aa1ffd0161f271b4acb4a15078e183c560d93036eecc01",
+      "tests_digest": "sha256:19e18f3d90e7c7a5dd3a72f44c9bffc079a1d8779aacb0ec752e639b99331de5"
     },
     "arm64": {
       "id": "anim-arm64/ik_two_bone_3d",
@@ -142,8 +142,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:481d75e096c20278995c4994126a92b34a07b9f396134124b2f5c709ef025c74",
-        "code_bytes": 476,
+        "code_sha256": "sha256:ccbbcca63198f256800f174e2c5a0b395d170ea4cf64d706e2741bec8a37a87a",
+        "code_bytes": 544,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -286,12 +286,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:f50ca260744eff4ac9afda973ccec31cedf94bd613774854e2d93a1900ced636",
+        "arm64/code.hex": "sha256:084556e9936c6749039ab2784a8bfcb89f12675d4920ac2b99de60b28ac13a66",
         "intent.md": "sha256:7319eb1aa62c0c458e129fedbf39ff943dbb9c229aaa1f7fcd35ac407d59757e",
-        "tests/public.json": "sha256:0a604d89c46de10acdf552562643d54cf42a067b457580dddd486fe529edcf8a"
+        "tests/public.json": "sha256:d2ba5436985265f7d3e162dca44a2cf9f40550d9f8ac9f12f29140d2feaa1c83"
       },
-      "bundle_digest": "sha256:e77e636beaf02a1a80c244825cdf2d1d31ea66671688d883b66d1a81c5e467bd",
-      "tests_digest": "sha256:6d36a903e73367646828002376783173c1e7c2d22152b71447fbbae20beac318"
+      "bundle_digest": "sha256:67e0f1d3a6492d9c9f8c84e19ffbefabcc1080e432f5160d62155f3adaa93b8f",
+      "tests_digest": "sha256:19e18f3d90e7c7a5dd3a72f44c9bffc079a1d8779aacb0ec752e639b99331de5"
     },
     "wasm32": {
       "id": "anim-wasm/ik_two_bone_3d",
@@ -303,8 +303,8 @@
         "isa_profile": "zerolang-wasm32-browser-v1",
         "verification_mode": "self_verified",
         "worker_only": false,
-        "code_sha256": "sha256:c442689adcf1916d6c8c6980ab5a181589892959e56639d48565e85a07b44831",
-        "code_bytes": 649,
+        "code_sha256": "sha256:de46074d8c83f3af3d8201cf5a88b14a02ad752c6e2d9a04c870f7a0dc558117",
+        "code_bytes": 726,
         "export": "ik_two_bone_3d",
         "abi": {
           "params": [
@@ -340,11 +340,11 @@
       },
       "files": {
         "intent.md": "sha256:7319eb1aa62c0c458e129fedbf39ff943dbb9c229aaa1f7fcd35ac407d59757e",
-        "wasm32/code.hex": "sha256:82f4c00c92ef0c7c7af2a709e4541debdbf5a39463f071991795f5e22153d45e",
-        "wasm32/tests/public.json": "sha256:ff913286ae83016dbcfba2e41eba97c077e9ef29543ed670402042a432f49b13"
+        "wasm32/code.hex": "sha256:8bffb2b45504478ea4bc314457b35b5dc97b4e17fd1c07ea93c306e13c50c4df",
+        "wasm32/tests/public.json": "sha256:33b53228948b7a36a9274b23fe1cf795efb6d51271f61efd971b0e82324fda0f"
       },
-      "bundle_digest": "sha256:9721fecde422759f8b8b22825dbbf9ec701d3843f3f96bb7c9beb60327597c62",
-      "tests_digest": "sha256:7cf5a3074def9223112df089ad5db8a926e8634c43f95a0eb4528bfe9534130c"
+      "bundle_digest": "sha256:390487eca1ec9024f0a22d11a70e96db0b3993c8a8f7c41950251047470e08c8",
+      "tests_digest": "sha256:5ec489b10aaa27624cdfcbe665b9e2404f54fdc2bf6b729e772f344e31299d08"
     }
   }
 }

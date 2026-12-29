@@ -1,151 +1,140 @@
-; rdi=in_spec(count*32B: h0r,h0i,h0mr,h0mi,omega,kxh,kzh,pad), rsi=count(0..512), rdx=out_spec(count*32B), ecx=t_bits
-0000: 48 85 f6                ; test rsi, rsi
-0003: 0f 84 5c 02 00 00       ; jz done (0x265)
-0009: 66 0f 6e c1             ; movd xmm0, ecx            ; t
-000d: 45 31 c0                ; xor r8d, r8d              ; i = 0
-0010: 4d 89 c1                ; loop: mov r9, r8
-0013: 49 c1 e1 05             ; shl r9, 5                 ; off = i * 32
-; phi = omega * t -> xmm1
-0017: f3 42 0f 10 4c 0f 10    ; movss xmm1, [rdi+r9+16]   ; omega
-001e: f3 0f 59 c8             ; mulss xmm1, xmm0          ; phi
-; range reduce phi to [-pi, pi]: u = phi * inv_2pi + 0.5; q = floor(u); x = phi - float(q) * 2pi
-0022: b8 83 f9 22 3e          ; mov eax, 0x3e22f983       ; 1/(2*pi) = 0.15915494f
-0027: 66 0f 6e d0             ; movd xmm2, eax
-002b: f3 0f 59 d1             ; mulss xmm2, xmm1          ; phi / 2pi
-002f: b8 00 00 00 3f          ; mov eax, 0x3f000000       ; 0.5f
-0034: 66 0f 6e d8             ; movd xmm3, eax
-0038: f3 0f 58 d3             ; addss xmm2, xmm3          ; u = phi/(2pi) + 0.5
-003c: f3 0f 2c c2             ; cvttss2si eax, xmm2       ; trunc(u)
-0040: f3 0f 2a d8             ; cvtsi2ss xmm3, eax
-0044: 0f 2e da                ; ucomiss xmm3, xmm2
-0047: 76 06                   ; jbe +6 (0x4f)
-0049: ff c8                   ; dec eax
-004b: f3 0f 2a d8             ; cvtsi2ss xmm3, eax        ; float(floor(u))
-004f: b8 db 0f c9 40          ; mov eax, 0x40c90fdb       ; 2*pi = 6.2831855f
-0054: 66 0f 6e d0             ; movd xmm2, eax
-0058: f3 0f 59 d3             ; mulss xmm2, xmm3          ; q * 2pi
-005c: f3 0f 5c ca             ; subss xmm1, xmm2          ; x in [-pi, pi]
-; reflect to [-pi/2, pi/2], sign_c in xmm4 (+1.0 or -1.0)
-0060: b8 00 00 80 3f          ; mov eax, 0x3f800000       ; +1.0f
-0065: 66 0f 6e e0             ; movd xmm4, eax            ; sign_c = +1.0
-0069: b8 db 0f c9 3f          ; mov eax, 0x3fc90fdb       ; +pi/2
-006e: 66 0f 6e d0             ; movd xmm2, eax
-0072: 0f 2e ca                ; ucomiss xmm1, xmm2
-0075: 76 1b                   ; jbe chk_neg_half (0x92)
-0077: b8 db 0f 49 40          ; mov eax, 0x40490fdb       ; +pi
-007c: 66 0f 6e d8             ; movd xmm3, eax
-0080: f3 0f 5c d9             ; subss xmm3, xmm1          ; pi - x
-0084: 0f 28 cb                ; movaps xmm1, xmm3
-0087: b8 00 00 80 bf          ; mov eax, 0xbf800000       ; -1.0f
-008c: 66 0f 6e e0             ; movd xmm4, eax
-0090: eb 27                   ; jmp poly_eval (0xb9)
-0092: b8 db 0f c9 bf          ; chk_neg_half: mov eax, 0xbfc90fdb ; -pi/2
-0097: 66 0f 6e d0             ; movd xmm2, eax
-009b: 0f 2e ca                ; ucomiss xmm1, xmm2
-009e: 73 19                   ; jae poly_eval (0xb9)
-00a0: b8 db 0f 49 c0          ; mov eax, 0xc0490fdb       ; -pi
-00a5: 66 0f 6e d8             ; movd xmm3, eax
-00a9: f3 0f 5c d9             ; subss xmm3, xmm1          ; -pi - x
-00ad: 0f 28 cb                ; movaps xmm1, xmm3
-00b0: b8 00 00 80 bf          ; mov eax, 0xbf800000       ; -1.0f
-00b5: 66 0f 6e e0             ; movd xmm4, eax
-; poly_eval (0x0b9): x2 = x*x -> xmm2
-; sin = x*(1 + x2*(-1/6 + x2*(1/120 + x2*(-1/5040 + x2*1/362880)))) -> xmm3
-; cos = sign_c*(1 + x2*(-0.5 + x2*(1/24 + x2*(-1/720 + x2*1/40320)))) -> xmm4
-00b9: 0f 28 d1                ; movaps xmm2, xmm1
-00bc: f3 0f 59 d1             ; mulss xmm2, xmm1          ; x2
-00c0: b8 1d ef 38 36          ; mov eax, 0x3638ef1d       ; 2.7557319e-6
-00c5: 66 0f 6e d8             ; movd xmm3, eax
-00c9: f3 0f 59 da             ; mulss xmm3, xmm2
-00cd: b8 01 0d 50 b9          ; mov eax, 0xb9500d01       ; -1.984127e-4
-00d2: 66 0f 6e e8             ; movd xmm5, eax
-00d6: f3 0f 58 dd             ; addss xmm3, xmm5
-00da: f3 0f 59 da             ; mulss xmm3, xmm2
-00de: b8 89 88 08 3c          ; mov eax, 0x3c088889 (0.008333334)
-00e3: 66 0f 6e e8             ; movd xmm5, eax
-00e7: f3 0f 58 dd             ; addss xmm3, xmm5
-00eb: f3 0f 59 da             ; mulss xmm3, xmm2
-00ef: b8 ab aa 2a be          ; mov eax, 0xbe2aaaab (-0.16666667)
-00f4: 66 0f 6e e8             ; movd xmm5, eax
-00f8: f3 0f 58 dd             ; addss xmm3, xmm5
-00fc: f3 0f 59 da             ; mulss xmm3, xmm2
-0100: b8 00 00 80 3f          ; mov eax, 0x3f800000 (1.0)
-0105: 66 0f 6e e8             ; movd xmm5, eax
-0109: f3 0f 58 dd             ; addss xmm3, xmm5
-010d: f3 0f 59 d9             ; mulss xmm3, xmm1          ; s = xmm3
-; cos -> xmm6 then mul by sign_c (xmm4) -> xmm4
-0111: b8 01 0d d0 37          ; mov eax, 0x37d00d01       ; 2.4801587e-5
-0116: 66 0f 6e f0             ; movd xmm6, eax
-011a: f3 0f 59 f2             ; mulss xmm6, xmm2
-011e: b8 61 0b b6 ba          ; mov eax, 0xbab60b61       ; -0.0013888889
-0123: 66 0f 6e e8             ; movd xmm5, eax
-0127: f3 0f 58 f5             ; addss xmm6, xmm5
-012b: f3 0f 59 f2             ; mulss xmm6, xmm2
-012f: b8 ab aa 2a 3d          ; mov eax, 0x3d2aaaab (0.041666668)
-0134: 66 0f 6e e8             ; movd xmm5, eax
-0138: f3 0f 58 f5             ; addss xmm6, xmm5
-013c: f3 0f 59 f2             ; mulss xmm6, xmm2
-0140: b8 00 00 00 bf          ; mov eax, 0xbf000000 (-0.5)
-0145: 66 0f 6e e8             ; movd xmm5, eax
-0149: f3 0f 58 f5             ; addss xmm6, xmm5
-014d: f3 0f 59 f2             ; mulss xmm6, xmm2
-0151: b8 00 00 80 3f          ; mov eax, 0x3f800000 (1.0)
-0156: 66 0f 6e e8             ; movd xmm5, eax
-015a: f3 0f 58 f5             ; addss xmm6, xmm5
-015e: f3 0f 59 e6             ; mulss xmm4, xmm6          ; c = xmm4
-; Tessendorf complex evolution: h0r(xmm5), h0i(xmm6), h0mr(xmm7), h0mi(xmm8)
-0162: f3 42 0f 10 2c 0f       ; movss xmm5, [rdi+r9]
-0168: f3 42 0f 10 74 0f 04    ; movss xmm6, [rdi+r9+4]
-016f: f3 42 0f 10 7c 0f 08    ; movss xmm7, [rdi+r9+8]
-0176: f3 46 0f 10 44 0f 0c    ; movss xmm8, [rdi+r9+12]
-; h_re = (h0r*c - h0i*s) + (h0mr*c + h0mi*s) -> xmm9
-017d: 44 0f 28 cd             ; movaps xmm9, xmm5
-0181: f3 44 0f 59 cc          ; mulss xmm9, xmm4
-0186: 44 0f 28 d6             ; movaps xmm10, xmm6
-018a: f3 44 0f 59 d3          ; mulss xmm10, xmm3
-018f: f3 45 0f 5c ca          ; subss xmm9, xmm10
-0194: 44 0f 28 d7             ; movaps xmm10, xmm7
-0198: f3 44 0f 59 d4          ; mulss xmm10, xmm4
-019d: 45 0f 28 d8             ; movaps xmm11, xmm8
-01a1: f3 44 0f 59 db          ; mulss xmm11, xmm3
-01a6: f3 45 0f 58 d3          ; addss xmm10, xmm11
-01ab: f3 45 0f 58 ca          ; addss xmm9, xmm10         ; h_re = xmm9
-; h_im = (h0r*s + h0i*c) + (h0mi*c - h0mr*s) -> xmm10
-01b0: 44 0f 28 d5             ; movaps xmm10, xmm5
-01b4: f3 44 0f 59 d3          ; mulss xmm10, xmm3
-01b9: 44 0f 28 de             ; movaps xmm11, xmm6
-01bd: f3 44 0f 59 dc          ; mulss xmm11, xmm4
-01c2: f3 45 0f 58 d3          ; addss xmm10, xmm11
-01c7: 45 0f 28 d8             ; movaps xmm11, xmm8
-01cb: f3 44 0f 59 dc          ; mulss xmm11, xmm4
-01d0: 44 0f 28 e7             ; movaps xmm12, xmm7
-01d4: f3 44 0f 59 e3          ; mulss xmm12, xmm3
-01d9: f3 45 0f 5c dc          ; subss xmm11, xmm12
-01de: f3 45 0f 58 d3          ; addss xmm10, xmm11        ; h_im = xmm10
-; store h_re, h_im, choppy dx=(kxh*h_im, -kxh*h_re), dz=(kzh*h_im, -kzh*h_re), c, s
-01e3: f3 46 0f 11 0c 0a       ; movss [rdx+r9], xmm9
-01e9: f3 46 0f 11 54 0a 04    ; movss [rdx+r9+4], xmm10
-01f0: 0f 57 ed                ; xorps xmm5, xmm5          ; 0.0f
-01f3: f3 42 0f 10 74 0f 14    ; movss xmm6, [rdi+r9+20]   ; kxh
-01fa: 44 0f 28 de             ; movaps xmm11, xmm6
-01fe: f3 45 0f 59 da          ; mulss xmm11, xmm10        ; dx_re = kxh * h_im
-0203: f3 46 0f 11 5c 0a 08    ; movss [rdx+r9+8], xmm11
-020a: 44 0f 28 dd             ; movaps xmm11, xmm5
-020e: f3 44 0f 5c de          ; subss xmm11, xmm6         ; -kxh
-0213: f3 45 0f 59 d9          ; mulss xmm11, xmm9         ; dx_im = -kxh * h_re
-0218: f3 46 0f 11 5c 0a 0c    ; movss [rdx+r9+12], xmm11
-021f: f3 42 0f 10 74 0f 18    ; movss xmm6, [rdi+r9+24]   ; kzh
-0226: 44 0f 28 de             ; movaps xmm11, xmm6
-022a: f3 45 0f 59 da          ; mulss xmm11, xmm10        ; dz_re
-022f: f3 46 0f 11 5c 0a 10    ; movss [rdx+r9+16], xmm11
-0236: 44 0f 28 dd             ; movaps xmm11, xmm5
-023a: f3 44 0f 5c de          ; subss xmm11, xmm6         ; -kzh
-023f: f3 45 0f 59 d9          ; mulss xmm11, xmm9         ; dz_im
-0244: f3 46 0f 11 5c 0a 14    ; movss [rdx+r9+20], xmm11
-024b: f3 42 0f 11 64 0a 18    ; movss [rdx+r9+24], xmm4   ; c
-0252: f3 42 0f 11 5c 0a 1c    ; movss [rdx+r9+28], xmm3   ; s
-0259: 49 ff c0                ; inc r8
-025c: 49 39 f0                ; cmp r8, rsi
-025f: 0f 82 ab fd ff ff       ; jb loop (0x10)
-0265: 31 c0                   ; done: xor eax, eax
-0267: c3                      ; ret
+; phys/ocean_tessendorf_hkt@0.0.0 (x86_64)
+0000: 48 85 f6
+0003: 0f 84 5c 02 00 00
+0009: 66 0f 6e c1
+000d: 45 31 c0
+0010: 4d 89 c1
+0013: 49 c1 e1 05
+0017: f3 42 0f 10 4c 0f 10
+001e: f3 0f 59 c8
+0022: b8 83 f9 22 3e
+0027: 66 0f 6e d0
+002b: f3 0f 59 d1
+002f: b8 00 00 00 3f
+0034: 66 0f 6e d8
+0038: f3 0f 58 d3
+003c: f3 0f 2c c2
+0040: f3 0f 2a d8
+0044: 0f 2e da
+0047: 76 06
+0049: ff c8
+004b: f3 0f 2a d8
+004f: b8 db 0f c9 40
+0054: 66 0f 6e d0
+0058: f3 0f 59 d3
+005c: f3 0f 5c ca
+0060: b8 00 00 80 3f
+0065: 66 0f 6e e0
+0069: b8 db 0f c9 3f
+006e: 66 0f 6e d0
+0072: 0f 2e ca
+0075: 76 1b
+0077: b8 db 0f 49 40
+007c: 66 0f 6e d8
+0080: f3 0f 5c d9
+0084: 0f 28 cb
+0087: b8 00 00 80 bf
+008c: 66 0f 6e e0
+0090: eb 27
+0092: b8 db 0f c9 bf
+0097: 66 0f 6e d0
+009b: 0f 2e ca
+009e: 73 19
+00a0: b8 db 0f 49 c0
+00a5: 66 0f 6e d8
+00a9: f3 0f 5c d9
+00ad: 0f 28 cb
+00b0: b8 00 00 80 bf
+00b5: 66 0f 6e e0
+00b9: 0f 28 d1
+00bc: f3 0f 59 d1
+00c0: b8 1d ef 38 36
+00c5: 66 0f 6e d8
+00c9: f3 0f 59 da
+00cd: b8 01 0d 50 b9
+00d2: 66 0f 6e e8
+00d6: f3 0f 58 dd
+00da: f3 0f 59 da
+00de: b8 89 88 08 3c
+00e3: 66 0f 6e e8
+00e7: f3 0f 58 dd
+00eb: f3 0f 59 da
+00ef: b8 ab aa 2a be
+00f4: 66 0f 6e e8
+00f8: f3 0f 58 dd
+00fc: f3 0f 59 da
+0100: b8 00 00 80 3f
+0105: 66 0f 6e e8
+0109: f3 0f 58 dd
+010d: f3 0f 59 d9
+0111: b8 01 0d d0 37
+0116: 66 0f 6e f0
+011a: f3 0f 59 f2
+011e: b8 61 0b b6 ba
+0123: 66 0f 6e e8
+0127: f3 0f 58 f5
+012b: f3 0f 59 f2
+012f: b8 ab aa 2a 3d
+0134: 66 0f 6e e8
+0138: f3 0f 58 f5
+013c: f3 0f 59 f2
+0140: b8 00 00 00 bf
+0145: 66 0f 6e e8
+0149: f3 0f 58 f5
+014d: f3 0f 59 f2
+0151: b8 00 00 80 3f
+0156: 66 0f 6e e8
+015a: f3 0f 58 f5
+015e: f3 0f 59 e6
+0162: f3 42 0f 10 2c 0f
+0168: f3 42 0f 10 74 0f 04
+016f: f3 42 0f 10 7c 0f 08
+0176: f3 46 0f 10 44 0f 0c
+017d: 44 0f 28 cd
+0181: f3 44 0f 59 cc
+0186: 44 0f 28 d6
+018a: f3 44 0f 59 d3
+018f: f3 45 0f 5c ca
+0194: 44 0f 28 d7
+0198: f3 44 0f 59 d4
+019d: 45 0f 28 d8
+01a1: f3 44 0f 59 db
+01a6: f3 45 0f 5c d3
+01ab: f3 45 0f 58 ca
+01b0: 44 0f 28 d5
+01b4: f3 44 0f 59 d3
+01b9: 44 0f 28 de
+01bd: f3 44 0f 59 dc
+01c2: f3 45 0f 58 d3
+01c7: 45 0f 28 d8
+01cb: f3 44 0f 59 dc
+01d0: 44 0f 28 e7
+01d4: f3 44 0f 59 e3
+01d9: f3 45 0f 58 dc
+01de: f3 45 0f 5c d3
+01e3: f3 46 0f 11 0c 0a
+01e9: f3 46 0f 11 54 0a 04
+01f0: 0f 57 ed
+01f3: f3 42 0f 10 74 0f 14
+01fa: 44 0f 28 de
+01fe: f3 45 0f 59 da
+0203: f3 46 0f 11 5c 0a 08
+020a: 44 0f 28 dd
+020e: f3 44 0f 5c de
+0213: f3 45 0f 59 d9
+0218: f3 46 0f 11 5c 0a 0c
+021f: f3 42 0f 10 74 0f 18
+0226: 44 0f 28 de
+022a: f3 45 0f 59 da
+022f: f3 46 0f 11 5c 0a 10
+0236: 44 0f 28 dd
+023a: f3 44 0f 5c de
+023f: f3 45 0f 59 d9
+0244: f3 46 0f 11 5c 0a 14
+024b: f3 42 0f 11 64 0a 18
+0252: f3 42 0f 11 5c 0a 1c
+0259: 49 ff c0
+025c: 49 39 f0
+025f: 0f 82 ab fd ff ff
+0265: 31 c0
+0267: c3

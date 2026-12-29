@@ -14,7 +14,7 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:1d1f7b52d1aca9cd3b118f360c82e5d5d7ffb81770a5c9b0381aa81d3448d618",
+        "code_sha256": "sha256:1ca32d272b5a6ff2a19f523e2e334035f8f0ee0b375405d27a7f4f0de02d2207",
         "code_bytes": 616,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -162,11 +162,11 @@
       },
       "files": {
         "intent.md": "sha256:f52db4daa48a74dc99f62abd72e57b10b97fabd5f72fed56009456a628c1e040",
-        "tests/public.json": "sha256:688eacb76790f002c4e5d2c4fc4b0d5443f61ac8ad5513f008cd82de3637d18d",
-        "x86_64/code.hex": "sha256:07f1224803a61e6cbdc955a3e141cfb132d3a1a46f22cfe8a2aca122a5e9157d"
+        "tests/public.json": "sha256:879fbf32cce93b4140e4e3e93772d81281b9d716d08f1abcbe02a6ba4208486b",
+        "x86_64/code.hex": "sha256:dfa178e1dc03b29033e6ccc67d3f083027b4d3f6199d7531422019de6bace94e"
       },
-      "bundle_digest": "sha256:01d60f74f8492845b3901b1cffd2f569f17a3b714e18b2884f96b34496ad255e",
-      "tests_digest": "sha256:c5406c75eecf86779b1c6a1308d48e81e2837bde9c218352173204b8ecc04586"
+      "bundle_digest": "sha256:8390ffa48ddb4436479d3f696c105305c243be83a078dd70f4f875fb97cf588f",
+      "tests_digest": "sha256:32fe832f85af2f231972ad48ef3c266702fa6a74570bb5f602ca56ed5f900aa6"
     },
     "arm64": {
       "id": "phys-arm64/ocean_tessendorf_hkt",
@@ -177,7 +177,7 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:cb1ac28dd4523d487a574684f0f35d54e698869e9f413be39fd6f99bb027696b",
+        "code_sha256": "sha256:4d02b185ba1cc2810ed1d77a8fa8b3a3323f8f53acf382a4bf215b56a85798ee",
         "code_bytes": 500,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -356,12 +356,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:d5c3e58ea0d0db9633e289b76ded41050765cd014270c18e40f9aa2a7eb6af6e",
+        "arm64/code.hex": "sha256:1141bd988394cbd8a7a49eff10e5887f9853bab9216e08d2b157f3468a13e4ce",
         "intent.md": "sha256:f52db4daa48a74dc99f62abd72e57b10b97fabd5f72fed56009456a628c1e040",
-        "tests/public.json": "sha256:688eacb76790f002c4e5d2c4fc4b0d5443f61ac8ad5513f008cd82de3637d18d"
+        "tests/public.json": "sha256:879fbf32cce93b4140e4e3e93772d81281b9d716d08f1abcbe02a6ba4208486b"
       },
-      "bundle_digest": "sha256:8501a878669bef8295268351169785a649997cc3a2a15b0fe07afae5fef9491c",
-      "tests_digest": "sha256:c5406c75eecf86779b1c6a1308d48e81e2837bde9c218352173204b8ecc04586"
+      "bundle_digest": "sha256:f9f2bc260c60e0e82165f807f4176988218d5bc66adf867198dc4c30242b083d",
+      "tests_digest": "sha256:32fe832f85af2f231972ad48ef3c266702fa6a74570bb5f602ca56ed5f900aa6"
     },
     "wasm32": {
       "id": "phys-wasm/ocean_tessendorf_hkt",
@@ -373,7 +373,7 @@
         "isa_profile": "zerolang-wasm32-browser-v1",
         "verification_mode": "self_verified",
         "worker_only": false,
-        "code_sha256": "sha256:2c7fe7563fca10240d5f3094c93e74ff4a0166e20138d7c4c514a99982880e09",
+        "code_sha256": "sha256:53a8f7ff2274a9254783808cae7beb033f0ac7372d9626388b097d698f0ea193",
         "code_bytes": 589,
         "export": "ocean_tessendorf_hkt",
         "abi": {
@@ -420,11 +420,11 @@
       },
       "files": {
         "intent.md": "sha256:f52db4daa48a74dc99f62abd72e57b10b97fabd5f72fed56009456a628c1e040",
-        "wasm32/code.hex": "sha256:9bcc6732993b09c1c1d78791add75529feaefbbabbcc6b1a4887f33578cb9c4f",
-        "wasm32/tests/public.json": "sha256:dea290533a04be0210efc3d61550363ca1191cb8a06c2acda0ac4700f468258a"
+        "wasm32/code.hex": "sha256:17b77cfe312553390cece7d2eabe53e72af2a54a9b39b8ff4702deb9feb041a9",
+        "wasm32/tests/public.json": "sha256:e82be3249a88e944cb9d9ca8af72f57503501cbdc4312190e7cdde6bbb20475e"
       },
-      "bundle_digest": "sha256:13e8f5c4652ae4466371eb393c3adb21f9013f690f4cc560f62f015a5f9eb459",
-      "tests_digest": "sha256:80e8839cd2fffe30fb6ec9ab9091011dd628d591b0d5330051b51a44c0a8109c"
+      "bundle_digest": "sha256:34c48fe1e203e622bfb4a22ea5aa0075b1c0603599e1ec415c69d8193f3e6081",
+      "tests_digest": "sha256:e2eda7d55d720eccc32f30f66611f6a4bc93afb02eea38af8c92a70c142f6c50"
     }
   }
 }

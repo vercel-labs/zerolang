@@ -1,55 +1,55 @@
-; word-order: le32
-0000: d2800005 ; mov x5, #0             ; written = 0
-0004: f100083f ; cmp x1, #2
-0008: 54000643 ; b.lo done (0xd0)
-000c: d2800004 ; mov x4, #0             ; i = 0
-0010: aa0303e9 ; mov x9, x3             ; rem_out = max_pairs
-0014: aa0103ec ; mov x12, x1            ; orig_count = count
-0018: b40005c1 ; outer: cbz x1, done (0xd0)
-001c: bd401000 ; ldr s0, [x0, #16]      ; maxx_i
-0020: bd400401 ; ldr s1, [x0, #4]       ; miny_i
-0024: bd401402 ; ldr s2, [x0, #20]      ; maxy_i
-0028: bd400803 ; ldr s3, [x0, #8]       ; minz_i
-002c: bd401804 ; ldr s4, [x0, #24]      ; maxz_i
-0030: aa0003ea ; mov x10, x0            ; save outer ptr
-0034: aa0103eb ; mov x11, x1            ; save outer rem
-0038: 91008000 ; add x0, x0, #32        ; ptr_j = ptr_i + 32
-003c: d1000421 ; sub x1, x1, #1         ; rem_j = rem_i - 1
-0040: 91000488 ; add x8, x4, #1         ; j = i + 1
-0044: b4000381 ; cbz x1, next_outer (0xb4)
-0048: bd400005 ; inner: ldr s5, [x0, #0] ; minx_j
-004c: 1e2020a0 ; fcmp s5, s0
-0050: 5400032c ; b.gt next_outer (0xb4) ; SAP X early exit
-0054: bd400405 ; ldr s5, [x0, #4]       ; miny_j
-0058: 1e2220a0 ; fcmp s5, s2
-005c: 5400024c ; b.gt next_inner (0xa4)
-0060: bd401405 ; ldr s5, [x0, #20]      ; maxy_j
-0064: 1e252020 ; fcmp s1, s5
-0068: 540001ec ; b.gt next_inner (0xa4)
-006c: bd400805 ; ldr s5, [x0, #8]       ; minz_j
-0070: 1e2420a0 ; fcmp s5, s4
-0074: 5400018c ; b.gt next_inner (0xa4)
-0078: bd401805 ; ldr s5, [x0, #24]      ; maxz_j
-007c: 1e252060 ; fcmp s3, s5
-0080: 5400012c ; b.gt next_inner (0xa4)
-0084: b4000109 ; cbz x9, next_inner (0xa4)
-0088: eb0300bf ; cmp x5, x3
-008c: 540000c2 ; b.hs next_inner (0xa4)
-0090: b9000044 ; str w4, [x2, #0]
-0094: b9000448 ; str w8, [x2, #4]
-0098: 91002042 ; add x2, x2, #8
-009c: d1000529 ; sub x9, x9, #1
-00a0: 910004a5 ; add x5, x5, #1
-00a4: 91008000 ; next_inner: add x0, x0, #32
-00a8: 91000508 ; add x8, x8, #1
-00ac: d1000421 ; sub x1, x1, #1
-00b0: b5fffcc1 ; cbnz x1, inner (0x48)
-00b4: aa0a03e0 ; next_outer: mov x0, x10 ; restore outer ptr
-00b8: aa0b03e1 ; mov x1, x11            ; restore outer rem
-00bc: 91008000 ; add x0, x0, #32
-00c0: 91000484 ; add x4, x4, #1
-00c4: d1000421 ; sub x1, x1, #1
-00c8: eb0c009f ; cmp x4, x12
-00cc: 54fffa63 ; b.lo outer (0x18)
-00d0: aa0503e0 ; done: mov x0, x5
-00d4: d65f03c0 ; ret
+; phys/sap_aabb3d_pairs@0.0.0 (arm64)
+0000: 05 00 80 d2
+0004: 3f 08 00 f1
+0008: 43 06 00 54
+000c: 04 00 80 d2
+0010: e9 03 03 aa
+0014: ec 03 01 aa
+0018: c1 05 00 b4
+001c: 00 10 40 bd
+0020: 01 04 40 bd
+0024: 02 14 40 bd
+0028: 03 08 40 bd
+002c: 04 18 40 bd
+0030: ea 03 00 aa
+0034: eb 03 01 aa
+0038: 00 80 00 91
+003c: 21 04 00 d1
+0040: 88 04 00 91
+0044: 81 03 00 b4
+0048: 05 00 40 bd
+004c: a0 20 20 1e
+0050: 2c 03 00 54
+0054: 05 04 40 bd
+0058: a0 20 22 1e
+005c: 4c 02 00 54
+0060: 05 14 40 bd
+0064: 20 20 25 1e
+0068: ec 01 00 54
+006c: 05 08 40 bd
+0070: a0 20 24 1e
+0074: 8c 01 00 54
+0078: 05 18 40 bd
+007c: 60 20 25 1e
+0080: 2c 01 00 54
+0084: 09 01 00 b4
+0088: bf 00 03 eb
+008c: c2 00 00 54
+0090: 44 00 00 b9
+0094: 48 04 00 b9
+0098: 42 20 00 91
+009c: 29 05 00 d1
+00a0: a5 04 00 91
+00a4: 00 80 00 91
+00a8: 08 05 00 91
+00ac: 21 04 00 d1
+00b0: c1 fc ff b5
+00b4: e0 03 0a aa
+00b8: e1 03 0b aa
+00bc: 00 80 00 91
+00c0: 84 04 00 91
+00c4: 21 04 00 d1
+00c8: 9f 00 0c eb
+00cc: 63 fa ff 54
+00d0: e0 03 05 aa
+00d4: c0 03 5f d6

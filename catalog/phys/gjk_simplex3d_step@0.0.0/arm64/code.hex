@@ -1,259 +1,236 @@
-; word-order: le32
-; x0 = simplex (64B), x1 = out_dir (16B)
-0000: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-0004: bd400001 ; ldr s1, [x0, #0]       ; Ax
-0008: bd400402 ; ldr s2, [x0, #4]       ; Ay
-000c: bd400803 ; ldr s3, [x0, #8]       ; Az
-0010: 1e213804 ; fsub s4, s0, s1        ; AOx = -Ax
-0014: 1e223805 ; fsub s5, s0, s2        ; AOy = -Ay
-0018: 1e233806 ; fsub s6, s0, s3        ; AOz = -Az
-001c: bd401010 ; ldr s16, [x0, #16]     ; Bx
-0020: 1e213a10 ; fsub s16, s16, s1      ; ABx
-0024: bd401411 ; ldr s17, [x0, #20]     ; By
-0028: 1e223a31 ; fsub s17, s17, s2      ; ABy
-002c: bd401812 ; ldr s18, [x0, #24]     ; Bz
-0030: 1e233a52 ; fsub s18, s18, s3      ; ABz
-0034: b9400c02 ; ldr w2, [x0, #12]      ; count
-0038: 7100085f ; cmp w2, #2
-003c: 54000121 ; b.ne load_ac (0x60)
-; --- segment (count == 2) ---
-0040: 1e240a07 ; fmul s7, s16, s4
-0044: 1e250a33 ; fmul s19, s17, s5
-0048: 1e3328e7 ; fadd s7, s7, s19
-004c: 1e260a53 ; fmul s19, s18, s6
-0050: 1e3328e7 ; fadd s7, s7, s19       ; d = dot(AB, AO)
-0054: 1e2020e8 ; fcmp s7, #0.0
-0058: 5400176c ; b.gt emit_edge (0x344)
-005c: 140000c9 ; b emit_point_a (0x380)
-; --- load_ac (0x60): C & AC = C - A -> s19,s20,s21 ---
-0060: bd402013 ; ldr s19, [x0, #32]     ; Cx
-0064: 1e213a73 ; fsub s19, s19, s1      ; ACx
-0068: bd402414 ; ldr s20, [x0, #36]     ; Cy
-006c: 1e223a94 ; fsub s20, s20, s2      ; ACy
-0070: bd402815 ; ldr s21, [x0, #40]     ; Cz
-0074: 1e233ab5 ; fsub s21, s21, s3      ; ACz
-; N = AB x AC -> s22, s23, s24
-0078: 1e350a36 ; fmul s22, s17, s21
-007c: 1e340a59 ; fmul s25, s18, s20
-0080: 1e393ad6 ; fsub s22, s22, s25     ; Nx
-0084: 1e330a57 ; fmul s23, s18, s19
-0088: 1e350a19 ; fmul s25, s16, s21
-008c: 1e393af7 ; fsub s23, s23, s25     ; Ny
-0090: 1e340a18 ; fmul s24, s16, s20
-0094: 1e330a39 ; fmul s25, s17, s19
-0098: 1e393b18 ; fsub s24, s24, s25     ; Nz
-009c: 71000c5f ; cmp w2, #3
-00a0: 54000aa1 ; b.ne tetra (0x1f4)
-; --- triangle (count == 3) ---
-; eAC = N x AC -> s25,s26,s27; check dot(eAC, AO) > 0
-00a4: 1e350af9 ; fmul s25, s23, s21
-00a8: 1e340b1c ; fmul s28, s24, s20
-00ac: 1e3c3b39 ; fsub s25, s25, s28
-00b0: 1e330b1a ; fmul s26, s24, s19
-00b4: 1e350adc ; fmul s28, s22, s21
-00b8: 1e3c3b5a ; fsub s26, s26, s28
-00bc: 1e340adb ; fmul s27, s22, s20
-00c0: 1e330afc ; fmul s28, s23, s19
-00c4: 1e3c3b7b ; fsub s27, s27, s28
-00c8: 1e240b39 ; fmul s25, s25, s4
-00cc: 1e250b5a ; fmul s26, s26, s5
-00d0: 1e3a2b39 ; fadd s25, s25, s26
-00d4: 1e260b7b ; fmul s27, s27, s6
-00d8: 1e3b2b39 ; fadd s25, s25, s27
-00dc: 1e202328 ; fcmp s25, #0.0
-00e0: 5400028d ; b.le tri_check_ab (0x130)
-; dot(AC, AO) > 0 ? reduce [A, C] : [A]
-00e4: 1e240a67 ; fmul s7, s19, s4
-00e8: 1e250a99 ; fmul s25, s20, s5
-00ec: 1e3928e7 ; fadd s7, s7, s25
-00f0: 1e260ab9 ; fmul s25, s21, s6
-00f4: 1e3928e7 ; fadd s7, s7, s25
-00f8: 1e2020e8 ; fcmp s7, #0.0
-00fc: 5400142d ; b.le emit_point_a (0x380)
-; copy C -> B, count = 2, U = AC -> emit_edge
-0100: bd402019 ; ldr s25, [x0, #32]
-0104: bd001019 ; str s25, [x0, #16]
-0108: bd402419 ; ldr s25, [x0, #36]
-010c: bd001419 ; str s25, [x0, #20]
-0110: bd402819 ; ldr s25, [x0, #40]
-0114: bd001819 ; str s25, [x0, #24]
-0118: 52800043 ; mov w3, #2
-011c: b9000c03 ; str w3, [x0, #12]
-0120: 1e204270 ; fmov s16, s19
-0124: 1e204291 ; fmov s17, s20
-0128: 1e2042b2 ; fmov s18, s21
-012c: 14000086 ; b emit_edge (0x344)
-; --- tri_check_ab (0x130) ---
-; eAB = AB x N -> s25,s26,s27; check dot(eAB, AO) > 0
-0130: 1e380a39 ; fmul s25, s17, s24
-0134: 1e370a5c ; fmul s28, s18, s23
-0138: 1e3c3b39 ; fsub s25, s25, s28
-013c: 1e360a5a ; fmul s26, s18, s22
-0140: 1e380a1c ; fmul s28, s16, s24
-0144: 1e3c3b5a ; fsub s26, s26, s28
-0148: 1e370a1b ; fmul s27, s16, s23
-014c: 1e360a3c ; fmul s28, s17, s22
-0150: 1e3c3b7b ; fsub s27, s27, s28
-0154: 1e240b39 ; fmul s25, s25, s4
-0158: 1e250b5a ; fmul s26, s26, s5
-015c: 1e3a2b39 ; fadd s25, s25, s26
-0160: 1e260b7b ; fmul s27, s27, s6
-0164: 1e3b2b39 ; fadd s25, s25, s27
-0168: 1e202328 ; fcmp s25, #0.0
-016c: 5400016d ; b.le tri_face (0x198)
-; dot(AB, AO) > 0 ? count=2, emit_edge : emit_point_a
-0170: 1e240a07 ; fmul s7, s16, s4
-0174: 1e250a39 ; fmul s25, s17, s5
-0178: 1e3928e7 ; fadd s7, s7, s25
-017c: 1e260a59 ; fmul s25, s18, s6
-0180: 1e3928e7 ; fadd s7, s7, s25
-0184: 1e2020e8 ; fcmp s7, #0.0
-0188: 54000fcd ; b.le emit_point_a (0x380)
-018c: 52800043 ; mov w3, #2
-0190: b9000c03 ; str w3, [x0, #12]
-0194: 1400006c ; b emit_edge (0x344)
-; --- tri_face (0x198): check dot(N, AO) > 0 ---
-0198: 1e240ad9 ; fmul s25, s22, s4
-019c: 1e250afa ; fmul s26, s23, s5
-01a0: 1e3a2b39 ; fadd s25, s25, s26
-01a4: 1e260b1b ; fmul s27, s24, s6
-01a8: 1e3b2b39 ; fadd s25, s25, s27
-01ac: 1e202328 ; fcmp s25, #0.0
-01b0: 54000f2c ; b.gt emit_n (0x394)
-; swap B <-> C, N = -N, emit_n
-01b4: bd401019 ; ldr s25, [x0, #16]
-01b8: bd40201a ; ldr s26, [x0, #32]
-01bc: bd00101a ; str s26, [x0, #16]
-01c0: bd002019 ; str s25, [x0, #32]
-01c4: bd401419 ; ldr s25, [x0, #20]
-01c8: bd40241a ; ldr s26, [x0, #36]
-01cc: bd00141a ; str s26, [x0, #20]
-01d0: bd002419 ; str s25, [x0, #36]
-01d4: bd401819 ; ldr s25, [x0, #24]
-01d8: bd40281a ; ldr s26, [x0, #40]
-01dc: bd00181a ; str s26, [x0, #24]
-01e0: bd002819 ; str s25, [x0, #40]
-01e4: 1e363816 ; fsub s22, s0, s22
-01e8: 1e373817 ; fsub s23, s0, s23
-01ec: 1e383818 ; fsub s24, s0, s24
-01f0: 14000069 ; b emit_n (0x394)
-; --- tetra (0x1f4): count == 4 ---
-; Face 1: N1 = N (AB x AC) already in s22,s23,s24!
-01f4: 1e240ad9 ; fmul s25, s22, s4
-01f8: 1e250afa ; fmul s26, s23, s5
-01fc: 1e3a2b39 ; fadd s25, s25, s26
-0200: 1e260b1b ; fmul s27, s24, s6
-0204: 1e3b2b39 ; fadd s25, s25, s27
-0208: 1e202328 ; fcmp s25, #0.0
-020c: 5400008d ; b.le tetra_f2 (0x21c)
-0210: 52800063 ; mov w3, #3
-0214: b9000c03 ; str w3, [x0, #12]
-0218: 1400005f ; b emit_n (0x394)
-; --- tetra_f2 (0x21c): AD = D - A -> s25,s26,s27; N2 = AC x AD -> s22,s23,s24 ---
-021c: bd403019 ; ldr s25, [x0, #48]     ; Dx
-0220: 1e213b39 ; fsub s25, s25, s1      ; ADx
-0224: bd40341a ; ldr s26, [x0, #52]     ; Dy
-0228: 1e223b5a ; fsub s26, s26, s2      ; ADy
-022c: bd40381b ; ldr s27, [x0, #56]     ; Dz
-0230: 1e233b7b ; fsub s27, s27, s3      ; ADz
-0234: 1e3b0a96 ; fmul s22, s20, s27     ; ACy*ADz
-0238: 1e3a0abc ; fmul s28, s21, s26     ; ACz*ADy
-023c: 1e3c3ad6 ; fsub s22, s22, s28
-0240: 1e390ab7 ; fmul s23, s21, s25     ; ACz*ADx
-0244: 1e3b0a7c ; fmul s28, s19, s27     ; ACx*ADz
-0248: 1e3c3af7 ; fsub s23, s23, s28
-024c: 1e3a0a78 ; fmul s24, s19, s26     ; ACx*ADy
-0250: 1e390a9c ; fmul s28, s20, s25     ; ACy*ADx
-0254: 1e3c3b18 ; fsub s24, s24, s28
-0258: 1e240adc ; fmul s28, s22, s4
-025c: 1e250afd ; fmul s29, s23, s5
-0260: 1e3d2b9c ; fadd s28, s28, s29
-0264: 1e260b1d ; fmul s29, s24, s6
-0268: 1e3d2b9c ; fadd s28, s28, s29
-026c: 1e202388 ; fcmp s28, #0.0
-0270: 5400020d ; b.le tetra_f3 (0x2b0)
-; [A, C, D]: B <- C, C <- D, count = 3
-0274: bd40201c ; ldr s28, [x0, #32]
-0278: bd00101c ; str s28, [x0, #16]
-027c: bd40241c ; ldr s28, [x0, #36]
-0280: bd00141c ; str s28, [x0, #20]
-0284: bd40281c ; ldr s28, [x0, #40]
-0288: bd00181c ; str s28, [x0, #24]
-028c: bd40301c ; ldr s28, [x0, #48]
-0290: bd00201c ; str s28, [x0, #32]
-0294: bd40341c ; ldr s28, [x0, #52]
-0298: bd00241c ; str s28, [x0, #36]
-029c: bd40381c ; ldr s28, [x0, #56]
-02a0: bd00281c ; str s28, [x0, #40]
-02a4: 52800063 ; mov w3, #3
-02a8: b9000c03 ; str w3, [x0, #12]
-02ac: 1400003a ; b emit_n (0x394)
-; --- tetra_f3 (0x2b0): N3 = AD x AB -> s22,s23,s24 ---
-02b0: 1e320b56 ; fmul s22, s26, s18     ; ADy*ABz
-02b4: 1e310b7c ; fmul s28, s27, s17     ; ADz*ABy
-02b8: 1e3c3ad6 ; fsub s22, s22, s28
-02bc: 1e300b77 ; fmul s23, s27, s16     ; ADz*ABx
-02c0: 1e320b3c ; fmul s28, s25, s18     ; ADx*ABz
-02c4: 1e3c3af7 ; fsub s23, s23, s28
-02c8: 1e310b38 ; fmul s24, s25, s17     ; ADx*ABy
-02cc: 1e300b5c ; fmul s28, s26, s16     ; ADy*ABx
-02d0: 1e3c3b18 ; fsub s24, s24, s28
-02d4: 1e240adc ; fmul s28, s22, s4
-02d8: 1e250afd ; fmul s29, s23, s5
-02dc: 1e3d2b9c ; fadd s28, s28, s29
-02e0: 1e260b1d ; fmul s29, s24, s6
-02e4: 1e3d2b9c ; fadd s28, s28, s29
-02e8: 1e202388 ; fcmp s28, #0.0
-02ec: 5400020d ; b.le emit_hit (0x32c)
-; [A, D, B]: C <- B, B <- D, count = 3
-02f0: bd40101c ; ldr s28, [x0, #16]
-02f4: bd00201c ; str s28, [x0, #32]
-02f8: bd40141c ; ldr s28, [x0, #20]
-02fc: bd00241c ; str s28, [x0, #36]
-0300: bd40181c ; ldr s28, [x0, #24]
-0304: bd00281c ; str s28, [x0, #40]
-0308: bd40301c ; ldr s28, [x0, #48]
-030c: bd00101c ; str s28, [x0, #16]
-0310: bd40341c ; ldr s28, [x0, #52]
-0314: bd00141c ; str s28, [x0, #20]
-0318: bd40381c ; ldr s28, [x0, #56]
-031c: bd00181c ; str s28, [x0, #24]
-0320: 52800063 ; mov w3, #3
-0324: b9000c03 ; str w3, [x0, #12]
-0328: 1400001b ; b emit_n (0x394)
-; --- emit_hit (0x32c) ---
-032c: bd000020 ; str s0, [x1, #0]
-0330: bd000420 ; str s0, [x1, #4]
-0334: bd000820 ; str s0, [x1, #8]
-0338: bd000c20 ; str s0, [x1, #12]
-033c: d2800020 ; mov x0, #1             ; collision!
-0340: d65f03c0 ; ret
-; --- emit_edge (0x344): U=(s16,s17,s18), d=s7 -> dir = AO*(U.U) - U*d ---
-0344: 1e300a19 ; fmul s25, s16, s16
-0348: 1e310a3a ; fmul s26, s17, s17
-034c: 1e3a2b39 ; fadd s25, s25, s26
-0350: 1e320a5a ; fmul s26, s18, s18
-0354: 1e3a2b39 ; fadd s25, s25, s26     ; uu
-0358: 1e390896 ; fmul s22, s4, s25      ; AOx*uu
-035c: 1e270a1a ; fmul s26, s16, s7      ; Ux*d
-0360: 1e3a3ad6 ; fsub s22, s22, s26
-0364: 1e3908b7 ; fmul s23, s5, s25      ; AOy*uu
-0368: 1e270a3a ; fmul s26, s17, s7      ; Uy*d
-036c: 1e3a3af7 ; fsub s23, s23, s26
-0370: 1e3908d8 ; fmul s24, s6, s25      ; AOz*uu
-0374: 1e270a5a ; fmul s26, s18, s7      ; Uz*d
-0378: 1e3a3b18 ; fsub s24, s24, s26
-037c: 14000006 ; b emit_n (0x394)
-; --- emit_point_a (0x380) ---
-0380: 52800023 ; mov w3, #1
-0384: b9000c03 ; str w3, [x0, #12]
-0388: 1e204096 ; fmov s22, s4
-038c: 1e2040b7 ; fmov s23, s5
-0390: 1e2040d8 ; fmov s24, s6
-; --- emit_n (0x394) ---
-0394: bd000036 ; str s22, [x1, #0]
-0398: bd000437 ; str s23, [x1, #4]
-039c: bd000838 ; str s24, [x1, #8]
-03a0: bd000c20 ; str s0, [x1, #12]
-03a4: d2800000 ; mov x0, #0
-03a8: d65f03c0 ; ret
+; phys/gjk_simplex3d_step@0.0.0 (arm64)
+0000: e0 03 27 1e
+0004: 01 00 40 bd
+0008: 02 04 40 bd
+000c: 03 08 40 bd
+0010: 04 38 21 1e
+0014: 05 38 22 1e
+0018: 06 38 23 1e
+001c: 10 10 40 bd
+0020: 10 3a 21 1e
+0024: 11 14 40 bd
+0028: 31 3a 22 1e
+002c: 12 18 40 bd
+0030: 52 3a 23 1e
+0034: 02 0c 40 b9
+0038: 5f 08 00 71
+003c: 21 01 00 54
+0040: 07 0a 24 1e
+0044: 33 0a 25 1e
+0048: e7 28 33 1e
+004c: 53 0a 26 1e
+0050: e7 28 33 1e
+0054: e8 20 20 1e
+0058: 6c 17 00 54
+005c: c9 00 00 14
+0060: 13 20 40 bd
+0064: 73 3a 21 1e
+0068: 14 24 40 bd
+006c: 94 3a 22 1e
+0070: 15 28 40 bd
+0074: b5 3a 23 1e
+0078: 36 0a 35 1e
+007c: 59 0a 34 1e
+0080: d6 3a 39 1e
+0084: 57 0a 33 1e
+0088: 19 0a 35 1e
+008c: f7 3a 39 1e
+0090: 18 0a 34 1e
+0094: 39 0a 33 1e
+0098: 18 3b 39 1e
+009c: 5f 0c 00 71
+00a0: a1 0a 00 54
+00a4: f9 0a 35 1e
+00a8: 1c 0b 34 1e
+00ac: 39 3b 3c 1e
+00b0: 1a 0b 33 1e
+00b4: dc 0a 35 1e
+00b8: 5a 3b 3c 1e
+00bc: db 0a 34 1e
+00c0: fc 0a 33 1e
+00c4: 7b 3b 3c 1e
+00c8: 39 0b 24 1e
+00cc: 5a 0b 25 1e
+00d0: 39 2b 3a 1e
+00d4: 7b 0b 26 1e
+00d8: 39 2b 3b 1e
+00dc: 28 23 20 1e
+00e0: 8d 02 00 54
+00e4: 67 0a 24 1e
+00e8: 99 0a 25 1e
+00ec: e7 28 39 1e
+00f0: b9 0a 26 1e
+00f4: e7 28 39 1e
+00f8: e8 20 20 1e
+00fc: ad 03 00 54
+0100: 19 20 40 bd
+0104: 19 10 00 bd
+0108: 19 24 40 bd
+010c: 19 14 00 bd
+0110: 19 28 40 bd
+0114: 19 18 00 bd
+0118: 43 00 80 52
+011c: 03 0c 00 b9
+0120: 70 42 20 1e
+0124: 91 42 20 1e
+0128: b2 42 20 1e
+012c: 86 00 00 14
+0130: 39 0a 38 1e
+0134: 5c 0a 37 1e
+0138: 39 3b 3c 1e
+013c: 5a 0a 36 1e
+0140: 1c 0a 38 1e
+0144: 5a 3b 3c 1e
+0148: 1b 0a 37 1e
+014c: 3c 0a 36 1e
+0150: 7b 3b 3c 1e
+0154: 39 0b 24 1e
+0158: 5a 0b 25 1e
+015c: 39 2b 3a 1e
+0160: 7b 0b 26 1e
+0164: 39 2b 3b 1e
+0168: 28 23 20 1e
+016c: 6d 01 00 54
+0170: 07 0a 24 1e
+0174: 39 0a 25 1e
+0178: e7 28 39 1e
+017c: 59 0a 26 1e
+0180: e7 28 39 1e
+0184: e8 20 20 1e
+0188: cd 0f 00 54
+018c: 43 00 80 52
+0190: 03 0c 00 b9
+0194: 6c 00 00 14
+0198: d9 0a 24 1e
+019c: fa 0a 25 1e
+01a0: 39 2b 3a 1e
+01a4: 1b 0b 26 1e
+01a8: 39 2b 3b 1e
+01ac: 28 23 20 1e
+01b0: 2c 0f 00 54
+01b4: 19 10 40 bd
+01b8: 1a 20 40 bd
+01bc: 1a 10 00 bd
+01c0: 19 20 00 bd
+01c4: 19 14 40 bd
+01c8: 1a 24 40 bd
+01cc: 1a 14 00 bd
+01d0: 19 24 00 bd
+01d4: 19 18 40 bd
+01d8: 1a 28 40 bd
+01dc: 1a 18 00 bd
+01e0: 19 28 00 bd
+01e4: 16 38 36 1e
+01e8: 17 38 37 1e
+01ec: 18 38 38 1e
+01f0: 69 00 00 14
+01f4: d9 0a 24 1e
+01f8: fa 0a 25 1e
+01fc: 39 2b 3a 1e
+0200: 1b 0b 26 1e
+0204: 39 2b 3b 1e
+0208: 28 23 20 1e
+020c: 8d 00 00 54
+0210: 63 00 80 52
+0214: 03 0c 00 b9
+0218: 5f 00 00 14
+021c: 19 30 40 bd
+0220: 39 3b 21 1e
+0224: 1a 34 40 bd
+0228: 5a 3b 22 1e
+022c: 1b 38 40 bd
+0230: 7b 3b 23 1e
+0234: 96 0a 3b 1e
+0238: bc 0a 3a 1e
+023c: d6 3a 3c 1e
+0240: b7 0a 39 1e
+0244: 7c 0a 3b 1e
+0248: f7 3a 3c 1e
+024c: 78 0a 3a 1e
+0250: 9c 0a 39 1e
+0254: 18 3b 3c 1e
+0258: dc 0a 24 1e
+025c: fd 0a 25 1e
+0260: 9c 2b 3d 1e
+0264: 1d 0b 26 1e
+0268: 9c 2b 3d 1e
+026c: 88 23 20 1e
+0270: 0d 02 00 54
+0274: 1c 20 40 bd
+0278: 1c 10 00 bd
+027c: 1c 24 40 bd
+0280: 1c 14 00 bd
+0284: 1c 28 40 bd
+0288: 1c 18 00 bd
+028c: 1c 30 40 bd
+0290: 1c 20 00 bd
+0294: 1c 34 40 bd
+0298: 1c 24 00 bd
+029c: 1c 38 40 bd
+02a0: 1c 28 00 bd
+02a4: 63 00 80 52
+02a8: 03 0c 00 b9
+02ac: 3a 00 00 14
+02b0: 56 0b 32 1e
+02b4: 7c 0b 31 1e
+02b8: d6 3a 3c 1e
+02bc: 77 0b 30 1e
+02c0: 3c 0b 32 1e
+02c4: f7 3a 3c 1e
+02c8: 38 0b 31 1e
+02cc: 5c 0b 30 1e
+02d0: 18 3b 3c 1e
+02d4: dc 0a 24 1e
+02d8: fd 0a 25 1e
+02dc: 9c 2b 3d 1e
+02e0: 1d 0b 26 1e
+02e4: 9c 2b 3d 1e
+02e8: 88 23 20 1e
+02ec: 0d 02 00 54
+02f0: 1c 10 40 bd
+02f4: 1c 20 00 bd
+02f8: 1c 14 40 bd
+02fc: 1c 24 00 bd
+0300: 1c 18 40 bd
+0304: 1c 28 00 bd
+0308: 1c 30 40 bd
+030c: 1c 10 00 bd
+0310: 1c 34 40 bd
+0314: 1c 14 00 bd
+0318: 1c 38 40 bd
+031c: 1c 18 00 bd
+0320: 63 00 80 52
+0324: 03 0c 00 b9
+0328: 1b 00 00 14
+032c: 20 00 00 bd
+0330: 20 04 00 bd
+0334: 20 08 00 bd
+0338: 20 0c 00 bd
+033c: 20 00 80 d2
+0340: c0 03 5f d6
+0344: 19 0a 30 1e
+0348: 3a 0a 31 1e
+034c: 39 2b 3a 1e
+0350: 5a 0a 32 1e
+0354: 39 2b 3a 1e
+0358: 96 08 39 1e
+035c: 1a 0a 27 1e
+0360: d6 3a 3a 1e
+0364: b7 08 39 1e
+0368: 3a 0a 27 1e
+036c: f7 3a 3a 1e
+0370: d8 08 39 1e
+0374: 5a 0a 27 1e
+0378: 18 3b 3a 1e
+037c: 06 00 00 14
+0380: 23 00 80 52
+0384: 03 0c 00 b9
+0388: 96 40 20 1e
+038c: b7 40 20 1e
+0390: d8 40 20 1e
+0394: 36 00 00 bd
+0398: 37 04 00 bd
+039c: 38 08 00 bd
+03a0: 20 0c 00 bd
+03a4: 00 00 80 d2
+03a8: c0 03 5f d6

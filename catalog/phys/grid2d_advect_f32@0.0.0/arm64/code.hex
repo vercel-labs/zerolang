@@ -1,102 +1,89 @@
-; word-order: le32
-; x0=src(cells*4), x1=vel(cells*8), x2=dst(cells*4), x3=cells(0..1024), x4=cfg(16B: w,h,dt,pad)
-0000: b4000ac3 ; cbz x3, done (0x158)
-0004: b9400085 ; ldr w5, [x4, #0]       ; w
-0008: 34000a85 ; cbz w5, done
-000c: b9400486 ; ldr w6, [x4, #4]       ; h
-0010: 34000a46 ; cbz w6, done
-0014: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-0018: bd400881 ; ldr s1, [x4, #8]       ; dt
-001c: 510004a7 ; sub w7, w5, #1         ; w - 1
-0020: 1e2200e2 ; scvtf s2, w7           ; max_x
-0024: 510004c8 ; sub w8, w6, #1         ; h - 1
-0028: 1e220103 ; scvtf s3, w8           ; max_y
-002c: d2800009 ; mov x9, #0             ; idx = 0
-0030: 5280000a ; mov w10, #0            ; x = 0
-0034: 5280000b ; mov w11, #0            ; y = 0
-; --- loop (0x38) ---
-0038: 6b06017f ; cmp w11, w6            ; y >= h?
-003c: 540008e2 ; b.hs done (0x158)
-; bx -> s4, by -> s5
-0040: 1e220144 ; scvtf s4, w10          ; float(x)
-0044: fc697830 ; ldr d16, [x1, x9, lsl #3] ; (u=s16, v=hi32)
-0048: 9e66020c ; fmov x12, d16
-004c: d360fd8c ; lsr x12, x12, #32
-0050: 1e270191 ; fmov s17, w12          ; v = s17
-0054: 1e210a10 ; fmul s16, s16, s1      ; u * dt
-0058: 1e303884 ; fsub s4, s4, s16       ; bx
-005c: 1e202088 ; fcmp s4, #0.0
-0060: 1e20ac84 ; fcsel s4, s4, s0, ge   ; max(bx, 0)
-0064: 1e222080 ; fcmp s4, s2
-0068: 1e24cc44 ; fcsel s4, s2, s4, gt   ; min(bx, max_x)
-006c: 1e220165 ; scvtf s5, w11          ; float(y)
-0070: 1e210a31 ; fmul s17, s17, s1      ; v * dt
-0074: 1e3138a5 ; fsub s5, s5, s17       ; by
-0078: 1e2020a8 ; fcmp s5, #0.0
-007c: 1e20aca5 ; fcsel s5, s5, s0, ge
-0080: 1e2320a0 ; fcmp s5, s3
-0084: 1e25cc65 ; fcsel s5, s3, s5, gt   ; min(by, max_y)
-; x0 -> w12, tx -> s4, x1 -> w13
-0088: 1e38008c ; fcvtzs w12, s4         ; x0
-008c: 1e220186 ; scvtf s6, w12
-0090: 1e263884 ; fsub s4, s4, s6        ; tx
-0094: 1100058d ; add w13, w12, #1       ; x1
-0098: 6b0501bf ; cmp w13, w5
-009c: 1a8731ad ; csel w13, w13, w7, lo  ; min(x0+1, w-1)
-; y0 -> w14, ty -> s5, y1 -> w15
-00a0: 1e3800ae ; fcvtzs w14, s5         ; y0
-00a4: 1e2201c6 ; scvtf s6, w14
-00a8: 1e2638a5 ; fsub s5, s5, s6        ; ty
-00ac: 110005cf ; add w15, w14, #1       ; y1
-00b0: 6b0601ff ; cmp w15, w6
-00b4: 1a8831ef ; csel w15, w15, w8, lo  ; min(y0+1, h-1)
-; row0 = y0 * w -> w14; row1 = y1 * w -> w15
-00b8: 1b057dce ; mul w14, w14, w5
-00bc: 1b057def ; mul w15, w15, w5
-; v00 = src[row0 + x0] -> s6
-00c0: 0b0c01d0 ; add w16, w14, w12      ; zero-extends to x16!
-00c4: 1e204006 ; fmov s6, s0
-00c8: eb03021f ; cmp x16, x3
-00cc: 54000042 ; b.hs +8
-00d0: bc707806 ; ldr s6, [x0, x16, lsl #2]
-; v10 = src[row0 + x1] -> s7
-00d4: 0b0d01d0 ; add w16, w14, w13
-00d8: 1e204007 ; fmov s7, s0
-00dc: eb03021f ; cmp x16, x3
-00e0: 54000042 ; b.hs +8
-00e4: bc707807 ; ldr s7, [x0, x16, lsl #2]
-; top = v00 + (v10 - v00)*tx -> s6
-00e8: 1e2638e7 ; fsub s7, s7, s6
-00ec: 1e2408e7 ; fmul s7, s7, s4
-00f0: 1e2728c6 ; fadd s6, s6, s7
-; v01 = src[row1 + x0] -> s16
-00f4: 0b0c01f0 ; add w16, w15, w12
-00f8: 1e204010 ; fmov s16, s0
-00fc: eb03021f ; cmp x16, x3
-0100: 54000042 ; b.hs +8
-0104: bc707810 ; ldr s16, [x0, x16, lsl #2]
-; v11 = src[row1 + x1] -> s17
-0108: 0b0d01f0 ; add w16, w15, w13
-010c: 1e204011 ; fmov s17, s0
-0110: eb03021f ; cmp x16, x3
-0114: 54000042 ; b.hs +8
-0118: bc707811 ; ldr s17, [x0, x16, lsl #2]
-; bot = v01 + (v11 - v01)*tx -> s16; res = top + (bot - top)*ty -> s6
-011c: 1e303a31 ; fsub s17, s17, s16
-0120: 1e240a31 ; fmul s17, s17, s4
-0124: 1e312a10 ; fadd s16, s16, s17
-0128: 1e263a10 ; fsub s16, s16, s6
-012c: 1e250a10 ; fmul s16, s16, s5
-0130: 1e3028c6 ; fadd s6, s6, s16
-0134: bc297846 ; str s6, [x2, x9, lsl #2] ; dst[idx] = res
-; step x, y, idx
-0138: 1100054a ; add w10, w10, #1
-013c: 6b05015f ; cmp w10, w5
-0140: 54000063 ; b.lo next_idx (0x14c)
-0144: 5280000a ; mov w10, #0
-0148: 1100056b ; add w11, w11, #1
-014c: 91000529 ; next_idx: add x9, x9, #1
-0150: eb03013f ; cmp x9, x3
-0154: 54fff723 ; b.lo loop (0x38)
-0158: d2800000 ; done: mov x0, #0
-015c: d65f03c0 ; ret
+; phys/grid2d_advect_f32@0.0.0 (arm64)
+0000: c3 0a 00 b4
+0004: 85 00 40 b9
+0008: 85 0a 00 34
+000c: 86 04 40 b9
+0010: 46 0a 00 34
+0014: e0 03 27 1e
+0018: 81 08 40 bd
+001c: a7 04 00 51
+0020: e2 00 22 1e
+0024: c8 04 00 51
+0028: 03 01 22 1e
+002c: 09 00 80 d2
+0030: 0a 00 80 52
+0034: 0b 00 80 52
+0038: 7f 01 06 6b
+003c: e2 08 00 54
+0040: 44 01 22 1e
+0044: 30 78 69 fc
+0048: 0c 02 66 9e
+004c: 8c fd 60 d3
+0050: 91 01 27 1e
+0054: 10 0a 21 1e
+0058: 84 38 30 1e
+005c: 88 20 20 1e
+0060: 84 ac 20 1e
+0064: 80 20 22 1e
+0068: 44 cc 24 1e
+006c: 65 01 22 1e
+0070: 31 0a 21 1e
+0074: a5 38 31 1e
+0078: a8 20 20 1e
+007c: a5 ac 20 1e
+0080: a0 20 23 1e
+0084: 65 cc 25 1e
+0088: 8c 00 38 1e
+008c: 86 01 22 1e
+0090: 84 38 26 1e
+0094: 8d 05 00 11
+0098: bf 01 05 6b
+009c: ad 31 87 1a
+00a0: ae 00 38 1e
+00a4: c6 01 22 1e
+00a8: a5 38 26 1e
+00ac: cf 05 00 11
+00b0: ff 01 06 6b
+00b4: ef 31 88 1a
+00b8: ce 7d 05 1b
+00bc: ef 7d 05 1b
+00c0: d0 01 0c 0b
+00c4: 06 40 20 1e
+00c8: 1f 02 03 eb
+00cc: 42 00 00 54
+00d0: 06 78 70 bc
+00d4: d0 01 0d 0b
+00d8: 07 40 20 1e
+00dc: 1f 02 03 eb
+00e0: 42 00 00 54
+00e4: 07 78 70 bc
+00e8: e7 38 26 1e
+00ec: e7 08 24 1e
+00f0: c6 28 27 1e
+00f4: f0 01 0c 0b
+00f8: 10 40 20 1e
+00fc: 1f 02 03 eb
+0100: 42 00 00 54
+0104: 10 78 70 bc
+0108: f0 01 0d 0b
+010c: 11 40 20 1e
+0110: 1f 02 03 eb
+0114: 42 00 00 54
+0118: 11 78 70 bc
+011c: 31 3a 30 1e
+0120: 31 0a 24 1e
+0124: 10 2a 31 1e
+0128: 10 3a 26 1e
+012c: 10 0a 25 1e
+0130: c6 28 30 1e
+0134: 46 78 29 bc
+0138: 4a 05 00 11
+013c: 5f 01 05 6b
+0140: 63 00 00 54
+0144: 0a 00 80 52
+0148: 6b 05 00 11
+014c: 29 05 00 91
+0150: 3f 01 03 eb
+0154: 23 f7 ff 54
+0158: 00 00 80 d2
+015c: c0 03 5f d6

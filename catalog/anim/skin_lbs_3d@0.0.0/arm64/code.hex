@@ -1,114 +1,103 @@
-; word-order: le32
-; x0=verts(vcount*64B), x1=vcount(0..256), x2=bones(bcount*64B), x3=bcount(0..128), x4=out_pos(vcount*16B)
-; Uses walking pointers x0 (+=64) & x4 (+=16) for verts/out_pos, and ldr q [x2, xQ, lsl #4] for bone rows!
-0000: b4000c81 ; cbz x1, done (0x190)
-0004: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-0008: 8b030065 ; add x5, x3, x3         ; 2*bcount
-000c: 8b0500a5 ; add x5, x5, x5         ; x5 = 4*bcount (in 16B q-units!)
-; v_loop (0x10)
-0010: bd400001 ; ldr s1, [x0, #0]       ; px
-0014: bd400402 ; ldr s2, [x0, #4]       ; py
-0018: bd400803 ; ldr s3, [x0, #8]       ; pz
-001c: 1e204004 ; fmov s4, s0            ; ox
-0020: 1e204005 ; fmov s5, s0            ; oy
-0024: 1e204006 ; fmov s6, s0            ; oz
-; k loop: unrolled cleanly? Or loop x6=0..3 with constant offsets via walking x7=x0?
-; Even simpler: x6=0..3, load w[k] & j[k] via [x0, #16+#k*4] using x6? Remember walking x7=x0?
-; Wait: x0 has span vcount*64 and walk(x1, 64). If we just do 4-way branch on x6 (0..3) to load w and bi into s7 and w8, ZERO derived pointer needed!
-0028: d2800006 ; mov x6, #0             ; k = 0
-; k_loop (0x2c)
-002c: f10000df ; cmp x6, #0
-0030: 54000081 ; b.ne chk1 (0x40)
-0034: bd401007 ; ldr s7, [x0, #16]
-0038: b9402008 ; ldr w8, [x0, #32]
-003c: 1400000e ; b do_bone (0x74)
-0040: f10004df ; chk1: cmp x6, #1
-0044: 54000081 ; b.ne chk2 (0x54)
-0048: bd401407 ; ldr s7, [x0, #20]
-004c: b9402408 ; ldr w8, [x0, #36]
-0050: 14000009 ; b do_bone (0x74)
-0054: f10008df ; chk2: cmp x6, #2
-0058: 54000081 ; b.ne chk3 (0x68)
-005c: bd401807 ; ldr s7, [x0, #24]
-0060: b9402808 ; ldr w8, [x0, #40]
-0064: 14000004 ; b do_bone (0x74)
-0068: bd401c07 ; chk3: ldr s7, [x0, #28]
-006c: b9402c08 ; ldr w8, [x0, #44]
-0070: d503201f ; nop                    ; pad to 0x74 (do_bone)
-; do_bone (0x74): check x8 < x3; x9 = 4*x8 (q-index of row0), x10 = x9+1, x11 = x9+2; check all < x5!
-006c: eb03011f ; cmp x8, x3
-0070: 54000762 ; b.hs k_next (0x15c)
-0074: 8b080109 ; add x9, x8, x8
-0078: 8b090129 ; add x9, x9, x9         ; row0 q-idx
-007c: eb05013f ; cmp x9, x5
-0080: 540006e2 ; b.hs k_next
-0084: 9100052a ; add x10, x9, #1        ; row1 q-idx
-0088: eb05015f ; cmp x10, x5
-008c: 54000682 ; b.hs k_next
-0090: 9100092b ; add x11, x9, #2        ; row2 q-idx
-0094: eb05017f ; cmp x11, x5
-0098: 54000622 ; b.hs k_next
-; row0 -> q16 -> unpack (s16, s17, s18, s19)
-009c: 3ce97850 ; ldr q16, [x2, x9, lsl #4]
-00a0: 9e66020e ; fmov x14, d16
-00a4: d360fdce ; lsr x14, x14, #32
-00a8: 1e2701d1 ; fmov s17, w14
-00ac: 9eae020f ; fmov x15, v16.d[1]
-00b0: 1e2701f2 ; fmov s18, w15
-00b4: d360fdef ; lsr x15, x15, #32
-00b8: 1e2701f3 ; fmov s19, w15
-00bc: 1e210a10 ; fmul s16, s16, s1
-00c0: 1e220a31 ; fmul s17, s17, s2
-00c4: 1e312a10 ; fadd s16, s16, s17
-00c8: 1e230a52 ; fmul s18, s18, s3
-00cc: 1e322a10 ; fadd s16, s16, s18
-00d0: 1e332a10 ; fadd s16, s16, s19
-00d4: 1e270a10 ; fmul s16, s16, s7
-00d8: 1e302884 ; fadd s4, s4, s16       ; ox +=
-; row1
-00dc: 3cea7850 ; ldr q16, [x2, x10, lsl #4]
-00e0: 9e66020e ; fmov x14, d16
-00e4: d360fdce ; lsr x14, x14, #32
-00e8: 1e2701d1 ; fmov s17, w14
-00ec: 9eae020f ; fmov x15, v16.d[1]
-00f0: 1e2701f2 ; fmov s18, w15
-00f4: d360fdef ; lsr x15, x15, #32
-00f8: 1e2701f3 ; fmov s19, w15
-00fc: 1e210a10 ; fmul s16, s16, s1
-0100: 1e220a31 ; fmul s17, s17, s2
-0104: 1e312a10 ; fadd s16, s16, s17
-0108: 1e230a52 ; fmul s18, s18, s3
-010c: 1e322a10 ; fadd s16, s16, s18
-0110: 1e332a10 ; fadd s16, s16, s19
-0114: 1e270a10 ; fmul s16, s16, s7
-0118: 1e3028a5 ; fadd s5, s5, s16       ; oy +=
-; row2
-011c: 3ceb7850 ; ldr q16, [x2, x11, lsl #4]
-0120: 9e66020e ; fmov x14, d16
-0124: d360fdce ; lsr x14, x14, #32
-0128: 1e2701d1 ; fmov s17, w14
-012c: 9eae020f ; fmov x15, v16.d[1]
-0130: 1e2701f2 ; fmov s18, w15
-0134: d360fdef ; lsr x15, x15, #32
-0138: 1e2701f3 ; fmov s19, w15
-013c: 1e210a10 ; fmul s16, s16, s1
-0140: 1e220a31 ; fmul s17, s17, s2
-0144: 1e312a10 ; fadd s16, s16, s17
-0148: 1e230a52 ; fmul s18, s18, s3
-014c: 1e322a10 ; fadd s16, s16, s18
-0150: 1e332a10 ; fadd s16, s16, s19
-0154: 1e270a10 ; fmul s16, s16, s7
-0158: 1e3028c6 ; fadd s6, s6, s16       ; oz +=
-015c: 910004c6 ; k_next: add x6, x6, #1
-0160: f10010df ; cmp x6, #4
-016c: 54fff603 ; b.lo k_loop (0x2c)
-0170: bd000084 ; str s4, [x4, #0]
-0174: bd000485 ; str s5, [x4, #4]
-0178: bd000886 ; str s6, [x4, #8]
-017c: bd000c80 ; str s0, [x4, #12]
-0180: 91010000 ; add x0, x0, #64
-0184: 91004084 ; add x4, x4, #16
-0188: d1000421 ; sub x1, x1, #1
-018c: b5fff421 ; cbnz x1, v_loop (0x10)
-0190: d2800000 ; done: mov x0, #0
-018c: d65f03c0 ; ret
+; anim/skin_lbs_3d@0.0.0 (arm64)
+0000: 81 0c 00 b4
+0004: e0 03 27 1e
+0008: 65 00 03 8b
+000c: a5 00 05 8b
+0010: 01 00 40 bd
+0014: 02 04 40 bd
+0018: 03 08 40 bd
+001c: 04 40 20 1e
+0020: 05 40 20 1e
+0024: 06 40 20 1e
+0028: 06 00 80 d2
+002c: df 00 00 f1
+0030: 81 00 00 54
+0034: 07 10 40 bd
+0038: 08 20 40 b9
+003c: 0e 00 00 14
+0040: df 04 00 f1
+0044: 81 00 00 54
+0048: 07 14 40 bd
+004c: 08 24 40 b9
+0050: 09 00 00 14
+0054: df 08 00 f1
+0058: 81 00 00 54
+005c: 07 18 40 bd
+0060: 08 28 40 b9
+0064: 04 00 00 14
+0068: 07 1c 40 bd
+006c: 08 2c 40 b9
+0070: 1f 20 03 d5
+0074: 1f 01 03 eb
+0078: 62 07 00 54
+007c: 09 01 08 8b
+0080: 29 01 09 8b
+0084: 3f 01 05 eb
+0088: e2 06 00 54
+008c: 2a 05 00 91
+0090: 5f 01 05 eb
+0094: 82 06 00 54
+0098: 2b 09 00 91
+009c: 7f 01 05 eb
+00a0: 22 06 00 54
+00a4: 50 78 e9 3c
+00a8: 0e 02 66 9e
+00ac: ce fd 60 d3
+00b0: d1 01 27 1e
+00b4: 0f 02 ae 9e
+00b8: f2 01 27 1e
+00bc: ef fd 60 d3
+00c0: f3 01 27 1e
+00c4: 10 0a 21 1e
+00c8: 31 0a 22 1e
+00cc: 10 2a 31 1e
+00d0: 52 0a 23 1e
+00d4: 10 2a 32 1e
+00d8: 10 2a 33 1e
+00dc: 10 0a 27 1e
+00e0: 84 28 30 1e
+00e4: 50 78 ea 3c
+00e8: 0e 02 66 9e
+00ec: ce fd 60 d3
+00f0: d1 01 27 1e
+00f4: 0f 02 ae 9e
+00f8: f2 01 27 1e
+00fc: ef fd 60 d3
+0100: f3 01 27 1e
+0104: 10 0a 21 1e
+0108: 31 0a 22 1e
+010c: 10 2a 31 1e
+0110: 52 0a 23 1e
+0114: 10 2a 32 1e
+0118: 10 2a 33 1e
+011c: 10 0a 27 1e
+0120: a5 28 30 1e
+0124: 50 78 eb 3c
+0128: 0e 02 66 9e
+012c: ce fd 60 d3
+0130: d1 01 27 1e
+0134: 0f 02 ae 9e
+0138: f2 01 27 1e
+013c: ef fd 60 d3
+0140: f3 01 27 1e
+0144: 10 0a 21 1e
+0148: 31 0a 22 1e
+014c: 10 2a 31 1e
+0150: 52 0a 23 1e
+0154: 10 2a 32 1e
+0158: 10 2a 33 1e
+015c: 10 0a 27 1e
+0160: c6 28 30 1e
+0164: c6 04 00 91
+0168: df 10 00 f1
+016c: 03 f6 ff 54
+0170: 84 00 00 bd
+0174: 85 04 00 bd
+0178: 86 08 00 bd
+017c: 80 0c 00 bd
+0180: 00 00 01 91
+0184: 84 40 00 91
+0188: 21 04 00 d1
+018c: 21 f4 ff b5
+0190: 00 00 80 d2
+0194: c0 03 5f d6

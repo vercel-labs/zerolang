@@ -1,183 +1,169 @@
-; rdi=buf(len B), rsi=len(0..4096), rdx=out_info(16B: [joints, channels, frames, data_offset]) -> rax=0(ok)/1(err)
-0000: 53                      ; push rbx
-0001: 55                      ; push rbp
-0002: 41 54                   ; push r12
-0004: 45 31 c0                ; xor r8d, r8d              ; pos = 0
-0007: 45 31 c9                ; xor r9d, r9d              ; state = 0
-000a: 45 31 d2                ; xor r10d, r10d            ; h/acc = 0
-000d: 45 31 db                ; xor r11d, r11d            ; flags = 0
-0010: 31 c9                   ; xor ecx, ecx              ; joints = 0
-0012: 31 db                   ; xor ebx, ebx              ; chans = 0
-0014: 31 ed                   ; xor ebp, ebp              ; frames = 0
-0016: 45 31 e4                ; xor r12d, r12d            ; data_off = 0
-0019: 48 85 f6                ; test rsi, rsi
-001c: 0f 84 db 01 00 00       ; jz finish (0x1fd)
-; loop (0x22)
-0022: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]  ; c = buf[pos]
-0027: 45 85 c9                ; test r9d, r9d
-002a: 75 32                   ; jnz chk_s1 (0x5e)
-; --- State 0: LINE_START ---
-002c: 83 f8 20                ; cmp eax, 0x20
-002f: 0f 84 bc 01 00 00       ; je next_byte (0x1f1)
-0035: 83 f8 09                ; cmp eax, 0x09
-0038: 0f 84 b3 01 00 00       ; je next_byte (0x1f1)
-003e: 83 f8 0d                ; cmp eax, 0x0d
-0041: 0f 84 aa 01 00 00       ; je next_byte (0x1f1)
-0047: 83 f8 0a                ; cmp eax, 0x0a
-004a: 0f 84 a1 01 00 00       ; je next_byte (0x1f1)
-0050: 41 89 c2                ; mov r10d, eax
-0053: 41 b9 01 00 00 00       ; mov r9d, 1
-0059: e9 93 01 00 00          ; jmp next_byte (0x1f1)
-; --- State 1: READ_KW (0x5e) ---
-005e: 41 83 f9 01             ; chk_s1: cmp r9d, 1
-0062: 0f 85 df 00 00 00       ; jne chk_s2 (0x147)
-0068: 83 f8 20                ; cmp eax, 0x20
-006b: 74 20                   ; je kw_end (0x8d)
-006d: 83 f8 09                ; cmp eax, 0x09
-0070: 74 1b                   ; je kw_end (0x8d)
-0072: 83 f8 0d                ; cmp eax, 0x0d
-0075: 74 16                   ; je kw_end (0x8d)
-0077: 83 f8 0a                ; cmp eax, 0x0a
-007a: 74 11                   ; je kw_end (0x8d)
-007c: 83 f8 3a                ; cmp eax, 0x3a
-007f: 74 0c                   ; je kw_end (0x8d)
-0081: 45 6b d2 1f             ; imul r10d, r10d, 31
-0085: 41 01 c2                ; add r10d, eax
-0088: e9 64 01 00 00          ; jmp next_byte (0x1f1)
-; kw_end (0x8d)
-008d: 41 81 fa 15 a2 2a 24    ; cmp r10d, 0x242aa215      ; "HIERARCHY"
-0094: 75 09                   ; jne kw_mot (0x9f)
-0096: 41 83 cb 01             ; or r11d, 1
-009a: e9 90 00 00 00          ; jmp kw_skip_or_0 (0x12f)
-009f: 41 81 fa b6 b3 e5 87    ; kw_mot: cmp r10d, 0x87e5b3b6 ; "MOTION"
-00a6: 75 09                   ; jne kw_root (0xb1)
-00a8: 41 83 cb 02             ; or r11d, 2
-00ac: e9 7e 00 00 00          ; jmp kw_skip_or_0 (0x12f)
-00b1: 41 f7 c3 02 00 00 00    ; kw_root: test r11d, 2
-00b8: 75 39                   ; jnz kw_in_mot (0xf3)
-00ba: 41 81 fa e2 78 26 00    ; cmp r10d, 0x002678e2      ; "ROOT"
-00c1: 74 09                   ; je kw_inc_j (0xcc)
-00c3: 41 81 fa 6a d0 37 04    ; cmp r10d, 0x0437d06a      ; "JOINT"
-00ca: 75 07                   ; jne kw_ch (0xd3)
-00cc: ff c1                   ; kw_inc_j: inc ecx
-00ce: e9 5c 00 00 00          ; jmp kw_skip_or_0 (0x12f)
-00d3: 41 81 fa d0 13 0a 84    ; kw_ch: cmp r10d, 0x840a13d0 ; "CHANNELS"
-00da: 75 53                   ; jne kw_skip_or_0 (0x12f)
-00dc: 83 f8 0a                ; cmp eax, 0x0a
-00df: 74 4e                   ; je kw_skip_or_0 (0x12f)
-00e1: 45 31 d2                ; xor r10d, r10d
-00e4: 41 83 e3 df             ; and r11d, -33
-00e8: 41 b9 02 00 00 00       ; mov r9d, 2
-00ee: e9 fe 00 00 00          ; jmp next_byte (0x1f1)
-; kw_in_mot (0xf3)
-00f3: 41 81 fa c6 70 e7 7d    ; cmp r10d, 0x7de770c6      ; "Frames"
-00fa: 75 17                   ; jne kw_frame (0x113)
-00fc: 83 f8 0a                ; cmp eax, 0x0a
-00ff: 74 2e                   ; je kw_skip_or_0 (0x12f)
-0101: 45 31 d2                ; xor r10d, r10d
-0104: 41 83 e3 df             ; and r11d, -33
-0108: 41 b9 04 00 00 00       ; mov r9d, 4
-010e: e9 de 00 00 00          ; jmp next_byte (0x1f1)
-0113: 41 81 fa 4d b9 0f 04    ; kw_frame: cmp r10d, 0x040fb94d ; "Frame"
-011a: 75 13                   ; jne kw_skip_or_0 (0x12f)
-011c: 83 f8 0a                ; cmp eax, 0x0a
-011f: 74 0e                   ; je kw_skip_or_0 (0x12f)
-0121: 45 31 d2                ; xor r10d, r10d
-0124: 41 b9 05 00 00 00       ; mov r9d, 5
-012a: e9 c2 00 00 00          ; jmp next_byte (0x1f1)
-; kw_skip_or_0 (0x12f)
-012f: 83 f8 0a                ; cmp eax, 0x0a
-0132: 74 0b                   ; je set_s0 (0x13f)
-0134: 41 b9 03 00 00 00       ; mov r9d, 3
-013a: e9 b2 00 00 00          ; jmp next_byte (0x1f1)
-013f: 45 31 c9                ; set_s0: xor r9d, r9d
-0142: e9 aa 00 00 00          ; jmp next_byte (0x1f1)
-; --- State 2 & 4 (0x147) ---
-0147: 41 83 f9 02             ; chk_s2: cmp r9d, 2
-014b: 74 06                   ; je read_num (0x153)
-014d: 41 83 f9 04             ; cmp r9d, 4
-0151: 75 46                   ; jne chk_s3 (0x199)
-; read_num (0x153)
-0153: 83 f8 30                ; cmp eax, 0x30
-0156: 72 18                   ; jb not_dig (0x170)
-0158: 83 f8 39                ; cmp eax, 0x39
-015b: 77 13                   ; ja not_dig (0x170)
-015d: 83 e8 30                ; sub eax, 0x30
-0160: 45 6b d2 0a             ; imul r10d, r10d, 10
-0164: 41 01 c2                ; add r10d, eax
-0167: 41 83 cb 20             ; or r11d, 32
-016b: e9 81 00 00 00          ; jmp next_byte (0x1f1)
-; not_dig (0x170)
-0170: 41 f7 c3 20 00 00 00    ; test r11d, 32
-0177: 75 0c                   ; jnz commit_num (0x185)
-0179: 83 f8 20                ; cmp eax, 0x20
-017c: 74 73                   ; je next_byte (0x1f1)
-017e: 83 f8 09                ; cmp eax, 0x09
-0181: 74 6e                   ; je next_byte (0x1f1)
-0183: eb aa                   ; jmp kw_skip_or_0 (0x12f)
-; commit_num (0x185)
-0185: 41 83 f9 02             ; cmp r9d, 2
-0189: 75 05                   ; jne commit_frm (0x190)
-018b: 44 01 d3                ; add ebx, r10d
-018e: eb 9f                   ; jmp kw_skip_or_0 (0x12f)
-0190: 44 89 d5                ; commit_frm: mov ebp, r10d
-0193: 41 83 cb 04             ; or r11d, 4
-0197: eb 96                   ; jmp kw_skip_or_0 (0x12f)
-; --- State 3: SKIP_LINE (0x199) ---
-0199: 41 83 f9 03             ; chk_s3: cmp r9d, 3
-019d: 75 1d                   ; jne state5 (0x1bc)
-019f: 83 f8 0a                ; cmp eax, 0x0a
-01a2: 75 4d                   ; jne next_byte (0x1f1)
-01a4: 41 f7 c3 08 00 00 00    ; test r11d, 8
-01ab: 74 0a                   ; jz s3_s0 (0x1b7)
-01ad: 45 8d 60 01             ; lea r12d, [r8+1]
-01b1: 41 83 cb 10             ; or r11d, 16
-01b5: eb 46                   ; jmp finish (0x1fd)
-01b7: 45 31 c9                ; s3_s0: xor r9d, r9d
-01ba: eb 35                   ; jmp next_byte (0x1f1)
-; --- State 5: READ_TIME_KW (0x1bc) ---
-01bc: 83 f8 0a                ; state5: cmp eax, 0x0a
-01bf: 74 f6                   ; je s3_s0 (0x1b7)
-01c1: 83 f8 3a                ; cmp eax, 0x3a
-01c4: 75 15                   ; jne s5_char (0x1db)
-01c6: 41 81 fa ed c6 27 00    ; cmp r10d, 0x0027c6ed      ; "Time"
-01cd: 75 04                   ; jne s5_skip (0x1d3)
-01cf: 41 83 cb 08             ; or r11d, 8
-01d3: 41 b9 03 00 00 00       ; s5_skip: mov r9d, 3
-01d9: eb 16                   ; jmp next_byte (0x1f1)
-01db: 45 85 d2                ; s5_char: test r10d, r10d
-01de: 75 0a                   ; jnz s5_acc (0x1ea)
-01e0: 83 f8 20                ; cmp eax, 0x20
-01e3: 74 0c                   ; je next_byte (0x1f1)
-01e5: 83 f8 09                ; cmp eax, 0x09
-01e8: 74 07                   ; je next_byte (0x1f1)
-01ea: 45 6b d2 1f             ; s5_acc: imul r10d, r10d, 31
-01ee: 41 01 c2                ; add r10d, eax
-; next_byte (0x1f1)
-01f1: 49 ff c0                ; inc r8
-01f4: 49 39 f0                ; cmp r8, rsi
-01f7: 0f 82 25 fe ff ff       ; jb loop (0x22)
-; finish (0x1fd)
-01fd: 41 83 e3 1f             ; and r11d, 31
-0201: 41 83 fb 1f             ; cmp r11d, 31
-0205: 75 17                   ; jne fail (0x21e)
-0207: 85 c9                   ; test ecx, ecx
-0209: 74 13                   ; jz fail (0x21e)
-020b: 89 0a                   ; mov [rdx], ecx
-020d: 89 5a 04                ; mov [rdx+4], ebx
-0210: 89 6a 08                ; mov [rdx+8], ebp
-0213: 44 89 62 0c             ; mov [rdx+12], r12d
-0217: 31 c0                   ; xor eax, eax
-0219: 41 5c                   ; pop r12
-021b: 5d                      ; pop rbp
-021c: 5b                      ; pop rbx
-021d: c3                      ; ret
-021e: c7 02 00 00 00 00       ; fail: mov dword [rdx], 0
-0224: c7 42 04 00 00 00 00    ; mov dword [rdx+4], 0
-022b: c7 42 08 00 00 00 00    ; mov dword [rdx+8], 0
-0232: c7 42 0c 00 00 00 00    ; mov dword [rdx+12], 0
-0239: b8 01 00 00 00          ; mov eax, 1
-023e: 41 5c                   ; pop r12
-0240: 5d                      ; pop rbp
-0241: 5b                      ; pop rbx
-0242: c3                      ; ret
+; anim/bvh_header_parse@0.0.0 (x86_64)
+0000: 53
+0001: 55
+0002: 41 54
+0004: 45 31 c0
+0007: 45 31 c9
+000a: 45 31 d2
+000d: 45 31 db
+0010: 31 c9
+0012: 31 db
+0014: 31 ed
+0016: 45 31 e4
+0019: 48 85 f6
+001c: 0f 84 db 01 00 00
+0022: 42 0f b6 04 07
+0027: 45 85 c9
+002a: 75 32
+002c: 83 f8 20
+002f: 0f 84 bc 01 00 00
+0035: 83 f8 09
+0038: 0f 84 b3 01 00 00
+003e: 83 f8 0d
+0041: 0f 84 aa 01 00 00
+0047: 83 f8 0a
+004a: 0f 84 a1 01 00 00
+0050: 41 89 c2
+0053: 41 b9 01 00 00 00
+0059: e9 93 01 00 00
+005e: 41 83 f9 01
+0062: 0f 85 df 00 00 00
+0068: 83 f8 20
+006b: 74 20
+006d: 83 f8 09
+0070: 74 1b
+0072: 83 f8 0d
+0075: 74 16
+0077: 83 f8 0a
+007a: 74 11
+007c: 83 f8 3a
+007f: 74 0c
+0081: 45 6b d2 1f
+0085: 41 01 c2
+0088: e9 64 01 00 00
+008d: 41 81 fa 15 a2 2a 24
+0094: 75 09
+0096: 41 83 cb 01
+009a: e9 90 00 00 00
+009f: 41 81 fa b6 b3 e5 87
+00a6: 75 09
+00a8: 41 83 cb 02
+00ac: e9 7e 00 00 00
+00b1: 41 f7 c3 02 00 00 00
+00b8: 75 39
+00ba: 41 81 fa e2 78 26 00
+00c1: 74 09
+00c3: 41 81 fa 6a d0 37 04
+00ca: 75 07
+00cc: ff c1
+00ce: e9 5c 00 00 00
+00d3: 41 81 fa d0 13 0a 84
+00da: 75 53
+00dc: 83 f8 0a
+00df: 74 4e
+00e1: 45 31 d2
+00e4: 41 83 e3 df
+00e8: 41 b9 02 00 00 00
+00ee: e9 fe 00 00 00
+00f3: 41 81 fa c6 70 e7 7d
+00fa: 75 17
+00fc: 83 f8 0a
+00ff: 74 2e
+0101: 45 31 d2
+0104: 41 83 e3 df
+0108: 41 b9 04 00 00 00
+010e: e9 de 00 00 00
+0113: 41 81 fa 4d b9 0f 04
+011a: 75 13
+011c: 83 f8 0a
+011f: 74 0e
+0121: 45 31 d2
+0124: 41 b9 05 00 00 00
+012a: e9 c2 00 00 00
+012f: 83 f8 0a
+0132: 74 0b
+0134: 41 b9 03 00 00 00
+013a: e9 b2 00 00 00
+013f: 45 31 c9
+0142: e9 aa 00 00 00
+0147: 41 83 f9 02
+014b: 74 06
+014d: 41 83 f9 04
+0151: 75 46
+0153: 83 f8 30
+0156: 72 18
+0158: 83 f8 39
+015b: 77 13
+015d: 83 e8 30
+0160: 45 6b d2 0a
+0164: 41 01 c2
+0167: 41 83 cb 20
+016b: e9 81 00 00 00
+0170: 41 f7 c3 20 00 00 00
+0177: 75 0c
+0179: 83 f8 20
+017c: 74 73
+017e: 83 f8 09
+0181: 74 6e
+0183: eb aa
+0185: 41 83 f9 02
+0189: 75 05
+018b: 44 01 d3
+018e: eb 9f
+0190: 44 89 d5
+0193: 41 83 cb 04
+0197: eb 96
+0199: 41 83 f9 03
+019d: 75 1d
+019f: 83 f8 0a
+01a2: 75 4d
+01a4: 41 f7 c3 08 00 00 00
+01ab: 74 0a
+01ad: 45 8d 60 01
+01b1: 41 83 cb 10
+01b5: eb 46
+01b7: 45 31 c9
+01ba: eb 35
+01bc: 83 f8 0a
+01bf: 74 f6
+01c1: 83 f8 3a
+01c4: 75 15
+01c6: 41 81 fa ed c6 27 00
+01cd: 75 04
+01cf: 41 83 cb 08
+01d3: 41 b9 03 00 00 00
+01d9: eb 16
+01db: 45 85 d2
+01de: 75 0a
+01e0: 83 f8 20
+01e3: 74 0c
+01e5: 83 f8 09
+01e8: 74 07
+01ea: 45 6b d2 1f
+01ee: 41 01 c2
+01f1: 49 ff c0
+01f4: 49 39 f0
+01f7: 0f 82 25 fe ff ff
+01fd: 41 83 e3 1f
+0201: 41 83 fb 1f
+0205: 75 17
+0207: 85 c9
+0209: 74 13
+020b: 89 0a
+020d: 89 5a 04
+0210: 89 6a 08
+0213: 44 89 62 0c
+0217: 31 c0
+0219: 41 5c
+021b: 5d
+021c: 5b
+021d: c3
+021e: c7 02 00 00 00 00
+0224: c7 42 04 00 00 00 00
+022b: c7 42 08 00 00 00 00
+0232: c7 42 0c 00 00 00 00
+0239: b8 01 00 00 00
+023e: 41 5c
+0240: 5d
+0241: 5b
+0242: c3

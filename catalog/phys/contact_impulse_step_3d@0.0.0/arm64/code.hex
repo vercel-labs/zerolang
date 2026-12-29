@@ -1,347 +1,303 @@
-; word-order: le32
-; x0=body_a (32B), x1=body_b (32B), x2=contact (64B)
-; s0=0.0, s1..s3=vA, s4..s6=wA, s16..s18=vB, s19..s21=wB
-; Pass 1 (normal) & Pass 2 (tangent) straight-line
-0000: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-0004: bd400001 ; ldr s1, [x0, #0]       ; vAx
-0008: bd400402 ; ldr s2, [x0, #4]       ; vAy
-000c: bd400803 ; ldr s3, [x0, #8]       ; vAz
-0010: bd401004 ; ldr s4, [x0, #16]      ; wAx
-0014: bd401405 ; ldr s5, [x0, #20]      ; wAy
-0018: bd401806 ; ldr s6, [x0, #24]      ; wAz
-001c: bd400030 ; ldr s16, [x1, #0]      ; vBx
-0020: bd400431 ; ldr s17, [x1, #4]      ; vBy
-0024: bd400832 ; ldr s18, [x1, #8]      ; vBz
-0028: bd401033 ; ldr s19, [x1, #16]     ; wBx
-002c: bd401434 ; ldr s20, [x1, #20]     ; wBy
-0030: bd401835 ; ldr s21, [x1, #24]     ; wBz
-; === PASS 1: NORMAL IMPULSE ===
-; rv = (vB + wB x rB) - (vA + wA x rA) -> s22, s23, s24
-; load rB -> s25, s26, s27; rA -> s28, s29, s30
-0034: bd401059 ; ldr s25, [x2, #16]     ; rBx
-0038: bd40145a ; ldr s26, [x2, #20]     ; rBy
-003c: bd40185b ; ldr s27, [x2, #24]     ; rBz
-0040: bd40005c ; ldr s28, [x2, #0]      ; rAx
-0044: bd40045d ; ldr s29, [x2, #4]      ; rAy
-0048: bd40085e ; ldr s30, [x2, #8]      ; rAz
-; rvx = (vBx + (wBy*rBz - wBz*rBy)) - (vAx + (wAy*rAz - wAz*rAy))
-004c: 1e3b0a96 ; fmul s22, s20, s27     ; wBy*rBz
-0050: 1e3a0ab7 ; fmul s23, s21, s26     ; wBz*rBy
-0054: 1e373ad6 ; fsub s22, s22, s23
-0058: 1e362a16 ; fadd s22, s16, s22     ; vBx + (wB x rB)x
-005c: 1e3e08a7 ; fmul s7, s5, s30       ; wAy*rAz
-0060: 1e3d08df ; fmul s31, s6, s29      ; wAz*rAy
-0064: 1e3f38e7 ; fsub s7, s7, s31
-0068: 1e272827 ; fadd s7, s1, s7
-006c: 1e273ad6 ; fsub s22, s22, s7      ; rvx = s22
-; rvy
-0070: 1e390ab7 ; fmul s23, s21, s25     ; wBz*rBx
-0074: 1e3b0a7f ; fmul s31, s19, s27     ; wBx*rBz
-0078: 1e3f3af7 ; fsub s23, s23, s31
-007c: 1e372a37 ; fadd s23, s17, s23
-0080: 1e3c08c7 ; fmul s7, s6, s28       ; wAz*rAx
-0084: 1e3e089f ; fmul s31, s4, s30      ; wAx*rAz
-0088: 1e3f38e7 ; fsub s7, s7, s31
-008c: 1e272847 ; fadd s7, s2, s7
-0090: 1e273af7 ; fsub s23, s23, s7      ; rvy = s23
-; rvz
-0094: 1e3a0a78 ; fmul s24, s19, s26     ; wBx*rBy
-0098: 1e390a9f ; fmul s31, s20, s25     ; wBy*rBx
-009c: 1e3f3b18 ; fsub s24, s24, s31
-00a0: 1e382a58 ; fadd s24, s18, s24
-00a4: 1e3d0887 ; fmul s7, s4, s29       ; wAx*rAy
-00a8: 1e3c08bf ; fmul s31, s5, s28      ; wAy*rAx
-00ac: 1e3f38e7 ; fsub s7, s7, s31
-00b0: 1e272867 ; fadd s7, s3, s7
-00b4: 1e273b18 ; fsub s24, s24, s7      ; rvz = s24
-; vn = dot(rv, n) -> s7; load n into s22,s23,s24 after!
-00b8: bd40205f ; ldr s31, [x2, #32]     ; nx
-00bc: 1e3f0ac7 ; fmul s7, s22, s31
-00c0: bd40245f ; ldr s31, [x2, #36]     ; ny
-00c4: 1e3f0af6 ; fmul s22, s23, s31
-00c8: 1e3628e7 ; fadd s7, s7, s22
-00cc: bd40285f ; ldr s31, [x2, #40]     ; nz
-00d0: 1e3f0b16 ; fmul s22, s24, s31
-00d4: 1e3628e7 ; fadd s7, s7, s22       ; vn = s7
-; load n -> s22, s23, s24; compute rnA = rA x n -> s22..s24? No, keep n in memory and compute rnA, rnB!
-; kn = (inv_mA + inv_mB) + inv_IA*(rnA.rnA) + inv_IB*(rnB.rnB)
-00d8: bd402056 ; ldr s22, [x2, #32]     ; nx
-00dc: bd402457 ; ldr s23, [x2, #36]     ; ny
-00e0: bd402858 ; ldr s24, [x2, #40]     ; nz
-; rnA = rA x n: compute dot(rnA,rnA) into s31? We need rnA later too! Compute rnA in s28,s29,s30? No we need rA for Pass 2 (can reload from [x2]!).
-; So overwrite s28,s29,s30 with rnA?Wait: rAx,rAy,rAz are used during cross! Store rnA -> s28,s29,s30 via scratch:
-; rnAx = rAy*nz - rAz*ny -> s31; rnAy = rAz*nx - rAx*nz -> s25? Keep rB in mem (reload in pass2)!
-; Let's put rnA in s25,s26,s27 and rnB in s28,s29,s30? No, rnA uses s28,s29,s30 (rA)!
-; Put rnA in s25,s26,s27 (overwriting rB, reload rB right after!)
-00e4: 1e380bb9 ; fmul s25, s29, s24     ; rAy*nz
-00e8: 1e370bdf ; fmul s31, s30, s23     ; rAz*ny
-00ec: 1e3f3b39 ; fsub s25, s25, s31     ; rnAx
-00f0: 1e360bda ; fmul s26, s30, s22     ; rAz*nx
-00f4: 1e380b9f ; fmul s31, s28, s24     ; rAx*nz
-00f8: 1e3f3b5a ; fsub s26, s26, s31     ; rnAy
-00fc: 1e370b9b ; fmul s27, s28, s23     ; rAx*ny
-0100: 1e360bbf ; fmul s31, s29, s22     ; rAy*nx
-0104: 1e3f3b7b ; fsub s27, s27, s31     ; rnAz
-; reload rB -> s28, s29, s30, compute rnB -> overwrite s28, s29, s30? Wait: use s28=rBx, s29=rBy, s30=rBz, compute kn_A first!
-; kn = (inv_mA + inv_mB) + inv_IA*(rnA^2) + inv_IB*(rnB^2) -> keep kn in s31? No, we need s31 as scratch -> use s28 for kn?
-; Wait: reload rB into s28,s29,s30; compute rnBx,rnBy,rnBz into s28,s29,s30? We can load rBx,rBy,rBz from [x2,#16..24] directly!
-; Actually let's compute rnA^2 * inv_IA + inv_mA + inv_mB into s28!
-0108: bd400c1c ; ldr s28, [x0, #12]     ; inv_mA
-010c: bd400c3f ; ldr s31, [x1, #12]     ; inv_mB
-0110: 1e3f2b9c ; fadd s28, s28, s31     ; inv_mA + inv_mB
-0114: 1e390b3d ; fmul s29, s25, s25
-0118: 1e3a0b5f ; fmul s31, s26, s26
-011c: 1e3f2bbd ; fadd s29, s29, s31
-0120: 1e3b0b7f ; fmul s31, s27, s27
-0124: 1e3f2bbd ; fadd s29, s29, s31     ; rnA^2
-0128: bd401c1f ; ldr s31, [x0, #28]     ; inv_IA
-012c: 1e3f0bbd ; fmul s29, s29, s31
-0130: 1e3d2b9c ; fadd s28, s28, s29     ; kn_partial = s28
-; compute rnB = rB x n -> s29, s30, s31 (load rB directly):
-; rnBx = rBy*nz - rBz*ny
-0134: bd40145d ; ldr s29, [x2, #20]     ; rBy
-0138: 1e380bbd ; fmul s29, s29, s24     ; rBy*nz
-013c: bd40185f ; ldr s31, [x2, #24]     ; rBz
-0140: 1e370bff ; fmul s31, s31, s23     ; rBz*ny
-0144: 1e3f3bbd ; fsub s29, s29, s31     ; rnBx = s29
-; rnBy = rBz*nx - rBx*nz
-0148: bd40185e ; ldr s30, [x2, #24]     ; rBz
-014c: 1e360bde ; fmul s30, s30, s22     ; rBz*nx
-0150: bd40105f ; ldr s31, [x2, #16]     ; rBx
-0154: 1e380bff ; fmul s31, s31, s24     ; rBx*nz
-0158: 1e3f3bde ; fsub s30, s30, s31     ; rnBy = s30
-; rnBz = rBx*ny - rBy*nx (use s31; reload rBy via... wait need 1 temp! Use s7 after adding bias!)
-; First finish bias+vn in s7: s7 = 0 - (vn + bias)
-015c: bd400c5f ; ldr s31, [x2, #12]     ; bias
-0160: 1e3f28e7 ; fadd s7, s7, s31       ; vn + bias
-0164: 1e273807 ; fsub s7, s0, s7        ; -(vn + bias)
-; wait: we need rnBz! Let's compute kn_B = (rnBx^2 + rnBy^2 + rnBz^2) * inv_IB, then we need rnBx,rnBy,rnBz ONLY to update wB!
-; We have s25,s26,s27=rnA, s28=kn_partial, s29=rnBx, s30=rnBy! Where to put rnBz?
-; Update kn with rnBx^2 + rnBy^2 first, wait: still need temp for rBx*ny - rBy*nx!
-; We can temporarily save wAx? No, we don't need to touch s4..s6 — store rnBz into [x2,#44]? NO, don't clobber jn_accum yet!
-; Wait: s0 is ALWAYS 0.0f! We can recreate s0 = 0.0f in 1 insn (`fmov s0, wzr`) anytime! So s0 is a free temp right here!!
-0168: bd40105f ; ldr s31, [x2, #16]     ; rBx
-016c: 1e370bff ; fmul s31, s31, s23     ; rBx*ny
-0170: bd401440 ; ldr s0, [x2, #20]      ; rBy (using s0 as temp)
-0174: 1e360800 ; fmul s0, s0, s22       ; rBy*nx
-0178: 1e203bff ; fsub s31, s31, s0      ; rnBz = s31
-; kn += inv_IB * (rnBx^2 + rnBy^2 + rnBz^2)
-017c: 1e3d0ba0 ; fmul s0, s29, s29      ; rnBx^2
-0180: 1e3e0bc0 ; wait: need 1 more temp -> compute (rnBx^2 + rnBy^2) + rnBz^2 using s0 + store! Wait: s22,s23,s24 hold nx,ny,nz which are in [x2,#32..40]!
-; Let's reload nx,ny,nz only when updating vA/vB -> s22,s23,s24 are FREE right now!!
-0180: 1e3e0bd6 ; fmul s22, s30, s30     ; rnBy^2
-0184: 1e362800 ; fadd s0, s0, s22
-0188: 1e3f0bf6 ; fmul s22, s31, s31     ; rnBz^2
-018c: 1e362800 ; fadd s0, s0, s22       ; rnB^2
-0190: bd401c36 ; ldr s22, [x1, #28]     ; inv_IB
-0194: 1e360800 ; fmul s0, s0, s22
-0198: 1e202b9c ; fadd s28, s28, s0      ; kn = s28
-019c: 1e2703e0 ; fmov s0, wzr           ; restore s0 = 0.0f
-01a0: 1e202388 ; fcmp s28, #0.0
-01a4: 5400056d ; b.le pass2 (0x250)
-; djn = s7 / kn; jn_new = max(0, jn_accum + djn); imp_n = jn_new - jn_accum
-01a8: 1e3c18e7 ; fdiv s7, s7, s28       ; djn
-01ac: bd402c56 ; ldr s22, [x2, #44]     ; jn_accum
-01b0: 1e272ad7 ; fadd s23, s22, s7      ; jn_cand = jn_accum + djn
-01b4: 1e2022e8 ; fcmp s23, #0.0
-01b8: 1e20cef7 ; fcsel s23, s23, s0, gt ; jn_new = (jn_cand > 0) ? jn_cand : 0.0
-01bc: bd002c57 ; str s23, [x2, #44]     ; contact.jn_accum = jn_new
-01c0: 1e363af7 ; fsub s23, s23, s22     ; imp_n = jn_new - jn_accum (s23)
-; update vA -= (imp_n * inv_mA) * n; vB += (imp_n * inv_mB) * n
-01c4: bd400c16 ; ldr s22, [x0, #12]     ; inv_mA
-01c8: 1e370ad6 ; fmul s22, s22, s23     ; imp_n * inv_mA
-01cc: bd400c38 ; ldr s24, [x1, #12]     ; inv_mB
-01d0: 1e370b18 ; fmul s24, s24, s23     ; imp_n * inv_mB
-01d4: bd402047 ; ldr s7, [x2, #32]      ; nx
-01d8: 1e270adc ; fmul s28, s22, s7
-01dc: 1e3c3821 ; fsub s1, s1, s28       ; vAx
-01e0: 1e270b1c ; fmul s28, s24, s7
-01e4: 1e3c2a10 ; fadd s16, s16, s28     ; vBx
-01e8: bd402447 ; ldr s7, [x2, #36]      ; ny
-01ec: 1e270adc ; fmul s28, s22, s7
-01f0: 1e3c3842 ; fsub s2, s2, s28       ; vAy
-01f4: 1e270b1c ; fmul s28, s24, s7
-01f8: 1e3c2a31 ; fadd s17, s17, s28     ; vBy
-01fc: bd402847 ; ldr s7, [x2, #40]      ; nz
-0200: 1e270adc ; fmul s28, s22, s7
-0204: 1e3c3863 ; fsub s3, s3, s28       ; vAz
-0208: 1e270b1c ; fmul s28, s24, s7
-020c: 1e3c2a52 ; fadd s18, s18, s28     ; vBz
-; update wA -= (imp_n * inv_IA) * rnA (s25..s27); wB += (imp_n * inv_IB) * rnB (s29..s31)
-0210: bd401c16 ; ldr s22, [x0, #28]     ; inv_IA
-0214: 1e370ad6 ; fmul s22, s22, s23     ; imp_n * inv_IA
-0218: bd401c38 ; ldr s24, [x1, #28]     ; inv_IB
-021c: 1e370b18 ; fmul s24, s24, s23     ; imp_n * inv_IB
-0220: 1e390adc ; fmul s28, s22, s25
-0224: 1e3c3884 ; fsub s4, s4, s28       ; wAx
-0228: 1e3a0adc ; fmul s28, s22, s26
-022c: 1e3c38a5 ; fsub s5, s5, s28       ; wAy
-0230: 1e3b0adc ; fmul s28, s22, s27
-0234: 1e3c38c6 ; fsub s6, s6, s28       ; wAz
-0238: 1e3d0b1c ; fmul s28, s24, s29
-023c: 1e3c2a73 ; fadd s19, s19, s28     ; wBx
-0240: 1e3e0b1c ; fmul s28, s24, s30
-0244: 1e3c2a94 ; fadd s20, s20, s28     ; wBy
-0248: 1e3f0b1c ; fmul s28, s24, s31
-024c: 1e3c2ab5 ; fadd s21, s21, s28     ; wBz
-; === PASS 2 (0x250): COULOMB FRICTION ALONG TANGENT t ([x2,#48..56]) ===
-0250: bd401059 ; ldr s25, [x2, #16]     ; rBx
-0254: bd40145a ; ldr s26, [x2, #20]     ; rBy
-0258: bd40185b ; ldr s27, [x2, #24]     ; rBz
-025c: bd40005c ; ldr s28, [x2, #0]      ; rAx
-0260: bd40045d ; ldr s29, [x2, #4]      ; rAy
-0264: bd40085e ; ldr s30, [x2, #8]      ; rAz
-0268: 1e3b0a96 ; fmul s22, s20, s27
-026c: 1e3a0ab7 ; fmul s23, s21, s26
-0270: 1e373ad6 ; fsub s22, s22, s23
-0274: 1e362a16 ; fadd s22, s16, s22
-0278: 1e3e08a7 ; fmul s7, s5, s30
-027c: 1e3d08df ; fmul s31, s6, s29
-0280: 1e3f38e7 ; fsub s7, s7, s31
-0284: 1e272827 ; fadd s7, s1, s7
-0288: 1e273ad6 ; fsub s22, s22, s7      ; rvx
-028c: 1e390ab7 ; fmul s23, s21, s25
-0290: 1e3b0a7f ; fmul s31, s19, s27
-0294: 1e3f3af7 ; fsub s23, s23, s31
-0298: 1e372a37 ; fadd s23, s17, s23
-029c: 1e3c08c7 ; fmul s7, s6, s28
-02a0: 1e3e089f ; fmul s31, s4, s30
-02a4: 1e3f38e7 ; fsub s7, s7, s31
-02a8: 1e272847 ; fadd s7, s2, s7
-02ac: 1e273af7 ; fsub s23, s23, s7      ; rvy
-02b0: 1e3a0a78 ; fmul s24, s19, s26
-02b4: 1e390a9f ; fmul s31, s20, s25
-02b8: 1e3f3b18 ; fsub s24, s24, s31
-02bc: 1e382a58 ; fadd s24, s18, s24
-02c0: 1e3d0887 ; fmul s7, s4, s29
-02c4: 1e3c08bf ; fmul s31, s5, s28
-02c8: 1e3f38e7 ; fsub s7, s7, s31
-02cc: 1e272867 ; fadd s7, s3, s7
-02d0: 1e273b18 ; fsub s24, s24, s7      ; rvz
-; vt = dot(rv, t) -> s7
-02d4: bd40305f ; ldr s31, [x2, #48]     ; tx
-02d8: 1e3f0ac7 ; fmul s7, s22, s31
-02dc: bd40345f ; ldr s31, [x2, #52]     ; ty
-02e0: 1e3f0af6 ; fmul s22, s23, s31
-02e4: 1e3628e7 ; fadd s7, s7, s22
-02e8: bd40385f ; ldr s31, [x2, #56]     ; tz
-02ec: 1e3f0b16 ; fmul s22, s24, s31
-02f0: 1e3628e7 ; fadd s7, s7, s22       ; vt
-02f4: 1e273807 ; fsub s7, s0, s7        ; -vt
-; rtA = rA x t -> s25,s26,s27
-02f8: bd403056 ; ldr s22, [x2, #48]     ; tx
-02fc: bd403457 ; ldr s23, [x2, #52]     ; ty
-0300: bd403858 ; ldr s24, [x2, #56]     ; tz
-0304: 1e380bb9 ; fmul s25, s29, s24
-0308: 1e370bdf ; fmul s31, s30, s23
-030c: 1e3f3b39 ; fsub s25, s25, s31
-0310: 1e360bda ; fmul s26, s30, s22
-0314: 1e380b9f ; fmul s31, s28, s24
-0318: 1e3f3b5a ; fsub s26, s26, s31
-031c: 1e370b9b ; fmul s27, s28, s23
-0320: 1e360bbf ; fmul s31, s29, s22
-0324: 1e3f3b7b ; fsub s27, s27, s31
-; kt_partial -> s28
-0328: bd400c1c ; ldr s28, [x0, #12]
-032c: bd400c3f ; ldr s31, [x1, #12]
-0330: 1e3f2b9c ; fadd s28, s28, s31
-0334: 1e390b3d ; fmul s29, s25, s25
-0338: 1e3a0b5f ; fmul s31, s26, s26
-033c: 1e3f2bbd ; fadd s29, s29, s31
-0340: 1e3b0b7f ; fmul s31, s27, s27
-0344: 1e3f2bbd ; fadd s29, s29, s31
-0348: bd401c1f ; ldr s31, [x0, #28]
-034c: 1e3f0bbd ; fmul s29, s29, s31
-0350: 1e3d2b9c ; fadd s28, s28, s29
-; rtB = rB x t -> s29,s30,s31
-0354: bd40145d ; ldr s29, [x2, #20]
-0358: 1e380bbd ; fmul s29, s29, s24
-035c: bd40185f ; ldr s31, [x2, #24]
-0360: 1e370bff ; fmul s31, s31, s23
-0364: 1e3f3bbd ; fsub s29, s29, s31
-0368: bd40185e ; ldr s30, [x2, #24]
-036c: 1e360bde ; fmul s30, s30, s22
-0370: bd40105f ; ldr s31, [x2, #16]
-0374: 1e380bff ; fmul s31, s31, s24
-0378: 1e3f3bde ; fsub s30, s30, s31
-037c: bd40105f ; ldr s31, [x2, #16]
-0380: 1e370bff ; fmul s31, s31, s23
-0384: bd401440 ; ldr s0, [x2, #20]
-0388: 1e360800 ; fmul s0, s0, s22
-038c: 1e203bff ; fsub s31, s31, s0
-0390: 1e3d0ba0 ; fmul s0, s29, s29
-0394: 1e3e0bd6 ; fmul s22, s30, s30
-0398: 1e362800 ; fadd s0, s0, s22
-039c: 1e3f0bf6 ; fmul s22, s31, s31
-03a0: 1e362800 ; fadd s0, s0, s22
-03a4: bd401c36 ; ldr s22, [x1, #28]
-03a8: 1e360800 ; fmul s0, s0, s22
-03ac: 1e202b9c ; fadd s28, s28, s0      ; kt = s28
-03b0: 1e2703e0 ; fmov s0, wzr           ; 0.0f
-03b4: 1e202388 ; fcmp s28, #0.0
-03b8: 5400062d ; b.le store_bodies (0x47c)
-; djt = -vt / kt; max_f = mu * jn_accum; jt_new = clamp(jt_accum + djt, -max_f, max_f)
-03bc: 1e3c18e7 ; fdiv s7, s7, s28       ; djt
-03c0: bd401c56 ; ldr s22, [x2, #28]     ; mu
-03c4: bd402c58 ; ldr s24, [x2, #44]     ; jn_new
-03c8: 1e380ad8 ; fmul s24, s22, s24     ; max_f
-03cc: 1e38381c ; fsub s28, s0, s24      ; -max_f
-03d0: bd403c56 ; ldr s22, [x2, #60]     ; jt_accum
-03d4: 1e272ad7 ; fadd s23, s22, s7      ; jt_cand
-03d8: 1e3822e0 ; fcmp s23, s24
-03dc: 1e37cf17 ; fcsel s23, s24, s23, gt ; min(jt_cand, max_f)
-03e0: 1e3c22e0 ; fcmp s23, s28
-03e4: 1e37bf97 ; fcsel s23, s28, s23, lt ; max(..., -max_f)
-03e8: bd003c57 ; str s23, [x2, #60]     ; contact.jt_accum = jt_new
-03ec: 1e363af7 ; fsub s23, s23, s22     ; imp_t
-; update vA, vB, wA, wB
-03f0: bd400c16 ; ldr s22, [x0, #12]
-03f4: 1e370ad6 ; fmul s22, s22, s23
-03f8: bd400c38 ; ldr s24, [x1, #12]
-03fc: 1e370b18 ; fmul s24, s24, s23
-0400: bd403047 ; ldr s7, [x2, #48]      ; tx
-0404: 1e270adc ; fmul s28, s22, s7
-0408: 1e3c3821 ; fsub s1, s1, s28
-040c: 1e270b1c ; fmul s28, s24, s7
-0410: 1e3c2a10 ; fadd s16, s16, s28
-0414: bd403447 ; ldr s7, [x2, #52]      ; ty
-0418: 1e270adc ; fmul s28, s22, s7
-041c: 1e3c3842 ; fsub s2, s2, s28
-0420: 1e270b1c ; fmul s28, s24, s7
-0424: 1e3c2a31 ; fadd s17, s17, s28
-0428: bd403847 ; ldr s7, [x2, #56]      ; tz
-042c: 1e270adc ; fmul s28, s22, s7
-0430: 1e3c3863 ; fsub s3, s3, s28
-0434: 1e270b1c ; fmul s28, s24, s7
-0438: 1e3c2a52 ; fadd s18, s18, s28
-043c: bd401c16 ; ldr s22, [x0, #28]
-0440: 1e370ad6 ; fmul s22, s22, s23
-0444: bd401c38 ; ldr s24, [x1, #28]
-0448: 1e370b18 ; fmul s24, s24, s23
-044c: 1e390adc ; fmul s28, s22, s25
-0450: 1e3c3884 ; fsub s4, s4, s28
-0454: 1e3a0adc ; fmul s28, s22, s26
-0458: 1e3c38a5 ; fsub s5, s5, s28
-045c: 1e3b0adc ; fmul s28, s22, s27
-0460: 1e3c38c6 ; fsub s6, s6, s28
-0464: 1e3d0b1c ; fmul s28, s24, s29
-0468: 1e3c2a73 ; fadd s19, s19, s28
-046c: 1e3e0b1c ; fmul s28, s24, s30
-0470: 1e3c2a94 ; fadd s20, s20, s28
-0474: 1e3f0b1c ; fmul s28, s24, s31
-0478: 1e3c2ab5 ; fadd s21, s21, s28
-; --- store_bodies (0x47c) ---
-047c: bd000001 ; str s1, [x0, #0]
-0480: bd000402 ; str s2, [x0, #4]
-0484: bd000803 ; str s3, [x0, #8]
-0488: bd001004 ; str s4, [x0, #16]
-048c: bd001405 ; str s5, [x0, #20]
-0490: bd001806 ; str s6, [x0, #24]
-0494: bd000030 ; str s16, [x1, #0]
-0498: bd000431 ; str s17, [x1, #4]
-049c: bd000832 ; str s18, [x1, #8]
-04a0: bd001033 ; str s19, [x1, #16]
-04a4: bd001434 ; str s20, [x1, #20]
-04a8: bd001835 ; str s21, [x1, #24]
-04ac: d2800000 ; mov x0, #0
-04b0: d65f03c0 ; ret
+; phys/contact_impulse_step_3d@0.0.0 (arm64)
+0000: e0 03 27 1e
+0004: 01 00 40 bd
+0008: 02 04 40 bd
+000c: 03 08 40 bd
+0010: 04 10 40 bd
+0014: 05 14 40 bd
+0018: 06 18 40 bd
+001c: 30 00 40 bd
+0020: 31 04 40 bd
+0024: 32 08 40 bd
+0028: 33 10 40 bd
+002c: 34 14 40 bd
+0030: 35 18 40 bd
+0034: 59 10 40 bd
+0038: 5a 14 40 bd
+003c: 5b 18 40 bd
+0040: 5c 00 40 bd
+0044: 5d 04 40 bd
+0048: 5e 08 40 bd
+004c: 96 0a 3b 1e
+0050: b7 0a 3a 1e
+0054: d6 3a 37 1e
+0058: 16 2a 36 1e
+005c: a7 08 3e 1e
+0060: df 08 3d 1e
+0064: e7 38 3f 1e
+0068: 27 28 27 1e
+006c: d6 3a 27 1e
+0070: b7 0a 39 1e
+0074: 7f 0a 3b 1e
+0078: f7 3a 3f 1e
+007c: 37 2a 37 1e
+0080: c7 08 3c 1e
+0084: 9f 08 3e 1e
+0088: e7 38 3f 1e
+008c: 47 28 27 1e
+0090: f7 3a 27 1e
+0094: 78 0a 3a 1e
+0098: 9f 0a 39 1e
+009c: 18 3b 3f 1e
+00a0: 58 2a 38 1e
+00a4: 87 08 3d 1e
+00a8: bf 08 3c 1e
+00ac: e7 38 3f 1e
+00b0: 67 28 27 1e
+00b4: 18 3b 27 1e
+00b8: 5f 20 40 bd
+00bc: c7 0a 3f 1e
+00c0: 5f 24 40 bd
+00c4: f6 0a 3f 1e
+00c8: e7 28 36 1e
+00cc: 5f 28 40 bd
+00d0: 16 0b 3f 1e
+00d4: e7 28 36 1e
+00d8: 56 20 40 bd
+00dc: 57 24 40 bd
+00e0: 58 28 40 bd
+00e4: b9 0b 38 1e
+00e8: df 0b 37 1e
+00ec: 39 3b 3f 1e
+00f0: da 0b 36 1e
+00f4: 9f 0b 38 1e
+00f8: 5a 3b 3f 1e
+00fc: 9b 0b 37 1e
+0100: bf 0b 36 1e
+0104: 7b 3b 3f 1e
+0108: 1c 0c 40 bd
+010c: 3f 0c 40 bd
+0110: 9c 2b 3f 1e
+0114: 3d 0b 39 1e
+0118: 5f 0b 3a 1e
+011c: bd 2b 3f 1e
+0120: 7f 0b 3b 1e
+0124: bd 2b 3f 1e
+0128: 1f 1c 40 bd
+012c: bd 0b 3f 1e
+0130: 9c 2b 3d 1e
+0134: 5d 14 40 bd
+0138: bd 0b 38 1e
+013c: 5f 18 40 bd
+0140: ff 0b 37 1e
+0144: bd 3b 3f 1e
+0148: 5e 18 40 bd
+014c: de 0b 36 1e
+0150: 5f 10 40 bd
+0154: ff 0b 38 1e
+0158: de 3b 3f 1e
+015c: 5f 0c 40 bd
+0160: e7 28 3f 1e
+0164: 07 38 27 1e
+0168: 5f 10 40 bd
+016c: ff 0b 37 1e
+0170: 40 14 40 bd
+0174: 00 08 36 1e
+0178: ff 3b 20 1e
+017c: a0 0b 3d 1e
+0180: c0 0b 3e 1e
+0184: d6 0b 3e 1e
+0188: 00 28 36 1e
+018c: f6 0b 3f 1e
+0190: 00 28 36 1e
+0194: 36 1c 40 bd
+0198: 00 08 36 1e
+019c: 9c 2b 20 1e
+01a0: e0 03 27 1e
+01a4: 88 23 20 1e
+01a8: 6d 05 00 54
+01ac: e7 18 3c 1e
+01b0: 56 2c 40 bd
+01b4: d7 2a 27 1e
+01b8: e8 22 20 1e
+01bc: f7 ce 20 1e
+01c0: 57 2c 00 bd
+01c4: f7 3a 36 1e
+01c8: 16 0c 40 bd
+01cc: d6 0a 37 1e
+01d0: 38 0c 40 bd
+01d4: 18 0b 37 1e
+01d8: 47 20 40 bd
+01dc: dc 0a 27 1e
+01e0: 21 38 3c 1e
+01e4: 1c 0b 27 1e
+01e8: 10 2a 3c 1e
+01ec: 47 24 40 bd
+01f0: dc 0a 27 1e
+01f4: 42 38 3c 1e
+01f8: 1c 0b 27 1e
+01fc: 31 2a 3c 1e
+0200: 47 28 40 bd
+0204: dc 0a 27 1e
+0208: 63 38 3c 1e
+020c: 1c 0b 27 1e
+0210: 52 2a 3c 1e
+0214: 16 1c 40 bd
+0218: d6 0a 37 1e
+021c: 38 1c 40 bd
+0220: 18 0b 37 1e
+0224: dc 0a 39 1e
+0228: 84 38 3c 1e
+022c: dc 0a 3a 1e
+0230: a5 38 3c 1e
+0234: dc 0a 3b 1e
+0238: c6 38 3c 1e
+023c: 1c 0b 3d 1e
+0240: 73 2a 3c 1e
+0244: 1c 0b 3e 1e
+0248: 94 2a 3c 1e
+024c: 1c 0b 3f 1e
+0250: b5 2a 3c 1e
+0254: 59 10 40 bd
+0258: 5a 14 40 bd
+025c: 5b 18 40 bd
+0260: 5c 00 40 bd
+0264: 5d 04 40 bd
+0268: 5e 08 40 bd
+026c: 96 0a 3b 1e
+0270: b7 0a 3a 1e
+0274: d6 3a 37 1e
+0278: 16 2a 36 1e
+027c: a7 08 3e 1e
+0280: df 08 3d 1e
+0284: e7 38 3f 1e
+0288: 27 28 27 1e
+028c: d6 3a 27 1e
+0290: b7 0a 39 1e
+0294: 7f 0a 3b 1e
+0298: f7 3a 3f 1e
+029c: 37 2a 37 1e
+02a0: c7 08 3c 1e
+02a4: 9f 08 3e 1e
+02a8: e7 38 3f 1e
+02ac: 47 28 27 1e
+02b0: f7 3a 27 1e
+02b4: 78 0a 3a 1e
+02b8: 9f 0a 39 1e
+02bc: 18 3b 3f 1e
+02c0: 58 2a 38 1e
+02c4: 87 08 3d 1e
+02c8: bf 08 3c 1e
+02cc: e7 38 3f 1e
+02d0: 67 28 27 1e
+02d4: 18 3b 27 1e
+02d8: 5f 30 40 bd
+02dc: c7 0a 3f 1e
+02e0: 5f 34 40 bd
+02e4: f6 0a 3f 1e
+02e8: e7 28 36 1e
+02ec: 5f 38 40 bd
+02f0: 16 0b 3f 1e
+02f4: e7 28 36 1e
+02f8: 07 38 27 1e
+02fc: 56 30 40 bd
+0300: 57 34 40 bd
+0304: 58 38 40 bd
+0308: b9 0b 38 1e
+030c: df 0b 37 1e
+0310: 39 3b 3f 1e
+0314: da 0b 36 1e
+0318: 9f 0b 38 1e
+031c: 5a 3b 3f 1e
+0320: 9b 0b 37 1e
+0324: bf 0b 36 1e
+0328: 7b 3b 3f 1e
+032c: 1c 0c 40 bd
+0330: 3f 0c 40 bd
+0334: 9c 2b 3f 1e
+0338: 3d 0b 39 1e
+033c: 5f 0b 3a 1e
+0340: bd 2b 3f 1e
+0344: 7f 0b 3b 1e
+0348: bd 2b 3f 1e
+034c: 1f 1c 40 bd
+0350: bd 0b 3f 1e
+0354: 9c 2b 3d 1e
+0358: 5d 14 40 bd
+035c: bd 0b 38 1e
+0360: 5f 18 40 bd
+0364: ff 0b 37 1e
+0368: bd 3b 3f 1e
+036c: 5e 18 40 bd
+0370: de 0b 36 1e
+0374: 5f 10 40 bd
+0378: ff 0b 38 1e
+037c: de 3b 3f 1e
+0380: 5f 10 40 bd
+0384: ff 0b 37 1e
+0388: 40 14 40 bd
+038c: 00 08 36 1e
+0390: ff 3b 20 1e
+0394: a0 0b 3d 1e
+0398: d6 0b 3e 1e
+039c: 00 28 36 1e
+03a0: f6 0b 3f 1e
+03a4: 00 28 36 1e
+03a8: 36 1c 40 bd
+03ac: 00 08 36 1e
+03b0: 9c 2b 20 1e
+03b4: e0 03 27 1e
+03b8: 88 23 20 1e
+03bc: 2d 06 00 54
+03c0: e7 18 3c 1e
+03c4: 56 1c 40 bd
+03c8: 58 2c 40 bd
+03cc: d8 0a 38 1e
+03d0: 1c 38 38 1e
+03d4: 56 3c 40 bd
+03d8: d7 2a 27 1e
+03dc: e0 22 38 1e
+03e0: 17 cf 37 1e
+03e4: e0 22 3c 1e
+03e8: 97 bf 37 1e
+03ec: 57 3c 00 bd
+03f0: f7 3a 36 1e
+03f4: 16 0c 40 bd
+03f8: d6 0a 37 1e
+03fc: 38 0c 40 bd
+0400: 18 0b 37 1e
+0404: 47 30 40 bd
+0408: dc 0a 27 1e
+040c: 21 38 3c 1e
+0410: 1c 0b 27 1e
+0414: 10 2a 3c 1e
+0418: 47 34 40 bd
+041c: dc 0a 27 1e
+0420: 42 38 3c 1e
+0424: 1c 0b 27 1e
+0428: 31 2a 3c 1e
+042c: 47 38 40 bd
+0430: dc 0a 27 1e
+0434: 63 38 3c 1e
+0438: 1c 0b 27 1e
+043c: 52 2a 3c 1e
+0440: 16 1c 40 bd
+0444: d6 0a 37 1e
+0448: 38 1c 40 bd
+044c: 18 0b 37 1e
+0450: dc 0a 39 1e
+0454: 84 38 3c 1e
+0458: dc 0a 3a 1e
+045c: a5 38 3c 1e
+0460: dc 0a 3b 1e
+0464: c6 38 3c 1e
+0468: 1c 0b 3d 1e
+046c: 73 2a 3c 1e
+0470: 1c 0b 3e 1e
+0474: 94 2a 3c 1e
+0478: 1c 0b 3f 1e
+047c: b5 2a 3c 1e
+0480: 01 00 00 bd
+0484: 02 04 00 bd
+0488: 03 08 00 bd
+048c: 04 10 00 bd
+0490: 05 14 00 bd
+0494: 06 18 00 bd
+0498: 30 00 00 bd
+049c: 31 04 00 bd
+04a0: 32 08 00 bd
+04a4: 33 10 00 bd
+04a8: 34 14 00 bd
+04ac: 35 18 00 bd
+04b0: 00 00 80 d2
+04b4: c0 03 5f d6
