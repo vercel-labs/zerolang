@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "split4",
+      "buffers": {
+        "low_out": "00000000000000000000000000000000",
+        "high_out": "00000000000000000000000000000000",
+        "src": "0000803f0000003f000000bf000080bf",
+        "params": "0000803e",
+        "state": "0000000000000000"
+      },
+      "params": {
+        "low_out": {
+          "buffer": "low_out",
+          "offset": 0,
+          "len": 16
+        },
+        "high_out": {
+          "buffer": "high_out",
+          "offset": 0,
+          "len": 16
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 4
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "low_out": "0000803d0000003e0000f83d0000483d",
+        "high_out": "0000703f0000c03e00001fbf004086bf",
+        "state": "00002cbe0000483d"
+      }
+    }
+  ]
+}

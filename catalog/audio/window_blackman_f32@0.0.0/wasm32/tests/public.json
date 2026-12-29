@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "blackman4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 32,
+          "hex": "0000803f0000803f0000803f0000803f"
+        },
+        {
+          "offset": 64,
+          "hex": "32318d240000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "000080b27a14ae3effff7f3f7a14ae3e"
+        }
+      ]
+    }
+  ]
+}

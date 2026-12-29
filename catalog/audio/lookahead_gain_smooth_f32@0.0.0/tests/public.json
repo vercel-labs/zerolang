@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "smooth4",
+      "buffers": {
+        "gain_out": "00000000000000000000000000000000",
+        "env_in": "cdcc4c3e0000803f000000409a99993e",
+        "params": "0000003f0000803e0000003f0000003e9a99993f",
+        "state": "0000803f"
+      },
+      "params": {
+        "gain_out": {
+          "buffer": "gain_out",
+          "offset": 0,
+          "len": 16
+        },
+        "env_in": {
+          "buffer": "env_in",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "gain_out": "9a99993f9a99793f0000403f67664e3f",
+        "state": "00002c3f"
+      }
+    }
+  ]
+}

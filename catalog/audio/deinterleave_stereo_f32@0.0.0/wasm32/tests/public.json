@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "deint4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 32,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 64,
+          "hex": "cdcccc3dcdcc4c3e9a99993ecdcccc3e0000003f9a99193f3333333fcdcc4c3f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "cdcccc3d9a99993e0000003f3333333f"
+        },
+        {
+          "offset": 32,
+          "hex": "cdcc4c3ecdcccc3e9a99193fcdcc4c3f"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "deint4",
+      "buffers": {
+        "dst_l": "00000000000000000000000000000000",
+        "dst_r": "00000000000000000000000000000000",
+        "src_lr": "cdcccc3dcdcc4c3e9a99993ecdcccc3e0000003f9a99193f3333333fcdcc4c3f"
+      },
+      "params": {
+        "dst_l": {
+          "buffer": "dst_l",
+          "offset": 0,
+          "len": 16
+        },
+        "dst_r": {
+          "buffer": "dst_r",
+          "offset": 0,
+          "len": 16
+        },
+        "src_lr": {
+          "buffer": "src_lr",
+          "offset": 0,
+          "len": 32
+        },
+        "frames": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "dst_l": "cdcccc3d9a99993e0000003f3333333f",
+        "dst_r": "cdcc4c3ecdcccc3e9a99193fcdcc4c3f"
+      }
+    }
+  ]
+}

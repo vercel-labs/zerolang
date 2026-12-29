@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "smooth4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 32,
+          "hex": "cdcc4c3e0000803f000000409a99993e"
+        },
+        {
+          "offset": 64,
+          "hex": "0000003f0000803e0000003f0000003e9a99993f"
+        },
+        {
+          "offset": 96,
+          "hex": "0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:96",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "9a99993f9a99793f0000403f67664e3f"
+        },
+        {
+          "offset": 96,
+          "hex": "00002c3f"
+        }
+      ]
+    }
+  ]
+}
