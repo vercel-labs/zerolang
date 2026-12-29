@@ -153,8 +153,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:2888f1bb7d65ca8d761883f7d777cccc2fa4ef14a11b1d771f8b0e849262a103",
-        "code_bytes": 132,
+        "code_sha256": "sha256:353aff5864fc9b3f7b8faabe54d83deeff5724401bb5f35a03919d83eb33bc49",
+        "code_bytes": 224,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -234,7 +234,8 @@
             "v3",
             "v4",
             "v5",
-            "v6"
+            "v6",
+            "v7"
           ],
           "preserves": [
             "x1",
@@ -267,7 +268,6 @@
             "x29",
             "x30",
             "sp",
-            "v7",
             "v8",
             "v9",
             "v10",
@@ -307,11 +307,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:891f309e3a50da9aa10aad9097a7b767e764d7e14939c9ee99de5f7fa7570ec2",
+        "arm64/code.hex": "sha256:407232aa67a269dc1868669caed2cf5e0488be28391ef1c0c59e298786d3eb65",
         "intent.md": "sha256:322ab90c93cf966d10c93a3036e142e9df7bd91d82daafae1016ff1d804a20ee",
         "tests/public.json": "sha256:c2c12ae2cf82f327f188a4988efbefdd6c8bab4df27bcff24b7599ab49683b48"
       },
-      "bundle_digest": "sha256:7882400fbaff7089c0c324f22598d50756b9bcac3bb495f7b531213085539496",
+      "bundle_digest": "sha256:9def35efd3512a6bb1e8fc3b350296f95ab3fd6322483845f8a7edf0bb902999",
       "tests_digest": "sha256:686d838aeeb5dbf27350a0580867809a71e39aecc96fa329003d525426eb88f7"
     },
     "wasm32": {
@@ -324,8 +324,8 @@
         "isa_profile": "zerolang-wasm32-browser-v1",
         "verification_mode": "self_verified",
         "worker_only": false,
-        "code_sha256": "sha256:2987cb0be493027fa591371ad9adeec1b8e509370caacba16d64e844f421e052",
-        "code_bytes": 299,
+        "code_sha256": "sha256:ce3a798281454fc8a2afd1718882aea2f8634c94c237faa3cd92d07d456126b2",
+        "code_bytes": 391,
         "export": "ray_aabb",
         "abi": {
           "params": [
@@ -371,10 +371,10 @@
       },
       "files": {
         "intent.md": "sha256:322ab90c93cf966d10c93a3036e142e9df7bd91d82daafae1016ff1d804a20ee",
-        "wasm32/code.hex": "sha256:71fd5ec31cf9ea877057be6194c7a3f91bc37ef199e1a8e0bae178cd02fe7360",
+        "wasm32/code.hex": "sha256:f32ea3dc75fabf49f0d68bf2cfe45306aa101abbaaa21c546e20a7926e5041e7",
         "wasm32/tests/public.json": "sha256:00b4e2a554a99dc12aec31e9587a6bc08482d19f2ee77b11a0d925d85f435e78"
       },
-      "bundle_digest": "sha256:11f8d1e7bd80b3ca2ecfab1a637a8dc3a7e284ad09fe5ffcf98116c5dbbb70d2",
+      "bundle_digest": "sha256:ae8fe1558a0ddd891872ee9639d5eedf8b9075c6d190cbcfb77bf767323946f8",
       "tests_digest": "sha256:3aa99f2a2154ec0345b3f60556c2f6c8234f55a5d0e3362b45039b4125b7b02c"
     }
   }

@@ -230,6 +230,77 @@ test("Wave 4a: exact 0-ULP cross-arch bitwise parity across x86_64, arm64, and w
   }
 });
 
+test("Wave 4a: geom/ray_aabb handles axis-aligned rays on an AABB face (0 * inf NaN) identically across x86_64, arm64, and wasm32", () => {
+  // Ray origin (0, 0, -2) lies directly on the x=0 and y=0 faces of box [0,0,0]..[1,1,1]
+  // with dir = (0, 0, 1) and inv_dir = (+inf, +inf, 1), producing 0 * +inf = NaN on x and y.
+  const rayBytes = f32Bytes([0, 0, -2, 0, 0, 0, 1, 0, Infinity, Infinity, 1, 0]);
+  const aabbBytes = f32Bytes([0, 0, 0, 0, 1, 1, 1, 0]);
+  const tmaxHex = "0000c842000000000000000000000000"; // 100.0f in lane 0
+
+  const img = new Uint8Array(80);
+  img.set(rayBytes, 0);
+  img.set(aabbBytes, 48);
+
+  const armReply = runGuest({
+    code: loadCodeBytes("catalog/geom/ray_aabb@0.0.0/arm64/code.hex"),
+    stdin: img,
+    limits: DEFAULT_LIMITS,
+    maxInput: 1 << 20,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-aarch64",
+    regs: { x0: "input+0", x1: "input+48" },
+    vecs: { v0: tmaxHex },
+    readVecs: true,
+  });
+  assert.equal(armReply.error, "", `arm64 ray_aabb failed: ${armReply.error}: ${armReply.detail}`);
+  assert.equal(armReply.run.outcome, "returned");
+  assert.equal(BigInt(armReply.run.result.startsWith("0x") ? armReply.run.result : "0x" + armReply.run.result), 1n, "arm64 must hit on AABB face");
+  assert.equal(armReply.run.vectors?.[0]?.slice(0, 8), "00000040", "arm64 tmin must be 2.0f");
+
+  const x64Reply = runGuest({
+    code: loadCodeBytes("catalog/geom/ray_aabb@0.0.0/x86_64/code.hex"),
+    stdin: img,
+    limits: DEFAULT_LIMITS,
+    maxInput: 1 << 20,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-x86_64",
+    regs: { rdi: "input+0", rsi: "input+48" },
+    vecs: { xmm0: tmaxHex },
+    readVecs: true,
+  });
+  if (x64Reply.error === "") {
+    assert.equal(
+      BigInt(x64Reply.run.result.startsWith("0x") ? x64Reply.run.result : "0x" + x64Reply.run.result),
+      BigInt(armReply.run.result.startsWith("0x") ? armReply.run.result : "0x" + armReply.run.result),
+    );
+    assert.equal(x64Reply.run.vectors?.[0]?.slice(0, 8), armReply.run.vectors?.[0]?.slice(0, 8));
+  }
+
+  const dec = decodeWasmModule(loadCodeBytes("catalog/geom/ray_aabb@0.0.0/wasm32/code.hex"));
+  assert.equal(dec.ok, true);
+  const memImports = buildHostMemoryImports(dec.module, WASM_DEFAULT_LIMITS.maxMemoryBytes);
+  const inst = instantiateModule(dec.module, { limits: WASM_DEFAULT_LIMITS, imports: memImports, hooks: null });
+  assert.equal(inst.ok, true);
+  const mem = inst.instance.memories[0]!;
+  mem.bytes.set(rayBytes, 0);
+  mem.bytes.set(aabbBytes, 48);
+  const res = callExport(inst.instance, "ray_aabb", [
+    parseWasmTypedArg("i32:96")!,
+    parseWasmTypedArg("i32:0")!,
+    parseWasmTypedArg("i32:48")!,
+    parseWasmTypedArg("f32:100")!,
+  ]);
+  assert.equal(res.status, "returned");
+  assert.equal(res.values[0]?.a, 1, "wasm32 must hit on AABB face");
+  assert.equal(toHex(mem.bytes.subarray(96, 100)), "00000040", "wasm32 tmin must be 2.0f");
+});
+
 test("Wave 4a negative control: tampering code.hex inside a v3 bundle fails closed", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zl-w4a-neg-"));
   try {

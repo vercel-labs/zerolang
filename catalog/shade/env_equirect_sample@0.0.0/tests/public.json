@@ -14,7 +14,7 @@
         "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
         "width": 2,
         "height": 2,
-        "npixels": 4
+        "env_bytes": 64
       },
       "returns": { "dst_out": { "param": "dst" } },
       "post": { "dst": "0000803f00000000000000000000803f" }
@@ -32,7 +32,7 @@
         "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
         "width": 2,
         "height": 2,
-        "npixels": 4
+        "env_bytes": 64
       },
       "returns": { "dst_out": { "param": "dst" } },
       "post": { "dst": "0000403f0000803f0000c03f0000803f" }
@@ -50,7 +50,7 @@
         "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
         "width": 2,
         "height": 2,
-        "npixels": 4
+        "env_bytes": 64
       },
       "returns": { "dst_out": { "param": "dst" } },
       "post": { "dst": "0000803f0000803f0000404000000000" }
