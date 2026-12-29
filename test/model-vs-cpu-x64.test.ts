@@ -56,6 +56,7 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
+  | "idiv" // DF preserved; CF/PF/ZF/SF/OF undefined per Intel SDM Vol. 2A IDIV
   | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
   | "tzlzcnt" // CF, ZF defined, DF preserved; SF/OF/PF undefined per Intel SDM (deterministic on zero source)
   | "bmi" // CF, ZF, SF, OF defined, DF preserved; PF undefined per Intel SDM
@@ -540,6 +541,40 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "imul/3op_r32_r32_imm", hex: "69 c3 cd cc 00 00", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 32, buildCases: () => buildBoundaryUnary(32) },
     { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
     { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    {
+      formId: "idiv/r64",
+      hex: "48 f7 fb", // idiv rbx
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "idiv",
+      width: 64,
+      buildCases: () => {
+        const cases: CpuInputCase[] = [];
+        const dividends: readonly bigint[] = [
+          0n, 1n, -1n, 7n, -7n, 16384n, -16384n, 0x7fffffffn, -0x80000000n,
+          0x100000000n, -0x100000000n, 0x123456789abcdefn, -0x123456789abcdefn,
+          (1n << 63n) - 1n, -(1n << 63n),
+        ];
+        const divisors: readonly bigint[] = [
+          1n, -1n, 2n, -2n, 3n, -3n, 7n, -7n, 256n, -256n, 65535n, -65536n,
+          0x7fffffffn, -0x80000000n, 0x100000001n, -0x100000001n,
+        ];
+        for (const num of dividends) {
+          for (const den of divisors) {
+            if (num === -(1n << 63n) && den === -1n) continue; // #DE overflow
+            const regs = baseRegs();
+            const uNum = BigInt.asUintN(64, num);
+            const uDen = BigInt.asUintN(64, den);
+            const signHi = num < 0n ? 0xffffffff : 0x00000000;
+            regs[gprIndex("rax")] = u64FromLoHi(Number(uNum & 0xffffffffn), Number((uNum >> 32n) & 0xffffffffn));
+            regs[gprIndex("rdx")] = u64FromLoHi(signHi, signHi);
+            regs[gprIndex("rbx")] = u64FromLoHi(Number(uDen & 0xffffffffn), Number((uDen >> 32n) & 0xffffffffn));
+            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
+          }
+        }
+        return cases;
+      },
+    },
 
     // CMOVcc / SETcc
     { formId: "cmovcc/r16_r16", hex: "66 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 16, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
@@ -1173,6 +1208,11 @@ function compareFlags(
     // Per Intel SDM Vol. 2A `IMUL`: CF and OF are defined; SF/ZF/PF/AF are undefined.
     if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
     if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "idiv") {
+    // Per Intel SDM Vol. 2A `IDIV`: CF, OF, SF, ZF, AF, and PF are undefined; DF is preserved (checked above).
     return null;
   }
 
