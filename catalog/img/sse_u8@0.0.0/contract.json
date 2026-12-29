@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "img/sse_u8",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_bytes": 36,
+  "code_sha256": "sha256:d35b84f9fa3c8ae8ba34b95e390688f557fddc1f6ce904222ac1c41956c6cb5c",
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "a",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "param",
+          "reg": "rdx"
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "b",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "param",
+          "reg": "rdx"
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rdx",
+        "name": "len",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_input_bytes"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "sse",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "r8",
+      "r9",
+      "r10",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rdi",
+      "rsi",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "param",
+      "reg": "rdx"
+    }
+  }
+}

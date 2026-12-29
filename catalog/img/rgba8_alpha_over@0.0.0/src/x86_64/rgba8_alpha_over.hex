@@ -1,0 +1,54 @@
+0000: 53                    ; push rbx
+0001: 45 31 c0              ; xor r8d, r8d
+0004: 49 39 d0              ; loop: cmp r8, rdx
+0007: 0f 83 b3 00 00 00     ; jae ok
+000d: 46 0f b6 54 86 03     ; movzx r10d, byte [rsi+r8*4+3]
+0013: 41 bb ff 00 00 00     ; mov r11d, 255
+0019: 45 29 d3              ; sub r11d, r10d
+001c: 42 0f b6 04 86        ; movzx eax, byte [rsi+r8*4]
+0021: 41 0f af c2           ; imul eax, r10d
+0025: 42 0f b6 1c 87        ; movzx ebx, byte [rdi+r8*4]
+002a: 41 0f af db           ; imul ebx, r11d
+002e: 01 d8                 ; add eax, ebx
+0030: 83 c0 7f              ; add eax, 127
+0033: 89 c3                 ; mov ebx, eax
+0035: c1 eb 08              ; shr ebx, 8
+0038: 8d 44 18 01           ; lea eax, [rax+rbx+1]
+003c: c1 e8 08              ; shr eax, 8
+003f: 42 88 04 87           ; mov byte [rdi+r8*4], al
+0043: 42 0f b6 44 86 01     ; movzx eax, byte [rsi+r8*4+1]
+0049: 41 0f af c2           ; imul eax, r10d
+004d: 42 0f b6 5c 87 01     ; movzx ebx, byte [rdi+r8*4+1]
+0053: 41 0f af db           ; imul ebx, r11d
+0057: 01 d8                 ; add eax, ebx
+0059: 83 c0 7f              ; add eax, 127
+005c: 89 c3                 ; mov ebx, eax
+005e: c1 eb 08              ; shr ebx, 8
+0061: 8d 44 18 01           ; lea eax, [rax+rbx+1]
+0065: c1 e8 08              ; shr eax, 8
+0068: 42 88 44 87 01        ; mov byte [rdi+r8*4+1], al
+006d: 42 0f b6 44 86 02     ; movzx eax, byte [rsi+r8*4+2]
+0073: 41 0f af c2           ; imul eax, r10d
+0077: 42 0f b6 5c 87 02     ; movzx ebx, byte [rdi+r8*4+2]
+007d: 41 0f af db           ; imul ebx, r11d
+0081: 01 d8                 ; add eax, ebx
+0083: 83 c0 7f              ; add eax, 127
+0086: 89 c3                 ; mov ebx, eax
+0088: c1 eb 08              ; shr ebx, 8
+008b: 8d 44 18 01           ; lea eax, [rax+rbx+1]
+008f: c1 e8 08              ; shr eax, 8
+0092: 42 88 44 87 02        ; mov byte [rdi+r8*4+2], al
+0097: 42 0f b6 5c 87 03     ; movzx ebx, byte [rdi+r8*4+3]
+009d: 41 0f af db           ; imul ebx, r11d
+00a1: 83 c3 7f              ; add ebx, 127
+00a4: 89 d8                 ; mov eax, ebx
+00a6: c1 e8 08              ; shr eax, 8
+00a9: 8d 44 18 01           ; lea eax, [rax+rbx+1]
+00ad: c1 e8 08              ; shr eax, 8
+00b0: 44 01 d0              ; add eax, r10d
+00b3: 42 88 44 87 03        ; mov byte [rdi+r8*4+3], al
+00b8: 49 ff c0              ; inc r8
+00bb: e9 44 ff ff ff        ; jmp loop
+00c0: 31 c0                 ; ok: xor eax, eax
+00c2: 5b                    ; pop rbx
+00c3: c3                    ; ret
