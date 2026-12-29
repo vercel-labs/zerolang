@@ -84,6 +84,20 @@
       },
       "returns": { "hdr_bytes": -1 },
       "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "reserved_bit1_set_with_valid_crc8",
+      "buffers": {
+        "buf": "fffa19100069",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
     }
   ]
 }

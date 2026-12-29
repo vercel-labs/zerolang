@@ -7,7 +7,7 @@
 0012: 0f 85 ba 01 00 00    ; jne 0x1d2
 0018: 0f b6 47 01          ; movzx eax,BYTE PTR [rdi+0x1]
 001c: 89 c1                ; mov ecx,eax
-001e: 83 e1 fc             ; and ecx,0xfc
+001e: 83 e1 fe             ; and ecx,0xfe
 0021: 81 f9 f8 00 00 00    ; cmp ecx,0xf8
 0027: 0f 85 a5 01 00 00    ; jne 0x1d2
 002d: 83 e0 01             ; and eax,0x1

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { DEFAULT_LIMITS as GUEST_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 import {
   DEFAULT_LIMITS as WASM_LIMITS,
   VAL_I32,
@@ -213,6 +214,9 @@ test("Wave 3b catalog validation: all 33 bundles validate in v3 layout with x86_
     assert.equal(v.ok, true, `${rel} failed validateBundleDir: ${JSON.stringify(v.errors)}`);
     assert.equal(v.checkedFiles, 9, `${rel} should seal 9 files across 3 arches`);
   }
+  const qual = qualifyCatalog("catalog");
+  assert.equal(qual.ok, true, `xplat-qualify failed with ${String(qual.unqualified)} unqualified entries`);
+  assert.equal(qual.unqualified, 0);
 });
 
 test("Wave 3b RIFF/WAV + AIFF pipeline parity across x86-64, AArch64, and wasm32", () => {
@@ -493,6 +497,40 @@ test("Wave 3b Audio DSP pipeline parity (resample -> channel_mix -> TPDF dither)
       ],
     );
     assert.equal(mix.result, 2);
+
+    // Regression: oversized frames=1025 must fail closed without touching dst on every arch
+    const sentinel = Uint8Array.from([0xaa, 0xaa, 0xaa, 0xaa]);
+    const mixOob = callRoutine(
+      arch,
+      "catalog/audio/channel_mix_f32@0.0.0",
+      "channel_mix_f32",
+      [sentinel, f32Bytes([1.0, 3.0]), mixMat],
+      [
+        { kind: "buf", index: 0 },
+        { kind: "int", value: 1 },
+        { kind: "buf", index: 1 },
+        { kind: "int", value: 2 },
+        { kind: "buf", index: 2 },
+        { kind: "int", value: (1025 << 8) | (2 << 4) | 1 },
+      ],
+    );
+    assert.equal(mixOob.result, -1);
+    assert.deepEqual(Array.from(mixOob.bufsAfter[0]!), [0xaa, 0xaa, 0xaa, 0xaa]);
+
+    // Regression: FLAC frame header with reserved bit 1 set and valid CRC-8 must fail closed on every arch
+    const flacRes = callRoutine(
+      arch,
+      "catalog/flac/frame_hdr_parse@0.0.0",
+      "frame_hdr_parse",
+      [Buffer.from("fffa19100069", "hex"), new Uint8Array(24).fill(0xaa)],
+      [
+        { kind: "buf", index: 0 },
+        { kind: "int", value: 6 },
+        { kind: "buf", index: 1 },
+      ],
+    );
+    assert.equal(flacRes.result, -1);
+    assert.equal(Buffer.from(flacRes.bufsAfter[1]!).toString("hex"), "aa".repeat(24));
 
     // 3. TPDF dither 2 mono f32 samples -> s16 LE
     const dith = callRoutine(

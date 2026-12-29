@@ -26,6 +26,15 @@
       "name": "bad_utf8_cont",
       "mem_writes": [{ "offset": 16, "hex": "fff96d0cc200ffbb8021" }],
       "steps": [{ "args": ["i32:16", "i32:10", "i32:64"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "reserved_bit1_set_with_valid_crc8",
+      "mem_writes": [
+        { "offset": 16, "hex": "fffa19100069" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
     }
   ]
 }
