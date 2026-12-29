@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "rng",
+  "name": "sobol_2d",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "rng/sobol_2d",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "rng/sobol_2d",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:474088c9951ef7c0e31d1c27eb7179f7eaef111e1512ec70360e857f3b5bf0d2",
+        "code_bytes": 124,
+        "rodata": {
+          "sha256": "sha256:1906fcbb2d8cbf431ae92f61b1a6323de44855fe7ff7da32ed4a0a983b5ff06b",
+          "bytes": 256,
+          "align": 16
+        },
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "seed",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "index",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rdx",
+              "name": "dir_table",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 16,
+              "nullable": false,
+              "exact_rodata_digest": "sha256:1906fcbb2d8cbf431ae92f61b1a6323de44855fe7ff7da32ed4a0a983b5ff06b"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "uv",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 32
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3acc7065bcf52ac09f58de2292208265e494101ecfff8224460bc4fb30fe77c4",
+        "tests/public.json": "sha256:626380b5bd4cc597d5b1d96bc024a185398dab1140c7e843b11754e09aa2b9a8",
+        "x86_64/code.hex": "sha256:447753d87d235dc3890105d587a2d53c548198deb23f6800a2cdf26e237e46ae",
+        "x86_64/rodata.hex": "sha256:3de4d807630c0063ee229909ae109fcbd5d4e2c4393968f5d2e07275c9a00688"
+      },
+      "bundle_digest": "sha256:f091acaf40c43a1bc45484997a86f83a40bc0f4b8f9b509df95b133926e14308",
+      "tests_digest": "sha256:f479199a8daf59c8a655eae527f39f58831038b5ec615667f1c050d8f5257f81"
+    }
+  }
+}
