@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sys",
+  "name": "open",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sys/open",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sys/open",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-catalog-v1",
+        "verification_mode": "audited_syscall_primitive",
+        "code_sha256": "sha256:b6fb7cd0f1272eaed16cb18673728744746a4dac485be0df8ff20d4010372dca",
+        "code_bytes": 8,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pathname",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 1
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "flags",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2147483647
+            },
+            {
+              "reg": "rdx",
+              "name": "mode",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4095
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "fd",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -4095,
+              "max": 2147483647
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "syscall:write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "os_blocking",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9eb419b0a656f52237505726ef85d7a4397a6e465db9df43d98acfe5d3fb2f2b",
+        "tests/public.json": "sha256:569696b3165b9c6f3b708da420d69f5fd8d5ef0aea3fd08c662ad471c065543d",
+        "x86_64/code.hex": "sha256:fbb9fddcc0c2539b421b41d0f01a2cec959703ecd4c370bd1beef463720760fc"
+      },
+      "bundle_digest": "sha256:974c07a786e0e46e24f9c925f2af61f0061d2349c534f66b3f8bd93bc0de1a33",
+      "tests_digest": "sha256:b5dce757057f252dbc26dcabf3e90518538f218aad4a081cdcf41edbb3ff4cdc"
+    }
+  }
+}

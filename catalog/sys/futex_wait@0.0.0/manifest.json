@@ -1,0 +1,219 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sys",
+  "name": "futex_wait",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sys/futex_wait",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sys/futex_wait",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-catalog-v1",
+        "verification_mode": "audited_syscall_primitive",
+        "code_sha256": "sha256:4e283207aeca712d55ed8871fd9df030640d85a256f086337ffb7fcc59d785ae",
+        "code_bytes": 18,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "uaddr",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "arena",
+                "stack",
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "expected",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -4095,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "r8",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsp",
+            "rbp",
+            "rdi",
+            "r9",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "syscall:futex",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "os_blocking",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fdcf51e89db4a57d7f532a1a97bce4aba58c8b9fa55da7984da497a48e2cb1de",
+        "tests/public.json": "sha256:7575a0268b04dea8453d18a90f8a42720af1a686637e246200b41e323cbdb2ee",
+        "x86_64/code.hex": "sha256:af92f39a16b6e3c6c6470a19d48451fe523fdf672c56189dce0932874791ac2d"
+      },
+      "bundle_digest": "sha256:14192ae9afcefa5a6d08ba41efd5df6246e414b00936df430a1b206473c67942",
+      "tests_digest": "sha256:3a46d8d529165c07035bffe027df0fc4430d36058e1ee86d994af0f9c3af2103"
+    },
+    "arm64": {
+      "id": "sys-arm64/futex_wait",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sys-arm64/futex_wait",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "audited_syscall_primitive",
+        "code_sha256": "sha256:b753880fe4a3407460c2c3138e90cb32424da3c9a13266a85e8b1abc768d6938",
+        "code_bytes": 32,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "uaddr",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "arena",
+                "stack",
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "expected",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -4095,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x8",
+            "flags"
+          ],
+          "preserves": [
+            "x6",
+            "x7",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "syscall:futex",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "os_blocking",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:5026566aef9b782ee9827ee248588dbbfe35cb71004477d626c8b5efce236837",
+        "intent.md": "sha256:fdcf51e89db4a57d7f532a1a97bce4aba58c8b9fa55da7984da497a48e2cb1de",
+        "tests/public.json": "sha256:7575a0268b04dea8453d18a90f8a42720af1a686637e246200b41e323cbdb2ee"
+      },
+      "bundle_digest": "sha256:bd6800bcae59c9e0cfa95524058a790fdb62ff7d03aa8f09dfeaabc3c9700245",
+      "tests_digest": "sha256:3a46d8d529165c07035bffe027df0fc4430d36058e1ee86d994af0f9c3af2103"
+    }
+  }
+}
