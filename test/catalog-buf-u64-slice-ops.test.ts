@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const BUF_U64_SLICE_BUNDLES = [
   "buf/u64_total@0.0.0",
@@ -25,7 +26,7 @@ const BUF_U64_SLICE_BUNDLES = [
 
 test("all 10 u64 slice reduction, search and fill bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of BUF_U64_SLICE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 u64 slice reduction, search and fill bundles validate, verify, and 
 });
 
 test("calling buf/u64_fill enforces writable 8-byte aligned 8*len arr", () => {
-  const loaded = readBundle(join("catalog", "buf/u64_fill@0.0.0"));
+  const loaded = readBundle(join("catalog", "buf/x86_64/u64_fill@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 7; call buf/u64_fill@0x401100; ret`

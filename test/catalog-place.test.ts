@@ -21,7 +21,7 @@ const CALLER: string = "ba 0a 00 00 00 e8 76 00 00 00 c3";
 /** The same caller aimed one byte into the placement: a disallowed entry offset. */
 const CALLER_INSIDE: string = "ba 0a 00 00 00 e8 77 00 00 00 c3";
 
-const MEMCHR: string = "catalog/core/memchr@0.0.0";
+const MEMCHR: string = "catalog/core/x86_64/memchr@0.0.0";
 
 function fresh(): string {
   return mkdtempSync(join(tmpdir(), "zerolang-place-"));
@@ -95,7 +95,7 @@ test("place pins a bundle into a range and records it in the project and the rec
 
   // The image's own bytes are the bundle's, padded with 0xCC to the capacity.
   const app = readFileSync(join(dir, "app"));
-  const code = readHexFile(join(ROOT, "catalog", "core", "memchr@0.0.0", "x86_64", "code.hex"));
+  const code = readHexFile(join(ROOT, "catalog", "core", "x86_64", "memchr@0.0.0", "x86_64", "code.hex"));
   assert.deepEqual(app.subarray(4224, 4224 + code.length), code);
   for (let i = 4224 + code.length; i < 4352; i++) {
     assert.equal(app[i], 0xcc, "the rest of the slot is trap padding");
@@ -192,7 +192,7 @@ test("place refuses an occupied range and a bundle that does not fit", () => {
   assert.equal(json(occupied).code, "range-occupied");
 
   const tooLarge = runZero([
-    "catalog", "place", "--project", dir, "--bundle", "catalog/geom/ray_aabb@0.0.0", "--range", "memchr",
+    "catalog", "place", "--project", dir, "--bundle", "catalog/geom/x86_64/ray_aabb@0.0.0", "--range", "memchr",
   ]);
   assert.equal(tooLarge.status, 1, tooLarge.stdout);
   assert.equal(json(tooLarge).code, "capacity-overflow");
@@ -305,7 +305,7 @@ test("test refuses a placed range whose contract the leaf ABI cannot enter", () 
   const dir = placeableProject();
   // `core/memcpy` writes through rdi. The leaf ABI hands rdi the read-only input buffer, so
   // its preconditions hold for a caller that passes a writable region, never for this entry.
-  const placed = runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/memcpy@0.0.0", "--range", "memchr"]);
+  const placed = runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/x86_64/memcpy@0.0.0", "--range", "memchr"]);
   assert.equal(placed.status, 0, placed.stdout + placed.stderr);
 
   const tested = runZero(["test", "--project", dir, "--range", "memchr"]);
@@ -319,7 +319,7 @@ test("test refuses a placed range whose contract the leaf ABI cannot enter", () 
 test("test runs a placed range whose contract is the leaf ABI", () => {
   const dir = placeableProject();
   assert.equal(
-    runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"]).status,
+    runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/x86_64/strlen@0.0.0", "--range", "memchr"]).status,
     0,
   );
   // `core/strlen` reads one read-only buffer measured by rsi and asks for no other register,
@@ -364,7 +364,7 @@ test("catalog verify runs the public cases in the guest and refuses a failing ve
   if (guestBinaryExists() === false) {
     return;
   }
-  const good = runZero(["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0"]);
+  const good = runZero(["catalog", "verify", "--dir", "catalog/core/x86_64/strlen@0.0.0"]);
   const report = json(good);
   const cases = report.cases as { executed: number; failed: number; host: string } | undefined;
   assert.ok(cases !== undefined, "the report carries the case results");
@@ -377,7 +377,7 @@ test("catalog verify runs the public cases in the guest and refuses a failing ve
   assert.equal(cases.executed, 10, "every case of core/strlen runs");
   assert.equal(cases.failed, 0);
 
-  const broken = bundleWithWrongCase("catalog/core/strlen@0.0.0");
+  const broken = bundleWithWrongCase("catalog/core/x86_64/strlen@0.0.0");
   const failed = runZero(["catalog", "verify", "--dir", broken]);
   assert.equal(failed.status, 1, failed.stdout);
   const failure = json(failed);
@@ -386,7 +386,7 @@ test("catalog verify runs the public cases in the guest and refuses a failing ve
 });
 
 test("catalog verify runs writable-buffer cases through the case-mode guest", () => {
-  const good = runZero(["catalog", "verify", "--dir", "catalog/core/memcpy@0.0.0"]);
+  const good = runZero(["catalog", "verify", "--dir", "catalog/core/x86_64/memcpy@0.0.0"]);
   assert.equal(good.status, 0, good.stdout);
   const cases = json(good).cases as { executed: number; skipped: number; failed: number; host: string; cases: { detail: string }[] };
   if (cases.host !== "") {

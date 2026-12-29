@@ -14,7 +14,7 @@ import {
   validateBundleDir,
 } from "../src/catalog/validate.ts";
 
-const BUNDLE = join(ROOT, "catalog/arena/alloc@0.0.0");
+const BUNDLE = join(ROOT, "catalog/arena/x86_64/alloc@0.0.0");
 
 function entriesOf(dir: string): ManifestFileEntry[] {
   const raw = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {

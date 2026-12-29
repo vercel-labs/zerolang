@@ -87,8 +87,8 @@ export function buildTrustedBlobCensus(repoRoot: string): TrustedBlobCensusRepor
   }
 
   for (const [sub, arch] of [
-    ["catalog/sys", "x86_64"],
-    ["catalog/sys-arm64", "aarch64"],
+    ["catalog/sys/x86_64", "x86_64"],
+    ["catalog/sys/arm64", "aarch64"],
   ] as const) {
     const dir = join(repoRoot, sub);
     if (!existsSync(dir)) continue;

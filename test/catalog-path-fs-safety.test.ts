@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const PATH_FS_SAFETY_BUNDLES = [
   "path/is_hidden_name@0.0.0",
@@ -27,7 +28,7 @@ const PATH_FS_SAFETY_BUNDLES = [
 
 test("all 12 path-fs-safety bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of PATH_FS_SAFETY_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 path-fs-safety bundles validate, verify with live cases, and pass x
 });
 
 test("calling path/filename_valid_posix enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "path/filename_valid_posix@0.0.0"));
+  const loaded = readBundle(join("catalog", "path/x86_64/filename_valid_posix@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `path/filename_valid_posix` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

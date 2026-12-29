@@ -41,8 +41,15 @@ import {
   checkTrustedPosixCatalogTree,
   checkTrustedPosixEntry,
 } from "./place.ts";
+import { isAreaArchDirName } from "./layout.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
-import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
+import {
+  readBundleSealedFile,
+  readContainedRegularFile,
+  resolveSealedRoutinePaths,
+  resolveSealedWasmRoutinePaths,
+  validateBundleDir,
+} from "./validate.ts";
 import { verifyCatalogBundleWithSource } from "./verify.ts";
 import { findSealedWasmCodeHex, wasmAnatomyArchDir } from "./wasm-contract.ts";
 
@@ -110,6 +117,7 @@ export type CatalogSearchOptions = {
 type IndexedBundle = {
   id: string;
   version: string;
+  area: string;
   domain: string;
   name: string;
   target: string;
@@ -372,8 +380,8 @@ type BundleLoadOutcome =
   | { ok: false; code: string; message: string };
 
 function loadValidatedBundle(
-  domain: string,
-  bname: string,
+  area: string,
+  relBundleDir: string,
   bdir: string,
   validateSeals: boolean = true,
 ): BundleLoadOutcome {
@@ -407,7 +415,7 @@ function loadValidatedBundle(
   const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
   const contractRel = resolveSealedContractRelPath(mObj, sealedPaths);
   if (contractRel === null) {
-    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} seals no routine contract` };
+    return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} seals no routine contract` };
   }
 
   const cLoaded = readContainedRegularFile(rootReal, join(bdir, contractRel));
@@ -430,7 +438,7 @@ function loadValidatedBundle(
   const codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
   const codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
   if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) {
-    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} is missing required metadata` };
+    return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} is missing required metadata` };
   }
 
   // Resolve the single routine source the verifier would check, and refuse rather than guess:
@@ -446,13 +454,13 @@ function loadValidatedBundle(
     return {
       ok: false,
       code: "contract-violation",
-      message: `bundle ${domain}/${bname} does not seal one routine source for target ${target}`,
+      message: `bundle ${relBundleDir} does not seal one routine source for target ${target}`,
     };
   }
 
   let summary = "";
   if (sealedPaths.indexOf("intent.md") >= 0) {
-    const intentLoaded = readContainedRegularFile(rootReal, join(bdir, "intent.md"));
+    const intentLoaded = readBundleSealedFile(bdir, rootReal, "intent.md");
     if (intentLoaded.ok) {
       const lines = intentLoaded.data.toString("utf8").split("\n");
       for (let li = 0; li < lines.length; li++) {
@@ -479,9 +487,10 @@ function loadValidatedBundle(
   const sideEffectClass = memObj !== null ? (asString(objGet(memObj, "side_effect_class")) ?? "pure") : "pure";
 
   const slashIdx = id.indexOf("/");
+  const idDomain = slashIdx >= 0 ? id.slice(0, slashIdx) : area;
   const shortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id;
 
-  const idTokenSet = new Set<string>(tokenize(id + " " + domain + " " + shortName));
+  const idTokenSet = new Set<string>(tokenize(id + " " + idDomain + " " + area + " " + shortName));
   const paramNames: string[] = [];
   for (let pi = 0; pi < params.length; pi++) {
     const pname = (params[pi] as CatalogShowParamSummary).name;
@@ -496,14 +505,15 @@ function loadValidatedBundle(
     bundle: {
       id,
       version,
-      domain,
+      area,
+      domain: idDomain,
       name: shortName,
       target,
       profile,
       codeBytes,
       codeSha256,
-      sourceHexRel: `${domain}/${bname}/${codeRel}`,
-      bundleDir: `${domain}/${bname}`,
+      sourceHexRel: `${relBundleDir}/${codeRel}`,
+      bundleDir: relBundleDir,
       summary,
       sideEffectClass,
       params,
@@ -518,69 +528,107 @@ function loadValidatedBundle(
   };
 }
 
+function tryLoadCatalogBundleEntry(
+  area: string,
+  relBundleDir: string,
+  bdir: string,
+  validateSeals: boolean,
+  out: IndexedBundle[],
+): void {
+  const manifestPath = join(bdir, "manifest.json");
+  let hasManifest = false;
+  try {
+    const mst = lstatSync(manifestPath);
+    hasManifest = mst.isFile() && !mst.isSymbolicLink();
+    if (mst.isSymbolicLink()) {
+      process.stderr.write(
+        `warning: skipping untrusted catalog bundle "${bdir}" (${manifestPath} is a symbolic link)\n`,
+      );
+      return;
+    }
+  } catch {
+    hasManifest = false;
+  }
+  if (!hasManifest) return;
+  const treeTrust = checkTrustedPosixCatalogTree(bdir);
+  if (treeTrust.ok === false) {
+    process.stderr.write(
+      `warning: skipping untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})\n`,
+    );
+    return;
+  }
+  const loaded = loadValidatedBundle(area, relBundleDir, bdir, validateSeals);
+  if (!loaded.ok) return;
+  out.push(loaded.bundle);
+}
+
 function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): IndexedBundle[] {
   const out: IndexedBundle[] = [];
   if (!existsSync(catalogDir)) return out;
-  let domains: string[];
+  let areas: string[];
   try {
-    domains = readdirSync(catalogDir).sort();
+    areas = readdirSync(catalogDir).sort();
   } catch {
     return out;
   }
 
-  for (let di = 0; di < domains.length; di++) {
-    const domain = domains[di] as string;
-    const domainPath = join(catalogDir, domain);
+  for (let di = 0; di < areas.length; di++) {
+    const area = areas[di] as string;
+    const areaPath = join(catalogDir, area);
     let lst: ReturnType<typeof lstatSync>;
     try {
-      lst = lstatSync(domainPath);
+      lst = lstatSync(areaPath);
     } catch {
       continue;
     }
     if (!lst.isDirectory() && !lst.isSymbolicLink()) continue;
-    const domTrust = checkTrustedPosixEntry(domainPath, "dir");
+    const domTrust = checkTrustedPosixEntry(areaPath, "dir");
     if (domTrust.ok === false) {
       process.stderr.write(
-        `warning: skipping untrusted catalog directory "${domainPath}" (${domTrust.path} ${domTrust.reason})\n`,
+        `warning: skipping untrusted catalog directory "${areaPath}" (${domTrust.path} ${domTrust.reason})\n`,
       );
       continue;
     }
 
-    let bundleNames: string[];
+    let childNames: string[];
     try {
-      bundleNames = readdirSync(domainPath).sort();
+      childNames = readdirSync(areaPath).sort();
     } catch {
       continue;
     }
 
-    for (let bi = 0; bi < bundleNames.length; bi++) {
-      const bname = bundleNames[bi] as string;
-      const bdir = join(domainPath, bname);
-      const manifestPath = join(bdir, "manifest.json");
-      let hasManifest = false;
-      try {
-        const mst = lstatSync(manifestPath);
-        hasManifest = mst.isFile() && !mst.isSymbolicLink();
-        if (mst.isSymbolicLink()) {
+    for (let bi = 0; bi < childNames.length; bi++) {
+      const child = childNames[bi] as string;
+      const childPath = join(areaPath, child);
+      if (isAreaArchDirName(child)) {
+        let archLst: ReturnType<typeof lstatSync>;
+        try {
+          archLst = lstatSync(childPath);
+        } catch {
+          continue;
+        }
+        if (!archLst.isDirectory() && !archLst.isSymbolicLink()) continue;
+        const archTrust = checkTrustedPosixEntry(childPath, "dir");
+        if (archTrust.ok === false) {
           process.stderr.write(
-            `warning: skipping untrusted catalog bundle "${bdir}" (${manifestPath} is a symbolic link)\n`,
+            `warning: skipping untrusted catalog directory "${childPath}" (${archTrust.path} ${archTrust.reason})\n`,
           );
           continue;
         }
-      } catch {
-        hasManifest = false;
+        let bundleNames: string[];
+        try {
+          bundleNames = readdirSync(childPath).sort();
+        } catch {
+          continue;
+        }
+        for (let ni = 0; ni < bundleNames.length; ni++) {
+          const bname = bundleNames[ni] as string;
+          const bdir = join(childPath, bname);
+          tryLoadCatalogBundleEntry(area, `${area}/${child}/${bname}`, bdir, validateSeals, out);
+        }
+      } else {
+        tryLoadCatalogBundleEntry(area, `${area}/${child}`, childPath, validateSeals, out);
       }
-      if (!hasManifest) continue;
-      const treeTrust = checkTrustedPosixCatalogTree(bdir);
-      if (treeTrust.ok === false) {
-        process.stderr.write(
-          `warning: skipping untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})\n`,
-        );
-        continue;
-      }
-      const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
-      if (!loaded.ok) continue;
-      out.push(loaded.bundle);
     }
   }
   return out;
@@ -731,7 +779,7 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
   for (let i = 0; i < all.length; i++) {
     const b = all[i] as IndexedBundle;
     if (targetFilter !== null && b.target !== targetFilter) continue;
-    if (domainFilter !== null && b.domain !== domainFilter) continue;
+    if (domainFilter !== null && b.domain !== domainFilter && b.area !== domainFilter) continue;
     if (profileFilter !== null && !isProfileCompatible(profileFilter, b.profile)) continue;
     eligible.push(b);
   }
@@ -1056,22 +1104,50 @@ export function showCatalogRoutine(
     if (slashIdx > 0) {
       const domain = wantId.slice(0, slashIdx);
       const name = wantId.slice(slashIdx + 1);
-      const domainDir = join(dir, domain);
-      if (existsSync(domainDir)) {
-        const domTrust = checkTrustedPosixEntry(domainDir, "dir");
+      const probeRoots: { readonly area: string; readonly parentDir: string; readonly relPrefix: string }[] = [];
+      if (domain.endsWith("-arm64") && domain.length > 6) {
+        const area = domain.slice(0, domain.length - 6);
+        probeRoots.push({ area, parentDir: join(dir, area, "arm64"), relPrefix: `${area}/arm64` });
+      } else if (domain.endsWith("-wasm") && domain.length > 5) {
+        const area = domain.slice(0, domain.length - 5);
+        probeRoots.push({ area, parentDir: join(dir, area, "wasm32"), relPrefix: `${area}/wasm32` });
+        probeRoots.push({ area, parentDir: join(dir, area, "wasm64"), relPrefix: `${area}/wasm64` });
+      } else if (domain === "wasm") {
+        probeRoots.push({ area: "wasm", parentDir: join(dir, "wasm", "wasm32"), relPrefix: "wasm/wasm32" });
+        probeRoots.push({ area: "wasm", parentDir: join(dir, "wasm", "wasm64"), relPrefix: "wasm/wasm64" });
+      } else {
+        probeRoots.push({ area: domain, parentDir: join(dir, domain, "x86_64"), relPrefix: `${domain}/x86_64` });
+        probeRoots.push({ area: domain, parentDir: join(dir, domain, "arm64"), relPrefix: `${domain}/arm64` });
+        probeRoots.push({ area: domain, parentDir: join(dir, domain, "wasm32"), relPrefix: `${domain}/wasm32` });
+      }
+      probeRoots.push({ area: domain, parentDir: join(dir, domain), relPrefix: domain });
+
+      for (let pi = 0; pi < probeRoots.length; pi++) {
+        const probe = probeRoots[pi]!;
+        const areaDir = join(dir, probe.area);
+        if (existsSync(areaDir)) {
+          const areaTrust = checkTrustedPosixEntry(areaDir, "dir");
+          if (areaTrust.ok === false) {
+            const msg = `untrusted catalog directory "${areaDir}" (${areaTrust.path} ${areaTrust.reason})`;
+            process.stderr.write(`warning: refusing ${msg}\n`);
+            return { ok: false, code: "untrusted-catalog-entry", message: msg };
+          }
+        }
+        if (!existsSync(probe.parentDir)) continue;
+        const domTrust = checkTrustedPosixEntry(probe.parentDir, "dir");
         if (domTrust.ok === false) {
-          const msg = `untrusted catalog directory "${domainDir}" (${domTrust.path} ${domTrust.reason})`;
+          const msg = `untrusted catalog directory "${probe.parentDir}" (${domTrust.path} ${domTrust.reason})`;
           process.stderr.write(`warning: refusing ${msg}\n`);
           return { ok: false, code: "untrusted-catalog-entry", message: msg };
         }
         try {
-          const entries = readdirSync(domainDir).sort();
+          const entries = readdirSync(probe.parentDir).sort();
           for (let i = 0; i < entries.length; i++) {
             const bname = entries[i] as string;
             const matchesName =
               wantVersion !== null ? bname === `${name}@${wantVersion}` : bname.startsWith(`${name}@`);
             if (!matchesName) continue;
-            const bdir = join(domainDir, bname);
+            const bdir = join(probe.parentDir, bname);
             if (!existsSync(join(bdir, "manifest.json"))) continue;
             const treeTrust = checkTrustedPosixCatalogTree(bdir);
             if (treeTrust.ok === false) {
@@ -1079,13 +1155,13 @@ export function showCatalogRoutine(
               process.stderr.write(`warning: refusing ${msg}\n`);
               return { ok: false, code: "untrusted-catalog-entry", message: msg };
             }
-            const checked = loadValidatedBundle(domain, bname, bdir);
+            const checked = loadValidatedBundle(probe.area, `${probe.relPrefix}/${bname}`, bdir);
             if (!checked.ok) {
               return { ok: false, code: checked.code, message: checked.message };
             }
           }
         } catch {
-          // Fall through to not-found below.
+          // Fall through to next probe or not-found below.
         }
       }
     }

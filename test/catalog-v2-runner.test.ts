@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { resolveCatalogRef } from "./harness.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { CASES_SCHEMA_V2, parseCases } from "../src/catalog/cases.ts";
@@ -12,7 +12,7 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 function realContract(id: string): RoutineContract {
-  const parsed = parseJson(readFileSync(join(ROOT, "catalog", id, "contract.json"), "utf8"));
+  const parsed = parseJson(readFileSync(join(resolveCatalogRef(id), "contract.json"), "utf8"));
   assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
   if (!parsed.ok) throw new Error("contract JSON did not parse");
   const contract = validateContract(parsed.value);
@@ -270,7 +270,7 @@ test("a tolerant post image that is not whole 32-bit lanes is refused", () => {
 
 /** The catalog's own memset bytes, so the test runs the routine the fixture names. */
 function catalogCode(id: string): readonly number[] {
-  const parsed = parseHexInput(readFileSync(join(ROOT, "catalog", id, "x86_64/code.hex"), "utf8"));
+  const parsed = parseHexInput(readFileSync(join(resolveCatalogRef(id), "x86_64/code.hex"), "utf8"));
   assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.error.code);
   if (!parsed.ok) throw new Error("code did not parse");
   return parsed.bytes;

@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const ENDIAN_SIGNED_U24LE_BUNDLES = [
   "endian/read_i16_le@0.0.0",
@@ -27,7 +28,7 @@ const ENDIAN_SIGNED_U24LE_BUNDLES = [
 
 test("all 12 signed i16/i32 and u24_le endian bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of ENDIAN_SIGNED_U24LE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 signed i16/i32 and u24_le endian bundles validate, verify, and pass
 });
 
 test("calling endian/write_u24_le enforces writable 3-byte dst span", () => {
-  const loaded = readBundle(join("catalog", "endian/write_u24_le@0.0.0"));
+  const loaded = readBundle(join("catalog", "endian/x86_64/write_u24_le@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x123456; call endian/write_u24_le@0x401100; ret`

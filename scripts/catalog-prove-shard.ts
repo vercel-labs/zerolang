@@ -17,6 +17,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs, resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { isWasmTarget } from "../src/wasm/targets.ts";
@@ -116,104 +117,99 @@ export function discoverCatalogProofObligations(
   if (!existsSync(absCat)) {
     throw new Error(`catalog directory does not exist: ${absCat}`);
   }
-  const domains = readdirSync(absCat).sort();
+  const discovered = discoverCatalogBundleDirs(absCat);
   const out: CatalogProofObligation[] = [];
   const seen = new Set<string>();
 
-  for (let i = 0; i < domains.length; i++) {
-    const domain = domains[i] as string;
-    if (domain.startsWith(".")) continue;
-    const domDir = join(absCat, domain);
-    let isDir = false;
-    try {
-      isDir = statSync(domDir).isDirectory();
-    } catch {
-      continue;
+  for (let i = 0; i < discovered.length; i++) {
+    const item = discovered[i]!;
+    const domain = item.area;
+    const entry = item.bundleName;
+    const atIdx = entry.indexOf("@");
+    if (atIdx <= 0) continue;
+    const bdir = item.absDir;
+    const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
+    if (resolvedSpec === null) continue;
+    const mParsed = parseJson(readFileSync(join(bdir, "manifest.json"), "utf8"));
+    if (mParsed.ok) {
+      const mObj = asObj(mParsed.value);
+      const filesObj = mObj !== null ? asObj(objGet(mObj, "files")) : null;
+      if (filesObj !== null && filesObj.keys.indexOf("spec.json") < 0) continue;
     }
-    if (!isDir) continue;
 
-    const entries = readdirSync(domDir).sort();
-    for (let j = 0; j < entries.length; j++) {
-      const entry = entries[j] as string;
-      const atIdx = entry.indexOf("@");
-      if (atIdx <= 0) continue;
-      const bdir = join(domDir, entry);
-      const specPath = join(bdir, "spec.json");
-      if (!existsSync(specPath)) continue;
-
-      const sealed = validateBundleDir(bdir);
-      if (!sealed.ok) {
-        throw new Error(`bundle ${domain}/${entry} failed validation: ${sealed.errors.map((e) => e.message).join("; ")}`);
-      }
-
-      const contractPath = join(bdir, "contract.json");
-      const parsed = parseJson(readFileSync(contractPath, "utf8"));
-      if (!parsed.ok) {
-        throw new Error(`bundle ${domain}/${entry} has unreadable contract.json`);
-      }
-      const cObj = asObj(parsed.value);
-      if (cObj === null) {
-        throw new Error(`bundle ${domain}/${entry} contract.json is not a JSON object`);
-      }
-      const bundleId = asString(objGet(cObj, "id")) ?? `${domain}/${entry.slice(0, atIdx)}`;
-      const version = asString(objGet(cObj, "version")) ?? entry.slice(atIdx + 1);
-      const target = asString(objGet(cObj, "target"));
-      const profile = asString(objGet(cObj, "isa_profile"));
-      if (target === null || profile === null) {
-        throw new Error(`bundle ${domain}/${entry} contract.json missing target or isa_profile`);
-      }
-
-      let codeHexRel: string;
-      let wasmExport: string | null = null;
-      const extraProveArgs: string[] = [];
-
-      if (isWasmTarget(target)) {
-        const wPaths = resolveSealedWasmRoutinePaths(bdir);
-        if (!wPaths.ok) {
-          throw new Error(`bundle ${domain}/${entry}: ${wPaths.message}`);
-        }
-        codeHexRel = wPaths.codeHexRelPath;
-        wasmExport = asString(objGet(cObj, "export"));
-        if (wasmExport === null || wasmExport.length === 0) {
-          throw new Error(`wasm bundle ${domain}/${entry} contract.json missing export name`);
-        }
-        const workerOnly = asBool(objGet(cObj, "worker_only")) === true;
-        if (target.endsWith("-threads")) {
-          extraProveArgs.push("--concurrency-model", "interference-havoc");
-          extraProveArgs.push("--blocking-context", workerOnly ? "worker" : "main");
-        }
-      } else {
-        const nPaths = resolveSealedRoutinePaths(bdir);
-        if (!nPaths.ok) {
-          throw new Error(`bundle ${domain}/${entry}: ${nPaths.message}`);
-        }
-        codeHexRel = nPaths.codeHexRelPath;
-      }
-
-      const obligationId = `${bundleId}@${version}:${target}`;
-      if (seen.has(obligationId)) {
-        throw new Error(`duplicate catalog proof obligation ID: ${obligationId}`);
-      }
-      seen.add(obligationId);
-
-      const relBundle = relative(repoRoot, bdir).split(sep).join("/");
-      const bundleDirStr = relBundle.startsWith("..") ? bdir : relBundle;
-      out.push({
-        obligationId,
-        bundleId,
-        version,
-        bundleDir: bundleDirStr,
-        target,
-        proveTarget: toProveTarget(target),
-        profile,
-        codeHexRel,
-        specRel: "spec.json",
-        contractRel: "contract.json",
-        hintsRel: findProofHintsRel(bdir, target),
-        wasmExport,
-        extraProveArgs,
-      });
+    const sealed = validateBundleDir(bdir);
+    if (!sealed.ok) {
+      throw new Error(`bundle ${item.relDir} failed validation: ${sealed.errors.map((e) => e.message).join("; ")}`);
     }
+
+    const contractPath = join(bdir, "contract.json");
+    const parsed = parseJson(readFileSync(contractPath, "utf8"));
+    if (!parsed.ok) {
+      throw new Error(`bundle ${item.relDir} has unreadable contract.json`);
+    }
+    const cObj = asObj(parsed.value);
+    if (cObj === null) {
+      throw new Error(`bundle ${item.relDir} contract.json is not a JSON object`);
+    }
+    const bundleId = asString(objGet(cObj, "id")) ?? `${domain}/${entry.slice(0, atIdx)}`;
+    const version = asString(objGet(cObj, "version")) ?? entry.slice(atIdx + 1);
+    const target = asString(objGet(cObj, "target"));
+    const profile = asString(objGet(cObj, "isa_profile"));
+    if (target === null || profile === null) {
+      throw new Error(`bundle ${item.relDir} contract.json missing target or isa_profile`);
+    }
+
+    let codeHexRel: string;
+    let wasmExport: string | null = null;
+    const extraProveArgs: string[] = [];
+
+    if (isWasmTarget(target)) {
+      const wPaths = resolveSealedWasmRoutinePaths(bdir);
+      if (!wPaths.ok) {
+        throw new Error(`bundle ${item.relDir}: ${wPaths.message}`);
+      }
+      codeHexRel = wPaths.codeHexRelPath;
+      wasmExport = asString(objGet(cObj, "export"));
+      if (wasmExport === null || wasmExport.length === 0) {
+        throw new Error(`wasm bundle ${item.relDir} contract.json missing export name`);
+      }
+      const workerOnly = asBool(objGet(cObj, "worker_only")) === true;
+      if (target.endsWith("-threads")) {
+        extraProveArgs.push("--concurrency-model", "interference-havoc");
+        extraProveArgs.push("--blocking-context", workerOnly ? "worker" : "main");
+      }
+    } else {
+      const nPaths = resolveSealedRoutinePaths(bdir);
+      if (!nPaths.ok) {
+        throw new Error(`bundle ${item.relDir}: ${nPaths.message}`);
+      }
+      codeHexRel = nPaths.codeHexRelPath;
+    }
+
+    const obligationId = `${bundleId}@${version}:${target}`;
+    if (seen.has(obligationId)) {
+      throw new Error(`duplicate catalog proof obligation ID: ${obligationId}`);
+    }
+    seen.add(obligationId);
+
+    const relBundle = relative(repoRoot, bdir).split(sep).join("/");
+    const bundleDirStr = relBundle.startsWith("..") ? bdir : relBundle;
+    const specRel = relative(bdir, resolvedSpec.path).split(sep).join("/");
+    out.push({
+      obligationId,
+      bundleId,
+      version,
+      bundleDir: bundleDirStr,
+      target,
+      proveTarget: toProveTarget(target),
+      profile,
+      codeHexRel,
+      specRel,
+      contractRel: "contract.json",
+      hintsRel: findProofHintsRel(bdir, target),
+      wasmExport,
+      extraProveArgs,
+    });
   }
 
   out.sort((a, b) => (a.obligationId < b.obligationId ? -1 : a.obligationId > b.obligationId ? 1 : 0));

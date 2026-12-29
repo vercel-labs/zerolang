@@ -57,7 +57,7 @@ type BundleSpec = {
 const THREAD_ROUTINES: readonly BundleSpec[] = [
   {
     id: "sys/futex_wait",
-    dir: "catalog/sys/futex_wait@0.0.0",
+    dir: "catalog/sys/x86_64/futex_wait@0.0.0",
     codeBytes: 18,
     instructions: 7,
     /* One case a single-threaded guest can check, the value mismatch that returns EAGAIN. The
@@ -68,7 +68,7 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
   },
   {
     id: "sys/futex_wake",
-    dir: "catalog/sys/futex_wake@0.0.0",
+    dir: "catalog/sys/x86_64/futex_wake@0.0.0",
     codeBytes: 28,
     instructions: 11,
     /* Two cases: a wake with no waiter, and a zero count the routine answers without asking the
@@ -79,7 +79,7 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
   },
   {
     id: "sys/spawn_worker",
-    dir: "catalog/sys/spawn_worker@0.0.0",
+    dir: "catalog/sys/x86_64/spawn_worker@0.0.0",
     codeBytes: 247,
     instructions: 60,
     publicCases: 5,

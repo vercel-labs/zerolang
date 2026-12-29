@@ -318,11 +318,11 @@ test(
       const wasmBundleDir = join(tmpDir, "wasm-bundle");
       mkdirSync(join(wasmBundleDir, "src", "wasm32"), { recursive: true });
       copyFileSync(
-        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex"),
+        join(ROOT, "catalog/wasm/wasm32/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex"),
         join(wasmBundleDir, "src", "wasm32", "is_leap_year.hex"),
       );
       copyFileSync(
-        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/spec.json"),
+        join(ROOT, "catalog/wasm/wasm32/is_leap_year@0.0.0/spec.json"),
         join(wasmBundleDir, "spec.json"),
       );
       const wasmReceiptPath = join(tmpDir, "wasm32.receipt.json");

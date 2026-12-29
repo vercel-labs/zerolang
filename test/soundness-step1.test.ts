@@ -80,7 +80,7 @@ function makeContract(
 }
 
 function loadArenaAllocContract(): RoutineContract {
-  const raw = readFileSync(join(ROOT, "catalog/arena/alloc@0.0.0/contract.json"), "utf8");
+  const raw = readFileSync(join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json"), "utf8");
   const parsed = parseJson(raw);
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);

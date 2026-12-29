@@ -52,7 +52,7 @@ test("attestSolverBinary labels local config pins as local_self_pinned (never co
 test("CLI receipts seal solver_provenance and verify-receipt + schema reject tampered or mismatched provenance", () => {
   const work = mkdtempSync(join(tmpdir(), "zerolang-solver-prov-cli-"));
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     const prove = runCli([
       "--experimental=prove", "prove",
       "--dir", routine,

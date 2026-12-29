@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const RNG_SORT_U64_BUNDLES = [
   "rng/xorshift64star@0.0.0",
@@ -25,7 +26,7 @@ const RNG_SORT_U64_BUNDLES = [
 
 test("all 10 xorshift64star and u64 sort/search bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of RNG_SORT_U64_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 xorshift64star and u64 sort/search bundles validate, verify, and pa
 });
 
 test("calling sort/bsearch_u64 enforces 8-byte aligned 8*count buffer span (unaligned or short fails closed)", () => {
-  const loaded = readBundle(join("catalog", "sort/bsearch_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "sort/x86_64/bsearch_u64@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 42; call sort/bsearch_u64@0x401100; ret`

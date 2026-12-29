@@ -11,7 +11,7 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 const ROOT = process.cwd();
 
 test("geom/mesh_aabb and geom-arm64/mesh_aabb validate, verify, and match IR shadow verifier", () => {
-  for (const rel of ["catalog/geom/mesh_aabb@0.0.0", "catalog/geom-arm64/mesh_aabb@0.0.0"]) {
+  for (const rel of ["catalog/geom/x86_64/mesh_aabb@0.0.0", "catalog/geom/arm64/mesh_aabb@0.0.0"]) {
     const dir = join(ROOT, rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.message}`);
@@ -27,8 +27,8 @@ test("geom/mesh_aabb and geom-arm64/mesh_aabb validate, verify, and match IR sha
 
 test("negative: geom/mesh_aabb and geom-arm64/mesh_aabb fail closed when output span shrinks", () => {
   for (const [rel, hexRel, outParamIdx] of [
-    ["catalog/geom/mesh_aabb@0.0.0", "x86_64/code.hex", 2],
-    ["catalog/geom-arm64/mesh_aabb@0.0.0", "aarch64/code.hex", 2],
+    ["catalog/geom/x86_64/mesh_aabb@0.0.0", "x86_64/code.hex", 2],
+    ["catalog/geom/arm64/mesh_aabb@0.0.0", "aarch64/code.hex", 2],
   ] as const) {
     const dir = join(ROOT, rel);
     const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8"));

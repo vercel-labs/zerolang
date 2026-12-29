@@ -66,10 +66,10 @@ test("step10 translator: classifies and deterministically translates all 15 proo
     null,
   );
   const memchr = loadFixtureVcs(
-    "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex",
     "test/experimental/fixtures/prove/core-memchr.spec.json",
     "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json",
-    "catalog/core/memchr@0.0.0/contract.json",
+    "catalog/core/x86_64/memchr@0.0.0/contract.json",
   );
 
   assert.equal(word.vcs.length, 4);

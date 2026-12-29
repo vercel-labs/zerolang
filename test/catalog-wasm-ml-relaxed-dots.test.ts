@@ -23,10 +23,10 @@ type WasmApi = {
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
 const RELAXED: WasmFeatureSet = { tailCall: false, relaxedSimd: true, wideArithmetic: false };
-const Q4_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_0_q8_0_relaxed@0.0.0");
-const Q4K_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_k_q8_k_relaxed@0.0.0");
-const Q4_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_0_q8_0@0.0.0/src/wasm32/dot_q4_0_q8_0.hex");
-const Q4K_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_k_q8_k@0.0.0/src/wasm32/dot_q4_k_q8_k.hex");
+const Q4_RELAXED_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_0_q8_0_relaxed@0.0.0");
+const Q4K_RELAXED_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_k_q8_k_relaxed@0.0.0");
+const Q4_FIXED_HEX = join(ROOT, "catalog/wasm/wasm32/dot_q4_0_q8_0@0.0.0/src/wasm32/dot_q4_0_q8_0.hex");
+const Q4K_FIXED_HEX = join(ROOT, "catalog/wasm/wasm32/dot_q4_k_q8_k@0.0.0/src/wasm32/dot_q4_k_q8_k.hex");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));

@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const LN_DIR = join(ROOT, "catalog/wasm/layernorm_f32@0.0.0");
-const IM2COL_DIR = join(ROOT, "catalog/wasm/im2col_tile_f32@0.0.0");
-const GEMM_DIR = join(ROOT, "catalog/wasm/gemm_tile_f32@0.0.0");
+const LN_DIR = join(ROOT, "catalog/wasm/wasm32/layernorm_f32@0.0.0");
+const IM2COL_DIR = join(ROOT, "catalog/wasm/wasm32/im2col_tile_f32@0.0.0");
+const GEMM_DIR = join(ROOT, "catalog/wasm/wasm32/gemm_tile_f32@0.0.0");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));

@@ -142,7 +142,7 @@ function sealFunctionalFixture(
 test("live side-channel receipt verifies HMAC seal, passes local-replay/conditional-release, and requires hardware attestation for deployed-execution", () => {
   const prove = runCli([
     "--experimental=prove", "prove",
-    "--dir", "catalog/crypto/ct_is_zero@0.0.0",
+    "--dir", "catalog/crypto/x86_64/ct_is_zero@0.0.0",
     "--mode", "side-channel",
     "--solver", "z3",
   ]);
@@ -187,7 +187,7 @@ test("live side-channel receipt verifies HMAC seal, passes local-replay/conditio
 test("policy adapter rejects forged seals, spoofed unsealed crosscheck, tampered solved_queries, smt-only, unpinned PATH solver, and malformed JSON", () => {
   const prove = runCli([
     "--experimental=prove", "prove",
-    "--dir", "catalog/crypto/ct_is_zero@0.0.0",
+    "--dir", "catalog/crypto/x86_64/ct_is_zero@0.0.0",
     "--mode", "side-channel",
     "--solver", "z3",
   ]);
@@ -311,7 +311,7 @@ test("policy adapter rejects forged seals, spoofed unsealed crosscheck, tampered
 test("policy adapter fails closed against unsealed vcs stripping, hidden sealed disagreements, split reduced_part, unknown assumptions, and empty keys", () => {
   const prove = runCli([
     "--experimental=prove", "prove",
-    "--dir", "catalog/crypto/ct_is_zero@0.0.0",
+    "--dir", "catalog/crypto/x86_64/ct_is_zero@0.0.0",
     "--mode", "side-channel",
     "--solver", "z3",
   ]);

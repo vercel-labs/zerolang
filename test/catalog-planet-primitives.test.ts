@@ -18,14 +18,14 @@ type BundleSpec = {
 };
 
 const PLANET_PRIMITIVES: readonly BundleSpec[] = [
-  { id: "math/smoothstep_f32", dir: "catalog/math/smoothstep_f32@0.0.0", expectedBytes: 84, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "smoothstep" },
-  { id: "math/exp_f32", dir: "catalog/math/exp_f32@0.0.0", expectedBytes: 223, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "expf" },
-  { id: "math/log_f32", dir: "catalog/math/log_f32@0.0.0", expectedBytes: 220, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "logf" },
-  { id: "shade/noise_grad_2d", dir: "catalog/shade/noise_grad_2d@0.0.0", expectedBytes: 574, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "noise2d" },
-  { id: "shade/fbm_ridged_2d", dir: "catalog/shade/fbm_ridged_2d@0.0.0", expectedBytes: 1201, expectedStack: 80, expectedProfile: "zerolang-simd-v1", searchQuery: "fbm" },
-  { id: "shade/sky_atmosphere", dir: "catalog/shade/sky_atmosphere@0.0.0", expectedBytes: 1113, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "atmosphere" },
-  { id: "img/write_png_stream", dir: "catalog/img/write_png_stream@0.0.0", expectedBytes: 752, expectedStack: 16, expectedProfile: "zerolang-func-v2", searchQuery: "png_stream" },
-  { id: "geom/ray_heightfield", dir: "catalog/geom/ray_heightfield@0.0.0", expectedBytes: 1329, expectedStack: 80, expectedProfile: "zerolang-simd-v1", searchQuery: "heightfield" },
+  { id: "math/smoothstep_f32", dir: "catalog/math/x86_64/smoothstep_f32@0.0.0", expectedBytes: 84, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "smoothstep" },
+  { id: "math/exp_f32", dir: "catalog/math/x86_64/exp_f32@0.0.0", expectedBytes: 223, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "expf" },
+  { id: "math/log_f32", dir: "catalog/math/x86_64/log_f32@0.0.0", expectedBytes: 220, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "logf" },
+  { id: "shade/noise_grad_2d", dir: "catalog/shade/x86_64/noise_grad_2d@0.0.0", expectedBytes: 574, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "noise2d" },
+  { id: "shade/fbm_ridged_2d", dir: "catalog/shade/x86_64/fbm_ridged_2d@0.0.0", expectedBytes: 1201, expectedStack: 80, expectedProfile: "zerolang-simd-v1", searchQuery: "fbm" },
+  { id: "shade/sky_atmosphere", dir: "catalog/shade/x86_64/sky_atmosphere@0.0.0", expectedBytes: 1113, expectedStack: 0, expectedProfile: "zerolang-simd-v1", searchQuery: "atmosphere" },
+  { id: "img/write_png_stream", dir: "catalog/img/x86_64/write_png_stream@0.0.0", expectedBytes: 752, expectedStack: 16, expectedProfile: "zerolang-func-v2", searchQuery: "png_stream" },
+  { id: "geom/ray_heightfield", dir: "catalog/geom/x86_64/ray_heightfield@0.0.0", expectedBytes: 1329, expectedStack: 80, expectedProfile: "zerolang-simd-v1", searchQuery: "heightfield" },
 ];
 
 test("planet primitives: all 8 bundles pass catalog validate, catalog verify, and Rosetta search", () => {
@@ -64,7 +64,7 @@ test("planet primitives: all 8 bundles pass catalog validate, catalog verify, an
 test("planet primitives: tampered code.hex fails closed with catalog-digest-mismatch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zero-planet-prim-neg-"));
   try {
-    for (const rel of ["catalog/math/exp_f32@0.0.0", "catalog/geom/ray_heightfield@0.0.0", "catalog/img/write_png_stream@0.0.0"]) {
+    for (const rel of ["catalog/math/x86_64/exp_f32@0.0.0", "catalog/geom/x86_64/ray_heightfield@0.0.0", "catalog/img/x86_64/write_png_stream@0.0.0"]) {
       const copy = join(scratch, rel.replace(/\//g, "_"));
       cpSync(join(ROOT, rel), copy, { recursive: true });
       const hexPath = join(copy, "x86_64", "code.hex");
@@ -112,7 +112,7 @@ def ulp(a, b):
     return abs(ia - ib)
 
 # 1. smoothstep_f32
-m_ss, a_ss = load_hex("catalog/math/smoothstep_f32@0.0.0")
+m_ss, a_ss = load_hex("catalog/math/x86_64/smoothstep_f32@0.0.0")
 fn_ss = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float)(a_ss)
 for e0, e1, x in [(0,1,0.5),(0,1,-2),(0,1,3),(1,0,0.25),(2,2,1.9),(2,2,2.0),(2,2,2.1)] + [(random.uniform(-10,10), random.uniform(-10,10), random.uniform(-12,12)) for _ in range(500)]:
     got = fn_ss(e0, e1, x)
@@ -120,7 +120,7 @@ for e0, e1, x in [(0,1,0.5),(0,1,-2),(0,1,3),(1,0,0.25),(2,2,1.9),(2,2,2.0),(2,2
     assert abs(got - exp) < 1e-5, (e0, e1, x, got, exp)
 
 # 2. exp_f32
-m_exp, a_exp = load_hex("catalog/math/exp_f32@0.0.0")
+m_exp, a_exp = load_hex("catalog/math/x86_64/exp_f32@0.0.0")
 fn_exp = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_float)(a_exp)
 assert fn_exp(-100.0) == 0.0
 for x in [-87.3, -10.0, -1.0, 0.0, 1.0, 10.0, 88.5] + [random.uniform(-87.0, 88.5) for _ in range(1000)]:
@@ -129,7 +129,7 @@ for x in [-87.3, -10.0, -1.0, 0.0, 1.0, 10.0, 88.5] + [random.uniform(-87.0, 88.
     assert ulp(got, ref) <= 4, (x, got, ref, ulp(got, ref))
 
 # 3. log_f32
-m_log, a_log = load_hex("catalog/math/log_f32@0.0.0")
+m_log, a_log = load_hex("catalog/math/x86_64/log_f32@0.0.0")
 fn_log = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_float)(a_log)
 assert math.isfinite(fn_log(-5.0)) and math.isfinite(fn_log(0.0))
 for x in [1.17549435e-38, 1e-10, 0.5, 1.0, math.e, 10.0, 1e20, 3.4e38] + [math.exp(random.uniform(-85.0, 88.0)) for _ in range(1000)]:
@@ -138,9 +138,9 @@ for x in [1.17549435e-38, 1e-10, 0.5, 1.0, math.e, 10.0, 1e20, 3.4e38] + [math.e
     assert ulp(got, ref) <= 4, (x, got, ref, ulp(got, ref))
 
 # 4-6. vec4f SIMD trampoline for noise_grad_2d, fbm_ridged_2d, sky_atmosphere
-m_n2, a_n2 = load_hex("catalog/shade/noise_grad_2d@0.0.0")
-m_fbm, a_fbm = load_hex("catalog/shade/fbm_ridged_2d@0.0.0")
-m_sky, a_sky = load_hex("catalog/shade/sky_atmosphere@0.0.0")
+m_n2, a_n2 = load_hex("catalog/shade/x86_64/noise_grad_2d@0.0.0")
+m_fbm, a_fbm = load_hex("catalog/shade/x86_64/fbm_ridged_2d@0.0.0")
+m_sky, a_sky = load_hex("catalog/shade/x86_64/sky_atmosphere@0.0.0")
 c_tramp = r'''
 #include <stdint.h>
 typedef float v4f __attribute__((vector_size(16)));
@@ -208,7 +208,7 @@ with tempfile.TemporaryDirectory() as td:
     assert 0.0 < ap_far[3] < ap_near[3] < 1.0 and ap_far[0] > ap_near[0]
 
 # 7. write_png_stream (stdlib zlib + CRC32 verification — no external deps required)
-m_png, a_png = load_hex("catalog/img/write_png_stream@0.0.0")
+m_png, a_png = load_hex("catalog/img/x86_64/write_png_stream@0.0.0")
 fn_png = ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32)(a_png)
 for (W, H) in [(1, 1), (13, 7), (64, 16)]:
     st = (ctypes.c_uint8 * 32)()
@@ -234,7 +234,7 @@ for (W, H) in [(1, 1), (13, 7), (64, 16)]:
     assert png[idat_end+4:] == b"\\x00\\x00\\x00\\x00IEND\\xaeB\\x60\\x82"
 
 # 8. ray_heightfield
-m_hf, a_hf = load_hex("catalog/geom/ray_heightfield@0.0.0")
+m_hf, a_hf = load_hex("catalog/geom/x86_64/ray_heightfield@0.0.0")
 fn_hf = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_float)(a_hf)
 NX, NZ, CELL = 32, 32, 2.0
 heights = (ctypes.c_float * (NX * NZ))()

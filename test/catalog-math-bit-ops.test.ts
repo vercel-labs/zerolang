@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const MATH_BIT_OPS_BUNDLES = [
   "math/is_pow2_u64@0.0.0",
@@ -25,7 +26,7 @@ const MATH_BIT_OPS_BUNDLES = [
 
 test("all 10 bit manipulation and power-of-two alignment bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of MATH_BIT_OPS_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 bit manipulation and power-of-two alignment bundles validate, verif
 });
 
 test("calling math/ilog2_u64 enforces callee clobbers and -1..63 return range", () => {
-  const loaded = readBundle(join("catalog", "math/ilog2_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "math/x86_64/ilog2_u64@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 1024; call math/ilog2_u64@0x401100; ret`

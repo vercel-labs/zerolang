@@ -6,25 +6,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P3B_WASM32 = [
-  { id: "math-wasm/clz_u64", dir: "catalog/math-wasm/clz_u64@0.0.0", hex: "src/wasm32/clz_u64.hex", target: "wasm32-core", func: "clz_u64", minCases: 12, proved: false },
-  { id: "math-wasm/ctz_u64", dir: "catalog/math-wasm/ctz_u64@0.0.0", hex: "src/wasm32/ctz_u64.hex", target: "wasm32-core", func: "ctz_u64", minCases: 12, proved: true },
-  { id: "math-wasm/rotl_u64", dir: "catalog/math-wasm/rotl_u64@0.0.0", hex: "src/wasm32/rotl_u64.hex", target: "wasm32-core", func: "rotl_u64", minCases: 10, proved: false },
-  { id: "math-wasm/rotr_u64", dir: "catalog/math-wasm/rotr_u64@0.0.0", hex: "src/wasm32/rotr_u64.hex", target: "wasm32-core", func: "rotr_u64", minCases: 10, proved: false },
-  { id: "math-wasm/sat_add_u64", dir: "catalog/math-wasm/sat_add_u64@0.0.0", hex: "src/wasm32/sat_add_u64.hex", target: "wasm32-core", func: "sat_add_u64", minCases: 10, proved: true },
-  { id: "math-wasm/sat_sub_u64", dir: "catalog/math-wasm/sat_sub_u64@0.0.0", hex: "src/wasm32/sat_sub_u64.hex", target: "wasm32-core", func: "sat_sub_u64", minCases: 10, proved: true },
-  { id: "math-wasm/isqrt_u32", dir: "catalog/math-wasm/isqrt_u32@0.0.0", hex: "src/wasm32/isqrt_u32.hex", target: "wasm32-core", func: "isqrt_u32", minCases: 13, proved: false },
-  { id: "crypto-wasm/ct_select_u64", dir: "catalog/crypto-wasm/ct_select_u64@0.0.0", hex: "src/wasm32/ct_select_u64.hex", target: "wasm32-core", func: "ct_select_u64", minCases: 10, proved: true },
-  { id: "crypto-wasm/ct_is_zero", dir: "catalog/crypto-wasm/ct_is_zero@0.0.0", hex: "src/wasm32/ct_is_zero.hex", target: "wasm32-core", func: "ct_is_zero", minCases: 10, proved: false },
-  { id: "crypto-wasm/ct_memzero", dir: "catalog/crypto-wasm/ct_memzero@0.0.0", hex: "src/wasm32/ct_memzero.hex", target: "wasm32-browser", func: "ct_memzero", minCases: 10, proved: false },
-  { id: "crypto-wasm/chacha20_qr", dir: "catalog/crypto-wasm/chacha20_qr@0.0.0", hex: "src/wasm32/chacha20_qr.hex", target: "wasm32-browser", func: "chacha20_qr", minCases: 12, proved: false },
-  { id: "codec-wasm/b64_is_valid", dir: "catalog/codec-wasm/b64_is_valid@0.0.0", hex: "src/wasm32/b64_is_valid.hex", target: "wasm32-core", func: "b64_is_valid", minCases: 11, proved: false },
-  { id: "codec-wasm/csv_next_field_len", dir: "catalog/codec-wasm/csv_next_field_len@0.0.0", hex: "src/wasm32/csv_next_field_len.hex", target: "wasm32-core", func: "csv_next_field_len", minCases: 13, proved: false },
-  { id: "codec-wasm/url_percent_valid", dir: "catalog/codec-wasm/url_percent_valid@0.0.0", hex: "src/wasm32/url_percent_valid.hex", target: "wasm32-core", func: "url_percent_valid", minCases: 10, proved: false },
+  { id: "math-wasm/clz_u64", dir: "catalog/math/wasm32/clz_u64@0.0.0", hex: "src/wasm32/clz_u64.hex", target: "wasm32-core", func: "clz_u64", minCases: 12, proved: false },
+  { id: "math-wasm/ctz_u64", dir: "catalog/math/wasm32/ctz_u64@0.0.0", hex: "src/wasm32/ctz_u64.hex", target: "wasm32-core", func: "ctz_u64", minCases: 12, proved: true },
+  { id: "math-wasm/rotl_u64", dir: "catalog/math/wasm32/rotl_u64@0.0.0", hex: "src/wasm32/rotl_u64.hex", target: "wasm32-core", func: "rotl_u64", minCases: 10, proved: false },
+  { id: "math-wasm/rotr_u64", dir: "catalog/math/wasm32/rotr_u64@0.0.0", hex: "src/wasm32/rotr_u64.hex", target: "wasm32-core", func: "rotr_u64", minCases: 10, proved: false },
+  { id: "math-wasm/sat_add_u64", dir: "catalog/math/wasm32/sat_add_u64@0.0.0", hex: "src/wasm32/sat_add_u64.hex", target: "wasm32-core", func: "sat_add_u64", minCases: 10, proved: true },
+  { id: "math-wasm/sat_sub_u64", dir: "catalog/math/wasm32/sat_sub_u64@0.0.0", hex: "src/wasm32/sat_sub_u64.hex", target: "wasm32-core", func: "sat_sub_u64", minCases: 10, proved: true },
+  { id: "math-wasm/isqrt_u32", dir: "catalog/math/wasm32/isqrt_u32@0.0.0", hex: "src/wasm32/isqrt_u32.hex", target: "wasm32-core", func: "isqrt_u32", minCases: 13, proved: false },
+  { id: "crypto-wasm/ct_select_u64", dir: "catalog/crypto/wasm32/ct_select_u64@0.0.0", hex: "src/wasm32/ct_select_u64.hex", target: "wasm32-core", func: "ct_select_u64", minCases: 10, proved: true },
+  { id: "crypto-wasm/ct_is_zero", dir: "catalog/crypto/wasm32/ct_is_zero@0.0.0", hex: "src/wasm32/ct_is_zero.hex", target: "wasm32-core", func: "ct_is_zero", minCases: 10, proved: false },
+  { id: "crypto-wasm/ct_memzero", dir: "catalog/crypto/wasm32/ct_memzero@0.0.0", hex: "src/wasm32/ct_memzero.hex", target: "wasm32-browser", func: "ct_memzero", minCases: 10, proved: false },
+  { id: "crypto-wasm/chacha20_qr", dir: "catalog/crypto/wasm32/chacha20_qr@0.0.0", hex: "src/wasm32/chacha20_qr.hex", target: "wasm32-browser", func: "chacha20_qr", minCases: 12, proved: false },
+  { id: "codec-wasm/b64_is_valid", dir: "catalog/codec/wasm32/b64_is_valid@0.0.0", hex: "src/wasm32/b64_is_valid.hex", target: "wasm32-core", func: "b64_is_valid", minCases: 11, proved: false },
+  { id: "codec-wasm/csv_next_field_len", dir: "catalog/codec/wasm32/csv_next_field_len@0.0.0", hex: "src/wasm32/csv_next_field_len.hex", target: "wasm32-core", func: "csv_next_field_len", minCases: 13, proved: false },
+  { id: "codec-wasm/url_percent_valid", dir: "catalog/codec/wasm32/url_percent_valid@0.0.0", hex: "src/wasm32/url_percent_valid.hex", target: "wasm32-core", func: "url_percent_valid", minCases: 10, proved: false },
 ] as const;
 
 test("Parity Wave P3b: all 14 wasm32 crypto/codec/math bundles validate, verify, execute all 153 cases, and fail closed on tamper", () => {
@@ -58,7 +58,7 @@ test("Parity Wave P3b: all 14 wasm32 crypto/codec/math bundles validate, verify,
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p3b-tamper-"));
   try {
     const copy = join(tmp, "chacha20_qr_wasm");
-    cpSync(join(ROOT, "catalog/crypto-wasm/chacha20_qr@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/crypto/wasm32/chacha20_qr@0.0.0"), copy);
     writeFileSync(join(copy, "src/wasm32/chacha20_qr.hex"), readFileSync(join(copy, "src/wasm32/chacha20_qr.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

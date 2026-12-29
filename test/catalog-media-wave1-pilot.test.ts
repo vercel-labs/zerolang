@@ -126,7 +126,7 @@ test("Wave 1 compression parity: LZ4 block decompress, Zstd frame header, Brotli
 
   const outputs: Record<string, string> = {};
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "compress-arm64" : "compress";
+    const ns = arch === "arm64" ? "compress/arm64" : "compress/x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3] = archRegs(arch);
 
@@ -229,7 +229,7 @@ test("Wave 1 QOI codec parity: header encode/parse and 6-opcode RGBA image decod
 
   const archPixels: Record<string, number[]> = {};
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "img-arm64" : "img";
+    const ns = arch === "arm64" ? "img/arm64" : "img/x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3, r4, r5] = archRegs(arch);
 
@@ -317,8 +317,8 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
   const archDigest: Record<string, string> = {};
   for (const arch of arches) {
-    const nsImg = arch === "arm64" ? "img-arm64" : "img";
-    const nsClr = arch === "arm64" ? "color-arm64" : "color";
+    const nsImg = arch === "arm64" ? "img/arm64" : "img/x86_64";
+    const nsClr = arch === "arm64" ? "color/arm64" : "color/x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3] = archRegs(arch);
 

@@ -629,7 +629,7 @@ test("Phase 0 harness: execution trace distinguishes dead-linked vs executed cat
   const tmp = mkdtempSync(join(tmpdir(), "zl-p0-proj-"));
   try {
     const realManifest = JSON.parse(
-      readFileSync(join(ROOT, "catalog", "core", "find_byte@0.0.0", "manifest.json"), "utf8"),
+      readFileSync(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0", "manifest.json"), "utf8"),
     ) as { bundle_digest: string };
     const goodProj = join(tmp, "good");
     mkdirSync(goodProj, { recursive: true });

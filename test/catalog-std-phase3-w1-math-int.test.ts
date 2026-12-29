@@ -9,18 +9,18 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P3_W1_MATH_BUNDLES = [
-  { id: "math/sat_add_u64", dir: "catalog/math/sat_add_u64@0.0.0", hex: "src/x86_64/sat_add_u64.hex", bytes: 16, minCases: 10, proved: true },
-  { id: "math/sat_sub_u64", dir: "catalog/math/sat_sub_u64@0.0.0", hex: "src/x86_64/sat_sub_u64.hex", bytes: 11, minCases: 10, proved: true },
-  { id: "math/rotl_u64", dir: "catalog/math/rotl_u64@0.0.0", hex: "src/x86_64/rotl_u64.hex", bytes: 25, minCases: 10, proved: true },
-  { id: "math/rotr_u64", dir: "catalog/math/rotr_u64@0.0.0", hex: "src/x86_64/rotr_u64.hex", bytes: 25, minCases: 10, proved: true },
-  { id: "math/clz_u64", dir: "catalog/math/clz_u64@0.0.0", hex: "src/x86_64/clz_u64.hex", bytes: 119, minCases: 12, proved: true },
-  { id: "math/ctz_u64", dir: "catalog/math/ctz_u64@0.0.0", hex: "src/x86_64/ctz_u64.hex", bytes: 98, minCases: 12, proved: true },
-  { id: "math/isqrt_u32", dir: "catalog/math/isqrt_u32@0.0.0", hex: "src/x86_64/isqrt_u32.hex", bytes: 47, minCases: 12, proved: false },
+  { id: "math/sat_add_u64", dir: "catalog/math/x86_64/sat_add_u64@0.0.0", hex: "src/x86_64/sat_add_u64.hex", bytes: 16, minCases: 10, proved: true },
+  { id: "math/sat_sub_u64", dir: "catalog/math/x86_64/sat_sub_u64@0.0.0", hex: "src/x86_64/sat_sub_u64.hex", bytes: 11, minCases: 10, proved: true },
+  { id: "math/rotl_u64", dir: "catalog/math/x86_64/rotl_u64@0.0.0", hex: "src/x86_64/rotl_u64.hex", bytes: 25, minCases: 10, proved: true },
+  { id: "math/rotr_u64", dir: "catalog/math/x86_64/rotr_u64@0.0.0", hex: "src/x86_64/rotr_u64.hex", bytes: 25, minCases: 10, proved: true },
+  { id: "math/clz_u64", dir: "catalog/math/x86_64/clz_u64@0.0.0", hex: "src/x86_64/clz_u64.hex", bytes: 119, minCases: 12, proved: true },
+  { id: "math/ctz_u64", dir: "catalog/math/x86_64/ctz_u64@0.0.0", hex: "src/x86_64/ctz_u64.hex", bytes: 98, minCases: 12, proved: true },
+  { id: "math/isqrt_u32", dir: "catalog/math/x86_64/isqrt_u32@0.0.0", hex: "src/x86_64/isqrt_u32.hex", bytes: 47, minCases: 12, proved: false },
 ] as const;
 
 test("Phase 3 W1: all 7 catalog/math integer bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -49,7 +49,7 @@ test("Phase 3 W1: all 7 catalog/math integer bundles validate, verify statically
   const tmp = mkdtempSync(join(tmpdir(), "zl-p3-w1-math-tamper-"));
   try {
     const copyDir = join(tmp, "clz_u64@0.0.0");
-    cpSync(join(ROOT, "catalog/math/clz_u64@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/math/x86_64/clz_u64@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/clz_u64.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
@@ -80,7 +80,7 @@ test("Phase 3 W1: all 7 catalog/math integer bundles execute v2 public cases nat
   }
 
   // Differential oracle check on math/isqrt_u32 across boundary + deterministic PRNG u32 inputs
-  const absIsqrt = join(ROOT, "catalog/math/isqrt_u32@0.0.0");
+  const absIsqrt = join(ROOT, "catalog/math/x86_64/isqrt_u32@0.0.0");
   const cRaw = parseJson(readFileSync(join(absIsqrt, "contract.json"), "utf8"));
   const hRaw = parseHexInput(readFileSync(join(absIsqrt, "src/x86_64/isqrt_u32.hex"), "utf8"));
   assert.equal(cRaw.ok && hRaw.ok, true);

@@ -415,7 +415,7 @@ test("leaf-v1 security regressions: call-context delimiter collision and overlap
     const env = { ZERO_NO_CACHE: "0" };
 
     // 1. Comma-containing callee ID (`["caller,other"]`) must NOT collide with multi-element list (`["caller", "other"]`).
-    const loadedHelper = resolveSealedRoutinePaths(join(ROOT, "catalog", "core", "strlen@0.0.0"));
+    const loadedHelper = resolveSealedRoutinePaths(join(ROOT, "catalog", "core", "x86_64", "strlen@0.0.0"));
     assert.equal(loadedHelper.ok, true);
     const pureContract: RoutineContract = loadedHelper.contract;
 

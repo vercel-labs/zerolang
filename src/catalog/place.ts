@@ -38,6 +38,12 @@ import {
   type CatalogDepEntry,
 } from "./deps.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
+import {
+  bundleSharedDir,
+  isAreaArchDirName,
+  resolveBundleFileOnDisk,
+  resolveCatalogBundleDir,
+} from "./layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 import { verifyContractBytes } from "./verify.ts";
 import { formatYankedRefusal, loadYankedRegistry } from "./yanked.ts";
@@ -130,7 +136,28 @@ export function isCatalogRootDir(dir: string): boolean {
     }
     for (let j = 0; j < entries.length; j++) {
       const name = entries[j] as string;
-      if (name.indexOf("@") > 0) {
+      if (isAreaArchDirName(name)) {
+        const archPath = join(domPath, name);
+        let archEntries: string[];
+        try {
+          if (!lstatSync(archPath).isDirectory()) continue;
+          archEntries = readdirSync(archPath);
+        } catch {
+          continue;
+        }
+        for (let k = 0; k < archEntries.length; k++) {
+          const bname = archEntries[k] as string;
+          if (bname.indexOf("@") > 0) {
+            try {
+              if (lstatSync(join(archPath, bname, "manifest.json")).isFile()) {
+                return true;
+              }
+            } catch {
+              continue;
+            }
+          }
+        }
+      } else if (name.indexOf("@") > 0) {
         try {
           if (lstatSync(join(domPath, name, "manifest.json")).isFile()) {
             return true;
@@ -230,6 +257,21 @@ export function checkTrustedPosixCatalogTree(
   const myUid = platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : -1;
   let visited = 0;
   const stack: { readonly dir: string; readonly depth: number }[] = [{ dir: absBundle, depth: 0 }];
+  const sharedDir = bundleSharedDir(absBundle);
+  if (sharedDir !== null) {
+    let sharedExists = false;
+    try {
+      lstatSync(sharedDir);
+      sharedExists = true;
+    } catch {
+      sharedExists = false;
+    }
+    if (sharedExists) {
+      const sharedRes = checkTrustedPosixEntry(sharedDir, "dir", platform);
+      if (sharedRes.ok === false) return sharedRes;
+      stack.push({ dir: sharedDir, depth: 0 });
+    }
+  }
   while (stack.length > 0) {
     const frame = stack.pop()!;
     if (frame.depth > MAX_POSIX_TREE_DEPTH) {
@@ -1205,16 +1247,23 @@ function captureBundleCacheSnapshot(
     return null;
   }
   const sealedStats: SealedFileStat[] = [manifestStat];
+  const absentPaths: string[] = [];
   const tracked = new Set<string>(["manifest.json"]);
   for (const rel of resolved.sealedFiles) {
-    const entryStat = statRegularNoSymlink(join(resolved.rootReal, rel));
+    const resolvedFile = resolveBundleFileOnDisk(resolved.rootReal, rel);
+    if (resolvedFile === null) {
+      return null;
+    }
+    const entryStat = statRegularNoSymlink(resolvedFile.path);
     if (entryStat === null) {
       return null;
     }
     sealedStats.push(entryStat);
+    if (resolvedFile.shared) {
+      absentPaths.push(join(resolved.rootReal, rel));
+    }
     tracked.add(rel);
   }
-  const absentPaths: string[] = [];
   const legacyCandidates: readonly string[] = [arch.codeBinFile, arch.rodataBin, "contract.json"];
   for (let i = 0; i < legacyCandidates.length; i++) {
     const rel = legacyCandidates[i] as string;
@@ -1363,15 +1412,8 @@ export function resolveBundle(
   } catch {
     // Missing root falls through to bundle-unknown below.
   }
-  const dir = join(realRoot, record.id + "@" + record.version);
-  let dirExists = false;
-  try {
-    lstatSync(dir);
-    dirExists = true;
-  } catch {
-    dirExists = false;
-  }
-  if (!dirExists) {
+  const dir = resolveCatalogBundleDir(realRoot, record.id, record.version);
+  if (dir === null) {
     return {
       ok: false,
       code: "bundle-unknown",

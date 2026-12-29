@@ -29,6 +29,7 @@ import {
   type JsonValue,
 } from "./json.ts";
 import type { SchemaIssue, ValidationResult } from "./schema.ts";
+import { discoverCatalogBundleDirs } from "./layout.ts";
 import { readContainedRegularFile, sha256Buffer } from "./validate.ts";
 
 export const YANKED_SCHEMA = "zerolang-yanked-v1";
@@ -399,73 +400,52 @@ function scanCatalogDependencyIndex(catalogDir: string): { ok: true; bundles: In
     return { ok: false, code: "bundle-unknown", message: `cannot open catalog directory ${absRoot}: ${msg}` };
   }
   const bundles: IndexedBundle[] = [];
-  let domains: string[];
+  let discovered: ReturnType<typeof discoverCatalogBundleDirs>;
   try {
-    domains = readdirSync(realRoot).sort();
+    readdirSync(realRoot);
+    discovered = discoverCatalogBundleDirs(realRoot);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, code: "bundle-unknown", message: `cannot list catalog directory ${realRoot}: ${msg}` };
   }
-  for (let di = 0; di < domains.length; di++) {
-    const dom = domains[di]!;
-    if (dom.startsWith(".")) continue;
-    const domPath = join(realRoot, dom);
-    let domLst: ReturnType<typeof lstatSync>;
-    try {
-      domLst = lstatSync(domPath);
-    } catch {
-      continue;
-    }
-    if (domLst.isSymbolicLink() || !domLst.isDirectory()) continue;
-    const entries = readdirSync(domPath).sort();
-    for (let ei = 0; ei < entries.length; ei++) {
-      const entry = entries[ei]!;
-      const at = entry.indexOf("@");
-      if (at <= 0 || at === entry.length - 1) continue;
-      const bdir = join(domPath, entry);
-      let bLst: ReturnType<typeof lstatSync>;
-      try {
-        bLst = lstatSync(bdir);
-      } catch {
-        continue;
-      }
-      if (bLst.isSymbolicLink() || !bLst.isDirectory()) continue;
-      const manLoaded = readContainedRegularFile(bdir, join(bdir, "manifest.json"));
-      if (manLoaded.ok === false) continue;
-      const manParsed = parseJson(manLoaded.data.toString("utf8"));
-      if (!manParsed.ok) continue;
-      const mObj = asObj(manParsed.value);
-      if (mObj === null) continue;
-      const id = asString(objGet(mObj, "id"));
-      const version = asString(objGet(mObj, "version"));
-      const digest = asString(objGet(mObj, "bundle_digest"));
-      if (id === null || version === null || digest === null) continue;
+  for (let di = 0; di < discovered.length; di++) {
+    const entry = discovered[di]!;
+    const bdir = entry.absDir;
+    const manLoaded = readContainedRegularFile(bdir, join(bdir, "manifest.json"));
+    if (manLoaded.ok === false) continue;
+    const manParsed = parseJson(manLoaded.data.toString("utf8"));
+    if (!manParsed.ok) continue;
+    const mObj = asObj(manParsed.value);
+    if (mObj === null) continue;
+    const id = asString(objGet(mObj, "id"));
+    const version = asString(objGet(mObj, "version"));
+    const digest = asString(objGet(mObj, "bundle_digest"));
+    if (id === null || version === null || digest === null) continue;
 
-      const deps: { readonly id: string; readonly version: string; readonly bundle_digest: string }[] = [];
-      const filesObj = asObj(objGet(mObj, "files"));
-      const sealedDepsSha = filesObj !== null ? asString(objGet(filesObj, "deps.json")) : null;
-      if (sealedDepsSha !== null) {
-        const depsLoaded = readContainedRegularFile(bdir, join(bdir, "deps.json"));
-        if (depsLoaded.ok && sha256Buffer(depsLoaded.data) === sealedDepsSha) {
-          const depsParsed = parseJson(depsLoaded.data.toString("utf8"));
-          const depsRoot = depsParsed.ok ? asObj(depsParsed.value) : null;
-          const depsArr = depsRoot !== null ? asArr(objGet(depsRoot, "deps")) : null;
-          if (depsArr !== null) {
-            for (let k = 0; k < depsArr.length; k++) {
-              const dObj = asObj(depsArr[k]!);
-              if (dObj === null) continue;
-              const did = asString(objGet(dObj, "id"));
-              const dver = asString(objGet(dObj, "version"));
-              const dsha = asString(objGet(dObj, "bundle_digest"));
-              if (did !== null && dver !== null && dsha !== null) {
-                deps.push({ id: did, version: dver, bundle_digest: dsha });
-              }
+    const deps: { readonly id: string; readonly version: string; readonly bundle_digest: string }[] = [];
+    const filesObj = asObj(objGet(mObj, "files"));
+    const sealedDepsSha = filesObj !== null ? asString(objGet(filesObj, "deps.json")) : null;
+    if (sealedDepsSha !== null) {
+      const depsLoaded = readContainedRegularFile(bdir, join(bdir, "deps.json"));
+      if (depsLoaded.ok && sha256Buffer(depsLoaded.data) === sealedDepsSha) {
+        const depsParsed = parseJson(depsLoaded.data.toString("utf8"));
+        const depsRoot = depsParsed.ok ? asObj(depsParsed.value) : null;
+        const depsArr = depsRoot !== null ? asArr(objGet(depsRoot, "deps")) : null;
+        if (depsArr !== null) {
+          for (let k = 0; k < depsArr.length; k++) {
+            const dObj = asObj(depsArr[k]!);
+            if (dObj === null) continue;
+            const did = asString(objGet(dObj, "id"));
+            const dver = asString(objGet(dObj, "version"));
+            const dsha = asString(objGet(dObj, "bundle_digest"));
+            if (did !== null && dver !== null && dsha !== null) {
+              deps.push({ id: did, version: dver, bundle_digest: dsha });
             }
           }
         }
       }
-      bundles.push({ id, version, key: `${id}@${version}`, bundle_digest: digest, deps });
     }
+    bundles.push({ id, version, key: `${id}@${version}`, bundle_digest: digest, deps });
   }
   return { ok: true, bundles };
 }

@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const TIME_ISO_DURATION_BUNDLES = [
   "time/iso8601_fmt_date@0.0.0",
@@ -27,7 +28,7 @@ const TIME_ISO_DURATION_BUNDLES = [
 
 test("all 12 ISO 8601 and duration bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of TIME_ISO_DURATION_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -50,7 +51,7 @@ test("all 12 ISO 8601 and duration bundles validate, verify with live cases, and
 });
 
 test("calling time/iso8601_fmt_date via FUNC_V2_PROFILE enforces writable 10-byte dst and date bounds", () => {
-  const loaded = readBundle(join("catalog", "time/iso8601_fmt_date@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/x86_64/iso8601_fmt_date@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -109,7 +110,7 @@ test("calling time/iso8601_fmt_date via FUNC_V2_PROFILE enforces writable 10-byt
 });
 
 test("calling time/iso8601_parse_offset via FUNC_V2_PROFILE enforces readable buffer span", () => {
-  const loaded = readBundle(join("catalog", "time/iso8601_parse_offset@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/x86_64/iso8601_parse_offset@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 6; call iso8601_parse_offset@0x401100; ret`

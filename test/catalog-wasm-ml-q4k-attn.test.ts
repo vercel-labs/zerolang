@@ -23,8 +23,8 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const Q4K_DIR = join(ROOT, "catalog/wasm/dot_q4_k_q8_k@0.0.0");
-const ATTN_DIR = join(ROOT, "catalog/wasm/flash_attn_f32@0.0.0");
+const Q4K_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_k_q8_k@0.0.0");
+const ATTN_DIR = join(ROOT, "catalog/wasm/wasm32/flash_attn_f32@0.0.0");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));

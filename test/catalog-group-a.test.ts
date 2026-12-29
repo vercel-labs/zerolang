@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { buildCfg } from "../src/verify/cfg.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { resolveCatalogRef, ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -64,7 +65,7 @@ const GROUP_A_ROUTINES: readonly RoutineSpec[] = [
 ];
 
 function bundleDir(spec: RoutineSpec): string {
-  return join(ROOT, "catalog", `${spec.id}@${spec.version}`);
+  return resolveCatalogRef(`${spec.id}@${spec.version}`);
 }
 
 function loadContract(spec: RoutineSpec): RoutineContract {
@@ -115,7 +116,7 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
     assert.equal(report.version, spec.version);
     assert.equal(report.codeBytes, spec.expectedBytes);
     const expectedFiles =
-      6 + (existsSync(join(dir, "spec.json")) ? 1 : 0) + (existsSync(join(dir, "proof", "x86_64", "proof.json")) ? 1 : 0);
+      6 + (resolveBundleFileOnDisk(dir, "spec.json") !== null ? 1 : 0) + (existsSync(join(dir, "proof", "x86_64", "proof.json")) ? 1 : 0);
     assert.equal(report.checkedFiles, expectedFiles);
     assert.deepEqual(report.errors, []);
 

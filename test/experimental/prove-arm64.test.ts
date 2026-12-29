@@ -201,14 +201,14 @@ test("linux-aarch64 CLI wiring: spec-check, spec-fmt, spec-eval, anatomy discove
     assert.equal(evJson.failed, 0);
 
     // 3. spec-check refuses mismatched --target vs --contract
-    const x64Contract = join(ROOT, "catalog/core/memchr@0.0.0/contract.json");
+    const x64Contract = join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json");
     const memchrSpec = join(FIXTURES, "core-memchr.spec.json");
     const mismatch = runZero(["--experimental=prove", "spec-check", "--spec", memchrSpec, "--contract", x64Contract, "--target", "linux-aarch64"]);
     assert.equal(mismatch.status, 1);
     assert.equal((JSON.parse(mismatch.stdout) as { code: string }).code, "spec-target-mismatch");
 
     // 4. catalog/sys-arm64 items are syscall:* contracts and fail closed with spec-unsupported-syscall
-    const sysWriteContract = join(ROOT, "catalog/sys-arm64/write@0.0.0/contract.json");
+    const sysWriteContract = join(ROOT, "catalog/sys/arm64/write@0.0.0/contract.json");
     const dummyContractSpec = writeJson(tmpDir, "sys.spec.json", {
       schema: "zerolang-spec-v1",
       requires: [],

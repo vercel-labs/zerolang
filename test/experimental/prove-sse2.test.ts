@@ -272,26 +272,26 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
   }[] = [
     {
       name: "core/memchr_sse2",
-      hex: join(ROOT, "catalog/core/memchr_sse2@0.0.0/x86_64/code.hex"),
+      hex: join(ROOT, "catalog/core/x86_64/memchr_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-memchr_sse2.spec.json"),
       hints: join(FIXTURES, "core-memchr_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/memchr_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/x86_64/memchr_sse2@0.0.0/contract.json"),
       profileFlag: null, // Must auto-default from contract.isa_profile ("zerolang-simd-v1")!
     },
     {
       name: "core/memcmp_sse2",
-      hex: join(ROOT, "catalog/core/memcmp_sse2@0.0.0/x86_64/code.hex"),
+      hex: join(ROOT, "catalog/core/x86_64/memcmp_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-memcmp_sse2.spec.json"),
       hints: join(FIXTURES, "core-memcmp_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/memcmp_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/x86_64/memcmp_sse2@0.0.0/contract.json"),
       profileFlag: null,
     },
     {
       name: "core/strnlen_sse2",
-      hex: join(ROOT, "catalog/core/strnlen_sse2@0.0.0/x86_64/code.hex"),
+      hex: join(ROOT, "catalog/core/x86_64/strnlen_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-strnlen_sse2.spec.json"),
       hints: join(FIXTURES, "core-strnlen_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/strnlen_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/x86_64/strnlen_sse2@0.0.0/contract.json"),
       profileFlag: null,
     },
     {

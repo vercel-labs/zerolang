@@ -15,6 +15,7 @@ import { CLOSURE_FILENAME, MAX_CLOSURE_BYTES, validateClosureManifest, type Clos
 import { DATA_PACK_FILENAME, validateDataPack, type DataPackManifest } from "./data-pack.ts";
 import { validateDepsManifest } from "./deps.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
+import { bundleSharedDir, isShareableBundleRelPath } from "./layout.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
@@ -152,6 +153,126 @@ export function readContainedRegularFile(
   } catch (error) {
     return { ok: false, message: (error as Error).message };
   }
+}
+
+function checkTrustedIntermediateDir(dirPath: string): string | null {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(dirPath);
+  } catch (error) {
+    if ((error as Error).message.indexOf("ENOENT") >= 0) {
+      return "ENOENT";
+    }
+    return (error as Error).message;
+  }
+  if (st.isSymbolicLink()) {
+    return "symlinks are not allowed inside a catalog bundle";
+  }
+  if (!st.isDirectory()) {
+    return "bundle parent path must be a directory";
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    const myUid = process.getuid();
+    if (st.uid !== myUid && st.uid !== 0) {
+      return `bundle directory is owned by uid ${String(st.uid)} (expected current user ${String(myUid)} or root)`;
+    }
+    if ((st.mode & 0o022) !== 0) {
+      return `bundle directory is group- or world-writable (mode 0${(st.mode & 0o7777).toString(8)})`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads one sealed relative file for a catalog bundle, checking `dirPath/<relPath>` first
+ * and falling back to the companion area shared directory `catalog/<area>/<name>@<ver>/<relPath>`
+ * only when the local path is ENOENT and `relPath` is an arch-neutral shareable path.
+ * Both local and shared paths enforce symlink refusal, POSIX ownership/mode checks,
+ * size caps, and realpath confinement.
+ */
+export function readBundleSealedFile(
+  dirPath: string,
+  rootReal: string,
+  relPath: string,
+): { ok: true; data: Buffer } | { ok: false; message: string } {
+  const parts = relPath.split("/");
+  let curLocal = dirPath;
+  let localParentMissing = false;
+  for (let i = 0; i < parts.length - 1; i++) {
+    curLocal = join(curLocal, parts[i]!);
+    try {
+      const pst = lstatSync(curLocal);
+      if (pst.isSymbolicLink()) {
+        return { ok: false, message: "symlinks are not allowed inside a catalog bundle" };
+      }
+      if (!pst.isDirectory()) {
+        return { ok: false, message: "bundle parent path must be a directory" };
+      }
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") >= 0) {
+        localParentMissing = true;
+        break;
+      }
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  const localFull = join(dirPath, relPath);
+  if (!localParentMissing) {
+    let localExists = false;
+    try {
+      lstatSync(localFull);
+      localExists = true;
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") < 0) {
+        return { ok: false, message: (error as Error).message };
+      }
+    }
+    if (localExists) {
+      return readContainedRegularFile(rootReal, localFull);
+    }
+  }
+
+  if (isShareableBundleRelPath(relPath)) {
+    let bundleReal: string | null = null;
+    try {
+      bundleReal = realpathSync(dirPath);
+    } catch {
+      bundleReal = null;
+    }
+    const sharedDir = bundleReal !== null ? bundleSharedDir(bundleReal) : bundleSharedDir(rootReal);
+    if (sharedDir !== null) {
+      const sharedErr = checkTrustedIntermediateDir(sharedDir);
+      if (sharedErr === null) {
+        let sharedReal: string;
+        try {
+          sharedReal = realpathSync(sharedDir);
+        } catch (error) {
+          return { ok: false, message: (error as Error).message };
+        }
+        let curShared = sharedReal;
+        let sharedParentMissing = false;
+        for (let i = 0; i < parts.length - 1; i++) {
+          curShared = join(curShared, parts[i]!);
+          const pErr = checkTrustedIntermediateDir(curShared);
+          if (pErr === "ENOENT") {
+            sharedParentMissing = true;
+            break;
+          }
+          if (pErr !== null) {
+            return { ok: false, message: pErr };
+          }
+        }
+        if (!sharedParentMissing) {
+          return readContainedRegularFile(sharedReal, join(sharedReal, relPath));
+        }
+      } else if (sharedErr !== "ENOENT") {
+        return { ok: false, message: sharedErr };
+      }
+    }
+  }
+
+  return readContainedRegularFile(rootReal, localFull);
 }
 
 function parseJsonFile(filePath: string): { ok: true; value: JsonValue } | { ok: false; message: string } {
@@ -433,8 +554,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     if (entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
     }
-    const full = join(dirPath, entry.path);
-    const loaded = readContainedRegularFile(rootReal, full);
+    const loaded = readBundleSealedFile(dirPath, rootReal, entry.path);
     if (loaded.ok === false) {
       issues.push({ path: "files." + entry.path, message: loaded.message });
       continue;
@@ -939,7 +1059,7 @@ export function readSealedIntentSummary(
   rootReal: string,
   expectedSha256: string,
 ): { ok: true; summary: string } | { ok: false; code: string; message: string } {
-  const loaded = readContainedRegularFile(rootReal, join(dirPath, "intent.md"));
+  const loaded = readBundleSealedFile(dirPath, rootReal, "intent.md");
   if (loaded.ok === false) {
     return { ok: false, code: "contract-violation", message: loaded.message };
   }

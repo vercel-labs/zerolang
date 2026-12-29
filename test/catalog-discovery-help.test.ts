@@ -17,6 +17,7 @@ import {
   resolveCatalogRoot,
 } from "../src/catalog/place.ts";
 import { searchCatalog } from "../src/catalog/search.ts";
+import { copyCatalogBundle } from "./harness.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -289,7 +290,7 @@ test("recursive catalog loading rejects world-writable (0777) bundle dirs, writa
     mkdirSync(trustedCore, { recursive: true, mode: 0o755 });
     chmodSync(trustedCore, 0o755);
     const trustedBundle = join(trustedCore, "find_byte@0.0.0");
-    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), trustedBundle, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), trustedBundle);
     chmodSync(trustedBundle, 0o755);
 
     // 2. World-writable `0777` bundle directory planted under the same trusted root
@@ -297,18 +298,18 @@ test("recursive catalog loading rejects world-writable (0777) bundle dirs, writa
     mkdirSync(evilDomain, { recursive: true, mode: 0o755 });
     chmodSync(evilDomain, 0o755);
     const writableBundle = join(evilDomain, "find_byte@0.0.0");
-    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), writableBundle, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), writableBundle);
     chmodSync(writableBundle, 0o777);
 
     // 3. Bundle with a world-writable (`0666`) file inside a `0755` bundle directory
     const writableFileBundle = join(evilDomain, "writable_file@0.0.0");
-    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), writableFileBundle, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), writableFileBundle);
     chmodSync(writableFileBundle, 0o755);
     chmodSync(join(writableFileBundle, "contract.json"), 0o666);
 
     // 4. Symlinked domain directory inside the trusted root pointing out to `/tmp`
     const symlinkDomain = join(catRoot, "sym_domain");
-    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), join(outsideTmp, "find_byte@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), join(outsideTmp, "find_byte@0.0.0"));
     symlinkSync(outsideTmp, symlinkDomain);
 
     // Tree checks must reject all 3 untrusted subtrees and accept the trusted bundle

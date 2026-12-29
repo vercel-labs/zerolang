@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const CLI_PARSE_NUM_BUNDLES = [
   "cli/parse_port_u16@0.0.0",
@@ -27,7 +28,7 @@ const CLI_PARSE_NUM_BUNDLES = [
 
 test("all 12 cli-parse-num bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of CLI_PARSE_NUM_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 cli-parse-num bundles validate, verify with live cases, and pass xp
 });
 
 test("calling cli/parse_port_u16 enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "cli/parse_port_u16@0.0.0"));
+  const loaded = readBundle(join("catalog", "cli/x86_64/parse_port_u16@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `cli/parse_port_u16` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

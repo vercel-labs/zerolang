@@ -6,22 +6,22 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P1B_WASM32_BUNDLES = [
-  { id: "cli-wasm/opt_classify", dir: "catalog/cli-wasm/opt_classify@0.0.0", hex: "src/wasm32/opt_classify.hex", func: "opt_classify", minCases: 10, proved: true },
-  { id: "cli-wasm/opt_short_has", dir: "catalog/cli-wasm/opt_short_has@0.0.0", hex: "src/wasm32/opt_short_has.hex", func: "opt_short_has", minCases: 11, proved: false },
-  { id: "cli-wasm/env_split_eq", dir: "catalog/cli-wasm/env_split_eq@0.0.0", hex: "src/wasm32/env_split_eq.hex", func: "env_split_eq", minCases: 9, proved: false },
-  { id: "cli-wasm/exit_status_from_err", dir: "catalog/cli-wasm/exit_status_from_err@0.0.0", hex: "src/wasm32/exit_status_from_err.hex", func: "exit_status_from_err", minCases: 12, proved: true },
-  { id: "str-wasm/ascii_trim_left", dir: "catalog/str-wasm/ascii_trim_left@0.0.0", hex: "src/wasm32/ascii_trim_left.hex", func: "ascii_trim_left", minCases: 8, proved: false },
-  { id: "str-wasm/ascii_trim_right", dir: "catalog/str-wasm/ascii_trim_right@0.0.0", hex: "src/wasm32/ascii_trim_right.hex", func: "ascii_trim_right", minCases: 7, proved: false },
-  { id: "str-wasm/ascii_is_ident", dir: "catalog/str-wasm/ascii_is_ident@0.0.0", hex: "src/wasm32/ascii_is_ident.hex", func: "ascii_is_ident", minCases: 12, proved: false },
-  { id: "path-wasm/basename_off", dir: "catalog/path-wasm/basename_off@0.0.0", hex: "src/wasm32/basename_off.hex", func: "basename_off", minCases: 10, proved: false },
-  { id: "path-wasm/dirname_len", dir: "catalog/path-wasm/dirname_len@0.0.0", hex: "src/wasm32/dirname_len.hex", func: "dirname_len", minCases: 10, proved: false },
-  { id: "path-wasm/ext_off", dir: "catalog/path-wasm/ext_off@0.0.0", hex: "src/wasm32/ext_off.hex", func: "ext_off", minCases: 10, proved: false },
-  { id: "path-wasm/has_dotdot", dir: "catalog/path-wasm/has_dotdot@0.0.0", hex: "src/wasm32/has_dotdot.hex", func: "has_dotdot", minCases: 11, proved: false },
+  { id: "cli-wasm/opt_classify", dir: "catalog/cli/wasm32/opt_classify@0.0.0", hex: "src/wasm32/opt_classify.hex", func: "opt_classify", minCases: 10, proved: true },
+  { id: "cli-wasm/opt_short_has", dir: "catalog/cli/wasm32/opt_short_has@0.0.0", hex: "src/wasm32/opt_short_has.hex", func: "opt_short_has", minCases: 11, proved: false },
+  { id: "cli-wasm/env_split_eq", dir: "catalog/cli/wasm32/env_split_eq@0.0.0", hex: "src/wasm32/env_split_eq.hex", func: "env_split_eq", minCases: 9, proved: false },
+  { id: "cli-wasm/exit_status_from_err", dir: "catalog/cli/wasm32/exit_status_from_err@0.0.0", hex: "src/wasm32/exit_status_from_err.hex", func: "exit_status_from_err", minCases: 12, proved: true },
+  { id: "str-wasm/ascii_trim_left", dir: "catalog/str/wasm32/ascii_trim_left@0.0.0", hex: "src/wasm32/ascii_trim_left.hex", func: "ascii_trim_left", minCases: 8, proved: false },
+  { id: "str-wasm/ascii_trim_right", dir: "catalog/str/wasm32/ascii_trim_right@0.0.0", hex: "src/wasm32/ascii_trim_right.hex", func: "ascii_trim_right", minCases: 7, proved: false },
+  { id: "str-wasm/ascii_is_ident", dir: "catalog/str/wasm32/ascii_is_ident@0.0.0", hex: "src/wasm32/ascii_is_ident.hex", func: "ascii_is_ident", minCases: 12, proved: false },
+  { id: "path-wasm/basename_off", dir: "catalog/path/wasm32/basename_off@0.0.0", hex: "src/wasm32/basename_off.hex", func: "basename_off", minCases: 10, proved: false },
+  { id: "path-wasm/dirname_len", dir: "catalog/path/wasm32/dirname_len@0.0.0", hex: "src/wasm32/dirname_len.hex", func: "dirname_len", minCases: 10, proved: false },
+  { id: "path-wasm/ext_off", dir: "catalog/path/wasm32/ext_off@0.0.0", hex: "src/wasm32/ext_off.hex", func: "ext_off", minCases: 10, proved: false },
+  { id: "path-wasm/has_dotdot", dir: "catalog/path/wasm32/has_dotdot@0.0.0", hex: "src/wasm32/has_dotdot.hex", func: "has_dotdot", minCases: 11, proved: false },
 ] as const;
 
 test("Parity Wave P1b: all 11 wasm32 cli/str/path bundles validate, verify, execute all interpreter cases, and fail closed on tamper", () => {
@@ -62,7 +62,7 @@ test("Parity Wave P1b: all 11 wasm32 cli/str/path bundles validate, verify, exec
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p1b-tamper-"));
   try {
     const copyDir = join(tmp, "opt_classify@0.0.0");
-    cpSync(join(ROOT, "catalog/cli-wasm/opt_classify@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/cli/wasm32/opt_classify@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/wasm32/opt_classify.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

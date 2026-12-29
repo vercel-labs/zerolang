@@ -4,24 +4,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const P4B_WASM32 = [
-  { id: "json-wasm/classify_token", dir: "catalog/json-wasm/classify_token@0.0.0", hex: "src/wasm32/classify_token.hex", minCases: 18 },
-  { id: "json-wasm/is_literal", dir: "catalog/json-wasm/is_literal@0.0.0", hex: "src/wasm32/is_literal.hex", minCases: 16 },
-  { id: "json-wasm/string_end", dir: "catalog/json-wasm/string_end@0.0.0", hex: "src/wasm32/string_end.hex", minCases: 16 },
-  { id: "json-wasm/number_end", dir: "catalog/json-wasm/number_end@0.0.0", hex: "src/wasm32/number_end.hex", minCases: 18 },
-  { id: "http-wasm/req_line_method", dir: "catalog/http-wasm/req_line_method@0.0.0", hex: "src/wasm32/req_line_method.hex", minCases: 14 },
-  { id: "http-wasm/eoh_scan", dir: "catalog/http-wasm/eoh_scan@0.0.0", hex: "src/wasm32/eoh_scan.hex", minCases: 12 },
-  { id: "http-wasm/chunk_size_parse", dir: "catalog/http-wasm/chunk_size_parse@0.0.0", hex: "src/wasm32/chunk_size_parse.hex", minCases: 15 },
-  { id: "time-wasm/rfc3339_date_valid", dir: "catalog/time-wasm/rfc3339_date_valid@0.0.0", hex: "src/wasm32/rfc3339_date_valid.hex", minCases: 18 },
-  { id: "net-wasm/ipv4_parse", dir: "catalog/net-wasm/ipv4_parse@0.0.0", hex: "src/wasm32/ipv4_parse.hex", minCases: 17 },
-  { id: "compress-wasm/zlib_hdr_valid", dir: "catalog/compress-wasm/zlib_hdr_valid@0.0.0", hex: "src/wasm32/zlib_hdr_valid.hex", minCases: 12 },
-  { id: "compress-wasm/gzip_hdr_len", dir: "catalog/compress-wasm/gzip_hdr_len@0.0.0", hex: "src/wasm32/gzip_hdr_len.hex", minCases: 13 },
-  { id: "compress-wasm/deflate_stored_hdr_check", dir: "catalog/compress-wasm/deflate_stored_hdr_check@0.0.0", hex: "src/wasm32/deflate_stored_hdr_check.hex", minCases: 11 },
-  { id: "compress-wasm/deflate_stored_decode", dir: "catalog/compress-wasm/deflate_stored_decode@0.0.0", hex: "src/wasm32/deflate_stored_decode.hex", minCases: 12 },
-  { id: "compress-wasm/deflate_stored_encode", dir: "catalog/compress-wasm/deflate_stored_encode@0.0.0", hex: "src/wasm32/deflate_stored_encode.hex", minCases: 12 },
-  { id: "compress-wasm/lz77_match_len", dir: "catalog/compress-wasm/lz77_match_len@0.0.0", hex: "src/wasm32/lz77_match_len.hex", minCases: 12 },
+  { id: "json-wasm/classify_token", dir: "catalog/json/wasm32/classify_token@0.0.0", hex: "src/wasm32/classify_token.hex", minCases: 18 },
+  { id: "json-wasm/is_literal", dir: "catalog/json/wasm32/is_literal@0.0.0", hex: "src/wasm32/is_literal.hex", minCases: 16 },
+  { id: "json-wasm/string_end", dir: "catalog/json/wasm32/string_end@0.0.0", hex: "src/wasm32/string_end.hex", minCases: 16 },
+  { id: "json-wasm/number_end", dir: "catalog/json/wasm32/number_end@0.0.0", hex: "src/wasm32/number_end.hex", minCases: 18 },
+  { id: "http-wasm/req_line_method", dir: "catalog/http/wasm32/req_line_method@0.0.0", hex: "src/wasm32/req_line_method.hex", minCases: 14 },
+  { id: "http-wasm/eoh_scan", dir: "catalog/http/wasm32/eoh_scan@0.0.0", hex: "src/wasm32/eoh_scan.hex", minCases: 12 },
+  { id: "http-wasm/chunk_size_parse", dir: "catalog/http/wasm32/chunk_size_parse@0.0.0", hex: "src/wasm32/chunk_size_parse.hex", minCases: 15 },
+  { id: "time-wasm/rfc3339_date_valid", dir: "catalog/time/wasm32/rfc3339_date_valid@0.0.0", hex: "src/wasm32/rfc3339_date_valid.hex", minCases: 18 },
+  { id: "net-wasm/ipv4_parse", dir: "catalog/net/wasm32/ipv4_parse@0.0.0", hex: "src/wasm32/ipv4_parse.hex", minCases: 17 },
+  { id: "compress-wasm/zlib_hdr_valid", dir: "catalog/compress/wasm32/zlib_hdr_valid@0.0.0", hex: "src/wasm32/zlib_hdr_valid.hex", minCases: 12 },
+  { id: "compress-wasm/gzip_hdr_len", dir: "catalog/compress/wasm32/gzip_hdr_len@0.0.0", hex: "src/wasm32/gzip_hdr_len.hex", minCases: 13 },
+  { id: "compress-wasm/deflate_stored_hdr_check", dir: "catalog/compress/wasm32/deflate_stored_hdr_check@0.0.0", hex: "src/wasm32/deflate_stored_hdr_check.hex", minCases: 11 },
+  { id: "compress-wasm/deflate_stored_decode", dir: "catalog/compress/wasm32/deflate_stored_decode@0.0.0", hex: "src/wasm32/deflate_stored_decode.hex", minCases: 12 },
+  { id: "compress-wasm/deflate_stored_encode", dir: "catalog/compress/wasm32/deflate_stored_encode@0.0.0", hex: "src/wasm32/deflate_stored_encode.hex", minCases: 12 },
+  { id: "compress-wasm/lz77_match_len", dir: "catalog/compress/wasm32/lz77_match_len@0.0.0", hex: "src/wasm32/lz77_match_len.hex", minCases: 12 },
 ] as const;
 
 test("Parity Wave P4b: all 15 wasm32 json/http/time/net/compress bundles validate, verify, execute all 216 cases, and fail closed on tamper", () => {
@@ -56,7 +56,7 @@ test("Parity Wave P4b: all 15 wasm32 json/http/time/net/compress bundles validat
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p4b-tamper-"));
   try {
     const copy = join(tmp, "ipv4_parse_wasm");
-    cpSync(join(ROOT, "catalog/net-wasm/ipv4_parse@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/net/wasm32/ipv4_parse@0.0.0"), copy);
     writeFileSync(join(copy, "src/wasm32/ipv4_parse.hex"), readFileSync(join(copy, "src/wasm32/ipv4_parse.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

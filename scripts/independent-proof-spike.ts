@@ -72,10 +72,10 @@ const FIXTURES: readonly FixtureSpec[] = [
   },
   {
     name: "core-memchr",
-    hexPath: "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    hexPath: "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex",
     specPath: "test/experimental/fixtures/prove/core-memchr.spec.json",
     hintsPath: "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json",
-    contractPath: "catalog/core/memchr@0.0.0/contract.json",
+    contractPath: "catalog/core/x86_64/memchr@0.0.0/contract.json",
   },
 ];
 

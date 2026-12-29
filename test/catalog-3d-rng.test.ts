@@ -14,10 +14,10 @@ type RngSpec = {
 };
 
 const PR5_ROUTINES: readonly RngSpec[] = [
-  { id: "rng/pcg32", dir: "catalog/rng/pcg32@0.0.0", expectedBytes: 94, hasRodata: false },
-  { id: "rng/sobol_2d", dir: "catalog/rng/sobol_2d@0.0.0", expectedBytes: 124, hasRodata: true },
-  { id: "rng/sample_disk", dir: "catalog/rng/sample_disk@0.0.0", expectedBytes: 185, hasRodata: true },
-  { id: "rng/sample_hemi_cos", dir: "catalog/rng/sample_hemi_cos@0.0.0", expectedBytes: 429, hasRodata: true },
+  { id: "rng/pcg32", dir: "catalog/rng/x86_64/pcg32@0.0.0", expectedBytes: 94, hasRodata: false },
+  { id: "rng/sobol_2d", dir: "catalog/rng/x86_64/sobol_2d@0.0.0", expectedBytes: 124, hasRodata: true },
+  { id: "rng/sample_disk", dir: "catalog/rng/x86_64/sample_disk@0.0.0", expectedBytes: 185, hasRodata: true },
+  { id: "rng/sample_hemi_cos", dir: "catalog/rng/x86_64/sample_hemi_cos@0.0.0", expectedBytes: 429, hasRodata: true },
 ];
 
 test("PR 5: all 4 rng/ bundles pass catalog validate and catalog verify", () => {

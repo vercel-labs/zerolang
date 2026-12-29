@@ -47,19 +47,19 @@ const MAIN_VA = 0x401000;
 function baseCatalogSpans(): AllocLivenessSpan[] {
   return [
     {
-      span_id: "catalog/sys/mmap@0.0.0",
+      span_id: "catalog/sys/x86_64/mmap@0.0.0",
       kind: "catalog",
       vaddr: MMAP_VA,
       file_offset: 0x2000,
-      bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+      bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
       role: "mmap",
     },
     {
-      span_id: "catalog/sys/munmap@0.0.0",
+      span_id: "catalog/sys/x86_64/munmap@0.0.0",
       kind: "catalog",
       vaddr: MUNMAP_VA,
       file_offset: 0x2100,
-      bytes: loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex"),
+      bytes: loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex"),
       role: "munmap",
     },
     // Pure helper: `xor eax, eax; ret`
@@ -572,7 +572,7 @@ test("security regressions (findings 1-6): partial spill overlap, callee-saved c
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
       },
       {
         span_id: "main",
@@ -1079,19 +1079,19 @@ test("security regressions (round 4): aliased RBP/RSP memory-source PUSH and ARM
   };
   const arm64CatalogSpans = (): AllocLivenessSpan[] => [
     {
-      span_id: "catalog/sys-arm64/mmap@0.0.0",
+      span_id: "catalog/sys/arm64/mmap@0.0.0",
       kind: "catalog",
       vaddr: MMAP_VA,
       file_offset: 0x2000,
-      bytes: loadCatalogHex("catalog/sys-arm64/mmap@0.0.0/aarch64/code.hex"),
+      bytes: loadCatalogHex("catalog/sys/arm64/mmap@0.0.0/aarch64/code.hex"),
       role: "mmap",
     },
     {
-      span_id: "catalog/sys-arm64/munmap@0.0.0",
+      span_id: "catalog/sys/arm64/munmap@0.0.0",
       kind: "catalog",
       vaddr: MUNMAP_VA,
       file_offset: 0x2100,
-      bytes: loadCatalogHex("catalog/sys-arm64/munmap@0.0.0/aarch64/code.hex"),
+      bytes: loadCatalogHex("catalog/sys/arm64/munmap@0.0.0/aarch64/code.hex"),
       role: "munmap",
     },
   ];
@@ -1369,14 +1369,14 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     };
     const arm64CatalogSpans = (): AllocLivenessSpan[] => [
       {
-        span_id: "catalog/sys/mmap@0.0.0",
+        span_id: "catalog/sys/x86_64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
         bytes: [...u32le(0xd2801bc8), ...u32le(0xd4000001), ...u32le(0xd65f03c0)],
       },
       {
-        span_id: "catalog/sys/munmap@0.0.0",
+        span_id: "catalog/sys/x86_64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
@@ -1913,19 +1913,19 @@ test("security regression (Finding 8): refuse returning freed/stack pointers and
     retStackArm64.push(...hex("e0030091 c0035fd6")); // mov x0, sp; ret
     const armSpans: AllocLivenessSpan[] = [
       {
-        span_id: "catalog/sys-arm64/mmap@0.0.0",
+        span_id: "catalog/sys/arm64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys-arm64/mmap@0.0.0/aarch64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/arm64/mmap@0.0.0/aarch64/code.hex"),
         role: "mmap",
       },
       {
-        span_id: "catalog/sys-arm64/munmap@0.0.0",
+        span_id: "catalog/sys/arm64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
-        bytes: loadCatalogHex("catalog/sys-arm64/munmap@0.0.0/aarch64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/arm64/munmap@0.0.0/aarch64/code.hex"),
         role: "munmap",
       },
       { span_id: "ret_stack_arm", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: retStackArm64 },

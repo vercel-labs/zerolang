@@ -861,7 +861,7 @@ test("project workflow accepts cross-range tail call to a placed catalog bundle 
     const placed = runCli([
       "catalog", "place",
       "--project", dir,
-      "--bundle", join(ROOT, "catalog/core/memchr@0.0.0"),
+      "--bundle", join(ROOT, "catalog/core/x86_64/memchr@0.0.0"),
       "--range", "memchr",
     ]);
     assert.equal(placed.status, 0, placed.stdout + placed.stderr);

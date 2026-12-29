@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const MATH_I64_BUNDLES = [
   "math/midpoint_u64@0.0.0",
@@ -25,7 +26,7 @@ const MATH_I64_BUNDLES = [
 
 test("all 10 signed i64 saturating/clamp and overflow-free midpoint bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of MATH_I64_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 signed i64 saturating/clamp and overflow-free midpoint bundles vali
 });
 
 test("calling math/sat_add_i64 enforces callee clobbers and return range", () => {
-  const loaded = readBundle(join("catalog", "math/sat_add_i64@0.0.0"));
+  const loaded = readBundle(join("catalog", "math/x86_64/sat_add_i64@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 10; mov esi, 20; call math/sat_add_i64@0x401100; ret`

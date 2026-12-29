@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const B64URL_CSV_BUNDLES = [
   "codec/b64url_encode_block3@0.0.0",
@@ -25,7 +26,7 @@ const B64URL_CSV_BUNDLES = [
 
 test("all 10 base64url, RFC 3986 percent-encoding, and RFC 4180 CSV bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of B64URL_CSV_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 base64url, RFC 3986 percent-encoding, and RFC 4180 CSV bundles vali
 });
 
 test("calling codec/url_percent_encode_byte enforces 3-byte writable dst (short 2-byte or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/url_percent_encode_byte@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/x86_64/url_percent_encode_byte@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x20; call codec/url_percent_encode_byte@0x401100; ret`

@@ -66,18 +66,27 @@ function scanAuditedCatalogDir(
   catalogDir: string,
 ): { readonly ok: true; readonly bundles: AuditedBundlePin[] } | { readonly ok: false; readonly bundle_id: string; readonly message: string } {
   const bundles: AuditedBundlePin[] = [];
-  for (const [sub, arch, hexRel] of [
-    ["sys", "x86_64", "x86_64/code.hex"],
-    ["sys-arm64", "aarch64", "aarch64/code.hex"],
-  ] as const) {
-    const dir = join(catalogDir, sub);
+  const sysX64Dir = join(catalogDir, "sys", "x86_64");
+  const sysArm64Dir = join(catalogDir, "sys", "arm64");
+  const useAreaLayout = existsSync(sysX64Dir) || existsSync(sysArm64Dir);
+  const scanSpecs: readonly (readonly [string, string, "x86_64" | "aarch64", string])[] = useAreaLayout
+    ? [
+        [sysX64Dir, "sys", "x86_64", "x86_64/code.hex"],
+        [sysArm64Dir, "sys-arm64", "aarch64", "aarch64/code.hex"],
+      ]
+    : [
+        [join(catalogDir, "sys"), "sys", "x86_64", "x86_64/code.hex"],
+        [join(catalogDir, "sys-arm64"), "sys-arm64", "aarch64", "aarch64/code.hex"],
+      ];
+  for (let si = 0; si < scanSpecs.length; si++) {
+    const [dir, idPrefix, arch, hexRel] = scanSpecs[si]!;
     if (!existsSync(dir)) continue;
     const names = readdirSync(dir).sort();
     for (let i = 0; i < names.length; i++) {
       const name = names[i]!;
       const bDir = join(dir, name);
       if (!statSync(bDir).isDirectory()) continue;
-      const id = `${sub}/${name}`;
+      const id = `${idPrefix}/${name}`;
       const hexPath = join(bDir, hexRel);
       if (!existsSync(hexPath)) {
         return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' missing '${hexRel}'` };

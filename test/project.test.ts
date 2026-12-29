@@ -766,7 +766,7 @@ test("a write keeps the placements the project file carries, and a rollback rebu
   // table does not place would declare catalog bytes the restored image does not contain.
   const placements = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/x86_64/exit@0.0.0",
       file_offset: 4480,
       capacity: 16,
       used_length: 9,

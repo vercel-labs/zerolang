@@ -9,15 +9,15 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const W2_BUNDLES = [
-  { id: "mem/memrchr", dir: "catalog/mem/memrchr@0.0.0", hex: "src/x86_64/memrchr.hex", bytes: 36 },
-  { id: "mem/be64_load", dir: "catalog/mem/be64_load@0.0.0", hex: "src/x86_64/be64_load.hex", bytes: 89 },
-  { id: "mem/memzero_explicit", dir: "catalog/mem/memzero_explicit@0.0.0", hex: "src/x86_64/memzero_explicit.hex", bytes: 20 },
-  { id: "str/ascii_trim_left", dir: "catalog/str/ascii_trim_left@0.0.0", hex: "src/x86_64/ascii_trim_left.hex", bytes: 30 },
-  { id: "str/ascii_trim_right", dir: "catalog/str/ascii_trim_right@0.0.0", hex: "src/x86_64/ascii_trim_right.hex", bytes: 36 },
-  { id: "str/ascii_is_ident", dir: "catalog/str/ascii_is_ident@0.0.0", hex: "src/x86_64/ascii_is_ident.hex", bytes: 78 },
+  { id: "mem/memrchr", dir: "catalog/mem/x86_64/memrchr@0.0.0", hex: "src/x86_64/memrchr.hex", bytes: 36 },
+  { id: "mem/be64_load", dir: "catalog/mem/x86_64/be64_load@0.0.0", hex: "src/x86_64/be64_load.hex", bytes: 89 },
+  { id: "mem/memzero_explicit", dir: "catalog/mem/x86_64/memzero_explicit@0.0.0", hex: "src/x86_64/memzero_explicit.hex", bytes: 20 },
+  { id: "str/ascii_trim_left", dir: "catalog/str/x86_64/ascii_trim_left@0.0.0", hex: "src/x86_64/ascii_trim_left.hex", bytes: 30 },
+  { id: "str/ascii_trim_right", dir: "catalog/str/x86_64/ascii_trim_right@0.0.0", hex: "src/x86_64/ascii_trim_right.hex", bytes: 36 },
+  { id: "str/ascii_is_ident", dir: "catalog/str/x86_64/ascii_is_ident@0.0.0", hex: "src/x86_64/ascii_is_ident.hex", bytes: 78 },
 ] as const;
 
 test("Phase 1 W2: all 6 mem/ and str/ bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -47,7 +47,7 @@ test("Phase 1 W2: all 6 mem/ and str/ bundles validate, verify statically, pass 
   const tmp = mkdtempSync(join(tmpdir(), "zl-w2-tamper-"));
   try {
     const copyDir = join(tmp, "memrchr@0.0.0");
-    cpSync(join(ROOT, "catalog/mem/memrchr@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/mem/x86_64/memrchr@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/memrchr.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
@@ -78,7 +78,7 @@ test("Phase 1 W2: all 6 mem/ and str/ bundles execute their v2 public cases and 
   }
 
   // Differential check for str/ascii_is_ident across all 256 single-byte inputs and mixed tokens.
-  const identHex = parseHexInput(readFileSync(join(ROOT, "catalog/str/ascii_is_ident@0.0.0/src/x86_64/ascii_is_ident.hex"), "utf8"));
+  const identHex = parseHexInput(readFileSync(join(ROOT, "catalog/str/x86_64/ascii_is_ident@0.0.0/src/x86_64/ascii_is_ident.hex"), "utf8"));
   assert.equal(identHex.ok, true);
   if (identHex.ok) {
     const code = Uint8Array.from(identHex.bytes);

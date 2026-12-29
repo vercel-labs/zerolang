@@ -657,7 +657,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
 
   // 3. zero_lint (positive + scoped + negative)
   const lintOk = await client.result(
-    client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" }),
+    client.call("zero_lint", { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" }),
   );
   assert.equal(lintOk["isError"], false);
   assert.equal(
@@ -667,7 +667,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
 
   const lintScoped = await client.result(
     client.call("zero_lint", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
       scope: "lines:1..5",
     }),
   );
@@ -713,7 +713,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
   // 5. zero_hex_index_search (positive + negative)
   const searchOk = await client.result(
     client.call("zero_hex_index_search", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
       mnemonic: "ret",
       limit: 5,
     }),
@@ -727,7 +727,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
 
   const searchNoFilter = await client.result(
     client.call("zero_hex_index_search", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
     }),
   );
   assert.equal(searchNoFilter["isError"], true);
@@ -736,7 +736,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
   // 6. zero_hex_index_slice (structured + raw + negative)
   const sliceOk = await client.result(
     client.call("zero_hex_index_slice", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
       lines: "1..3",
     }),
   );
@@ -749,7 +749,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
 
   const sliceRaw = await client.result(
     client.call("zero_hex_index_slice", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
       lines: "1..2",
       raw: true,
     }),
@@ -762,7 +762,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
 
   const sliceConflict = await client.result(
     client.call("zero_hex_index_slice", {
-      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
       lines: "1..2",
       routine: "strlen",
     }),
@@ -845,9 +845,9 @@ test("zero mcp refuses hostile, oversized, and deeply nested inputs without cras
 test("zero mcp enforces concurrency cap, drains on stdin EOF, and exits 143 on SIGTERM", async () => {
   const client = connect();
   const ids = [1, 2, 3, 4].map(() =>
-    client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" }),
+    client.call("zero_lint", { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" }),
   );
-  const fifth = client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" });
+  const fifth = client.call("zero_lint", { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" });
   const refused = await client.result(fifth);
   assert.equal(refused["isError"], true);
   assert.ok(JSON.stringify(refused).includes("already running"));
@@ -1025,8 +1025,8 @@ test("closing the client stdout pipe while calls are active stops cleanly withou
   });
 
   await client.result(client.request("ping"));
-  client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" });
-  client.call("zero_lint", { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" });
+  client.call("zero_lint", { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" });
+  client.call("zero_lint", { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" });
   client.child.stdout.destroy();
   client.request("ping");
 

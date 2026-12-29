@@ -9,17 +9,17 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P2_W4_BUNDLES = [
-  { id: "time/is_leap_year", dir: "catalog/time/is_leap_year@0.0.0", hex: "src/x86_64/is_leap_year.hex", bytes: 47, minCases: 14 },
-  { id: "time/rfc3339_date_valid", dir: "catalog/time/rfc3339_date_valid@0.0.0", hex: "src/x86_64/rfc3339_date_valid.hex", bytes: 295, minCases: 15 },
-  { id: "http/eoh_scan", dir: "catalog/http/eoh_scan@0.0.0", hex: "src/x86_64/eoh_scan.hex", bytes: 137, minCases: 12 },
-  { id: "http/req_line_method", dir: "catalog/http/req_line_method@0.0.0", hex: "src/x86_64/req_line_method.hex", bytes: 167, minCases: 12 },
-  { id: "http/chunk_size_parse", dir: "catalog/http/chunk_size_parse@0.0.0", hex: "src/x86_64/chunk_size_parse.hex", bytes: 173, minCases: 14 },
-  { id: "net/ipv4_parse", dir: "catalog/net/ipv4_parse@0.0.0", hex: "src/x86_64/ipv4_parse.hex", bytes: 183, minCases: 15 },
+  { id: "time/is_leap_year", dir: "catalog/time/x86_64/is_leap_year@0.0.0", hex: "src/x86_64/is_leap_year.hex", bytes: 47, minCases: 14 },
+  { id: "time/rfc3339_date_valid", dir: "catalog/time/x86_64/rfc3339_date_valid@0.0.0", hex: "src/x86_64/rfc3339_date_valid.hex", bytes: 295, minCases: 15 },
+  { id: "http/eoh_scan", dir: "catalog/http/x86_64/eoh_scan@0.0.0", hex: "src/x86_64/eoh_scan.hex", bytes: 137, minCases: 12 },
+  { id: "http/req_line_method", dir: "catalog/http/x86_64/req_line_method@0.0.0", hex: "src/x86_64/req_line_method.hex", bytes: 167, minCases: 12 },
+  { id: "http/chunk_size_parse", dir: "catalog/http/x86_64/chunk_size_parse@0.0.0", hex: "src/x86_64/chunk_size_parse.hex", bytes: 173, minCases: 14 },
+  { id: "net/ipv4_parse", dir: "catalog/net/x86_64/ipv4_parse@0.0.0", hex: "src/x86_64/ipv4_parse.hex", bytes: 183, minCases: 15 },
 ] as const;
 
 test("Phase 2 W4: all 6 time/http/net bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -48,7 +48,7 @@ test("Phase 2 W4: all 6 time/http/net bundles validate, verify statically, pass 
   const tmp = mkdtempSync(join(tmpdir(), "zl-p2-w4-tamper-"));
   try {
     const copyDir = join(tmp, "ipv4_parse@0.0.0");
-    cpSync(join(ROOT, "catalog/net/ipv4_parse@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/net/x86_64/ipv4_parse@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/ipv4_parse.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

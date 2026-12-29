@@ -1,17 +1,22 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseCases } from "../src/catalog/cases.ts";
 import { planCase } from "../src/catalog/case-runner.ts";
 
-const root = process.argv[2] ?? "catalog/core";
+const rawRoot = process.argv[2] ?? "catalog/core";
+const root = existsSync(join(rawRoot, "x86_64")) && !existsSync(join(rawRoot, "manifest.json"))
+  ? join(rawRoot, "x86_64")
+  : rawRoot;
 let parsedTotal = 0;
 let planned = 0;
 let failed = 0;
 for (const item of readdirSync(root).sort()) {
   const dir = join(root, item);
   if (!statSync(dir).isDirectory()) continue;
+  if (!existsSync(join(dir, "manifest.json"))) continue;
   const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
   if (!contractRaw.ok) {
     console.log(`${item}: contract JSON failed`);
@@ -24,7 +29,10 @@ for (const item of readdirSync(root).sort()) {
     failed += 1;
     continue;
   }
-  const casesRaw = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+  const resolvedCases = resolveBundleFileOnDisk(dir, "tests/public.json");
+  const casesRaw = resolvedCases !== null
+    ? parseJson(readFileSync(resolvedCases.path, "utf8"))
+    : { ok: false as const, message: "missing tests/public.json", offset: 0 };
   if (!casesRaw.ok) {
     console.log(`${item}: cases JSON failed: ${casesRaw.message}`);
     failed += 1;

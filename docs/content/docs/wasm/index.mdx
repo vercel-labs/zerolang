@@ -254,7 +254,7 @@ Use a bounded wait loop instead of an unbounded wait:
 5. Exit with `1` when the condition holds or `0` when the retry budget expires.
 
 The catalog ships a verified and Z3-proved implementation of this pattern at
-`catalog/wasm/bounded_wait32@0.0.0`. Verify worker-only modules with `--worker-only`, and pass
+`catalog/wasm/wasm32/bounded_wait32@0.0.0`. Verify worker-only modules with `--worker-only`, and pass
 `--blocking-context worker` when proving under `--concurrency-model interference-havoc`.
 
 ## Targets and profiles

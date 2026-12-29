@@ -66,13 +66,13 @@ export function buildRender3dElf(repoRoot: string): {
   if (!callerParsed.ok) throw new Error("caller.hex parse failed");
 
   const placements: readonly { dir: string; va: number; roVa?: number }[] = [
-    { dir: "catalog/rng/pcg32@0.0.0", va: 0x401380 },
-    { dir: "catalog/rng/sample_disk@0.0.0", va: 0x401400, roVa: 0x402000 },
-    { dir: "catalog/img/tonemap_aces@0.0.0", va: 0x401500, roVa: 0x402080 },
-    { dir: "catalog/img/linear_to_srgb@0.0.0", va: 0x401580, roVa: 0x402100 },
-    { dir: "catalog/img/write_png_stored@0.0.0", va: 0x401700 },
-    { dir: "catalog/sys/write_all@0.0.0", va: 0x401980 },
-    { dir: "catalog/sys/exit@0.0.0", va: 0x4019c0 },
+    { dir: "catalog/rng/x86_64/pcg32@0.0.0", va: 0x401380 },
+    { dir: "catalog/rng/x86_64/sample_disk@0.0.0", va: 0x401400, roVa: 0x402000 },
+    { dir: "catalog/img/x86_64/tonemap_aces@0.0.0", va: 0x401500, roVa: 0x402080 },
+    { dir: "catalog/img/x86_64/linear_to_srgb@0.0.0", va: 0x401580, roVa: 0x402100 },
+    { dir: "catalog/img/x86_64/write_png_stored@0.0.0", va: 0x401700 },
+    { dir: "catalog/sys/x86_64/write_all@0.0.0", va: 0x401980 },
+    { dir: "catalog/sys/x86_64/exit@0.0.0", va: 0x4019c0 },
   ];
 
   const elf = new Uint8Array(0x3000);

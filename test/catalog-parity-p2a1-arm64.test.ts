@@ -5,27 +5,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P2A1_ARM64 = [
-  { id: "mem-arm64/be64_load", dir: "catalog/mem-arm64/be64_load@0.0.0", hex: "src/aarch64/be64_load.hex", minCases: 8, proved: true },
-  { id: "mem-arm64/memrchr", dir: "catalog/mem-arm64/memrchr@0.0.0", hex: "src/aarch64/memrchr.hex", minCases: 9, proved: true },
-  { id: "mem-arm64/memzero_explicit", dir: "catalog/mem-arm64/memzero_explicit@0.0.0", hex: "src/aarch64/memzero_explicit.hex", minCases: 5, proved: true },
-  { id: "buf-arm64/bitset_first_set", dir: "catalog/buf-arm64/bitset_first_set@0.0.0", hex: "src/aarch64/bitset_first_set.hex", minCases: 9, proved: true },
-  { id: "buf-arm64/bitset_popcount", dir: "catalog/buf-arm64/bitset_popcount@0.0.0", hex: "src/aarch64/bitset_popcount.hex", minCases: 7, proved: true },
-  { id: "buf-arm64/u64_max", dir: "catalog/buf-arm64/u64_max@0.0.0", hex: "src/aarch64/u64_max.hex", minCases: 6, proved: true },
-  { id: "sort-arm64/bsearch_u8", dir: "catalog/sort-arm64/bsearch_u8@0.0.0", hex: "src/aarch64/bsearch_u8.hex", minCases: 10, proved: false },
-  { id: "sort-arm64/is_sorted_u8", dir: "catalog/sort-arm64/is_sorted_u8@0.0.0", hex: "src/aarch64/is_sorted_u8.hex", minCases: 7, proved: true },
-  { id: "core-arm64/strlen", dir: "catalog/core-arm64/strlen@0.0.0", hex: "src/aarch64/strlen.hex", minCases: 10, proved: true },
-  { id: "core-arm64/find_byte", dir: "catalog/core-arm64/find_byte@0.0.0", hex: "src/aarch64/find_byte.hex", minCases: 10, proved: true },
-  { id: "core-arm64/memchr", dir: "catalog/core-arm64/memchr@0.0.0", hex: "src/aarch64/memchr.hex", minCases: 10, proved: true },
-  { id: "core-arm64/memcmp", dir: "catalog/core-arm64/memcmp@0.0.0", hex: "src/aarch64/memcmp.hex", minCases: 12, proved: true },
-  { id: "core-arm64/memcpy", dir: "catalog/core-arm64/memcpy@0.0.0", hex: "src/aarch64/memcpy.hex", minCases: 10, proved: true },
-  { id: "core-arm64/memmove", dir: "catalog/core-arm64/memmove@0.0.0", hex: "src/aarch64/memmove.hex", minCases: 13, proved: false },
-  { id: "core-arm64/memset", dir: "catalog/core-arm64/memset@0.0.0", hex: "src/aarch64/memset.hex", minCases: 10, proved: true },
-  { id: "core-arm64/span_eq", dir: "catalog/core-arm64/span_eq@0.0.0", hex: "src/aarch64/span_eq.hex", minCases: 11, proved: true },
+  { id: "mem-arm64/be64_load", dir: "catalog/mem/arm64/be64_load@0.0.0", hex: "src/aarch64/be64_load.hex", minCases: 8, proved: true },
+  { id: "mem-arm64/memrchr", dir: "catalog/mem/arm64/memrchr@0.0.0", hex: "src/aarch64/memrchr.hex", minCases: 9, proved: true },
+  { id: "mem-arm64/memzero_explicit", dir: "catalog/mem/arm64/memzero_explicit@0.0.0", hex: "src/aarch64/memzero_explicit.hex", minCases: 5, proved: true },
+  { id: "buf-arm64/bitset_first_set", dir: "catalog/buf/arm64/bitset_first_set@0.0.0", hex: "src/aarch64/bitset_first_set.hex", minCases: 9, proved: true },
+  { id: "buf-arm64/bitset_popcount", dir: "catalog/buf/arm64/bitset_popcount@0.0.0", hex: "src/aarch64/bitset_popcount.hex", minCases: 7, proved: true },
+  { id: "buf-arm64/u64_max", dir: "catalog/buf/arm64/u64_max@0.0.0", hex: "src/aarch64/u64_max.hex", minCases: 6, proved: true },
+  { id: "sort-arm64/bsearch_u8", dir: "catalog/sort/arm64/bsearch_u8@0.0.0", hex: "src/aarch64/bsearch_u8.hex", minCases: 10, proved: false },
+  { id: "sort-arm64/is_sorted_u8", dir: "catalog/sort/arm64/is_sorted_u8@0.0.0", hex: "src/aarch64/is_sorted_u8.hex", minCases: 7, proved: true },
+  { id: "core-arm64/strlen", dir: "catalog/core/arm64/strlen@0.0.0", hex: "src/aarch64/strlen.hex", minCases: 10, proved: true },
+  { id: "core-arm64/find_byte", dir: "catalog/core/arm64/find_byte@0.0.0", hex: "src/aarch64/find_byte.hex", minCases: 10, proved: true },
+  { id: "core-arm64/memchr", dir: "catalog/core/arm64/memchr@0.0.0", hex: "src/aarch64/memchr.hex", minCases: 10, proved: true },
+  { id: "core-arm64/memcmp", dir: "catalog/core/arm64/memcmp@0.0.0", hex: "src/aarch64/memcmp.hex", minCases: 12, proved: true },
+  { id: "core-arm64/memcpy", dir: "catalog/core/arm64/memcpy@0.0.0", hex: "src/aarch64/memcpy.hex", minCases: 10, proved: true },
+  { id: "core-arm64/memmove", dir: "catalog/core/arm64/memmove@0.0.0", hex: "src/aarch64/memmove.hex", minCases: 13, proved: false },
+  { id: "core-arm64/memset", dir: "catalog/core/arm64/memset@0.0.0", hex: "src/aarch64/memset.hex", minCases: 10, proved: true },
+  { id: "core-arm64/span_eq", dir: "catalog/core/arm64/span_eq@0.0.0", hex: "src/aarch64/span_eq.hex", minCases: 11, proved: true },
 ] as const;
 
 test("Parity Wave P2a-1: all 16 arm64 mem/buf/sort/core bundles validate, verify, execute all 146 cases, and fail closed on tamper", () => {
@@ -62,7 +62,7 @@ test("Parity Wave P2a-1: all 16 arm64 mem/buf/sort/core bundles validate, verify
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p2a1-tamper-"));
   try {
     const copy = join(tmp, "memcpy_arm64");
-    cpSync(join(ROOT, "catalog/core-arm64/memcpy@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/arm64/memcpy@0.0.0"), copy);
     writeFileSync(join(copy, "src/aarch64/memcpy.hex"), readFileSync(join(copy, "src/aarch64/memcpy.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
@@ -95,7 +95,7 @@ test("Parity Wave P2a-1: negative AArch64 verifier checks refuse unguarded maske
       "--file",
       unguardedIdxHex,
       "--contract",
-      "catalog/sort-arm64/bsearch_u8@0.0.0/contract.json",
+      "catalog/sort/arm64/bsearch_u8@0.0.0/contract.json",
       "--json",
     ]);
     assert.notEqual(badIdx.status, 0);
@@ -120,7 +120,7 @@ test("Parity Wave P2a-1: negative AArch64 verifier checks refuse unguarded maske
       "--file",
       badPtrHex,
       "--contract",
-      "catalog/core-arm64/memchr@0.0.0/contract.json",
+      "catalog/core/arm64/memchr@0.0.0/contract.json",
       "--json",
     ]);
     assert.notEqual(badPtr.status, 0);

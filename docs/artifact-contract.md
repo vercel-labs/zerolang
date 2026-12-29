@@ -1048,20 +1048,32 @@ The JSON is printed in every case.
 
 ## 12. Verified routine catalog
 
-A catalog entry is an immutable, versioned bundle:
+A catalog entry is an immutable, versioned bundle organized one folder per area, with
+architecture subfolders (`x86_64/`, `arm64/`, `wasm32/`, `wasm64/`) and optional byte-identical
+shared files (`intent.md`, `tests/public.json`, `spec.json`) in `catalog/<area>/<name>@<version>/`:
 
 ```text
-catalog/<group>/<name>@<version>/
-  intent.md
-  tests/public.json
-  contract.json          # the verifier's view: digests, ABI, memory and termination summary
-  manifest.json          # a SHA-256 digest for every other file, the bundle digest, and the tests digest
-  x86_64/
-    code.hex             # instruction-framed hex source of x86-64 machine-code bytes
-    rodata.hex           # optional instruction-framed hex source of read-only constant bytes
-    convention.md        # registers, clobbers, stack bytes, bounds, side-effect class
-    proof-card.md        # correctness, size, latency/throughput vs. clang/rustc -O3
+catalog/<area>/
+  <name>@<version>/               # optional shared files when byte-identical across arches
+    tests/public.json
+    intent.md
+    spec.json
+  <arch>/<name>@<version>/        # <arch> in x86_64, arm64, wasm32, wasm64
+    intent.md                     # per-arch copy when ABI/prose differs
+    tests/public.json             # per-arch override when test suite differs
+    contract.json                 # the verifier's view: digests, ABI, memory and termination summary
+    manifest.json                 # a SHA-256 digest for every other file, the bundle digest, and the tests digest
+    x86_64/                       # (or aarch64/, wasm32/, wasm64/, or src/<arch>/<name>.hex in v2)
+      code.hex                    # instruction-framed hex source of machine-code bytes
+      rodata.hex                  # optional instruction-framed hex source of read-only constant bytes
+      convention.md               # registers, clobbers, stack bytes, bounds, side-effect class
+      proof-card.md               # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
+
+Top-level architecture-suffixed folders (`catalog/*-arm64`, `catalog/*-wasm`) are forbidden.
+Existing bundle IDs (`<area>/<name>`, `<area>-arm64/<name>`, `<area>-wasm/<name>`) continue to
+resolve to `catalog/<area>/<arch>/<name>@<version>/` with unchanged `bundle_digest` and
+`tests_digest` seals.
 
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
 - Three places carry the version, and they hold the same string: the directory name, `version` in

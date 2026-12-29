@@ -10,7 +10,7 @@ import { ROOT, runCli } from "../harness.ts";
 test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with solver not_applicable verified by verify-receipt", () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-sc-seal-"));
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     const prove = runCli([
       "--experimental=prove", "prove",
       "--dir", routine,
@@ -67,7 +67,7 @@ test("prove-all rejects unsealed, schemaless, or solver=none SIDE_CHANNEL_PROVED
       id: "ct_unsealed",
       dependsOn: [],
       target: "linux-x86_64",
-      dir: "catalog/crypto/ct_is_zero@0.0.0",
+      dir: "catalog/crypto/x86_64/ct_is_zero@0.0.0",
       arch: null,
       routine: null,
       hex: null,

@@ -51,10 +51,9 @@ test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing b
   const work = mkdtempSync(join(tmpdir(), "zerolang-cat-pins-"));
   try {
     cpSync(join(CATALOG_DIR, "sys"), join(work, "sys"), { recursive: true });
-    cpSync(join(CATALOG_DIR, "sys-arm64"), join(work, "sys-arm64"), { recursive: true });
     assert.equal(verifyAuditedCatalogPins(work, pinned).ok, true);
 
-    const evilDir = join(work, "sys/evil@0.0.0/x86_64");
+    const evilDir = join(work, "sys/x86_64/evil@0.0.0/x86_64");
     mkdirSync(evilDir, { recursive: true });
     writeFileSync(join(evilDir, "code.hex"), "c3\n", "utf8");
     const unpinned = verifyAuditedCatalogPins(work, pinned);
@@ -63,9 +62,9 @@ test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing b
       assert.equal(unpinned.code, "catalog-bundle-unpinned");
       assert.equal(unpinned.bundle_id, "sys/evil@0.0.0");
     }
-    rmSync(join(work, "sys/evil@0.0.0"), { recursive: true, force: true });
+    rmSync(join(work, "sys/x86_64/evil@0.0.0"), { recursive: true, force: true });
 
-    const writeHexPath = join(work, "sys/write@0.0.0/x86_64/code.hex");
+    const writeHexPath = join(work, "sys/x86_64/write@0.0.0/x86_64/code.hex");
     const origWrite = readFileSync(writeHexPath, "utf8");
     writeFileSync(writeHexPath, origWrite + "\n90\n", "utf8");
     const tampered = verifyAuditedCatalogPins(work, pinned);
@@ -76,7 +75,7 @@ test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing b
     }
     writeFileSync(writeHexPath, origWrite, "utf8");
 
-    rmSync(join(work, "sys-arm64/write@0.0.0"), { recursive: true, force: true });
+    rmSync(join(work, "sys/arm64/write@0.0.0"), { recursive: true, force: true });
     const missing = verifyAuditedCatalogPins(work, pinned);
     assert.equal(missing.ok, false);
     if (!missing.ok) {

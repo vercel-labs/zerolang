@@ -10,6 +10,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const STR_ASCII_PRED_BUNDLES = [
   "str/ascii_is_alpha@0.0.0",
@@ -28,7 +29,7 @@ const STR_ASCII_PRED_BUNDLES = [
 
 test("all 12 ASCII character predicate and case bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of STR_ASCII_PRED_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate: ${JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -44,7 +45,7 @@ test("all 12 ASCII character predicate and case bundles validate, verify, and pa
 });
 
 test("calling str/ascii_to_lower propagates proven 0..255 return range and clobbers", () => {
-  const loaded = readBundle(join("catalog", "str/ascii_to_lower@0.0.0"));
+  const loaded = readBundle(join("catalog", "str/x86_64/ascii_to_lower@0.0.0"));
   assert.equal(loaded.ok, true);
   // 0x401000: mov edi, 0x41 (5B); call 0x402000 (rel32=0x0ff6, 5B); ret (1B)
   const parsed = parseHexInput("bf 41 00 00 00 e8 f6 0f 00 00 c3");

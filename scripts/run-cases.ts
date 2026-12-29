@@ -2,11 +2,15 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { manifestCodeHexRelPath, validateContract } from "../src/catalog/schema.ts";
 import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
-const root = process.argv[2] ?? "catalog/core";
+const rawRoot = process.argv[2] ?? "catalog/core";
+const root = existsSync(join(rawRoot, "x86_64")) && !existsSync(join(rawRoot, "manifest.json"))
+  ? join(rawRoot, "x86_64")
+  : rawRoot;
 let executed = 0;
 let planned = 0;
 let failed = 0;
@@ -14,8 +18,12 @@ let host = "";
 for (const item of readdirSync(root).sort()) {
   const dir = join(root, item);
   if (!statSync(dir).isDirectory()) continue;
+  if (!existsSync(join(dir, "manifest.json"))) continue;
   const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
-  const casesRaw = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+  const resolvedCases = resolveBundleFileOnDisk(dir, "tests/public.json");
+  const casesRaw = resolvedCases !== null
+    ? parseJson(readFileSync(resolvedCases.path, "utf8"))
+    : { ok: false as const, message: "missing tests/public.json", offset: 0 };
   // A v2 bundle keeps its bytes at `src/x86_64/<name>.hex`; the legacy layout at `x86_64/code.hex`.
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { files?: Record<string, string> };
   const sealedPaths = Object.keys(manifest.files ?? {});

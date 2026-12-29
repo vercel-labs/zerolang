@@ -283,8 +283,8 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     overlay4x4[p * 4 + 3] = p % 3 === 0 ? 0 : p % 3 === 1 ? 128 : 255;
   }
 
-  // Step 0: Encode input 4x4 RGB8 image to a PNG using catalog/img/write_png_stored@0.0.0
-  const writePngCode = loadCatalogCode("catalog/img/write_png_stored@0.0.0/x86_64/code.hex");
+  // Step 0: Encode input 4x4 RGB8 image to a PNG using catalog/img/x86_64/write_png_stored@0.0.0
+  const writePngCode = loadCatalogCode("catalog/img/x86_64/write_png_stored@0.0.0/x86_64/code.hex");
   const expectedPng4Len = 63 + 4 * (6 + 3 * 4);
   const enc4 = callCatalog(
     "x64",
@@ -305,8 +305,8 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   const rawDeflate = idatZlib.slice(2, idatZlib.length - 4);
 
   const runArchPipeline = (arch: ArchKind): Uint8Array => {
-    const nsCmp = arch === "arm64" ? "compress-arm64" : "compress";
-    const nsImg = arch === "arm64" ? "img-arm64" : "img";
+    const nsCmp = arch === "arm64" ? "compress/arm64" : "compress/x86_64";
+    const nsImg = arch === "arm64" ? "img/arm64" : "img/x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const r0 = arch === "arm64" ? "x0" : "rdi";
     const r1 = arch === "arm64" ? "x1" : "rsi";
@@ -315,7 +315,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
 
     // 1. Validate PNG signature + IHDR color/depth
     const pngHex = (name: string): string =>
-      arch === "arm64" ? `catalog/png-arm64/${name}@0.0.0/src/aarch64/${name}.hex` : `catalog/png/${name}@0.0.0/x86_64/code.hex`;
+      arch === "arm64" ? `catalog/png/arm64/${name}@0.0.0/src/aarch64/${name}.hex` : `catalog/png/x86_64/${name}@0.0.0/x86_64/code.hex`;
     const sigRes = callCatalog(
       arch,
       loadCatalogCode(pngHex("has_signature")),
@@ -471,7 +471,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   // 9. Visual QA via img/sse_u8@0.0.0 and img-arm64/sse_u8@0.0.0: exact SSE == 0 parity + non-zero on tamper
   const sseX64 = callCatalog(
     "x64",
-    loadCatalogCode("catalog/img/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/x86_64/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
     [x64Out, expected2x2],
     ([aOff, bOff]) => ({ rdi: `input+0x${aOff!.toString(16)}`, rsi: `input+0x${bOff!.toString(16)}`, rdx: u64Hex(12) }),
     false,
@@ -480,7 +480,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
 
   const sseParity = callCatalog(
     "arm64",
-    loadCatalogCode("catalog/img-arm64/sse_u8@0.0.0/src/aarch64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/arm64/sse_u8@0.0.0/src/aarch64/sse_u8.hex"),
     [arm64Out, x64Out],
     ([aOff, bOff]) => ({ x0: `input+0x${aOff!.toString(16)}`, x1: `input+0x${bOff!.toString(16)}`, x2: u64Hex(12) }),
     false,
@@ -491,7 +491,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   perturbed[0] = (perturbed[0]! + 5) & 0xff;
   const sseDiff = callCatalog(
     "x64",
-    loadCatalogCode("catalog/img/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/x86_64/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
     [perturbed, expected2x2],
     ([aOff, bOff]) => ({ rdi: `input+0x${aOff!.toString(16)}`, rsi: `input+0x${bOff!.toString(16)}`, rdx: u64Hex(12) }),
     false,
@@ -528,7 +528,7 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
   const x64Host = probeNativeX64Guest();
   const arches: readonly ArchKind[] = x64Host.available ? ["arm64", "x64"] : ["arm64"];
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "compress-arm64" : "compress";
+    const ns = arch === "arm64" ? "compress/arm64" : "compress/x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const r0 = arch === "arm64" ? "x0" : "rdi";
     const r1 = arch === "arm64" ? "x1" : "rsi";

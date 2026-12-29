@@ -5,26 +5,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P3A_ARM64 = [
-  { id: "crypto-arm64/chacha20_qr", dir: "catalog/crypto-arm64/chacha20_qr@0.0.0", hex: "src/aarch64/chacha20_qr.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "crypto-arm64/ct_memeq", dir: "catalog/crypto-arm64/ct_memeq@0.0.0", hex: "src/aarch64/ct_memeq.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "crypto-arm64/ct_memzero", dir: "catalog/crypto-arm64/ct_memzero@0.0.0", hex: "src/aarch64/ct_memzero.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "crypto-arm64/ct_select_u64", dir: "catalog/crypto-arm64/ct_select_u64@0.0.0", hex: "src/aarch64/ct_select_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "crypto-arm64/ct_is_zero", dir: "catalog/crypto-arm64/ct_is_zero@0.0.0", hex: "src/aarch64/ct_is_zero.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "codec-arm64/b64_is_valid", dir: "catalog/codec-arm64/b64_is_valid@0.0.0", hex: "src/aarch64/b64_is_valid.hex", profile: "zerolang-leaf-arm64-v1", minCases: 11, proved: false },
-  { id: "codec-arm64/csv_next_field_len", dir: "catalog/codec-arm64/csv_next_field_len@0.0.0", hex: "src/aarch64/csv_next_field_len.hex", profile: "zerolang-leaf-arm64-v1", minCases: 13, proved: false },
-  { id: "codec-arm64/url_percent_valid", dir: "catalog/codec-arm64/url_percent_valid@0.0.0", hex: "src/aarch64/url_percent_valid.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: false },
-  { id: "math-arm64/sat_add_u64", dir: "catalog/math-arm64/sat_add_u64@0.0.0", hex: "src/aarch64/sat_add_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "math-arm64/sat_sub_u64", dir: "catalog/math-arm64/sat_sub_u64@0.0.0", hex: "src/aarch64/sat_sub_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "math-arm64/rotl_u64", dir: "catalog/math-arm64/rotl_u64@0.0.0", hex: "src/aarch64/rotl_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "math-arm64/rotr_u64", dir: "catalog/math-arm64/rotr_u64@0.0.0", hex: "src/aarch64/rotr_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
-  { id: "math-arm64/clz_u64", dir: "catalog/math-arm64/clz_u64@0.0.0", hex: "src/aarch64/clz_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
-  { id: "math-arm64/ctz_u64", dir: "catalog/math-arm64/ctz_u64@0.0.0", hex: "src/aarch64/ctz_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
-  { id: "math-arm64/isqrt_u32", dir: "catalog/math-arm64/isqrt_u32@0.0.0", hex: "src/aarch64/isqrt_u32.hex", profile: "zerolang-neon-arm64-v1", minCases: 13, proved: false },
+  { id: "crypto-arm64/chacha20_qr", dir: "catalog/crypto/arm64/chacha20_qr@0.0.0", hex: "src/aarch64/chacha20_qr.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "crypto-arm64/ct_memeq", dir: "catalog/crypto/arm64/ct_memeq@0.0.0", hex: "src/aarch64/ct_memeq.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "crypto-arm64/ct_memzero", dir: "catalog/crypto/arm64/ct_memzero@0.0.0", hex: "src/aarch64/ct_memzero.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "crypto-arm64/ct_select_u64", dir: "catalog/crypto/arm64/ct_select_u64@0.0.0", hex: "src/aarch64/ct_select_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "crypto-arm64/ct_is_zero", dir: "catalog/crypto/arm64/ct_is_zero@0.0.0", hex: "src/aarch64/ct_is_zero.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "codec-arm64/b64_is_valid", dir: "catalog/codec/arm64/b64_is_valid@0.0.0", hex: "src/aarch64/b64_is_valid.hex", profile: "zerolang-leaf-arm64-v1", minCases: 11, proved: false },
+  { id: "codec-arm64/csv_next_field_len", dir: "catalog/codec/arm64/csv_next_field_len@0.0.0", hex: "src/aarch64/csv_next_field_len.hex", profile: "zerolang-leaf-arm64-v1", minCases: 13, proved: false },
+  { id: "codec-arm64/url_percent_valid", dir: "catalog/codec/arm64/url_percent_valid@0.0.0", hex: "src/aarch64/url_percent_valid.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: false },
+  { id: "math-arm64/sat_add_u64", dir: "catalog/math/arm64/sat_add_u64@0.0.0", hex: "src/aarch64/sat_add_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "math-arm64/sat_sub_u64", dir: "catalog/math/arm64/sat_sub_u64@0.0.0", hex: "src/aarch64/sat_sub_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "math-arm64/rotl_u64", dir: "catalog/math/arm64/rotl_u64@0.0.0", hex: "src/aarch64/rotl_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "math-arm64/rotr_u64", dir: "catalog/math/arm64/rotr_u64@0.0.0", hex: "src/aarch64/rotr_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 10, proved: true },
+  { id: "math-arm64/clz_u64", dir: "catalog/math/arm64/clz_u64@0.0.0", hex: "src/aarch64/clz_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
+  { id: "math-arm64/ctz_u64", dir: "catalog/math/arm64/ctz_u64@0.0.0", hex: "src/aarch64/ctz_u64.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
+  { id: "math-arm64/isqrt_u32", dir: "catalog/math/arm64/isqrt_u32@0.0.0", hex: "src/aarch64/isqrt_u32.hex", profile: "zerolang-neon-arm64-v1", minCases: 13, proved: false },
 ] as const;
 
 test("Parity Wave P3a: all 15 arm64 crypto/codec/math bundles validate, verify, execute all 161 cases, and fail closed on tamper", () => {
@@ -80,7 +80,7 @@ test("Parity Wave P3a: all 15 arm64 crypto/codec/math bundles validate, verify, 
       "--file",
       badCselHex,
       "--contract",
-      "catalog/crypto-arm64/ct_is_zero@0.0.0/contract.json",
+      "catalog/crypto/arm64/ct_is_zero@0.0.0/contract.json",
       "--json",
     ]);
     assert.notEqual(badCsel.status, 0);
@@ -88,7 +88,7 @@ test("Parity Wave P3a: all 15 arm64 crypto/codec/math bundles validate, verify, 
 
     // Tamper refusal
     const copy = join(tmp, "chacha20_qr_arm64");
-    cpSync(join(ROOT, "catalog/crypto-arm64/chacha20_qr@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/crypto/arm64/chacha20_qr@0.0.0"), copy);
     writeFileSync(join(copy, "src/aarch64/chacha20_qr.hex"), readFileSync(join(copy, "src/aarch64/chacha20_qr.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

@@ -16,6 +16,7 @@ import test from "node:test";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { copyCatalogBundle, resolveCatalogRef } from "./harness.ts";
 import {
   YANKED_SCHEMA,
   findCatalogDependents,
@@ -50,7 +51,7 @@ function makeSealedBundle(
   mkdirSync(domDir, { recursive: true });
   chmodSync(domDir, 0o755);
   const dstDir = join(domDir, `${name!}@0.0.0`);
-  cpSync(join(ROOT, "catalog", srcRel), dstDir, { recursive: true });
+  copyCatalogBundle(resolveCatalogRef(srcRel), dstDir);
   chmodSync(dstDir, 0o755);
 
   const contractPath = join(dstDir, "contract.json");

@@ -14,7 +14,7 @@ const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
 test("CLI: prove --require-trusted-solver fails closed before solver execution when no solver is pinned", () => {
   const prevCfg = process.env[SOLVER_CONFIG_ENV];
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     delete process.env[SOLVER_CONFIG_ENV];
     const unpinned = runCli([
       "--experimental=prove", "prove", "--dir", routine, "--solver", "z3", "--no-cache", "--require-trusted-solver",
@@ -32,7 +32,7 @@ test("CLI: prove --require-trusted-solver fails closed before solver execution w
 test("CLI: prove --require-trusted-solver fails closed (prove-untrusted-solver) BEFORE any --callee solver run", () => {
   const prevCfg = process.env[SOLVER_CONFIG_ENV];
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     delete process.env[SOLVER_CONFIG_ENV];
     // A verified `--callee` would recursively run an SMT solver; the trusted-solver attestation
     // must fire first and refuse with prove-untrusted-solver, never reaching a callee solve.
@@ -55,7 +55,7 @@ test("CLI: prove --require-trusted-solver accepts pinned solver config under liv
   const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-prove-trusted-"));
   const prevCfg = process.env[SOLVER_CONFIG_ENV];
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     const whichZ3 = spawnSync("which", ["z3"], { encoding: "utf8" });
     assert.equal(whichZ3.status, 0);
     const z3Path = whichZ3.stdout.trim();

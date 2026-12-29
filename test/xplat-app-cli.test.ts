@@ -704,7 +704,7 @@ test("xplat-app-verify-image, --strict-reads, --receipt (4-class byte accounting
     }
 
     // 4. Programmatic composed `packAppPayloadV1` + `verifyAppPayloadV1ForIsa` with real `core/memcpy@0.0.0`
-    const memcpyDir = join(ROOT, "catalog", "core", "memcpy@0.0.0");
+    const memcpyDir = join(ROOT, "catalog", "core", "x86_64", "memcpy@0.0.0");
     const memcpyRaw = parseJson(readFileSync(join(memcpyDir, "contract.json"), "utf8"));
     assert.equal(memcpyRaw.ok, true);
     const memcpyContractRes = memcpyRaw.ok ? validateContract(memcpyRaw.value) : null;

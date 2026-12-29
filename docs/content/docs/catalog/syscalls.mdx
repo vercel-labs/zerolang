@@ -1,6 +1,6 @@
 ---
 title: Syscall primitives
-description: Complete ABI, byte size, side-effect class, and clobber reference for all 19 catalog/sys and 18 catalog/sys-arm64 audited syscall bundles
+description: Complete ABI, byte size, side-effect class, and clobber reference for all 19 catalog/sys/x86_64 and 18 catalog/sys/arm64 audited syscall bundles
 summary: Audited Linux x86-64 and Linux AArch64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, futex synchronization, worker spawning, seccomp installation, and process exit.
 related:
   - /docs/catalog
@@ -9,14 +9,14 @@ related:
   - /docs/cli
 ---
 
-The catalog ships 37 audited syscall primitives: 19 bundles under `catalog/sys/` for `linux-x86_64`
-and 18 bundles under `catalog/sys-arm64/` for `linux-aarch64`. Every bundle uses
+The catalog ships 37 audited syscall primitives: 19 bundles under `catalog/sys/x86_64/` for `linux-x86_64`
+and 18 bundles under `catalog/sys/arm64/` for `linux-aarch64`. Every bundle uses
 `verification_mode: "audited_syscall_primitive"` and `termination.kind: "os_blocking"`. Because leaf
 profiles forbid raw syscall instructions (`syscall` on x86-64, `svc` on AArch64) and allow only
 `pure` side effects, every syscall bundle is rejected by standalone `verifyLeaf` with
 `opcode-not-allowed` and by `verify-leaf --calls` with `capability-denied`.
 
-## Linux x86-64 (`catalog/sys/*@0.0.0`)
+## Linux x86-64 (`catalog/sys/x86_64/*@0.0.0`)
 
 Every x86-64 routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at
 least `rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four- and
@@ -44,13 +44,13 @@ six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI and 
 | `sys/futex_wake` | <Num>28</Num> | <Num>5</Num> | `syscall:futex` | `rdx`, `rsi`, `r8`, `r10` |
 | `sys/spawn_worker` | <Num>247</Num> | <Num>5</Num> | `syscall:clone` | `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
 
-## Linux AArch64 (`catalog/sys-arm64/*@0.0.0`)
+## Linux AArch64 (`catalog/sys/arm64/*@0.0.0`)
 
 The 11 direct AArch64 syscall wrappers are 12 bytes each (three A64 instructions: load the Linux
 `aarch64` syscall number into `x8`, execute `svc #0`, and `ret`), allocate 0 stack bytes, preserve
 callee-saved registers (`x19`–`x29`), and clobber `x0`, `x8`, and `flags`. Seven guarded and
 looping primitives (`futex_wait`, `futex_wake`, `mmap_guarded`, `mprotect_guarded`,
-`seccomp_install`, `spawn_worker`, and `write_all`) match the x86-64 `catalog/sys/` wrappers:
+`seccomp_install`, `spawn_worker`, and `write_all`) match the x86-64 `catalog/sys/x86_64/` wrappers:
 
 | Routine | Bytes | Cases | Side-effect class |
 | --- | ---: | ---: | --- |

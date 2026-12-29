@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { resolveCatalogRef, ROOT, runCli } from "./harness.ts";
 import { catalogRoot, resolveBundle, type CatalogBundle } from "../src/catalog/place.ts";
 import {
   mergedCatalogPlacementsDigest,
@@ -209,14 +209,14 @@ test("post-join SAB integrity check detects mutation and triggers deterministic 
 
 test("verifyCatalogBundlesParallel matches single-thread merged hash and falls back on SAB mutation", () => {
   const dirs = [
-    join(ROOT, "catalog/core/strlen@0.0.0"),
-    join(ROOT, "catalog/core/memchr@0.0.0"),
-    join(ROOT, "catalog/core/memcmp@0.0.0"),
-    join(ROOT, "catalog/core/memcpy@0.0.0"),
-    join(ROOT, "catalog/core/memset@0.0.0"),
-    join(ROOT, "catalog/core/crc32@0.0.0"),
-    join(ROOT, "catalog/core/adler32@0.0.0"),
-    join(ROOT, "catalog/core/fnv1a_64@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/strlen@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/memchr@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/memcmp@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/memcpy@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/memset@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/crc32@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/adler32@0.0.0"),
+    join(ROOT, "catalog/core/x86_64/fnv1a_64@0.0.0"),
   ];
   const expectedWorkers = resolveWorkerCount(4, dirs.length, false);
   const seq = verifyCatalogBundlesParallel(dirs, 1, false);
@@ -301,7 +301,7 @@ function buildCatalogPlacementElfProject(
 
   for (let i = 0; i < PLACED_CATALOG_IDS.length; i++) {
     const id = PLACED_CATALOG_IDS[i]!;
-    const mpath = join(ROOT, "catalog", `${id}@0.0.0`, "manifest.json");
+    const mpath = join(resolveCatalogRef(`${id}@0.0.0`), "manifest.json");
     const manifest = JSON.parse(readFileSync(mpath, "utf8")) as {
       id: string;
       version: string;
@@ -361,7 +361,7 @@ function buildCatalogPlacementElfProject(
 test("parallel placed catalog resolution matches single-thread merged hash and falls back on SAB mutation", () => {
   const records = PLACED_CATALOG_IDS.map((id) => {
     const manifest = JSON.parse(
-      readFileSync(join(ROOT, "catalog", `${id}@0.0.0`, "manifest.json"), "utf8"),
+      readFileSync(join(resolveCatalogRef(`${id}@0.0.0`), "manifest.json"), "utf8"),
     ) as { id: string; version: string; bundle_digest: string };
     return { id: manifest.id, version: manifest.version, bundleDigest: manifest.bundle_digest };
   });

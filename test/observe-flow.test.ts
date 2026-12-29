@@ -27,7 +27,7 @@ const ARM64_COUNT_NEWLINES =
 const ARM64_NEON_SCAN =
   "22 ec 7c 92 03 00 80 d2 7f 00 02 eb a2 00 00 54 00 68 e3 3c 63 40 00 91 7f 00 02 eb a3 ff ff 54 00 00 80 d2 c0 03 5f d6";
 
-const ARM64_SYS_EXIT = "catalog/sys-arm64/exit@0.0.0";
+const ARM64_SYS_EXIT = "catalog/sys/arm64/exit@0.0.0";
 
 /** A starter leaf the verifier accepts: clear rax and return. */
 const STARTER = "31 c0 c3";
@@ -35,7 +35,7 @@ const STARTER = "31 c0 c3";
 /** A caller that reads one byte of its input through `core/memchr`. */
 const CALLER = "ba 0a 00 00 00 e8 76 00 00 00 c3";
 
-const MEMCHR = "catalog/core/memchr@0.0.0";
+const MEMCHR = "catalog/core/x86_64/memchr@0.0.0";
 
 function fresh(): string {
   return mkdtempSync(join(tmpdir(), "zerolang-observe-"));

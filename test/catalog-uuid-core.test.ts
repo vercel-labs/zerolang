@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const UUID_CORE_BUNDLES = [
   "uuid/set_v4_bits@0.0.0",
@@ -25,7 +26,7 @@ const UUID_CORE_BUNDLES = [
 
 test("all 10 uuid core bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of UUID_CORE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -48,7 +49,7 @@ test("all 10 uuid core bundles validate, verify with live cases, and pass xplat-
 });
 
 test("calling uuid/set_v7_bits via FUNC_V2_PROFILE enforces writable 16-byte buffer (positive passes; 8-byte or read-only fails closed)", () => {
-  const loaded = readBundle(join("catalog", "uuid/set_v7_bits@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/x86_64/set_v7_bits@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `uuid/set_v7_bits` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -104,7 +105,7 @@ test("calling uuid/set_v7_bits via FUNC_V2_PROFILE enforces writable 16-byte buf
 });
 
 test("calling uuid/is_nil via FUNC_V2_PROFILE enforces 16-byte readable buffer (positive passes, 12-byte span fails closed)", () => {
-  const loaded = readBundle(join("catalog", "uuid/is_nil@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/x86_64/is_nil@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

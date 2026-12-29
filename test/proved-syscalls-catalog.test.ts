@@ -57,8 +57,8 @@ test("all 37 shipped catalog/sys and catalog/sys-arm64 bundles prove exact const
 
   let checked = 0;
   for (const [dir, arch, sub] of [
-    ["catalog/sys", X86_64_ARCH, "x86_64"],
-    ["catalog/sys-arm64", AARCH64_ARCH, "aarch64"],
+    ["catalog/sys/x86_64", X86_64_ARCH, "x86_64"],
+    ["catalog/sys/arm64", AARCH64_ARCH, "aarch64"],
   ] as const) {
     const entries = readdirSync(dir).sort();
     for (const bundle of entries) {
@@ -114,13 +114,13 @@ test("exact proving eliminates coarse side_effect_class widening while keeping l
   // sys/mmap@0.0.0 declares side_effect_class "syscall:mmap_rw":
   // - legacy deriveAllowedSyscalls still returns ["mmap", "munmap", "mprotect"] (frozen)
   // - deriveProvedSyscallSummary returns strictly ["mmap"]!
-  const mmapHex = join("catalog/sys/mmap@0.0.0/x86_64/code.hex");
+  const mmapHex = join("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex");
   const parsed = parseHexWithMap(readFileSync(mmapHex, "utf8"), mmapHex);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
   const span: SyscallSpan = {
-    span_id: "catalog/sys/mmap@0.0.0",
+    span_id: "catalog/sys/x86_64/mmap@0.0.0",
     kind: "catalog",
     file_offset: 0x2000,
     vaddr: 0x402000,

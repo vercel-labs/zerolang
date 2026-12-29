@@ -18,6 +18,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { type AnatomyArch } from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
+import { bundleSharedDir } from "../../catalog/layout.ts";
 import { validateManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
 export type { AnatomyArch };
@@ -260,7 +261,26 @@ function discoverSpecPath(rootReal: string, arch: AnatomyArch, routine: string |
     candidates.push(join("src", arch, routine + ".spec.json"));
   }
   candidates.push("spec.json");
-  return pickFirstContained(rootReal, candidates);
+  const local = pickFirstContained(rootReal, candidates);
+  if (local !== null) return local;
+  const sharedDir = bundleSharedDir(rootReal);
+  if (sharedDir !== null) {
+    try {
+      const st = lstatSync(sharedDir);
+      if (!st.isSymbolicLink() && st.isDirectory()) {
+        const sharedReal = realpathSync(sharedDir);
+        const sharedCandidates: string[] = [];
+        if (routine !== null && isSafeRoutineName(routine)) {
+          sharedCandidates.push(join("specs", routine + ".spec.json"));
+        }
+        sharedCandidates.push("spec.json");
+        return pickFirstContained(sharedReal, sharedCandidates);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function discoverAnatomyProofTarget(input: AnatomyDiscoveryInput): AnatomyDiscoveryResult {

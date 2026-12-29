@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { normalizeReg } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, readHexFile, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { ROOT, readHexFile, runCli, withTempDecodedCatalog, copyCatalogBundle } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -54,7 +54,7 @@ type RoutineSpec = {
 const PR3_ROUTINES: readonly RoutineSpec[] = [
   {
     id: "core/crc32",
-    dir: "catalog/core/crc32@0.0.0",
+    dir: "catalog/core/x86_64/crc32@0.0.0",
     expectedBytes: 62,
     expectedLoops: 2,
     expectedStack: 0,
@@ -63,7 +63,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "core/adler32",
-    dir: "catalog/core/adler32@0.0.0",
+    dir: "catalog/core/x86_64/adler32@0.0.0",
     expectedBytes: 100,
     expectedLoops: 1,
     expectedStack: 0,
@@ -72,7 +72,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "img/fmt_ppm_header",
-    dir: "catalog/img/fmt_ppm_header@0.0.0",
+    dir: "catalog/img/x86_64/fmt_ppm_header@0.0.0",
     expectedBytes: 150,
     expectedLoops: 3,
     expectedStack: 0,
@@ -81,7 +81,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "img/write_png_stored",
-    dir: "catalog/img/write_png_stored@0.0.0",
+    dir: "catalog/img/x86_64/write_png_stored@0.0.0",
     expectedBytes: 542,
     expectedLoops: 5,
     expectedStack: 48,
@@ -143,7 +143,7 @@ test("PR 3: tampering x86_64/code.bin fails closed with catalog-digest-mismatch"
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr3-tamper-"));
   try {
     const copy = join(dir, "write_png_stored@0.0.0");
-    cpSync(bundleAbs("catalog/img/write_png_stored@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(bundleAbs("catalog/img/x86_64/write_png_stored@0.0.0"), copy);
     const hexPath = join(copy, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const res = runCli(["catalog", "validate", "--dir", copy, "--json"]);

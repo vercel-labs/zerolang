@@ -8,14 +8,14 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const W3_BUNDLES = [
-  { id: "buf/bitset_popcount", dir: "catalog/buf/bitset_popcount@0.0.0", hex: "src/x86_64/bitset_popcount.hex", bytes: 65 },
-  { id: "buf/bitset_first_set", dir: "catalog/buf/bitset_first_set@0.0.0", hex: "src/x86_64/bitset_first_set.hex", bytes: 68 },
-  { id: "buf/u64_max", dir: "catalog/buf/u64_max@0.0.0", hex: "src/x86_64/u64_max.hex", bytes: 27 },
-  { id: "sort/is_sorted_u8", dir: "catalog/sort/is_sorted_u8@0.0.0", hex: "src/x86_64/is_sorted_u8.hex", bytes: 43 },
-  { id: "sort/bsearch_u8", dir: "catalog/sort/bsearch_u8@0.0.0", hex: "src/x86_64/bsearch_u8.hex", bytes: 74 },
+  { id: "buf/bitset_popcount", dir: "catalog/buf/x86_64/bitset_popcount@0.0.0", hex: "src/x86_64/bitset_popcount.hex", bytes: 65 },
+  { id: "buf/bitset_first_set", dir: "catalog/buf/x86_64/bitset_first_set@0.0.0", hex: "src/x86_64/bitset_first_set.hex", bytes: 68 },
+  { id: "buf/u64_max", dir: "catalog/buf/x86_64/u64_max@0.0.0", hex: "src/x86_64/u64_max.hex", bytes: 27 },
+  { id: "sort/is_sorted_u8", dir: "catalog/sort/x86_64/is_sorted_u8@0.0.0", hex: "src/x86_64/is_sorted_u8.hex", bytes: 43 },
+  { id: "sort/bsearch_u8", dir: "catalog/sort/x86_64/bsearch_u8@0.0.0", hex: "src/x86_64/bsearch_u8.hex", bytes: 74 },
 ] as const;
 
 test("Phase 1 W3: all 5 buf/ and sort/ bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -44,7 +44,7 @@ test("Phase 1 W3: all 5 buf/ and sort/ bundles validate, verify statically, pass
   const tmp = mkdtempSync(join(tmpdir(), "zl-w3-tamper-"));
   try {
     const copyDir = join(tmp, "bsearch_u8@0.0.0");
-    cpSync(join(ROOT, "catalog/sort/bsearch_u8@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/sort/x86_64/bsearch_u8@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/bsearch_u8.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

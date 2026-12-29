@@ -1,10 +1,41 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { bundleSharedDir, discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveCatalogBundleDir } from "../src/catalog/layout.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+
+/**
+ * Copies one catalog bundle directory to `dstDir`, materializing any companion shared files
+ * from `catalog/<area>/<name>@<ver>/` into `dstDir` (without overwriting per-arch files) so
+ * standalone temp copies remain self-contained for seal validation and tamper tests.
+ */
+export function copyCatalogBundle(srcDir: string, dstDir: string): void {
+  const shared = bundleSharedDir(srcDir);
+  if (shared !== null && existsSync(shared)) {
+    cpSync(shared, dstDir, { recursive: true });
+  }
+  cpSync(srcDir, dstDir, { recursive: true, force: true });
+}
+
+/** Resolves a canonical catalog bundle ref `<domain>/<name>@<version>` (or area/arch rel path) to its on-disk path. */
+export function resolveCatalogRef(ref: string, catalogRootDir: string = join(ROOT, "catalog")): string {
+  const clean = ref.replace(/^catalog\//, "");
+  const direct = join(catalogRootDir, clean);
+  if (existsSync(join(direct, "manifest.json"))) {
+    return direct;
+  }
+  const at = clean.indexOf("@");
+  if (at > 0 && at < clean.length - 1) {
+    const id = clean.slice(0, at);
+    const version = clean.slice(at + 1);
+    const resolved = resolveCatalogBundleDir(catalogRootDir, id, version);
+    if (resolved !== null) return resolved;
+  }
+  return direct;
+}
 
 /** Decodes a committed instruction-framed `.hex` file into raw bytes. */
 export function readHexFile(filePath: string): Buffer {
@@ -23,40 +54,41 @@ export function readHexFile(filePath: string): Buffer {
 export function withTempDecodedCatalog<T>(fn: (tempRoot: string) => T, relDirs?: readonly string[]): T {
   const tempRoot = mkdtempSync(join(tmpdir(), "zerolang-decoded-"));
   try {
-    const dirs: string[] = [];
+    const catRoot = join(ROOT, "catalog");
+    const items: { rel: string; src: string }[] = [];
     if (relDirs !== undefined) {
-      for (const r of relDirs) dirs.push(r.replace(/^catalog\//, ""));
+      for (const r of relDirs) {
+        const clean = r.replace(/^catalog\//, "");
+        items.push({ rel: clean, src: resolveCatalogRef(clean, catRoot) });
+      }
     } else {
-      const catRoot = join(ROOT, "catalog");
-      for (const domain of readdirSync(catRoot)) {
-        const dp = join(catRoot, domain);
-        if (!statSync(dp).isDirectory()) continue;
-        for (const bundle of readdirSync(dp)) {
-          const bp = join(dp, bundle);
-          if (statSync(bp).isDirectory() && existsSync(join(bp, "x86_64", "code.hex"))) {
-            dirs.push(join(domain, bundle));
+      for (const b of discoverCatalogBundleDirs(catRoot)) {
+        if (existsSync(join(b.absDir, "x86_64", "code.hex"))) {
+          items.push({ rel: b.relDir, src: b.absDir });
+          if (b.archDir === "x86_64") {
+            items.push({ rel: `${b.area}/${b.bundleName}`, src: b.absDir });
           }
         }
       }
     }
-    for (const rel of dirs) {
-      const bundleSrc = join(ROOT, "catalog", rel);
+    for (const item of items) {
+      const bundleSrc = item.src;
       const srcDir = join(bundleSrc, "x86_64");
-      const dstDir = join(tempRoot, "catalog", rel, "x86_64");
+      const dstDir = join(tempRoot, "catalog", item.rel, "x86_64");
       mkdirSync(dstDir, { recursive: true });
       writeFileSync(join(dstDir, "code.bin"), readHexFile(join(srcDir, "code.hex")));
       const roHex = join(srcDir, "rodata.hex");
       if (existsSync(roHex)) {
         writeFileSync(join(dstDir, "rodata.bin"), readHexFile(roHex));
       }
-      const pubSrc = join(bundleSrc, "tests", "public.json");
-      if (existsSync(pubSrc)) {
-        mkdirSync(join(tempRoot, "catalog", rel, "tests"), { recursive: true });
-        writeFileSync(join(tempRoot, "catalog", rel, "tests", "public.json"), readFileSync(pubSrc));
+      const pubRes = resolveBundleFileOnDisk(bundleSrc, "tests/public.json");
+      if (pubRes !== null) {
+        mkdirSync(join(tempRoot, "catalog", item.rel, "tests"), { recursive: true });
+        writeFileSync(join(tempRoot, "catalog", item.rel, "tests", "public.json"), readFileSync(pubRes.path));
       }
       const conSrc = join(bundleSrc, "contract.json");
       if (existsSync(conSrc)) {
-        writeFileSync(join(tempRoot, "catalog", rel, "contract.json"), readFileSync(conSrc));
+        writeFileSync(join(tempRoot, "catalog", item.rel, "contract.json"), readFileSync(conSrc));
       }
     }
     return fn(tempRoot);
@@ -147,8 +179,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "01 00 00 d4 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "bf 3f 03 d5 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", "20 84 0c 0f c0 03 5f d6"],
-  ["catalog", "validate", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
-  ["catalog", "verify", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
+  ["catalog", "validate", "--dir", "catalog/sys/arm64/exit@0.0.0", "--json"],
+  ["catalog", "verify", "--dir", "catalog/sys/arm64/exit@0.0.0", "--json"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 40 39 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "ff 23 00 d1 e0 03 40 f9 ff 23 00 91 c0 03 5f d6"],
   [
@@ -229,10 +261,10 @@ export const CASES: readonly (readonly string[])[] = [
   ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/ip-count.perf-script.txt", "--load-va", "555555554000"],
   ["profile", "--file", "test/fixtures/perf/drop.hex"],
   ["fmt"],
-  ["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--check"],
+  ["fmt", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex", "--check"],
   ["lint"],
-  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
-  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
+  ["lint", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex"],
+  ["lint", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
   ["validate-wasm"],
   ["validate-wasm", "--hex", "00 61 73 6d 01 00 00 00"],
   ["validate-wasm", "--hex", "00 61 73 6d 01 00 00 00 01 04 01 60 00 00 03 02 01 00 0a 05 01 03 00 01 0b"],

@@ -151,8 +151,8 @@ test("zero --experimental=prove prove auto-discovers src/<arch>/, spec.json, con
     mkdirSync(join(tmp, "proof/x86_64"), { recursive: true });
 
     writeFileSync(join(tmp, "intent.md"), "# memchr-v2\n\nFind first matching byte.\n", "utf8");
-    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
-    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+    copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+    copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
     copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.spec.json"), join(tmp, "spec.json"));
     copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json"), join(tmp, "proof/x86_64/memchr.proof.json"));
 
@@ -447,8 +447,8 @@ test("PR #630 review regressions: v2 manifest accepts test scripts + proof.json,
     mkdirSync(join(tmp, "tests"), { recursive: true });
 
     writeFileSync(join(tmp, "intent.md"), "# memchr\n\nFind byte.\n", "utf8");
-    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
-    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+    copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+    copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
     copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json"), join(tmp, "proof/x86_64/proof.json"));
     writeFileSync(join(tmp, "tests/routine.test.ts"), 'import test from "node:test"; test("ok", () => {});\n', "utf8");
     writeFileSync(join(tmp, "tests/test_routine.py"), "import unittest\n", "utf8");
@@ -654,8 +654,8 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
       mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
       mkdirSync(join(tmp, "contracts"), { recursive: true });
       writeFileSync(join(tmp, "intent.md"), "# memchr\n", "utf8");
-      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
-      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+      copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+      copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
       // Seal manifest WITHOUT root `contract.json`
       makeManifestV2(tmp, "routine", "core/memchr", "0.0.0", [
         "intent.md",
@@ -712,7 +712,7 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
         "contracts/memchr.json",
         "src/x86_64/memchr.hex",
       ]);
-      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contract.json"));
+      copyFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), join(tmp, "contract.json"));
       const unsealed = validateBundleDir(tmp);
       assert.equal(unsealed.ok, false, "Finding 3: unsealed root contract.json outside manifest.files must be rejected");
       assert.equal(unsealed.code, "contract-violation");
@@ -930,8 +930,8 @@ test("audited_syscall_primitive v2 catalog bundle forwards sealedFiles and conta
     mkdirSync(join(tmp, "tests"), { recursive: true });
 
     writeFileSync(join(tmp, "intent.md"), "# sys/close\n", "utf8");
-    const contractText = readFileSync(join(ROOT, "catalog/sys/close@0.0.0/contract.json"), "utf8");
-    const hexText = readFileSync(join(ROOT, "catalog/sys/close@0.0.0/x86_64/code.hex"), "utf8");
+    const contractText = readFileSync(join(ROOT, "catalog/sys/x86_64/close@0.0.0/contract.json"), "utf8");
+    const hexText = readFileSync(join(ROOT, "catalog/sys/x86_64/close@0.0.0/x86_64/code.hex"), "utf8");
     writeFileSync(join(tmp, "contracts/close.json"), contractText, "utf8");
     writeFileSync(join(tmp, "src/x86_64/close.hex"), hexText, "utf8");
     makeManifestV2(tmp, "routine", "sys/close", "0.0.0", [

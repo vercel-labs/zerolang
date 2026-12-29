@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, readHexFile, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -570,7 +570,7 @@ test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular 
 });
 
 test("CLI `catalog verify --contract --hex` verifies bytes against a contract and refuses bad bytes", () => {
-  const dir = join(ROOT, "catalog/core/memcpy@0.0.0");
+  const dir = join(ROOT, "catalog/core/x86_64/memcpy@0.0.0");
   const contractFile = join(dir, "contract.json");
   const bin = readHexFile(join(dir, "x86_64", "code.hex"));
   const hex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
@@ -593,7 +593,7 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
 });
 
 test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest disagrees with the contract", () => {
-  const dir = join(ROOT, "catalog/sys/close@0.0.0");
+  const dir = join(ROOT, "catalog/sys/x86_64/close@0.0.0");
   const contractFile = join(dir, "contract.json");
   const bin = readHexFile(join(dir, "x86_64", "code.hex"));
   const exactHex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
@@ -634,10 +634,10 @@ test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest
 });
 
 test("CLI `catalog verify` asks for --hex when it is given --contract", () => {
-  const contractFile = join(ROOT, "catalog/core/memcpy@0.0.0/contract.json");
+  const contractFile = join(ROOT, "catalog/core/x86_64/memcpy@0.0.0/contract.json");
   const missing = runCli(["catalog", "verify", "--contract", contractFile]);
   assert.equal(missing.status, 2);
-  const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--hex", "c3"]);
+  const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/x86_64/memcpy@0.0.0"), "--hex", "c3"]);
   assert.equal(both.status, 2);
 });
 
@@ -902,7 +902,7 @@ test("legacy catalog bundles carrying x86_64/code.bin pass if byte-identical to 
 test("unmanifested on-disk x86_64/rodata.bin must match x86_64/rodata.hex or fail closed", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-rodata-bin-"));
   try {
-    cpSync(join(ROOT, "catalog/img/linear_to_srgb@0.0.0"), dir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/img/x86_64/linear_to_srgb@0.0.0"), dir);
     const decoded = readHexFile(join(dir, "x86_64", "rodata.hex"));
 
     // Matching unmanifested rodata.bin passes.

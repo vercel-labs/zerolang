@@ -9,7 +9,7 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalogBundle } from "../src/xplat/index.ts";
 import { ROOT } from "./harness.ts";
 
-const DIR = join(ROOT, "catalog/geom-arm64/mesh_smooth_normals@0.0.0");
+const DIR = join(ROOT, "catalog/geom/arm64/mesh_smooth_normals@0.0.0");
 
 test("geom-arm64/mesh_smooth_normals validates, verifies, passes emulator cases, and qualifies for xplat", () => {
   const val = validateBundleDir(DIR);

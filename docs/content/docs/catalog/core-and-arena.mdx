@@ -14,7 +14,7 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 `x86_64/convention.md`, `x86_64/proof-card.md`, and `x86_64/code.hex` under its architecture
 subfolder.
 
-## Core routines (`catalog/core/*@0.0.0`)
+## Core routines (`catalog/core/x86_64/*@0.0.0`)
 
 | Routine | Bytes | Cases | Profile | Side effects |
 | --- | ---: | ---: | --- | --- |
@@ -66,7 +66,7 @@ statically against their `contract.json` under `zero catalog verify`.
 | `core/fmt_i64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 | `core/sort_u64` | `rdi:arr, rsi:count -> (in-place)` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 
-## Arena routines (`catalog/arena/*@0.0.0`)
+## Arena routines (`catalog/arena/x86_64/*@0.0.0`)
 
 The arena domain provides a fixed-buffer bump allocator operating on a caller-owned `arena` struct
 pointer (`stateful_arena`, `straight_line`, `0` stack bytes).

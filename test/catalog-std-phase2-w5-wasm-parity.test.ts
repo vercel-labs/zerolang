@@ -7,17 +7,17 @@ import { test } from "node:test";
 
 import { findTool, toolArgv } from "../src/mcp/tools.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P2_W5_WASM_BUNDLES = [
-  { id: "wasm/opt_split_eq", dir: "catalog/wasm/opt_split_eq@0.0.0", hex: "src/wasm32/opt_split_eq.hex", target: "wasm32-core", func: "opt_split_eq", bytes: 105, proved: true },
-  { id: "wasm/json_skip_ws", dir: "catalog/wasm/json_skip_ws@0.0.0", hex: "src/wasm32/json_skip_ws.hex", target: "wasm32-core", func: "json_skip_ws", bytes: 130, proved: false },
-  { id: "wasm/hex_is_valid", dir: "catalog/wasm/hex_is_valid@0.0.0", hex: "src/wasm32/hex_is_valid.hex", target: "wasm32-core", func: "hex_is_valid", bytes: 145, proved: false },
-  { id: "wasm/ct_memeq", dir: "catalog/wasm/ct_memeq@0.0.0", hex: "src/wasm32/ct_memeq.hex", target: "wasm32-core", func: "ct_memeq", bytes: 146, proved: true },
-  { id: "wasm/is_leap_year", dir: "catalog/wasm/is_leap_year@0.0.0", hex: "src/wasm32/is_leap_year.hex", target: "wasm32-core", func: "is_leap_year", bytes: 85, proved: true },
-  { id: "wasm/json_skip_ws64", dir: "catalog/wasm/json_skip_ws64@0.0.0", hex: "src/wasm64/json_skip_ws64.hex", target: "wasm64-core", func: "json_skip_ws64", bytes: 129, proved: false },
+  { id: "wasm/opt_split_eq", dir: "catalog/wasm/wasm32/opt_split_eq@0.0.0", hex: "src/wasm32/opt_split_eq.hex", target: "wasm32-core", func: "opt_split_eq", bytes: 105, proved: true },
+  { id: "wasm/json_skip_ws", dir: "catalog/wasm/wasm32/json_skip_ws@0.0.0", hex: "src/wasm32/json_skip_ws.hex", target: "wasm32-core", func: "json_skip_ws", bytes: 130, proved: false },
+  { id: "wasm/hex_is_valid", dir: "catalog/wasm/wasm32/hex_is_valid@0.0.0", hex: "src/wasm32/hex_is_valid.hex", target: "wasm32-core", func: "hex_is_valid", bytes: 145, proved: false },
+  { id: "wasm/ct_memeq", dir: "catalog/wasm/wasm32/ct_memeq@0.0.0", hex: "src/wasm32/ct_memeq.hex", target: "wasm32-core", func: "ct_memeq", bytes: 146, proved: true },
+  { id: "wasm/is_leap_year", dir: "catalog/wasm/wasm32/is_leap_year@0.0.0", hex: "src/wasm32/is_leap_year.hex", target: "wasm32-core", func: "is_leap_year", bytes: 85, proved: true },
+  { id: "wasm/json_skip_ws64", dir: "catalog/wasm/wasm64/json_skip_ws64@0.0.0", hex: "src/wasm64/json_skip_ws64.hex", target: "wasm64-core", func: "json_skip_ws64", bytes: 129, proved: false },
 ] as const;
 
 test("Phase 2 W5: all 6 wasm32-core and wasm64-core stdlib bundles validate, verify, execute cases, pass fmt/lint, and fail closed on tamper", () => {
@@ -50,7 +50,7 @@ test("Phase 2 W5: all 6 wasm32-core and wasm64-core stdlib bundles validate, ver
   const tmp = mkdtempSync(join(tmpdir(), "zl-p2-w5-wasm-tamper-"));
   try {
     const copyDir = join(tmp, "opt_split_eq@0.0.0");
-    cpSync(join(ROOT, "catalog/wasm/opt_split_eq@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/wasm/wasm32/opt_split_eq@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/wasm32/opt_split_eq.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

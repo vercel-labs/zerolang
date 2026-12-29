@@ -63,7 +63,7 @@ test("wasm32 --dir and --hex discovery skips incompatible sibling contract.json 
 });
 
 test("CLI: wasm32 prove works via --dir and --hex without --contract and still rejects explicit --contract", () => {
-  const bundle = "catalog/cli-wasm/exit_status_from_err@0.0.0";
+  const bundle = "catalog/cli/wasm32/exit_status_from_err@0.0.0";
   const hexFile = join(bundle, "src", "wasm32", "exit_status_from_err.hex");
 
   // Positive: --dir --func 0 --solver none emits VCs cleanly (no contract-invalid refusal).

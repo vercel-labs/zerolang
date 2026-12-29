@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V3_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const ENDIAN_WRITE_BUNDLES = [
   "endian/write_u16_le@0.0.0",
@@ -27,7 +28,7 @@ const ENDIAN_WRITE_BUNDLES = [
 
 test("all 12 endian write bundles validate, verify with canary-guarded live cases, and pass xplat-qualify", () => {
   for (const rel of ENDIAN_WRITE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 endian write bundles validate, verify with canary-guarded live case
 });
 
 test("calling endian/write_u64_be enforces writable 8-byte dst (positive passes; 4-byte or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "endian/write_u64_be@0.0.0"));
+  const loaded = readBundle(join("catalog", "endian/x86_64/write_u64_be@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x12345678; call write_u64_be@0x401100; ret`

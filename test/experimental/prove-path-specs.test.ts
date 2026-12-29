@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
 import { ROOT, runCli } from "../harness.ts";
 
 type PublicCase = {
@@ -62,14 +63,14 @@ type EdgeInput = {
 };
 
 const PATH_SPECS: readonly PathBundle[] = [
-  { routine: "basename_off", target: "linux-x86_64", dir: "catalog/path/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "dirname_len", target: "linux-x86_64", dir: "catalog/path/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
-  { routine: "ext_off", target: "linux-x86_64", dir: "catalog/path/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "has_dotdot", target: "linux-x86_64", dir: "catalog/path/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
-  { routine: "basename_off", target: "linux-aarch64", dir: "catalog/path-arm64/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "dirname_len", target: "linux-aarch64", dir: "catalog/path-arm64/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
-  { routine: "ext_off", target: "linux-aarch64", dir: "catalog/path-arm64/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "has_dotdot", target: "linux-aarch64", dir: "catalog/path-arm64/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
+  { routine: "basename_off", target: "linux-x86_64", dir: "catalog/path/x86_64/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
+  { routine: "dirname_len", target: "linux-x86_64", dir: "catalog/path/x86_64/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
+  { routine: "ext_off", target: "linux-x86_64", dir: "catalog/path/x86_64/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
+  { routine: "has_dotdot", target: "linux-x86_64", dir: "catalog/path/x86_64/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
+  { routine: "basename_off", target: "linux-aarch64", dir: "catalog/path/arm64/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
+  { routine: "dirname_len", target: "linux-aarch64", dir: "catalog/path/arm64/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
+  { routine: "ext_off", target: "linux-aarch64", dir: "catalog/path/arm64/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
+  { routine: "has_dotdot", target: "linux-aarch64", dir: "catalog/path/arm64/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
 ];
 
 const EDGE_INPUTS: Readonly<Record<PathBundle["routine"], readonly EdgeInput[]>> = {
@@ -118,17 +119,23 @@ function buildWrongCandidates(expected: number, len: number): number[] {
 
 test("catalog path specs: x86-64 and AArch64 share identical portable spec.json and pass spec-check", () => {
   for (const routine of ["basename_off", "dirname_len", "ext_off", "has_dotdot"] as const) {
-    const x64Text = readFileSync(join(ROOT, `catalog/path/${routine}@0.0.0/spec.json`), "utf8");
-    const armText = readFileSync(join(ROOT, `catalog/path-arm64/${routine}@0.0.0/spec.json`), "utf8");
+    const x64Spec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/x86_64/${routine}@0.0.0`), "spec.json");
+    const armSpec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/arm64/${routine}@0.0.0`), "spec.json");
+    assert.ok(x64Spec !== null, `missing x86_64 spec.json for ${routine}`);
+    assert.ok(armSpec !== null, `missing arm64 spec.json for ${routine}`);
+    const x64Text = readFileSync(x64Spec.path, "utf8");
+    const armText = readFileSync(armSpec.path, "utf8");
     assert.equal(armText, x64Text, `${routine} spec.json diverged between x86-64 and AArch64`);
   }
 
   for (const b of PATH_SPECS) {
+    const specFile = resolveBundleFileOnDisk(join(ROOT, b.dir), "spec.json");
+    assert.ok(specFile !== null, `${b.dir} missing spec.json`);
     const chk = runCli([
       "--experimental=prove",
       "spec-check",
       "--spec",
-      join(b.dir, "spec.json"),
+      specFile.path,
       "--contract",
       join(b.dir, "contract.json"),
       "--target",
@@ -149,7 +156,11 @@ test("catalog path specs: spec-eval accepts all 41 public + boundary answers and
     let armPublicCount = 0;
 
     for (const b of PATH_SPECS) {
-      const pub = JSON.parse(readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8")) as PublicCasesFile;
+      const pubFile = resolveBundleFileOnDisk(join(ROOT, b.dir), "tests/public.json");
+      assert.ok(pubFile !== null, `${b.dir} missing tests/public.json`);
+      const specFile = resolveBundleFileOnDisk(join(ROOT, b.dir), "spec.json");
+      assert.ok(specFile !== null, `${b.dir} missing spec.json`);
+      const pub = JSON.parse(readFileSync(pubFile.path, "utf8")) as PublicCasesFile;
       assert.equal(pub.cases.length, b.expectedPublicCases, `${b.dir} public case count`);
 
       const positiveCases: SpecEvalCase[] = [];
@@ -206,7 +217,7 @@ test("catalog path specs: spec-eval accepts all 41 public + boundary answers and
         "--experimental=prove",
         "spec-eval",
         "--spec",
-        join(b.dir, "spec.json"),
+        specFile.path,
         "--contract",
         join(b.dir, "contract.json"),
         "--cases",
@@ -226,7 +237,7 @@ test("catalog path specs: spec-eval accepts all 41 public + boundary answers and
         "--experimental=prove",
         "spec-eval",
         "--spec",
-        join(b.dir, "spec.json"),
+        specFile.path,
         "--contract",
         join(b.dir, "contract.json"),
         "--cases",

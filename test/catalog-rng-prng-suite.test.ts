@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const RNG_SUITE_BUNDLES = [
   "rng/xorshift32_next@0.0.0",
@@ -25,7 +26,7 @@ const RNG_SUITE_BUNDLES = [
 
 test("all 10 PRNG catalog bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of RNG_SUITE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 PRNG catalog bundles validate, verify, and pass xplat-qualify", () 
 });
 
 test("calling rng/xoshiro256pp_next enforces writable 8-byte aligned 32-byte state", () => {
-  const loaded = readBundle(join("catalog", "rng/xoshiro256pp_next@0.0.0"));
+  const loaded = readBundle(join("catalog", "rng/x86_64/xoshiro256pp_next@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call rng/xoshiro256pp_next@0x401100; ret`

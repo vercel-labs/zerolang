@@ -35,8 +35,8 @@ test("fmt, pack, offset propose, catalog place, audit, revisions, rollback, and 
   const dir = mkdtempSync(join(tmpdir(), "zerolang-univ-compact-"));
   try {
     // 1. fmt --compact & --check
-    const fmtFull = runCli(["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--check"]);
-    const fmtCmp = runCli(["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--check", "--compact"]);
+    const fmtFull = runCli(["fmt", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex", "--check"]);
+    const fmtCmp = runCli(["fmt", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex", "--check", "--compact"]);
     assert.equal(fmtFull.status, 0);
     assert.equal(fmtCmp.status, 0, fmtCmp.stderr);
     assert.equal(fmtCmp.stdout.trimEnd().includes("\n"), false);
@@ -115,7 +115,7 @@ test("fmt, pack, offset propose, catalog place, audit, revisions, rollback, and 
 
     // Negative: catalog place with invalid ZERO_OUTPUT must not publish.
     assert.equal(
-      runCli(["catalog", "place", "--project", proj, "--bundle", "catalog/cli/opt_split_eq@0.0.0", "--range", "split_eq"], {
+      runCli(["catalog", "place", "--project", proj, "--bundle", "catalog/cli/x86_64/opt_split_eq@0.0.0", "--range", "split_eq"], {
         ZERO_OUTPUT: "bogus",
       }).status,
       2,
@@ -129,7 +129,7 @@ test("fmt, pack, offset propose, catalog place, audit, revisions, rollback, and 
       "--project",
       proj,
       "--bundle",
-      "catalog/cli/opt_split_eq@0.0.0",
+      "catalog/cli/x86_64/opt_split_eq@0.0.0",
       "--range",
       "split_eq",
       "--compact",

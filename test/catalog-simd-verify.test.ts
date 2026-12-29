@@ -255,13 +255,13 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
   assert.ok(total > CATALOG_VERIFY_REFUSALS.size, `catalog corpus is only ${String(total)} bundles`);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
-  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);
+  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/x86_64/memcpy@0.0.0"), "--json"]);
   assert.equal(cliSelf.status, 0, cliSelf.stdout + cliSelf.stderr);
   const selfReport = JSON.parse(cliSelf.stdout) as VerifyBundleReport;
   assert.equal(selfReport.ok, true);
   assert.equal(selfReport.code, "verified");
 
-  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/write_all@0.0.0"), "--json"]);
+  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/x86_64/write_all@0.0.0"), "--json"]);
   assert.equal(cliSys.status, 0, cliSys.stdout + cliSys.stderr);
   const sysReport = JSON.parse(cliSys.stdout) as VerifyBundleReport;
   assert.equal(sysReport.ok, true);

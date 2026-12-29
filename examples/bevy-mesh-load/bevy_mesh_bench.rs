@@ -478,9 +478,9 @@ fn load_optional_kernel(path: &PathBuf) -> Result<Option<(*const u8, usize)>, As
 impl ZeroKernels {
     fn load(root: &PathBuf) -> Result<Self, AssetError> {
         #[cfg(target_arch = "x86_64")]
-        let (dom, sub) = ("geom", "x86_64/code.hex");
+        let (dom, sub) = ("geom/x86_64", "x86_64/code.hex");
         #[cfg(target_arch = "aarch64")]
-        let (dom, sub) = ("geom-arm64", "aarch64/code.hex");
+        let (dom, sub) = ("geom/arm64", "aarch64/code.hex");
 
         let mut total_bytes = 0usize;
         let mut loaded_count = 0usize;

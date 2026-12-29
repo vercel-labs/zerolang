@@ -10,6 +10,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const STR_SLICE_BUNDLES = [
   "str/ascii_to_upper@0.0.0",
@@ -28,7 +29,7 @@ const STR_SLICE_BUNDLES = [
 
 test("all 12 ASCII case/print and byte-slice bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of STR_SLICE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate: ${JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -44,7 +45,7 @@ test("all 12 ASCII case/print and byte-slice bundles validate, verify, and pass 
 });
 
 test("calling str/ascii_lcp_len enforces readable spans and proven 0..len return bound", () => {
-  const loaded = readBundle(join("catalog", "str/ascii_lcp_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "str/x86_64/ascii_lcp_len@0.0.0"));
   assert.equal(loaded.ok, true);
   // 0x401000: call 0x402000 (rel32=0x0ffb, 5B); ret (1B)
   const parsed = parseHexInput("e8 fb 0f 00 00 c3");

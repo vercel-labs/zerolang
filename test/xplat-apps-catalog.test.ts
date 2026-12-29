@@ -7,19 +7,20 @@ import { join } from "node:path";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { copyCatalogBundle } from "./harness.ts";
 
 const APP_CATALOG_DIRS = [
-  "catalog/gfx2d/fb_clear_u32@0.0.0",
-  "catalog/gfx2d-arm64/fb_clear_u32@0.0.0",
-  "catalog/ui/ui_hit_rect@0.0.0",
-  "catalog/ui-arm64/ui_hit_rect@0.0.0",
-  "catalog/ui/ui_slider_step@0.0.0",
-  "catalog/ui-arm64/ui_slider_step@0.0.0",
-  "catalog/rng-arm64/pcg32@0.0.0",
-  "catalog/audio/mix_add_gain_f32@0.0.0",
-  "catalog/audio-arm64/mix_add_gain_f32@0.0.0",
-  "catalog/audio/f32_to_s16_stereo@0.0.0",
-  "catalog/audio-arm64/f32_to_s16_stereo@0.0.0",
+  "catalog/gfx2d/x86_64/fb_clear_u32@0.0.0",
+  "catalog/gfx2d/arm64/fb_clear_u32@0.0.0",
+  "catalog/ui/x86_64/ui_hit_rect@0.0.0",
+  "catalog/ui/arm64/ui_hit_rect@0.0.0",
+  "catalog/ui/x86_64/ui_slider_step@0.0.0",
+  "catalog/ui/arm64/ui_slider_step@0.0.0",
+  "catalog/rng/arm64/pcg32@0.0.0",
+  "catalog/audio/x86_64/mix_add_gain_f32@0.0.0",
+  "catalog/audio/arm64/mix_add_gain_f32@0.0.0",
+  "catalog/audio/x86_64/f32_to_s16_stereo@0.0.0",
+  "catalog/audio/arm64/f32_to_s16_stereo@0.0.0",
 ] as const;
 
 test("all 11 paired-ISA app catalog bundles validate, statically verify, and pass all public test cases", () => {
@@ -66,7 +67,7 @@ test("all 11 app catalog bundles qualify under xplat-qualify and reject 1-byte t
   const tmp = mkdtempSync(join(tmpdir(), "zl-cat-tamper-"));
   try {
     const copyDir = join(tmp, "fb_clear_u32@0.0.0");
-    cpSync(join(root, "catalog/gfx2d/fb_clear_u32@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(root, "catalog/gfx2d/x86_64/fb_clear_u32@0.0.0"), copyDir);
     const hexPath = join(copyDir, "x86_64/code.hex");
     const orig = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, orig.replace("48 89 f8", "48 89 f9"));

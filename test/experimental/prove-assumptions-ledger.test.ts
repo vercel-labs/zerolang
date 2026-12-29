@@ -18,7 +18,7 @@ type LedgerEntry = {
 test("CLI: side-channel receipt emits sealed assumption_ledger and verify-receipt rejects tampered assumptions", () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-assump-ledger-"));
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/x86_64/ct_is_zero@0.0.0";
     const res = runCli([
       "--experimental=prove", "prove",
       "--dir", routine,
@@ -80,7 +80,7 @@ test("CLI: wasm32 --solver none receipt emits platform assumption_ledger entries
   const res = runCli([
     "--experimental=prove", "prove",
     "--target", "wasm32",
-    "--dir", "catalog/wasm/is_leap_year@0.0.0",
+    "--dir", "catalog/wasm/wasm32/is_leap_year@0.0.0",
     "--func", "0",
     "--solver", "none",
   ]);

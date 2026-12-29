@@ -8,14 +8,14 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const P2_W1_BUNDLES = [
-  { id: "crypto/chacha20_qr", dir: "catalog/crypto/chacha20_qr@0.0.0", hex: "src/x86_64/chacha20_qr.hex", bytes: 68 },
-  { id: "crypto/ct_is_zero", dir: "catalog/crypto/ct_is_zero@0.0.0", hex: "src/x86_64/ct_is_zero.hex", bytes: 44 },
-  { id: "crypto/ct_memeq", dir: "catalog/crypto/ct_memeq@0.0.0", hex: "src/x86_64/ct_memeq.hex", bytes: 55 },
-  { id: "crypto/ct_memzero", dir: "catalog/crypto/ct_memzero@0.0.0", hex: "src/x86_64/ct_memzero.hex", bytes: 25 },
-  { id: "crypto/ct_select_u64", dir: "catalog/crypto/ct_select_u64@0.0.0", hex: "src/x86_64/ct_select_u64.hex", bytes: 28 },
+  { id: "crypto/chacha20_qr", dir: "catalog/crypto/x86_64/chacha20_qr@0.0.0", hex: "src/x86_64/chacha20_qr.hex", bytes: 68 },
+  { id: "crypto/ct_is_zero", dir: "catalog/crypto/x86_64/ct_is_zero@0.0.0", hex: "src/x86_64/ct_is_zero.hex", bytes: 44 },
+  { id: "crypto/ct_memeq", dir: "catalog/crypto/x86_64/ct_memeq@0.0.0", hex: "src/x86_64/ct_memeq.hex", bytes: 55 },
+  { id: "crypto/ct_memzero", dir: "catalog/crypto/x86_64/ct_memzero@0.0.0", hex: "src/x86_64/ct_memzero.hex", bytes: 25 },
+  { id: "crypto/ct_select_u64", dir: "catalog/crypto/x86_64/ct_select_u64@0.0.0", hex: "src/x86_64/ct_select_u64.hex", bytes: 28 },
 ] as const;
 
 test("Phase 2 W1: all 5 catalog/crypto bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -44,7 +44,7 @@ test("Phase 2 W1: all 5 catalog/crypto bundles validate, verify statically, pass
   const tmp = mkdtempSync(join(tmpdir(), "zl-p2-w1-tamper-"));
   try {
     const copyDir = join(tmp, "ct_memeq@0.0.0");
-    cpSync(join(ROOT, "catalog/crypto/ct_memeq@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/crypto/x86_64/ct_memeq@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/ct_memeq.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

@@ -9,8 +9,8 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalogBundle } from "../src/xplat/index.ts";
 import { ROOT } from "./harness.ts";
 
-const ACCUM_DIR = join(ROOT, "catalog/geom-arm64/mesh_tangents_accum@0.0.0");
-const ORTHO_DIR = join(ROOT, "catalog/geom-arm64/mesh_tangents_ortho@0.0.0");
+const ACCUM_DIR = join(ROOT, "catalog/geom/arm64/mesh_tangents_accum@0.0.0");
+const ORTHO_DIR = join(ROOT, "catalog/geom/arm64/mesh_tangents_ortho@0.0.0");
 
 test("geom-arm64/mesh_tangents_{accum,ortho} validate, verify, pass emulator cases, and qualify for xplat", () => {
   for (const [dir, expectedCases] of [

@@ -414,7 +414,7 @@ test("soundness 5: catalog placement at pinned envelope entry enforces leaf ABI 
 
     // Negative: `core/memcpy` writes through `rdi` and expects `rdx`, violating leaf ABI at envelope entry.
     const badDir = join(dir, "bad-memcpy");
-    const bad = placeBundleInTpl(badDir, "core/memcpy", "catalog/core/memcpy@0.0.0");
+    const bad = placeBundleInTpl(badDir, "core/memcpy", "catalog/core/x86_64/memcpy@0.0.0");
 
     const vBad = verifyProject({ projectDir: badDir, verifierVersion: "0.0.0", layout: "envelope", full: true });
     assert.equal(vBad.ok, false, "verifyProject must refuse memcpy at pinned envelope entry");
@@ -430,7 +430,7 @@ test("soundness 5: catalog placement at pinned envelope entry enforces leaf ABI 
 
     // Positive: `core/strlen` matches leaf ABI (read-only rdi measured by rsi) and verifies cleanly.
     const goodDir = join(dir, "good-strlen");
-    const good = placeBundleInTpl(goodDir, "core/strlen", "catalog/core/strlen@0.0.0");
+    const good = placeBundleInTpl(goodDir, "core/strlen", "catalog/core/x86_64/strlen@0.0.0");
 
     const vGood = verifyProject({ projectDir: goodDir, verifierVersion: "0.0.0", layout: "envelope", full: true });
     assert.equal(vGood.ok, true, `verifyProject with strlen at envelope entry must pass: ${vGood.code} ${vGood.message}`);

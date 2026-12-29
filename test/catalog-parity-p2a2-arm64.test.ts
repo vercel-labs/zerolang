@@ -4,20 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const P2A2_ARM64 = [
-  { id: "core-arm64/adler32", dir: "catalog/core-arm64/adler32@0.0.0", hex: "src/aarch64/adler32.hex", minCases: 10 },
-  { id: "core-arm64/crc32", dir: "catalog/core-arm64/crc32@0.0.0", hex: "src/aarch64/crc32.hex", minCases: 8 },
-  { id: "core-arm64/fnv1a_64", dir: "catalog/core-arm64/fnv1a_64@0.0.0", hex: "src/aarch64/fnv1a_64.hex", minCases: 10 },
-  { id: "core-arm64/hash64_fast", dir: "catalog/core-arm64/hash64_fast@0.0.0", hex: "src/aarch64/hash64_fast.hex", minCases: 10 },
-  { id: "core-arm64/fmt_u64_hex", dir: "catalog/core-arm64/fmt_u64_hex@0.0.0", hex: "src/aarch64/fmt_u64_hex.hex", minCases: 10 },
-  { id: "core-arm64/fmt_u64_dec", dir: "catalog/core-arm64/fmt_u64_dec@0.0.0", hex: "src/aarch64/fmt_u64_dec.hex", minCases: 10 },
-  { id: "core-arm64/fmt_i64_dec", dir: "catalog/core-arm64/fmt_i64_dec@0.0.0", hex: "src/aarch64/fmt_i64_dec.hex", minCases: 9 },
-  { id: "core-arm64/parse_u64_dec", dir: "catalog/core-arm64/parse_u64_dec@0.0.0", hex: "src/aarch64/parse_u64_dec.hex", minCases: 15 },
-  { id: "core-arm64/parse_i64_dec", dir: "catalog/core-arm64/parse_i64_dec@0.0.0", hex: "src/aarch64/parse_i64_dec.hex", minCases: 16 },
-  { id: "core-arm64/parse_u64_hex", dir: "catalog/core-arm64/parse_u64_hex@0.0.0", hex: "src/aarch64/parse_u64_hex.hex", minCases: 14 },
-  { id: "core-arm64/sort_u64", dir: "catalog/core-arm64/sort_u64@0.0.0", hex: "src/aarch64/sort_u64.hex", minCases: 8 },
+  { id: "core-arm64/adler32", dir: "catalog/core/arm64/adler32@0.0.0", hex: "src/aarch64/adler32.hex", minCases: 10 },
+  { id: "core-arm64/crc32", dir: "catalog/core/arm64/crc32@0.0.0", hex: "src/aarch64/crc32.hex", minCases: 8 },
+  { id: "core-arm64/fnv1a_64", dir: "catalog/core/arm64/fnv1a_64@0.0.0", hex: "src/aarch64/fnv1a_64.hex", minCases: 10 },
+  { id: "core-arm64/hash64_fast", dir: "catalog/core/arm64/hash64_fast@0.0.0", hex: "src/aarch64/hash64_fast.hex", minCases: 10 },
+  { id: "core-arm64/fmt_u64_hex", dir: "catalog/core/arm64/fmt_u64_hex@0.0.0", hex: "src/aarch64/fmt_u64_hex.hex", minCases: 10 },
+  { id: "core-arm64/fmt_u64_dec", dir: "catalog/core/arm64/fmt_u64_dec@0.0.0", hex: "src/aarch64/fmt_u64_dec.hex", minCases: 10 },
+  { id: "core-arm64/fmt_i64_dec", dir: "catalog/core/arm64/fmt_i64_dec@0.0.0", hex: "src/aarch64/fmt_i64_dec.hex", minCases: 9 },
+  { id: "core-arm64/parse_u64_dec", dir: "catalog/core/arm64/parse_u64_dec@0.0.0", hex: "src/aarch64/parse_u64_dec.hex", minCases: 15 },
+  { id: "core-arm64/parse_i64_dec", dir: "catalog/core/arm64/parse_i64_dec@0.0.0", hex: "src/aarch64/parse_i64_dec.hex", minCases: 16 },
+  { id: "core-arm64/parse_u64_hex", dir: "catalog/core/arm64/parse_u64_hex@0.0.0", hex: "src/aarch64/parse_u64_hex.hex", minCases: 14 },
+  { id: "core-arm64/sort_u64", dir: "catalog/core/arm64/sort_u64@0.0.0", hex: "src/aarch64/sort_u64.hex", minCases: 8 },
 ] as const;
 
 test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate, verify, execute all 118 cases, and fail closed on tamper", () => {
@@ -52,7 +52,7 @@ test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate,
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p2a2-tamper-"));
   try {
     const copy = join(tmp, "crc32_arm64");
-    cpSync(join(ROOT, "catalog/core-arm64/crc32@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/arm64/crc32@0.0.0"), copy);
     writeFileSync(join(copy, "src/aarch64/crc32.hex"), readFileSync(join(copy, "src/aarch64/crc32.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { cli, ROOT } from "./harness.ts";
+import { cli, ROOT, copyCatalogBundle } from "./harness.ts";
 import { catalogRootOutcome } from "../src/catalog/place.ts";
 import { runEvaluator } from "../src/evaluator.ts";
 
@@ -87,9 +87,7 @@ function buildFixture(): Fixture {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-cat-refusal-"));
   const catalog = join(dir, "catalog");
   mkdirSync(join(catalog, "core"), { recursive: true });
-  cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), join(catalog, "core", "find_byte@0.0.0"), {
-    recursive: true,
-  });
+  copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), join(catalog, "core", "find_byte@0.0.0"));
   if (process.platform !== "win32") {
     chmodSync(catalog, 0o755);
   }

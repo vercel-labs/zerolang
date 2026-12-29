@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const SNOWFLAKE_CORE_BUNDLES = [
   "snowflake/pack@0.0.0",
@@ -27,7 +28,7 @@ const SNOWFLAKE_CORE_BUNDLES = [
 
 test("all 12 snowflake core bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of SNOWFLAKE_CORE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -50,7 +51,7 @@ test("all 12 snowflake core bundles validate, verify with live cases, and pass x
 });
 
 test("calling snowflake/pack via FUNC_V2_PROFILE enforces node_id in [0, 1023] and seq in [0, 4095]", () => {
-  const loaded = readBundle(join("catalog", "snowflake/pack@0.0.0"));
+  const loaded = readBundle(join("catalog", "snowflake/x86_64/pack@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -99,7 +100,7 @@ test("calling snowflake/pack via FUNC_V2_PROFILE enforces node_id in [0, 1023] a
 });
 
 test("calling snowflake/node_id via FUNC_V2_PROFILE preserves [0, 1023] return postcondition", () => {
-  const loaded = readBundle(join("catalog", "snowflake/node_id@0.0.0"));
+  const loaded = readBundle(join("catalog", "snowflake/x86_64/node_id@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const COMPRESS_UTF8_HELPER_BUNDLES = [
   "compress/rle_run_len@0.0.0",
@@ -25,7 +26,7 @@ const COMPRESS_UTF8_HELPER_BUNDLES = [
 
 test("all 10 compress and utf8 helper bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of COMPRESS_UTF8_HELPER_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 compress and utf8 helper bundles validate, verify with live cases, 
 });
 
 test("calling compress/rle_run_len via FUNC_V2_PROFILE enforces readable buffer span (positive 8B passes, negative 4B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "compress/rle_run_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "compress/x86_64/rle_run_len@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 8; call rle_run_len@0x401100; ret`
@@ -99,7 +100,7 @@ test("calling compress/rle_run_len via FUNC_V2_PROFILE enforces readable buffer 
 });
 
 test("calling utf8/is_continuation via FUNC_V2_PROFILE enforces u8 byte range [0, 255] (positive 0x80 passes, negative 300 fails closed)", () => {
-  const loaded = readBundle(join("catalog", "utf8/is_continuation@0.0.0"));
+  const loaded = readBundle(join("catalog", "utf8/x86_64/is_continuation@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Positive caller (`0x401000`): `mov edi, 0x80; call is_continuation@0x401100; ret`

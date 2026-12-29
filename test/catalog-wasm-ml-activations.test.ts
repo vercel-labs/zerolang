@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const SILU_DIR = join(ROOT, "catalog/wasm/silu_f32@0.0.0");
-const RMS_DIR = join(ROOT, "catalog/wasm/rmsnorm_f32@0.0.0");
-const SOFTMAX_DIR = join(ROOT, "catalog/wasm/softmax_f32@0.0.0");
+const SILU_DIR = join(ROOT, "catalog/wasm/wasm32/silu_f32@0.0.0");
+const RMS_DIR = join(ROOT, "catalog/wasm/wasm32/rmsnorm_f32@0.0.0");
+const SOFTMAX_DIR = join(ROOT, "catalog/wasm/wasm32/softmax_f32@0.0.0");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));

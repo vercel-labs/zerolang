@@ -16,6 +16,7 @@ import {
   verifyAppPayloadV1ForIsa,
   type ComposedPlacement,
 } from "../src/xplat/index.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -42,7 +43,7 @@ function wordsToBytes(words: readonly number[]): number[] {
 }
 
 function loadBundleCodeAndContract(relDir: string) {
-  const dir = join(ROOT, "catalog", relDir);
+  const dir = resolveCatalogRef(relDir);
   const cJson = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
   if (!cJson.ok) throw new Error(cJson.message);
   const cv = validateContract(cJson.value);
@@ -55,7 +56,7 @@ function loadBundleCodeAndContract(relDir: string) {
 
 test("PR 5a paired-ISA audio DSP bundles pass catalog validate, self_verified verify, and xplat-qualify", () => {
   for (const rel of NEW_BUNDLES) {
-    const dir = join(ROOT, "catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.errors.map((e) => e.message).join("; ")}`);
 

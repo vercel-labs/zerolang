@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const CODEC_VARINT32_HEX_BUNDLES = [
   "codec/zigzag_encode_i32@0.0.0",
@@ -25,7 +26,7 @@ const CODEC_VARINT32_HEX_BUNDLES = [
 
 test("all 10 32-bit ZigZag, LEB128 length and hex nibble codec bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of CODEC_VARINT32_HEX_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 32-bit ZigZag, LEB128 length and hex nibble codec bundles validate,
 });
 
 test("calling codec/leb128_u32_len enforces callee clobbers and 1..5 return range", () => {
-  const loaded = readBundle(join("catalog", "codec/leb128_u32_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/x86_64/leb128_u32_len@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 300; call codec/leb128_u32_len@0x401100; ret`

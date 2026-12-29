@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const U128_BUNDLES = [
   "math/u128_add@0.0.0",
@@ -25,7 +26,7 @@ const U128_BUNDLES = [
 
 test("all 10 fixed-width u128 arithmetic bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of U128_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 fixed-width u128 arithmetic bundles validate, verify, and pass xpla
 });
 
 test("calling math/u128_add enforces 16-byte writable aligned out and 16-byte readable a/b", () => {
-  const loaded = readBundle(join("catalog", "math/u128_add@0.0.0"));
+  const loaded = readBundle(join("catalog", "math/x86_64/u128_add@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call math/u128_add@0x401100; ret`

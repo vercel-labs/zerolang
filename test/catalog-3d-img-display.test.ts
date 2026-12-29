@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { buildRender3dElf, decodeAndVerifyPng } from "../examples/render3d/lib.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog, copyCatalogBundle } from "./harness.ts";
 
 type ImgSpec = {
   id: string;
@@ -18,11 +18,11 @@ type ImgSpec = {
 };
 
 const PR10_ROUTINES: readonly ImgSpec[] = [
-  { id: "img/tonemap_aces", dir: "catalog/img/tonemap_aces@0.0.0", expectedBytes: 51, expectedStack: 0, hasRodata: true },
-  { id: "img/tonemap_agx", dir: "catalog/img/tonemap_agx@0.0.0", expectedBytes: 468, expectedStack: 0, hasRodata: true },
-  { id: "img/linear_to_srgb", dir: "catalog/img/linear_to_srgb@0.0.0", expectedBytes: 261, expectedStack: 0, hasRodata: true },
-  { id: "img/aa_resolve", dir: "catalog/img/aa_resolve@0.0.0", expectedBytes: 203, expectedStack: 48, hasRodata: false },
-  { id: "img/denoise_atrous", dir: "catalog/img/denoise_atrous@0.0.1", expectedBytes: 709, expectedStack: 96, hasRodata: false },
+  { id: "img/tonemap_aces", dir: "catalog/img/x86_64/tonemap_aces@0.0.0", expectedBytes: 51, expectedStack: 0, hasRodata: true },
+  { id: "img/tonemap_agx", dir: "catalog/img/x86_64/tonemap_agx@0.0.0", expectedBytes: 468, expectedStack: 0, hasRodata: true },
+  { id: "img/linear_to_srgb", dir: "catalog/img/x86_64/linear_to_srgb@0.0.0", expectedBytes: 261, expectedStack: 0, hasRodata: true },
+  { id: "img/aa_resolve", dir: "catalog/img/x86_64/aa_resolve@0.0.0", expectedBytes: 203, expectedStack: 48, hasRodata: false },
+  { id: "img/denoise_atrous", dir: "catalog/img/x86_64/denoise_atrous@0.0.1", expectedBytes: 709, expectedStack: 96, hasRodata: false },
 ];
 
 test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", () => {
@@ -43,7 +43,7 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
   }
 
   const aaContract = JSON.parse(
-    readFileSync(join(ROOT, "catalog/img/aa_resolve@0.0.0/contract.json"), "utf8"),
+    readFileSync(join(ROOT, "catalog/img/x86_64/aa_resolve@0.0.0/contract.json"), "utf8"),
   ) as { abi: { params: Array<{ name: string; max?: number }> } };
   const paramMax = new Map(aaContract.abi.params.map((p) => [p.name, p.max]));
   assert.equal(paramMax.get("w"), 4096);
@@ -55,7 +55,7 @@ test("PR 10: tampered linear_to_srgb x86_64/rodata.bin fails closed with catalog
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr10-neg-"));
   try {
     const copy = join(scratch, "linear_to_srgb");
-    cpSync(join(ROOT, "catalog/img/linear_to_srgb@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/img/x86_64/linear_to_srgb@0.0.0"), copy);
     const roPath = join(copy, "x86_64", "rodata.hex");
     writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
 

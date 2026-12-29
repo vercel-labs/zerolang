@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const CODEC_BUNDLES = [
   "codec/zigzag_encode_i64@0.0.0",
@@ -25,7 +26,7 @@ const CODEC_BUNDLES = [
 
 test("all 10 zigzag, leb128, and hex_encode codec bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of CODEC_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 zigzag, leb128, and hex_encode codec bundles validate, verify with 
 });
 
 test("calling codec/hex_encode enforces 2*len writable disjoint dst (short dst or aliasing fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/hex_encode@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/x86_64/hex_encode@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 4; call codec/hex_encode@0x401100; ret`

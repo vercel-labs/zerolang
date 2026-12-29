@@ -125,7 +125,7 @@ test("x86-64 and AArch64 verifiers prove full-u64 constant shift-drain loops and
 });
 
 test("core/fmt_u64_hex@0.0.0 verifies cleanly without exceptions and fails closed on every mutated scan invariant", () => {
-  const dir = join(ROOT, "catalog", "core", "fmt_u64_hex@0.0.0");
+  const dir = join(ROOT, "catalog", "core", "x86_64", "fmt_u64_hex@0.0.0");
   const rep = verifyCatalogBundle(dir);
   assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
   assert.equal(rep.code, "verified");

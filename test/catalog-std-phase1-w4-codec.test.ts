@@ -8,13 +8,13 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const W4_BUNDLES = [
-  { id: "codec/hex_is_valid", dir: "catalog/codec/hex_is_valid@0.0.0", hex: "src/x86_64/hex_is_valid.hex", bytes: 52 },
-  { id: "codec/url_percent_valid", dir: "catalog/codec/url_percent_valid@0.0.0", hex: "src/x86_64/url_percent_valid.hex", bytes: 93 },
-  { id: "codec/b64_is_valid", dir: "catalog/codec/b64_is_valid@0.0.0", hex: "src/x86_64/b64_is_valid.hex", bytes: 97 },
-  { id: "codec/csv_next_field_len", dir: "catalog/codec/csv_next_field_len@0.0.0", hex: "src/x86_64/csv_next_field_len.hex", bytes: 171 },
+  { id: "codec/hex_is_valid", dir: "catalog/codec/x86_64/hex_is_valid@0.0.0", hex: "src/x86_64/hex_is_valid.hex", bytes: 52 },
+  { id: "codec/url_percent_valid", dir: "catalog/codec/x86_64/url_percent_valid@0.0.0", hex: "src/x86_64/url_percent_valid.hex", bytes: 93 },
+  { id: "codec/b64_is_valid", dir: "catalog/codec/x86_64/b64_is_valid@0.0.0", hex: "src/x86_64/b64_is_valid.hex", bytes: 97 },
+  { id: "codec/csv_next_field_len", dir: "catalog/codec/x86_64/csv_next_field_len@0.0.0", hex: "src/x86_64/csv_next_field_len.hex", bytes: 171 },
 ] as const;
 
 test("Phase 1 W4: all 4 catalog/codec bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -43,7 +43,7 @@ test("Phase 1 W4: all 4 catalog/codec bundles validate, verify statically, pass 
   const tmp = mkdtempSync(join(tmpdir(), "zl-w4-tamper-"));
   try {
     const copyDir = join(tmp, "b64_is_valid@0.0.0");
-    cpSync(join(ROOT, "catalog/codec/b64_is_valid@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/codec/x86_64/b64_is_valid@0.0.0"), copyDir);
     const hexPath = join(copyDir, "src/x86_64/b64_is_valid.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);

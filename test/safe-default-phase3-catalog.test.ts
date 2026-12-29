@@ -857,7 +857,7 @@ test("negative: ucomiss comparison facts are invalidated when either XMM operand
 });
 
 test("negative: arena allocation proof binds certified span only to the exact checked cursor", () => {
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const arenaAllocPath = join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json");
   const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
@@ -1156,7 +1156,7 @@ test("negative: guardZeroOn requires a full 4-byte zero write at guardDisp befor
 });
 
 test("negative: arena descriptor writes, cursor paramReg aliasing, pointer join span widening, and spilled cursor IDs fail closed", () => {
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const arenaAllocPath = join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json");
   const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
@@ -1442,7 +1442,7 @@ test("negative: arena align mask pairing, low32 zero-extension, spilled rem10Of 
   };
 
   // (1) Arena alignment using mismatched addend (0 from align=1) and AND mask (~(rdx-1)) rounds below arena.cur/base!
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const arenaAllocPath = join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json");
   const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
@@ -1619,7 +1619,7 @@ test("negative: AL/AH stack-counter aliasing, stale mul10Of rem10Of rebuild, and
 
   // (3) 32-bit `not ecx` zero-extends upper 32 bits to 0, so `and rax, rcx` truncates high 32 bits of the
   // 64-bit arena pointer! `notPow2MaskOf` must require 64-bit `not`.
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const arenaAllocPath = join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json");
   const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);

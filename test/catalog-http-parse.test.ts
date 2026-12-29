@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const HTTP_PARSE_BUNDLES = [
   "http/version_parse@0.0.0",
@@ -25,7 +26,7 @@ const HTTP_PARSE_BUNDLES = [
 
 test("all 10 http request-line and header parsing bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of HTTP_PARSE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 http request-line and header parsing bundles validate, verify with 
 });
 
 test("calling http/header_colon enforces buffer span >= len (positive 16B passes, negative 8B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "http/header_colon@0.0.0"));
+  const loaded = readBundle(join("catalog", "http/x86_64/header_colon@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call header_colon@0x401100; ret`

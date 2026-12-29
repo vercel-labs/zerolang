@@ -32,22 +32,30 @@ inspect a result. See [core and arena routines](/docs/catalog/core-and-arena) an
 
 ## Bundle layout and SHA-256 sealing
 
-Every v1 bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and
-`manifest.json` at the item level, and places per-architecture code and metadata under an
-architecture subfolder (`x86_64/` or `aarch64/`). `code.hex` is the catalog source (no `code.bin`
-artifact is stored). All files are sealed by `manifest.json`:
+Catalog areas live one folder per area under `catalog/<area>/`. Files that are byte-identical
+across architectures (`tests/public.json`, `intent.md`, `spec.json`) live at
+`catalog/<area>/<name>@<version>/`, while per-architecture bundles live under
+`catalog/<area>/<arch>/<name>@<version>/` (`x86_64`, `arm64`, `wasm32`, `wasm64`). Top-level
+`-arm64` and `-wasm` folders are forbidden; existing bundle IDs (`<area>/<name>`,
+`<area>-arm64/<name>`, `<area>-wasm/<name>`) resolve automatically. Every bundle seals its files
+by SHA-256 in `manifest.json` (`code.hex` is the catalog source; no `code.bin` artifact is stored):
 
 ```text
-catalog/<domain>/<name>@<version>/
-  intent.md              behavior, non-goals, limits, ambiguity rulings
-  tests/public.json      literal test cases
-  contract.json          verifier ABI, memory, side-effect, and termination summary
-  manifest.json          per-file SHA-256 digests and overall bundle_digest
-  <arch>/                x86_64 or aarch64
-    code.hex             instruction-framed machine-code hex source
-    rodata.hex           optional read-only constant bytes in hex
-    convention.md        registers, clobbers, stack bytes, bounds, side-effect class
-    proof-card.md        correctness, size, latency, and throughput records
+catalog/<area>/
+  <name>@<version>/              optional shared files when byte-identical across arches
+    tests/public.json            literal test cases
+    intent.md                    arch-neutral intent (when identical across arches)
+    spec.json                    portable functional spec (when identical across arches)
+  <arch>/<name>@<version>/       x86_64, arm64, wasm32, or wasm64
+    intent.md                    behavior, non-goals, limits, ambiguity rulings (when per-arch)
+    tests/public.json            per-arch override (when test schema/cases differ)
+    contract.json                verifier ABI, memory, side-effect, and termination summary
+    manifest.json                per-file SHA-256 digests and overall bundle_digest
+    <isa>/                       x86_64, aarch64, wasm32, or wasm64
+      code.hex                   instruction-framed machine-code hex source
+      rodata.hex                 optional read-only constant bytes in hex
+      convention.md              registers, clobbers, stack bytes, bounds, side-effect class
+      proof-card.md              correctness, size, latency, and throughput records
 ```
 
 For `zerolang-manifest-v2` catalog items and whole programs (`kind`: `routine`, `set`, `data`, or

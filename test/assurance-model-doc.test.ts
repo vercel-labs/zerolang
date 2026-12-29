@@ -21,9 +21,9 @@ test("docs/assurance-model.md instantiates 3 real catalog bundles + 1 whole-imag
   }
 
   const citedBundles = [
-    "catalog/crypto/ct_is_zero@0.0.0",
-    "catalog/core/memchr@0.0.0",
-    "catalog/wasm/is_leap_year@0.0.0",
+    "catalog/crypto/x86_64/ct_is_zero@0.0.0",
+    "catalog/core/x86_64/memchr@0.0.0",
+    "catalog/wasm/wasm32/is_leap_year@0.0.0",
   ];
   for (const rel of citedBundles) {
     const m = JSON.parse(readFileSync(join(ROOT, rel, "manifest.json"), "utf8")) as { bundle_digest: string };

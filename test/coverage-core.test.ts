@@ -149,7 +149,7 @@ test("buildLeafCoverageMap verifies x86-64 and AArch64 leaves and catalog/core/m
   assert.equal(clampRes.map.routines[0]!.insns.length, 5);
   assert.equal(clampRes.map.routines[0]!.branches.length, 1);
 
-  const memchrText = readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), "utf8");
+  const memchrText = readFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"), "utf8");
   const memchrParsed = parseHexInput(memchrText);
   assert.equal(memchrParsed.ok, true);
   if (!memchrParsed.ok) return;
@@ -530,7 +530,7 @@ test("non-ELF projects with catalog calls pass coverage mapping and stale catalo
       "--range",
       "memchr_slot",
       "--bundle",
-      join(ROOT, "catalog/core/memchr@0.0.0"),
+      join(ROOT, "catalog/core/x86_64/memchr@0.0.0"),
     ]);
     assert.equal(placed.status, 0, placed.stderr || placed.stdout);
 

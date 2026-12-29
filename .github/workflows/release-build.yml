@@ -271,7 +271,7 @@ jobs:
             -czf dist/catalog.tar.gz catalog
           test -s dist/catalog.tar.gz
           catalog_listing="$(tar -tzf dist/catalog.tar.gz)"
-          grep -Fqx 'catalog/core/find_byte@0.0.0/manifest.json' <<< "$catalog_listing"
+          grep -Fqx 'catalog/core/x86_64/find_byte@0.0.0/manifest.json' <<< "$catalog_listing"
           ls -lh dist/catalog.tar.gz
 
       - uses: actions/upload-artifact@v4

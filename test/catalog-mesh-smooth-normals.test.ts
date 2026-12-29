@@ -8,7 +8,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 const ROOT = process.cwd();
-const DIR = join(ROOT, "catalog/geom/mesh_smooth_normals@0.0.0");
+const DIR = join(ROOT, "catalog/geom/x86_64/mesh_smooth_normals@0.0.0");
 
 test("geom/mesh_smooth_normals validates, verifies, and passes live guest-exec cases", () => {
   const val = validateBundleDir(DIR);

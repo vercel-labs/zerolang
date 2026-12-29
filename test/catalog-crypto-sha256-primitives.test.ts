@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const SHA256_PRIMITIVE_BUNDLES = [
   "crypto/sha256_ch@0.0.0",
@@ -27,7 +28,7 @@ const SHA256_PRIMITIVE_BUNDLES = [
 
 test("all 12 FIPS 180-4 SHA-256 primitive bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of SHA256_PRIMITIVE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 FIPS 180-4 SHA-256 primitive bundles validate, verify, and pass xpl
 });
 
 test("calling crypto/sha256_big_sigma0 enforces callee clobbers and return range", () => {
-  const loaded = readBundle(join("catalog", "crypto/sha256_big_sigma0@0.0.0"));
+  const loaded = readBundle(join("catalog", "crypto/x86_64/sha256_big_sigma0@0.0.0"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 0x6a09e667; call crypto/sha256_big_sigma0@0x401100; ret`

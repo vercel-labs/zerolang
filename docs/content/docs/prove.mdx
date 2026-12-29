@@ -152,15 +152,15 @@ concrete machine locations and supplies loop cutpoints:
 
 ## Check an exit status
 
-The [routine's intent.md](https://github.com/vercel-labs/zerolang/blob/main/catalog/cli/exit_status_from_err@0.0.0/intent.md)
+The [routine's intent.md](https://github.com/vercel-labs/zerolang/blob/main/catalog/cli/x86_64/exit_status_from_err@0.0.0/intent.md)
 maps a library result to a process exit status. For example, a missing file returns `2` and
 permission denied returns `126`. Read the complete mapping before checking its formal spec.
 
 From the repository root with Z3 on `PATH`:
 
 ```sh
-routine=catalog/cli/exit_status_from_err@0.0.0
-zero --experimental=prove spec-fmt --spec "$routine/spec.json" --contract "$routine/contract.json"
+routine=catalog/cli/x86_64/exit_status_from_err@0.0.0
+zero --experimental=prove spec-fmt --spec catalog/cli/exit_status_from_err@0.0.0/spec.json --contract "$routine/contract.json"
 zero --experimental=prove prove --dir "$routine" --solver z3
 ```
 

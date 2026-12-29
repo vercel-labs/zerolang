@@ -687,7 +687,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     entryMode: "leaf",
   });
   if (!coreRes.ok && isa === "x86_64" && coreRes.code === "core-callee-saved-clobbered") {
-    const provedOffsets = proveNonStackStoreOffsetsViaContract(contract, bytes, bundleDir, rootReal);
+    const provedOffsets = proveNonStackStoreOffsetsViaContract(contract, bytes, bundleDir, bundleCheck.realPath);
     if (provedOffsets !== null) {
       coreRes = verifyCore({
         isa,

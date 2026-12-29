@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog, copyCatalogBundle } from "./harness.ts";
 
 type RastSpec = {
   id: string;
@@ -16,9 +16,9 @@ type RastSpec = {
 };
 
 const PR8_ROUTINES: readonly RastSpec[] = [
-  { id: "rast/zbuf_clear", dir: "catalog/rast/zbuf_clear@0.0.0", expectedBytes: 44, expectedStack: 0 },
-  { id: "rast/clip_tri_frustum", dir: "catalog/rast/clip_tri_frustum@0.0.1", expectedBytes: 152, expectedStack: 0 },
-  { id: "rast/tri_raster_z", dir: "catalog/rast/tri_raster_z@0.0.0", expectedBytes: 979, expectedStack: 112 },
+  { id: "rast/zbuf_clear", dir: "catalog/rast/x86_64/zbuf_clear@0.0.0", expectedBytes: 44, expectedStack: 0 },
+  { id: "rast/clip_tri_frustum", dir: "catalog/rast/x86_64/clip_tri_frustum@0.0.1", expectedBytes: 152, expectedStack: 0 },
+  { id: "rast/tri_raster_z", dir: "catalog/rast/x86_64/tri_raster_z@0.0.0", expectedBytes: 979, expectedStack: 112 },
 ];
 
 test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () => {
@@ -43,7 +43,7 @@ test("PR 8: tampered tri_raster_z x86_64/code.bin fails closed with catalog-dige
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr8-neg-"));
   try {
     const copy = join(scratch, "tri_raster_z");
-    cpSync(join(ROOT, "catalog/rast/tri_raster_z@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/rast/x86_64/tri_raster_z@0.0.0"), copy);
     const hexPath = join(copy, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 

@@ -205,10 +205,10 @@ export function buildStabilitySuiteCases(): StabilitySuiteCase[] {
       id: "x64:core-memchr:z3",
       solver: "z3",
       args: [
-        "--hex", join(REPO_ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"),
+        "--hex", join(REPO_ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"),
         "--spec", join(FIXTURES, "core-memchr.spec.json"),
         "--hints", join(FIXTURES, "core-memchr.x86_64.proof.json"),
-        "--contract", join(REPO_ROOT, "catalog/core/memchr@0.0.0/contract.json"),
+        "--contract", join(REPO_ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"),
       ],
     },
     // x86-64 constant-time + functional

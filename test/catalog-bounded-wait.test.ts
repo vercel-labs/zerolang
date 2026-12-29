@@ -19,7 +19,7 @@ import {
 import { decodeWasmModule, i32Val } from "../src/wasm/interp/index.ts";
 import { ROOT, runCli } from "./harness.ts";
 
-const BUNDLE_DIR = join(ROOT, "catalog/wasm/bounded_wait32@0.0.0");
+const BUNDLE_DIR = join(ROOT, "catalog/wasm/wasm32/bounded_wait32@0.0.0");
 const HEX_PATH = join(BUNDLE_DIR, "src/wasm32/bounded_wait32.hex");
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 

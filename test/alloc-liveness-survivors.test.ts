@@ -46,7 +46,7 @@ const HELPER_VA = 0x402300;
 const MAIN_VA = 0x401000;
 
 /**
- * Emits SysV x86-64 call to `catalog/sys/mmap@0.0.0(0, 4096, 3, 0x22, -1, 0)` (4th arg in `ecx`),
+ * Emits SysV x86-64 call to `catalog/sys/x86_64/mmap@0.0.0(0, 4096, 3, 0x22, -1, 0)` (4th arg in `ecx`),
  * checks return `< -4096`, and saves live allocation pointer in `rbx`.
  */
 function emitMmapAndKeepInRbx(mainStart: number): number[] {
@@ -78,19 +78,19 @@ test("positive baseline: emitMmapAndKeepInRbx passes verifyAllocLiveness cleanly
   const res = verifyAllocLiveness(
     [
       {
-        span_id: "catalog/sys/mmap@0.0.0",
+        span_id: "catalog/sys/x86_64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
         role: "mmap",
       },
       {
-        span_id: "catalog/sys/munmap@0.0.0",
+        span_id: "catalog/sys/x86_64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
-        bytes: loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex"),
         role: "munmap",
       },
       {
@@ -121,19 +121,19 @@ test("survivor 1 (line ~235): catalog span issuing disallowed mremap (nr 25) is 
   const res = verifyAllocLiveness(
     [
       {
-        span_id: "catalog/sys/mmap@0.0.0",
+        span_id: "catalog/sys/x86_64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
         role: "mmap",
       },
       {
-        span_id: "catalog/sys/munmap@0.0.0",
+        span_id: "catalog/sys/x86_64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
-        bytes: loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex"),
         role: "munmap",
       },
       badCatalog,
@@ -176,19 +176,19 @@ test("survivor 2 (line ~821): catalog callee that tail-jumps (`jmp`) into munmap
   const res = verifyAllocLiveness(
     [
       {
-        span_id: "catalog/sys/mmap@0.0.0",
+        span_id: "catalog/sys/x86_64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
         role: "mmap",
       },
       {
-        span_id: "catalog/sys/munmap@0.0.0",
+        span_id: "catalog/sys/x86_64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
-        bytes: loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex"),
         role: "munmap",
       },
       tailJmpHelper,
@@ -226,19 +226,19 @@ test("survivor 3 (line ~1295): spilling rsp to a stack slot, reloading it into r
   const res = verifyAllocLiveness(
     [
       {
-        span_id: "catalog/sys/mmap@0.0.0",
+        span_id: "catalog/sys/x86_64/mmap@0.0.0",
         kind: "catalog",
         vaddr: MMAP_VA,
         file_offset: 0x2000,
-        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex"),
         role: "mmap",
       },
       {
-        span_id: "catalog/sys/munmap@0.0.0",
+        span_id: "catalog/sys/x86_64/munmap@0.0.0",
         kind: "catalog",
         vaddr: MUNMAP_VA,
         file_offset: 0x2100,
-        bytes: loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex"),
+        bytes: loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex"),
         role: "munmap",
       },
       {
