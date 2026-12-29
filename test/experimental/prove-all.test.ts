@@ -714,9 +714,9 @@ test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines 
     },
     (ev) => {
       streamed.push(ev);
-      const parsed = JSON.parse(formatProveAllEventJson(ev)) as { schema: string; experimental: string };
-      assert.equal(parsed.schema, PROVE_ALL_EVENT_SCHEMA);
-      assert.equal(parsed.experimental, "prove");
+      const parsed = JSON.parse(formatProveAllEventJson(ev)) as Record<string, unknown>;
+      assert.equal(parsed["schema"], PROVE_ALL_EVENT_SCHEMA);
+      assert.equal("experimental" in parsed, false);
     },
   );
   assert.equal(unitRep.ok, false);
@@ -774,7 +774,6 @@ test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines 
 
     // 2a. Cold NDJSON run populating cache
     const rCold = runZeroCli([
-      "--experimental=prove",
       "prove-all",
       "--manifest",
       manifestOk,
@@ -802,7 +801,6 @@ test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines 
 
     // 2b. Warm NDJSON run hitting cache (cache_hit: true)
     const rWarm = runZeroCli([
-      "--experimental=prove",
       "prove-all",
       "--manifest",
       manifestOk,
@@ -839,7 +837,6 @@ test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines 
       "utf8",
     );
     const rMixed = runZeroCli([
-      "--experimental=prove",
       "prove-all",
       "--manifest",
       manifestMixed,
@@ -883,7 +880,6 @@ test("prove-all --format ndjson streams valid zerolang-prove-all-event-v1 lines 
       "utf8",
     );
     const rCycle = runZeroCli([
-      "--experimental=prove",
       "prove-all",
       "--manifest",
       manifestCycle,

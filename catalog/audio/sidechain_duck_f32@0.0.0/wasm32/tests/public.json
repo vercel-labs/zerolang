@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_count",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000003f"
+        },
+        {
+          "offset": 64,
+          "hex": "0000803f"
+        },
+        {
+          "offset": 128,
+          "hex": "0000803e0000803e0000003f0000003ecdcccc3d"
+        },
+        {
+          "offset": 192,
+          "hex": "cdcc4c3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:192",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0000003f"
+        },
+        {
+          "offset": 192,
+          "hex": "cdcc4c3e"
+        }
+      ]
+    },
+    {
+      "name": "kick_ducks_pad",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f000000bfcdcc4c3f9a99193f000080bfcdcccc3e"
+        },
+        {
+          "offset": 64,
+          "hex": "cdcc4c3d6666663f000080bfcdcccc3ecdcc4c3d0ad7a33c"
+        },
+        {
+          "offset": 128,
+          "hex": "0000803e0000803e0000003f0000003ecdcccc3d"
+        },
+        {
+          "offset": 192,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:192",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0000803fa6c8a7bef76ccf3e144ca03ec7b40ebf15a6753e"
+        },
+        {
+          "offset": 192,
+          "hex": "d73f093f"
+        }
+      ]
+    },
+    {
+      "name": "rejects_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:192",
+            "i32:4097"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

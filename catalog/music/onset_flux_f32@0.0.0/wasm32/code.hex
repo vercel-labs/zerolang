@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; 1 func: type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001d: 07 1b                                                                ; export section
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 0e 6f 6e 73 65 74 5f 66 6c 75 78 5f 66 33 32 00 00                   ; export "onset_flux_f32" func 0
+003a: 0a a5 01                                                             ; code section
+003d: 01                                                                   ; 1 body
+003e: a2 01                                                                ; body size
+0040: 02 03 7f 03 7d                                                       ; 3 i32 locals (4=k,5=pc,6=pp) + 3 f32 locals (7=flux,8=c,9=diff)
+0045: 02 40                                                                ; block $fail
+0047: 20 02 41 80 10 4b 0d 00                                              ; bins > 2048
+004f: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 0d 00                         ; cur OOB
+005e: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 0d 00                         ; prev OOB
+006d: 20 03 41 fc ff 03 4b 0d 00                                           ; out_flux OOB
+0076: 02 40                                                                ; block $done
+0078: 03 40                                                                ; loop $lp
+007a: 20 04 20 02 4f 0d 01                                                 ; k >= bins -> break
+0081: 20 00 20 04 41 02 74 6a 22 05 41 fc ff 03 4b 0d 02                   ; pc = cur + k*4
+0092: 20 01 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 0d 02                   ; pp = prev + k*4
+00a3: 20 05 2a 00 00 22 08 20 06 2a 00 00 93 22 09 43 00 00 00 00 5e 04 40 ; c=cur[k]; diff=c-prev[k]; if diff > 0
+00ba: 20 07 20 09 92 21 07 0b                                              ; flux += diff; end if
+00c2: 20 06 20 08 38 00 00                                                 ; prev[k] = c
+00c9: 20 04 41 01 6a 21 04 0c 00                                           ; k++; br $lp
+00d2: 0b 0b                                                                ; end loop, end block
+00d4: 20 03 20 07 38 00 00                                                 ; out_flux[0] = flux
+00db: 20 02 0f                                                             ; return bins
+00de: 0b                                                                   ; end $fail
+00df: 41 7f                                                                ; -1
+00e1: 0b                                                                   ; end

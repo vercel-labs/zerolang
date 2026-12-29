@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "four_samples_tpdf_dither",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "000000000000003f000000bf0000c03f",
+        "rng_state": "78563412"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 16 },
+        "count": 4,
+        "rng_state": { "buffer": "rng_state", "offset": 0, "len": 4 }
+      },
+      "returns": { "processed": 4 },
+      "post": {
+        "dst": "0000ff3f01c0ff7f",
+        "rng_state": "2085d0f2"
+      }
+    },
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "aaaa",
+        "src": "00000000",
+        "rng_state": "78563412"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "count": 0,
+        "rng_state": { "buffer": "rng_state", "offset": 0, "len": 4 }
+      },
+      "returns": { "processed": 0 },
+      "post": { "dst": "aaaa", "rng_state": "78563412" }
+    }
+  ]
+}

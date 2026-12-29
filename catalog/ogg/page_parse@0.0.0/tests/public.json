@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_bos_page_hello",
+      "buffers": {
+        "buf": "4f676753000200000000000000004433221100000000b86315cd010568656c6c6f",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 33 },
+        "len": 33,
+        "out": { "buffer": "out", "offset": 0, "len": 32 }
+      },
+      "returns": { "page_bytes": 33 },
+      "post": { "out": "020000004433221100000000010000001c000000050000000000000000000000" }
+    },
+    {
+      "name": "valid_eos_two_segments",
+      "buffers": {
+        "buf": "4f676753000402000100000000000403020107000000462b47050202030102030405",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 34 },
+        "len": 34,
+        "out": { "buffer": "out", "offset": 0, "len": 32 }
+      },
+      "returns": { "page_bytes": 34 },
+      "post": { "out": "040000000403020107000000020000001d000000050000000200010000000000" }
+    },
+    {
+      "name": "bad_crc32",
+      "buffers": {
+        "buf": "4f676753000200000000000000004433221100000000b96315cd010568656c6c6f",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 33 },
+        "len": 33,
+        "out": { "buffer": "out", "offset": 0, "len": 32 }
+      },
+      "returns": { "page_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_body",
+      "buffers": {
+        "buf": "4f676753000200000000000000004433221100000000b86315cd010568656c6c",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 32 },
+        "len": 32,
+        "out": { "buffer": "out", "offset": 0, "len": 32 }
+      },
+      "returns": { "page_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_version_1",
+      "buffers": {
+        "buf": "4f676753010200000000000000004433221100000000b86315cd010568656c6c6f",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 33 },
+        "len": 33,
+        "out": { "buffer": "out", "offset": 0, "len": 32 }
+      },
+      "returns": { "page_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

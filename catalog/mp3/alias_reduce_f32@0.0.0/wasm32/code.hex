@@ -1,0 +1,50 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; 1 func: type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001d: 07 1d                                                                ; export section
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 10 61 6c 69 61 73 5f 72 65 64 75 63 65 5f 66 33 32 00 00             ; export "alias_reduce_f32" func 0
+003c: 0a 92 02                                                             ; code section
+003f: 01                                                                   ; 1 body
+0040: 8f 02                                                                ; body size
+0042: 02 07 7f 04 7d                                                       ; 7 i32 (4=cnt, 5=b, 6=lim, 7=i, 8=pu, 9=pd, 10=pc) + 4 f32 (11=bu, 12=bd, 13=cs, 14=ca)
+0047: 02 40                                                                ; block $fail
+0049: 20 01 41 12 49 20 01 41 c0 04 4b 72 0d 00                            ; total_lines < 18 || > 576
+0057: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                         ; xr OOB
+0066: 20 02 41 e0 ff 03 4b 0d 00                                           ; cs OOB (32B)
+006f: 20 03 41 e0 ff 03 4b 0d 00                                           ; ca OOB (32B)
+0078: 41 12 21 05                                                          ; b = 18
+007c: 20 01 41 08 6b 21 06                                                 ; lim = total_lines - 8
+0083: 02 40                                                                ; block $outer_done
+0085: 03 40                                                                ; loop $outer
+0087: 20 04 41 20 4f 0d 01                                                 ; cnt >= 32 -> break
+008e: 20 05 20 06 4b 0d 01                                                 ; b >u lim -> break
+0095: 41 00 21 07                                                          ; i = 0
+0099: 02 40                                                                ; block $inner_done
+009b: 03 40                                                                ; loop $inner
+009d: 20 07 41 08 4f 0d 01                                                 ; i >= 8 -> break
+00a4: 20 00 20 05 41 01 6b 20 07 6b 41 02 74 6a 22 08 41 fc ff 03 4b 0d 04 ; pu = xr+(b-1-i)*4
+00bb: 20 00 20 05 20 07 6a 41 02 74 6a 22 09 41 fc ff 03 4b 0d 04          ; pd = xr+(b+i)*4
+00cf: 20 08 2a 00 00 21 0b                                                 ; bu = xr[b-1-i]
+00d6: 20 09 2a 00 00 21 0c                                                 ; bd = xr[b+i]
+00dd: 20 02 20 07 41 02 74 6a 22 0a 41 fc ff 03 4b 0d 04                   ; pc = cs+i*4
+00ee: 20 0a 2a 00 00 21 0d                                                 ; cs_i
+00f5: 20 03 20 07 41 02 74 6a 22 0a 41 fc ff 03 4b 0d 04                   ; pc = ca+i*4
+0106: 20 0a 2a 00 00 21 0e                                                 ; ca_i
+010d: 20 08 20 0b 20 0d 94 20 0c 20 0e 94 93 38 00 00                      ; xr[b-1-i] = bu*cs - bd*ca
+011d: 20 09 20 0c 20 0d 94 20 0b 20 0e 94 92 38 00 00                      ; xr[b+i] = bd*cs + bu*ca
+012d: 20 07 41 01 6a 21 07 0c 00                                           ; i++; br $inner
+0136: 0b 0b                                                                ; end inner, end inner_done
+0138: 20 04 41 01 6a 21 04                                                 ; cnt++
+013f: 20 05 41 12 6a 21 05 0c 00                                           ; b += 18; br $outer
+0148: 0b 0b                                                                ; end outer, end outer_done
+014a: 20 04 0f                                                             ; return cnt
+014d: 0b                                                                   ; end $fail
+014e: 41 7f                                                                ; -1
+0150: 0b                                                                   ; end

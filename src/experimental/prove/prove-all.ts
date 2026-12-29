@@ -109,7 +109,6 @@ export type ProveAllStartEvent = {
   no_cache: boolean;
   total: number;
   waves: string[][];
-  experimental: "prove";
 };
 
 export type ProveAllTargetResultEvent = {
@@ -127,7 +126,6 @@ export type ProveAllTargetResultEvent = {
   solved_query_set_sha256: string | null;
   failed_dependencies?: string[];
   message?: string;
-  experimental: "prove";
 };
 
 export type ProveAllSummaryEvent = {
@@ -145,7 +143,6 @@ export type ProveAllSummaryEvent = {
   skipped: number;
   cache_hits: number;
   wall_ms: number;
-  experimental: "prove";
 };
 
 export type ProveAllErrorEvent = {
@@ -155,7 +152,6 @@ export type ProveAllErrorEvent = {
   code: string;
   message: string;
   cycle_ids?: string[];
-  experimental: "prove";
 };
 
 export type ProveAllStreamEvent =
@@ -173,8 +169,7 @@ export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
       `,"jobs":${String(ev.jobs)}` +
       `,"no_cache":${ev.no_cache ? "true" : "false"}` +
       `,"total":${String(ev.total)}` +
-      `,"waves":${JSON.stringify(ev.waves)}` +
-      `,"experimental":"prove"}`
+      `,"waves":${JSON.stringify(ev.waves)}}`
     );
   }
   if (ev.event === "target_result") {
@@ -197,7 +192,7 @@ export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
     if (ev.message !== undefined) {
       out += `,"message":${JSON.stringify(ev.message)}`;
     }
-    out += `,"experimental":"prove"}`;
+    out += `}`;
     return out;
   }
   if (ev.event === "summary") {
@@ -215,8 +210,7 @@ export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
       `,"failed":${String(ev.failed)}` +
       `,"skipped":${String(ev.skipped)}` +
       `,"cache_hits":${String(ev.cache_hits)}` +
-      `,"wall_ms":${String(ev.wall_ms)}` +
-      `,"experimental":"prove"}`
+      `,"wall_ms":${String(ev.wall_ms)}}`
     );
   }
   let out =
@@ -228,7 +222,7 @@ export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
   if (ev.cycle_ids !== undefined) {
     out += `,"cycle_ids":${JSON.stringify(ev.cycle_ids)}`;
   }
-  out += `,"experimental":"prove"}`;
+  out += `}`;
   return out;
 }
 
@@ -1378,7 +1372,6 @@ function outcomeToStreamEvent(out: ProveAllTargetOutcome): ProveAllTargetResultE
     ms: out.ms,
     vc_set_sha256: out.vc_set_sha256,
     solved_query_set_sha256: out.solved_query_set_sha256,
-    experimental: "prove",
   };
   if (out.failed_dependencies !== undefined) ev.failed_dependencies = out.failed_dependencies;
   if (out.message !== undefined) ev.message = out.message;
@@ -1414,7 +1407,6 @@ export async function executeProveAllDag(
       no_cache: shared.noCache,
       total: dag.orderedIds.length,
       waves: dag.waves,
-      experimental: "prove",
     });
   }
 
@@ -1590,7 +1582,6 @@ export async function executeProveAllDag(
       skipped: report.skipped,
       cache_hits: report.cache_hits,
       wall_ms: report.wall_ms,
-      experimental: "prove",
     });
   }
   return report;

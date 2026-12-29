@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "half_wave_rectified_four_bins",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000803f000020400000003f00008040" },
+        { "offset": 64, "hex": "0000003f000040400000003f0000803f" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:128"], "expected": "i32:4" }],
+      "mem_checks": [
+        { "offset": 64, "hex": "0000803f000020400000003f00008040" },
+        { "offset": 128, "hex": "00006040" }
+      ]
+    },
+    {
+      "name": "all_decreasing_zero_flux",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000003f0000803f" },
+        { "offset": 64, "hex": "0000803f00000040" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:128"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 128, "hex": "00000000" }]
+    },
+    {
+      "name": "too_many_bins_fails_closed",
+      "mem_writes": [{ "offset": 128, "hex": "aaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2049", "i32:128"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 128, "hex": "aaaaaaaa" }]
+    }
+  ]
+}

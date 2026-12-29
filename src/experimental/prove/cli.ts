@@ -4643,9 +4643,31 @@ export function runProveReadOnly(
   return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage, true, relaxedDivergence);
 }
 
+const SMT_ONLY_DEPRECATION_WARNING =
+  "warning: --smt-only is deprecated and produces unsealed receipts. Use a static verifier profile instead.\n";
+
+function attachSmtOnlyDeprecation(args: readonly string[], res: ExperimentalResult): ExperimentalResult {
+  let hasSmtOnly = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--smt-only") {
+      hasSmtOnly = true;
+      break;
+    }
+  }
+  if (!hasSmtOnly) return res;
+  if (res.error.indexOf(SMT_ONLY_DEPRECATION_WARNING) >= 0) return res;
+  return {
+    status: res.status,
+    report: res.report,
+    json: res.json,
+    text: res.text,
+    error: SMT_ONLY_DEPRECATION_WARNING + res.error,
+  };
+}
+
 function runProve(args: readonly string[]): ExperimentalResult {
   const prep = prepareProve(args);
-  if (prep.kind === "done") return prep.result;
+  if (prep.kind === "done") return attachSmtOnlyDeprecation(args, prep.result);
   const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = solveVcBatchWithEvidence({
     solver: prep.plan.primary,
@@ -4689,12 +4711,15 @@ function runProve(args: readonly string[]): ExperimentalResult {
           rlimit: prep.rlimit,
         })
       : prep.pathCoverage;
-  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence);
+  return attachSmtOnlyDeprecation(
+    args,
+    formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence),
+  );
 }
 
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
   const prep = prepareProve(args);
-  if (prep.kind === "done") return prep.result;
+  if (prep.kind === "done") return attachSmtOnlyDeprecation(args, prep.result);
   const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
   const batch = await solveVcBatchWithEvidenceAsync({
     solver: prep.plan.primary,
@@ -4745,7 +4770,10 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
           usePersistentZ3: prep.usePersistentZ3,
         })
       : prep.pathCoverage;
-  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence);
+  return attachSmtOnlyDeprecation(
+    args,
+    formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage, false, relaxedDivergence),
+  );
 }
 
 function prepareProveAll(
@@ -4841,8 +4869,8 @@ function prepareProveAll(
   const ndjsonRefusal = (code: string, message: string, cycleIds?: string[]): ExperimentalResult => {
     const ev: ProveAllStreamEvent =
       cycleIds !== undefined
-        ? { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message, cycle_ids: cycleIds, experimental: "prove" }
-        : { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message, experimental: "prove" };
+        ? { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message, cycle_ids: cycleIds }
+        : { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message };
     return { status: EXIT_REFUSED, report: null, json: null, text: formatProveAllEventJson(ev), error: "" };
   };
 
@@ -5136,6 +5164,47 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     expectedStatementId,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
+}
+
+function finishPromotedResult(result: ExperimentalResult): { status: number; stdout: string; stderr: string } {
+  let stdout = "";
+  if (result.report !== null) {
+    stdout = JSON.stringify(result.report) + "\n";
+  } else if (result.json !== undefined && result.json !== null) {
+    stdout = result.json.endsWith("\n") ? result.json : result.json + "\n";
+  } else if (result.text !== null) {
+    stdout = result.text.endsWith("\n") ? result.text : result.text + "\n";
+  }
+  const stderr = result.error.length > 0 ? (result.error.endsWith("\n") ? result.error : result.error + "\n") : "";
+  return { status: result.status, stdout, stderr };
+}
+
+/**
+ * Main-CLI dispatcher for the graduated proof commands (`prove`, `prove-all`, `spec-check`,
+ * `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`). Emits plain JSON
+ * reports without stamping `"experimental": "prove"`.
+ */
+export async function runPromotedProveCommand(
+  command: string,
+  rest: readonly string[],
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  const res =
+    command === "prove"
+      ? await runProveAsync(rest)
+      : command === "prove-all"
+        ? await runProveAllAsync(rest)
+        : command === "spec-check"
+          ? runSpecCheck(rest)
+          : command === "spec-fmt"
+            ? runSpecFmt(rest)
+            : command === "spec-parse"
+              ? runSpecParse(rest)
+              : command === "spec-eval"
+                ? runSpecEval(rest)
+                : command === "scaffold"
+                  ? runScaffold(rest)
+                  : runVerifyReceipt(rest);
+  return finishPromotedResult(res);
 }
 
 export const PROVE_FEATURE: ExperimentalFeature = {
