@@ -56,7 +56,7 @@ export type CatalogCutoverGap = {
     | "dead-runtime-guard-and-struct-ptr"
     | "2d-nested-event-loop"
     | "high-zero-nibble-scan"
-    | "multi-length-span";
+    | "multi-region-dynamic-span";
   reason: string;
 };
 
@@ -76,85 +76,85 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
   {
     id: "audio-arm64/binaural_hrtf_itd_ild_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/binaural_hrtf_itd_ild_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/chorus_flanger_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/chorus_flanger_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/delay_line_fb_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/delay_line_fb_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/doppler_delay_shift_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/doppler_delay_shift_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/granular_grain_add_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and src_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/granular_grain_add_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and src_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/reverb_allpass_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/reverb_allpass_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio-arm64/reverb_comb_lp_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "audio/reverb_comb_lp_f32",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "multi-length-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
@@ -270,6 +270,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
+  },
+  {
+    id: "tex/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
   },
 ];
 

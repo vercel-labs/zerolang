@@ -1,0 +1,64 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 1e                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 11 6f 62 6a 5f 6c 69 6e 65 5f 63 6c 61 73 73 69 66 79 00 00                ; export "obj_line_classify" func 0
+003b: 0a 8b 04                                                                   ; code section (fix-sizes)
+003e: 01                                                                         ; 1 body
+003f: 88 04                                                                      ; body size (fix-sizes)
+0041: 02 03 7f 02 7e                                                             ; locals: i32(2=i,3=b,4=p), i64(5=key,6=sh)
+0046: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                        ; if len >u 4096 return -1
+0052: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                            ; if buf >u 65536 - len return -1
+0062: 02 40                                                                      ; block $ws_done
+0064: 03 40                                                                      ; loop $ws
+0066: 20 02 20 01 4f 0d 01                                                       ; if i >=u len break $ws_done
+006d: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = buf + i; guard p < 65536
+007f: 20 04 2d 00 00 22 03                                                       ; b = mem[p]
+0086: 41 20 47 20 03 41 09 47 71 0d 01                                           ; if b != ' ' && b != '\t' break $ws_done
+0091: 20 02 41 01 6a 21 02                                                       ; i += 1
+0098: 0c 00                                                                      ; br $ws
+009a: 0b 0b                                                                      ; end loop, block
+009c: 20 02 20 01 4f 04 40 41 00 0f 0b                                           ; if i >=u len return 0
+00a7: 20 03 41 0a 46 20 03 41 0d 46 72 20 03 41 23 46 72 04 40 41 00 0f 0b       ; if b in {\n,\r,#} return 0
+00be: 02 40                                                                      ; block $tok_done
+00c0: 03 40                                                                      ; loop $tok
+00c2: 20 02 20 01 4f 0d 01                                                       ; if i >=u len break $tok_done
+00c9: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = buf + i; guard p < 65536
+00db: 20 04 2d 00 00 21 03                                                       ; b = mem[p]
+00e2: 20 03 41 20 46 20 03 41 09 46 72 20 03 41 0a 46 72 20 03 41 0d 46 72 0d 01 ; if ws break $tok_done
+00fb: 20 03 45 04 40 41 7f 0f 0b                                                 ; if b == 0 return -1
+0104: 20 06 42 c0 00 5a 04 40 41 7f 0f 0b                                        ; if sh >=u 64 return -1
+0110: 20 05 20 03 ad 20 06 86 84 21 05                                           ; key |= (i64.extend_i32_u(b) << sh)
+011b: 20 06 42 08 7c 21 06                                                       ; sh += 8
+0122: 20 02 41 01 6a 21 02                                                       ; i += 1
+0129: 0c 00                                                                      ; br $tok
+012b: 0b 0b                                                                      ; end loop, block
+012d: 20 05 42 f6 00 51 04 40 41 01 0f 0b                                        ; "v" -> 1
+0139: 20 05 42 f6 e8 01 51 04 40 41 02 0f 0b                                     ; "vt" (0x7476) -> 2
+0146: 20 05 42 f6 dc 01 51 04 40 41 03 0f 0b                                     ; "vn" (0x6e76) -> 3
+0153: 20 05 42 e6 00 51 04 40 41 04 0f 0b                                        ; "f" -> 4
+015f: 20 05 42 ef 00 51 04 40 41 05 0f 0b                                        ; "o" -> 5
+016b: 20 05 42 e7 00 51 04 40 41 06 0f 0b                                        ; "g" -> 6
+0177: 20 05 42 f3 00 51 04 40 41 07 0f 0b                                        ; "s" -> 7
+0183: 20 05 42 ed e8 b1 e3 96 cd 18 51 04 40 41 08 0f 0b                         ; "mtllib" (0x62696c6c746d) -> 8
+0194: 20 05 42 f5 e6 95 eb c6 8e 1b 51 04 40 41 09 0f 0b                         ; "usemtl" (0x6c746d657375) -> 9
+01a5: 20 05 42 ee ca dd eb c6 8e 1b 51 04 40 41 0a 0f 0b                         ; "newmtl" (0x6c746d77656e) -> 10
+01b6: 20 05 42 cb c2 01 51 04 40 41 0b 0f 0b                                     ; "Ka" (0x614b) -> 11
+01c3: 20 05 42 cb c8 01 51 04 40 41 0c 0f 0b                                     ; "Kd" (0x644b) -> 12
+01d0: 20 05 42 cb e6 01 51 04 40 41 0d 0f 0b                                     ; "Ks" (0x734b) -> 13
+01dd: 20 05 42 cb ca 01 51 04 40 41 0e 0f 0b                                     ; "Ke" (0x654b) -> 14
+01ea: 20 05 42 ce e6 01 51 04 40 41 0f 0f 0b                                     ; "Ns" (0x734e) -> 15
+01f7: 20 05 42 e4 00 51 04 40 41 10 0f 0b                                        ; "d" -> 16
+0203: 20 05 42 d4 e4 01 51 04 40 41 11 0f 0b                                     ; "Tr" (0x7254) -> 17
+0210: 20 05 42 e9 d8 b1 ab d7 0d 51 04 40 41 12 0f 0b                            ; "illum" (0x6d756c6c69) -> 18
+0220: 20 05 42 ed c2 c1 fb b5 89 19 51 04 40 41 13 0f 0b                         ; "map_Kd" (0x644b5f70616d) -> 19
+0231: 20 05 42 ed c2 c1 fb a5 a8 dd b6 f0 00 51 04 40 41 14 0f 0b                ; "map_Bump" (0x706d75425f70616d) -> 20
+0245: 41 7f 0f                                                                   ; return -1
+0248: 0b                                                                         ; end

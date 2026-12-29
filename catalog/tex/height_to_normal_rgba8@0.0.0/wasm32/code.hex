@@ -1,0 +1,76 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 0b                                                                                                    ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                                         ; (i32 x 6) -> i32
+0015: 03 02                                                                                                    ; function section
+0017: 01 00                                                                                                    ; 1 func: type 0
+0019: 05 04                                                                                                    ; memory section
+001b: 01 01 01 01                                                                                              ; 1 mem: min=1 max=1
+001f: 07 23                                                                                                    ; export section (1+9+1+22+2=35=0x23)
+0021: 02                                                                                                       ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+002b: 16 68 65 69 67 68 74 5f 74 6f 5f 6e 6f 72 6d 61 6c 5f 72 67 62 61 38 00 00                               ; "height_to_normal_rgba8"
+0044: 0a e0 05                                                                                                 ; code section (fix-sizes)
+0047: 01                                                                                                       ; 1 body
+0048: dd 05                                                                                                    ; body size (fix-sizes)
+; params: 0=dst, 1=dst_cap, 2=src, 3=src_len, 4=wh, 5=strength_q8
+; locals: 6=W, 7=H, 8=npix, 9=k, 10=ox, 11=oy, 12=hL, 13=hR, 14=hU, 15=hD, 16=hC,
+; 17=gx, 18=gy, 19=sx, 20=sy, 21=n, 22=res, 23=bit, 24=t, 25=step, 26=p
+004a: 01 15 7f                                                                                                 ; 21 i32 locals (6..26)
+004d: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                                                      ; if dst_cap >u 4096 return -1
+0059: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                                      ; if src_len >u 4096 return -1
+0065: 20 05 41 80 20 4b 04 40 41 7f 0f 0b                                                                      ; if strength_q8 >u 4096 return -1
+0071: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b 20 00 41 ff ff 03 71 21 00 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b ; dst<=61440 as int
+0094: 20 02 41 80 e0 03 4b 04 40 41 7f 0f 0b                                                                   ; if src >u 61440 return -1
+00a1: 20 04 41 ff ff 03 71 22 06 45 20 06 41 c0 00 4b 72 04 40 41 7f 0f 0b                                     ; W = wh&0xffff; 1..64
+00b8: 20 04 41 10 76 41 ff ff 03 71 22 07 45 20 07 41 c0 00 4b 72 04 40 41 7f 0f 0b                            ; H = (wh>>>16)&0xffff; 1..64
+00d2: 20 06 20 07 6c 22 08 41 80 08 4b 04 40 41 7f 0f 0b                                                       ; npix = W*H; if npix >u 1024 return -1
+00e3: 20 08 20 03 4b 04 40 41 7f 0f 0b                                                                         ; if npix >u src_len return -1
+00ee: 20 08 41 02 74 20 01 4b 04 40 41 7f 0f 0b                                                                ; if npix*4 >u dst_cap return -1
+; Loop k = 0..npix-1:
+00fc: 02 40 03 40                                                                                              ; block $done; loop $lp
+0100: 20 09 20 08 4f 0d 01                                                                                     ; if k >=u npix break
+0107: 20 09 41 80 08 4f 0d 01                                                                                  ; if k >=u 1024 break
+; Load hL = src[oy*W + (ox>0?ox-1:0)]:
+010f: 20 02 20 0b 20 06 6c 20 0a 45 04 7f 41 00 05 20 0a 41 01 6b 0b 6a 6a 22 1a 41 ff ff 03 4b 04 40 41 7f 0f 0b 20 1a 2d 00 00 21 0c
+; Load hR = src[oy*W + (ox+1<W?ox+1:ox)]:
+013a: 20 02 20 0b 20 06 6c 20 0a 41 01 6a 20 06 49 04 7f 20 0a 41 01 6a 05 20 0a 0b 6a 6a 22 1a 41 ff ff 03 4b 04 40 41 7f 0f 0b 20 1a 2d 00 00 21 0d
+; Load hU = src[(oy>0?oy-1:0)*W + ox]:
+016a: 20 02 20 0b 45 04 7f 41 00 05 20 0b 41 01 6b 0b 20 06 6c 20 0a 6a 6a 22 1a 41 ff ff 03 4b 04 40 41 7f 0f 0b 20 1a 2d 00 00 21 0e
+; Load hD = src[(oy+1<H?oy+1:oy)*W + ox]:
+0195: 20 02 20 0b 41 01 6a 20 07 49 04 7f 20 0b 41 01 6a 05 20 0b 0b 20 06 6c 20 0a 6a 6a 22 1a 41 ff ff 03 4b 04 40 41 7f 0f 0b 20 1a 2d 00 00 21 0f
+; Load hC = src[k]:
+01c5: 20 02 20 09 6a 22 1a 41 ff ff 03 4b 04 40 41 7f 0f 0b 20 1a 2d 00 00 21 10
+; sx, gx = abs(hL - hR) * strength_q8 >> 8:
+01de: 20 0c 20 0d 49 22 13 04 7f 20 0d 20 0c 6b 05 20 0c 20 0d 6b 0b 20 05 6c 41 08 76 21 11
+; sy, gy = abs(hU - hD) * strength_q8 >> 8:
+01fb: 20 0e 20 0f 49 22 14 04 7f 20 0f 20 0e 6b 05 20 0e 20 0f 6b 0b 20 05 6c 41 08 76 21 12
+; n = gx*gx + gy*gy + 65536 (0x10000 = SLEB128 80 80 04):
+0218: 20 11 20 11 6c 20 12 20 12 6c 6a 41 80 80 04 6a 21 15
+; 13-step binary restoring isqrt (bit starts at 1<<24 = 0x1000000 = SLEB128 80 80 80 08):
+022a: 41 00 21 16 41 80 80 80 08 21 17 41 00 21 19
+0239: 02 40 03 40
+023d: 20 19 41 0d 4f 0d 01                                                                                     ; if step >=u 13 break
+0244: 20 16 20 17 6a 21 18                                                                                     ; t = res + bit
+024b: 20 16 41 01 76 21 16                                                                                     ; res >>= 1
+0252: 20 15 20 18 4f 04 40 20 15 20 18 6b 21 15 20 16 20 17 6a 21 16 0b                                        ; if n>=t: n-=t; res+=bit
+0268: 20 17 41 02 76 21 17                                                                                     ; bit >>= 2
+026f: 20 19 41 01 6a 21 19 0c 00 0b 0b                                                                         ; step++; br; end
+; len is local 22 (>= 256, non-zero! Guard just in case for verifier div-by-zero check):
+027a: 20 16 45 04 40 41 01 21 16 0b                                                                            ; if len == 0 len = 1
+; nr = sx ? (128 - gx*127/len) : (128 + gx*127/len) -> local 17:
+0284: 20 11 41 ff 00 6c 20 16 6e 21 18                                                                         ; mx = (gx*127)/len
+028f: 20 13 04 7f 41 80 01 20 18 6b 05 41 80 01 20 18 6a 0b 21 11                                              ; nr
+; ng = sy ? (128 - gy*127/len) : (128 + gy*127/len) -> local 18:
+02a3: 20 12 41 ff 00 6c 20 16 6e 21 18                                                                         ; my = (gy*127)/len
+02ae: 20 14 04 7f 41 80 01 20 18 6b 05 41 80 01 20 18 6a 0b 21 12                                              ; ng
+; nb = 128 + (32512 / len) (32512 = 0x7f00 = SLEB128 80 fe 01) -> local 19:
+02c2: 41 80 01 41 80 fe 01 20 16 6e 6a 21 13                                                                   ; nb
+; Pack RGBA8 and store to dst[k*4]:
+02cf: 20 00 20 09 41 02 74 6a 22 1a 41 fc ff 03 4b 04 40 41 7f 0f 0b                                           ; p = dst + k*4 <= 65532
+02e4: 20 1a 20 11 20 12 41 08 74 72 20 13 41 10 74 72 20 10 41 18 74 72 36 00 00                               ; store
+; Advance ox, oy, k:
+02fd: 20 0a 41 01 6a 22 0a 20 06 4f 04 40 41 00 21 0a 20 0b 41 01 6a 21 0b 0b                                  ; if ++ox >= W { ox=0; oy++ }
+0315: 20 09 41 01 6a 21 09 0c 00 0b 0b                                                                         ; k++; br $lp; end
+0320: 20 08 41 02 74 0f                                                                                        ; return npix * 4
+0326: 0b                                                                                                       ; end

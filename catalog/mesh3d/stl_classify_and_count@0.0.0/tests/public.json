@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "binary_12_triangles",
+      "buffers": {
+        "buf": "62696e6172792073746c206d65736800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 84
+        },
+        "buf_len": 84,
+        "file_len": 684
+      },
+      "returns": {
+        "kind_or_count": 12
+      }
+    },
+    {
+      "name": "binary_starting_with_solid_size_match",
+      "buffers": {
+        "buf": "736f6c69642062696e617279206375626500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 84
+        },
+        "buf_len": 84,
+        "file_len": 184
+      },
+      "returns": {
+        "kind_or_count": 2
+      }
+    },
+    {
+      "name": "ascii_solid_header",
+      "buffers": {
+        "buf": "736f6c696420637562650a20206661636574206e6f726d616c2030203020310a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "buf_len": 32,
+        "file_len": 32
+      },
+      "returns": {
+        "kind_or_count": -2
+      }
+    },
+    {
+      "name": "reject_binary_length_mismatch",
+      "buffers": {
+        "buf": "62696e6172792073746c206d657368000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 84
+        },
+        "buf_len": 84,
+        "file_len": 335
+      },
+      "returns": {
+        "kind_or_count": -1
+      }
+    },
+    {
+      "name": "reject_empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "buf_len": 0,
+        "file_len": 0
+      },
+      "returns": {
+        "kind_or_count": -1
+      }
+    }
+  ]
+}
