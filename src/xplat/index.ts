@@ -577,3 +577,36 @@ export {
   type PackLinuxArm64PortableSuccess,
   type VerifyLinuxArm64PortableResult,
 } from "./pack-linux-arm64.ts";
+export {
+  DARWIN_X64_DISABLED_TRAMPOLINE_HEX,
+  DARWIN_X64_ENABLED_TRAMPOLINES_HEX,
+  DARWIN_X64_LAYOUT,
+  DARWIN_X64_MAX_THUNK_BYTES,
+  DARWIN_X64_MAX_TOTAL_SHIM_BYTES,
+  DARWIN_X64_SHIM_CHUNKS,
+  buildDarwinX64Trampolines,
+  darwinX64SlotThunkVa,
+  measureDarwinX64ShimStats,
+  parseDarwinX64ShimChunkBytes,
+  type DarwinX64ShimChunk,
+  type DarwinX64ShimStats,
+} from "./darwin-x64-shim.ts";
+export {
+  DARWIN_X64_MACH_TRAP_NAMES,
+  verifyDarwinX64AbiSeam,
+  type DarwinX64AbiSeamChunkReport,
+  type VerifyDarwinX64AbiSeamFailure,
+  type VerifyDarwinX64AbiSeamResult,
+  type VerifyDarwinX64AbiSeamSuccess,
+} from "./darwin-x64-abi-seam.ts";
+export {
+  buildDarwinX64CodeSignature,
+  packDarwinX64PortableMachO,
+  verifyDarwinX64MachORederivation,
+  type DarwinX64RederivationResult,
+  type PackDarwinX64Failure,
+  type PackDarwinX64Options,
+  type PackDarwinX64Result,
+  type PackDarwinX64Success,
+} from "./pack-darwin-x64.ts";
+export { runDarwinX64PortableNative } from "./run-darwin.ts";
