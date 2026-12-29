@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "rtp-arm64/ebml_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:3599b518c4b230c6cd1e075b1e0c84a3d098a9b4ed8bf82e2f10e312500ea83a",
+    "contract.json": "sha256:dadf8c354c57355f64b4b9e7067c16c043c5968d2addfb6c8fd2260cda3b5f5a",
+    "intent.md": "sha256:0b116a1f8aba8e3f5e80dab8c277474efcbc9cb96912de4e4ab09182e47e9066",
+    "src/aarch64/ebml_has_magic.hex": "sha256:2eb266da32d6372f7b441a2d76229fed13fe138e56a0d315762c29826ad68aab",
+    "tests/public.json": "sha256:66fc7424ff45e747f28d621413f6f9f6b37656f265b5ace9f221d883855f953a"
+  },
+  "bundle_digest": "sha256:6c6355857a75091a9d7dd65ed2def730ae8792a6ffd1e2428105cc62eadf78ec",
+  "tests_digest": "sha256:8609bd1bb2cffb13f9e6e1ffe1c23a47d27612b26532a6e19c3037ea9bfa8598"
+}

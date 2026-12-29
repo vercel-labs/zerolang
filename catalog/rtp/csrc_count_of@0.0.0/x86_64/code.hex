@@ -1,0 +1,5 @@
+; rtp/csrc_count_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 4-bit RFC 3550 §5.1 RTP CSRC count (b0 & 0x0f, 0..15)
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 0f ; and eax, 0x0f
+0005: c3       ; ret
