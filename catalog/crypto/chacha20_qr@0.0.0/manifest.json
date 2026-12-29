@@ -1,0 +1,256 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "crypto",
+  "name": "chacha20_qr",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "crypto/chacha20_qr",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "crypto/chacha20_qr",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c6d34d72a60e6c66e7d36eb358d7486af9b5471c68928eb15b1afe1ed5e431ab",
+        "code_bytes": 68,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "ok",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "flags"
+          ],
+          "preserves": [
+            "rdi",
+            "rsi",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "writes_only_declared_params": true,
+          "disjoint_pairs": []
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
+        "spec.json": "sha256:81a2c01befa9074b9014fc4e31c2144a71271b77a0f99a550e9d24f548abe695",
+        "tests/public.json": "sha256:ff65f1e94f4d7620b01878c4d59b0e4e0bf05736ff640ceef397bef59f3046ac",
+        "x86_64/code.hex": "sha256:ca0e865d1655d89aaf2f6afa851ca11b341ae61d8dab9e151c34aa978e7bd255",
+        "x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca"
+      },
+      "bundle_digest": "sha256:ec86e7d053b337f80ffac5d5e1e563a51183205396e34ce8784cf2c802880a05",
+      "tests_digest": "sha256:d8ae6208cc772134c9a0fdd0643ef299964b64b3e280d89bea9a2dbca676bda3"
+    },
+    "arm64": {
+      "id": "crypto-arm64/chacha20_qr",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "crypto-arm64/chacha20_qr",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e077c3bf4c3fd6bb898b790690f68ec1d0267ea68e781798200fe6f4850e08d4",
+        "code_bytes": 108,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "ok",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "flags"
+          ],
+          "preserves": [
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "writes_only_declared_params": true,
+          "disjoint_pairs": []
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:4a3b2f3c09684ee6cf41e7fe196c47cd1617c085ded5e087bebc164b8ca4a9a8",
+        "arm64/proof.json": "sha256:e3a39b1d888a8bdcb5a7246d6089125a9d4933508ed0a10254ea881836006b6f",
+        "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
+        "spec.json": "sha256:81a2c01befa9074b9014fc4e31c2144a71271b77a0f99a550e9d24f548abe695",
+        "tests/public.json": "sha256:ff65f1e94f4d7620b01878c4d59b0e4e0bf05736ff640ceef397bef59f3046ac"
+      },
+      "bundle_digest": "sha256:8b203840e1dfdf55e8884646d59ab0f667cd231b68477e9bd1e34c6a236da8cc",
+      "tests_digest": "sha256:d8ae6208cc772134c9a0fdd0643ef299964b64b3e280d89bea9a2dbca676bda3"
+    },
+    "wasm32": {
+      "id": "crypto-wasm/chacha20_qr",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "crypto-wasm/chacha20_qr",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:32c029c16298a9b4f2b66e3bef7a449bd20c022556d72d3815aef3562751dbbc",
+        "code_bytes": 202,
+        "export": "chacha20_qr",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "state",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ok",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
+        "wasm32/code.hex": "sha256:e07b00e166e28aa60dbe9b8664172ee15c62f3d175395231733f7658ab598308",
+        "wasm32/tests/public.json": "sha256:0e04f09515f7761c21d9785d2e86ec7de6c607a8d8d9dc2542fb5462655f8e51"
+      },
+      "bundle_digest": "sha256:6084dcf077d454ea01a1bd52cc48a3666f20eb1e8506becad23f810e7c75fee7",
+      "tests_digest": "sha256:c1e7d84d2d4880b8653e660b60341e19997048215255867d49fcc92ffb96f7f9"
+    }
+  }
+}
