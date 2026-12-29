@@ -44,7 +44,7 @@ test("all 10 u64/u8 sort, search, reverse and dedup bundles validate, verify, an
 });
 
 test("calling sort/upper_bound_u64 enforces 8-byte aligned 8*len readable arr", () => {
-  const loaded = readBundle(join("catalog", "sort/x86_64/upper_bound_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "sort/upper_bound_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 10; call sort/upper_bound_u64@0x401100; ret`

@@ -38,6 +38,7 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { formatShadowDiffs, verifyLeafIr, verifyLeafShadow, type ShadowDiff } from "../src/verify/shadow-ir.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../src/verify/transfer-ir.ts";
 import { discoverCatalogBundles, expectedCatalogVerifyCode, verifyLeafProfileForBundle } from "./catalog-discovery.ts";
+import { readCatalogContract } from "./harness.ts";
 
 type BaselineExample =
   | { name: string; kind: "elf64"; target: string; profile: string }
@@ -213,7 +214,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
   for (const b of liveNative) {
     const dir = join(ROOT, b.path);
     const arch = archById(b.target) ?? DEFAULT_ARCH;
-    const rawContract = readFileSync(join(dir, "contract.json"), "utf8");
+    const rawContract = JSON.stringify(readCatalogContract(dir));
     const parsed = parseJson(rawContract);
     assert.equal(parsed.ok, true);
     const validated = validateContract(parsed.value);
@@ -263,12 +264,12 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
 });
 
 test("shadow mode: an oversized leaf is refused for its size before any opcode is read", () => {
-  /* `catalog/sys/x86_64/spawn_worker@0.0.0` is 247 bytes against a 128-byte leaf profile, and its
+  /* `catalog/sys/spawn_worker@0.0.0/x86_64` is 247 bytes against a 128-byte leaf profile, and its
    * first instruction is a raw `syscall`. The baseline refuses it as `capacity-overflow`
    * without decoding it, so the IR verifier has to report the same code, not the opcode
    * refusal the decode would find first. */
-  const dir = join(ROOT, "catalog/sys/x86_64/spawn_worker@0.0.0");
-  const bytes = mustParseHex(readFileSync(join(dir, "x86_64/code.hex"), "utf8"));
+  const dir = join(ROOT, "catalog/sys/spawn_worker@0.0.0/x86_64");
+  const bytes = mustParseHex(readFileSync(join(dir, "code.hex"), "utf8"));
   assert.ok(bytes.length > LEAF_PROFILE.maxLeafBytes);
   const base = verifyLeaf(bytes, LEAF_PROFILE);
   assert.equal(base.ok, false);
@@ -418,8 +419,8 @@ test("whole-routine soundness (x86-64): assume + join + widen + contracts match 
   }
 
   // 2. `widen` (bounded walking-pointer loop: catalog `core/strlen`!):
-  const strlenBytes = mustParseHex(readFileSync(join(ROOT, "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex"), "utf8"));
-  const strlenJson = parseJson(readFileSync(join(ROOT, "catalog/core/x86_64/strlen@0.0.0/contract.json"), "utf8"));
+  const strlenBytes = mustParseHex(readFileSync(join(ROOT, "catalog/core/strlen@0.0.0/x86_64/code.hex"), "utf8"));
+  const strlenJson = parseJson(readFileSync(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), "utf8"));
   assert.equal(strlenJson.ok, true);
   const strlenContract = validateContract(strlenJson.value);
   assert.equal(strlenContract.ok, true);

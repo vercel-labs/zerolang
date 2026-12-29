@@ -45,7 +45,7 @@ test("all 12 ASCII character predicate and case bundles validate, verify, and pa
 });
 
 test("calling str/ascii_to_lower propagates proven 0..255 return range and clobbers", () => {
-  const loaded = readBundle(join("catalog", "str/x86_64/ascii_to_lower@0.0.0"));
+  const loaded = readBundle(join("catalog", "str/ascii_to_lower@0.0.0/x86_64"));
   assert.equal(loaded.ok, true);
   // 0x401000: mov edi, 0x41 (5B); call 0x402000 (rel32=0x0ff6, 5B); ret (1B)
   const parsed = parseHexInput("bf 41 00 00 00 e8 f6 0f 00 00 c3");

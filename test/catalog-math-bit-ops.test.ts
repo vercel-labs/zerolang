@@ -44,7 +44,7 @@ test("all 10 bit manipulation and power-of-two alignment bundles validate, verif
 });
 
 test("calling math/ilog2_u64 enforces callee clobbers and -1..63 return range", () => {
-  const loaded = readBundle(join("catalog", "math/x86_64/ilog2_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "math/ilog2_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 1024; call math/ilog2_u64@0x401100; ret`

@@ -13,7 +13,8 @@ import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
 import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
 import { auditProject } from "./audit/audit.ts";
-import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
+import { asArr, asObj, asSafeInt, asString, canonicalJsonValue, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
+import { resolveV3BundleContext } from "./catalog/layout.ts";
 import { resolveOutputMode } from "./cli/output-mode.ts";
 import { parseJobsFlag } from "./verify/parallel-pool.ts";
 import { verifyProject } from "./verify/project-verify.ts";
@@ -369,14 +370,40 @@ export function readRegularTextFileBounded(path: string, maxBytes: number): Boun
 }
 
 function readContractText(path: string): string | number {
-  const read = readRegularTextFileBounded(path, MAX_CONTRACT_BYTES);
+  const v3Ctx = resolveV3BundleContext(path);
+  const actualPath = v3Ctx !== null ? v3Ctx.manifestPath : path;
+  const read = readRegularTextFileBounded(actualPath, MAX_CONTRACT_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
       return usageError(
-        `contract file ${path} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`,
+        `contract file ${actualPath} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`,
       );
     }
     return usageError(read.detail);
+  }
+  const parsed = parseJson(read.text);
+  if (parsed.ok) {
+    const root = asObj(parsed.value);
+    if (root !== null && asString(objGet(root, "schema")) === "zerolang-manifest-v3") {
+      const arches = asObj(objGet(root, "arches"));
+      if (arches === null || arches.keys.length === 0) {
+        return usageError(`manifest ${actualPath} has no architectures`);
+      }
+      const key =
+        v3Ctx !== null
+          ? v3Ctx.archKey
+          : arches.keys.length === 1
+            ? (arches.keys[0] as string)
+            : objGet(arches, "x86_64") !== null
+              ? "x86_64"
+              : (arches.keys[0] as string);
+      const entry = asObj(objGet(arches, key));
+      const contract = entry !== null ? objGet(entry, "contract") : null;
+      if (contract === null) {
+        return usageError(`manifest ${actualPath} missing arches.${key}.contract`);
+      }
+      return canonicalJsonValue(contract);
+    }
   }
   return read.text;
 }

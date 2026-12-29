@@ -10,24 +10,24 @@ import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P4A_ARM64 = [
-  { id: "json-arm64/skip_ws", dir: "catalog/json/arm64/skip_ws@0.0.0", hex: "src/aarch64/skip_ws.hex", minCases: 13, proved: true },
-  { id: "json-arm64/classify_token", dir: "catalog/json/arm64/classify_token@0.0.0", hex: "src/aarch64/classify_token.hex", minCases: 18, proved: true },
-  { id: "json-arm64/is_literal", dir: "catalog/json/arm64/is_literal@0.0.0", hex: "src/aarch64/is_literal.hex", minCases: 16, proved: false },
-  { id: "json-arm64/string_end", dir: "catalog/json/arm64/string_end@0.0.0", hex: "src/aarch64/string_end.hex", minCases: 16, proved: false },
-  { id: "json-arm64/number_end", dir: "catalog/json/arm64/number_end@0.0.0", hex: "src/aarch64/number_end.hex", minCases: 18, proved: false },
-  { id: "http-arm64/req_line_method", dir: "catalog/http/arm64/req_line_method@0.0.0", hex: "src/aarch64/req_line_method.hex", minCases: 14, proved: false },
-  { id: "http-arm64/eoh_scan", dir: "catalog/http/arm64/eoh_scan@0.0.0", hex: "src/aarch64/eoh_scan.hex", minCases: 12, proved: false },
-  { id: "http-arm64/chunk_size_parse", dir: "catalog/http/arm64/chunk_size_parse@0.0.0", hex: "src/aarch64/chunk_size_parse.hex", minCases: 15, proved: false },
-  { id: "time-arm64/is_leap_year", dir: "catalog/time/arm64/is_leap_year@0.0.0", hex: "src/aarch64/is_leap_year.hex", minCases: 16, proved: false },
-  { id: "time-arm64/rfc3339_date_valid", dir: "catalog/time/arm64/rfc3339_date_valid@0.0.0", hex: "src/aarch64/rfc3339_date_valid.hex", minCases: 18, proved: false },
-  { id: "net-arm64/ipv4_parse", dir: "catalog/net/arm64/ipv4_parse@0.0.0", hex: "src/aarch64/ipv4_parse.hex", minCases: 17, proved: false },
-  { id: "codec-arm64/hex_is_valid", dir: "catalog/codec/arm64/hex_is_valid@0.0.0", hex: "src/aarch64/hex_is_valid.hex", minCases: 11, proved: true },
-  { id: "compress-arm64/zlib_hdr_valid", dir: "catalog/compress/arm64/zlib_hdr_valid@0.0.0", hex: "src/aarch64/zlib_hdr_valid.hex", minCases: 12, proved: true },
-  { id: "compress-arm64/gzip_hdr_len", dir: "catalog/compress/arm64/gzip_hdr_len@0.0.0", hex: "src/aarch64/gzip_hdr_len.hex", minCases: 13, proved: false },
-  { id: "compress-arm64/deflate_stored_hdr_check", dir: "catalog/compress/arm64/deflate_stored_hdr_check@0.0.0", hex: "src/aarch64/deflate_stored_hdr_check.hex", minCases: 11, proved: true },
-  { id: "compress-arm64/deflate_stored_decode", dir: "catalog/compress/arm64/deflate_stored_decode@0.0.0", hex: "src/aarch64/deflate_stored_decode.hex", minCases: 10, proved: false },
-  { id: "compress-arm64/deflate_stored_encode", dir: "catalog/compress/arm64/deflate_stored_encode@0.0.0", hex: "src/aarch64/deflate_stored_encode.hex", minCases: 10, proved: false },
-  { id: "compress-arm64/lz77_match_len", dir: "catalog/compress/arm64/lz77_match_len@0.0.0", hex: "src/aarch64/lz77_match_len.hex", minCases: 10, proved: true },
+  { id: "json-arm64/skip_ws", dir: "catalog/json/skip_ws@0.0.0/arm64", hex: "src/aarch64/skip_ws.hex", minCases: 13, proved: true },
+  { id: "json-arm64/classify_token", dir: "catalog/json/classify_token@0.0.0/arm64", hex: "src/aarch64/classify_token.hex", minCases: 18, proved: true },
+  { id: "json-arm64/is_literal", dir: "catalog/json/is_literal@0.0.0/arm64", hex: "src/aarch64/is_literal.hex", minCases: 16, proved: false },
+  { id: "json-arm64/string_end", dir: "catalog/json/string_end@0.0.0/arm64", hex: "src/aarch64/string_end.hex", minCases: 16, proved: false },
+  { id: "json-arm64/number_end", dir: "catalog/json/number_end@0.0.0/arm64", hex: "src/aarch64/number_end.hex", minCases: 18, proved: false },
+  { id: "http-arm64/req_line_method", dir: "catalog/http/req_line_method@0.0.0/arm64", hex: "src/aarch64/req_line_method.hex", minCases: 14, proved: false },
+  { id: "http-arm64/eoh_scan", dir: "catalog/http/eoh_scan@0.0.0/arm64", hex: "src/aarch64/eoh_scan.hex", minCases: 12, proved: false },
+  { id: "http-arm64/chunk_size_parse", dir: "catalog/http/chunk_size_parse@0.0.0/arm64", hex: "src/aarch64/chunk_size_parse.hex", minCases: 15, proved: false },
+  { id: "time-arm64/is_leap_year", dir: "catalog/time/is_leap_year@0.0.0/arm64", hex: "src/aarch64/is_leap_year.hex", minCases: 16, proved: false },
+  { id: "time-arm64/rfc3339_date_valid", dir: "catalog/time/rfc3339_date_valid@0.0.0/arm64", hex: "src/aarch64/rfc3339_date_valid.hex", minCases: 18, proved: false },
+  { id: "net-arm64/ipv4_parse", dir: "catalog/net/ipv4_parse@0.0.0/arm64", hex: "src/aarch64/ipv4_parse.hex", minCases: 17, proved: false },
+  { id: "codec-arm64/hex_is_valid", dir: "catalog/codec/hex_is_valid@0.0.0/arm64", hex: "src/aarch64/hex_is_valid.hex", minCases: 11, proved: true },
+  { id: "compress-arm64/zlib_hdr_valid", dir: "catalog/compress/zlib_hdr_valid@0.0.0/arm64", hex: "src/aarch64/zlib_hdr_valid.hex", minCases: 12, proved: true },
+  { id: "compress-arm64/gzip_hdr_len", dir: "catalog/compress/gzip_hdr_len@0.0.0/arm64", hex: "src/aarch64/gzip_hdr_len.hex", minCases: 13, proved: false },
+  { id: "compress-arm64/deflate_stored_hdr_check", dir: "catalog/compress/deflate_stored_hdr_check@0.0.0/arm64", hex: "src/aarch64/deflate_stored_hdr_check.hex", minCases: 11, proved: true },
+  { id: "compress-arm64/deflate_stored_decode", dir: "catalog/compress/deflate_stored_decode@0.0.0/arm64", hex: "src/aarch64/deflate_stored_decode.hex", minCases: 10, proved: false },
+  { id: "compress-arm64/deflate_stored_encode", dir: "catalog/compress/deflate_stored_encode@0.0.0/arm64", hex: "src/aarch64/deflate_stored_encode.hex", minCases: 10, proved: false },
+  { id: "compress-arm64/lz77_match_len", dir: "catalog/compress/lz77_match_len@0.0.0/arm64", hex: "src/aarch64/lz77_match_len.hex", minCases: 10, proved: true },
 ] as const;
 
 test("Parity Wave P4a: all 18 arm64 json/http/time/net/codec/compress bundles validate, verify, execute all 250 cases, and fail closed on tamper", () => {
@@ -57,7 +57,7 @@ test("Parity Wave P4a: all 18 arm64 json/http/time/net/codec/compress bundles va
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p4a-tamper-"));
   try {
     const copy = join(tmp, "ipv4_parse_arm64");
-    copyCatalogBundle(join(ROOT, "catalog/net/arm64/ipv4_parse@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/net/ipv4_parse@0.0.0/arm64"), copy);
     writeFileSync(join(copy, "src/aarch64/ipv4_parse.hex"), readFileSync(join(copy, "src/aarch64/ipv4_parse.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
@@ -65,7 +65,7 @@ test("Parity Wave P4a: all 18 arm64 json/http/time/net/codec/compress bundles va
 
     // Negative verifier check: shifting `add x5, x3, #5` -> `add x5, x3, #6` writes 1 byte past `src_len + 5` and must fail closed.
     const oobCopy = join(tmp, "deflate_stored_encode_oob");
-    copyCatalogBundle(join(ROOT, "catalog/compress/arm64/deflate_stored_encode@0.0.0"), oobCopy);
+    copyCatalogBundle(join(ROOT, "catalog/compress/deflate_stored_encode@0.0.0/arm64"), oobCopy);
     const oobHexPath = join(oobCopy, "src/aarch64/deflate_stored_encode.hex");
     const oobHex = readFileSync(oobHexPath, "utf8").replace("65 14 00 91 ; add x5, x3, #5", "65 18 00 91 ; add x5, x3, #6");
     assert.notEqual(oobHex, readFileSync(oobHexPath, "utf8"));

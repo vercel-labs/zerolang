@@ -1,16 +1,28 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  bundleSharedDir,
   discoverCatalogBundleDirs,
+  findForbiddenCatalogAarch64Dirs,
+  findForbiddenCatalogAreaArchDirs,
   findForbiddenCatalogTopDirs,
-  isShareableBundleRelPath,
   resolveCatalogBundleDir,
+  resolveV3BundleContext,
 } from "../src/catalog/layout.ts";
 import { MAX_JSON_CHARS } from "../src/catalog/json.ts";
 import { checkTrustedPosixCatalogTree } from "../src/catalog/place.ts";
@@ -18,43 +30,89 @@ import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { discoverCatalogProofObligations } from "../scripts/catalog-prove-shard.ts";
 import { discoverCatalogBundles, runCatalogVerifyShard } from "../scripts/catalog-verify-shard.ts";
-import { copyCatalogBundle, ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 import { prepareTaskWorkspace } from "../bench/gate-eval/oracles.ts";
 
 const CATALOG_DIR = join(ROOT, "catalog");
 
-test("catalog/ has no forbidden top-level -arm64 or -wasm folders", () => {
+test("catalog/ uses unified v3 layout with no forbidden top-level -arm64/-wasm, <area>/<arch>/, or aarch64 folders", () => {
   assert.deepEqual(findForbiddenCatalogTopDirs(CATALOG_DIR), []);
+  assert.deepEqual(findForbiddenCatalogAreaArchDirs(CATALOG_DIR), []);
+  assert.deepEqual(findForbiddenCatalogAarch64Dirs(CATALOG_DIR), []);
   const bundles = discoverCatalogBundleDirs(CATALOG_DIR);
   assert.ok(bundles.length >= 2174, `expected >= 2174 bundles, got ${String(bundles.length)}`);
   for (let i = 0; i < bundles.length; i++) {
     const b = bundles[i]!;
-    assert.ok(b.archDir !== null, `bundle ${b.relDir} must live under an arch subfolder`);
+    assert.ok(b.archDir !== null, `bundle ${b.relDir} must live under an arch subfolder inside its bundle dir`);
+    assert.equal(
+      b.relDir,
+      `${b.area}/${b.bundleName}/${b.archDir}`,
+      `bundle ${b.relDir} must use catalog/<area>/<bundle>@<ver>/<arch> layout`,
+    );
+    const v3 = resolveV3BundleContext(b.absDir);
+    assert.ok(v3 !== null, `bundle ${b.relDir} must use a single root zerolang-manifest-v3 manifest.json`);
+    assert.equal(existsSync(join(b.absDir, "code.hex")), true, `${b.relDir} must hold flat code.hex`);
+    assert.equal(existsSync(join(b.absDir, "manifest.json")), false, `${b.relDir} must not duplicate manifest.json`);
+    assert.equal(existsSync(join(b.absDir, "contract.json")), false, `${b.relDir} must not duplicate contract.json`);
   }
 });
 
-test("negative control: top-level -arm64 and -wasm folders fail layout check and shard reconciliation", () => {
+test("negative control: top-level -arm64/-wasm, <area>/<arch>/, and aarch64 folders fail layout guards and shard reconciliation", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-cat-layout-neg-"));
   try {
-    mkdirSync(join(tmp, "audio", "x86_64"), { recursive: true });
-    copyCatalogBundle(
-      join(CATALOG_DIR, "audio", "x86_64", "biquad_filter_stereo@0.0.0"),
-      join(tmp, "audio", "x86_64", "biquad_filter_stereo@0.0.0"),
-    );
+    const bundleDst = join(tmp, "audio", "biquad_filter_stereo@0.0.0");
+    mkdirSync(join(tmp, "audio"), { recursive: true });
+    cpSync(join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0"), bundleDst, { recursive: true });
+
+    // 1. Forbidden top-level -arm64 and -wasm dirs
     mkdirSync(join(tmp, "audio-arm64"), { recursive: true });
     mkdirSync(join(tmp, "buf-wasm"), { recursive: true });
-
     assert.deepEqual(findForbiddenCatalogTopDirs(tmp), ["audio-arm64", "buf-wasm"]);
+    assert.deepEqual(findForbiddenCatalogAreaArchDirs(tmp), []);
+    assert.deepEqual(findForbiddenCatalogAarch64Dirs(tmp), []);
 
-    const rec = spawnSync(
+    const recTop = spawnSync(
       process.execPath,
       ["scripts/catalog-verify-shard.ts", "--reconcile", "--shards", "1", "--catalog-dir", tmp, "--json"],
       { cwd: ROOT, encoding: "utf8" },
     );
-    assert.equal(rec.status, 1, `expected reconcile to fail closed, got status ${String(rec.status)}: ${rec.stdout}`);
-    const parsed = JSON.parse(rec.stdout) as { ok: boolean; forbiddenTopDirs: string[] };
-    assert.equal(parsed.ok, false);
-    assert.deepEqual(parsed.forbiddenTopDirs, ["audio-arm64", "buf-wasm"]);
+    assert.equal(recTop.status, 1, `expected reconcile to fail closed on top dirs: ${recTop.stdout}`);
+    const parsedTop = JSON.parse(recTop.stdout) as { ok: boolean; forbiddenTopDirs: string[] };
+    assert.equal(parsedTop.ok, false);
+    assert.deepEqual(parsedTop.forbiddenTopDirs, ["audio-arm64", "buf-wasm"]);
+
+    // 2. Forbidden <area>/<arch>/ dirs directly under areas
+    rmSync(join(tmp, "audio-arm64"), { recursive: true, force: true });
+    rmSync(join(tmp, "buf-wasm"), { recursive: true, force: true });
+    mkdirSync(join(tmp, "audio", "x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "core", "arm64"), { recursive: true });
+    assert.deepEqual(findForbiddenCatalogAreaArchDirs(tmp), ["audio/x86_64", "core/arm64"]);
+
+    const recAreaArch = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--reconcile", "--shards", "1", "--catalog-dir", tmp, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(recAreaArch.status, 1, `expected reconcile to fail closed on <area>/<arch>: ${recAreaArch.stdout}`);
+    const parsedAreaArch = JSON.parse(recAreaArch.stdout) as { ok: boolean; forbiddenAreaArchDirs: string[] };
+    assert.equal(parsedAreaArch.ok, false);
+    assert.deepEqual(parsedAreaArch.forbiddenAreaArchDirs, ["audio/x86_64", "core/arm64"]);
+
+    // 3. Forbidden `aarch64` folder name anywhere under catalog/ (must use `arm64`)
+    rmSync(join(tmp, "audio", "x86_64"), { recursive: true, force: true });
+    rmSync(join(tmp, "core"), { recursive: true, force: true });
+    mkdirSync(join(bundleDst, "aarch64"), { recursive: true });
+    assert.deepEqual(findForbiddenCatalogAarch64Dirs(tmp), ["audio/biquad_filter_stereo@0.0.0/aarch64"]);
+
+    const recAarch64 = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--reconcile", "--shards", "1", "--catalog-dir", tmp, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(recAarch64.status, 1, `expected reconcile to fail closed on aarch64 dir: ${recAarch64.stdout}`);
+    const parsedAarch64 = JSON.parse(recAarch64.stdout) as { ok: boolean; forbiddenAarch64Dirs: string[] };
+    assert.equal(parsedAarch64.ok, false);
+    assert.deepEqual(parsedAarch64.forbiddenAarch64Dirs, ["audio/biquad_filter_stereo@0.0.0/aarch64"]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -62,15 +120,16 @@ test("negative control: top-level -arm64 and -wasm folders fail layout check and
 
 test("existing bundle IDs resolve across x86_64, arm64, wasm32, wasm64, and cross-arch base IDs", () => {
   const cases: readonly (readonly [string, string, string])[] = [
-    ["core/find_byte", "0.0.0", join(CATALOG_DIR, "core", "x86_64", "find_byte@0.0.0")],
-    ["core-arm64/find_byte", "0.0.0", join(CATALOG_DIR, "core", "arm64", "find_byte@0.0.0")],
-    ["audio-arm64/biquad_filter_stereo", "0.0.0", join(CATALOG_DIR, "audio", "arm64", "biquad_filter_stereo@0.0.0")],
-    ["audio-arm64/fft_butterfly_f32", "0.0.0", join(CATALOG_DIR, "audio", "arm64", "fft_butterfly_f32@0.0.0")],
-    ["fpbits-arm64/f32_classify", "0.0.0", join(CATALOG_DIR, "fpbits", "arm64", "f32_classify@0.0.0")],
-    ["buf-wasm/bitset_first_set", "0.0.0", join(CATALOG_DIR, "buf", "wasm32", "bitset_first_set@0.0.0")],
-    ["wasm/bounded_wait32", "0.0.0", join(CATALOG_DIR, "wasm", "wasm32", "bounded_wait32@0.0.0")],
-    ["wasm/json_skip_ws64", "0.0.0", join(CATALOG_DIR, "wasm", "wasm64", "json_skip_ws64@0.0.0")],
-    ["img/row_dirty_mask64", "0.0.0", join(CATALOG_DIR, "img", "arm64", "row_dirty_mask64@0.0.0")],
+    ["core/find_byte", "0.0.0", join(CATALOG_DIR, "core", "find_byte@0.0.0", "x86_64")],
+    ["core-arm64/find_byte", "0.0.0", join(CATALOG_DIR, "core", "find_byte@0.0.0", "arm64")],
+    ["core-wasm/find_byte", "0.0.0", join(CATALOG_DIR, "core", "find_byte@0.0.0", "wasm32")],
+    ["audio-arm64/biquad_filter_stereo", "0.0.0", join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0", "arm64")],
+    ["audio-arm64/fft_butterfly_f32", "0.0.0", join(CATALOG_DIR, "audio", "fft_butterfly_f32@0.0.0", "arm64")],
+    ["fpbits-arm64/f32_classify", "0.0.0", join(CATALOG_DIR, "fpbits", "f32_classify@0.0.0", "arm64")],
+    ["buf-wasm/bitset_first_set", "0.0.0", join(CATALOG_DIR, "buf", "bitset_first_set@0.0.0", "wasm32")],
+    ["wasm/bounded_wait32", "0.0.0", join(CATALOG_DIR, "wasm", "bounded_wait32@0.0.0", "wasm32")],
+    ["wasm/json_skip_ws64", "0.0.0", join(CATALOG_DIR, "wasm", "json_skip_ws64@0.0.0", "wasm64")],
+    ["img/row_dirty_mask64", "0.0.0", join(CATALOG_DIR, "img", "row_dirty_mask64@0.0.0", "arm64")],
   ];
   for (const [id, ver, expected] of cases) {
     const resolved = resolveCatalogBundleDir(CATALOG_DIR, id, ver);
@@ -78,73 +137,64 @@ test("existing bundle IDs resolve across x86_64, arm64, wasm32, wasm64, and cros
     const val = validateBundleDir(expected);
     assert.equal(val.ok, true, `${id}@${ver} validate failed: ${val.message}`);
   }
-  // Wrong arch ID for an arm64-only bundle must not resolve.
   assert.equal(resolveCatalogBundleDir(CATALOG_DIR, "core/memchr_neon", "0.0.0"), null);
 });
 
-test("shared-file overlay validates cleanly and fails closed on symlinks, world-writable shared dirs, and non-shareable paths", () => {
-  assert.equal(isShareableBundleRelPath("tests/public.json"), true);
-  assert.equal(isShareableBundleRelPath("intent.md"), true);
-  assert.equal(isShareableBundleRelPath("spec.json"), true);
-  assert.equal(isShareableBundleRelPath("contract.json"), false);
-  assert.equal(isShareableBundleRelPath("manifest.json"), false);
-  assert.equal(isShareableBundleRelPath("x86_64/code.hex"), false);
-  assert.equal(isShareableBundleRelPath("../escape"), false);
+test("v3 single root manifest validates cleanly and fails closed on contract tamper, symlinks, and world-writable dirs", () => {
+  // Positive: both bundle root and per-arch dir validate & verify.
+  const bundleRoot = join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0");
+  const archDir = join(bundleRoot, "x86_64");
+  assert.equal(validateBundleDir(bundleRoot).ok, true);
+  assert.equal(validateBundleDir(archDir).ok, true);
+  assert.equal(verifyCatalogBundle(archDir, true).ok, true);
 
-  // Positive: bundle with shared tests/public.json validates and verifies.
-  const bdir = join(CATALOG_DIR, "audio", "x86_64", "biquad_filter_stereo@0.0.0");
-  assert.equal(bundleSharedDir(bdir), join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0"));
-  assert.equal(validateBundleDir(bdir).ok, true);
-  assert.equal(verifyCatalogBundle(bdir, true).ok, true);
-
-  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-shared-neg-"));
+  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-v3-neg-"));
   chmodSync(tmp, 0o755);
   try {
-    const areaDir = join(tmp, "audio");
-    const archDir = join(areaDir, "x86_64");
-    const bundleDir = join(archDir, "biquad_filter_stereo@0.0.0");
-    const sharedDir = join(areaDir, "biquad_filter_stereo@0.0.0");
-    mkdirSync(archDir, { recursive: true });
-    mkdirSync(join(sharedDir, "tests"), { recursive: true });
-    copyCatalogBundle(bdir, bundleDir);
-    // Move tests/public.json into sharedDir
-    const pubData = join(bundleDir, "tests", "public.json");
-    const sharedPub = join(sharedDir, "tests", "public.json");
-    copyCatalogBundle(join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0"), sharedDir);
-    unlinkSync(pubData);
-    rmSync(join(bundleDir, "tests"), { recursive: true, force: true });
+    const copyRoot = join(tmp, "audio", "biquad_filter_stereo@0.0.0");
+    mkdirSync(join(tmp, "audio"), { recursive: true });
+    chmodSync(join(tmp, "audio"), 0o755);
+    cpSync(bundleRoot, copyRoot, { recursive: true });
+    chmodSync(copyRoot, 0o755);
+    const copyX64 = join(copyRoot, "x86_64");
+    assert.equal(validateBundleDir(copyX64).ok, true);
 
-    assert.equal(validateBundleDir(bundleDir).ok, true);
+    // Negative 1: mutating a field inside arches.x86_64.contract breaks bundle_digest fail-closed.
+    const mPath = join(copyRoot, "manifest.json");
+    const origManifest = readFileSync(mPath, "utf8");
+    const mutated = JSON.parse(origManifest) as { arches: { x86_64: { contract: { abi: { stack_bytes: number } } } } };
+    mutated.arches.x86_64.contract.abi.stack_bytes = 64;
+    writeFileSync(mPath, JSON.stringify(mutated, null, 2) + "\n", "utf8");
+    const badContract = validateBundleDir(copyX64);
+    assert.equal(badContract.ok, false);
+    assert.equal(badContract.code, "catalog-digest-mismatch");
+    writeFileSync(mPath, origManifest, "utf8");
 
-    // Negative 1: symlink in sharedDir is refused.
+    // Negative 2: symlink in shared tests/public.json is refused.
     const outside = join(tmp, "outside.json");
     writeFileSync(outside, "{}", "utf8");
+    const sharedPub = join(copyRoot, "tests", "public.json");
+    const origPub = readFileSync(sharedPub);
     unlinkSync(sharedPub);
     symlinkSync(outside, sharedPub);
-    assert.equal(validateBundleDir(bundleDir).ok, false);
-    assert.equal(checkTrustedPosixCatalogTree(bundleDir, tmp).ok, false);
+    assert.equal(validateBundleDir(copyX64).ok, false);
+    assert.equal(checkTrustedPosixCatalogTree(copyX64, tmp).ok, false);
     unlinkSync(sharedPub);
+    writeFileSync(sharedPub, origPub);
 
-    // Restore valid shared file, then test Negative 2: world-writable sharedDir on POSIX.
-    copyCatalogBundle(join(CATALOG_DIR, "audio", "biquad_filter_stereo@0.0.0"), sharedDir);
+    // Negative 3: world-writable bundle root on POSIX is refused.
     if (process.platform !== "win32") {
-      chmodSync(sharedDir, 0o777);
-      assert.equal(validateBundleDir(bundleDir).ok, false);
-      assert.equal(checkTrustedPosixCatalogTree(bundleDir, tmp).ok, false);
-      chmodSync(sharedDir, 0o755);
+      chmodSync(copyRoot, 0o777);
+      assert.equal(validateBundleDir(copyX64).ok, false);
+      assert.equal(checkTrustedPosixCatalogTree(copyX64, tmp).ok, false);
+      chmodSync(copyRoot, 0o755);
     }
-
-    // Negative 3: non-shareable file (x86_64/code.hex) cannot resolve from sharedDir.
-    mkdirSync(join(sharedDir, "x86_64"), { recursive: true });
-    writeFileSync(join(sharedDir, "x86_64", "code.hex"), "c3\n", "utf8");
-    unlinkSync(join(bundleDir, "x86_64", "code.hex"));
-    assert.equal(validateBundleDir(bundleDir).ok, false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("security regression: shard discovery and layout lookup fail closed on symlinked, oversized, and FIFO manifests without hanging or OOM", () => {
+test("security regression: shard discovery and layout lookup fail closed on symlinked, oversized, and FIFO root manifests without hanging or OOM", () => {
   const mkHostileCatalog = (
     label: string,
     mutateManifest: (manifestPath: string, outsideDir: string) => void,
@@ -154,15 +204,18 @@ test("security regression: shard discovery and layout lookup fail closed on syml
     const cat = join(tmp, "catalog");
     const outside = join(tmp, "outside");
     mkdirSync(outside, { recursive: true });
-    const bundleDir = join(cat, "math", "arm64", "rotl_u64@0.0.0");
-    mkdirSync(join(cat, "math", "arm64"), { recursive: true });
-    copyCatalogBundle(join(CATALOG_DIR, "math", "arm64", "rotl_u64@0.0.0"), bundleDir);
-    const manifestPath = join(bundleDir, "manifest.json");
+    const containerDst = join(cat, "math", "rotl_u64@0.0.0");
+    mkdirSync(join(cat, "math"), { recursive: true });
+    cpSync(join(CATALOG_DIR, "math", "rotl_u64@0.0.0"), containerDst, { recursive: true });
+    // Keep only arm64 subdir to test cross-arch lookup refusal cleanly
+    rmSync(join(containerDst, "x86_64"), { recursive: true, force: true });
+    rmSync(join(containerDst, "wasm32"), { recursive: true, force: true });
+    const manifestPath = join(containerDst, "manifest.json");
     unlinkSync(manifestPath);
     mutateManifest(manifestPath, outside);
     return {
       root: cat,
-      bundleDir,
+      bundleDir: join(containerDst, "arm64"),
       cleanup: () => rmSync(tmp, { recursive: true, force: true }),
     };
   };
@@ -171,20 +224,16 @@ test("security regression: shard discovery and layout lookup fail closed on syml
   {
     const fx = mkHostileCatalog("symlink", (manifestPath, outside) => {
       const target = join(outside, "fake-manifest.json");
-      writeFileSync(target, JSON.stringify({ id: "math/rotl_u64", version: "0.0.0" }), "utf8");
+      writeFileSync(target, JSON.stringify({ schema: "zerolang-manifest-v3", arches: { arm64: { id: "math/rotl_u64" } } }), "utf8");
       symlinkSync(target, manifestPath);
     });
     try {
-      // Cross-arch lookup must NOT follow the symlinked manifest to match id.
       assert.equal(resolveCatalogBundleDir(fx.root, "math/rotl_u64", "0.0.0"), null);
-      // Verify-shard discovery uses fallback id (does not read symlink target) and shard verify fails closed.
       const discovered = discoverCatalogBundles(fx.root);
       assert.equal(discovered.length, 1);
-      assert.equal(discovered[0]?.id, "math/rotl_u64");
       const verifyRep = runCatalogVerifyShard({ shard: 1, shards: 1, catalogDir: fx.root, noCache: true, runCases: false });
       assert.equal(verifyRep.ok, false);
       assert.equal(verifyRep.failed, 1);
-      // Prove-shard discovery fails closed before opening symlinked manifest.
       assert.throws(() => discoverCatalogProofObligations(fx.root, fx.root), /symlink/i);
     } finally {
       fx.cleanup();
@@ -234,18 +283,19 @@ test("security regression: shard discovery and layout lookup fail closed on syml
   }
 });
 
-test("catalog place --bundle enforces yanked.json from a second area-layout catalog root and G4-B02 workspace receives a valid sealed bundle", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-yank-area-"));
+test("catalog place --bundle enforces yanked.json from a second v3 catalog root and G4-B02 workspace receives a valid sealed bundle", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-yank-v3-"));
   chmodSync(tmp, 0o755);
   try {
-    // 1. Second area-layout catalog root with yanked.json revoking core/find_byte@0.0.0
+    // 1. Second v3 catalog root with yanked.json revoking core/find_byte@0.0.0
     const secondCat = join(tmp, "second-catalog");
-    const bundleDst = join(secondCat, "core", "x86_64", "find_byte@0.0.0");
-    mkdirSync(join(secondCat, "core", "x86_64"), { recursive: true });
+    const containerDst = join(secondCat, "core", "find_byte@0.0.0");
+    mkdirSync(join(secondCat, "core"), { recursive: true });
     chmodSync(secondCat, 0o755);
     chmodSync(join(secondCat, "core"), 0o755);
-    chmodSync(join(secondCat, "core", "x86_64"), 0o755);
-    copyCatalogBundle(join(CATALOG_DIR, "core", "x86_64", "find_byte@0.0.0"), bundleDst);
+    cpSync(join(CATALOG_DIR, "core", "find_byte@0.0.0"), containerDst, { recursive: true });
+    chmodSync(containerDst, 0o755);
+    const bundleDst = join(containerDst, "x86_64");
     const val = validateBundleDir(bundleDst);
     assert.equal(val.ok, true, val.message);
     writeFileSync(
@@ -257,8 +307,8 @@ test("catalog place --bundle enforces yanked.json from a second area-layout cata
             bundle_digest: val.bundleDigest,
             id: "core/find_byte",
             version: "0.0.0",
-            advisory_id: "ZL-TEST-AREA-YANK",
-            reason: "revoked in second area-layout catalog",
+            advisory_id: "ZL-TEST-V3-YANK",
+            reason: "revoked in second v3 catalog",
           },
         ],
       }) + "\n",
@@ -278,7 +328,6 @@ test("catalog place --bundle enforces yanked.json from a second area-layout cata
     ]);
     assert.equal(created.status, 0, created.stdout + created.stderr);
 
-    // Active catalog is repo catalog/ (unrevoked), while --bundle points into secondCat (revoked).
     const placed = runCli([
       "catalog",
       "place",
@@ -312,7 +361,7 @@ test("catalog place --bundle enforces yanked.json from a second area-layout cata
       } as Parameters<typeof prepareTaskWorkspace>[0],
       g4Dir,
     );
-    const g4Bundle = join(g4Dir, "catalog", "cli", "opt_split_eq@0.0.0");
+    const g4Bundle = join(g4Dir, "catalog", "cli", "opt_split_eq@0.0.0", "x86_64");
     const g4Val = validateBundleDir(g4Bundle);
     assert.equal(g4Val.ok, true, `G4-B02 fixture bundle must validate: ${g4Val.message}`);
   } finally {

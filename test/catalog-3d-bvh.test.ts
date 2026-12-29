@@ -16,9 +16,9 @@ type BvhSpec = {
 };
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
-  { id: "geom/bvh_build_sah", dir: "catalog/geom/x86_64/bvh_build_sah@0.0.1", expectedBytes: 1490, expectedStack: 144 },
-  { id: "geom/bvh_traverse", dir: "catalog/geom/x86_64/bvh_traverse@0.0.0", expectedBytes: 837, expectedStack: 48 },
-  { id: "geom/grid_traverse", dir: "catalog/geom/x86_64/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
+  { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.1/x86_64", expectedBytes: 1490, expectedStack: 144 },
+  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0/x86_64", expectedBytes: 837, expectedStack: 48 },
+  { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0/x86_64", expectedBytes: 1171, expectedStack: 112 },
 ];
 
 test("PR 7: all 3 geom acceleration bundles pass catalog validate and catalog verify", () => {
@@ -29,7 +29,7 @@ test("PR 7: all 3 geom acceleration bundles pass catalog validate and catalog ve
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 6, spec.id);
+    assert.equal(vRep.checkedFiles, 3, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -42,7 +42,7 @@ test("PR 7: tampered bvh_traverse x86_64/code.bin fails closed with catalog-dige
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr7-neg-"));
   try {
     const copy = join(scratch, "bvh_traverse");
-    copyCatalogBundle(join(ROOT, "catalog/geom/x86_64/bvh_traverse@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/geom/bvh_traverse@0.0.0/x86_64"), copy);
     const hexPath = join(copy, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 

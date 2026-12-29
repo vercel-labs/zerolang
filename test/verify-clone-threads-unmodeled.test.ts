@@ -10,7 +10,7 @@ import { ROOT } from "./harness.ts";
 
 test("clone syscall summaries explicitly flag native_threads_unmodeled=true while single-threaded bundles do not", () => {
   // 1. x86-64 spawn_worker@0.0.0 (uses clone) MUST report native_threads_unmodeled: true.
-  const x64HexPath = join(ROOT, "catalog/sys/x86_64/spawn_worker@0.0.0/x86_64/code.hex");
+  const x64HexPath = join(ROOT, "catalog/sys/spawn_worker@0.0.0/x86_64/code.hex");
   const x64Parsed = parseHexWithMap(readFileSync(x64HexPath, "utf8"), x64HexPath);
   assert.equal(x64Parsed.ok, true);
   if (!x64Parsed.ok) return;
@@ -25,7 +25,7 @@ test("clone syscall summaries explicitly flag native_threads_unmodeled=true whil
   );
 
   // 2. AArch64 spawn_worker@0.0.0 (uses clone) MUST report native_threads_unmodeled: true.
-  const armHexPath = join(ROOT, "catalog/sys/arm64/spawn_worker@0.0.0/aarch64/code.hex");
+  const armHexPath = join(ROOT, "catalog/sys/spawn_worker@0.0.0/arm64/code.hex");
   const armParsed = parseHexWithMap(readFileSync(armHexPath, "utf8"), armHexPath);
   assert.equal(armParsed.ok, true);
   if (!armParsed.ok) return;
@@ -55,7 +55,7 @@ test("clone syscall summaries explicitly flag native_threads_unmodeled=true whil
   assert.equal((directClone as Record<string, unknown>)["native_threads_unmodeled"], true);
 
   // 4. Positive control: single-threaded read@0.0.0 must NOT set native_threads_unmodeled.
-  const readHexPath = join(ROOT, "catalog/sys/x86_64/read@0.0.0/x86_64/code.hex");
+  const readHexPath = join(ROOT, "catalog/sys/read@0.0.0/x86_64/code.hex");
   const readParsed = parseHexWithMap(readFileSync(readHexPath, "utf8"), readHexPath);
   assert.equal(readParsed.ok, true);
   if (!readParsed.ok) return;

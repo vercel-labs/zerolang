@@ -44,7 +44,7 @@ test("all 10 mem line-io bundles validate, verify with live cases, and pass xpla
 });
 
 test("calling mem/fill_u64 via FUNC_V2_PROFILE enforces writable 8-byte-aligned count*8 span (positive passes; short span, unaligned, or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "mem/x86_64/fill_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "mem/fill_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 2; mov edx, 0x55aa55aa; call fill_u64@0x401100; ret`

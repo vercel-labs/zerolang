@@ -16,9 +16,9 @@ type RastSpec = {
 };
 
 const PR8_ROUTINES: readonly RastSpec[] = [
-  { id: "rast/zbuf_clear", dir: "catalog/rast/x86_64/zbuf_clear@0.0.0", expectedBytes: 44, expectedStack: 0 },
-  { id: "rast/clip_tri_frustum", dir: "catalog/rast/x86_64/clip_tri_frustum@0.0.1", expectedBytes: 152, expectedStack: 0 },
-  { id: "rast/tri_raster_z", dir: "catalog/rast/x86_64/tri_raster_z@0.0.0", expectedBytes: 979, expectedStack: 112 },
+  { id: "rast/zbuf_clear", dir: "catalog/rast/zbuf_clear@0.0.0/x86_64", expectedBytes: 44, expectedStack: 0 },
+  { id: "rast/clip_tri_frustum", dir: "catalog/rast/clip_tri_frustum@0.0.1/x86_64", expectedBytes: 152, expectedStack: 0 },
+  { id: "rast/tri_raster_z", dir: "catalog/rast/tri_raster_z@0.0.0/x86_64", expectedBytes: 979, expectedStack: 112 },
 ];
 
 test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () => {
@@ -29,7 +29,7 @@ test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () =>
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 6, spec.id);
+    assert.equal(vRep.checkedFiles, 3, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -43,7 +43,7 @@ test("PR 8: tampered tri_raster_z x86_64/code.bin fails closed with catalog-dige
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr8-neg-"));
   try {
     const copy = join(scratch, "tri_raster_z");
-    copyCatalogBundle(join(ROOT, "catalog/rast/x86_64/tri_raster_z@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/rast/tri_raster_z@0.0.0/x86_64"), copy);
     const hexPath = join(copy, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 

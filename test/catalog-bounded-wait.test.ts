@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { checkWasmModuleMatchesContract, validateWasmContract } from "../src/catalog/wasm-contract.ts";
 import { MAX_WASM_PUBLIC_CASES, runWasmPublicCases } from "../src/catalog/wasm-cases.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { decodeWasmModule as decodePrimaryWasm } from "../src/wasm/decode.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -17,10 +18,10 @@ import {
   verifyWasmModuleLeaf,
 } from "../src/wasm/index.ts";
 import { decodeWasmModule, i32Val } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract, copyCatalogBundle } from "./harness.ts";
 
-const BUNDLE_DIR = join(ROOT, "catalog/wasm/wasm32/bounded_wait32@0.0.0");
-const HEX_PATH = join(BUNDLE_DIR, "src/wasm32/bounded_wait32.hex");
+const BUNDLE_DIR = join(ROOT, "catalog/wasm/bounded_wait32@0.0.0/wasm32");
+const HEX_PATH = join(BUNDLE_DIR, "code.hex");
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function loadBoundedWaitBytes(): Uint8Array {
@@ -115,7 +116,7 @@ test("wasm/bounded_wait32@0.0.0 validates, verifies statically, passes fmt/lint,
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-bw32-tamper-"));
   const copy = join(tmp, "bounded_wait32@0.0.0");
   try {
-    cpSync(BUNDLE_DIR, copy, { recursive: true });
+    copyCatalogBundle(BUNDLE_DIR, copy);
     const h = join(copy, "src/wasm32/bounded_wait32.hex");
     writeFileSync(h, readFileSync(h, "utf8") + "; tampered\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -153,7 +154,7 @@ test("resealed wasm bundles fail closed on pure/side-effect bypass, ABI mismatch
     const tmp = mkdtempSync(join(tmpdir(), "zerolang-bw32-neg-"));
     const copy = join(tmp, "bounded_wait32@0.0.0");
     try {
-      cpSync(BUNDLE_DIR, copy, { recursive: true });
+      copyCatalogBundle(BUNDLE_DIR, copy);
       mutate(copy);
       resealTempBundle(copy);
       const val = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -260,7 +261,7 @@ test("resealed wasm bundles fail closed on pure/side-effect bypass, ABI mismatch
   );
 
   // 8. DoS regression: aggregate suite fuel exhaustion stops immediately on the first exhausted case
-  const contractJson = parseJson(readFileSync(join(BUNDLE_DIR, "contract.json"), "utf8"));
+  const contractJson = parseJson(JSON.stringify(readCatalogContract(BUNDLE_DIR)));
   assert.equal(contractJson.ok, true);
   if (contractJson.ok) {
     const wcRes = validateWasmContract(contractJson.value);
@@ -374,8 +375,8 @@ test("blocking wait on main thread errors clearly instruct declaring the module 
       "--target", "wasm32-threads",
       "--wasm", wasmPath,
       "--func", "bounded_wait32",
-      "--spec", join(BUNDLE_DIR, "spec.json"),
-      "--hints", join(BUNDLE_DIR, "proof/wasm32/proof.json"),
+      "--spec", resolveBundleFileOnDisk(BUNDLE_DIR, "spec.json")!.path,
+      "--hints", join(BUNDLE_DIR, "proof.json"),
       "--concurrency-model", "interference-havoc",
       "--blocking-context", "main",
       "--no-cache",
@@ -395,7 +396,7 @@ test("wasm/bounded_wait32@0.0.0 executes all public cases plus cooperative notif
   assert.equal(dec.ok, true);
   if (!dec.ok) return;
 
-  const pub = JSON.parse(readFileSync(join(BUNDLE_DIR, "tests/public.json"), "utf8")) as {
+  const pub = JSON.parse(readFileSync(resolveBundleFileOnDisk(BUNDLE_DIR, "tests/public.json")!.path, "utf8")) as {
     cases: { name: string; mem_writes: { offset: number; hex: string }[]; args: string[]; expected: string }[];
   };
   for (const tc of pub.cases) {
@@ -451,8 +452,8 @@ test("wasm/bounded_wait32@0.0.0 discharges Z3 proof under interference-havoc --b
       "--target", "wasm32-threads",
       "--wasm", wasmPath,
       "--func", "bounded_wait32",
-      "--spec", join(BUNDLE_DIR, "spec.json"),
-      "--hints", join(BUNDLE_DIR, "proof/wasm32/proof.json"),
+      "--spec", resolveBundleFileOnDisk(BUNDLE_DIR, "spec.json")!.path,
+      "--hints", join(BUNDLE_DIR, "proof.json"),
       "--concurrency-model", "interference-havoc",
       "--blocking-context", "worker",
       "--solver", "z3",

@@ -51,7 +51,7 @@ test("all 12 semver prerelease/build bundles validate, verify with live cases, a
 });
 
 test("calling semver/prerelease_valid via FUNC_V2_PROFILE enforces readable buffer span", () => {
-  const loaded = readBundle(join("catalog", "semver/x86_64/prerelease_valid@0.0.0"));
+  const loaded = readBundle(join("catalog", "semver/prerelease_valid@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -104,7 +104,7 @@ test("calling semver/prerelease_valid via FUNC_V2_PROFILE enforces readable buff
 });
 
 test("calling semver/cmp_numeric_ident via FUNC_V2_PROFILE enforces both readable spans", () => {
-  const loaded = readBundle(join("catalog", "semver/x86_64/cmp_numeric_ident@0.0.0"));
+  const loaded = readBundle(join("catalog", "semver/cmp_numeric_ident@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

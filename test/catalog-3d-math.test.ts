@@ -16,17 +16,17 @@ type MathSpec = {
 };
 
 const PR4_ROUTINES: readonly MathSpec[] = [
-  { id: "math/vec3_dot", dir: "catalog/math/x86_64/vec3_dot@0.0.0", expectedBytes: 22, hasRodata: false },
-  { id: "math/vec3_cross", dir: "catalog/math/x86_64/vec3_cross@0.0.0", expectedBytes: 28, hasRodata: false },
-  { id: "math/vec3_norm", dir: "catalog/math/x86_64/vec3_norm@0.0.0", expectedBytes: 54, hasRodata: false },
-  { id: "math/vec3_reflect", dir: "catalog/math/x86_64/vec3_reflect@0.0.0", expectedBytes: 39, hasRodata: false },
-  { id: "math/onb_frisvad", dir: "catalog/math/x86_64/onb_frisvad@0.0.0", expectedBytes: 153, hasRodata: false },
-  { id: "math/mat4_mul_vec4", dir: "catalog/math/x86_64/mat4_mul_vec4@0.0.0", expectedBytes: 50, hasRodata: false },
-  { id: "math/mat4_mul", dir: "catalog/math/x86_64/mat4_mul@0.0.0", expectedBytes: 85, hasRodata: false },
-  { id: "math/mat4_perspective", dir: "catalog/math/x86_64/mat4_perspective@0.0.0", expectedBytes: 86, hasRodata: false },
-  { id: "math/mat4_lookat", dir: "catalog/math/x86_64/mat4_lookat@0.0.0", expectedBytes: 297, hasRodata: false },
-  { id: "math/sincos_f32", dir: "catalog/math/x86_64/sincos_f32@0.0.0", expectedBytes: 179, hasRodata: true },
-  { id: "math/pow_f32", dir: "catalog/math/x86_64/pow_f32@0.0.0", expectedBytes: 234, hasRodata: true },
+  { id: "math/vec3_dot", dir: "catalog/math/vec3_dot@0.0.0/x86_64", expectedBytes: 22, hasRodata: false },
+  { id: "math/vec3_cross", dir: "catalog/math/vec3_cross@0.0.0/x86_64", expectedBytes: 28, hasRodata: false },
+  { id: "math/vec3_norm", dir: "catalog/math/vec3_norm@0.0.0/x86_64", expectedBytes: 54, hasRodata: false },
+  { id: "math/vec3_reflect", dir: "catalog/math/vec3_reflect@0.0.0/x86_64", expectedBytes: 39, hasRodata: false },
+  { id: "math/onb_frisvad", dir: "catalog/math/onb_frisvad@0.0.0/x86_64", expectedBytes: 153, hasRodata: false },
+  { id: "math/mat4_mul_vec4", dir: "catalog/math/mat4_mul_vec4@0.0.0/x86_64", expectedBytes: 50, hasRodata: false },
+  { id: "math/mat4_mul", dir: "catalog/math/mat4_mul@0.0.0/x86_64", expectedBytes: 85, hasRodata: false },
+  { id: "math/mat4_perspective", dir: "catalog/math/mat4_perspective@0.0.0/x86_64", expectedBytes: 86, hasRodata: false },
+  { id: "math/mat4_lookat", dir: "catalog/math/mat4_lookat@0.0.0/x86_64", expectedBytes: 297, hasRodata: false },
+  { id: "math/sincos_f32", dir: "catalog/math/sincos_f32@0.0.0/x86_64", expectedBytes: 179, hasRodata: true },
+  { id: "math/pow_f32", dir: "catalog/math/pow_f32@0.0.0/x86_64", expectedBytes: 234, hasRodata: true },
 ];
 
 test("PR 4: all 11 math/ bundles pass catalog validate and catalog verify", () => {
@@ -37,7 +37,7 @@ test("PR 4: all 11 math/ bundles pass catalog validate and catalog verify", () =
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; code: string; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 4 : 3, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -51,7 +51,7 @@ test("PR 4: tampering rodata.bin fails closed with catalog-digest-mismatch", () 
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr4-tamper-"));
   try {
     const copy = join(dir, "sincos_f32@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/math/x86_64/sincos_f32@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/math/sincos_f32@0.0.0/x86_64"), copy);
     const roPath = join(copy, "x86_64", "rodata.hex");
     writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
     const rep = verifyCatalogBundle(copy);

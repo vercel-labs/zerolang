@@ -44,7 +44,7 @@ test("all 10 xorshift64star and u64 sort/search bundles validate, verify, and pa
 });
 
 test("calling sort/bsearch_u64 enforces 8-byte aligned 8*count buffer span (unaligned or short fails closed)", () => {
-  const loaded = readBundle(join("catalog", "sort/x86_64/bsearch_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "sort/bsearch_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 42; call sort/bsearch_u64@0x401100; ret`

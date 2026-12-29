@@ -44,7 +44,7 @@ test("all 10 http request-line and header parsing bundles validate, verify with 
 });
 
 test("calling http/header_colon enforces buffer span >= len (positive 16B passes, negative 8B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "http/x86_64/header_colon@0.0.0"));
+  const loaded = readBundle(join("catalog", "http/header_colon@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call header_colon@0x401100; ret`

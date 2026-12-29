@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,6 +20,7 @@ import {
   syscallPolicy,
   type SyscallSpan,
 } from "../src/verify/syscalls.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const X86_64_ARCH = archById("linux-x86_64")!;
 const AARCH64_ARCH = archById("linux-aarch64")!;
@@ -56,32 +57,34 @@ test("all 37 shipped catalog/sys and catalog/sys-arm64 bundles prove exact const
   };
 
   let checked = 0;
-  for (const [dir, arch, sub] of [
-    ["catalog/sys/x86_64", X86_64_ARCH, "x86_64"],
-    ["catalog/sys/arm64", AARCH64_ARCH, "aarch64"],
+  const sysEntries = readdirSync("catalog/sys").sort();
+  for (const [archDir, arch, sub] of [
+    ["x86_64", X86_64_ARCH, "x86_64"],
+    ["arm64", AARCH64_ARCH, "aarch64"],
   ] as const) {
-    const entries = readdirSync(dir).sort();
-    for (const bundle of entries) {
-      const hexPath = join(dir, bundle, sub, "code.hex");
-      const contractPath = join(dir, bundle, "contract.json");
+    for (const bundle of sysEntries) {
+      const bdir = join("catalog/sys", bundle, archDir);
+      if (!existsSync(bdir)) continue;
+      const hexPath = join(bdir, "code.hex");
+      
       const parsed = parseHexWithMap(readFileSync(hexPath, "utf8"), hexPath);
       assert.equal(parsed.ok, true, `failed to parse ${hexPath}`);
       if (!parsed.ok) continue;
-      const contract = JSON.parse(readFileSync(contractPath, "utf8")) as {
+      const contract = readCatalogContract(bdir) as {
         memory: { side_effect_class: string };
       };
       const bundleProof = proveCatalogBundleSyscalls(parsed.map.bytes, arch);
-      assert.equal(bundleProof.ok, true, `${dir}/${bundle} proveCatalogBundleSyscalls failed`);
+      assert.equal(bundleProof.ok, true, `${bdir} proveCatalogBundleSyscalls failed`);
       if (!bundleProof.ok) continue;
       const want = expectedByBundle[bundle];
       assert.ok(want !== undefined, `unexpected sys bundle ${bundle}`);
-      assert.deepEqual(bundleProof.summary.proved_syscalls, want, `${dir}/${bundle} proved_syscalls mismatch`);
+      assert.deepEqual(bundleProof.summary.proved_syscalls, want, `${bdir} proved_syscalls mismatch`);
       if (bundle === "spawn_worker@0.0.0") {
         assert.deepEqual(bundleProof.summary.required_grants, ["threads"]);
       }
 
       const span: SyscallSpan = {
-        span_id: `${dir}/${bundle}`,
+        span_id: bdir,
         kind: "catalog",
         file_offset: 0x2000,
         vaddr: 0x402000,
@@ -93,16 +96,16 @@ test("all 37 shipped catalog/sys and catalog/sys-arm64 bundles prove exact const
       const pol = syscallPolicy([span], arch);
       if (contract.memory.side_effect_class === "syscall:clone") {
         // spawn_worker intentionally uses a child-stack ret; syscallPolicy keeps its existing refusal.
-        assert.equal(pol.ok, false, `${dir}/${bundle} syscall:clone return guard must stay fail-closed`);
+        assert.equal(pol.ok, false, `${bdir} syscall:clone return guard must stay fail-closed`);
       } else {
-        assert.equal(pol.ok, true, `${dir}/${bundle} failed syscallPolicy: ${pol.ok ? "" : pol.message}`);
-        assert.ok(pol.sites.length >= 1, `${dir}/${bundle} should have at least 1 syscall site`);
+        assert.equal(pol.ok, true, `${bdir} failed syscallPolicy: ${pol.ok ? "" : pol.message}`);
+        assert.ok(pol.sites.length >= 1, `${bdir} should have at least 1 syscall site`);
         for (const s of pol.sites) {
-          assert.equal(typeof s.syscall_number, "number", `${dir}/${bundle} site missing syscall_number`);
-          assert.equal(typeof s.syscall_name, "string", `${dir}/${bundle} site missing syscall_name`);
+          assert.equal(typeof s.syscall_number, "number", `${bdir} site missing syscall_number`);
+          assert.equal(typeof s.syscall_name, "string", `${bdir} site missing syscall_name`);
         }
         const summary = deriveProvedSyscallSummary(pol.sites);
-        assert.deepEqual(summary.proved_syscalls, want, `${dir}/${bundle} syscallPolicy proved_syscalls mismatch`);
+        assert.deepEqual(summary.proved_syscalls, want, `${bdir} syscallPolicy proved_syscalls mismatch`);
       }
       checked += 1;
     }
@@ -114,13 +117,13 @@ test("exact proving eliminates coarse side_effect_class widening while keeping l
   // sys/mmap@0.0.0 declares side_effect_class "syscall:mmap_rw":
   // - legacy deriveAllowedSyscalls still returns ["mmap", "munmap", "mprotect"] (frozen)
   // - deriveProvedSyscallSummary returns strictly ["mmap"]!
-  const mmapHex = join("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex");
+  const mmapHex = join("catalog/sys/mmap@0.0.0/x86_64/code.hex");
   const parsed = parseHexWithMap(readFileSync(mmapHex, "utf8"), mmapHex);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
   const span: SyscallSpan = {
-    span_id: "catalog/sys/x86_64/mmap@0.0.0",
+    span_id: "catalog/sys/mmap@0.0.0/x86_64",
     kind: "catalog",
     file_offset: 0x2000,
     vaddr: 0x402000,

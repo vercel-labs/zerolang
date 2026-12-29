@@ -44,7 +44,7 @@ test("all 10 u64 slice reduction, search and fill bundles validate, verify, and 
 });
 
 test("calling buf/u64_fill enforces writable 8-byte aligned 8*len arr", () => {
-  const loaded = readBundle(join("catalog", "buf/x86_64/u64_fill@0.0.0"));
+  const loaded = readBundle(join("catalog", "buf/u64_fill@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 7; call buf/u64_fill@0x401100; ret`

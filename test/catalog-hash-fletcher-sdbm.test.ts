@@ -44,7 +44,7 @@ test("all 10 Fletcher, SDBM, FNV-1 and Murmur3-32 hash bundles validate, verify,
 });
 
 test("calling hash/fletcher16 enforces readable span and 0..65535 return range", () => {
-  const loaded = readBundle(join("catalog", "hash/x86_64/fletcher16@0.0.0"));
+  const loaded = readBundle(join("catalog", "hash/fletcher16@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 5; call hash/fletcher16@0x401100; ret`

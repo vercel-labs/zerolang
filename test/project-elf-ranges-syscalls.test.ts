@@ -552,8 +552,8 @@ test("security regression: data ranges must be proven non-executable and relabel
 test("security regression: ELF per-range call verification resolves caller and catalog targets by PT_LOAD vaddr, not file offset", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-vabias-"));
   try {
-    const roBundle = readBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"));
-    const rwBundle = readBundle(join(ROOT, "catalog", "core", "x86_64", "memset@0.0.0"));
+    const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"));
+    const rwBundle = readBundle(join(ROOT, "catalog", "core", "memset@0.0.0", "x86_64"));
     assert.equal(roBundle.ok, true);
     assert.equal(rwBundle.ok, true);
     if (!roBundle.ok || !rwBundle.ok) return;
@@ -898,7 +898,7 @@ test("security regression: ELF per-range call verification resolves caller and c
 });
 
 test("security regression: placementTargets and verifyProject bound catalog placement count and check VA overlaps in O(n log n)", () => {
-  const roBundle = readBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"));
+  const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"));
   assert.equal(roBundle.ok, true);
   if (!roBundle.ok) return;
 
@@ -981,8 +981,8 @@ test("security regression: placementTargets and verifyProject bound catalog plac
 });
 
 test("return-safety check accepts direct calls to verified pure ranges by PT_LOAD vaddr and refuses unsafe, interior, memory-writing, recursive, unpinned, and AArch64 bl calls", () => {
-  const roBundle = readBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"));
-  const rwBundle = readBundle(join(ROOT, "catalog", "core", "x86_64", "memset@0.0.0"));
+  const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"));
+  const rwBundle = readBundle(join(ROOT, "catalog", "core", "memset@0.0.0", "x86_64"));
   assert.equal(roBundle.ok, true);
   assert.equal(rwBundle.ok, true);
   if (!roBundle.ok || !rwBundle.ok) return;

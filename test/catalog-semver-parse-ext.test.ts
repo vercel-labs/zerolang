@@ -51,7 +51,7 @@ test("all 12 semver parse/ext bundles validate, verify with live cases, and pass
 });
 
 test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span and 12-byte writable dst", () => {
-  const loaded = readBundle(join("catalog", "semver/x86_64/parse_core@0.0.0"));
+  const loaded = readBundle(join("catalog", "semver/parse_core@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -134,7 +134,7 @@ test("calling semver/parse_core via FUNC_V2_PROFILE enforces readable src span a
 });
 
 test("calling semver/is_compatible via FUNC_V2_PROFILE enforces two 12-byte readable structs", () => {
-  const loaded = readBundle(join("catalog", "semver/x86_64/is_compatible@0.0.0"));
+  const loaded = readBundle(join("catalog", "semver/is_compatible@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

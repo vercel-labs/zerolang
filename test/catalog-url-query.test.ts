@@ -44,7 +44,7 @@ test("all 10 url query and query-decode bundles validate, verify with live cases
 });
 
 test("calling url/query_split_eq enforces buffer span >= len (positive 12B passes, negative 6B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "url/x86_64/query_split_eq@0.0.0"));
+  const loaded = readBundle(join("catalog", "url/query_split_eq@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 12; call query_split_eq@0x401100; ret`

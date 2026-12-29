@@ -44,7 +44,7 @@ test("all 10 hash checksum and mixer bundles validate, verify with live cases, a
 });
 
 test("calling hash/crc32c enforces readable buffer span matching len (short buffer fails closed)", () => {
-  const loaded = readBundle(join("catalog", "hash/x86_64/crc32c@0.0.0"));
+  const loaded = readBundle(join("catalog", "hash/crc32c@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 9; call hash/crc32c@0x401100; ret`

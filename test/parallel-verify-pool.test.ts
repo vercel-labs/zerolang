@@ -209,14 +209,14 @@ test("post-join SAB integrity check detects mutation and triggers deterministic 
 
 test("verifyCatalogBundlesParallel matches single-thread merged hash and falls back on SAB mutation", () => {
   const dirs = [
-    join(ROOT, "catalog/core/x86_64/strlen@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/memchr@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/memcmp@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/memcpy@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/memset@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/crc32@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/adler32@0.0.0"),
-    join(ROOT, "catalog/core/x86_64/fnv1a_64@0.0.0"),
+    join(ROOT, "catalog/core/strlen@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/memchr@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/memcmp@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/memcpy@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/memset@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/crc32@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/adler32@0.0.0/x86_64"),
+    join(ROOT, "catalog/core/fnv1a_64@0.0.0/x86_64"),
   ];
   const expectedWorkers = resolveWorkerCount(4, dirs.length, false);
   const seq = verifyCatalogBundlesParallel(dirs, 1, false);

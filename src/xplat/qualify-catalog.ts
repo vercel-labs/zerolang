@@ -13,6 +13,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { isAreaArchDirName, resolveV3BundleContext } from "../catalog/layout.ts";
 import { validateContract } from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
@@ -201,13 +202,31 @@ function readConfinedUtf8(
   }
 }
 
-function readContract(path: string, rootPath: string, rootReal: string): ParsedContract | null {
-  const file = readConfinedUtf8(path, rootPath, rootReal);
-  if (!file.ok) return null;
-  const parsed = parseJson(file.text);
-  if (!parsed.ok) return null;
-  const raw = asObj(parsed.value);
-  if (raw === null) return null;
+function readContractFromBundleDir(bundleDir: string, rootPath: string, rootReal: string): ParsedContract | null {
+  const v3Ctx = resolveV3BundleContext(bundleDir);
+  let raw: ReturnType<typeof asObj> = null;
+  let rawJson: JsonValue | null = null;
+  if (v3Ctx !== null) {
+    const file = readConfinedUtf8(v3Ctx.manifestPath, rootPath, rootReal);
+    if (!file.ok) return null;
+    const parsed = parseJson(file.text);
+    if (!parsed.ok) return null;
+    const mObj = asObj(parsed.value);
+    const arches = mObj !== null ? asObj(objGet(mObj, "arches")) : null;
+    const entry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+    const cVal = entry !== null ? objGet(entry, "contract") : null;
+    if (cVal === null) return null;
+    raw = asObj(cVal);
+    rawJson = cVal;
+  } else {
+    const file = readConfinedUtf8(join(bundleDir, "contract.json"), rootPath, rootReal);
+    if (!file.ok) return null;
+    const parsed = parseJson(file.text);
+    if (!parsed.ok) return null;
+    raw = asObj(parsed.value);
+    rawJson = parsed.value;
+  }
+  if (raw === null || rawJson === null) return null;
   const id = asString(objGet(raw, "id")) ?? "";
   const version = asString(objGet(raw, "version")) ?? "";
   const target = asString(objGet(raw, "target")) ?? "";
@@ -230,7 +249,7 @@ function readContract(path: string, rootPath: string, rootReal: string): ParsedC
     verification_mode,
     code_sha256,
     rodata,
-    rawJson: parsed.value,
+    rawJson,
   };
 }
 
@@ -326,6 +345,27 @@ function collectBundleDirs(dir: string, out: string[]): void {
     if (!isDir) continue;
     if (existsSync(join(full, "contract.json"))) {
       out.push(full);
+    } else if (existsSync(join(full, "manifest.json"))) {
+      // Unified v3 bundle root: collect each arch subdirectory inside it.
+      let subs: string[] = [];
+      try {
+        subs = readdirSync(full).sort();
+      } catch {
+        subs = [];
+      }
+      for (let si = 0; si < subs.length; si++) {
+        const sub = subs[si]!;
+        if (!isAreaArchDirName(sub)) continue;
+        const archFull = join(full, sub);
+        try {
+          const ast = lstatSync(archFull);
+          if (!ast.isSymbolicLink() && ast.isDirectory()) {
+            out.push(archFull);
+          }
+        } catch {
+          continue;
+        }
+      }
     } else {
       collectBundleDirs(full, out);
     }
@@ -430,7 +470,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       reason_message: bundleCheck.message,
     };
   }
-  const contract = readContract(join(bundleDir, "contract.json"), rootPath, rootReal);
+  const contract = readContractFromBundleDir(bundleDir, rootPath, rootReal);
   if (contract === null) {
     return {
       id: relDir,

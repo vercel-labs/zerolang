@@ -12,7 +12,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = {
   exports: Record<string, unknown>;
@@ -23,8 +23,8 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const Q4_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_0_q8_0@0.0.0");
-const Q8_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q8_0_q8_0@0.0.0");
+const Q4_DIR = join(ROOT, "catalog/wasm/dot_q4_0_q8_0@0.0.0/wasm32");
+const Q8_DIR = join(ROOT, "catalog/wasm/dot_q8_0_q8_0@0.0.0/wasm32");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -102,7 +102,7 @@ test("wasm/dot_q4_0_q8_0 and wasm/dot_q8_0_q8_0 validate, verify, pass fmt/lint,
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ml-dots-"));
   try {
     const copy = join(tmp, "dot_q4_0_q8_0@0.0.0");
-    cpSync(Q4_DIR, copy, { recursive: true });
+    copyCatalogBundle(Q4_DIR, copy);
     const hPath = join(copy, "src/wasm32/dot_q4_0_q8_0.hex");
     const mutated = readFileSync(hPath, "utf8").replace("41 03 fd ab 01", "41 02 fd ab 01");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));

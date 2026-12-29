@@ -44,7 +44,7 @@ test("all 10 compress and utf8 helper bundles validate, verify with live cases, 
 });
 
 test("calling compress/rle_run_len via FUNC_V2_PROFILE enforces readable buffer span (positive 8B passes, negative 4B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "compress/x86_64/rle_run_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "compress/rle_run_len@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 8; call rle_run_len@0x401100; ret`
@@ -100,7 +100,7 @@ test("calling compress/rle_run_len via FUNC_V2_PROFILE enforces readable buffer 
 });
 
 test("calling utf8/is_continuation via FUNC_V2_PROFILE enforces u8 byte range [0, 255] (positive 0x80 passes, negative 300 fails closed)", () => {
-  const loaded = readBundle(join("catalog", "utf8/x86_64/is_continuation@0.0.0"));
+  const loaded = readBundle(join("catalog", "utf8/is_continuation@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Positive caller (`0x401000`): `mov edi, 0x80; call is_continuation@0x401100; ret`

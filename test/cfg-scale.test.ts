@@ -17,7 +17,7 @@ import {
   regName64,
 } from "../src/verify/isa-profile.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract } from "./harness.ts";
 
 /** The leaf programs these tests read their shapes from. */
 const PROGRAMS: { name: string; hex: string }[] = [
@@ -468,7 +468,7 @@ test("all self_verified catalog routines pass static verification or fail closed
     const entry = item.bundleName;
     let raw: { verification_mode?: string; id?: string; wasm_features?: string[] };
     try {
-      raw = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+      raw = readCatalogContract(bundleDir) as {
         verification_mode?: string;
         id?: string;
         wasm_features?: string[];

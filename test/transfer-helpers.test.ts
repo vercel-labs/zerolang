@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { ROOT, readCatalogContract } from "./harness.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -298,14 +298,14 @@ test("32-bit bsf/bsr with possibly-zero source must not claim zero-extension of 
 
 test("core/memchr_sse2, core/memcmp_sse2, and core/strnlen_sse2 verify with contracts and 0 shadow diffs", () => {
   for (const name of ["memchr_sse2", "memcmp_sse2", "strnlen_sse2"]) {
-    const dir = join(ROOT, "catalog", "core", "x86_64", `${name}@0.0.0`);
-    const parsed = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    const dir = join(ROOT, "catalog", "core", `${name}@0.0.0`, "x86_64");
+    const parsed = parseJson(JSON.stringify(readCatalogContract(dir)));
     assert.equal(parsed.ok, true, name);
     if (!parsed.ok) continue;
     const valid = validateContract(parsed.value);
     assert.equal(valid.ok, true, name);
     if (!valid.ok) continue;
-    const hex = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+    const hex = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
     assert.equal(hex.ok, true, name);
     if (!hex.ok) continue;
 
@@ -319,7 +319,7 @@ test("core/memchr_sse2, core/memcmp_sse2, and core/strnlen_sse2 verify with cont
 
   // Contract-free leaf verification also succeeds for single-buffer memchr_sse2 and strnlen_sse2.
   for (const name of ["memchr_sse2", "strnlen_sse2"]) {
-    const hex = parseHexInput(readFileSync(join(ROOT, "catalog", "core", "x86_64", `${name}@0.0.0`, "x86_64", "code.hex"), "utf8"));
+    const hex = parseHexInput(readFileSync(join(ROOT, "catalog", "core", `${name}@0.0.0`, "x86_64", "code.hex"), "utf8"));
     assert.equal(hex.ok, true);
     if (!hex.ok) continue;
     const res = verifyLeaf(hex.bytes, SIMD_PROFILE);

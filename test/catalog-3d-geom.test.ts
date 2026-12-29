@@ -15,9 +15,9 @@ type GeomSpec = {
 };
 
 const PR6_ROUTINES: readonly GeomSpec[] = [
-  { id: "geom/ray_aabb", dir: "catalog/geom/x86_64/ray_aabb@0.0.0", expectedBytes: 134 },
-  { id: "geom/ray_tri", dir: "catalog/geom/x86_64/ray_tri@0.0.0", expectedBytes: 312 },
-  { id: "geom/sdf_round_box", dir: "catalog/geom/x86_64/sdf_round_box@0.0.0", expectedBytes: 91 },
+  { id: "geom/ray_aabb", dir: "catalog/geom/ray_aabb@0.0.0/x86_64", expectedBytes: 134 },
+  { id: "geom/ray_tri", dir: "catalog/geom/ray_tri@0.0.0/x86_64", expectedBytes: 312 },
+  { id: "geom/sdf_round_box", dir: "catalog/geom/sdf_round_box@0.0.0/x86_64", expectedBytes: 91 },
 ];
 
 test("PR 6: all 3 geom/ bundles pass catalog validate and catalog verify", () => {
@@ -28,7 +28,7 @@ test("PR 6: all 3 geom/ bundles pass catalog validate and catalog verify", () =>
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 6, spec.id);
+    assert.equal(vRep.checkedFiles, 3, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -42,7 +42,7 @@ test("PR 6: tampered x86_64/code.bin fails closed with catalog-digest-mismatch",
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr6-neg-"));
   try {
     const copy = join(scratch, "ray_aabb");
-    copyCatalogBundle(join(ROOT, "catalog/geom/x86_64/ray_aabb@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/geom/ray_aabb@0.0.0/x86_64"), copy);
     const hexPath = join(copy, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 

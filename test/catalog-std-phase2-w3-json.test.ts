@@ -10,17 +10,17 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { readSealedIntentSummary, sha256Buffer } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P2_W3_JSON_BUNDLES = [
-  { id: "json/skip_ws", dir: "catalog/json/x86_64/skip_ws@0.0.0", hex: "src/x86_64/skip_ws.hex", bytes: 37, minCases: 12 },
-  { id: "json/classify_token", dir: "catalog/json/x86_64/classify_token@0.0.0", hex: "src/x86_64/classify_token.hex", bytes: 103, minCases: 15 },
-  { id: "json/is_literal", dir: "catalog/json/x86_64/is_literal@0.0.0", hex: "src/x86_64/is_literal.hex", bytes: 118, minCases: 15 },
-  { id: "json/string_end", dir: "catalog/json/x86_64/string_end@0.0.0", hex: "src/x86_64/string_end.hex", bytes: 250, minCases: 15 },
-  { id: "json/number_end", dir: "catalog/json/x86_64/number_end@0.0.0", hex: "src/x86_64/number_end.hex", bytes: 369, minCases: 15 },
+  { id: "json/skip_ws", dir: "catalog/json/skip_ws@0.0.0/x86_64", hex: "src/x86_64/skip_ws.hex", bytes: 37, minCases: 12 },
+  { id: "json/classify_token", dir: "catalog/json/classify_token@0.0.0/x86_64", hex: "src/x86_64/classify_token.hex", bytes: 103, minCases: 15 },
+  { id: "json/is_literal", dir: "catalog/json/is_literal@0.0.0/x86_64", hex: "src/x86_64/is_literal.hex", bytes: 118, minCases: 15 },
+  { id: "json/string_end", dir: "catalog/json/string_end@0.0.0/x86_64", hex: "src/x86_64/string_end.hex", bytes: 250, minCases: 15 },
+  { id: "json/number_end", dir: "catalog/json/number_end@0.0.0/x86_64", hex: "src/x86_64/number_end.hex", bytes: 369, minCases: 15 },
 ] as const;
 
 test("Phase 2 W3: all 5 catalog/json bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -49,8 +49,8 @@ test("Phase 2 W3: all 5 catalog/json bundles validate, verify statically, pass f
   const tmp = mkdtempSync(join(tmpdir(), "zl-p2-w3-json-tamper-"));
   try {
     const copyDir = join(tmp, "string_end@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/json/x86_64/string_end@0.0.0"), copyDir);
-    const hexPath = join(copyDir, "src/x86_64/string_end.hex");
+    copyCatalogBundle(join(ROOT, "catalog/json/string_end@0.0.0/x86_64"), copyDir);
+    const hexPath = join(copyDir, "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -63,7 +63,7 @@ test("Phase 2 W3: all 5 catalog/json bundles validate, verify statically, pass f
 test("Phase 2 W3: all 5 catalog/json bundles execute their v2 public cases natively", () => {
   for (const b of P2_W3_JSON_BUNDLES) {
     const absDir = join(ROOT, b.dir);
-    const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
+    const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
@@ -88,7 +88,7 @@ test("Phase 2 W3: all 5 catalog/json bundles prove functionally under Z3", { ski
       "--hex",
       join(b.dir, b.hex),
       "--contract",
-      join(b.dir, "contract.json"),
+      b.dir,
       "--spec",
       join(b.dir, "spec.json"),
       "--hints",
@@ -171,7 +171,7 @@ test("Phase 2 W3: catalog place supports --id and returns offset + compact ABI c
       "--project",
       proj,
       "--bundle",
-      "catalog/json/x86_64/skip_ws@0.0.0",
+      "catalog/json/skip_ws@0.0.0/x86_64",
       "--id",
       "json/skip_ws",
       "--range",
@@ -205,7 +205,7 @@ test("catalog place refuses symlinked intent.md and sealed summary reader reject
     writeFileSync(outsideFile, sentinel + "\n", "utf8");
 
     const bundleCopy = join(tmp, "skip_ws@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/json/x86_64/skip_ws@0.0.0"), bundleCopy);
+    copyCatalogBundle(join(ROOT, "catalog/json/skip_ws@0.0.0/x86_64"), bundleCopy);
     const sealedIntentBytes = readFileSync(join(bundleCopy, "intent.md"));
     const expectedSha = sha256Buffer(sealedIntentBytes);
     const rootReal = realpathSync(bundleCopy);

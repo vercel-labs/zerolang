@@ -87,7 +87,7 @@ function buildFixture(): Fixture {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-cat-refusal-"));
   const catalog = join(dir, "catalog");
   mkdirSync(join(catalog, "core"), { recursive: true });
-  copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0"), join(catalog, "core", "find_byte@0.0.0"));
+  copyCatalogBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"), join(catalog, "core", "find_byte@0.0.0"));
   if (process.platform !== "win32") {
     chmodSync(catalog, 0o755);
   }

@@ -18,8 +18,8 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { type AnatomyArch } from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
-import { bundleSharedDir } from "../../catalog/layout.ts";
-import { validateManifest, type CatalogItemKind } from "../../catalog/schema.ts";
+import { bundleSharedDir, resolveV3BundleContext } from "../../catalog/layout.ts";
+import { validateManifest, validateV3ArchManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
 export type { AnatomyArch };
 
@@ -158,6 +158,34 @@ function readBoundedManifestUtf8(filePath: string): { ok: true; text: string } |
 }
 
 function readManifestKind(rootReal: string): { ok: true; kind: CatalogItemKind } | { ok: false; code: string; message: string } {
+  const v3Ctx = resolveV3BundleContext(rootReal);
+  if (v3Ctx !== null) {
+    let parentReal: string;
+    try {
+      parentReal = realpathSync(v3Ctx.bundleRoot);
+    } catch (err) {
+      return { ok: false, code: "anatomy-read-error", message: (err as Error).message };
+    }
+    if (!isContainedRegularFile(parentReal, v3Ctx.manifestPath)) {
+      return { ok: false, code: "anatomy-missing-manifest", message: `manifest.json not found in ${parentReal}` };
+    }
+    const bounded = readBoundedManifestUtf8(v3Ctx.manifestPath);
+    if (!bounded.ok) return bounded;
+    const parsed = parseJson(bounded.text);
+    if (!parsed.ok) {
+      return { ok: false, code: "anatomy-invalid-manifest", message: `invalid manifest.json: ${parsed.message}` };
+    }
+    const checked = validateV3ArchManifest(parsed.value, v3Ctx.archKey);
+    if (!checked.ok) {
+      const first = checked.errors[0];
+      return {
+        ok: false,
+        code: "anatomy-invalid-manifest",
+        message: first !== undefined ? `manifest.json (${first.path}): ${first.message}` : "manifest.json validation failed",
+      };
+    }
+    return { ok: true, kind: checked.value.manifest.kind };
+  }
   const mPath = join(rootReal, "manifest.json");
   if (!isContainedRegularFile(rootReal, mPath)) {
     return { ok: false, code: "anatomy-missing-manifest", message: `manifest.json not found in ${rootReal}` };
@@ -203,6 +231,19 @@ function detectRootFromHex(hexPath: string): { rootReal: string; arch: AnatomyAr
   const arch = normalizeArch(parentName);
   if (arch === null) return null;
 
+  // Flat nested per-arch catalog bundle: <area>/<bundle>@<ver>/<arch>/code.hex
+  // Supports both per-arch manifest.json and unified v3 manifest.json at <bundle>@<ver>/manifest.json.
+  if (existsSync(join(parent, "manifest.json")) || resolveV3BundleContext(parent) !== null) {
+    try {
+      const rootReal = realpathSync(parent);
+      if (isContainedRegularFile(rootReal, absHex)) {
+        return { rootReal, arch, routine };
+      }
+    } catch {
+      return null;
+    }
+  }
+
   // Approved anatomy: <root>/src/<arch>/<routine>.hex
   const grandParent = dirname(parent);
   if (basename(grandParent) === "src") {
@@ -240,6 +281,7 @@ function discoverHintsPath(rootReal: string, arch: AnatomyArch, routine: string 
     candidates.push(join("proof", arch, routine + ".proof.json"));
     candidates.push(join("proof", arch, routine + "." + arch + ".proof.json"));
   }
+  candidates.push("proof.json");
   candidates.push(join("proof", arch, "proof.json"));
   candidates.push(join(arch, "proof.json"));
   return pickFirstContained(rootReal, candidates);
@@ -251,7 +293,12 @@ function discoverContractPath(rootReal: string, routine: string | null): string 
     candidates.push(join("contracts", routine + ".json"));
   }
   candidates.push("contract.json");
-  return pickFirstContained(rootReal, candidates);
+  const found = pickFirstContained(rootReal, candidates);
+  if (found !== null) return found;
+  if (resolveV3BundleContext(rootReal) !== null) {
+    return rootReal;
+  }
+  return null;
 }
 
 function discoverSpecPath(rootReal: string, arch: AnatomyArch, routine: string | null): string | null {
@@ -346,7 +393,7 @@ export function discoverAnatomyProofTarget(input: AnatomyDiscoveryInput): Anatom
         }
       }
       if (hexPath === null || hexPath.length === 0) {
-        hexPath = pickFirstContained(rootReal, [join(normArch, "code.hex")]);
+        hexPath = pickFirstContained(rootReal, ["code.hex", join(normArch, "code.hex")]);
         if (hexPath !== null && routine === null) routine = "code";
       }
       if (hexPath === null || hexPath.length === 0) {

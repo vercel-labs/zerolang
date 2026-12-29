@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { validateBundleDir } from "../src/catalog/validate.ts";
+import { type RoutineContract } from "../src/catalog/schema.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
 import { verifyCatalogBundleShadow } from "../src/catalog/verify-ir.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = process.cwd();
 
 test("geom/mesh_aabb and geom-arm64/mesh_aabb validate, verify, and match IR shadow verifier", () => {
-  for (const rel of ["catalog/geom/x86_64/mesh_aabb@0.0.0", "catalog/geom/arm64/mesh_aabb@0.0.0"]) {
+  for (const rel of ["catalog/geom/mesh_aabb@0.0.0/x86_64", "catalog/geom/mesh_aabb@0.0.0/arm64"]) {
     const dir = join(ROOT, rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.message}`);
@@ -27,12 +29,12 @@ test("geom/mesh_aabb and geom-arm64/mesh_aabb validate, verify, and match IR sha
 
 test("negative: geom/mesh_aabb and geom-arm64/mesh_aabb fail closed when output span shrinks", () => {
   for (const [rel, hexRel, outParamIdx] of [
-    ["catalog/geom/x86_64/mesh_aabb@0.0.0", "x86_64/code.hex", 2],
-    ["catalog/geom/arm64/mesh_aabb@0.0.0", "aarch64/code.hex", 2],
+    ["catalog/geom/mesh_aabb@0.0.0/x86_64", "code.hex", 2],
+    ["catalog/geom/mesh_aabb@0.0.0/arm64", "code.hex", 2],
   ] as const) {
     const dir = join(ROOT, rel);
-    const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8"));
-    raw.abi.params[outParamIdx].span_bytes = { op: "const", value: 20 };
+    const raw = readCatalogContract<RoutineContract>(dir);
+    (raw.abi.params[outParamIdx] as unknown as { span_bytes: unknown }).span_bytes = { op: "const", value: 20 };
     const hex = parseHexInput(readFileSync(join(dir, hexRel), "utf8"));
     assert.equal(hex.ok, true);
     if (!hex.ok) throw new Error("hex parse failed");

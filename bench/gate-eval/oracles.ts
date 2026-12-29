@@ -244,11 +244,8 @@ export function prepareTaskWorkspace(task: GateTask, workDir: string): void {
     assertNotSymlink(join(workDir, "catalog"));
     assertNotSymlink(join(workDir, "catalog", "cli"));
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-    const sharedSrc = join(REPO_ROOT, "catalog", "cli", "opt_split_eq@0.0.0");
-    if (existsSync(sharedSrc)) {
-      copyDirNoFollow(sharedSrc, dest);
-    }
-    copyDirNoFollow(join(REPO_ROOT, "catalog", "cli", "x86_64", "opt_split_eq@0.0.0"), dest);
+    const bundleRoot = join(REPO_ROOT, "catalog", "cli", "opt_split_eq@0.0.0");
+    copyDirNoFollow(bundleRoot, dest);
   }
 }
 

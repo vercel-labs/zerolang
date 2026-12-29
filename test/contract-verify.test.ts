@@ -22,7 +22,7 @@ import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts
 import { LEAF_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, readHexFile } from "./harness.ts";
+import { ROOT, readHexFile, readCatalogContract, readCatalogManifestEntry } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
@@ -649,7 +649,7 @@ function catalogBundles(): { id: string; dir: string }[] {
     const dir = item.absDir;
     let rawId = item.area + "/" + item.bundleName.replace(/@.*$/, "");
     try {
-      const c = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { id?: string };
+      const c = readCatalogContract(dir) as { id?: string };
       if (typeof c.id === "string" && c.id.length > 0) rawId = c.id;
     } catch {
       continue;
@@ -663,7 +663,7 @@ test("the contract engine proves every catalog routine the boundary table accept
   const bundles = catalogBundles();
   assert.ok(bundles.length >= 33, "catalog bundles found: " + String(bundles.length));
   for (const bundle of bundles) {
-    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8")) as { schema?: string };
+    const raw = readCatalogContract(bundle.dir) as { schema?: string };
     if (raw.schema === "zerolang-wasm-contract-v1") continue;
     const parsed = parseJson(JSON.stringify(raw));
     if (parsed.ok === false) {
@@ -675,7 +675,7 @@ test("the contract engine proves every catalog routine the boundary table accept
     }
     const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
     // A v2 bundle keeps its bytes at `src/<arch>/<name>.hex`; the legacy layout at `<arch>/code.hex`.
-    const manifest = JSON.parse(readFileSync(join(bundle.dir, "manifest.json"), "utf8")) as {
+    const manifest = readCatalogManifestEntry(bundle.dir) as {
       files?: Record<string, string>;
     };
     const sealedPaths = Object.keys(manifest.files ?? {});

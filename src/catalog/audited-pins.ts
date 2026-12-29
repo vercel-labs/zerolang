@@ -66,47 +66,81 @@ function scanAuditedCatalogDir(
   catalogDir: string,
 ): { readonly ok: true; readonly bundles: AuditedBundlePin[] } | { readonly ok: false; readonly bundle_id: string; readonly message: string } {
   const bundles: AuditedBundlePin[] = [];
-  const sysX64Dir = join(catalogDir, "sys", "x86_64");
-  const sysArm64Dir = join(catalogDir, "sys", "arm64");
-  const useAreaLayout = existsSync(sysX64Dir) || existsSync(sysArm64Dir);
-  const scanSpecs: readonly (readonly [string, string, "x86_64" | "aarch64", string])[] = useAreaLayout
-    ? [
-        [sysX64Dir, "sys", "x86_64", "x86_64/code.hex"],
-        [sysArm64Dir, "sys-arm64", "aarch64", "aarch64/code.hex"],
-      ]
-    : [
-        [join(catalogDir, "sys"), "sys", "x86_64", "x86_64/code.hex"],
-        [join(catalogDir, "sys-arm64"), "sys-arm64", "aarch64", "aarch64/code.hex"],
-      ];
-  for (let si = 0; si < scanSpecs.length; si++) {
-    const [dir, idPrefix, arch, hexRel] = scanSpecs[si]!;
-    if (!existsSync(dir)) continue;
-    const names = readdirSync(dir).sort();
+  const loadSysBundle = (
+    bDir: string,
+    id: string,
+    arch: "x86_64" | "aarch64",
+    hexRel: string,
+  ): { readonly ok: true } | { readonly ok: false; readonly bundle_id: string; readonly message: string } => {
+    const flatHex = join(bDir, "code.hex");
+    const hexPath = existsSync(flatHex) ? flatHex : join(bDir, hexRel);
+    if (!existsSync(hexPath)) {
+      return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' missing 'code.hex' or '${hexRel}'` };
+    }
+    const parsed = parseHexSource(readFileSync(hexPath, "utf8"));
+    if (!parsed.ok) {
+      return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' invalid hex: ${parsed.error.message}` };
+    }
+    const execBytes = Uint8Array.from(parsed.source.bytes);
+    if (execBytes.length === 0) {
+      return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' has zero executable bytes` };
+    }
+    bundles.push({
+      id,
+      arch,
+      exec_bytes: execBytes.length,
+      exec_sha256: sha256Data(execBytes),
+    });
+    return { ok: true };
+  };
+
+  const sysDir = join(catalogDir, "sys");
+  if (existsSync(sysDir)) {
+    const names = readdirSync(sysDir).sort();
     for (let i = 0; i < names.length; i++) {
       const name = names[i]!;
-      const bDir = join(dir, name);
+      const bDir = join(sysDir, name);
       if (!statSync(bDir).isDirectory()) continue;
-      const id = `${idPrefix}/${name}`;
-      const hexPath = join(bDir, hexRel);
-      if (!existsSync(hexPath)) {
-        return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' missing '${hexRel}'` };
+      const x64Sub = join(bDir, "x86_64");
+      const armSub = join(bDir, "arm64");
+      const isNested =
+        (existsSync(x64Sub) &&
+          (existsSync(join(x64Sub, "manifest.json")) ||
+            existsSync(join(x64Sub, "code.hex")) ||
+            existsSync(join(x64Sub, "x86_64", "code.hex")))) ||
+        (existsSync(armSub) &&
+          (existsSync(join(armSub, "manifest.json")) ||
+            existsSync(join(armSub, "code.hex")) ||
+            existsSync(join(armSub, "aarch64", "code.hex"))));
+      if (isNested) {
+        if (existsSync(x64Sub) && statSync(x64Sub).isDirectory()) {
+          const r = loadSysBundle(x64Sub, `sys/${name}`, "x86_64", "x86_64/code.hex");
+          if (!r.ok) return r;
+        }
+        if (existsSync(armSub) && statSync(armSub).isDirectory()) {
+          const r = loadSysBundle(armSub, `sys-arm64/${name}`, "aarch64", "aarch64/code.hex");
+          if (!r.ok) return r;
+        }
+      } else {
+        const r = loadSysBundle(bDir, `sys/${name}`, "x86_64", "x86_64/code.hex");
+        if (!r.ok) return r;
       }
-      const parsed = parseHexSource(readFileSync(hexPath, "utf8"));
-      if (!parsed.ok) {
-        return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' invalid hex: ${parsed.error.message}` };
-      }
-      const execBytes = Uint8Array.from(parsed.source.bytes);
-      if (execBytes.length === 0) {
-        return { ok: false, bundle_id: id, message: `audited syscall bundle '${id}' has zero executable bytes` };
-      }
-      bundles.push({
-        id,
-        arch,
-        exec_bytes: execBytes.length,
-        exec_sha256: sha256Data(execBytes),
-      });
     }
   }
+
+  // Legacy fallback for custom flat fixture catalogs with catalog/sys-arm64/
+  const legacyArmDir = join(catalogDir, "sys-arm64");
+  if (existsSync(legacyArmDir)) {
+    const names = readdirSync(legacyArmDir).sort();
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]!;
+      const bDir = join(legacyArmDir, name);
+      if (!statSync(bDir).isDirectory()) continue;
+      const r = loadSysBundle(bDir, `sys-arm64/${name}`, "aarch64", "aarch64/code.hex");
+      if (!r.ok) return r;
+    }
+  }
+
   bundles.sort((a, b) => compareCodeUnits(a.id, b.id));
   return { ok: true, bundles };
 }

@@ -10,18 +10,18 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P3_W2_COMPRESS_BUNDLES = [
-  { id: "compress/zlib_hdr_valid", dir: "catalog/compress/x86_64/zlib_hdr_valid@0.0.0", hex: "src/x86_64/zlib_hdr_valid.hex", bytes: 96, minCases: 12 },
-  { id: "compress/gzip_hdr_len", dir: "catalog/compress/x86_64/gzip_hdr_len@0.0.0", hex: "src/x86_64/gzip_hdr_len.hex", bytes: 102, minCases: 13 },
-  { id: "compress/deflate_stored_hdr_check", dir: "catalog/compress/x86_64/deflate_stored_hdr_check@0.0.0", hex: "src/x86_64/deflate_stored_hdr_check.hex", bytes: 54, minCases: 11 },
-  { id: "compress/deflate_stored_decode", dir: "catalog/compress/x86_64/deflate_stored_decode@0.0.0", hex: "src/x86_64/deflate_stored_decode.hex", bytes: 93, minCases: 10 },
-  { id: "compress/deflate_stored_encode", dir: "catalog/compress/x86_64/deflate_stored_encode@0.0.0", hex: "src/x86_64/deflate_stored_encode.hex", bytes: 48, minCases: 10 },
-  { id: "compress/lz77_match_len", dir: "catalog/compress/x86_64/lz77_match_len@0.0.0", hex: "src/x86_64/lz77_match_len.hex", bytes: 27, minCases: 10 },
+  { id: "compress/zlib_hdr_valid", dir: "catalog/compress/zlib_hdr_valid@0.0.0/x86_64", hex: "src/x86_64/zlib_hdr_valid.hex", bytes: 96, minCases: 12 },
+  { id: "compress/gzip_hdr_len", dir: "catalog/compress/gzip_hdr_len@0.0.0/x86_64", hex: "src/x86_64/gzip_hdr_len.hex", bytes: 102, minCases: 13 },
+  { id: "compress/deflate_stored_hdr_check", dir: "catalog/compress/deflate_stored_hdr_check@0.0.0/x86_64", hex: "src/x86_64/deflate_stored_hdr_check.hex", bytes: 54, minCases: 11 },
+  { id: "compress/deflate_stored_decode", dir: "catalog/compress/deflate_stored_decode@0.0.0/x86_64", hex: "src/x86_64/deflate_stored_decode.hex", bytes: 93, minCases: 10 },
+  { id: "compress/deflate_stored_encode", dir: "catalog/compress/deflate_stored_encode@0.0.0/x86_64", hex: "src/x86_64/deflate_stored_encode.hex", bytes: 48, minCases: 10 },
+  { id: "compress/lz77_match_len", dir: "catalog/compress/lz77_match_len@0.0.0/x86_64", hex: "src/x86_64/lz77_match_len.hex", bytes: 27, minCases: 10 },
 ] as const;
 
 test("Phase 3 W2: all 6 catalog/compress bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -50,8 +50,8 @@ test("Phase 3 W2: all 6 catalog/compress bundles validate, verify statically, pa
   const tmp = mkdtempSync(join(tmpdir(), "zl-p3-w2-compress-tamper-"));
   try {
     const copyDir = join(tmp, "zlib_hdr_valid@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/compress/x86_64/zlib_hdr_valid@0.0.0"), copyDir);
-    const hexPath = join(copyDir, "src/x86_64/zlib_hdr_valid.hex");
+    copyCatalogBundle(join(ROOT, "catalog/compress/zlib_hdr_valid@0.0.0/x86_64"), copyDir);
+    const hexPath = join(copyDir, "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -64,7 +64,7 @@ test("Phase 3 W2: all 6 catalog/compress bundles validate, verify statically, pa
 test("Phase 3 W2: all 6 catalog/compress bundles execute v2 public cases natively and round-trip with node:zlib", () => {
   for (const b of P3_W2_COMPRESS_BUNDLES) {
     const absDir = join(ROOT, b.dir);
-    const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
+    const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
@@ -87,12 +87,12 @@ test("Phase 3 W2: all 6 catalog/compress bundles execute v2 public cases nativel
     Buffer.from([0x00, 0xff, 0x55, 0xaa, 0x01, 0xfe, 0x80, 0x7f]),
     Buffer.alloc(300, 0x6b),
   ];
-  const encDir = join(ROOT, "catalog/compress/x86_64/deflate_stored_encode@0.0.0");
-  const decDir = join(ROOT, "catalog/compress/x86_64/deflate_stored_decode@0.0.0");
-  const encC = validateContract((parseJson(readFileSync(join(encDir, "contract.json"), "utf8")) as { ok: true; value: never }).value);
-  const decC = validateContract((parseJson(readFileSync(join(decDir, "contract.json"), "utf8")) as { ok: true; value: never }).value);
-  const encB = parseHexInput(readFileSync(join(encDir, "src/x86_64/deflate_stored_encode.hex"), "utf8"));
-  const decB = parseHexInput(readFileSync(join(decDir, "src/x86_64/deflate_stored_decode.hex"), "utf8"));
+  const encDir = join(ROOT, "catalog/compress/deflate_stored_encode@0.0.0/x86_64");
+  const decDir = join(ROOT, "catalog/compress/deflate_stored_decode@0.0.0/x86_64");
+  const encC = validateContract((parseJson(JSON.stringify(readCatalogContract(encDir))) as { ok: true; value: never }).value);
+  const decC = validateContract((parseJson(JSON.stringify(readCatalogContract(decDir))) as { ok: true; value: never }).value);
+  const encB = parseHexInput(readFileSync(join(encDir, "code.hex"), "utf8"));
+  const decB = parseHexInput(readFileSync(join(decDir, "code.hex"), "utf8"));
   assert.equal(encC.ok && decC.ok && encB.ok && decB.ok, true);
   if (encC.ok && decC.ok && encB.ok && decB.ok) {
     const encCases = payloads.map((p, idx) => {
@@ -154,7 +154,7 @@ test("Phase 3 W2: all 6 catalog/compress bundles prove under Z3 and dropping dis
       "--hex",
       join(b.dir, b.hex),
       "--contract",
-      join(b.dir, "contract.json"),
+      b.dir,
       "--spec",
       join(b.dir, "spec.json"),
       "--hints",
@@ -173,7 +173,7 @@ test("Phase 3 W2: all 6 catalog/compress bundles prove under Z3 and dropping dis
   const tmp = mkdtempSync(join(tmpdir(), "zl-p3-w2-disjoint-neg-"));
   try {
     const cPath = join(tmp, "contract-no-disjoint.json");
-    const orig = JSON.parse(readFileSync(join(ROOT, "catalog/compress/x86_64/deflate_stored_decode@0.0.0/contract.json"), "utf8")) as {
+    const orig = JSON.parse(readFileSync(join(ROOT, "catalog/compress/deflate_stored_decode@0.0.0/x86_64"), "utf8")) as {
       memory: { disjoint_pairs: string[][] };
     };
     orig.memory.disjoint_pairs = [];
@@ -182,13 +182,13 @@ test("Phase 3 W2: all 6 catalog/compress bundles prove under Z3 and dropping dis
       "--experimental=prove",
       "prove",
       "--hex",
-      "catalog/compress/x86_64/deflate_stored_decode@0.0.0/src/x86_64/deflate_stored_decode.hex",
+      "catalog/compress/deflate_stored_decode@0.0.0/x86_64/code.hex",
       "--contract",
       cPath,
       "--spec",
-      "catalog/compress/x86_64/deflate_stored_decode@0.0.0/spec.json",
+      "catalog/compress/deflate_stored_decode@0.0.0/x86_64/spec.json",
       "--hints",
-      "catalog/compress/x86_64/deflate_stored_decode@0.0.0/proof/x86_64/proof.json",
+      "catalog/compress/deflate_stored_decode@0.0.0/x86_64/proof.json",
       "--solver",
       "z3",
       "--json",

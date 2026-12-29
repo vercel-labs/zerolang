@@ -310,6 +310,35 @@ function censusAuditedSyscallPrimitives(root: string): TrustedBlobEntry[] {
       sha256: sha256Text(raw),
     });
   }
+  const manifests: string[] = [];
+  collectFilesMatching(catDir, ["manifest.json"], manifests);
+  manifests.sort();
+  type V3ManifestSummary = {
+    schema?: string;
+    arches?: Record<string, { id?: string; contract?: { id?: string; verification_mode?: string } }>;
+  };
+  for (const full of manifests) {
+    const raw = readFileSync(full, "utf8");
+    let parsed: V3ManifestSummary | null = null;
+    try {
+      parsed = JSON.parse(raw) as V3ManifestSummary;
+    } catch {
+      continue;
+    }
+    if (parsed?.schema !== "zerolang-manifest-v3" || !parsed.arches) continue;
+    const relDir = relative(root, dirname(full)).replace(/\\/g, "/");
+    for (const archKey of Object.keys(parsed.arches).sort()) {
+      const entry = parsed.arches[archKey];
+      if (entry?.contract?.verification_mode !== "audited_syscall_primitive") continue;
+      const id = typeof entry.id === "string" ? entry.id : `${relDir}/${archKey}`;
+      out.push({
+        kind: "audited_syscall_primitive",
+        id,
+        path: `${relDir}/${archKey}/code.hex`,
+        sha256: sha256Text(JSON.stringify(entry.contract)),
+      });
+    }
+  }
   out.sort((a, b) => a.id.localeCompare(b.id) || a.path.localeCompare(b.path));
   return out;
 }

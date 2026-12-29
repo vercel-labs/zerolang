@@ -44,7 +44,7 @@ test("all 10 http/net core bundles validate, verify with live cases, and pass xp
 });
 
 test("calling http/find_crlf enforces buffer span >= len (positive 16B passes, negative 8B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "http/x86_64/find_crlf@0.0.0"));
+  const loaded = readBundle(join("catalog", "http/find_crlf@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call find_crlf@0x401100; ret`

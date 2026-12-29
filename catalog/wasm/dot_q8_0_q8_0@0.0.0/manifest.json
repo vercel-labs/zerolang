@@ -1,0 +1,72 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "wasm",
+  "name": "dot_q8_0_q8_0",
+  "version": "0.0.0",
+  "arches": {
+    "wasm32": {
+      "id": "wasm/dot_q8_0_q8_0",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/dot_q8_0_q8_0",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:08b66572d343a494b7b6d666aae65da0ade05d5c15bec1eab2f73931e496b2bc",
+        "code_bytes": 463,
+        "export": "dot_row_q8_0_q8_0",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "w_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "x_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "nb",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 1024
+        }
+      },
+      "files": {
+        "intent.md": "sha256:7a6e3fbdfbb59b3503d0b41b0685e767ab175b8b8ef620df0e45c842fe7a28a2",
+        "tests/public.json": "sha256:2fa6a8580dc5834e5110f488d647618d9874d83ac4b41e08fa8ea7b2c6e8aec9",
+        "wasm32/code.hex": "sha256:1113c131f1674f56780ae37b071646d0cda1c9fd4c1f82ad89b58a52141be1d1"
+      },
+      "bundle_digest": "sha256:cdaf3f14f7230ad65b4714149f53125a2f3f996c4a4daceb39585977c30a5e90",
+      "tests_digest": "sha256:85c8c5ce1897870433c43375691125f1061e22a681b098365d200316e62e2ad8"
+    }
+  }
+}

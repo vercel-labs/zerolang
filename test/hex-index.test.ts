@@ -189,7 +189,7 @@ test("zero index indexes arm64 leaves, syscalls, and multi-routine stack frames"
   const sysRes = runCli([
     "index",
     "--file",
-    "catalog/sys/arm64/openat@0.0.0/aarch64/code.hex",
+    "catalog/sys/openat@0.0.0/arm64/code.hex",
     "--target",
     "arm64",
   ]);

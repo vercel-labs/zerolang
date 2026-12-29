@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "wasm",
+  "name": "bounded_wait32",
+  "version": "0.0.0",
+  "arches": {
+    "wasm32": {
+      "id": "wasm/bounded_wait32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/bounded_wait32",
+        "version": "0.0.0",
+        "target": "wasm32-browser-threads",
+        "isa_profile": "zerolang-wasm32-browser-threads-v1",
+        "verification_mode": "self_verified",
+        "worker_only": true,
+        "code_sha256": "sha256:0624dead8c94de9d1c0c11dbd406ef53bcfe06e59fadfff9fa2579267b48311f",
+        "code_bytes": 179,
+        "export": "bounded_wait32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "addr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "expected",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "timeout_ns",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "max_retries",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "changed",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": true,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "atomic_wait"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "max_retries"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:b4ace020f2fa91e3c429b2c1fe6963db52491f882a3a4a16ced2956f9f02e947",
+        "spec.json": "sha256:c94afbec64b5ccb01200fd1d4c776d15e7d54ae0a11aa69e722ce7c35555e03e",
+        "tests/public.json": "sha256:9d084e85f587cff40016c6dafb62f67acf8847eee5d90adf865954111fef2d62",
+        "wasm32/code.hex": "sha256:31879c63a7faef4e23a5dbaddd347c9fe219907de79c4e1e12485f4922621374",
+        "wasm32/proof.json": "sha256:30b78fbe81e4d837015c8391eb7e9d8c50b542854b916afd89d2139f95703293"
+      },
+      "bundle_digest": "sha256:cf4d90f6c97329d3b812003097d339a4d9a39e90269521accb341c5227611f30",
+      "tests_digest": "sha256:1460aba8858d00a21a232bd3deef5fb24e9cfd66f91a85a65a9a1403a247cb12"
+    }
+  }
+}

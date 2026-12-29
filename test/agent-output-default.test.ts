@@ -123,7 +123,7 @@ test("CLI commands default to full JSON for people/CI and compact JSON for ZERO_
   assert.equal(runCli(["verify-leaf", "--hex", GOOD_LEAF_HEX, "--compact", "--no-compact"]).status, 2);
 
   // Scoped check, lint, and lint-offsets respect agent default and --no-compact.
-  const lintAgent = runCli(["lint", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex"], { AI_AGENT: "fx" });
+  const lintAgent = runCli(["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"], { AI_AGENT: "fx" });
   assert.equal(lintAgent.status, 0, lintAgent.stderr);
   assert.equal(lintAgent.stdout.trimEnd().includes("\n"), false);
 

@@ -12,6 +12,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -125,21 +126,21 @@ test("x86-64 and AArch64 verifiers prove full-u64 constant shift-drain loops and
 });
 
 test("core/fmt_u64_hex@0.0.0 verifies cleanly without exceptions and fails closed on every mutated scan invariant", () => {
-  const dir = join(ROOT, "catalog", "core", "x86_64", "fmt_u64_hex@0.0.0");
+  const dir = join(ROOT, "catalog", "core", "fmt_u64_hex@0.0.0", "x86_64");
   const rep = verifyCatalogBundle(dir);
   assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
   assert.equal(rep.code, "verified");
   assert.equal(rep.facts?.loops, 2);
 
   // Load raw contract + code bytes for fail-closed mutation tests
-  const rawC = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+  const rawC = parseJson(JSON.stringify(readCatalogContract(dir)));
   assert.equal(rawC.ok, true);
   if (!rawC.ok) return;
   const valC = validateContract(rawC.value);
   assert.equal(valC.ok, true);
   if (!valC.ok) return;
   const contract = valC.value;
-  const parsedHex = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+  const parsedHex = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
   assert.equal(parsedHex.ok, true);
   if (!parsedHex.ok) return;
   const baseCode = parsedHex.bytes;

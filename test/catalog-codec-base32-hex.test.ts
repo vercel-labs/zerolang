@@ -44,7 +44,7 @@ test("all 10 base32 and hex-variant bundles validate, verify with live cases, an
 });
 
 test("calling codec/b32_is_valid enforces buffer span >= len (positive 16B passes, negative 8B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/b32_is_valid@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/b32_is_valid@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call b32_is_valid@0x401100; ret`

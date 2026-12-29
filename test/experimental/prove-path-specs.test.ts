@@ -63,14 +63,14 @@ type EdgeInput = {
 };
 
 const PATH_SPECS: readonly PathBundle[] = [
-  { routine: "basename_off", target: "linux-x86_64", dir: "catalog/path/x86_64/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "dirname_len", target: "linux-x86_64", dir: "catalog/path/x86_64/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
-  { routine: "ext_off", target: "linux-x86_64", dir: "catalog/path/x86_64/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "has_dotdot", target: "linux-x86_64", dir: "catalog/path/x86_64/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
-  { routine: "basename_off", target: "linux-aarch64", dir: "catalog/path/arm64/basename_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "dirname_len", target: "linux-aarch64", dir: "catalog/path/arm64/dirname_len@0.0.0", retName: "dir_len", expectedPublicCases: 10 },
-  { routine: "ext_off", target: "linux-aarch64", dir: "catalog/path/arm64/ext_off@0.0.0", retName: "offset", expectedPublicCases: 10 },
-  { routine: "has_dotdot", target: "linux-aarch64", dir: "catalog/path/arm64/has_dotdot@0.0.0", retName: "has_dotdot", expectedPublicCases: 11 },
+  { routine: "basename_off", target: "linux-x86_64", dir: "catalog/path/basename_off@0.0.0/x86_64", retName: "offset", expectedPublicCases: 10 },
+  { routine: "dirname_len", target: "linux-x86_64", dir: "catalog/path/dirname_len@0.0.0/x86_64", retName: "dir_len", expectedPublicCases: 10 },
+  { routine: "ext_off", target: "linux-x86_64", dir: "catalog/path/ext_off@0.0.0/x86_64", retName: "offset", expectedPublicCases: 10 },
+  { routine: "has_dotdot", target: "linux-x86_64", dir: "catalog/path/has_dotdot@0.0.0/x86_64", retName: "has_dotdot", expectedPublicCases: 11 },
+  { routine: "basename_off", target: "linux-aarch64", dir: "catalog/path/basename_off@0.0.0/arm64", retName: "offset", expectedPublicCases: 10 },
+  { routine: "dirname_len", target: "linux-aarch64", dir: "catalog/path/dirname_len@0.0.0/arm64", retName: "dir_len", expectedPublicCases: 10 },
+  { routine: "ext_off", target: "linux-aarch64", dir: "catalog/path/ext_off@0.0.0/arm64", retName: "offset", expectedPublicCases: 10 },
+  { routine: "has_dotdot", target: "linux-aarch64", dir: "catalog/path/has_dotdot@0.0.0/arm64", retName: "has_dotdot", expectedPublicCases: 11 },
 ];
 
 const EDGE_INPUTS: Readonly<Record<PathBundle["routine"], readonly EdgeInput[]>> = {
@@ -119,8 +119,8 @@ function buildWrongCandidates(expected: number, len: number): number[] {
 
 test("catalog path specs: x86-64 and AArch64 share identical portable spec.json and pass spec-check", () => {
   for (const routine of ["basename_off", "dirname_len", "ext_off", "has_dotdot"] as const) {
-    const x64Spec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/x86_64/${routine}@0.0.0`), "spec.json");
-    const armSpec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/arm64/${routine}@0.0.0`), "spec.json");
+    const x64Spec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/${routine}@0.0.0/x86_64`), "spec.json");
+    const armSpec = resolveBundleFileOnDisk(join(ROOT, `catalog/path/${routine}@0.0.0/arm64`), "spec.json");
     assert.ok(x64Spec !== null, `missing x86_64 spec.json for ${routine}`);
     assert.ok(armSpec !== null, `missing arm64 spec.json for ${routine}`);
     const x64Text = readFileSync(x64Spec.path, "utf8");
@@ -137,7 +137,7 @@ test("catalog path specs: x86-64 and AArch64 share identical portable spec.json 
       "--spec",
       specFile.path,
       "--contract",
-      join(b.dir, "contract.json"),
+      b.dir,
       "--target",
       b.target,
       "--json",
@@ -219,7 +219,7 @@ test("catalog path specs: spec-eval accepts all 41 public + boundary answers and
         "--spec",
         specFile.path,
         "--contract",
-        join(b.dir, "contract.json"),
+        b.dir,
         "--cases",
         posFile,
         "--target",
@@ -239,7 +239,7 @@ test("catalog path specs: spec-eval accepts all 41 public + boundary answers and
         "--spec",
         specFile.path,
         "--contract",
-        join(b.dir, "contract.json"),
+        b.dir,
         "--cases",
         negFile,
         "--target",

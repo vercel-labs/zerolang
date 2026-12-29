@@ -112,7 +112,7 @@ test("0grep memeq_unaligned spec rejects len == 0 via requires (audit finding A1
 });
 
 test("contract-imported core/memchr and core/fnv1a_64 specs validate and evaluate with exact 64-bit arithmetic", () => {
-  const memchrContract = readFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), "utf8");
+  const memchrContract = readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), "utf8");
   const memchrParsed = parseAndValidateSpec(readFixture("core-memchr.spec.json"), memchrContract);
   assert.equal(memchrParsed.ok, true, memchrParsed.ok ? "" : memchrParsed.message);
   if (memchrParsed.ok) {
@@ -123,7 +123,7 @@ test("contract-imported core/memchr and core/fnv1a_64 specs validate and evaluat
     assert.equal(rep.passed, 3);
   }
 
-  const fnvContract = readFileSync(join(ROOT, "catalog/core/x86_64/fnv1a_64@0.0.0/contract.json"), "utf8");
+  const fnvContract = readFileSync(join(ROOT, "catalog/core/fnv1a_64@0.0.0/x86_64"), "utf8");
   const fnvParsed = parseAndValidateSpec(readFixture("core-fnv1a_64.spec.json"), fnvContract);
   assert.equal(fnvParsed.ok, true, fnvParsed.ok ? "" : fnvParsed.message);
   if (fnvParsed.ok) {
@@ -176,13 +176,13 @@ test("negative schema fixtures fail closed: unknown key, duplicate key, reg op, 
   if (!r4.ok) assert.equal(r4.code, "spec-type-error");
 
   // Syscall contract refused
-  const sysContract = readFileSync(join(ROOT, "catalog/sys/x86_64/read@0.0.0/contract.json"), "utf8");
+  const sysContract = readFileSync(join(ROOT, "catalog/sys/read@0.0.0/x86_64"), "utf8");
   const r5 = parseAndValidateSpec(JSON.stringify({ schema: "zerolang-spec-v1", requires: [], ensures: [{ op: "lit", sort: "bool", v: true }] }), sysContract);
   assert.equal(r5.ok, false);
   if (!r5.ok) assert.equal(r5.code, "spec-unsupported-syscall");
 
   // Non-empty requires with --contract refused
-  const memchrContract = readFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), "utf8");
+  const memchrContract = readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), "utf8");
   const r6 = parseAndValidateSpec(
     JSON.stringify({ schema: "zerolang-spec-v1", requires: [{ op: "lit", sort: "bool", v: true }], ensures: [{ op: "lit", sort: "bool", v: true }] }),
     memchrContract,
@@ -386,8 +386,8 @@ test("security regression: nested quantifiers share one global evaluation work b
 });
 
 test("review regressions: arithmetic span_bytes, oversized buffer reads, fold_at past count, disjoint_pairs", () => {
-  // 1. Arithmetic span_bytes from catalog/core/x86_64/sort_u64@0.0.0/contract.json: mul(param(count), 8)
-  const sortContract = readFileSync(join(ROOT, "catalog/core/x86_64/sort_u64@0.0.0/contract.json"), "utf8");
+  // 1. Arithmetic span_bytes from catalog/core/sort_u64@0.0.0/x86_64: mul(param(count), 8)
+  const sortContract = readFileSync(join(ROOT, "catalog/core/sort_u64@0.0.0/x86_64"), "utf8");
   const sortSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -473,8 +473,8 @@ test("review regressions: arithmetic span_bytes, oversized buffer reads, fold_at
     assert.equal(rep.cases[0]?.code, "out-of-span-load");
   }
 
-  // 4. memory.disjoint_pairs enforced on catalog/core/x86_64/memcpy@0.0.0/contract.json
-  const memcpyContract = readFileSync(join(ROOT, "catalog/core/x86_64/memcpy@0.0.0/contract.json"), "utf8");
+  // 4. memory.disjoint_pairs enforced on catalog/core/memcpy@0.0.0/x86_64
+  const memcpyContract = readFileSync(join(ROOT, "catalog/core/memcpy@0.0.0/x86_64"), "utf8");
   const memcpySpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -621,12 +621,12 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
       assert.equal(pLf.status, 0, pLf.stdout + pLf.stderr);
       assert.equal((JSON.parse(pLf.stdout) as { verdict: string }).verdict, "PROVED");
 
-      // 3c. catalog/core/x86_64/memchr@0.0.0 (contract-imported + forall invariant + ranking) -> PROVED
+      // 3c. catalog/core/memchr@0.0.0/x86_64 (contract-imported + forall invariant + ranking) -> PROVED
       const pMemchr = runZero([
         "--experimental=prove", "prove",
-        "--hex", join(ROOT, "catalog/core/x86_64/memchr@0.0.0/x86_64/code.hex"),
+        "--hex", join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"),
         "--spec", join(FIXTURES, "core-memchr.spec.json"),
-        "--contract", join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"),
+        "--contract", join(ROOT, "catalog/core/memchr@0.0.0/x86_64"),
         "--hints", join(FIXTURES, "core-memchr.x86_64.proof.json"),
         "--solver", "z3",
       ]);
@@ -1255,7 +1255,7 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     assert.equal(dupLet.ok, false);
 
     // Duplicate param name imported via --contract (rdi 'x' int + rsi 'x' ptr) must fail closed
-    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), "utf8")) as {
+    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), "utf8")) as {
       abi: { params: unknown[]; returns: unknown[] };
     };
     const dupParamContract = structuredClone(memchrBase);
@@ -1466,7 +1466,7 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     }
 
     // (3) Contract-declared register (`rsi` at index 0) must be honored, NOT replaced by positional `rdi`
-    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/x86_64/memchr@0.0.0/contract.json"), "utf8")) as {
+    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), "utf8")) as {
       abi: { params: unknown[]; returns: unknown[] };
     };
     const rsiContract = structuredClone(memchrBase);

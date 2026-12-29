@@ -51,7 +51,7 @@ test("all 12 cron schedule bundles validate, verify with live cases, and pass xp
 });
 
 test("calling cron/sched_init_any via FUNC_V2_PROFILE enforces writable 40-byte buffer", () => {
-  const loaded = readBundle(join("catalog", "cron/x86_64/sched_init_any@0.0.0"));
+  const loaded = readBundle(join("catalog", "cron/sched_init_any@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -107,7 +107,7 @@ test("calling cron/sched_init_any via FUNC_V2_PROFILE enforces writable 40-byte 
 });
 
 test("calling cron/dow_normalize via FUNC_V2_PROFILE preserves [0, 127] return postcondition", () => {
-  const loaded = readBundle(join("catalog", "cron/x86_64/dow_normalize@0.0.0"));
+  const loaded = readBundle(join("catalog", "cron/dow_normalize@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

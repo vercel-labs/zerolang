@@ -44,7 +44,7 @@ test("all 10 zigzag, leb128, and hex_encode codec bundles validate, verify with 
 });
 
 test("calling codec/hex_encode enforces 2*len writable disjoint dst (short dst or aliasing fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/hex_encode@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/hex_encode@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 4; call codec/hex_encode@0x401100; ret`

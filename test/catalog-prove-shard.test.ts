@@ -63,8 +63,8 @@ test("catalog obligation sharding refuses out-of-range shards, empty shards, and
   try {
     const dst = join(tmp, "math", "rotl_u64@0.0.0");
     mkdirSync(join(tmp, "math"), { recursive: true });
-    copyCatalogBundle(join(ROOT, "catalog/math/x86_64/rotl_u64@0.0.0"), dst);
-    const hexFile = join(dst, "src/x86_64/rotl_u64.hex");
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), dst);
+    const hexFile = join(dst, "x86_64", "code.hex");
     writeFileSync(hexFile, readFileSync(hexFile, "utf8") + "\n; tamper\n", "utf8");
     assert.throws(() => discoverCatalogProofObligations(tmp, tmp), /failed validation/);
   } finally {
@@ -149,7 +149,7 @@ test(
       const badCat = join(tmp, "bad-catalog");
       mkdirSync(join(badCat, "math"), { recursive: true });
       const badDir = join(badCat, "math", "rotl_u64@0.0.0");
-      copyCatalogBundle(join(ROOT, "catalog/math/x86_64/rotl_u64@0.0.0"), badDir);
+      copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), badDir);
       const specPath = join(badDir, "spec.json");
       const origSpec = readFileSync(specPath, "utf8");
       const brokenSpec = origSpec.replace('"op": "shl"', '"op": "lshr"');

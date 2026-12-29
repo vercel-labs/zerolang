@@ -21,6 +21,7 @@ import {
   type SIntVal,
 } from "../src/verify/domain.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -188,14 +189,14 @@ test("x86-64 verifier enforces 64-bit use of sint(32), ptr + sint(32) refusal, m
 });
 
 test("img/denoise_atrous@0.0.1 verifies cleanly with zero exceptions", () => {
-  const rep = verifyCatalogBundle(join(ROOT, "catalog", "img", "x86_64", "denoise_atrous@0.0.1"));
+  const rep = verifyCatalogBundle(join(ROOT, "catalog", "img", "denoise_atrous@0.0.1", "x86_64"));
   assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
   assert.equal(rep.code, "verified");
   assert.equal(rep.facts?.loops, 4);
 });
 
 test("catalog verifier preserves signed32 across signed comparison refinement so 64-bit reads cannot treat zero-extended u32 as negative", () => {
-  const raw = parseJson(readFileSync(join(ROOT, "catalog", "core", "x86_64", "crc32@0.0.0", "contract.json"), "utf8"));
+  const raw = parseJson(JSON.stringify(readCatalogContract(join(ROOT, "catalog", "core", "crc32@0.0.0", "x86_64"))));
   assert.equal(raw.ok, true);
   if (!raw.ok) return;
   const validated = validateContract(raw.value);
@@ -236,7 +237,7 @@ test("catalog verifier never prunes live 64-bit cmp/test branches on negative or
   assert.equal(addSignedVals(p, s64, false, 32).tag, "top");
   assert.equal(addSignedVals(p, s64, false, 64).tag, "ptr");
 
-  const raw = parseJson(readFileSync(join(ROOT, "catalog", "core", "x86_64", "crc32@0.0.0", "contract.json"), "utf8"));
+  const raw = parseJson(JSON.stringify(readCatalogContract(join(ROOT, "catalog", "core", "crc32@0.0.0", "x86_64"))));
   assert.equal(raw.ok, true);
   if (!raw.ok) return;
   const validated = validateContract(raw.value);

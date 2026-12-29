@@ -46,7 +46,7 @@ test("all 12 regex-charclass bundles validate, verify with live cases, and pass 
 });
 
 test("calling regex/char_class_end enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "regex/x86_64/char_class_end@0.0.0"));
+  const loaded = readBundle(join("catalog", "regex/char_class_end@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `regex/char_class_end` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

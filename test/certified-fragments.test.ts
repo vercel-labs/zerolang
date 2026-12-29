@@ -14,7 +14,7 @@ import { parseHexWithMap } from "../src/verify/source-map.ts";
 const REPO_ROOT = join(import.meta.dirname, "..");
 
 test("classifyX64ScalarLeafFragment admits real pure-scalar x86-64 catalog routines and refuses non-scalar or unclosed instructions fail-closed", () => {
-  const ctPath = join(REPO_ROOT, "catalog/codec/x86_64/hex_nibble@0.0.0/x86_64/code.hex");
+  const ctPath = join(REPO_ROOT, "catalog/codec/hex_nibble@0.0.0/x86_64/code.hex");
   const parsed = parseHexWithMap(readFileSync(ctPath, "utf8"), ctPath);
   assert.equal(parsed.ok, true);
   if (parsed.ok) {

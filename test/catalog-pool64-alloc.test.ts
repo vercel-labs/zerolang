@@ -44,7 +44,7 @@ test("all 10 fixed-size pool64 slot-allocator bundles validate, verify, and pass
 });
 
 test("calling arena/pool64_free enforces 24-byte writable aligned pool_hdr_v1 (short or read-only fails closed)", () => {
-  const loaded = readBundle(join("catalog", "arena/x86_64/pool64_free@0.0.0"));
+  const loaded = readBundle(join("catalog", "arena/pool64_free@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 3; call arena/pool64_free@0x401100; ret`

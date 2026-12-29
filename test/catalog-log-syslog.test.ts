@@ -46,7 +46,7 @@ test("all 12 log-syslog bundles validate, verify with live cases, and pass xplat
 });
 
 test("calling log/syslog_pri_parse enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "log/x86_64/syslog_pri_parse@0.0.0"));
+  const loaded = readBundle(join("catalog", "log/syslog_pri_parse@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `log/syslog_pri_parse` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

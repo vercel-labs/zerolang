@@ -11,8 +11,9 @@ function findWasmCatalogProofBundles(): string[] {
   const out: string[] = [];
   const catRoot = join(ROOT, "catalog");
   for (const item of discoverCatalogBundleDirs(catRoot)) {
+    if (item.archDir !== "wasm32") continue;
     const bp = item.absDir;
-    if (existsSync(join(bp, "proof", "wasm32", "proof.json")) && resolveBundleFileOnDisk(bp, "spec.json") !== null) {
+    if (existsSync(join(bp, "proof.json")) && resolveBundleFileOnDisk(bp, "spec.json") !== null) {
       out.push(`catalog/${item.relDir}`);
     }
   }
@@ -25,7 +26,7 @@ test("wasm32 --dir and --hex discovery skips incompatible sibling contract.json 
 
   for (const rel of bundles) {
     const abs = join(ROOT, rel);
-    const hints = JSON.parse(readFileSync(join(abs, "proof", "wasm32", "proof.json"), "utf8")) as { target?: string };
+    const hints = JSON.parse(readFileSync(join(abs, "proof.json"), "utf8")) as { target?: string };
     const target = hints.target === "wasm32-threads" ? "wasm32-threads" : "wasm32";
     const arch = target === "wasm32-threads" ? "wasm32" : "wasm32";
 
@@ -59,8 +60,8 @@ test("wasm32 --dir and --hex discovery skips incompatible sibling contract.json 
 });
 
 test("CLI: wasm32 prove works via --dir and --hex without --contract and still rejects explicit --contract", () => {
-  const bundle = "catalog/cli/wasm32/exit_status_from_err@0.0.0";
-  const hexFile = join(bundle, "src", "wasm32", "exit_status_from_err.hex");
+  const bundle = "catalog/cli/exit_status_from_err@0.0.0/wasm32";
+  const hexFile = join(bundle, "code.hex");
 
   // Positive: --dir --func 0 --solver none emits VCs cleanly (no contract-invalid refusal).
   const dirEmit = runCli([
@@ -83,7 +84,7 @@ test("CLI: wasm32 prove works via --dir and --hex without --contract and still r
   // Negative: explicit --contract on wasm32 still fails closed.
   const explicitContract = runCli([
     "--experimental=prove", "prove", "--target", "wasm32", "--dir", bundle,
-    "--contract", join(bundle, "contract.json"), "--func", "0", "--solver", "none",
+    "--contract", bundle, "--func", "0", "--solver", "none",
   ]);
   assert.equal(explicitContract.status, 1);
   const expJson = JSON.parse(explicitContract.stdout) as { ok?: boolean; code?: string };

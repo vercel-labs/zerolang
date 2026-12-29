@@ -46,7 +46,7 @@ test("all 12 chan-ring bundles validate, verify with live cases, and pass xplat-
 });
 
 test("calling chan/ring_mask enforces u32 integer precondition bounds under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "chan/x86_64/ring_mask@0.0.0"));
+  const loaded = readBundle(join("catalog", "chan/ring_mask@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `chan/ring_mask` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

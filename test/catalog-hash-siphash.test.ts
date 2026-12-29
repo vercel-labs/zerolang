@@ -44,7 +44,7 @@ test("all 10 SipHash-2-4, XXH64 avalanche, and Jenkins OAAT bundles validate, ve
 });
 
 test("calling hash/siphash_step_a enforces 32-byte writable aligned sip_state_v1 (short 24-byte or read-only fails closed)", () => {
-  const loaded = readBundle(join("catalog", "hash/x86_64/siphash_step_a@0.0.0"));
+  const loaded = readBundle(join("catalog", "hash/siphash_step_a@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call hash/siphash_step_a@0x401100; ret`

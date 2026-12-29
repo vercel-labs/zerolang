@@ -11,7 +11,7 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { REG64, REG_XMM } from "../src/verify/isa-profile.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract } from "./harness.ts";
 
 type VerifyBundleReport = {
   ok: boolean;
@@ -220,7 +220,7 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
     const key = item.relDir;
     const full = item.absDir;
     total += 1;
-    const contractJson = JSON.parse(readFileSync(join(full, "contract.json"), "utf8")) as {
+    const contractJson = readCatalogContract(full) as {
       wasm_features?: string[];
     };
     const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
@@ -252,13 +252,13 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
   assert.ok(total > CATALOG_VERIFY_REFUSALS.size, `catalog corpus is only ${String(total)} bundles`);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
-  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/x86_64/memcpy@0.0.0"), "--json"]);
+  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0/x86_64"), "--json"]);
   assert.equal(cliSelf.status, 0, cliSelf.stdout + cliSelf.stderr);
   const selfReport = JSON.parse(cliSelf.stdout) as VerifyBundleReport;
   assert.equal(selfReport.ok, true);
   assert.equal(selfReport.code, "verified");
 
-  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/x86_64/write_all@0.0.0"), "--json"]);
+  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/write_all@0.0.0/x86_64"), "--json"]);
   assert.equal(cliSys.status, 0, cliSys.stdout + cliSys.stderr);
   const sysReport = JSON.parse(cliSys.stdout) as VerifyBundleReport;
   assert.equal(sysReport.ok, true);

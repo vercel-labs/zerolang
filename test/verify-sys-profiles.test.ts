@@ -10,11 +10,12 @@ import { parseProfileSpec, profileAdmits } from "../src/verify/isa-policy.ts";
 import { profileById } from "../src/verify/isa-profile.ts";
 import { arm64ProfileById } from "../src/verify/isa-arm64.ts";
 import type { CallTarget } from "../src/verify/calls.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
 function loadCatalogContract(relDir: string): RoutineContract {
-  const raw = parseJson(readFileSync(join(ROOT, relDir, "contract.json"), "utf8"));
+  const raw = parseJson(JSON.stringify(readCatalogContract(join(ROOT, relDir))));
   if (!raw.ok) throw new Error(`${relDir}: invalid contract JSON: ${raw.message}`);
   const v = validateContract(raw.value);
   if (!v.ok) throw new Error(`${relDir}: invalid contract schema: ${v.errors[0]?.message ?? "unknown"}`);
@@ -169,7 +170,7 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
     return b;
   };
   const callOpenat = makeCallOpenat(4096);
-  const openatCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/openat@0.0.0");
+  const openatCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/openat@0.0.0/x86_64");
 
   const openOk = verifyLeaf(callOpenat, profileById("zerolang-func-v3+io")!, openatCtx);
   assert.equal(openOk.ok, true, openOk.ok ? "" : openOk.message);
@@ -233,7 +234,7 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
   const callClose: number[] = [0x48, 0x83, 0xec, 0x08, 0xbf, 0x03, 0x00, 0x00, 0x00];
   callClose.push(...x64Call(callClose.length, TARGET_OFF));
   callClose.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
-  const closeCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/close@0.0.0");
+  const closeCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/close@0.0.0/x86_64");
   assert.equal(verifyLeaf(callClose, profileById("zerolang-func-v3+io")!, closeCtx).ok, true);
   assert.equal(verifyLeaf(callClose, profileById("zerolang-func-v3")!, closeCtx).ok, false);
 
@@ -254,7 +255,7 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
     b.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
     return b;
   };
-  const mmapCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/mmap@0.0.0");
+  const mmapCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/mmap@0.0.0/x86_64");
 
   const mmapOk = verifyLeaf(makeCallMmap(3), profileById("zerolang-func-v3+mmap")!, mmapCtx);
   assert.equal(mmapOk.ok, true, mmapOk.ok ? "" : mmapOk.message);
@@ -272,8 +273,8 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
   const callMunmap: number[] = [0x48, 0x83, 0xec, 0x08];
   callMunmap.push(...x64Call(callMunmap.length, TARGET_OFF));
   callMunmap.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
-  const munmapCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/munmap@0.0.0");
-  const munmapCallerContract = loadCatalogContract("catalog/sys/x86_64/munmap@0.0.0");
+  const munmapCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/munmap@0.0.0/x86_64");
+  const munmapCallerContract = loadCatalogContract("catalog/sys/munmap@0.0.0/x86_64");
   const munmapOk = verifyLeaf(callMunmap, profileById("zerolang-func-v3+mmap")!, munmapCtx, munmapCallerContract);
   assert.equal(munmapOk.ok, true, munmapOk.ok ? "" : munmapOk.message);
   assert.equal(verifyLeaf(callMunmap, profileById("zerolang-func-v3+io")!, munmapCtx, munmapCallerContract).ok, false);
@@ -299,13 +300,13 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
     contract: makeVerifiedWorkerContract("linux-x86_64"),
     callees: [],
   };
-  const spawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [verifiedWorkerTarget]);
+  const spawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [verifiedWorkerTarget]);
 
   const spawnOk = verifyLeaf(callSpawn, profileById("zerolang-func-v3+threads")!, spawnCtx);
   assert.equal(spawnOk.ok, true, spawnOk.ok ? "" : spawnOk.message);
 
   // Negative 3z (regression): unverified worker VA and interior offset MUST fail closed under +threads!
-  const unverifiedSpawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0");
+  const unverifiedSpawnCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64");
   const unverifiedSpawn = verifyLeaf(callSpawn, profileById("zerolang-func-v3+threads")!, unverifiedSpawnCtx);
   assert.equal(unverifiedSpawn.ok, false, "spawn_worker with unverified entry VA must fail closed");
   if (!unverifiedSpawn.ok) assert.equal(unverifiedSpawn.code, "contract-precondition-failed");
@@ -326,8 +327,8 @@ test("x86-64 +io, +mmap, and +threads profiles admit calls to audited catalog/sy
   ];
   callFutex.push(...x64Call(callFutex.length, TARGET_OFF));
   callFutex.push(0x48, 0x83, 0xc4, 0x08, 0xc3);
-  const futexCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/futex_wake@0.0.0");
-  const futexCallerContract = loadCatalogContract("catalog/sys/x86_64/futex_wake@0.0.0");
+  const futexCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/futex_wake@0.0.0/x86_64");
+  const futexCallerContract = loadCatalogContract("catalog/sys/futex_wake@0.0.0/x86_64");
   const futexOk = verifyLeaf(callFutex, profileById("zerolang-func-v3+threads")!, futexCtx, futexCallerContract);
   assert.equal(futexOk.ok, true, futexOk.ok ? "" : futexOk.message);
   const futexDeny = verifyLeaf(callFutex, profileById("zerolang-func-v3+io+mmap")!, futexCtx, futexCallerContract);
@@ -364,13 +365,13 @@ test("AArch64 +io, +mmap, and +threads profiles match x86-64 parity for catalog/
     contract: makeVerifiedWorkerContract("linux-aarch64"),
     callees: [],
   };
-  const armCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/arm64/spawn_worker@0.0.0", [armWorkerTarget]);
+  const armCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/arm64", [armWorkerTarget]);
 
   const ok = verifyLeaf(armSpawn, arm64ProfileById("zerolang-func-arm64-v2+threads")!, armCtx);
   assert.equal(ok.ok, true, ok.ok ? "" : ok.message);
 
   // Negative: unverified worker VA on AArch64 MUST fail closed!
-  const armUnverifiedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/arm64/spawn_worker@0.0.0");
+  const armUnverifiedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/arm64");
   const armUnverified = verifyLeaf(armSpawn, arm64ProfileById("zerolang-func-arm64-v2+threads")!, armUnverifiedCtx);
   assert.equal(armUnverified.ok, false, "AArch64 spawn_worker with unverified entry VA must fail closed");
   if (!armUnverified.ok) assert.equal(armUnverified.code, "contract-precondition-failed");
@@ -543,10 +544,10 @@ test("spawn_worker enforces spawned worker parameter preconditions on x86-64 and
   x64SpawnStackPtr.push(...x64Call(x64SpawnStackPtr.length, TARGET_OFF));
   x64SpawnStackPtr.push(0x48, 0x83, 0xc4, 0x48, 0xc3);
 
-  const x64PtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [x64PtrWorker]);
-  const x64ScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [x64ScalarWorker]);
-  const x64BoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [x64BoundedIntWorker]);
-  const x64TwoParamCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [x64TwoParamWorker]);
+  const x64PtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [x64PtrWorker]);
+  const x64ScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [x64ScalarWorker]);
+  const x64BoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [x64BoundedIntWorker]);
+  const x64TwoParamCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [x64TwoParamWorker]);
 
   // Negative 1 (HIGH finding): writable-pointer worker spawned with constant scalar address MUST be refused!
   const x64ConstToPtr = verifyLeaf(x64SpawnConst(0x41414141), x64Profile, x64PtrCtx);
@@ -587,7 +588,7 @@ test("spawn_worker enforces spawned worker parameter preconditions on x86-64 and
   const x64StackRes = verifyLeaf(
     x64SpawnStackPtr,
     x64Profile,
-    makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/x86_64/spawn_worker@0.0.0", [x64StackWorker]),
+    makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/x86_64", [x64StackWorker]),
   );
   assert.equal(x64StackRes.ok, false, "x86-64: caller stack pointer must not escape into spawned worker");
   if (!x64StackRes.ok) assert.equal(x64StackRes.code, "contract-precondition-failed");
@@ -661,9 +662,9 @@ test("spawn_worker enforces spawned worker parameter preconditions on x86-64 and
     0xc0, 0x03, 0x5f, 0xd6, // ret
   );
 
-  const armPtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/arm64/spawn_worker@0.0.0", [armPtrWorker]);
-  const armScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/arm64/spawn_worker@0.0.0", [armScalarWorker]);
-  const armBoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/arm64/spawn_worker@0.0.0", [armBoundedIntWorker]);
+  const armPtrCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/arm64", [armPtrWorker]);
+  const armScalarCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/arm64", [armScalarWorker]);
+  const armBoundedCtx = makeCallCtx(0x10000 + TARGET_OFF, "catalog/sys/spawn_worker@0.0.0/arm64", [armBoundedIntWorker]);
 
   // Negative (HIGH finding): AArch64 writable-pointer worker spawned with constant scalar MUST fail closed!
   const armConstToPtr = verifyLeaf(armSpawnConst(0x1234), armProfile, armPtrCtx);

@@ -46,7 +46,7 @@ test("all 12 FIPS 180-4 SHA-256 primitive bundles validate, verify, and pass xpl
 });
 
 test("calling crypto/sha256_big_sigma0 enforces callee clobbers and return range", () => {
-  const loaded = readBundle(join("catalog", "crypto/x86_64/sha256_big_sigma0@0.0.0"));
+  const loaded = readBundle(join("catalog", "crypto/sha256_big_sigma0@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 0x6a09e667; call crypto/sha256_big_sigma0@0x401100; ret`

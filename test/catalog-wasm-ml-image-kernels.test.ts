@@ -12,7 +12,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = {
   exports: Record<string, unknown>;
@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const LN_DIR = join(ROOT, "catalog/wasm/wasm32/layernorm_f32@0.0.0");
-const IM2COL_DIR = join(ROOT, "catalog/wasm/wasm32/im2col_tile_f32@0.0.0");
-const GEMM_DIR = join(ROOT, "catalog/wasm/wasm32/gemm_tile_f32@0.0.0");
+const LN_DIR = join(ROOT, "catalog/wasm/layernorm_f32@0.0.0/wasm32");
+const IM2COL_DIR = join(ROOT, "catalog/wasm/im2col_tile_f32@0.0.0/wasm32");
+const GEMM_DIR = join(ROOT, "catalog/wasm/gemm_tile_f32@0.0.0/wasm32");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -90,7 +90,7 @@ test("layernorm_f32, im2col_tile_f32, and gemm_tile_f32 validate, verify, pass f
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ml-img-"));
   try {
     const copy = join(tmp, "gemm_tile_f32@0.0.0");
-    cpSync(GEMM_DIR, copy, { recursive: true });
+    copyCatalogBundle(GEMM_DIR, copy);
     const hPath = join(copy, "src/wasm32/gemm_tile_f32.hex");
     const mutated = readFileSync(hPath, "utf8").replace("fd e6 01", "fd e4 01");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));

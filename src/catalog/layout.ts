@@ -1,10 +1,11 @@
 /**
  * Catalog area-layout helpers:
- *   - Area folder layout: `catalog/<area>/<arch>/<name>@<version>/` where `<arch>` is one of
- *     `x86_64`, `arm64`, `wasm32`, or `wasm64`, with optional byte-identical shared files under
- *     `catalog/<area>/<name>@<version>/` (`intent.md`, `tests/*`, `spec.json`, `specs/*`).
+ *   - Nested bundle-arch layout: `catalog/<area>/<name>@<version>/<arch>/` where `<arch>` is one of
+ *     `x86_64`, `arm64`, `wasm32`, or `wasm64`, with arch-neutral shared files directly under the
+ *     bundle folder `catalog/<area>/<name>@<version>/` (`intent.md`, `tests/*`, `spec.json`, `specs/*`, `docs/*`).
  *   - Legacy flat fallback: `catalog/<domain>/<name>@<version>/` for custom/external fixtures.
- *   - Top-level arch-suffix guard: forbids new top-level `catalog/*-arm64` or `catalog/*-wasm` folders.
+ *   - Layout guards: forbids top-level `catalog/*-arm64` / `catalog/*-wasm` folders AND forbids
+ *     architecture folders directly under an area (`catalog/<area>/{x86_64,arm64,wasm32,wasm64}/`).
  *
  * Uses closed `JsonValue` parsing so everything stays in the `scriptc --strict` static subset.
  */
@@ -96,26 +97,158 @@ export function findForbiddenCatalogTopDirs(catalogDir: string): string[] {
 }
 
 /**
- * If `bundleDir` follows the area-arch layout `.../<area>/<arch>/<name>@<version>`,
- * returns the companion shared directory `.../<area>/<name>@<version>`. Otherwise `null`.
+ * Lists any forbidden architecture folders placed directly under an area directory
+ * (e.g. `core/x86_64`, `sys/arm64`, `wasm/wasm32`), sorted deterministically.
+ * Arch folders must live inside each bundle (`catalog/<area>/<bundle>@<ver>/<arch>/`).
  */
-export function bundleSharedDir(bundleDir: string): string | null {
-  const abs = resolve(bundleDir);
-  const bundleName = basename(abs);
-  if (bundleName.indexOf("@") <= 0) return null;
-  const archParent = dirname(abs);
-  const archName = basename(archParent);
-  if (!isAreaArchDirName(archName)) return null;
-  const areaDir = dirname(archParent);
-  if (areaDir === archParent) return null;
-  return join(areaDir, bundleName);
+export function findForbiddenCatalogAreaArchDirs(catalogDir: string): string[] {
+  const abs = resolve(catalogDir);
+  if (!existsSync(abs)) return [];
+  let areas: string[];
+  try {
+    areas = readdirSync(abs).sort();
+  } catch {
+    return [];
+  }
+  const forbidden: string[] = [];
+  for (let i = 0; i < areas.length; i++) {
+    const area = areas[i]!;
+    if (area.startsWith(".")) continue;
+    const areaPath = join(abs, area);
+    let areaIsDir = false;
+    try {
+      const st = lstatSync(areaPath);
+      areaIsDir = !st.isSymbolicLink() && st.isDirectory();
+    } catch {
+      continue;
+    }
+    if (!areaIsDir) continue;
+    let children: string[];
+    try {
+      children = readdirSync(areaPath).sort();
+    } catch {
+      continue;
+    }
+    for (let j = 0; j < children.length; j++) {
+      const child = children[j]!;
+      if (!isAreaArchDirName(child)) continue;
+      const childPath = join(areaPath, child);
+      let childIsDir = false;
+      try {
+        const cst = lstatSync(childPath);
+        childIsDir = cst.isDirectory();
+      } catch {
+        continue;
+      }
+      if (childIsDir) {
+        forbidden.push(`${area}/${child}`);
+      }
+    }
+  }
+  return forbidden;
 }
 
 /**
- * Relative bundle paths permitted to fall back from `catalog/<area>/<arch>/<name>@<ver>/`
- * to the companion shared directory `catalog/<area>/<name>@<ver>/`.
+ * Lists any forbidden `aarch64` directory names anywhere under `catalogDir` (the catalog uses
+ * `arm64` uniformly for folder names, never `aarch64`), sorted deterministically.
+ */
+export function findForbiddenCatalogAarch64Dirs(catalogDir: string): string[] {
+  const abs = resolve(catalogDir);
+  if (!existsSync(abs)) return [];
+  const forbidden: string[] = [];
+  const stack: { readonly dir: string; readonly rel: string }[] = [{ dir: abs, rel: "" }];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    let entries: string[];
+    try {
+      entries = readdirSync(frame.dir).sort();
+    } catch {
+      continue;
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i]!;
+      if (name.startsWith(".")) continue;
+      const full = join(frame.dir, name);
+      let isDir = false;
+      try {
+        const st = lstatSync(full);
+        isDir = !st.isSymbolicLink() && st.isDirectory();
+      } catch {
+        continue;
+      }
+      if (!isDir) continue;
+      const rel = frame.rel.length > 0 ? `${frame.rel}/${name}` : name;
+      if (name === "aarch64") {
+        forbidden.push(rel);
+      } else {
+        stack.push({ dir: full, rel });
+      }
+    }
+  }
+  forbidden.sort();
+  return forbidden;
+}
+
+export type V3BundleContext = {
+  readonly bundleRoot: string;
+  readonly archKey: string;
+  readonly manifestPath: string;
+};
+
+/**
+ * If `dirPath` points to an arch subfolder (`.../<name>@<ver>/<arch>`) of a unified
+ * `zerolang-manifest-v3` bundle whose `manifest.json` lives at the bundle root
+ * (`.../<name>@<ver>/manifest.json`), returns that context. Otherwise `null`.
+ */
+export function resolveV3BundleContext(dirPath: string): V3BundleContext | null {
+  const abs = resolve(dirPath);
+  const archKey = basename(abs);
+  if (!isAreaArchDirName(archKey)) return null;
+  if (!existsSync(abs)) return null;
+  const bundleRoot = dirname(abs);
+  if (bundleRoot === abs) return null;
+  if (basename(bundleRoot).indexOf("@") <= 0) return null;
+  if (hasManifestEntry(abs)) return null;
+  const rootManifest = join(bundleRoot, "manifest.json");
+  try {
+    lstatSync(rootManifest);
+  } catch {
+    return null;
+  }
+  // Confirm parent manifest is a v3 multi-arch manifest (not a legacy flat v1/v2 bundle with x86_64/code.hex).
+  const parsed = readManifestJsonObjectSafely(bundleRoot);
+  if (parsed === null) {
+    // Still return v3 context if parent manifest exists and is hostile (e.g. symlink/FIFO/oversized)
+    // and this subdir does not look like a legacy flat `x86_64/code.hex` without v3 structure.
+    if (existsSync(join(bundleRoot, "contract.json"))) return null;
+    return { bundleRoot, archKey, manifestPath: rootManifest };
+  }
+  if (asString(objGet(parsed, "schema")) !== "zerolang-manifest-v3") {
+    return null;
+  }
+  return { bundleRoot, archKey, manifestPath: rootManifest };
+}
+
+/**
+ * If `bundleDir` follows the nested bundle-arch layout `.../<area>/<name>@<version>/<arch>`,
+ * returns its parent shared bundle directory `.../<area>/<name>@<version>`. Otherwise `null`.
+ */
+export function bundleSharedDir(bundleDir: string): string | null {
+  const abs = resolve(bundleDir);
+  const archName = basename(abs);
+  if (!isAreaArchDirName(archName)) return null;
+  const parentDir = dirname(abs);
+  if (parentDir === abs) return null;
+  const bundleName = basename(parentDir);
+  if (bundleName.indexOf("@") <= 0) return null;
+  return parentDir;
+}
+
+/**
+ * Relative bundle paths permitted to fall back from `catalog/<area>/<name>@<ver>/<arch>/`
+ * to the parent shared bundle directory `catalog/<area>/<name>@<ver>/`.
  *
- * Strictly limited to arch-neutral intent, specs, and tests; never allows per-arch manifests,
+ * Strictly limited to arch-neutral intent, specs, tests, and docs; never allows per-arch manifests,
  * contracts, deps, machine code, rodata, or proof hints to resolve from the shared directory.
  */
 export function isShareableBundleRelPath(relPath: string): boolean {
@@ -131,7 +264,8 @@ export function isShareableBundleRelPath(relPath: string): boolean {
     relPath === "intent.md" ||
     relPath === "spec.json" ||
     relPath.startsWith("specs/") ||
-    relPath.startsWith("tests/")
+    relPath.startsWith("tests/") ||
+    relPath.startsWith("docs/")
   );
 }
 
@@ -187,41 +321,43 @@ export function catalogBundleDirCandidates(
   if (dom.endsWith("-arm64") && dom.length > 6) {
     const area = dom.slice(0, dom.length - 6);
     return [
-      { path: join(catalogDir, area, "arm64", bundleName), kind: "primary" },
+      { path: join(catalogDir, area, bundleName, "arm64"), kind: "primary" },
       { path: join(catalogDir, dom, bundleName), kind: "legacy" },
     ];
   }
   if (dom.endsWith("-wasm") && dom.length > 5) {
     const area = dom.slice(0, dom.length - 5);
     return [
-      { path: join(catalogDir, area, "wasm32", bundleName), kind: "primary" },
-      { path: join(catalogDir, area, "wasm64", bundleName), kind: "cross_arch" },
+      { path: join(catalogDir, area, bundleName, "wasm32"), kind: "primary" },
+      { path: join(catalogDir, area, bundleName, "wasm64"), kind: "cross_arch" },
       { path: join(catalogDir, dom, bundleName), kind: "legacy" },
     ];
   }
   if (dom === "wasm") {
     return [
-      { path: join(catalogDir, "wasm", "wasm32", bundleName), kind: "primary" },
-      { path: join(catalogDir, "wasm", "wasm64", bundleName), kind: "cross_arch" },
-      { path: join(catalogDir, "wasm", "x86_64", bundleName), kind: "cross_arch" },
-      { path: join(catalogDir, "wasm", "arm64", bundleName), kind: "cross_arch" },
+      { path: join(catalogDir, "wasm", bundleName, "wasm32"), kind: "primary" },
+      { path: join(catalogDir, "wasm", bundleName, "wasm64"), kind: "cross_arch" },
+      { path: join(catalogDir, "wasm", bundleName, "x86_64"), kind: "cross_arch" },
+      { path: join(catalogDir, "wasm", bundleName, "arm64"), kind: "cross_arch" },
       { path: join(catalogDir, "wasm", bundleName), kind: "legacy" },
     ];
   }
   return [
-    { path: join(catalogDir, dom, "x86_64", bundleName), kind: "primary" },
-    { path: join(catalogDir, dom, "arm64", bundleName), kind: "cross_arch" },
-    { path: join(catalogDir, dom, "wasm32", bundleName), kind: "cross_arch" },
-    { path: join(catalogDir, dom, "wasm64", bundleName), kind: "cross_arch" },
+    { path: join(catalogDir, dom, bundleName, "x86_64"), kind: "primary" },
+    { path: join(catalogDir, dom, bundleName, "arm64"), kind: "cross_arch" },
+    { path: join(catalogDir, dom, bundleName, "wasm32"), kind: "cross_arch" },
+    { path: join(catalogDir, dom, bundleName, "wasm64"), kind: "cross_arch" },
     { path: join(catalogDir, dom, bundleName), kind: "legacy" },
   ];
 }
 
-function areaHasArchSubdir(areaPath: string): boolean {
+function bundleContainerHasArchSubdir(bundlePath: string): boolean {
+  const v3Arches = readV3ManifestArchesSafely(bundlePath);
+  if (v3Arches !== null && v3Arches.size > 0) return true;
   for (let i = 0; i < CATALOG_AREA_ARCH_DIRS.length; i++) {
-    const sub = join(areaPath, CATALOG_AREA_ARCH_DIRS[i]!);
+    const sub = join(bundlePath, CATALOG_AREA_ARCH_DIRS[i]!);
     try {
-      if (lstatSync(sub).isDirectory()) return true;
+      if (lstatSync(sub).isDirectory() && hasManifestEntry(sub)) return true;
     } catch {
       continue;
     }
@@ -238,7 +374,7 @@ function hasManifestEntry(bundleDir: string): boolean {
   }
 }
 
-function readManifestIdSafely(bundleDir: string): string | null {
+function readManifestJsonObjectSafely(bundleDir: string): ReturnType<typeof asObj> {
   const mPath = join(bundleDir, "manifest.json");
   let fd = -1;
   try {
@@ -265,9 +401,7 @@ function readManifestIdSafely(bundleDir: string): string | null {
     }
     const parsed = parseJson(Buffer.concat(chunks, total).toString("utf8"));
     if (!parsed.ok) return null;
-    const obj = asObj(parsed.value);
-    if (obj === null) return null;
-    return asString(objGet(obj, "id"));
+    return asObj(parsed.value);
   } catch {
     return null;
   } finally {
@@ -279,6 +413,33 @@ function readManifestIdSafely(bundleDir: string): string | null {
       }
     }
   }
+}
+
+function readV3ManifestArchesSafely(bundleRoot: string): Map<string, string> | null {
+  const obj = readManifestJsonObjectSafely(bundleRoot);
+  if (obj === null) return null;
+  if (asString(objGet(obj, "schema")) !== "zerolang-manifest-v3") return null;
+  const archesObj = asObj(objGet(obj, "arches"));
+  if (archesObj === null) return new Map<string, string>();
+  const out = new Map<string, string>();
+  for (let i = 0; i < archesObj.keys.length; i++) {
+    const k = archesObj.keys[i]!;
+    const entry = asObj(archesObj.values[i] ?? null);
+    const id = entry !== null ? asString(objGet(entry, "id")) : null;
+    if (id !== null) out.set(k, id);
+  }
+  return out;
+}
+
+function readManifestIdSafely(bundleDir: string): string | null {
+  const v3 = resolveV3BundleContext(bundleDir);
+  if (v3 !== null) {
+    const arches = readV3ManifestArchesSafely(v3.bundleRoot);
+    return arches !== null ? (arches.get(v3.archKey) ?? null) : null;
+  }
+  const obj = readManifestJsonObjectSafely(bundleDir);
+  if (obj === null) return null;
+  return asString(objGet(obj, "id"));
 }
 
 /**
@@ -310,6 +471,26 @@ export function resolveCatalogBundleDir(
     if (!st.isDirectory()) continue;
 
     if (cand.kind === "primary") {
+      if (hasManifestEntry(cand.path)) {
+        return cand.path;
+      }
+      // Unified v3 bundle: parent `<bundle>@<ver>/manifest.json` lists this arch.
+      const v3Arches = readV3ManifestArchesSafely(dirname(cand.path));
+      if (v3Arches !== null) {
+        const archKey = basename(cand.path);
+        if (v3Arches.has(archKey)) {
+          return cand.path;
+        }
+        continue;
+      }
+      // Do not confuse a legacy flat bundle's `x86_64/` code folder (`<bundle>/manifest.json` +
+      // `<bundle>/x86_64/code.hex`) with a nested `<bundle>/x86_64/` bundle directory.
+      if (hasManifestEntry(dirname(cand.path))) {
+        continue;
+      }
+      if (existsSync(join(cand.path, "code.hex"))) {
+        continue;
+      }
       return cand.path;
     }
     if (cand.kind === "cross_arch") {
@@ -319,13 +500,26 @@ export function resolveCatalogBundleDir(
       }
       continue;
     }
-    // Legacy flat candidate: accept if it holds a manifest.json or if the parent area has no
-    // arch subdirectories (so legacy broken-bundle fixtures still surface their validation error).
+    // Legacy flat candidate: never return a unified v3 bundle container (whose manifest.json holds
+    // `arches` or whose arch subfolders hold `code.hex` without a root `contract.json`).
+    if (readV3ManifestArchesSafely(cand.path) !== null) {
+      continue;
+    }
+    let hasArchCodeSubdir = false;
+    for (let ai = 0; ai < CATALOG_AREA_ARCH_DIRS.length; ai++) {
+      if (existsSync(join(cand.path, CATALOG_AREA_ARCH_DIRS[ai]!, "code.hex"))) {
+        hasArchCodeSubdir = true;
+        break;
+      }
+    }
+    if (hasArchCodeSubdir && !existsSync(join(cand.path, "contract.json"))) {
+      continue;
+    }
     try {
       lstatSync(join(cand.path, "manifest.json"));
       return cand.path;
     } catch {
-      if (dom.length > 0 && !areaHasArchSubdir(join(catalogDir, dom))) {
+      if (!bundleContainerHasArchSubdir(cand.path)) {
         return cand.path;
       }
     }
@@ -335,7 +529,7 @@ export function resolveCatalogBundleDir(
 
 /**
  * Enumerates every sealed bundle directory under `catalogDir` in deterministic order,
- * supporting both `catalog/<area>/<arch>/<name>@<ver>/manifest.json` and legacy
+ * supporting `catalog/<area>/<name>@<ver>/<arch>/manifest.json` and legacy flat
  * `catalog/<domain>/<name>@<ver>/manifest.json`.
  */
 export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleDir[] {
@@ -368,7 +562,7 @@ export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleD
     }
     for (let ci = 0; ci < children.length; ci++) {
       const child = children[ci]!;
-      if (child.startsWith(".")) continue;
+      if (child.startsWith(".") || child.indexOf("@") <= 0) continue;
       const childPath = join(areaPath, child);
       let childSt: ReturnType<typeof lstatSync>;
       try {
@@ -378,17 +572,13 @@ export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleD
       }
       if (childSt.isSymbolicLink() || !childSt.isDirectory()) continue;
 
-      if (isAreaArchDirName(child)) {
-        let bundles: string[];
-        try {
-          bundles = readdirSync(childPath).sort();
-        } catch {
-          continue;
-        }
-        for (let bi = 0; bi < bundles.length; bi++) {
-          const bname = bundles[bi]!;
-          if (bname.indexOf("@") <= 0) continue;
-          const bdir = join(childPath, bname);
+      const v3Arches = readV3ManifestArchesSafely(childPath);
+      if (v3Arches !== null) {
+        const archKeys = [...v3Arches.keys()].sort();
+        for (let si = 0; si < archKeys.length; si++) {
+          const sub = archKeys[si]!;
+          if (!isAreaArchDirName(sub)) continue;
+          const bdir = join(childPath, sub);
           let bSt: ReturnType<typeof lstatSync>;
           try {
             bSt = lstatSync(bdir);
@@ -396,23 +586,83 @@ export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleD
             continue;
           }
           if (bSt.isSymbolicLink() || !bSt.isDirectory()) continue;
-          if (!hasManifestEntry(bdir)) continue;
           out.push({
             area,
-            archDir: child,
-            bundleName: bname,
-            relDir: `${area}/${child}/${bname}`,
+            archDir: sub,
+            bundleName: child,
+            relDir: `${area}/${child}/${sub}`,
             absDir: bdir,
           });
         }
-      } else if (child.indexOf("@") > 0) {
-        if (!hasManifestEntry(childPath)) continue;
+        continue;
+      }
+
+      if (hasManifestEntry(childPath)) {
+        // Check if childPath has a hostile/unreadable v3-style manifest with arch subdirs (e.g. symlink/FIFO/oversized).
+        let emittedHostileV3 = false;
+        if (!existsSync(join(childPath, "contract.json"))) {
+          let subDirs: string[] = [];
+          try {
+            subDirs = readdirSync(childPath).sort();
+          } catch {
+            subDirs = [];
+          }
+          for (let si = 0; si < subDirs.length; si++) {
+            const sub = subDirs[si]!;
+            if (!isAreaArchDirName(sub)) continue;
+            const bdir = join(childPath, sub);
+            try {
+              const bSt = lstatSync(bdir);
+              if (!bSt.isSymbolicLink() && bSt.isDirectory() && existsSync(join(bdir, "code.hex"))) {
+                out.push({
+                  area,
+                  archDir: sub,
+                  bundleName: child,
+                  relDir: `${area}/${child}/${sub}`,
+                  absDir: bdir,
+                });
+                emittedHostileV3 = true;
+              }
+            } catch {
+              continue;
+            }
+          }
+        }
+        if (!emittedHostileV3) {
+          out.push({
+            area,
+            archDir: null,
+            bundleName: child,
+            relDir: `${area}/${child}`,
+            absDir: childPath,
+          });
+        }
+      }
+
+      let subEntries: string[];
+      try {
+        subEntries = readdirSync(childPath).sort();
+      } catch {
+        continue;
+      }
+      for (let si = 0; si < subEntries.length; si++) {
+        const sub = subEntries[si]!;
+        if (!isAreaArchDirName(sub)) continue;
+        const bdir = join(childPath, sub);
+        let bSt: ReturnType<typeof lstatSync>;
+        try {
+          bSt = lstatSync(bdir);
+        } catch {
+          continue;
+        }
+        if (bSt.isSymbolicLink() || !bSt.isDirectory()) continue;
+        if (!hasManifestEntry(bdir)) continue;
         out.push({
           area,
-          archDir: null,
+          archDir: sub,
           bundleName: child,
-          relDir: `${area}/${child}`,
-          absDir: childPath,
+          relDir: `${area}/${child}/${sub}`,
+          absDir: bdir,
         });
       }
     }

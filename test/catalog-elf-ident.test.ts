@@ -46,7 +46,7 @@ test("all 12 elf-ident bundles validate, verify with live cases, and pass xplat-
 });
 
 test("calling elf/is_elf64_le enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "elf/x86_64/is_elf64_le@0.0.0"));
+  const loaded = readBundle(join("catalog", "elf/is_elf64_le@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `elf/is_elf64_le` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

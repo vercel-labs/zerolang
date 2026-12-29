@@ -45,7 +45,7 @@ test("all 12 ASCII case/print and byte-slice bundles validate, verify, and pass 
 });
 
 test("calling str/ascii_lcp_len enforces readable spans and proven 0..len return bound", () => {
-  const loaded = readBundle(join("catalog", "str/x86_64/ascii_lcp_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "str/ascii_lcp_len@0.0.0/x86_64"));
   assert.equal(loaded.ok, true);
   // 0x401000: call 0x402000 (rel32=0x0ffb, 5B); ret (1B)
   const parsed = parseHexInput("e8 fb 0f 00 00 c3");

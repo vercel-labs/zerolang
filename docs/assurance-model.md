@@ -16,7 +16,7 @@ verification and SMT verification conditions operate.
 - **General-purpose registers:** `rax..r15 : bv64` (callee-saved set `{ rbx, rbp, r12, r13, r14, r15 }`, stack pointer `rsp`).
 - **Vector / mask / FP control:** `zmm0..zmm31 : bv512` (aliasing `ymm0..15`, `xmm0..15`), `k0..k7 : bv64`, `mxcsr : bv32`.
 - **Memory:** `M : bv64 -> bv8`, partitioned into executable ranges `R_X`, read-only data `R_RO`, caller-provided input/output spans, local stack frame, and return slot `[rsp_0, rsp_0 + 8)` (read-only for `ret`).
-- **External transitions:** `syscall` sites confined to verified `allowed_syscalls` or audited `catalog/sys/x86_64/*` primitives.
+- **External transitions:** `syscall` sites confined to verified `allowed_syscalls` or audited `catalog/sys/*/x86_64` primitives.
 
 ### 1.2 `State_aarch64` (`linux-aarch64`)
 
@@ -24,7 +24,7 @@ verification and SMT verification conditions operate.
 - **General-purpose registers:** `x0..x30 : bv64`, `sp : bv64` (16-byte aligned; `x18` platform-reserved and refused; callee-saved `{ x19..x29, x30 }`).
 - **SIMD / FP control:** `v0..v31 : bv128` (callee-saved low 64 bits `d8..d15`), `fpcr : bv32`, `fpsr : bv32` (sticky `QC`).
 - **Memory:** `M : bv64 -> bv8`, partitioned into executable ranges, rodata, caller spans, and 16-byte-aligned stack frame.
-- **External transitions:** `svc #0` confined to verified `allowed_syscalls` or audited `catalog/sys/arm64/*` primitives.
+- **External transitions:** `svc #0` confined to verified `allowed_syscalls` or audited `catalog/sys/*/arm64` primitives.
 
 ### 1.3 `State_wasm` (`wasm32`, `wasm64`, `wasm32-threads`, `wasm64-threads`)
 
@@ -80,16 +80,16 @@ Every `zerolang-proof-receipt-v2` carries an HMAC-sealed `assumption_ledger` par
 
 Every definition above is instantiated below against checked-in repository artifacts validated by `test/assurance-model-doc.test.ts`:
 
-1. **`catalog/crypto/x86_64/ct_is_zero@0.0.0`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:5b8c672c08134447b80556bab414cd203fc42b401be8f337805f763631152d46`
+1. **`catalog/crypto/ct_is_zero@0.0.0/x86_64`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
+   - `bundle_digest`: `sha256:2e4b1aaec353e19b89ec716b8e044de56a362239355763833cc1eddd8df9ac1e`
    - `code_sha256`: `sha256:42cc45c1a1547713de0951d0b3035fe9bed09ded764cbb7feb752d6073ea9d67`
    - Instantiates `State_x86_64` with secret scalar input, `ct_timing` + `secret_erasure` axes, and `assumption_ledger` entries `speculation_unmodeled` (`model_exclusion`) and `cpu_timing_mode_unattested` (`hardware_timing`).
-2. **`catalog/core/x86_64/memchr@0.0.0`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:ab2bc645d53d491a5689ec3b8900a797a72109cbd86ce0d1c90b5ed2191482f9`
+2. **`catalog/core/memchr@0.0.0/x86_64`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
+   - `bundle_digest`: `sha256:32f8c9cfdba5a8ed95ff49ab993cea5a145898372da17466b507c2b464dde5d4`
    - `code_sha256`: `sha256:9c9e403ef2c45e8f1fda3e06ca81944a683ab0c701aa7c769d6aa31fc2439fbf`
    - Instantiates `State_x86_64` bounded-loop memory scanning across `cf`, `spatial`, `temporal`, `syscalls`, and `functional` axes.
-3. **`catalog/wasm/wasm32/is_leap_year@0.0.0`** (`wasm32-core`, `zerolang-wasm32-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:05d3bebdf7f32ed93793f14c70c707e599caf6f9d8d7e6c51a7f94020426dbba`
+3. **`catalog/wasm/is_leap_year@0.0.0/wasm32`** (`wasm32-core`, `zerolang-wasm32-leaf-v1`, `self_verified`)
+   - `bundle_digest`: `sha256:715fa07008555a2bf3b832b1ac96e7e7ce8234a71925afd3a0dbff187035217b`
    - `code_sha256`: `sha256:51f400f088da0745ecf9c53bfc988e10a1e3af1ca8d468c4a3401e1c1428e48d`
    - Instantiates `State_wasm` with `assumption_ledger` entries `speculation_unmodeled` (`model_exclusion`) and `wasm_host_jit_unverified` (`platform`).
 4. **Whole-image ELF64 static PIE with CET envelope (`elf64-pie-cet`)**

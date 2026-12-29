@@ -96,7 +96,7 @@ test("catalog-v1 cache: exact hit/miss/0-hit-write identities on auditedSyscallP
 test("catalog-v1 cache: mutation of sealed bundle bytes and cache MAC tamper both fail closed", () => {
   withTempDir("zl-cat-mut-", (root) => {
     const fakeCatalog = join(root, "catalog");
-    const srcBundleDir = join(catalogRoot(), "core", "x86_64", "strlen@0.0.0");
+    const srcBundleDir = join(catalogRoot(), "core", "strlen@0.0.0", "x86_64");
     const dstBundleDir = join(fakeCatalog, "core", "strlen@0.0.0");
     copyCatalogBundle(srcBundleDir, dstBundleDir);
 
@@ -289,7 +289,7 @@ test("catalog-v1 TOCTOU regression: swapping a rejected bundle with a valid bund
 
     // Prepare a valid bundle copy (`goodDir`) and a manifest-valid but verifier-refused bundle (`badDir`)
     // whose code contains a disallowed raw `syscall; ret` (`0f 05 c3`) under `self_verified` mode.
-    copyCatalogBundle(join(catalogRoot(), "core", "x86_64", "strlen@0.0.0"), goodDir);
+    copyCatalogBundle(join(catalogRoot(), "core", "strlen@0.0.0", "x86_64"), goodDir);
     cpSync(goodDir, badDir, { recursive: true });
 
     const badHex = "0000: 0f 05 ; syscall\n0002: c3 ; ret\n";

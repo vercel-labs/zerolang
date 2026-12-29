@@ -46,8 +46,8 @@ test("runCatalogVerifyShard caches untouched bundles by (verifier_fp, bundle_dig
     const cacheDir = join(tmp, "cache");
     mkdirSync(join(miniCat, "core"), { recursive: true });
     mkdirSync(join(miniCat, "math"), { recursive: true });
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/memchr@0.0.0"), join(miniCat, "core/memchr@0.0.0"));
-    copyCatalogBundle(join(ROOT, "catalog/math/x86_64/rotl_u64@0.0.0"), join(miniCat, "math/rotl_u64@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), join(miniCat, "core/memchr@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), join(miniCat, "math/rotl_u64@0.0.0"));
 
     const fp1 = computeVerifierTreeFingerprint(ROOT);
     assert.match(fp1, /^sha256:[0-9a-f]{64}$/);
@@ -182,7 +182,7 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
     const keyPath = join(tmp, "keys", "cache-key");
     mkdirSync(join(fakeRepo, ".git"), { recursive: true });
     mkdirSync(join(miniCat, "math"), { recursive: true });
-    copyCatalogBundle(join(ROOT, "catalog/math/x86_64/rotl_u64@0.0.0"), join(miniCat, "math/rotl_u64@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), join(miniCat, "math/rotl_u64@0.0.0"));
 
     // Create a sealed-but-unverifiable bundle (raw `syscall` `0f 05 c3` sealed in manifest.json + contract.json).
     const bundleDir = join(miniCat, "math/rotl_u64@0.0.0");

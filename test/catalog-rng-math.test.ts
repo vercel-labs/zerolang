@@ -44,7 +44,7 @@ test("all 10 rng/math bundles validate, verify with live cases, and pass xplat-q
 });
 
 test("calling rng/splitmix64 enforces writable 8-byte aligned state (negative read-only or 4-byte state fails closed)", () => {
-  const loaded = readBundle(join("catalog", "rng/x86_64/splitmix64@0.0.0"));
+  const loaded = readBundle(join("catalog", "rng/splitmix64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call rng/splitmix64@0x401100; ret` -> `e8 fb 00 00 00 c3`

@@ -44,7 +44,7 @@ test("all 10 ipv4/ipv6 text parse and format bundles validate, verify with live 
 });
 
 test("calling net/ipv4_fmt enforces writable 15-byte dst (positive 15B scratch passes; 12B or rodata fails closed)", () => {
-  const loaded = readBundle(join("catalog", "net/x86_64/ipv4_fmt@0.0.0"));
+  const loaded = readBundle(join("catalog", "net/ipv4_fmt@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x7f000001; call ipv4_fmt@0x401100; ret`

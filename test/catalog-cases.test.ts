@@ -9,7 +9,7 @@ import { validateContract, type RoutineContract } from "../src/catalog/schema.ts
 import { parseCases, CASES_SCHEMA_V2 } from "../src/catalog/cases.ts";
 
 function allocContract(): RoutineContract {
-  const raw = JSON.parse(readFileSync(join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/contract.json"), "utf8")) as unknown;
+  const raw = JSON.parse(readFileSync(join(ROOT, "catalog/arena/alloc@0.0.0/x86_64"), "utf8")) as unknown;
   const parsed = parseJson(JSON.stringify(raw));
   assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
   if (!parsed.ok) throw new Error("contract JSON did not parse");

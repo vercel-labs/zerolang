@@ -44,7 +44,7 @@ test("all 10 32-bit ZigZag, LEB128 length and hex nibble codec bundles validate,
 });
 
 test("calling codec/leb128_u32_len enforces callee clobbers and 1..5 return range", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/leb128_u32_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/leb128_u32_len@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 300; call codec/leb128_u32_len@0x401100; ret`

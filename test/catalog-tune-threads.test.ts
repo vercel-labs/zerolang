@@ -18,10 +18,10 @@ import {
   i64Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract, copyCatalogBundle } from "./harness.ts";
 
-const BUNDLE_DIR = join(ROOT, "catalog/wasm/wasm32/tune_threads@0.0.0");
-const HEX_PATH = join(BUNDLE_DIR, "src/wasm32/tune_threads.hex");
+const BUNDLE_DIR = join(ROOT, "catalog/wasm/tune_threads@0.0.0/wasm32");
+const HEX_PATH = join(BUNDLE_DIR, "code.hex");
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function loadTuneThreadsBytes(): Uint8Array {
@@ -103,7 +103,7 @@ test("wasm/tune_threads@0.0.0 validates, verifies statically, executes public ca
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-tt-tamper-"));
   const copy = join(tmp, "tune_threads@0.0.0");
   try {
-    cpSync(BUNDLE_DIR, copy, { recursive: true });
+    copyCatalogBundle(BUNDLE_DIR, copy);
     const h = join(copy, "src/wasm32/tune_threads.hex");
     writeFileSync(h, readFileSync(h, "utf8") + "; tampered\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -119,7 +119,7 @@ test("resealed wasm bundles fail closed on pure-bypass writes, ABI mismatch, mem
     const tmp = mkdtempSync(join(tmpdir(), "zerolang-tt-neg-"));
     const copy = join(tmp, "tune_threads@0.0.0");
     try {
-      cpSync(BUNDLE_DIR, copy, { recursive: true });
+      copyCatalogBundle(BUNDLE_DIR, copy);
       mutate(copy);
       resealTempBundle(copy);
       const val = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -225,7 +225,7 @@ test("resealed wasm bundles fail closed on pure-bypass writes, ABI mismatch, mem
   );
 
   // 8. DoS regression: aggregate suite fuel exhaustion stops immediately on the first exhausted case
-  const contractJson = parseJson(readFileSync(join(BUNDLE_DIR, "contract.json"), "utf8"));
+  const contractJson = parseJson(JSON.stringify(readCatalogContract(BUNDLE_DIR)));
   assert.equal(contractJson.ok, true);
   if (contractJson.ok) {
     const wcRes = validateWasmContract(contractJson.value);

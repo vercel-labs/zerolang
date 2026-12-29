@@ -44,7 +44,7 @@ test("all 10 constant-time crypto and saturating math bundles validate, verify, 
 });
 
 test("calling crypto/ct_xor_buf enforces writable dst and matching len span (read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "crypto/x86_64/ct_xor_buf@0.0.0"));
+  const loaded = readBundle(join("catalog", "crypto/ct_xor_buf@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 16; call crypto/ct_xor_buf@0x401100; ret`

@@ -46,7 +46,7 @@ test("all 12 arp-eth bundles validate, verify with live cases, and pass xplat-qu
 });
 
 test("calling eth/frame_ethertype_be enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "eth/x86_64/frame_ethertype_be@0.0.0"));
+  const loaded = readBundle(join("catalog", "eth/frame_ethertype_be@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `eth/frame_ethertype_be` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

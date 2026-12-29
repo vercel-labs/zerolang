@@ -7,11 +7,11 @@ import { test } from "node:test";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 const P5B_SIMD128 = [
-  { id: "core-wasm/memchr_simd128", dir: "catalog/core/wasm32/memchr_simd128@0.0.0", hex: "src/wasm32/memchr_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/strnlen_simd128", dir: "catalog/core/wasm32/strnlen_simd128@0.0.0", hex: "src/wasm32/strnlen_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/count_byte_simd128", dir: "catalog/core/wasm32/count_byte_simd128@0.0.0", hex: "src/wasm32/count_byte_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/memcmp_simd128", dir: "catalog/core/wasm32/memcmp_simd128@0.0.0", hex: "src/wasm32/memcmp_simd128.hex", target: "wasm32-browser", minCases: 17 },
-  { id: "core-wasm/memeq_simd128", dir: "catalog/core/wasm32/memeq_simd128@0.0.0", hex: "src/wasm32/memeq_simd128.hex", target: "wasm32-browser", minCases: 12 },
+  { id: "core-wasm/memchr_simd128", dir: "catalog/core/memchr_simd128@0.0.0/wasm32", hex: "src/wasm32/memchr_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/strnlen_simd128", dir: "catalog/core/strnlen_simd128@0.0.0/wasm32", hex: "src/wasm32/strnlen_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/count_byte_simd128", dir: "catalog/core/count_byte_simd128@0.0.0/wasm32", hex: "src/wasm32/count_byte_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/memcmp_simd128", dir: "catalog/core/memcmp_simd128@0.0.0/wasm32", hex: "src/wasm32/memcmp_simd128.hex", target: "wasm32-browser", minCases: 17 },
+  { id: "core-wasm/memeq_simd128", dir: "catalog/core/memeq_simd128@0.0.0/wasm32", hex: "src/wasm32/memeq_simd128.hex", target: "wasm32-browser", minCases: 12 },
 ] as const;
 
 test("Parity Wave P5b: all 5 wasm32 SIMD128 bundles validate, verify, execute all 59 cases, and fail closed on tamper", () => {
@@ -45,7 +45,7 @@ test("Parity Wave P5b: all 5 wasm32 SIMD128 bundles validate, verify, execute al
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p5b-tamper-"));
   try {
     const copy = join(tmp, "memcmp_simd128");
-    copyCatalogBundle(join(ROOT, "catalog/core/wasm32/memcmp_simd128@0.0.0"), copy);
+    copyCatalogBundle(join(ROOT, "catalog/core/memcmp_simd128@0.0.0/wasm32"), copy);
     writeFileSync(join(copy, "src/wasm32/memcmp_simd128.hex"), readFileSync(join(copy, "src/wasm32/memcmp_simd128.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

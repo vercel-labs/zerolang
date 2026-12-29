@@ -21,7 +21,7 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { readRegularTextFileBounded } from "../src/evaluator.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { LEAF_PROFILE, REG64, REG_XMM, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
-import { ROOT, readHexFile, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli, readCatalogContract } from "./harness.ts";
 
 const VALID_SHA = "sha256:" + "d".repeat(64);
 const RODATA_16 = { sha256: "sha256:" + "1".repeat(64), bytes: 16, align: 16 };
@@ -438,12 +438,12 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
   ];
   for (const id of simdIds) {
     const [area, name] = id.split("/");
-    const dir = join(ROOT, "catalog", area!, "x86_64", name! + "@0.0.0");
-    const raw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    const dir = join(ROOT, "catalog", area!, name! + "@0.0.0", "x86_64");
+    const raw = parseJson(JSON.stringify(readCatalogContract(dir)));
     if (raw.ok === false) assert.fail(`${id}: ${raw.message}`);
     const validated = validateContract(raw.value);
     if (validated.ok === false) assert.fail(`${id}: contract rejected`);
-    const bytes = Array.from(readHexFile(join(dir, "x86_64", "code.hex")));
+    const bytes = Array.from(readHexFile(join(dir, "code.hex")));
     const res = verifyLeaf(bytes, SIMD_PROFILE, null, validated.value);
     assert.equal(res.ok, true, `${id}: ${res.code} ${res.message}`);
   }
@@ -459,7 +459,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
     const entry = item.bundleName;
     let raw: { verification_mode?: string; id?: string; wasm_features?: string[] };
     try {
-      raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as {
+      raw = readCatalogContract(dir) as {
         verification_mode?: string;
         id?: string;
         wasm_features?: string[];
@@ -855,7 +855,7 @@ test("project workflow accepts cross-range tail call to a placed catalog bundle 
     const placed = runCli([
       "catalog", "place",
       "--project", dir,
-      "--bundle", join(ROOT, "catalog/core/x86_64/memchr@0.0.0"),
+      "--bundle", join(ROOT, "catalog/core/memchr@0.0.0/x86_64"),
       "--range", "memchr",
     ]);
     assert.equal(placed.status, 0, placed.stdout + placed.stderr);

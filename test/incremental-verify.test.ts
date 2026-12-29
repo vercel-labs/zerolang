@@ -181,7 +181,7 @@ test("editing a range that calls a catalog placement verifies only the edited ra
   assert.equal(created.status, 0, created.stdout + created.stderr);
   assert.equal(runCli(["write", "--project", dir, "--range", "other", "--leaf-hex", LOOP_LEAF]).status, 0);
   const placed = runCli([
-    "catalog", "place", "--project", dir, "--bundle", "catalog/core/x86_64/memchr@0.0.0", "--range", "memchr",
+    "catalog", "place", "--project", dir, "--bundle", "catalog/core/memchr@0.0.0/x86_64", "--range", "memchr",
   ]);
   assert.equal(placed.status, 0, placed.stdout + placed.stderr);
 

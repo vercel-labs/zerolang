@@ -51,7 +51,7 @@ test("all 12 ISO 8601 and duration bundles validate, verify with live cases, and
 });
 
 test("calling time/iso8601_fmt_date via FUNC_V2_PROFILE enforces writable 10-byte dst and date bounds", () => {
-  const loaded = readBundle(join("catalog", "time/x86_64/iso8601_fmt_date@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/iso8601_fmt_date@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -110,7 +110,7 @@ test("calling time/iso8601_fmt_date via FUNC_V2_PROFILE enforces writable 10-byt
 });
 
 test("calling time/iso8601_parse_offset via FUNC_V2_PROFILE enforces readable buffer span", () => {
-  const loaded = readBundle(join("catalog", "time/x86_64/iso8601_parse_offset@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/iso8601_parse_offset@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 6; call iso8601_parse_offset@0x401100; ret`

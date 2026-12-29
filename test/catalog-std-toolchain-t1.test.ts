@@ -137,7 +137,7 @@ test("CatalogSnapshotRegistry memoizes verified catalog bundles per invocation, 
   const regA = createCatalogSnapshotRegistry();
   const regB = createCatalogSnapshotRegistry();
   const manifest = JSON.parse(
-    readFileSync(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/manifest.json"), "utf8"),
+    readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64/manifest.json"), "utf8"),
   ) as { bundle_digest: string };
   const record = {
     id: "core/find_byte",
@@ -218,7 +218,7 @@ test("resolveBundleAtDir evicts cached bundle when code.hex or contract.json cha
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-t1-tamper-"));
   const copyDir = join(tmp, "find_byte@0.0.0");
   try {
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0"), copyDir);
+    copyCatalogBundle(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"), copyDir);
     const manifest = JSON.parse(readFileSync(join(copyDir, "manifest.json"), "utf8")) as { bundle_digest: string };
     const record = {
       id: "core/find_byte",
@@ -525,7 +525,7 @@ test("zero write refusal propagates callDiagnostic for placed catalog bundle mis
       "--project",
       proj,
       "--bundle",
-      join(ROOT, "catalog/core/x86_64/find_byte@0.0.0"),
+      join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"),
       "--range",
       "find_byte",
     ]);

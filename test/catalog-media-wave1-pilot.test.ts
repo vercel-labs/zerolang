@@ -126,13 +126,13 @@ test("Wave 1 compression parity: LZ4 block decompress, Zstd frame header, Brotli
 
   const outputs: Record<string, string> = {};
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "compress/arm64" : "compress/x86_64";
+    const archDir = arch === "arm64" ? "arm64" : "x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3] = archRegs(arch);
 
     const fHdr = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${ns}/lz4_frame_hdr_parse@0.0.0/${sub}/lz4_frame_hdr_parse.hex`),
+      loadCatalogCode(`catalog/compress/lz4_frame_hdr_parse@0.0.0/${archDir}/code.hex`),
       [lz4FrameHdr],
       ([off]) => ({ [r0]: `input+0x${off!.toString(16)}`, [r1]: u64Hex(lz4FrameHdr.length) }),
       false,
@@ -141,7 +141,7 @@ test("Wave 1 compression parity: LZ4 block decompress, Zstd frame header, Brotli
 
     const dec = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${ns}/lz4_block_decompress@0.0.0/${sub}/lz4_block_decompress.hex`),
+      loadCatalogCode(`catalog/compress/lz4_block_decompress@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(lz4Cap), lz4Padded],
       ([dOff, sOff]) => ({
         [r0]: `input+0x${dOff!.toString(16)}`,
@@ -157,21 +157,21 @@ test("Wave 1 compression parity: LZ4 block decompress, Zstd frame header, Brotli
 
     const zRes = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${ns}/zstd_frame_hdr_parse@0.0.0/${sub}/zstd_frame_hdr_parse.hex`),
+      loadCatalogCode(`catalog/compress/zstd_frame_hdr_parse@0.0.0/${archDir}/code.hex`),
       [zstdHdr],
       ([off]) => ({ [r0]: `input+0x${off!.toString(16)}`, [r1]: u64Hex(zstdHdr.length) }),
       false,
     );
     assert.equal(zRes.result, BigInt((0x30 << 8) | 0x04));
 
-    const brCode = loadCatalogCode(`catalog/${ns}/brotli_wbits_decode@0.0.0/${sub}/brotli_wbits_decode.hex`);
+    const brCode = loadCatalogCode(`catalog/compress/brotli_wbits_decode@0.0.0/${archDir}/code.hex`);
     assert.equal(callCatalog(arch, brCode, [], () => ({ [r0]: u64Hex(0x0b) }), false).result, BigInt((4 << 8) | 22));
     assert.equal(
       BigInt.asIntN(64, callCatalog(arch, brCode, [], () => ({ [r0]: u64Hex(0x11) }), false).result),
       -1n,
     );
 
-    const huffCode = loadCatalogCode(`catalog/${ns}/huff_kraft_validate@0.0.0/${sub}/huff_kraft_validate.hex`);
+    const huffCode = loadCatalogCode(`catalog/compress/huff_kraft_validate@0.0.0/${archDir}/code.hex`);
     const hOk = callCatalog(
       arch,
       huffCode,
@@ -229,13 +229,13 @@ test("Wave 1 QOI codec parity: header encode/parse and 6-opcode RGBA image decod
 
   const archPixels: Record<string, number[]> = {};
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "img/arm64" : "img/x86_64";
+    const archDir = arch === "arm64" ? "arm64" : "x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3, r4, r5] = archRegs(arch);
 
     const encHdr = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${ns}/qoi_header_encode@0.0.0/${sub}/qoi_header_encode.hex`),
+      loadCatalogCode(`catalog/img/qoi_header_encode@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(14)],
       ([dOff]) => ({
         [r0]: `input+0x${dOff!.toString(16)}`,
@@ -252,14 +252,14 @@ test("Wave 1 QOI codec parity: header encode/parse and 6-opcode RGBA image decod
 
     const parsedHdr = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${ns}/qoi_header_parse@0.0.0/${sub}/qoi_header_parse.hex`),
+      loadCatalogCode(`catalog/img/qoi_header_parse@0.0.0/${archDir}/code.hex`),
       [hdrBytes],
       ([hOff]) => ({ [r0]: `input+0x${hOff!.toString(16)}`, [r1]: u64Hex(14) }),
       false,
     );
     assert.equal(parsedHdr.result, (4n << 32n) | (1n << 16n) | 7n);
 
-    const opCode = loadCatalogCode(`catalog/${ns}/qoi_op_decode_rgba@0.0.0/${sub}/qoi_op_decode_rgba.hex`);
+    const opCode = loadCatalogCode(`catalog/img/qoi_op_decode_rgba@0.0.0/${archDir}/code.hex`);
     let index = new Uint8Array(256);
     let prevRgba = (255 << 24) >>> 0;
     let pos = 0;
@@ -317,15 +317,14 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
   const archDigest: Record<string, string> = {};
   for (const arch of arches) {
-    const nsImg = arch === "arm64" ? "img/arm64" : "img/x86_64";
-    const nsClr = arch === "arm64" ? "color/arm64" : "color/x86_64";
+    const archDir = arch === "arm64" ? "arm64" : "x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const [r0, r1, r2, r3] = archRegs(arch);
 
     // 1. BGR24 -> RGB24 -> YCbCr -> RGB8 -> BT.2020 luma
     const s1 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/bgr24_to_rgb24@0.0.0/${sub}/bgr24_to_rgb24.hex`),
+      loadCatalogCode(`catalog/img/bgr24_to_rgb24@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(12), bgrPixels],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(4) }),
       true,
@@ -334,7 +333,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
     const s2 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/rgb8_to_ycbcr@0.0.0/${sub}/rgb8_to_ycbcr.hex`),
+      loadCatalogCode(`catalog/img/rgb8_to_ycbcr@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(12), rgb],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(4) }),
       true,
@@ -345,7 +344,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
     const s3 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/ycbcr_to_rgb8@0.0.0/${sub}/ycbcr_to_rgb8.hex`),
+      loadCatalogCode(`catalog/img/ycbcr_to_rgb8@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(12), ycc],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(4) }),
       true,
@@ -355,7 +354,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
     const s4 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsClr}/rgb8_to_luma_bt2020@0.0.0/${sub}/rgb8_to_luma_bt2020.hex`),
+      loadCatalogCode(`catalog/color/rgb8_to_luma_bt2020@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(4), rgbRt],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(4) }),
       true,
@@ -366,7 +365,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
     // 2. BGRA32 -> RGBA32 -> premultiply
     const s5 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/bgra32_to_rgba32@0.0.0/${sub}/bgra32_to_rgba32.hex`),
+      loadCatalogCode(`catalog/img/bgra32_to_rgba32@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(12), bgraPixels],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(3) }),
       true,
@@ -375,7 +374,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
 
     const s6 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsClr}/rgba8_premultiply@0.0.0/${sub}/rgba8_premultiply.hex`),
+      loadCatalogCode(`catalog/color/rgba8_premultiply@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(12), rgba],
       ([dOff, sOff]) => ({ [r0]: `input+0x${dOff!.toString(16)}`, [r1]: `input+0x${sOff!.toString(16)}`, [r2]: u64Hex(3) }),
       true,
@@ -387,7 +386,7 @@ test("Wave 1 image/color pipeline parity: BGR24->RGB8->YCbCr->RGB8->BT.2020 luma
     // 3. Display-P3 -> sRGB 3x3 Q14 16-bit linear matrix
     const s7 = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsClr}/rgb16_matrix3x3_q14@0.0.0/${sub}/rgb16_matrix3x3_q14.hex`),
+      loadCatalogCode(`catalog/color/rgb16_matrix3x3_q14@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(18), linear16In, matBytes],
       ([dOff, sOff, mOff]) => ({
         [r0]: `input+0x${dOff!.toString(16)}`,

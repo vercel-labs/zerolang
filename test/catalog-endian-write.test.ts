@@ -46,7 +46,7 @@ test("all 12 endian write bundles validate, verify with canary-guarded live case
 });
 
 test("calling endian/write_u64_be enforces writable 8-byte dst (positive passes; 4-byte or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "endian/x86_64/write_u64_be@0.0.0"));
+  const loaded = readBundle(join("catalog", "endian/write_u64_be@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x12345678; call write_u64_be@0x401100; ret`

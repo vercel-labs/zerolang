@@ -46,7 +46,7 @@ test("all 12 utf16-idna bundles validate, verify with live cases, and pass xplat
 });
 
 test("calling utf16/is_punycode_ace_label enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "utf16/x86_64/is_punycode_ace_label@0.0.0"));
+  const loaded = readBundle(join("catalog", "utf16/is_punycode_ace_label@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `utf16/is_punycode_ace_label` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

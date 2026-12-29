@@ -10,18 +10,18 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
-import { ROOT, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, readHexFile, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 
 const HARDENED_SYSCALLS: readonly [string, number][] = [
-  ["catalog/sys/x86_64/mmap_guarded@0.0.0", 29],
-  ["catalog/sys/x86_64/mprotect_guarded@0.0.0", 47],
-  ["catalog/sys/x86_64/seccomp_install@0.0.0", 64],
+  ["catalog/sys/mmap_guarded@0.0.0/x86_64", 29],
+  ["catalog/sys/mprotect_guarded@0.0.0/x86_64", 47],
+  ["catalog/sys/seccomp_install@0.0.0/x86_64", 64],
 ];
 
 const SIMD_STRINGS: readonly [string, number][] = [
-  ["catalog/core/x86_64/memchr_sse2@0.0.0", 80],
-  ["catalog/core/x86_64/strnlen_sse2@0.0.0", 66],
-  ["catalog/core/x86_64/memcmp_sse2@0.0.0", 79],
+  ["catalog/core/memchr_sse2@0.0.0/x86_64", 80],
+  ["catalog/core/strnlen_sse2@0.0.0/x86_64", 66],
+  ["catalog/core/memcmp_sse2@0.0.0/x86_64", 79],
 ];
 
 test("positive: all 3 hardened syscall bundles and 3 SSE2 string bundles pass catalog validate and verify", () => {
@@ -78,7 +78,7 @@ def read_code_hex(path):
     return bytes(out)
 
 def load_fn(rel, restype, argtypes):
-    code = read_code_hex(os.path.join(ROOT, rel, "x86_64", "code.hex"))
+    code = read_code_hex(os.path.join(ROOT, rel, "code.hex"))
     buf = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     buf.write(code)
     addr = ctypes.addressof(ctypes.c_char.from_buffer(buf))
@@ -86,7 +86,7 @@ def load_fn(rel, restype, argtypes):
     return buf, fn
 
 # 1. sys/mmap_guarded
-b1, f_mmap = load_fn("catalog/sys/x86_64/mmap_guarded@0.0.0", ctypes.c_int64,
+b1, f_mmap = load_fn("catalog/sys/mmap_guarded@0.0.0/x86_64", ctypes.c_int64,
     [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint64])
 assert f_mmap(0, 0, 3, 0x22, -1, 0) == -22, "zero length must return -EINVAL"
 for bad_prot in (4, 5, 6, 7):
@@ -95,7 +95,7 @@ mapped = f_mmap(0, 4096, 3, 0x22, -1, 0)
 assert mapped > 0 and (mapped & 0xfff) == 0, f"expected valid RW page, got {mapped}"
 
 # 2. sys/mprotect_guarded
-b2, f_mprot = load_fn("catalog/sys/x86_64/mprotect_guarded@0.0.0", ctypes.c_int64,
+b2, f_mprot = load_fn("catalog/sys/mprotect_guarded@0.0.0/x86_64", ctypes.c_int64,
     [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32])
 assert f_mprot(mapped, 0, 1) == -22, "zero length must return -EINVAL"
 assert f_mprot(mapped + 1, 4096, 1) == -22, "unaligned addr must return -EINVAL"
@@ -108,7 +108,7 @@ libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
 assert libc.munmap(ctypes.c_void_p(mapped), 4096) == 0
 
 # 3. sys/seccomp_install (null pointer rejected with -EINVAL without syscall, non-null installs filter)
-b3, f_sec = load_fn("catalog/sys/x86_64/seccomp_install@0.0.0", ctypes.c_int64, [ctypes.c_uint64])
+b3, f_sec = load_fn("catalog/sys/seccomp_install@0.0.0/x86_64", ctypes.c_int64, [ctypes.c_uint64])
 assert f_sec(0) == -22, "null fprog must return -EINVAL"
 class SockFilter(ctypes.Structure):
     _fields_ = [("code", ctypes.c_uint16), ("jt", ctypes.c_uint8), ("jf", ctypes.c_uint8), ("k", ctypes.c_uint32)]
@@ -124,7 +124,7 @@ _, status = os.waitpid(pid, 0)
 assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"non-null seccomp_install failed: status={status}"
 
 # 4. core/memchr_sse2
-b4, f_memchr = load_fn("catalog/core/x86_64/memchr_sse2@0.0.0", ctypes.c_uint64,
+b4, f_memchr = load_fn("catalog/core/memchr_sse2@0.0.0/x86_64", ctypes.c_uint64,
     [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint8])
 for n in (0, 1, 15, 16, 17, 31, 32, 33, 64, 97):
     data = bytearray(b"A" * n)
@@ -136,7 +136,7 @@ for n in (0, 1, 15, 16, 17, 31, 32, 33, 64, 97):
             assert f_memchr(bytes(d2), n, ord("Z")) == pos, f"memchr n={n} pos={pos}"
 
 # 5. core/strnlen_sse2
-b5, f_strnlen = load_fn("catalog/core/x86_64/strnlen_sse2@0.0.0", ctypes.c_uint64,
+b5, f_strnlen = load_fn("catalog/core/strnlen_sse2@0.0.0/x86_64", ctypes.c_uint64,
     [ctypes.c_char_p, ctypes.c_uint64])
 for n in (0, 1, 15, 16, 17, 32, 65):
     data = bytearray(b"x" * n)
@@ -148,7 +148,7 @@ for n in (0, 1, 15, 16, 17, 32, 65):
             assert f_strnlen(bytes(d2), n) == pos, f"strnlen n={n} pos={pos}"
 
 # 6. core/memcmp_sse2
-b6, f_memcmp = load_fn("catalog/core/x86_64/memcmp_sse2@0.0.0", ctypes.c_int64,
+b6, f_memcmp = load_fn("catalog/core/memcmp_sse2@0.0.0/x86_64", ctypes.c_int64,
     [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64])
 for n in (0, 1, 15, 16, 17, 33, 64):
     a = bytes((i * 7 + 3) & 0xff for i in range(n))
@@ -173,8 +173,8 @@ test("negative: tampered bundle digest, 1-byte SSE2 overshoot, and self_verified
   const scratch = mkdtempSync(join(tmpdir(), "zero-p4a-neg-"));
   try {
     const copy = join(scratch, "mmap_guarded");
-    copyCatalogBundle(join(ROOT, "catalog/sys/x86_64/mmap_guarded@0.0.0"), copy);
-    const hexPath = join(copy, "x86_64", "code.hex");
+    copyCatalogBundle(join(ROOT, "catalog/sys/mmap_guarded@0.0.0/x86_64"), copy);
+    const hexPath = join(copy, "code.hex");
     const text = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, text.replace("0000: ", "0000: 90 "), "utf8");
     const rep = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -187,13 +187,13 @@ test("negative: tampered bundle digest, 1-byte SSE2 overshoot, and self_verified
   // 2. 1-byte SSE2 overread mutation (`lea r8, [rsi - 16]` -> `lea r8, [rsi - 15]`, 0xf0 -> 0xf1) fails closed!
   for (const [rel] of SIMD_STRINGS) {
     const dir = join(ROOT, rel);
-    const raw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    const raw = parseJson(JSON.stringify(readCatalogContract(dir)));
     assert.equal(raw.ok, true);
     if (!raw.ok) continue;
     const val = validateContract(raw.value);
     assert.equal(val.ok, true);
     if (!val.ok) continue;
-    const code = Array.from(readHexFile(join(dir, "x86_64", "code.hex")));
+    const code = Array.from(readHexFile(join(dir, "code.hex")));
     assert.equal(verifyCatalogBundle(dir).ok, true);
     const idx = code.indexOf(0xf0);
     assert.ok(idx >= 0, `${rel}: expected -16 displacement 0xf0`);
@@ -207,7 +207,7 @@ test("negative: tampered bundle digest, 1-byte SSE2 overshoot, and self_verified
 
   // 3. Declaring self_verified on syscall:mprotect or syscall:seccomp fails schema validation!
   for (const se of ["syscall:mprotect", "syscall:seccomp"]) {
-    const base = JSON.parse(readFileSync(join(ROOT, "catalog/sys/x86_64/mprotect_guarded@0.0.0/contract.json"), "utf8")) as Record<string, unknown>;
+    const base = JSON.parse(readFileSync(join(ROOT, "catalog/sys/mprotect_guarded@0.0.0/x86_64"), "utf8")) as Record<string, unknown>;
     base["verification_mode"] = "self_verified";
     (base["memory"] as Record<string, unknown>)["side_effect_class"] = se;
     const parsed = parseJson(JSON.stringify(base));

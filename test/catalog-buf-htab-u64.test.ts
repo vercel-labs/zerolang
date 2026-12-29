@@ -44,7 +44,7 @@ test("all 10 open-addressing htab_u64 bundles validate, verify, and pass xplat-q
 });
 
 test("calling buf/htab_u64_delete enforces writable disjoint states and aligned 8*cap keys", () => {
-  const loaded = readBundle(join("catalog", "buf/x86_64/htab_u64_delete@0.0.0"));
+  const loaded = readBundle(join("catalog", "buf/htab_u64_delete@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 4; xor ecx, ecx; mov r8d, 42; call buf/htab_u64_delete@0x401100; ret`

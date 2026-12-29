@@ -229,7 +229,7 @@ const DIRECT_CALL = [
 
 function directCallFiles(leaf: string): { calls: string; leaf: string } {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-direct-call-"));
-  const contract = JSON.parse(readFileSync(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/contract.json"), "utf8"));
+  const contract = JSON.parse(readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"), "utf8"));
   const calls = join(dir, "calls.json");
   writeFileSync(
     calls,

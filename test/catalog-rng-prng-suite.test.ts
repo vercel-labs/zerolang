@@ -44,7 +44,7 @@ test("all 10 PRNG catalog bundles validate, verify, and pass xplat-qualify", () 
 });
 
 test("calling rng/xoshiro256pp_next enforces writable 8-byte aligned 32-byte state", () => {
-  const loaded = readBundle(join("catalog", "rng/x86_64/xoshiro256pp_next@0.0.0"));
+  const loaded = readBundle(join("catalog", "rng/xoshiro256pp_next@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call rng/xoshiro256pp_next@0x401100; ret`

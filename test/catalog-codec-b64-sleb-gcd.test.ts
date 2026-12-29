@@ -44,7 +44,7 @@ test("all 10 sleb128, base64 block, and gcd_u64 bundles validate, verify, and pa
 });
 
 test("calling codec/b64_encode_block3 enforces 4-byte writable disjoint dst and 3-byte readable src", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/b64_encode_block3@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/b64_encode_block3@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call codec/b64_encode_block3@0x401100; ret`

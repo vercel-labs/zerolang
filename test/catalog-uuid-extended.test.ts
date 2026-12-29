@@ -51,7 +51,7 @@ test("all 12 extended uuid bundles validate, verify with live cases, and pass xp
 });
 
 test("calling uuid/fmt_urn via FUNC_V2_PROFILE enforces disjoint 16B src and 45B writable dst", () => {
-  const loaded = readBundle(join("catalog", "uuid/x86_64/fmt_urn@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/fmt_urn@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];
@@ -120,7 +120,7 @@ test("calling uuid/fmt_urn via FUNC_V2_PROFILE enforces disjoint 16B src and 45B
 });
 
 test("calling uuid/cmp via FUNC_V2_PROFILE enforces two 16-byte readable buffers", () => {
-  const loaded = readBundle(join("catalog", "uuid/x86_64/cmp@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/cmp@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

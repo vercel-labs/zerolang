@@ -46,7 +46,7 @@ test("all 12 url-rfc3986 bundles validate, verify with live cases, and pass xpla
 });
 
 test("calling url/userinfo_end_off enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "url/x86_64/userinfo_end_off@0.0.0"));
+  const loaded = readBundle(join("catalog", "url/userinfo_end_off@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `url/userinfo_end_off` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

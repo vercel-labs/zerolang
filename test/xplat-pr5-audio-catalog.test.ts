@@ -16,7 +16,7 @@ import {
   verifyAppPayloadV1ForIsa,
   type ComposedPlacement,
 } from "../src/xplat/index.ts";
-import { resolveCatalogRef } from "./harness.ts";
+import { resolveCatalogRef, readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -44,12 +44,11 @@ function wordsToBytes(words: readonly number[]): number[] {
 
 function loadBundleCodeAndContract(relDir: string) {
   const dir = resolveCatalogRef(relDir);
-  const cJson = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+  const cJson = parseJson(JSON.stringify(readCatalogContract(dir)));
   if (!cJson.ok) throw new Error(cJson.message);
   const cv = validateContract(cJson.value);
   if (!cv.ok) throw new Error(cv.errors.map((e) => e.message).join("; "));
-  const sub = cv.value.target.includes("aarch64") ? "aarch64" : "x86_64";
-  const hex = parseHexInput(readFileSync(join(dir, sub, "code.hex"), "utf8"));
+  const hex = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
   if (!hex.ok) throw new Error(hex.error.message);
   return { dir, contract: cv.value, code: Array.from(hex.bytes) };
 }

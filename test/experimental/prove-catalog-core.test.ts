@@ -147,13 +147,13 @@ test(
     if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
 
     const bundles = [
-      "catalog/arena/x86_64/reset@0.0.0",
-      "catalog/core/x86_64/memchr@0.0.0",
-      "catalog/core/x86_64/find_byte@0.0.0",
-      "catalog/core/x86_64/strlen@0.0.0",
-      "catalog/core/x86_64/memcpy@0.0.0",
-      "catalog/core/x86_64/memcmp@0.0.0",
-      "catalog/core/x86_64/memset@0.0.0",
+      "catalog/arena/reset@0.0.0/x86_64",
+      "catalog/core/memchr@0.0.0/x86_64",
+      "catalog/core/find_byte@0.0.0/x86_64",
+      "catalog/core/strlen@0.0.0/x86_64",
+      "catalog/core/memcpy@0.0.0/x86_64",
+      "catalog/core/memcmp@0.0.0/x86_64",
+      "catalog/core/memset@0.0.0/x86_64",
     ];
 
     for (const dir of bundles) {
@@ -183,7 +183,7 @@ test(
     try {
       // Mutate arena/reset: `mov [rdi+8], rax` (48 89 47 08) -> `mov [rdi+16], rax` (48 89 47 10)
       const resetMutHex = join(tmpDir, "reset-mut.hex");
-      const resetOrig = readFileSync(join(ROOT, "catalog/arena/x86_64/reset@0.0.0/x86_64/code.hex"), "utf8");
+      const resetOrig = readFileSync(join(ROOT, "catalog/arena/reset@0.0.0/x86_64/code.hex"), "utf8");
       writeFileSync(resetMutHex, resetOrig.replace("48 89 47 08", "48 89 47 10"), "utf8");
       const rResetMut = runZeroCli([
         "--experimental=prove",
@@ -191,9 +191,9 @@ test(
         "--hex",
         resetMutHex,
         "--spec",
-        resolveBundleFileOnDisk(join(ROOT, "catalog/arena/x86_64/reset@0.0.0"), "spec.json")!.path,
+        resolveBundleFileOnDisk(join(ROOT, "catalog/arena/reset@0.0.0/x86_64"), "spec.json")!.path,
         "--contract",
-        join(ROOT, "catalog/arena/x86_64/reset@0.0.0/contract.json"),
+        join(ROOT, "catalog/arena/reset@0.0.0/x86_64"),
         "--solver",
         "z3",
         "--no-cache",
@@ -203,7 +203,7 @@ test(
 
       // Mutate core/find_byte: `cmp byte [rdi + rax], dl` (38 14 07) -> `je` flipped to `jne` (74 08 -> 75 08)
       const findMutHex = join(tmpDir, "find-mut.hex");
-      const findOrig = readFileSync(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/x86_64/code.hex"), "utf8");
+      const findOrig = readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64/code.hex"), "utf8");
       writeFileSync(findMutHex, findOrig.replace("74 08", "75 08"), "utf8");
       const rFindMut = runZeroCli([
         "--experimental=prove",
@@ -211,11 +211,11 @@ test(
         "--hex",
         findMutHex,
         "--spec",
-        resolveBundleFileOnDisk(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0"), "spec.json")!.path,
+        resolveBundleFileOnDisk(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"), "spec.json")!.path,
         "--contract",
-        join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/contract.json"),
+        join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"),
         "--hints",
-        join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/proof/x86_64/proof.json"),
+        join(ROOT, "catalog/core/find_byte@0.0.0/x86_64/proof.json"),
         "--solver",
         "z3",
         "--no-cache",

@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -94,9 +94,9 @@ test("step7 catalog shadow mode: every discovered native bundle matches legacy v
 
 test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via IR with 0 shadow diffs", () => {
   const exactSse2 = [
-    "catalog/core/x86_64/memchr_sse2@0.0.0",
-    "catalog/core/x86_64/memcmp_sse2@0.0.0",
-    "catalog/core/x86_64/strnlen_sse2@0.0.0",
+    "catalog/core/memchr_sse2@0.0.0/x86_64",
+    "catalog/core/memcmp_sse2@0.0.0/x86_64",
+    "catalog/core/strnlen_sse2@0.0.0/x86_64",
   ];
   for (const rel of exactSse2) {
     const res = verifyCatalogBundleShadow(join(ROOT, rel));
@@ -107,8 +107,8 @@ test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via I
     assert.equal(res.irResult.havocCount, 0, `${rel} should now lift completely to exact-tier SSE2 IR`);
   }
   const havocFpSimd = [
-    "catalog/rast/x86_64/zbuf_clear@0.0.0",
-    "catalog/img/x86_64/linear_to_srgb@0.0.0",
+    "catalog/rast/zbuf_clear@0.0.0/x86_64",
+    "catalog/img/linear_to_srgb@0.0.0/x86_64",
   ];
   for (const rel of havocFpSimd) {
     const res = verifyCatalogBundleShadow(join(ROOT, rel));
@@ -121,7 +121,7 @@ test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via I
 });
 
 function resealBundleCode(bundleDir: string, hexText: string): void {
-  const hexPath = join(bundleDir, "x86_64/code.hex");
+  const hexPath = existsSync(join(bundleDir, "code.hex")) ? join(bundleDir, "code.hex") : join(bundleDir, "x86_64/code.hex");
   writeFileSync(hexPath, hexText);
   const parsed = parseHexInput(hexText);
   assert.equal(parsed.ok, true);
@@ -153,7 +153,7 @@ test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, exte
   try {
     // 1. Corrupted manifest digest (PR #665 thread PRRT_kwDOSejWrM7Gv43Q)
     const d0 = join(tmp, "tamper-manifest");
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/strlen@0.0.0"), d0);
+    copyCatalogBundle(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), d0);
     const manifestPath0 = join(d0, "manifest.json");
     const m0 = JSON.parse(readFileSync(manifestPath0, "utf8")) as { files: Record<string, string> };
     m0.files["intent.md"] = "sha256:" + "0".repeat(64);
@@ -167,7 +167,7 @@ test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, exte
 
     // 2. Code tampering without updating manifest/contract
     const d1 = join(tmp, "tamper-digest");
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/strlen@0.0.0"), d1);
+    copyCatalogBundle(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), d1);
     const hexPath1 = join(d1, "x86_64/code.hex");
     writeFileSync(hexPath1, readFileSync(hexPath1, "utf8").replace("31 c0", "90 90"));
     const r1 = verifyCatalogBundleShadow(d1);
@@ -178,7 +178,7 @@ test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, exte
 
     // 3. Resealed external `call` injection -> must reach opcode policy (`external-call-not-allowed`)
     const d2 = join(tmp, "external-call");
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/strlen@0.0.0"), d2);
+    copyCatalogBundle(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), d2);
     resealBundleCode(d2, "e8 00 00 00 00 c3\n");
     const r2 = verifyCatalogBundleShadow(d2);
     assert.equal(r2.oldResult.ok, false);
@@ -189,7 +189,7 @@ test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, exte
 
     // 4. Resealed raw `syscall` (`0f 05 c3`) inside a `self_verified` bundle -> must reach opcode policy (`opcode-not-allowed`)
     const d3 = join(tmp, "raw-syscall");
-    copyCatalogBundle(join(ROOT, "catalog/core/x86_64/strlen@0.0.0"), d3);
+    copyCatalogBundle(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), d3);
     resealBundleCode(d3, "0f 05 c3\n");
     const r3 = verifyCatalogBundleShadow(d3);
     assert.equal(r3.oldResult.ok, false);

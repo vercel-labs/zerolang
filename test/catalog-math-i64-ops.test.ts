@@ -44,7 +44,7 @@ test("all 10 signed i64 saturating/clamp and overflow-free midpoint bundles vali
 });
 
 test("calling math/sat_add_i64 enforces callee clobbers and return range", () => {
-  const loaded = readBundle(join("catalog", "math/x86_64/sat_add_i64@0.0.0"));
+  const loaded = readBundle(join("catalog", "math/sat_add_i64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edi, 10; mov esi, 20; call math/sat_add_i64@0x401100; ret`

@@ -79,7 +79,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
   const tmp = mkdtempSync(join(tmpdir(), "zl-qual-tamper-"));
   try {
     const copyDir = join(tmp, "adler32@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "adler32@0.0.0"), copyDir);
+    copyCatalogBundle(join(ROOT, "catalog", "core", "adler32@0.0.0", "x86_64"), copyDir);
     const hexPath = join(copyDir, "x86_64", "code.hex");
     const orig = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, orig + "\n90 ; extra nop tamper\n", "utf8");
@@ -97,7 +97,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(badCatReport.unqualified, 1);
     assert.equal(badCatReport.qualified, 0);
 
-    const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "x86_64", "linear_to_srgb@0.0.0"), join(ROOT, "catalog"));
+    const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0", "x86_64"), join(ROOT, "catalog"));
     assert.equal(rodataOrig.status, "qualified");
     assert.equal(rodataOrig.rodata_bytes, 96);
     assert.equal(
@@ -106,7 +106,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     );
 
     const rodataCopy = join(tmp, "linear_to_srgb@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog", "img", "x86_64", "linear_to_srgb@0.0.0"), rodataCopy);
+    copyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0", "x86_64"), rodataCopy);
     const rodataPath = join(rodataCopy, "x86_64", "rodata.hex");
     writeFileSync(rodataPath, readFileSync(rodataPath, "utf8") + "\n00\n", "utf8");
     const rodataTampered = qualifyCatalogBundle(rodataCopy, tmp);
@@ -125,7 +125,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     writeFileSync(outsideSecret, "TOP_SECRET_TOKEN_XYZ_999\n", "utf8");
     const symCatalog = join(tmp, "sym-catalog");
     const symBundle = join(symCatalog, "adler32@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog", "core", "x86_64", "adler32@0.0.0"), symBundle);
+    copyCatalogBundle(join(ROOT, "catalog", "core", "adler32@0.0.0", "x86_64"), symBundle);
     const symHex = join(symBundle, "x86_64", "code.hex");
     rmSync(symHex);
     symlinkSync(outsideSecret, symHex);

@@ -44,7 +44,7 @@ test("all 10 json string/number bundles validate, verify with live cases, and pa
 });
 
 test("calling json/escape_byte enforces writable 6-byte dst (positive 6B scratch passes; 4B or rodata fails closed)", () => {
-  const loaded = readBundle(join("catalog", "json/x86_64/escape_byte@0.0.0"));
+  const loaded = readBundle(join("catalog", "json/escape_byte@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x0a; call escape_byte@0x401100; ret`

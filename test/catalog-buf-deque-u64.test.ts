@@ -44,7 +44,7 @@ test("all 10 index-only deque_u64 bundles validate, verify, and pass xplat-quali
 });
 
 test("calling buf/deque_u64_push_front enforces disjoint writable aligned hdr and 8*cap data", () => {
-  const loaded = readBundle(join("catalog", "buf/x86_64/deque_u64_push_front@0.0.0"));
+  const loaded = readBundle(join("catalog", "buf/deque_u64_push_front@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 4; mov ecx, 99; call buf/deque_u64_push_front@0x401100; ret`

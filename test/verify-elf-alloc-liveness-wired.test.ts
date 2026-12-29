@@ -55,9 +55,9 @@ function buildAllocPie(mainCode: readonly number[]): {
   ranges: AuthoredRange[];
   catalog: CatalogRange[];
 } {
-  const mmapBytes = loadCatalogHex("catalog/sys/x86_64/mmap@0.0.0/x86_64/code.hex");
-  const munmapBytes = loadCatalogHex("catalog/sys/x86_64/munmap@0.0.0/x86_64/code.hex");
-  const exitBytes = loadCatalogHex("catalog/sys/x86_64/exit@0.0.0/x86_64/code.hex");
+  const mmapBytes = loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex");
+  const munmapBytes = loadCatalogHex("catalog/sys/munmap@0.0.0/x86_64/code.hex");
+  const exitBytes = loadCatalogHex("catalog/sys/exit@0.0.0/x86_64/code.hex");
   const buf = new Uint8Array(0x2000);
   buf.fill(0xcc, 0x1000, 0x1400);
 

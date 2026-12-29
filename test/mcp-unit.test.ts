@@ -518,7 +518,7 @@ test("every option of every tool has a valid sample accepted by toolArgv", () =>
 
 test("generated argv runs cleanly against the live zero CLI for read-only fixtures", () => {
   const lintRes = runCli(
-    toolArgv(requireTool("zero_lint"), { file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex" }),
+    toolArgv(requireTool("zero_lint"), { file: "catalog/core/strlen@0.0.0/x86_64/code.hex" }),
   );
   assert.equal(lintRes.status, 0);
   const lintJson = JSON.parse(lintRes.stdout) as JsonObject;
@@ -526,7 +526,7 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
 
   const scopedLintRes = runCli(
     toolArgv(requireTool("zero_lint"), {
-      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
       scope: "lines:1..5",
     }),
   );
@@ -537,7 +537,7 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
 
   const searchRes = runCli(
     toolArgv(requireTool("zero_hex_index_search"), {
-      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
       mnemonic: "ret",
       limit: 5,
     }),
@@ -549,7 +549,7 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
 
   const sliceRes = runCli(
     toolArgv(requireTool("zero_hex_index_slice"), {
-      file: "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
+      file: "catalog/core/strlen@0.0.0/x86_64/code.hex",
       lines: "1..3",
     }),
   );

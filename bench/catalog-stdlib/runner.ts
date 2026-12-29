@@ -26,7 +26,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
-import { discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveCatalogBundleDir } from "../../src/catalog/layout.ts";
+import { discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveCatalogBundleDir, resolveV3BundleContext } from "../../src/catalog/layout.ts";
 import { manifestCodeHexRelPath } from "../../src/catalog/schema.ts";
 import { DEFAULT_LIMITS, runGuest } from "../../src/host/guest-exec.ts";
 import { parseHexInput } from "../../src/verify/parse-hex.ts";
@@ -437,26 +437,52 @@ function buildEphemeralCatalogIndex(includePilotDomains: boolean): EphemeralInde
     const domain = item.area;
     if (!includePilotDomains && PILOT_DOMAINS.has(domain)) continue;
     const bdir = item.absDir;
-    const manifestPath = join(bdir, "manifest.json");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      id: string;
-      version: string;
-      files?: Record<string, string>;
-    };
-    const contract = JSON.parse(readFileSync(join(bdir, "contract.json"), "utf8")) as {
-      target: string;
-      isa_profile: string;
-      code_bytes: number;
-    };
-    const archStub =
-      contract.target === "linux-aarch64"
-        ? { id: "linux-aarch64" as const, codeHexFile: "aarch64/code.hex", codeDir: "aarch64" }
-        : { id: "linux-x86_64" as const, codeHexFile: "x86_64/code.hex", codeDir: "x86_64" };
-    const sealedPaths = Object.keys(manifest.files ?? {});
-    const codeRel =
-      manifestCodeHexRelPath(sealedPaths, archStub as never) ??
-      (existsSync(join(bdir, archStub.codeHexFile)) ? archStub.codeHexFile : null);
+    const v3Ctx = resolveV3BundleContext(bdir);
+    let id = "";
+    let version = "";
+    let sealedPaths: string[] = [];
+    let contract: { target: string; isa_profile: string; code_bytes: number };
+    let codeRel: string | null = null;
+    if (v3Ctx !== null) {
+      const mRaw = JSON.parse(readFileSync(v3Ctx.manifestPath, "utf8")) as {
+        version: string;
+        arches: Record<string, {
+          id: string;
+          contract: { target: string; isa_profile: string; code_bytes: number };
+          files: Record<string, string>;
+        }>;
+      };
+      const entry = mRaw.arches[v3Ctx.archKey];
+      if (!entry) continue;
+      id = entry.id;
+      version = mRaw.version;
+      contract = entry.contract;
+      sealedPaths = Object.keys(entry.files ?? {});
+      codeRel = "code.hex";
+    } else {
+      const manifestPath = join(bdir, "manifest.json");
+      if (!existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+        id: string;
+        version: string;
+        files?: Record<string, string>;
+      };
+      id = manifest.id;
+      version = manifest.version;
+      contract = JSON.parse(readFileSync(join(bdir, "contract.json"), "utf8")) as {
+        target: string;
+        isa_profile: string;
+        code_bytes: number;
+      };
+      const archStub =
+        contract.target === "linux-aarch64"
+          ? { id: "linux-aarch64" as const, codeHexFile: "aarch64/code.hex", codeDir: "aarch64" }
+          : { id: "linux-x86_64" as const, codeHexFile: "x86_64/code.hex", codeDir: "x86_64" };
+      sealedPaths = Object.keys(manifest.files ?? {});
+      codeRel =
+        manifestCodeHexRelPath(sealedPaths, archStub as never) ??
+        (existsSync(join(bdir, archStub.codeHexFile)) ? archStub.codeHexFile : null);
+    }
     if (codeRel === null || !existsSync(join(bdir, codeRel))) continue;
     const parsed = parseHexInput(readFileSync(join(bdir, codeRel), "utf8"));
     if (!parsed.ok) continue;
@@ -468,8 +494,8 @@ function buildEphemeralCatalogIndex(includePilotDomains: boolean): EphemeralInde
         .map((l) => l.trim())
         .find((l) => l.length > 0 && !l.startsWith("#")) ?? "";
     entries.push({
-      id: manifest.id,
-      version: manifest.version,
+      id,
+      version,
       domain,
       target: contract.target,
       profile: contract.isa_profile,
@@ -594,13 +620,27 @@ export function attributePlacedProjectCatalogSpans(
       const cat = r?.catalog;
       if (!cat || typeof cat.id !== "string" || typeof cat.version !== "string") continue;
       const bundleDir = resolveCatalogBundleDir(armCatalogDir, cat.id, cat.version);
-      const manifestPath = bundleDir !== null ? join(bundleDir, "manifest.json") : "";
-      if (bundleDir === null || !existsSync(manifestPath)) {
+      if (bundleDir === null) {
         allValid = false;
         continue;
       }
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bundle_digest?: string };
-      if (manifest.bundle_digest !== cat.bundle_digest) {
+      const v3Ctx = resolveV3BundleContext(bundleDir);
+      let actualDigest: string | undefined;
+      if (v3Ctx !== null) {
+        const mRaw = JSON.parse(readFileSync(v3Ctx.manifestPath, "utf8")) as {
+          arches?: Record<string, { bundle_digest?: string }>;
+        };
+        actualDigest = mRaw.arches?.[v3Ctx.archKey]?.bundle_digest;
+      } else {
+        const manifestPath = join(bundleDir, "manifest.json");
+        if (!existsSync(manifestPath)) {
+          allValid = false;
+          continue;
+        }
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bundle_digest?: string };
+        actualDigest = manifest.bundle_digest;
+      }
+      if (actualDigest !== cat.bundle_digest) {
         allValid = false;
         continue;
       }

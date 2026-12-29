@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "wasm",
+  "name": "json_skip_ws",
+  "version": "0.0.0",
+  "arches": {
+    "wasm32": {
+      "id": "wasm/json_skip_ws",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/json_skip_ws",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:200f874c13238c20d3ea6f50c72bc0cefcf7e7221245b5d89640a1eb04555494",
+        "code_bytes": 130,
+        "export": "json_skip_ws",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "offset",
+              "type": "i32"
+            }
+          ],
+          "entry_preconditions": {
+            "ptr_param": 0,
+            "len_param": 1,
+            "max_len": 4096,
+            "ptr_align": 1
+          }
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "len"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0980e0c6c318442cb045ff0ab1bbbb64c3dfce24f548d57e55e8ef2653eb7c4c",
+        "tests/public.json": "sha256:a3368555d9bc38f05f410f8245be0a33aecb236666bd8001603fc76105150370",
+        "wasm32/code.hex": "sha256:672507fa45d62cfbdd0c2511c7d5c98d1ff4083ea76b16d836013acb4780ab28"
+      },
+      "bundle_digest": "sha256:4a9bb94774e3ff1591daeded2b31c6418c74a2d937854e992c8076d061e1c087",
+      "tests_digest": "sha256:1d95fea39c913f64abda42c32ce8fbeb517afb958d95730d93d23fdd798ad14a"
+    }
+  }
+}

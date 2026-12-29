@@ -44,7 +44,7 @@ test("all 10 url parsing and percent-decode bundles validate, verify with live c
 });
 
 test("calling url/scheme_len enforces buffer span >= len (positive 12B passes, negative 6B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "url/x86_64/scheme_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "url/scheme_len@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 12; call scheme_len@0x401100; ret`

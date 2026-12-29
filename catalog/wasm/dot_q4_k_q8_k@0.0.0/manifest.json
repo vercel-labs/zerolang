@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "wasm",
+  "name": "dot_q4_k_q8_k",
+  "version": "0.0.0",
+  "arches": {
+    "wasm32": {
+      "id": "wasm/dot_q4_k_q8_k",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/dot_q4_k_q8_k",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:b620fcd6741c2c37b3c5cd00a54b7b1e0622f6548c011ad7f51a53c42c868ac6",
+        "code_bytes": 693,
+        "export": "dot_superblock_q4_k_q8_k",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "qs_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "q8_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "sc_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "out_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "nsb",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 512
+        }
+      },
+      "files": {
+        "intent.md": "sha256:66376ddd935243f002d21d24d381fc4c10e285367481838a5e7ac5d31305ee0a",
+        "tests/public.json": "sha256:3fbc221fa0410c79e4c14cbbf21b97ddd1a448ace96b60aafa39702cf21e3418",
+        "wasm32/code.hex": "sha256:63223ca0fb685855433eb880f01a503a887093beaf4c12fef59977714dbf50aa"
+      },
+      "bundle_digest": "sha256:37dea9a214e18a2b1ac36320eb268aba47897ec5ae85f908169e0f8d4a31c7ca",
+      "tests_digest": "sha256:11e64e79445c44a85b3f3a31f18c870337477a61e39ef4c2a1142d25a386aeba"
+    }
+  }
+}

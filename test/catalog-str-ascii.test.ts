@@ -46,7 +46,7 @@ test("all 12 ASCII string bundles validate, verify with live cases, and pass xpl
 });
 
 test("calling str/ascii_lower enforces writable disjoint dst (negative read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "str/x86_64/ascii_lower@0.0.0"));
+  const loaded = readBundle(join("catalog", "str/ascii_lower@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call str/ascii_lower@0x401100; ret` -> `e8 fb 00 00 00 c3`

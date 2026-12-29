@@ -42,7 +42,7 @@ test("all 8 arena checkpoint/rewind/remaining and arm64 parity bundles validate,
 });
 
 test("calling arena/rewind enforces 24-byte writable arena_v1 struct (short 16-byte or read-only struct fails closed)", () => {
-  const loaded = readBundle(join("catalog", "arena/x86_64/rewind@0.0.0"));
+  const loaded = readBundle(join("catalog", "arena/rewind@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call arena/rewind@0x401100; ret`

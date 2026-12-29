@@ -86,42 +86,36 @@ export function buildTrustedBlobCensus(repoRoot: string): TrustedBlobCensusRepor
     walk(nativeDir, "");
   }
 
-  for (const [sub, arch] of [
-    ["catalog/sys/x86_64", "x86_64"],
-    ["catalog/sys/arm64", "aarch64"],
-  ] as const) {
-    const dir = join(repoRoot, sub);
-    if (!existsSync(dir)) continue;
-    const bundles = readdirSync(dir).sort();
+  const sysRoot = join(repoRoot, "catalog/sys");
+  if (existsSync(sysRoot)) {
+    const bundles = readdirSync(sysRoot).sort();
     for (let i = 0; i < bundles.length; i++) {
       const b = bundles[i]!;
-      const bDir = join(dir, b);
-      if (!statSync(bDir).isDirectory()) continue;
-      const hexCandidates = [
-        join(bDir, "x86_64/code.hex"),
-        join(bDir, "aarch64/code.hex"),
-      ];
-      let hexPath: string | null = null;
-      for (const cand of hexCandidates) {
-        if (existsSync(cand)) {
-          hexPath = cand;
-          break;
+      const bundleContainer = join(sysRoot, b);
+      if (!statSync(bundleContainer).isDirectory()) continue;
+      for (const [archDir, arch, hexRel] of [
+        ["x86_64", "x86_64", "x86_64/code.hex"],
+        ["arm64", "aarch64", "aarch64/code.hex"],
+      ] as const) {
+        const bDir = join(bundleContainer, archDir);
+        if (!existsSync(bDir) || !statSync(bDir).isDirectory()) continue;
+        const flatHex = join(bDir, "code.hex");
+        const hexPath = existsSync(flatHex) ? flatHex : join(bDir, hexRel);
+        if (!existsSync(hexPath)) continue;
+        const parsed = parseHexSource(readFileSync(hexPath, "utf8"));
+        if (!parsed.ok) {
+          throw new Error(`failed to parse audited syscall bundle hex at ${hexPath}: ${parsed.error.message}`);
         }
+        const execBytes = Uint8Array.from(parsed.source.bytes);
+        blobs.push({
+          id: `catalog/sys/${b}/${archDir}`,
+          kind: "audited_syscall_bundle",
+          arch,
+          bytes: execBytes.length,
+          sha256: sha256Buf(execBytes),
+          proved: false,
+        });
       }
-      if (hexPath === null) continue;
-      const parsed = parseHexSource(readFileSync(hexPath, "utf8"));
-      if (!parsed.ok) {
-        throw new Error(`failed to parse audited syscall bundle hex at ${hexPath}: ${parsed.error.message}`);
-      }
-      const execBytes = Uint8Array.from(parsed.source.bytes);
-      blobs.push({
-        id: `${sub}/${b}`,
-        kind: "audited_syscall_bundle",
-        arch,
-        bytes: execBytes.length,
-        sha256: sha256Buf(execBytes),
-        proved: false,
-      });
     }
   }
 

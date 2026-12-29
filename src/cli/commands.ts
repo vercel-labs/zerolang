@@ -4704,20 +4704,22 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   const trustedAncestorCatalog = (bdir: string): string | null => {
     if (expectedDomain.length === 0 || expectedLeafDir.length === 0) return null;
     const absBdir = resolve(bdir);
-    if (basename(absBdir) !== expectedLeafDir) return null;
-    const parentDir = dirname(absBdir);
-    const parentName = basename(parentDir);
-    if (isAreaArchDirName(parentName)) {
-      const areaDir = dirname(parentDir);
+    const leafName = basename(absBdir);
+    if (isAreaArchDirName(leafName)) {
+      const bundleDir = dirname(absBdir);
+      if (basename(bundleDir) !== expectedLeafDir) return null;
+      const areaDir = dirname(bundleDir);
       if (basename(areaDir) !== expectedArea) return null;
       const catDir = dirname(areaDir);
       if (catDir === areaDir || catDir === dirname(catDir)) return null;
-      if (checkTrustedPosixEntry(parentDir, "dir").ok === false) return null;
+      if (checkTrustedPosixEntry(bundleDir, "dir").ok === false) return null;
       if (checkTrustedPosixEntry(areaDir, "dir").ok === false) return null;
       if (checkTrustedPosixEntry(catDir, "dir").ok === false) return null;
       return catDir;
     }
-    if (parentName !== expectedDomain) return null;
+    if (leafName !== expectedLeafDir) return null;
+    const parentDir = dirname(absBdir);
+    if (basename(parentDir) !== expectedDomain) return null;
     const catDir = dirname(parentDir);
     if (catDir === parentDir || catDir === dirname(catDir)) return null;
     if (checkTrustedPosixEntry(parentDir, "dir").ok === false) return null;

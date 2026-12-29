@@ -41,7 +41,7 @@ import {
   checkTrustedPosixCatalogTree,
   checkTrustedPosixEntry,
 } from "./place.ts";
-import { isAreaArchDirName } from "./layout.ts";
+import { isAreaArchDirName, resolveV3BundleContext } from "./layout.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import {
   readBundleSealedFile,
@@ -391,83 +391,153 @@ function loadValidatedBundle(
       return { ok: false, code: validated.code, message: validated.message };
     }
   }
+  const v3Ctx = resolveV3BundleContext(bdir);
   let rootReal: string;
   try {
-    rootReal = realpathSync(bdir);
+    rootReal = realpathSync(v3Ctx !== null ? v3Ctx.bundleRoot : bdir);
   } catch (err) {
     return { ok: false, code: "contract-violation", message: (err as Error).message };
   }
 
-  const mLoaded = readContainedRegularFile(rootReal, join(bdir, "manifest.json"));
-  if (mLoaded.ok === false) {
-    return { ok: false, code: "contract-violation", message: mLoaded.message };
-  }
-  const mParsed = parseJson(mLoaded.data.toString("utf8"));
-  if (!mParsed.ok) {
-    return { ok: false, code: "contract-violation", message: mParsed.message };
-  }
-  const mObj: JsonObject | null = asObj(mParsed.value);
-  if (mObj === null) {
-    return { ok: false, code: "contract-violation", message: "manifest.json must be an object" };
-  }
-
-  const filesObj = asObj(objGet(mObj, "files"));
-  const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
-  const contractRel = resolveSealedContractRelPath(mObj, sealedPaths);
-  if (contractRel === null) {
-    return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} seals no routine contract` };
-  }
-
-  const cLoaded = readContainedRegularFile(rootReal, join(bdir, contractRel));
-  if (cLoaded.ok === false) {
-    return { ok: false, code: "contract-violation", message: cLoaded.message };
-  }
-  const cParsed = parseJson(cLoaded.data.toString("utf8"));
-  if (!cParsed.ok) {
-    return { ok: false, code: "contract-violation", message: cParsed.message };
-  }
-  const cObj: JsonObject | null = asObj(cParsed.value);
-  if (cObj === null) {
-    return { ok: false, code: "contract-violation", message: `${contractRel} must be an object` };
-  }
-
-  const id = asString(objGet(mObj, "id")) ?? "";
-  const version = asString(objGet(mObj, "version")) ?? "";
-  const target = asString(objGet(cObj, "target")) ?? "";
-  const profile = asString(objGet(cObj, "isa_profile")) ?? "";
-  const codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
-  const codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
-  if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) {
-    return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} is missing required metadata` };
-  }
-
-  // Resolve the single routine source the verifier would check, and refuse rather than guess:
-  // an unknown target or a bundle sealing more than one candidate source has no canonical copy.
-  const arch = archById(target);
+  let id = "";
+  let version = "";
+  let target = "";
+  let profile = "";
+  let codeBytes = 0;
+  let codeSha256 = "";
   let codeRel: string | null = null;
-  if (arch !== null) {
-    codeRel = manifestCodeHexRelPath(sealedPaths, arch);
-  } else if (isWasmTarget(target)) {
-    codeRel = findSealedWasmCodeHex(sealedPaths, wasmAnatomyArchDir(target));
-  }
-  if (codeRel === null) {
-    return {
-      ok: false,
-      code: "contract-violation",
-      message: `bundle ${relBundleDir} does not seal one routine source for target ${target}`,
-    };
-  }
-
   let summary = "";
-  if (sealedPaths.indexOf("intent.md") >= 0) {
-    const intentLoaded = readBundleSealedFile(bdir, rootReal, "intent.md");
-    if (intentLoaded.ok) {
-      const lines = intentLoaded.data.toString("utf8").split("\n");
-      for (let li = 0; li < lines.length; li++) {
-        const trimmed = (lines[li] as string).trim();
-        if (trimmed.length > 0 && !trimmed.startsWith("#")) {
-          summary = trimmed.slice(0, 140);
-          break;
+  let cObj: JsonObject | null = null;
+
+  if (v3Ctx !== null) {
+    const mLoaded = readContainedRegularFile(rootReal, v3Ctx.manifestPath);
+    if (mLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: mLoaded.message };
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    if (!mParsed.ok) {
+      return { ok: false, code: "contract-violation", message: mParsed.message };
+    }
+    const mObj: JsonObject | null = asObj(mParsed.value);
+    if (mObj === null) {
+      return { ok: false, code: "contract-violation", message: "manifest.json must be an object" };
+    }
+    const archesObj = asObj(objGet(mObj, "arches"));
+    const archEntry = archesObj !== null ? asObj(objGet(archesObj, v3Ctx.archKey)) : null;
+    if (archEntry === null) {
+      return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} missing arches.${v3Ctx.archKey}` };
+    }
+    cObj = asObj(objGet(archEntry, "contract"));
+    if (cObj === null) {
+      return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} missing contract` };
+    }
+    id = asString(objGet(archEntry, "id")) ?? "";
+    version = asString(objGet(mObj, "version")) ?? "";
+    target = asString(objGet(cObj, "target")) ?? "";
+    profile = asString(objGet(cObj, "isa_profile")) ?? "";
+    codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
+    codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
+    if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) {
+      return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} is missing required metadata` };
+    }
+    const filesObj = asObj(objGet(archEntry, "files"));
+    const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
+    const expectedCode = `${v3Ctx.archKey}/code.hex`;
+    if (sealedPaths.indexOf(expectedCode) < 0) {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: `bundle ${relBundleDir} does not seal ${expectedCode}`,
+      };
+    }
+    codeRel = "code.hex";
+    const intentRel =
+      sealedPaths.indexOf(`${v3Ctx.archKey}/intent.md`) >= 0
+        ? `${v3Ctx.archKey}/intent.md`
+        : sealedPaths.indexOf("intent.md") >= 0
+          ? "intent.md"
+          : null;
+    if (intentRel !== null) {
+      const intentLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, intentRel));
+      if (intentLoaded.ok) {
+        const lines = intentLoaded.data.toString("utf8").split("\n");
+        for (let li = 0; li < lines.length; li++) {
+          const trimmed = (lines[li] as string).trim();
+          if (trimmed.length > 0 && !trimmed.startsWith("#")) {
+            summary = trimmed.slice(0, 140);
+            break;
+          }
+        }
+      }
+    }
+  } else {
+    const mLoaded = readContainedRegularFile(rootReal, join(bdir, "manifest.json"));
+    if (mLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: mLoaded.message };
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    if (!mParsed.ok) {
+      return { ok: false, code: "contract-violation", message: mParsed.message };
+    }
+    const mObj: JsonObject | null = asObj(mParsed.value);
+    if (mObj === null) {
+      return { ok: false, code: "contract-violation", message: "manifest.json must be an object" };
+    }
+
+    const filesObj = asObj(objGet(mObj, "files"));
+    const sealedPaths: string[] = filesObj !== null ? filesObj.keys : [];
+    const contractRel = resolveSealedContractRelPath(mObj, sealedPaths);
+    if (contractRel === null) {
+      return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} seals no routine contract` };
+    }
+
+    const cLoaded = readContainedRegularFile(rootReal, join(bdir, contractRel));
+    if (cLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: cLoaded.message };
+    }
+    const cParsed = parseJson(cLoaded.data.toString("utf8"));
+    if (!cParsed.ok) {
+      return { ok: false, code: "contract-violation", message: cParsed.message };
+    }
+    cObj = asObj(cParsed.value);
+    if (cObj === null) {
+      return { ok: false, code: "contract-violation", message: `${contractRel} must be an object` };
+    }
+
+    id = asString(objGet(mObj, "id")) ?? "";
+    version = asString(objGet(mObj, "version")) ?? "";
+    target = asString(objGet(cObj, "target")) ?? "";
+    profile = asString(objGet(cObj, "isa_profile")) ?? "";
+    codeBytes = asSafeInt(objGet(cObj, "code_bytes")) ?? 0;
+    codeSha256 = asString(objGet(cObj, "code_sha256")) ?? "";
+    if (id.length === 0 || version.length === 0 || target.length === 0 || profile.length === 0) {
+      return { ok: false, code: "contract-violation", message: `bundle ${relBundleDir} is missing required metadata` };
+    }
+
+    const arch = archById(target);
+    if (arch !== null) {
+      codeRel = manifestCodeHexRelPath(sealedPaths, arch);
+    } else if (isWasmTarget(target)) {
+      codeRel = findSealedWasmCodeHex(sealedPaths, wasmAnatomyArchDir(target));
+    }
+    if (codeRel === null) {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: `bundle ${relBundleDir} does not seal one routine source for target ${target}`,
+      };
+    }
+
+    if (sealedPaths.indexOf("intent.md") >= 0) {
+      const intentLoaded = readBundleSealedFile(bdir, rootReal, "intent.md");
+      if (intentLoaded.ok) {
+        const lines = intentLoaded.data.toString("utf8").split("\n");
+        for (let li = 0; li < lines.length; li++) {
+          const trimmed = (lines[li] as string).trim();
+          if (trimmed.length > 0 && !trimmed.startsWith("#")) {
+            summary = trimmed.slice(0, 140);
+            break;
+          }
         }
       }
     }
@@ -535,7 +605,8 @@ function tryLoadCatalogBundleEntry(
   validateSeals: boolean,
   out: IndexedBundle[],
 ): void {
-  const manifestPath = join(bdir, "manifest.json");
+  const v3Ctx = resolveV3BundleContext(bdir);
+  const manifestPath = v3Ctx !== null ? v3Ctx.manifestPath : join(bdir, "manifest.json");
   let hasManifest = false;
   try {
     const mst = lstatSync(manifestPath);
@@ -599,35 +670,82 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
 
     for (let bi = 0; bi < childNames.length; bi++) {
       const child = childNames[bi] as string;
+      if (child.startsWith(".") || child.indexOf("@") <= 0) continue;
       const childPath = join(areaPath, child);
-      if (isAreaArchDirName(child)) {
-        let archLst: ReturnType<typeof lstatSync>;
-        try {
-          archLst = lstatSync(childPath);
-        } catch {
-          continue;
-        }
-        if (!archLst.isDirectory() && !archLst.isSymbolicLink()) continue;
-        const archTrust = checkTrustedPosixEntry(childPath, "dir");
-        if (archTrust.ok === false) {
+      let childLst: ReturnType<typeof lstatSync>;
+      try {
+        childLst = lstatSync(childPath);
+      } catch {
+        continue;
+      }
+      if (!childLst.isDirectory() && !childLst.isSymbolicLink()) continue;
+
+      // Legacy flat bundle directly at catalog/<domain>/<name>@<ver>/manifest.json
+      // vs unified v3 bundle at catalog/<area>/<name>@<ver>/manifest.json + <arch>/
+      let hasDirectManifest = false;
+      try {
+        lstatSync(join(childPath, "manifest.json"));
+        hasDirectManifest = true;
+      } catch {
+        hasDirectManifest = false;
+      }
+      if (hasDirectManifest) {
+        const bundleTrust = checkTrustedPosixEntry(childPath, "dir");
+        if (bundleTrust.ok === false) {
           process.stderr.write(
-            `warning: skipping untrusted catalog directory "${childPath}" (${archTrust.path} ${archTrust.reason})\n`,
+            `warning: skipping untrusted catalog directory "${childPath}" (${bundleTrust.path} ${bundleTrust.reason})\n`,
           );
           continue;
         }
-        let bundleNames: string[];
+        let isV3 = false;
+        let v3Arches: string[] = [];
         try {
-          bundleNames = readdirSync(childPath).sort();
+          const rReal = realpathSync(childPath);
+          const mLoaded = readContainedRegularFile(rReal, join(childPath, "manifest.json"));
+          if (mLoaded.ok) {
+            const mp = parseJson(mLoaded.data.toString("utf8"));
+            const mo = mp.ok ? asObj(mp.value) : null;
+            if (mo !== null && asString(objGet(mo, "schema")) === "zerolang-manifest-v3") {
+              isV3 = true;
+              const aObj = asObj(objGet(mo, "arches"));
+              if (aObj !== null) v3Arches = aObj.keys.slice().sort();
+            }
+          }
         } catch {
+          isV3 = false;
+        }
+        if (isV3) {
+          for (let ni = 0; ni < v3Arches.length; ni++) {
+            const sub = v3Arches[ni] as string;
+            if (!isAreaArchDirName(sub)) continue;
+            const bdir = join(childPath, sub);
+            tryLoadCatalogBundleEntry(area, `${area}/${child}/${sub}`, bdir, validateSeals, out);
+          }
           continue;
         }
-        for (let ni = 0; ni < bundleNames.length; ni++) {
-          const bname = bundleNames[ni] as string;
-          const bdir = join(childPath, bname);
-          tryLoadCatalogBundleEntry(area, `${area}/${child}/${bname}`, bdir, validateSeals, out);
-        }
-      } else {
         tryLoadCatalogBundleEntry(area, `${area}/${child}`, childPath, validateSeals, out);
+        continue;
+      }
+
+      // Nested bundle-arch layout: catalog/<area>/<name>@<ver>/<arch>/manifest.json
+      const bundleTrust = checkTrustedPosixEntry(childPath, "dir");
+      if (bundleTrust.ok === false) {
+        process.stderr.write(
+          `warning: skipping untrusted catalog directory "${childPath}" (${bundleTrust.path} ${bundleTrust.reason})\n`,
+        );
+        continue;
+      }
+      let subNames: string[];
+      try {
+        subNames = readdirSync(childPath).sort();
+      } catch {
+        continue;
+      }
+      for (let ni = 0; ni < subNames.length; ni++) {
+        const sub = subNames[ni] as string;
+        if (!isAreaArchDirName(sub)) continue;
+        const bdir = join(childPath, sub);
+        tryLoadCatalogBundleEntry(area, `${area}/${child}/${sub}`, bdir, validateSeals, out);
       }
     }
   }
@@ -1104,60 +1222,94 @@ export function showCatalogRoutine(
     if (slashIdx > 0) {
       const domain = wantId.slice(0, slashIdx);
       const name = wantId.slice(slashIdx + 1);
-      const probeRoots: { readonly area: string; readonly parentDir: string; readonly relPrefix: string }[] = [];
-      if (domain.endsWith("-arm64") && domain.length > 6) {
-        const area = domain.slice(0, domain.length - 6);
-        probeRoots.push({ area, parentDir: join(dir, area, "arm64"), relPrefix: `${area}/arm64` });
-      } else if (domain.endsWith("-wasm") && domain.length > 5) {
-        const area = domain.slice(0, domain.length - 5);
-        probeRoots.push({ area, parentDir: join(dir, area, "wasm32"), relPrefix: `${area}/wasm32` });
-        probeRoots.push({ area, parentDir: join(dir, area, "wasm64"), relPrefix: `${area}/wasm64` });
-      } else if (domain === "wasm") {
-        probeRoots.push({ area: "wasm", parentDir: join(dir, "wasm", "wasm32"), relPrefix: "wasm/wasm32" });
-        probeRoots.push({ area: "wasm", parentDir: join(dir, "wasm", "wasm64"), relPrefix: "wasm/wasm64" });
-      } else {
-        probeRoots.push({ area: domain, parentDir: join(dir, domain, "x86_64"), relPrefix: `${domain}/x86_64` });
-        probeRoots.push({ area: domain, parentDir: join(dir, domain, "arm64"), relPrefix: `${domain}/arm64` });
-        probeRoots.push({ area: domain, parentDir: join(dir, domain, "wasm32"), relPrefix: `${domain}/wasm32` });
-      }
-      probeRoots.push({ area: domain, parentDir: join(dir, domain), relPrefix: domain });
+      const area =
+        domain.endsWith("-arm64") && domain.length > 6
+          ? domain.slice(0, domain.length - 6)
+          : domain.endsWith("-wasm") && domain.length > 5
+            ? domain.slice(0, domain.length - 5)
+            : domain;
+      const preferredArches: readonly string[] =
+        domain.endsWith("-arm64") && domain.length > 6
+          ? ["arm64"]
+          : domain.endsWith("-wasm") && domain.length > 5
+            ? ["wasm32", "wasm64"]
+            : domain === "wasm"
+              ? ["wasm32", "wasm64"]
+              : ["x86_64", "arm64", "wasm32", "wasm64"];
 
-      for (let pi = 0; pi < probeRoots.length; pi++) {
-        const probe = probeRoots[pi]!;
-        const areaDir = join(dir, probe.area);
-        if (existsSync(areaDir)) {
-          const areaTrust = checkTrustedPosixEntry(areaDir, "dir");
-          if (areaTrust.ok === false) {
-            const msg = `untrusted catalog directory "${areaDir}" (${areaTrust.path} ${areaTrust.reason})`;
-            process.stderr.write(`warning: refusing ${msg}\n`);
-            return { ok: false, code: "untrusted-catalog-entry", message: msg };
-          }
-        }
-        if (!existsSync(probe.parentDir)) continue;
-        const domTrust = checkTrustedPosixEntry(probe.parentDir, "dir");
-        if (domTrust.ok === false) {
-          const msg = `untrusted catalog directory "${probe.parentDir}" (${domTrust.path} ${domTrust.reason})`;
+      const probeAreas: { readonly areaName: string; readonly arches: readonly string[] | null }[] = [
+        { areaName: area, arches: preferredArches },
+      ];
+      if (domain !== area) {
+        probeAreas.push({ areaName: domain, arches: null });
+      } else {
+        probeAreas.push({ areaName: area, arches: null });
+      }
+
+      for (let pi = 0; pi < probeAreas.length; pi++) {
+        const probe = probeAreas[pi]!;
+        const areaDir = join(dir, probe.areaName);
+        if (!existsSync(areaDir)) continue;
+        const areaTrust = checkTrustedPosixEntry(areaDir, "dir");
+        if (areaTrust.ok === false) {
+          const msg = `untrusted catalog directory "${areaDir}" (${areaTrust.path} ${areaTrust.reason})`;
           process.stderr.write(`warning: refusing ${msg}\n`);
           return { ok: false, code: "untrusted-catalog-entry", message: msg };
         }
         try {
-          const entries = readdirSync(probe.parentDir).sort();
+          const entries = readdirSync(areaDir).sort();
           for (let i = 0; i < entries.length; i++) {
             const bname = entries[i] as string;
             const matchesName =
               wantVersion !== null ? bname === `${name}@${wantVersion}` : bname.startsWith(`${name}@`);
             if (!matchesName) continue;
-            const bdir = join(probe.parentDir, bname);
-            if (!existsSync(join(bdir, "manifest.json"))) continue;
-            const treeTrust = checkTrustedPosixCatalogTree(bdir);
-            if (treeTrust.ok === false) {
-              const msg = `untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})`;
-              process.stderr.write(`warning: refusing ${msg}\n`);
-              return { ok: false, code: "untrusted-catalog-entry", message: msg };
-            }
-            const checked = loadValidatedBundle(probe.area, `${probe.relPrefix}/${bname}`, bdir);
-            if (!checked.ok) {
-              return { ok: false, code: checked.code, message: checked.message };
+            const containerDir = join(areaDir, bname);
+            if (probe.arches !== null) {
+              const containerTrust = checkTrustedPosixEntry(containerDir, "dir");
+              if (containerTrust.ok === false) {
+                const msg = `untrusted catalog directory "${containerDir}" (${containerTrust.path} ${containerTrust.reason})`;
+                process.stderr.write(`warning: refusing ${msg}\n`);
+                return { ok: false, code: "untrusted-catalog-entry", message: msg };
+              }
+              for (let ai = 0; ai < probe.arches.length; ai++) {
+                const arch = probe.arches[ai]!;
+                const bdir = join(containerDir, arch);
+                if (!existsSync(join(bdir, "manifest.json")) && resolveV3BundleContext(bdir) === null) continue;
+                const treeTrust = checkTrustedPosixCatalogTree(bdir);
+                if (treeTrust.ok === false) {
+                  const msg = `untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})`;
+                  process.stderr.write(`warning: refusing ${msg}\n`);
+                  return { ok: false, code: "untrusted-catalog-entry", message: msg };
+                }
+                const checked = loadValidatedBundle(probe.areaName, `${probe.areaName}/${bname}/${arch}`, bdir);
+                if (!checked.ok) {
+                  return { ok: false, code: checked.code, message: checked.message };
+                }
+              }
+            } else {
+              if (!existsSync(join(containerDir, "manifest.json"))) continue;
+              // Skip unified v3 bundle roots (their per-arch dirs were probed above).
+              try {
+                const cReal = realpathSync(containerDir);
+                const mRaw = readContainedRegularFile(cReal, join(containerDir, "manifest.json"));
+                if (mRaw.ok) {
+                  const mp = parseJson(mRaw.data.toString("utf8"));
+                  const mo = mp.ok ? asObj(mp.value) : null;
+                  if (mo !== null && asString(objGet(mo, "schema")) === "zerolang-manifest-v3") continue;
+                }
+              } catch {
+                // fall through to trust check below
+              }
+              const treeTrust = checkTrustedPosixCatalogTree(containerDir);
+              if (treeTrust.ok === false) {
+                const msg = `untrusted catalog bundle "${containerDir}" (${treeTrust.path} ${treeTrust.reason})`;
+                process.stderr.write(`warning: refusing ${msg}\n`);
+                return { ok: false, code: "untrusted-catalog-entry", message: msg };
+              }
+              const checked = loadValidatedBundle(probe.areaName, `${probe.areaName}/${bname}`, containerDir);
+              if (!checked.ok) {
+                return { ok: false, code: checked.code, message: checked.message };
+              }
             }
           }
         } catch {

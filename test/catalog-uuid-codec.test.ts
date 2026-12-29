@@ -51,7 +51,7 @@ test("all 12 uuid codec bundles validate, verify with live cases, and pass xplat
 });
 
 test("calling uuid/fmt_str via FUNC_V2_PROFILE enforces disjoint 16B src and 36B writable dst", () => {
-  const loaded = readBundle(join("catalog", "uuid/x86_64/fmt_str@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/fmt_str@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -121,7 +121,7 @@ test("calling uuid/fmt_str via FUNC_V2_PROFILE enforces disjoint 16B src and 36B
 });
 
 test("calling uuid/parse via FUNC_V2_PROFILE enforces 36B src and 16B writable dst", () => {
-  const loaded = readBundle(join("catalog", "uuid/x86_64/parse@0.0.0"));
+  const loaded = readBundle(join("catalog", "uuid/parse@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

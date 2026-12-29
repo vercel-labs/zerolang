@@ -46,7 +46,7 @@ test("all 12 signed i16/i32 and u24_le endian bundles validate, verify, and pass
 });
 
 test("calling endian/write_u24_le enforces writable 3-byte dst span", () => {
-  const loaded = readBundle(join("catalog", "endian/x86_64/write_u24_le@0.0.0"));
+  const loaded = readBundle(join("catalog", "endian/write_u24_le@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x123456; call endian/write_u24_le@0x401100; ret`

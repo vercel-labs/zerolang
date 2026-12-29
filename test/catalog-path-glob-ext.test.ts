@@ -46,7 +46,7 @@ test("all 12 path-glob-ext bundles validate, verify with live cases, and pass xp
 });
 
 test("calling path/glob_literal_prefix_len enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "path/x86_64/glob_literal_prefix_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "path/glob_literal_prefix_len@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `path/glob_literal_prefix_len` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

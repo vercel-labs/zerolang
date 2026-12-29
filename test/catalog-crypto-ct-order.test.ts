@@ -45,7 +45,7 @@ test("all 12 constant-time order/select/rotl32 crypto bundles validate, verify, 
 });
 
 test("calling crypto/ct_lt_u64 propagates proven 0..1 return range and clobbers", () => {
-  const loaded = readBundle(join("catalog", "crypto/x86_64/ct_lt_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "crypto/ct_lt_u64@0.0.0/x86_64"));
   assert.equal(loaded.ok, true);
   // 0x401000: mov edi, 10 (5B); mov esi, 20 (5B); call 0x402000 (rel32=0x0ff1, 5B); ret (1B)
   const parsed = parseHexInput("bf 0a 00 00 00 be 14 00 00 00 e8 f1 0f 00 00 c3");

@@ -6,6 +6,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readCatalogContract } from "./harness.ts";
 
 export type DiscoveredCatalogBundle = {
   path: string;
@@ -47,7 +48,7 @@ export function discoverCatalogBundles(root: string): {
   const wasm: DiscoveredCatalogBundle[] = [];
 
   for (const rel of relPaths) {
-    const raw = JSON.parse(readFileSync(join(root, rel, "contract.json"), "utf8")) as {
+    const raw = readCatalogContract(join(root, rel)) as {
       schema?: string;
       id?: string;
       target?: string;

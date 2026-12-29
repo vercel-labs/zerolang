@@ -130,7 +130,9 @@ export function findSealedWasmCodeHex(
   let found: string | null = null;
   for (let i = 0; i < sealedPaths.length; i++) {
     const p = sealedPaths[i] as string;
-    if (!p.startsWith(prefix) || !p.endsWith(".hex")) continue;
+    const isFlat = p === "code.hex";
+    const isSrc = p.startsWith(prefix) && p.endsWith(".hex");
+    if (!isFlat && !isSrc) continue;
     if (found !== null) return null;
     found = p;
   }

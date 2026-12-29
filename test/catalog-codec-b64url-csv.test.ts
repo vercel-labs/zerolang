@@ -44,7 +44,7 @@ test("all 10 base64url, RFC 3986 percent-encoding, and RFC 4180 CSV bundles vali
 });
 
 test("calling codec/url_percent_encode_byte enforces 3-byte writable dst (short 2-byte or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/url_percent_encode_byte@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/url_percent_encode_byte@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 0x20; call codec/url_percent_encode_byte@0x401100; ret`

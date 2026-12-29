@@ -12,7 +12,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = {
   exports: Record<string, unknown>;
@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const SILU_DIR = join(ROOT, "catalog/wasm/wasm32/silu_f32@0.0.0");
-const RMS_DIR = join(ROOT, "catalog/wasm/wasm32/rmsnorm_f32@0.0.0");
-const SOFTMAX_DIR = join(ROOT, "catalog/wasm/wasm32/softmax_f32@0.0.0");
+const SILU_DIR = join(ROOT, "catalog/wasm/silu_f32@0.0.0/wasm32");
+const RMS_DIR = join(ROOT, "catalog/wasm/rmsnorm_f32@0.0.0/wasm32");
+const SOFTMAX_DIR = join(ROOT, "catalog/wasm/softmax_f32@0.0.0/wasm32");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -90,7 +90,7 @@ test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, an
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ml-act-"));
   try {
     const copy = join(tmp, "softmax_f32@0.0.0");
-    cpSync(SOFTMAX_DIR, copy, { recursive: true });
+    copyCatalogBundle(SOFTMAX_DIR, copy);
     const hPath = join(copy, "src/wasm32/softmax_f32.hex");
     const mutated = readFileSync(hPath, "utf8").replace("43 00 00 00 00 38 02 00", "43 00 00 80 3f 38 02 00");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));

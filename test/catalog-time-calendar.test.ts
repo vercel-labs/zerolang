@@ -49,7 +49,7 @@ test("all 10 time calendar bundles validate, verify with live cases, and pass xp
 });
 
 test("calling time/days_from_civil via FUNC_V2_PROFILE enforces month/day bounds (positive passes, out-of-range month fails closed)", () => {
-  const loaded = readBundle(join("catalog", "time/x86_64/days_from_civil@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/days_from_civil@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `time/days_from_civil` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -118,7 +118,7 @@ test("calling time/days_from_civil via FUNC_V2_PROFILE enforces month/day bounds
 });
 
 test("calling time/rfc3339_time_valid via FUNC_V2_PROFILE enforces readable buffer span (positive passes, short span fails closed)", () => {
-  const loaded = readBundle(join("catalog", "time/x86_64/rfc3339_time_valid@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/rfc3339_time_valid@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 8; call rfc3339_time_valid@0x401100; ret`

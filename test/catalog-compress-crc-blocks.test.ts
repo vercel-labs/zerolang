@@ -51,7 +51,7 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
       post: { dst: string };
     }>;
   };
-  const zlibCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/x86_64/zlib_stored_encode@0.0.0"), "tests/public.json");
+  const zlibCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/zlib_stored_encode@0.0.0/x86_64"), "tests/public.json");
   assert.ok(zlibCasesPath !== null);
   const zlibCases = JSON.parse(
     readFileSync(zlibCasesPath.path, "utf8"),
@@ -62,7 +62,7 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
     assert.deepEqual(inflateSync(outBytes), expected, `zlib inflateSync failed for ${c.name}`);
   }
 
-  const gzipCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/x86_64/gzip_stored_encode@0.0.0"), "tests/public.json");
+  const gzipCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/gzip_stored_encode@0.0.0/x86_64"), "tests/public.json");
   assert.ok(gzipCasesPath !== null);
   const gzipCases = JSON.parse(
     readFileSync(gzipCasesPath.path, "utf8"),
@@ -75,8 +75,8 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
 });
 
 test("multi-callee caller closure composing compress/zlib_stored_encode + compress/zlib_hdr_valid enforces src_len + 11 writable span", () => {
-  const zlibEnc = readBundle(join("catalog", "compress/x86_64/zlib_stored_encode@0.0.0"));
-  const zlibHdr = readBundle(join("catalog", "compress/x86_64/zlib_hdr_valid@0.0.0"));
+  const zlibEnc = readBundle(join("catalog", "compress/zlib_stored_encode@0.0.0/x86_64"));
+  const zlibHdr = readBundle(join("catalog", "compress/zlib_hdr_valid@0.0.0/x86_64"));
   if (zlibEnc.ok === false) assert.fail(zlibEnc.message);
   if (zlibHdr.ok === false) assert.fail(zlibHdr.message);
 
@@ -156,8 +156,8 @@ test("multi-callee caller closure composing compress/zlib_stored_encode + compre
 });
 
 test("multi-callee caller closure composing compress/gzip_stored_encode + compress/gzip_stored_decode enforces span and disjointness", () => {
-  const gzipEnc = readBundle(join("catalog", "compress/x86_64/gzip_stored_encode@0.0.0"));
-  const gzipDec = readBundle(join("catalog", "compress/x86_64/gzip_stored_decode@0.0.0"));
+  const gzipEnc = readBundle(join("catalog", "compress/gzip_stored_encode@0.0.0/x86_64"));
+  const gzipDec = readBundle(join("catalog", "compress/gzip_stored_decode@0.0.0/x86_64"));
   if (gzipEnc.ok === false) assert.fail(gzipEnc.message);
   if (gzipDec.ok === false) assert.fail(gzipDec.message);
 

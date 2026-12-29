@@ -13,7 +13,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { copyCatalogBundle, ROOT, runCli, readCatalogContract } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -58,7 +58,7 @@ type BundleSpec = {
 const THREAD_ROUTINES: readonly BundleSpec[] = [
   {
     id: "sys/futex_wait",
-    dir: "catalog/sys/x86_64/futex_wait@0.0.0",
+    dir: "catalog/sys/futex_wait@0.0.0/x86_64",
     codeBytes: 18,
     instructions: 7,
     /* One case a single-threaded guest can check, the value mismatch that returns EAGAIN. The
@@ -69,7 +69,7 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
   },
   {
     id: "sys/futex_wake",
-    dir: "catalog/sys/x86_64/futex_wake@0.0.0",
+    dir: "catalog/sys/futex_wake@0.0.0/x86_64",
     codeBytes: 28,
     instructions: 11,
     /* Two cases: a wake with no waiter, and a zero count the routine answers without asking the
@@ -80,7 +80,7 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
   },
   {
     id: "sys/spawn_worker",
-    dir: "catalog/sys/x86_64/spawn_worker@0.0.0",
+    dir: "catalog/sys/spawn_worker@0.0.0/x86_64",
     codeBytes: 247,
     instructions: 60,
     publicCases: 5,
@@ -90,12 +90,12 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
 ];
 
 function contractOf(spec: BundleSpec): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(ROOT, spec.dir, "contract.json"), "utf8")) as Record<string, unknown>;
+  return readCatalogContract(join(ROOT, spec.dir)) as Record<string, unknown>;
 }
 
 function decodeBundle(spec: BundleSpec): DecodedInsn[] {
   const dir = join(ROOT, spec.dir);
-  const parsed = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+  const parsed = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
   if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
   const decoded = decodeLeaf(parsed.bytes);
   if (decoded.ok === false) assert.fail(`${spec.id} decodeLeaf failed: ${decoded.message}`);
@@ -127,7 +127,7 @@ test("thread and futex bundles pass `catalog validate --dir` and `catalog verify
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.codeBytes);
-    assert.equal(report.checkedFiles, 6);
+    assert.equal(report.checkedFiles, 3);
     assert.deepEqual(report.errors, []);
 
     const contract = contractOf(spec);
@@ -154,7 +154,7 @@ test("thread and futex bundles pass `catalog validate --dir` and `catalog verify
 
 test("every hex ruler matches the bytes, and every branch lands on an instruction", () => {
   for (const spec of THREAD_ROUTINES) {
-    const path = join(ROOT, spec.dir, "x86_64", "code.hex");
+    const path = join(ROOT, spec.dir, "code.hex");
     const mapped = parseHexWithMap(readFileSync(path, "utf8"), path);
     if (mapped.ok === false) assert.fail(`${spec.id} x86_64/code.hex did not parse for the ruler check`);
     const check = checkOffsets(mapped.map, null);
@@ -180,7 +180,7 @@ test("every hex ruler matches the bytes, and every branch lands on an instructio
 test("thread and futex bundles keep x86_64/code.hex parity and pass both decoders", () => {
   for (const spec of THREAD_ROUTINES) {
     const dir = join(ROOT, spec.dir);
-    const parsed = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+    const parsed = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
     if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
     assert.equal(parsed.bytes.length, spec.codeBytes, `${spec.id} code_bytes`);
 
@@ -228,11 +228,11 @@ test("every register a bundle writes is declared a clobber, and the frame is rel
 });
 
 test("every audited syscall bundle admits the kernel's negative error range", () => {
-  const sysDir = join(ROOT, "catalog", "sys", "x86_64");
+  const sysDir = join(ROOT, "catalog", "sys");
   const dirs = readdirSync(sysDir).filter((entry) => entry.endsWith("@0.0.0"));
   assert.ok(dirs.length >= 16, "audited syscall bundles found: " + String(dirs.length));
   for (const entry of dirs) {
-    const contract = JSON.parse(readFileSync(join(sysDir, entry, "contract.json"), "utf8")) as {
+    const contract = readCatalogContract(join(sysDir, entry, "x86_64")) as {
       abi: { returns: { reg: string; kind: string; min?: number }[] };
     };
     for (const ret of contract.abi.returns) {
@@ -321,7 +321,7 @@ test("a bundle that asks for execve fails `catalog validate --dir` and `catalog 
     const spec = THREAD_ROUTINES[1] as BundleSpec;
     const source = join(ROOT, spec.dir);
     const bundle = join(dir, "bundle");
-    cpSync(source, bundle, { recursive: true });
+    copyCatalogBundle(source, bundle);
     const contract = contractOf(spec);
     (contract["memory"] as Record<string, unknown>)["side_effect_class"] = "syscall:execve";
     const contractBuf = Buffer.from(JSON.stringify(contract, null, 2) + "\n", "utf8");
@@ -359,7 +359,7 @@ test("tampered manifests and code bytes are refused", () => {
   try {
     // A flipped code byte breaks the manifest seal.
     const binDir = join(root, "bin");
-    cpSync(join(ROOT, spec.dir), binDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, spec.dir), binDir);
     const hexPath = join(binDir, "x86_64", "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const binRes = runCli(["catalog", "validate", "--dir", binDir, "--json"]);
@@ -368,7 +368,7 @@ test("tampered manifests and code bytes are refused", () => {
 
     // A rewritten bundle digest breaks the seal as well.
     const digestDir = join(root, "digest");
-    cpSync(join(ROOT, spec.dir), digestDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, spec.dir), digestDir);
     const manifestPath = join(digestDir, "manifest.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bundle_digest: string };
     manifest.bundle_digest = "sha256:" + "0".repeat(64);
@@ -379,7 +379,7 @@ test("tampered manifests and code bytes are refused", () => {
 
     // A manifest that drops a required file is refused.
     const missingDir = join(root, "missing");
-    cpSync(join(ROOT, spec.dir), missingDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, spec.dir), missingDir);
     const missingManifestPath = join(missingDir, "manifest.json");
     const missing = JSON.parse(readFileSync(missingManifestPath, "utf8")) as { files: Record<string, string> };
     delete missing.files["x86_64/proof-card.md"];

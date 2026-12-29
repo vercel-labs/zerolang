@@ -1,23 +1,24 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
-import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
+import { resolveBundleFileOnDisk, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
+import { readBundleContractJson } from "../src/catalog/validate.ts";
 import { parseCases } from "../src/catalog/cases.ts";
 import { planCase } from "../src/catalog/case-runner.ts";
 
 const rawRoot = process.argv[2] ?? "catalog/core";
-const root = existsSync(join(rawRoot, "x86_64")) && !existsSync(join(rawRoot, "manifest.json"))
-  ? join(rawRoot, "x86_64")
-  : rawRoot;
 let parsedTotal = 0;
 let planned = 0;
 let failed = 0;
-for (const item of readdirSync(root).sort()) {
-  const dir = join(root, item);
-  if (!statSync(dir).isDirectory()) continue;
-  if (!existsSync(join(dir, "manifest.json"))) continue;
-  const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+for (const item of readdirSync(rawRoot).sort()) {
+  const container = join(rawRoot, item);
+  if (!statSync(container).isDirectory()) continue;
+  const dir = existsSync(join(container, "x86_64", "code.hex")) || existsSync(join(container, "x86_64", "manifest.json"))
+    ? join(container, "x86_64")
+    : container;
+  if (!existsSync(join(dir, "manifest.json")) && resolveV3BundleContext(dir) === null) continue;
+  const contractRaw = readBundleContractJson(dir);
   if (!contractRaw.ok) {
     console.log(`${item}: contract JSON failed`);
     failed += 1;

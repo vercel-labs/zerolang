@@ -239,7 +239,7 @@ test("combining --scope and --compact emits compact scoped summaries on verify-l
   const ln = runCli([
     "lint",
     "--file",
-    "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex",
+    "catalog/core/strlen@0.0.0/x86_64/code.hex",
     "--scope",
     "lines:1..5",
     "--compact",
@@ -403,8 +403,8 @@ test("new, create, write, edit, test, and receipt --compact emit concise single-
 });
 
 test("lint --compact and lint-offsets --compact emit single-line JSON on pass and cap problems on failure", () => {
-  const fullLint = runCli(["lint", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex"]);
-  const compactLint = runCli(["lint", "--file", "catalog/core/x86_64/strlen@0.0.0/x86_64/code.hex", "--compact"]);
+  const fullLint = runCli(["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"]);
+  const compactLint = runCli(["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--compact"]);
   assert.equal(fullLint.status, 0);
   assert.equal(compactLint.status, 0);
   assert.equal(compactLint.stdout.trimEnd().includes("\n"), false);

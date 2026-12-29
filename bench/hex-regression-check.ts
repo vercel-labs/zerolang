@@ -35,6 +35,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import { discoverCatalogBundleDirs, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
@@ -56,15 +57,15 @@ const SUM_LEAF_BYTES: Buffer = Buffer.from(SUM_LEAF_X64.replace(/\s+/g, ""), "he
 
 /** Catalog bundles pinned as audited L2 exceptions in `test/safe-default-phase3-catalog.test.ts`. */
 const AUDITED_CATALOG_EXCEPTIONS: ReadonlySet<string> = new Set([
-  "core/x86_64/fmt_u64_hex@0.0.0",
-  "geom/x86_64/bvh_build_sah@0.0.1",
+  "core/fmt_u64_hex@0.0.0/x86_64",
+  "geom/bvh_build_sah@0.0.1/x86_64",
 ]);
 
 const MULTI_RANGE_CATALOG_BUNDLES: readonly string[] = [
-  "core/x86_64/memchr@0.0.0",
-  "core/x86_64/fnv1a_64@0.0.0",
-  "core/x86_64/adler32@0.0.0",
-  "core/x86_64/strlen@0.0.0",
+  "core/memchr@0.0.0/x86_64",
+  "core/fnv1a_64@0.0.0/x86_64",
+  "core/adler32@0.0.0/x86_64",
+  "core/strlen@0.0.0/x86_64",
 ];
 
 type SuiteMode = "default" | "full";
@@ -326,21 +327,48 @@ function setupMultiRangeElfProject(projectDir: string, env: NodeJS.ProcessEnv): 
   for (let i = 0; i < MULTI_RANGE_CATALOG_BUNDLES.length; i++) {
     const rel = MULTI_RANGE_CATALOG_BUNDLES[i] as string;
     const bundleDir = join(CATALOG_DIR, rel);
-    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
-      id: string;
-      version: string;
-      bundle_digest: string;
-      files: Record<string, string>;
-    };
-    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
-      verification_mode: string;
-      memory: { side_effect_class: string };
-    };
-    const hexRel = Object.keys(manifest.files).find((f) => f.endsWith(".hex"));
-    if (hexRel === undefined) {
-      throw new Error("missing .hex file in catalog bundle " + rel);
+    const v3Ctx = resolveV3BundleContext(bundleDir);
+    let id = "";
+    let version = "";
+    let bundleDigest = "";
+    let contract: { verification_mode: string; memory: { side_effect_class: string } };
+    let codePath = "";
+    if (v3Ctx !== null) {
+      const mRaw = JSON.parse(readFileSync(v3Ctx.manifestPath, "utf8")) as {
+        version: string;
+        arches: Record<string, {
+          id: string;
+          bundle_digest: string;
+          contract: { verification_mode: string; memory: { side_effect_class: string } };
+        }>;
+      };
+      const entry = mRaw.arches[v3Ctx.archKey]!;
+      id = entry.id;
+      version = mRaw.version;
+      bundleDigest = entry.bundle_digest;
+      contract = entry.contract;
+      codePath = join(bundleDir, "code.hex");
+    } else {
+      const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+        id: string;
+        version: string;
+        bundle_digest: string;
+        files: Record<string, string>;
+      };
+      id = manifest.id;
+      version = manifest.version;
+      bundleDigest = manifest.bundle_digest;
+      contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+        verification_mode: string;
+        memory: { side_effect_class: string };
+      };
+      const hexRel = Object.keys(manifest.files).find((f) => f.endsWith(".hex"));
+      if (hexRel === undefined) {
+        throw new Error("missing .hex file in catalog bundle " + rel);
+      }
+      codePath = join(bundleDir, hexRel);
     }
-    const code = parseSimpleHexBytes(readFileSync(join(bundleDir, hexRel), "utf8"));
+    const code = parseSimpleHexBytes(readFileSync(codePath, "utf8"));
     const off = 0x1900 + i * 256;
     app.fill(0xcc, off, off + 256);
     code.copy(app, off);
@@ -352,9 +380,9 @@ function setupMultiRangeElfProject(projectDir: string, env: NodeJS.ProcessEnv): 
       used_length: code.length,
       allowed_edges: [],
       catalog: {
-        id: manifest.id,
-        version: manifest.version,
-        bundle_digest: manifest.bundle_digest,
+        id,
+        version,
+        bundle_digest: bundleDigest,
       },
     });
     catalogRanges.push({
@@ -374,20 +402,7 @@ function setupMultiRangeElfProject(projectDir: string, env: NodeJS.ProcessEnv): 
 }
 
 function discoverPassingCatalogBundles(): string[] {
-  const all: string[] = [];
-  const walk = (dir: string): void => {
-    for (const ent of readdirSync(dir, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue;
-      const full = join(dir, ent.name);
-      if (existsSync(join(full, "manifest.json"))) {
-        all.push(full);
-      } else {
-        walk(full);
-      }
-    }
-  };
-  walk(CATALOG_DIR);
-  all.sort();
+  const all = discoverCatalogBundleDirs(CATALOG_DIR).map((b) => b.absDir).sort();
 
   const passing: string[] = [];
   const skipped = new Set<string>();
@@ -651,14 +666,24 @@ function main(): number {
           invocations: catalogBundles.map((dir) => {
             const args = ["catalog", "verify", "--dir", dir, "--json"];
             try {
-              const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as {
-                wasm_features?: string[];
-              };
-              if (Array.isArray(raw.wasm_features) && raw.wasm_features.length > 0) {
-                args.push("--wasm-features", raw.wasm_features.join(","));
+              const v3Ctx = resolveV3BundleContext(dir);
+              let wasmFeatures: string[] | undefined;
+              if (v3Ctx !== null) {
+                const m = JSON.parse(readFileSync(v3Ctx.manifestPath, "utf8")) as {
+                  arches: Record<string, { contract?: { wasm_features?: string[] } }>;
+                };
+                wasmFeatures = m.arches[v3Ctx.archKey]?.contract?.wasm_features;
+              } else {
+                const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as {
+                  wasm_features?: string[];
+                };
+                wasmFeatures = raw.wasm_features;
+              }
+              if (Array.isArray(wasmFeatures) && wasmFeatures.length > 0) {
+                args.push("--wasm-features", wasmFeatures.join(","));
               }
             } catch {
-              // Ignore bundles without readable contract.json
+              // Ignore bundles without readable contract
             }
             return args;
           }),

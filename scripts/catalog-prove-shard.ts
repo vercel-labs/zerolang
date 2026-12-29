@@ -17,7 +17,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MAX_JSON_CHARS, asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
-import { discoverCatalogBundleDirs, resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
+import { discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { isWasmTarget } from "../src/wasm/targets.ts";
@@ -93,6 +93,7 @@ function findProofHintsRel(bundleDir: string, target: string): string | null {
           ? "wasm32"
           : "x86_64";
   const candidates = [
+    "proof.json",
     join("proof", archDir, "proof.json"),
     join(archDir, "proof.json"),
   ];
@@ -130,21 +131,38 @@ export function discoverCatalogProofObligations(
     const bdir = item.absDir;
     const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
     if (resolvedSpec === null) continue;
-    let bdirReal: string;
+    const v3Ctx = resolveV3BundleContext(bdir);
+    let mRootReal: string;
+    const mPath = v3Ctx !== null ? v3Ctx.manifestPath : join(bdir, "manifest.json");
     try {
-      bdirReal = realpathSync(bdir);
+      mRootReal = realpathSync(v3Ctx !== null ? v3Ctx.bundleRoot : bdir);
     } catch (err) {
       throw new Error(`bundle ${item.relDir} failed validation: ${(err as Error).message}`);
     }
-    const mLoaded = readContainedRegularFile(bdirReal, join(bdir, "manifest.json"), MAX_JSON_CHARS);
+    const mLoaded = readContainedRegularFile(mRootReal, mPath, MAX_JSON_CHARS);
     if (!mLoaded.ok) {
       throw new Error(`bundle ${item.relDir} failed validation: manifest.json: ${mLoaded.message}`);
     }
     const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    let cObj: ReturnType<typeof asObj> = null;
     if (mParsed.ok) {
       const mObj = asObj(mParsed.value);
-      const filesObj = mObj !== null ? asObj(objGet(mObj, "files")) : null;
-      if (filesObj !== null && filesObj.keys.indexOf("spec.json") < 0) continue;
+      if (v3Ctx !== null && mObj !== null) {
+        const arches = asObj(objGet(mObj, "arches"));
+        const archEntry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+        const filesObj = archEntry !== null ? asObj(objGet(archEntry, "files")) : null;
+        if (
+          filesObj !== null &&
+          filesObj.keys.indexOf("spec.json") < 0 &&
+          filesObj.keys.indexOf(`${v3Ctx.archKey}/spec.json`) < 0
+        ) {
+          continue;
+        }
+        cObj = archEntry !== null ? asObj(objGet(archEntry, "contract")) : null;
+      } else {
+        const filesObj = mObj !== null ? asObj(objGet(mObj, "files")) : null;
+        if (filesObj !== null && filesObj.keys.indexOf("spec.json") < 0) continue;
+      }
     }
 
     const sealed = validateBundleDir(bdir);
@@ -152,18 +170,20 @@ export function discoverCatalogProofObligations(
       throw new Error(`bundle ${item.relDir} failed validation: ${sealed.errors.map((e) => e.message).join("; ")}`);
     }
 
-    const contractPath = join(bdir, "contract.json");
-    const cLoaded = readContainedRegularFile(bdirReal, contractPath, MAX_JSON_CHARS);
-    if (!cLoaded.ok) {
-      throw new Error(`bundle ${item.relDir} has unreadable contract.json: ${cLoaded.message}`);
+    if (v3Ctx === null) {
+      const contractPath = join(bdir, "contract.json");
+      const cLoaded = readContainedRegularFile(mRootReal, contractPath, MAX_JSON_CHARS);
+      if (!cLoaded.ok) {
+        throw new Error(`bundle ${item.relDir} has unreadable contract.json: ${cLoaded.message}`);
+      }
+      const parsed = parseJson(cLoaded.data.toString("utf8"));
+      if (!parsed.ok) {
+        throw new Error(`bundle ${item.relDir} has unreadable contract.json`);
+      }
+      cObj = asObj(parsed.value);
     }
-    const parsed = parseJson(cLoaded.data.toString("utf8"));
-    if (!parsed.ok) {
-      throw new Error(`bundle ${item.relDir} has unreadable contract.json`);
-    }
-    const cObj = asObj(parsed.value);
     if (cObj === null) {
-      throw new Error(`bundle ${item.relDir} contract.json is not a JSON object`);
+      throw new Error(`bundle ${item.relDir} contract is not a JSON object`);
     }
     const bundleId = asString(objGet(cObj, "id")) ?? `${domain}/${entry.slice(0, atIdx)}`;
     const version = asString(objGet(cObj, "version")) ?? entry.slice(atIdx + 1);
@@ -219,7 +239,7 @@ export function discoverCatalogProofObligations(
       profile,
       codeHexRel,
       specRel,
-      contractRel: "contract.json",
+      contractRel: v3Ctx !== null ? "." : "contract.json",
       hintsRel: findProofHintsRel(bdir, target),
       wasmExport,
       extraProveArgs,

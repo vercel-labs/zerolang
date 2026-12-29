@@ -471,7 +471,7 @@ export async function runShowcase(options: ShowcaseOptions = {}): Promise<Showca
   let catalogTotalBytes = 0;
   const catalogInsts: Record<string, WasmInstanceLike> = {};
   for (const id of CATALOG_IDS) {
-    const dir = join(REPO_ROOT, `catalog/wasm/wasm32/${id}@0.0.0`);
+    const dir = join(REPO_ROOT, `catalog/wasm/${id}@0.0.0/wasm32`);
     const v = validateBundleDir(dir);
     if (!v.ok) {
       throw new Error(`catalog bundle wasm/${id}@0.0.0 failed validation: ${v.message}`);

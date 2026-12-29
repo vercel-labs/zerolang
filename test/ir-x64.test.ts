@@ -310,7 +310,7 @@ test("step2 concrete IR evaluator: sub-register writes, high8, 64-bit imm, flags
 test("step2 concrete IR evaluator executes real exact-tier catalog bundles and refuses SSE havoc bundles", () => {
   // (1) Execute `core/fmt_u64_dec@0.0.0` on 12345678901234567890 (0xab54a98ceb1f0ad2)!
   {
-    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/core/x86_64/fmt_u64_dec@0.0.0/x86_64/code.hex"), "utf8"));
+    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/core/fmt_u64_dec@0.0.0/x86_64/code.hex"), "utf8"));
     assert.equal(parsed.ok, true);
     const dec = decodeLeaf(parsed.bytes);
     assert.equal(dec.ok, true);
@@ -333,7 +333,7 @@ test("step2 concrete IR evaluator executes real exact-tier catalog bundles and r
 
   // (2) Execute `core/fmt_i64_dec@0.0.0` on INT64_MIN (-9223372036854775808 = 0x8000000000000000)!
   {
-    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/core/x86_64/fmt_i64_dec@0.0.0/x86_64/code.hex"), "utf8"));
+    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/core/fmt_i64_dec@0.0.0/x86_64/code.hex"), "utf8"));
     assert.equal(parsed.ok, true);
     const dec = decodeLeaf(parsed.bytes);
     assert.equal(dec.ok, true);
@@ -355,7 +355,7 @@ test("step2 concrete IR evaluator executes real exact-tier catalog bundles and r
 
   // (3) Execute `arena/alloc@0.0.0`: aligns cursor up to 16, updates arena.cur, returns aligned ptr.
   {
-    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/arena/x86_64/alloc@0.0.0/x86_64/code.hex"), "utf8"));
+    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/arena/alloc@0.0.0/x86_64/code.hex"), "utf8"));
     assert.equal(parsed.ok, true);
     const dec = decodeLeaf(parsed.bytes);
     assert.equal(dec.ok, true);
@@ -382,7 +382,7 @@ test("step2 concrete IR evaluator executes real exact-tier catalog bundles and r
 
   // (4) Concrete IR evaluator refuses SSE float catalog bundle (`geom/ray_aabb@0.0.0`) fail-closed!
   {
-    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/geom/x86_64/ray_aabb@0.0.0/x86_64/code.hex"), "utf8"));
+    const parsed = parseHexInput(readFileSync(join(ROOT, "catalog/geom/ray_aabb@0.0.0/x86_64/code.hex"), "utf8"));
     assert.equal(parsed.ok, true);
     const dec = decodeLeaf(parsed.bytes);
     assert.equal(dec.ok, true);

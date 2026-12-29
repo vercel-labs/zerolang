@@ -8,14 +8,14 @@ import { runPublicCases } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const W4_BUNDLES = [
-  { id: "codec/hex_is_valid", dir: "catalog/codec/x86_64/hex_is_valid@0.0.0", hex: "src/x86_64/hex_is_valid.hex", bytes: 52 },
-  { id: "codec/url_percent_valid", dir: "catalog/codec/x86_64/url_percent_valid@0.0.0", hex: "src/x86_64/url_percent_valid.hex", bytes: 93 },
-  { id: "codec/b64_is_valid", dir: "catalog/codec/x86_64/b64_is_valid@0.0.0", hex: "src/x86_64/b64_is_valid.hex", bytes: 97 },
-  { id: "codec/csv_next_field_len", dir: "catalog/codec/x86_64/csv_next_field_len@0.0.0", hex: "src/x86_64/csv_next_field_len.hex", bytes: 171 },
+  { id: "codec/hex_is_valid", dir: "catalog/codec/hex_is_valid@0.0.0/x86_64", hex: "src/x86_64/hex_is_valid.hex", bytes: 52 },
+  { id: "codec/url_percent_valid", dir: "catalog/codec/url_percent_valid@0.0.0/x86_64", hex: "src/x86_64/url_percent_valid.hex", bytes: 93 },
+  { id: "codec/b64_is_valid", dir: "catalog/codec/b64_is_valid@0.0.0/x86_64", hex: "src/x86_64/b64_is_valid.hex", bytes: 97 },
+  { id: "codec/csv_next_field_len", dir: "catalog/codec/csv_next_field_len@0.0.0/x86_64", hex: "src/x86_64/csv_next_field_len.hex", bytes: 171 },
 ] as const;
 
 test("Phase 1 W4: all 4 catalog/codec bundles validate, verify statically, pass fmt/lint, and fail closed on tamper", () => {
@@ -44,8 +44,8 @@ test("Phase 1 W4: all 4 catalog/codec bundles validate, verify statically, pass 
   const tmp = mkdtempSync(join(tmpdir(), "zl-w4-tamper-"));
   try {
     const copyDir = join(tmp, "b64_is_valid@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/codec/x86_64/b64_is_valid@0.0.0"), copyDir);
-    const hexPath = join(copyDir, "src/x86_64/b64_is_valid.hex");
+    copyCatalogBundle(join(ROOT, "catalog/codec/b64_is_valid@0.0.0/x86_64"), copyDir);
+    const hexPath = join(copyDir, "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -58,7 +58,7 @@ test("Phase 1 W4: all 4 catalog/codec bundles validate, verify statically, pass 
 test("Phase 1 W4: all 4 catalog/codec bundles execute their v2 public cases natively", () => {
   for (const b of W4_BUNDLES) {
     const absDir = join(ROOT, b.dir);
-    const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
+    const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);

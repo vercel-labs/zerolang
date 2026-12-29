@@ -32,30 +32,28 @@ inspect a result. See [core and arena routines](/docs/catalog/core-and-arena) an
 
 ## Bundle layout and SHA-256 sealing
 
-Catalog areas live one folder per area under `catalog/<area>/`. Files that are byte-identical
-across architectures (`tests/public.json`, `intent.md`, `spec.json`) live at
-`catalog/<area>/<name>@<version>/`, while per-architecture bundles live under
-`catalog/<area>/<arch>/<name>@<version>/` (`x86_64`, `arm64`, `wasm32`, `wasm64`). Top-level
-`-arm64` and `-wasm` folders are forbidden; existing bundle IDs (`<area>/<name>`,
-`<area>-arm64/<name>`, `<area>-wasm/<name>`) resolve automatically. Every bundle seals its files
-by SHA-256 in `manifest.json` (`code.hex` is the catalog source; no `code.bin` artifact is stored):
+Catalog areas live one folder per area under `catalog/<area>/`, with each routine at
+`catalog/<area>/<name>@<version>/`. Each bundle has ONE root `manifest.json`
+(`zerolang-manifest-v3`) with an `arches.<arch>` section holding each architecture's full
+contract, file SHA-256 digests, `bundle_digest`, and `tests_digest`. Shared files (`intent.md`,
+`spec.json`, `tests/public.json`) sit at the bundle root, and per-architecture folders
+(`x86_64/`, `arm64/`, `wasm32/`, `wasm64/`) hold only flat per-arch files (`code.hex`, optional
+`rodata.hex`, optional `proof.json`, and optional `tests/public.json` override). Top-level
+`-arm64`/`-wasm` folders, direct `catalog/<area>/<arch>/` folders, and `aarch64` folder names are
+forbidden; existing bundle IDs (`<area>/<name>`, `<area>-arm64/<name>`, `<area>-wasm/<name>`)
+resolve automatically (`code.hex` is the catalog source; no `code.bin` artifact is stored):
 
 ```text
-catalog/<area>/
-  <name>@<version>/              optional shared files when byte-identical across arches
-    tests/public.json            literal test cases
-    intent.md                    arch-neutral intent (when identical across arches)
-    spec.json                    portable functional spec (when identical across arches)
-  <arch>/<name>@<version>/       x86_64, arm64, wasm32, or wasm64
-    intent.md                    behavior, non-goals, limits, ambiguity rulings (when per-arch)
-    tests/public.json            per-arch override (when test schema/cases differ)
-    contract.json                verifier ABI, memory, side-effect, and termination summary
-    manifest.json                per-file SHA-256 digests and overall bundle_digest
-    <isa>/                       x86_64, aarch64, wasm32, or wasm64
-      code.hex                   instruction-framed machine-code hex source
-      rodata.hex                 optional read-only constant bytes in hex
-      convention.md              registers, clobbers, stack bytes, bounds, side-effect class
-      proof-card.md              correctness, size, latency, and throughput records
+catalog/<area>/<name>@<version>/
+  manifest.json                  ONE root manifest (zerolang-manifest-v3) with per-arch contracts & seals
+  intent.md                      shared prose intent
+  spec.json                      optional shared portable functional spec
+  tests/public.json              shared literal test cases
+  <arch>/                        x86_64, arm64, wasm32, or wasm64 (flat per-arch files only)
+    code.hex                     instruction-framed machine-code hex source
+    rodata.hex                   optional read-only constant bytes in hex
+    proof.json                   optional per-architecture proof hints
+    tests/public.json            optional per-arch override (when test schema differs, e.g. wasm32)
 ```
 
 For `zerolang-manifest-v2` catalog items and whole programs (`kind`: `routine`, `set`, `data`, or

@@ -44,7 +44,7 @@ test("all 10 utf8, ascii_is_printable, hex_decode, and leb128_decode_u64 bundles
 });
 
 test("calling codec/hex_decode enforces 2*out_len readable src and disjoint writable dst (short src fails closed)", () => {
-  const loaded = readBundle(join("catalog", "codec/x86_64/hex_decode@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/hex_decode@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov edx, 4; call codec/hex_decode@0x401100; ret`

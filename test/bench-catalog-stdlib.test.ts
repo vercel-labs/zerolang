@@ -23,7 +23,7 @@ import {
   type GateConfig,
   type TaskRole,
 } from "../bench/catalog-stdlib/scoring.ts";
-import { ROOT, cli, readHexFile, runCli } from "./harness.ts";
+import { ROOT, cli, readHexFile, runCli, readCatalogManifestEntry } from "./harness.ts";
 
 const BENCH_DIR = join(ROOT, "bench", "catalog-stdlib");
 const RUNNER = join(BENCH_DIR, "runner.ts");
@@ -628,9 +628,7 @@ test("Phase 0 harness: execution trace distinguishes dead-linked vs executed cat
   // Verify project.json placed-range attribution against real sealed catalog bundle digest (positive + tampered negative).
   const tmp = mkdtempSync(join(tmpdir(), "zl-p0-proj-"));
   try {
-    const realManifest = JSON.parse(
-      readFileSync(join(ROOT, "catalog", "core", "x86_64", "find_byte@0.0.0", "manifest.json"), "utf8"),
-    ) as { bundle_digest: string };
+    const realManifest = readCatalogManifestEntry(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64")) as { bundle_digest: string };
     const goodProj = join(tmp, "good");
     mkdirSync(goodProj, { recursive: true });
     writeFileSync(

@@ -9,14 +9,14 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const PATH_BUNDLES = [
-  { id: "path/basename_off", dir: "catalog/path/x86_64/basename_off@0.0.0", hex: "src/x86_64/basename_off.hex", bytes: 46 },
-  { id: "path/dirname_len", dir: "catalog/path/x86_64/dirname_len@0.0.0", hex: "src/x86_64/dirname_len.hex", bytes: 89 },
-  { id: "path/ext_off", dir: "catalog/path/x86_64/ext_off@0.0.0", hex: "src/x86_64/ext_off.hex", bytes: 58 },
-  { id: "path/has_dotdot", dir: "catalog/path/x86_64/has_dotdot@0.0.0", hex: "src/x86_64/has_dotdot.hex", bytes: 73 },
+  { id: "path/basename_off", dir: "catalog/path/basename_off@0.0.0/x86_64", hex: "src/x86_64/basename_off.hex", bytes: 46 },
+  { id: "path/dirname_len", dir: "catalog/path/dirname_len@0.0.0/x86_64", hex: "src/x86_64/dirname_len.hex", bytes: 89 },
+  { id: "path/ext_off", dir: "catalog/path/ext_off@0.0.0/x86_64", hex: "src/x86_64/ext_off.hex", bytes: 58 },
+  { id: "path/has_dotdot", dir: "catalog/path/has_dotdot@0.0.0/x86_64", hex: "src/x86_64/has_dotdot.hex", bytes: 73 },
 ] as const;
 
 function refBasenameOff(s: string): bigint {
@@ -84,8 +84,8 @@ test("Phase 1 W1: all 4 catalog/path bundles validate, verify statically, pass f
   const tmp = mkdtempSync(join(tmpdir(), "zl-path-tamper-"));
   try {
     const copyDir = join(tmp, "has_dotdot@0.0.0");
-    copyCatalogBundle(join(ROOT, "catalog/path/x86_64/has_dotdot@0.0.0"), copyDir);
-    const hexPath = join(copyDir, "src/x86_64/has_dotdot.hex");
+    copyCatalogBundle(join(ROOT, "catalog/path/has_dotdot@0.0.0/x86_64"), copyDir);
+    const hexPath = join(copyDir, "code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -111,7 +111,7 @@ test("Phase 1 W1: all 4 catalog/path bundles execute their v2 public cases and m
 
   for (const b of PATH_BUNDLES) {
     const absDir = join(ROOT, b.dir);
-    const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
+    const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);

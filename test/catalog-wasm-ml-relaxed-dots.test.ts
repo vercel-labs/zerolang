@@ -13,7 +13,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = { exports: Record<string, unknown> };
 type WasmApi = {
@@ -23,10 +23,10 @@ type WasmApi = {
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
 const RELAXED: WasmFeatureSet = { tailCall: false, relaxedSimd: true, wideArithmetic: false };
-const Q4_RELAXED_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_0_q8_0_relaxed@0.0.0");
-const Q4K_RELAXED_DIR = join(ROOT, "catalog/wasm/wasm32/dot_q4_k_q8_k_relaxed@0.0.0");
-const Q4_FIXED_HEX = join(ROOT, "catalog/wasm/wasm32/dot_q4_0_q8_0@0.0.0/src/wasm32/dot_q4_0_q8_0.hex");
-const Q4K_FIXED_HEX = join(ROOT, "catalog/wasm/wasm32/dot_q4_k_q8_k@0.0.0/src/wasm32/dot_q4_k_q8_k.hex");
+const Q4_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_0_q8_0_relaxed@0.0.0/wasm32");
+const Q4K_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_k_q8_k_relaxed@0.0.0/wasm32");
+const Q4_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_0_q8_0@0.0.0/wasm32/code.hex");
+const Q4K_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_k_q8_k@0.0.0/wasm32/code.hex");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -103,7 +103,7 @@ test("dot_q4_0_q8_0_relaxed and dot_q4_k_q8_k_relaxed validate, refuse default v
   const tmp = mkdtempSync(join(tmpdir(), "zl-ml-rel-dot-"));
   try {
     const copy = join(tmp, "dot_q4_0_q8_0_relaxed@0.0.0");
-    cpSync(Q4_RELAXED_DIR, copy, { recursive: true });
+    copyCatalogBundle(Q4_RELAXED_DIR, copy);
     const hPath = join(copy, "src/wasm32/dot_q4_0_q8_0_relaxed.hex");
     const mutated = readFileSync(hPath, "utf8").replace("41 00 0b", "41 01 0b");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));
