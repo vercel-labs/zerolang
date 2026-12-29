@@ -1,0 +1,53 @@
+0000: 02 60 40 39 ; ldrb w2, [x0, #24]
+0004: 43 00 01 0b ; add w3, w2, w1
+0008: 44 00 01 4b ; sub w4, w2, w1
+000c: 65 80 80 d2 ; movz x5, #0x0403
+0010: 85 81 a2 f2 ; movk x5, #0x140c, lsl #16
+0014: 65 43 c4 f2 ; movk x5, #0x221b, lsl #32
+0018: 05 c5 e5 f2 ; movk x5, #0x2e28, lsl #48
+001c: a6 85 85 d2 ; movz x6, #0x2c2d
+0020: 86 84 a3 f2 ; movk x6, #0x1c24, lsl #16
+0024: a6 c2 c1 f2 ; movk x6, #0x0e15, lsl #32
+0028: 06 41 e0 f2 ; movk x6, #0x0208, lsl #48
+002c: 07 00 80 d2 ; movz x7, #0 (k)
+0030: 08 00 80 52 ; movz w8, #0 (bright)
+0034: 09 00 80 52 ; movz w9, #0 (dark)
+0038: ff 64 00 f1 ; loop: cmp x7, #25
+003c: 02 04 00 54 ; b.hs ret0
+0040: ea 0c 40 92 ; and x10, x7, #15
+0044: 5f 21 00 f1 ; cmp x10, #8
+0048: 82 00 00 54 ; b.hs hi_half
+004c: 4b f1 7d d3 ; lsl x11, x10, #3
+0050: ab 24 cb 9a ; lsrv x11, x5, x11
+0054: 04 00 00 14 ; b mask_off
+0058: 4a 21 00 d1 ; hi_half: sub x10, x10, #8
+005c: 4b f1 7d d3 ; lsl x11, x10, #3
+0060: cb 24 cb 9a ; lsrv x11, x6, x11
+0064: 6b 15 40 92 ; mask_off: and x11, x11, #0x3f
+0068: 7f c5 00 f1 ; cmp x11, #49
+006c: 82 02 00 54 ; b.hs ret0
+0070: 0c 68 6b 38 ; ldrb w12, [x0, x11]
+0074: 9f 01 03 6b ; cmp w12, w3
+0078: cd 00 00 54 ; b.le chk_dark
+007c: 08 05 00 11 ; add w8, w8, #1
+0080: 09 00 80 52 ; movz w9, #0
+0084: 1f 25 00 71 ; cmp w8, #9
+0088: e2 01 00 54 ; b.hs ret1
+008c: 0a 00 00 14 ; b next
+0090: 9f 01 04 6b ; chk_dark: cmp w12, w4
+0094: ca 00 00 54 ; b.ge reset_runs
+0098: 29 05 00 11 ; add w9, w9, #1
+009c: 08 00 80 52 ; movz w8, #0
+00a0: 3f 25 00 71 ; cmp w9, #9
+00a4: 42 01 00 54 ; b.hs ret2
+00a8: 03 00 00 14 ; b next
+00ac: 08 00 80 52 ; reset_runs: movz w8, #0
+00b0: 09 00 80 52 ; movz w9, #0
+00b4: e7 04 00 91 ; next: add x7, x7, #1
+00b8: e0 ff ff 17 ; b loop
+00bc: 00 00 80 d2 ; ret0: movz x0, #0
+00c0: c0 03 5f d6 ; ret
+00c4: 20 00 80 d2 ; ret1: movz x0, #1
+00c8: c0 03 5f d6 ; ret
+00cc: 40 00 80 d2 ; ret2: movz x0, #2
+00d0: c0 03 5f d6 ; ret

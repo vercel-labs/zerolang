@@ -1,0 +1,52 @@
+0000: 5f 04 00 f1 ; cmp x2, #1
+0004: 28 06 00 54 ; b.hi fail
+0008: 3f 60 00 f1 ; cmp x1, #24
+000c: 60 01 00 54 ; b.eq fps_ok
+0010: 3f 64 00 f1 ; cmp x1, #25
+0014: 20 01 00 54 ; b.eq fps_ok
+0018: 3f 78 00 f1 ; cmp x1, #30
+001c: e0 00 00 54 ; b.eq fps_ok
+0020: 3f c0 00 f1 ; cmp x1, #48
+0024: a0 00 00 54 ; b.eq fps_ok
+0028: 3f c8 00 f1 ; cmp x1, #50
+002c: 60 00 00 54 ; b.eq fps_ok
+0030: 3f f0 00 f1 ; cmp x1, #60
+0034: a1 04 00 54 ; b.ne fail
+0038: 03 7c 18 53 ; fps_ok: ubfx w3, w0, #24, #8 (hh)
+003c: 7f 60 00 f1 ; cmp x3, #24
+0040: 42 04 00 54 ; b.hs fail
+0044: 04 5c 10 53 ; ubfx w4, w0, #16, #8 (mm)
+0048: 9f f0 00 f1 ; cmp x4, #60
+004c: e2 03 00 54 ; b.hs fail
+0050: 05 3c 08 53 ; ubfx w5, w0, #8, #8 (ss)
+0054: bf f0 00 f1 ; cmp x5, #60
+0058: 82 03 00 54 ; b.hs fail
+005c: 06 1c 00 12 ; and w6, w0, #0xff (ff)
+0060: df 00 01 eb ; cmp x6, x1
+0064: 22 03 00 54 ; b.hs fail
+0068: 87 07 80 d2 ; movz x7, #60
+006c: 68 10 07 9b ; madd x8, x3, x7, x4 (total_min)
+0070: 09 15 07 9b ; madd x9, x8, x7, x5 (total_sec)
+0074: 29 19 01 9b ; madd x9, x9, x1, x6 (ndf_frames)
+0078: 42 02 00 b4 ; cbz x2, ret_ok
+007c: 3f 78 00 f1 ; cmp x1, #30
+0080: a0 00 00 54 ; b.eq df30
+0084: 3f f0 00 f1 ; cmp x1, #60
+0088: 01 02 00 54 ; b.ne fail
+008c: 8a 00 80 d2 ; movz x10, #4 (drop = 4)
+0090: 02 00 00 14 ; b df_chk
+0094: 4a 00 80 d2 ; df30: movz x10, #2 (drop = 2)
+0098: 4b 01 80 d2 ; df_chk: movz x11, #10
+009c: c5 00 00 b5 ; cbnz x5, df_sub
+00a0: df 00 0a eb ; cmp x6, x10
+00a4: 82 00 00 54 ; b.hs df_sub
+00a8: 8c 08 cb 9a ; udiv x12, x4, x11
+00ac: 8c 91 0b 9b ; msub x12, x12, x11, x4 (mm % 10)
+00b0: cc 00 00 b5 ; cbnz x12, fail
+00b4: 0c 09 cb 9a ; df_sub: udiv x12, x8, x11 (tm / 10)
+00b8: 0c 01 0c cb ; sub x12, x8, x12
+00bc: 89 a5 0a 9b ; msub x9, x12, x10, x9
+00c0: e0 03 09 aa ; ret_ok: mov x0, x9
+00c4: c0 03 5f d6 ; ret
+00c8: 00 00 80 92 ; fail: movn x0, #0
+00cc: c0 03 5f d6 ; ret

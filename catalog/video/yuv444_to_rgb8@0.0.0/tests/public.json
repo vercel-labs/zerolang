@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bt601_four_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "108080eb80803f66f0ad2a1a"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "npixels": 4,
+        "std": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000ffffffe9000214ff09" }
+    },
+    {
+      "name": "bt709_four_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "108080eb80803f66f0ad2a1a"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "npixels": 4,
+        "std": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000ffffffff010000ff01" }
+    },
+    {
+      "name": "bt2020_four_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "108080eb80803f66f0ad2a1a"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "npixels": 4,
+        "std": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000fffffff300000cff00" }
+    },
+    {
+      "name": "invalid_std_3",
+      "buffers": { "dst": "000000", "src": "108080" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 3 },
+        "src": { "buffer": "src", "offset": 0, "len": 3 },
+        "npixels": 1,
+        "std": 3
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "npixels": 0,
+        "std": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}
