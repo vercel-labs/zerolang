@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rice_param2_four_residuals",
+      "mem_writes": [{ "offset": 16, "hex": "9728" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:0", "i32:2", "i32:4", "i32:64"], "expected": "i32:13" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000000ffffffff01000000fdffffff" }]
+    },
+    {
+      "name": "rice_param0_three_residuals",
+      "mem_writes": [{ "offset": 16, "hex": "91" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:0", "i32:0", "i32:3", "i32:64"], "expected": "i32:8" }],
+      "mem_checks": [{ "offset": 64, "hex": "0000000001000000feffffff" }]
+    },
+    {
+      "name": "runaway_zeros_fail_closed",
+      "mem_writes": [{ "offset": 16, "hex": "00000000ff" }],
+      "steps": [{ "args": ["i32:16", "i32:5", "i32:0", "i32:0", "i32:1", "i32:64"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "truncated_stream_fail_closed",
+      "mem_writes": [{ "offset": 16, "hex": "97" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:0", "i32:2", "i32:4", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

@@ -117,8 +117,8 @@ or `bitwuzla` on `PATH`:
 module:
 
 ```sh
-zero --experimental=prove spec-check --spec add.spec.json --target wasm32
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json
+zero spec-check --spec add.spec.json --target wasm32
+zero prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json
 ```
 
 `spec-check` reports two parameters, one return, no precondition, and two postconditions. `prove`
@@ -145,7 +145,7 @@ zero validate-wasm --wasm or.wasm --target wasm32-core
 zero verify-wasm-leaf --wasm or.wasm --target wasm32-core
 zero trace --wasm or.wasm --invoke add --arg i32:2 --arg i32:40
 zero trace --wasm or.wasm --invoke add --arg i32:1 --arg i32:1
-zero --experimental=prove prove --target wasm32 --wasm or.wasm --func add --spec add.spec.json
+zero prove --target wasm32 --wasm or.wasm --func add --spec add.spec.json
 ```
 
 `trace` returns 42 for 2 and 40, whose bits do not overlap, and 1 for 1 and 1, where the sum is 2.
@@ -184,7 +184,7 @@ and the spec below. `wasm64-core` and `wasm64-browser` use 64-bit linear memory 
 ```
 
 Pass `--target wasm64-core` (or a `wasm64` profile) to hex tools, `validate-wasm`, and
-`verify-wasm-leaf`, and `--target wasm64` to `--experimental=prove`:
+`verify-wasm-leaf`, and `--target wasm64` to `zero prove`:
 
 ```sh
 zero fmt --target wasm64-core --file add64.hex --check
@@ -193,7 +193,7 @@ zero pack --file add64.hex --out add64.wasm
 zero validate-wasm --wasm add64.wasm --target wasm64-core
 zero verify-wasm-leaf --wasm add64.wasm --target wasm64-core
 zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40
-zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json
+zero prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json
 ```
 
 `zero pack` writes 47 bytes with SHA-256
@@ -228,7 +228,7 @@ bounds without assuming leaf ABI preconditions (`assumptions.entryAbiGranted: fa
 `zero validate-wasm --wasm atomic_inc.wasm` refuses `0x03` with `wasm-invalid-limits`.
 
 > **Scope for `prove` and `--mode side-channel`:** By default (`--concurrency-model
-> single-thread-atomics`), `zero --experimental=prove prove` on `--target wasm32-threads` and
+> single-thread-atomics`), `zero prove` on `--target wasm32-threads` and
 > `--target wasm64-threads` verifies **unshared linear-memory modules only** and refuses
 > shared-memory modules (`prove-shared-memory-unsupported`). Opt-in `--concurrency-model
 > interference-havoc` proves **shared-memory trap-safety only** (no memory-reading spec clauses,
@@ -306,7 +306,7 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, `index`, `search`, `slice`, and `--scope` read and check a WebAssembly hex source when `--target` names a
   `wasm32-*`, `wasm64-*`, `wasm32-threads`, `wasm64-threads`, or `wasm{32,64}-{core,browser}-threads`
   target (scoped `verify-wasm-leaf` stays refused on threads targets).
-- Opt-in `--experimental=prove prove` supports `--target wasm32`, `--target wasm64`,
+- `zero prove` supports `--target wasm32`, `--target wasm64`,
   `--target wasm32-threads`, and `--target wasm64-threads` ([Proving routines](/docs/prove)).
   `wasm*-threads` proving and constant-time checks (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`)
   cover unshared linear memory only and unconditionally refuse shared-memory modules.

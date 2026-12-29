@@ -9,11 +9,13 @@ related:
   - /docs/reference/failure-codes
 ---
 
-`zero lsp [--target <target>]` serves one hex document at a time over stdio, as a JSON-RPC 2.0
-server. `--target` defaults to `linux-x86_64` and also accepts `linux-aarch64`. It reads the bytes
-an open document holds and the annotations it writes, and it answers with the same analyses the
-command line runs. It writes no file, changes no byte, and keeps no state beyond the documents that
-are open.
+`zero lsp [--target <target>] [--with-proofs [--cache-dir <dir>] [--timeout-ms <ms>]]` serves one
+hex document at a time over stdio, as a JSON-RPC 2.0 server. `--target` defaults to `linux-x86_64`
+and also accepts `linux-aarch64`, `wasm32`, and `wasm64`. Without `--with-proofs`, the server stays
+strictly buffer-only and never reads companion proof files from disk. With `--with-proofs`, it adds
+read-only proof hover, save-time proof diagnostics, and the `zero.proveRange` command without
+writing files or touching cache mtimes. It writes no file, changes no byte, and keeps no state
+beyond the documents that are open.
 
 | Method | Kind | Answer |
 | --- | --- | --- |

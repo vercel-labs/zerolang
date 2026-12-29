@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vorbis_44100_stereo_256_2048",
+      "buffers": {
+        "buf": "01766f72626973000000000244ac0000000000000071020000000000b801",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 30 },
+        "len": 30,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "0200000044ac000000710200000100000008000000000000" }
+    },
+    {
+      "name": "bad_bs0_gt_bs1",
+      "buffers": {
+        "buf": "01766f72626973000000000244ac00000000000000710200000000008b01",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 30 },
+        "len": 30,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_framing_bit",
+      "buffers": {
+        "buf": "01766f72626973000000000244ac0000000000000071020000000000b800",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 30 },
+        "len": 30,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_29",
+      "buffers": {
+        "buf": "01766f72626973000000000244ac0000000000000071020000000000b8",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 29 },
+        "len": 29,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "note_on_explicit",
+      "mem_writes": [{ "offset": 16, "hex": "00903c64" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:0", "i32:0", "i32:64"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000000900000003c000000640000000000000000000000" }]
+    },
+    {
+      "name": "note_on_running_status_vlq128",
+      "mem_writes": [{ "offset": 16, "hex": "8100407f" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:0", "i32:144", "i32:64"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 64, "hex": "8000000090000000400000007f0000000000000000000000" }]
+    },
+    {
+      "name": "meta_set_tempo",
+      "mem_writes": [{ "offset": 16, "hex": "00ff510307a120" }],
+      "steps": [{ "args": ["i32:16", "i32:7", "i32:0", "i32:0", "i32:64"], "expected": "i32:7" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000000ff00000051000000000000000400000003000000" }]
+    },
+    {
+      "name": "truncated_meta_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "00ff510307a1" }, { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:0", "i32:0", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}

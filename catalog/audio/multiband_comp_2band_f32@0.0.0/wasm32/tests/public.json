@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "two_band_compress",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcc4c3f666666bf3333333f0000003f9a9919bf9a99993e"
+        },
+        {
+          "offset": 64,
+          "hex": "0000803e9a99993e0000803ecdcc4c3ecdcc4c3e0000003f0000003ecdcc8c3f"
+        },
+        {
+          "offset": 128,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "5839343f88aa05bff6f0df3ee6d3c83eb8ca9ebe5f48583e"
+        },
+        {
+          "offset": 128,
+          "hex": "cccca93dfff7093e0060073f"
+        }
+      ]
+    }
+  ]
+}

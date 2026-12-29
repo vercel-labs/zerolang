@@ -1,0 +1,76 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_count",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000003f"
+        },
+        {
+          "offset": 64,
+          "hex": "000080400000803e0000403f6666663f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0000003f"
+        }
+      ]
+    },
+    {
+      "name": "asymmetric_overdrive",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000080bf000000bf000000000000803e0000403f0000c03f"
+        },
+        {
+          "offset": 64,
+          "hex": "000080400000803e0000403f6666663f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "bf9464bfd9522dbf0000000016ae973efbc70c3f36ce483f"
+        }
+      ]
+    },
+    {
+      "name": "rejects_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:65532",
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

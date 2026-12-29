@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "gate_four_bins",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcc4c3ecdcccc3d000000400000803f0000003f000000bfcdcc4c3dcdcc4c3d"
+        },
+        {
+          "offset": 64,
+          "hex": "0000003f0000003fcdcccc3e00000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000040cdcccc3d0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0bd7a33c0bd7233c000000400000803f0000a03e0000a0becdcc4c3dcdcc4c3d"
+        }
+      ]
+    }
+  ]
+}

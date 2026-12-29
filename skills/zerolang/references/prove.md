@@ -1,26 +1,29 @@
-# Proving routines (`--experimental=prove`)
+# Proving routines (`zero prove`)
 
-Enable via `--experimental=prove` or `ZERO_EXPERIMENTAL=prove` (`=` required). Experimental commands may change or be removed without a major release.
+Proof commands are on the main CLI (`prove`, `prove-all`, `spec-check`, `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`, `coverage --with-proofs`, `lsp --with-proofs`). Default `zero lsp` stays buffer-only without `--with-proofs`. `--experimental=prove` is accepted as a deprecated no-op for one release, and `--smt-only` is deprecated (produces unsealed receipts).
 
 ```sh
-zero --experimental=prove spec-check --spec spec.json --contract contract.json
-zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
-zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
-zero --experimental=prove prove --elf path/to/binary --symbol fn_name --spec spec.json --hints fn.proof.json --smt-only --solver z3
-zero --experimental=prove prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
-zero --experimental=prove prove --hex linked.hex --offset 0x40 --length 64 --spec caller.spec.json --hints caller.proof.json --callee "-0x40:callee.hex:callee.spec.json:callee.proof.json" --smt-only --solver z3
-zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
-zero --experimental=prove prove --target linux-aarch64 --hex loop_a64.hex --spec spec.json --hints loop_a64.proof.json --smt-only --solver z3
-zero --experimental=prove spec-check --spec add.spec.json --target wasm32
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
-zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
-zero --experimental=prove spec-check --spec add64.spec.json --target wasm64
-zero --experimental=prove prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
-zero --experimental=prove prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
+zero spec-check --spec spec.json --contract contract.json
+zero spec-fmt --spec spec.json --contract contract.json [--compact]
+zero spec-parse --input compact.spec.json --contract contract.json
+zero spec-eval --spec spec.json --cases cases.json --contract contract.json
+zero scaffold --hex leaf.hex --spec spec.json --contract contract.json
+zero prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
+zero prove-all --dir catalog/core --jobs 4 --format ndjson --solver auto
+zero verify-receipt --receipt receipt.json --hex leaf.hex --spec spec.json --contract contract.json
+zero lsp --with-proofs --target linux-x86_64
+zero prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
+zero prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
+zero spec-check --spec add.spec.json --target wasm32
+zero prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
+zero prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
+zero spec-check --spec add64.spec.json --target wasm64
+zero prove --target wasm64 --wasm add64.wasm --func add --spec add64.spec.json --solver auto
+zero prove --target wasm64 --wasm ct64.wasm --func ct_leaf --spec spec64.json --mode full --ct-model wasm64-ct-v1 --solver auto
 # WebAssembly Threads: default single-thread-atomics (unshared) or opt-in interference-havoc (shared trap-safety)
-zero --experimental=prove prove --target wasm32-threads --wasm atomic_unshared.wasm --func f --spec spec.json --blocking-context main --solver auto
-zero --experimental=prove prove --target wasm32-threads --wasm atomic_shared.wasm --func f --spec trap_spec.json --concurrency-model interference-havoc --blocking-context worker --solver auto
-zero --experimental=prove prove --target wasm64-threads --wasm atomic64_unshared.wasm --func f --spec spec64.json --mode full --ct-model wasm64-threads-ct-v1 --solver auto
+zero prove --target wasm32-threads --wasm atomic_unshared.wasm --func f --spec spec.json --blocking-context main --solver auto
+zero prove --target wasm32-threads --wasm atomic_shared.wasm --func f --spec trap_spec.json --concurrency-model interference-havoc --blocking-context worker --solver auto
+zero prove --target wasm64-threads --wasm atomic64_unshared.wasm --func f --spec spec64.json --mode full --ct-model wasm64-threads-ct-v1 --solver auto
 ```
 
 - Parallelism, determinism, and caching: `--jobs <1..32>`, `--rlimit <1..100000000>`, external cache (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`, `--cache-max-mb`, `--clear-cache`. Receipts use `zerolang-proof-receipt-v2` (`cache`, unweakened `counterexample` on `REFUTED`, `solved_queries`, `solved_query_set_sha256`, `doitm_list_revision` `2024-03` under `x86_64-doitm-v1`).

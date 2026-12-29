@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "note_on_explicit",
+      "buffers": {
+        "buf": "00903c64",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": 4 },
+      "post": { "out": "00000000900000003c000000640000000000000000000000" }
+    },
+    {
+      "name": "note_on_running_status_vlq128",
+      "buffers": {
+        "buf": "8100407f",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "off": 0,
+        "running_status": 144,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": 4 },
+      "post": { "out": "8000000090000000400000007f0000000000000000000000" }
+    },
+    {
+      "name": "program_change_1byte",
+      "buffers": {
+        "buf": "0ac205",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 3 },
+        "len": 3,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": 3 },
+      "post": { "out": "0a000000c200000005000000000000000000000000000000" }
+    },
+    {
+      "name": "meta_set_tempo",
+      "buffers": {
+        "buf": "00ff510307a120",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 7 },
+        "len": 7,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": 7 },
+      "post": { "out": "00000000ff00000051000000000000000400000003000000" }
+    },
+    {
+      "name": "sysex_event",
+      "buffers": {
+        "buf": "01f0037e7ff7",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": 6 },
+      "post": { "out": "01000000f000000000000000000000000300000003000000" }
+    },
+    {
+      "name": "missing_running_status_fails_closed",
+      "buffers": {
+        "buf": "003c64",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 3 },
+        "len": 3,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_meta_fails_closed",
+      "buffers": {
+        "buf": "00ff510307a1",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "off": 0,
+        "running_status": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "next_off": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

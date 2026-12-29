@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://zerolang.dev/schemas/zerolang-prove-report-v2.schema.json",
   "title": "zerolang prove report v2",
-  "description": "Frozen versioned JSON report format for `zero --experimental=prove prove` (`zerolang-proof-receipt-v2` and its structured refusal/status reports).",
+  "description": "Frozen versioned JSON report format for `zero prove` (`zerolang-proof-receipt-v2` and its structured refusal/status reports).",
   "oneOf": [
     { "$ref": "#/$defs/proof_receipt_v2" },
     { "$ref": "#/$defs/side_channel_only_receipt" },

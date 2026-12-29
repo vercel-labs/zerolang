@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 0a 01 60 05 7f 7f 7f 7f 7f 01 7f                            ; type: (i32,i32,i32,i32,i32)->i32
+0014: 03 02 01 00                                                    ; func 0: type 0
+0018: 05 04 01 01 01 01                                              ; mem: min=1 max=1
+001e: 07 1f 02                                                       ; export section (31B), 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+002a: 12 72 65 76 65 72 62 5f 61 6c 6c 70 61 73 73 5f 66 33 32 00 00 ; export "reverb_allpass_f32" func 0
+003f: 0a f9 01 01 f6 01                                              ; code section (249B), 1 body (246B)
+0045: 02 04 7f 03 7d                                                 ; locals: 5=i,6=sp,7=idx,8=rp; 9=g,10=d,11=x
+004a: 20 04 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
+0053: 20 02 45 04 40 41 00 0f 0b                                     ; if ring_len == 0 return 0
+005c: 20 04 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
+0068: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                            ; if ring_len >u 4096 return -1
+0074: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b                         ; if state >u 65528 return -1
+0081: 20 00 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
+0094: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if ring >u 65536 - ring_len*4 return -1
+00a7: 20 03 2a 02 00 21 09                                           ; g
+00ae: 20 03 28 02 04 22 07 20 02 4f 04 40 41 00 21 07 0b             ; idx = state[4]; if idx >=u ring_len idx = 0
+00bf: 20 00 21 06                                                    ; sp = samples
+00c3: 03 40                                                          ; loop
+00c5: 20 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if sp >u 65532 return -1
+00d2: 20 01 20 07 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b ; rp = ring + idx*4; if rp >u 65532 return -1
+00e7: 20 08 2a 02 00 21 0a                                           ; d = load(rp)
+00ee: 20 06 2a 02 00 21 0b                                           ; x = load(sp)
+00f5: 20 06 20 0a 20 0b 93 38 02 00                                  ; store(sp, d - x)
+00ff: 20 08 20 0a 20 09 94 20 0b 92 38 02 00                         ; store(rp, d*g + x)
+010c: 20 07 41 01 6a 22 07 20 02 4f 04 40 41 00 21 07 0b             ; idx += 1; if idx >=u ring_len idx = 0
+011d: 20 06 41 04 6a 21 06                                           ; sp += 4
+0124: 20 05 41 01 6a 22 05 20 04 49 0d 00                            ; i += 1; br_if loop (i <u count)
+0130: 0b                                                             ; end loop
+0131: 20 03 20 07 36 02 04                                           ; state[4] = idx
+0138: 20 04 0b                                                       ; return count; end

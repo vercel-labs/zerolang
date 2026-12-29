@@ -344,7 +344,7 @@ test(
       ]);
 
       const run = runZeroCli(
-        ["--experimental=prove", "lsp", "--cache-dir=" + tmpCache, "--timeout-ms=5000"],
+        ["lsp", "--with-proofs", "--cache-dir=" + tmpCache, "--timeout-ms=5000"],
         frames,
         30_000,
       );
@@ -368,6 +368,25 @@ test(
       assert.equal(rangeResp.result.receipt.verdict, "PROVED");
       // Regression for PRRT_kwDOSejWrM7I4aPb: read-only LSP must skip receipt sealing so no evaluator key is created
       assert.equal(rangeResp.result.receipt.seal, null);
+
+      // Default `zero lsp` (without `--with-proofs`) stays strictly buffer-only (no zero.proveRange)
+      const defaultInitFrames = Buffer.concat([
+        encodeFrame(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })),
+        encodeFrame(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null })),
+        encodeFrame(JSON.stringify({ jsonrpc: "2.0", method: "exit", params: null })),
+      ]);
+      const defaultRun = runZeroCli(["lsp"], defaultInitFrames, 15_000);
+      assert.equal(defaultRun.status, 0, String(defaultRun.stderr));
+      const defaultResponses = decodeAllFrames(defaultRun.stdout as Buffer);
+      const defaultInit = defaultResponses.find((m) => m["id"] === 1) as
+        | { result: { capabilities: { executeCommandProvider: { commands: string[] } } } }
+        | undefined;
+      assert.ok(defaultInit !== undefined);
+      assert.equal(defaultInit.result.capabilities.executeCommandProvider.commands.includes(PROVE_RANGE_COMMAND), false);
+
+      // Passing --cache-dir without --with-proofs exits 2 as a usage error
+      const noFlagCache = runZeroCli(["lsp", "--cache-dir=" + tmpCache], defaultInitFrames, 15_000);
+      assert.equal(noFlagCache.status, 2);
 
       assert.equal(snapshotDir(tmpDir), dirSnapBefore, "stdio LSP wrote to project dir");
       assert.equal(snapshotDir(tmpCache), cacheSnapBefore, "stdio LSP wrote to cache dir");

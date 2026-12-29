@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "single_120bpm_two_quarters",
+      "buffers": {
+        "entries": "0000000020a10700",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 8 },
+        "count": 1,
+        "ppqn": 480,
+        "target_tick": 960,
+        "out": { "buffer": "out", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "40420f0000000000" }
+    },
+    {
+      "name": "two_segments_120bpm_then_60bpm",
+      "buffers": {
+        "entries": "0000000020a10700e001000040420f00",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 16 },
+        "count": 2,
+        "ppqn": 480,
+        "target_tick": 960,
+        "out": { "buffer": "out", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "60e3160000000000" }
+    },
+    {
+      "name": "non_monotonic_fails_closed",
+      "buffers": {
+        "entries": "0000000020a107000000000040420f00",
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 16 },
+        "count": 2,
+        "ppqn": 480,
+        "target_tick": 960,
+        "out": { "buffer": "out", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "zero_ppqn_fails_closed",
+      "buffers": {
+        "entries": "0000000020a10700",
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 8 },
+        "count": 1,
+        "ppqn": 0,
+        "target_tick": 960,
+        "out": { "buffer": "out", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaa" }
+    }
+  ]
+}
