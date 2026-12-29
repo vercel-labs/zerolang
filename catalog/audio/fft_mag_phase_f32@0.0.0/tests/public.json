@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_bins",
+      "buffers": {
+        "mag_out": "00001041",
+        "power_out": "00001041",
+        "fft_complex": "0000803f00000040"
+      },
+      "params": {
+        "mag_out": {
+          "buffer": "mag_out",
+          "offset": 0,
+          "len": 0
+        },
+        "power_out": {
+          "buffer": "power_out",
+          "offset": 0,
+          "len": 0
+        },
+        "fft_complex": {
+          "buffer": "fft_complex",
+          "offset": 0,
+          "len": 0
+        },
+        "bins": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "mag_out": "00001041",
+        "power_out": "00001041"
+      }
+    },
+    {
+      "name": "four_bins_pythagorean",
+      "buffers": {
+        "mag_out": "00000000000000000000000000000000",
+        "power_out": "00000000000000000000000000000000",
+        "fft_complex": "000040400000804000000000000000000000a0c0000040410000003f000000bf"
+      },
+      "params": {
+        "mag_out": {
+          "buffer": "mag_out",
+          "offset": 0,
+          "len": 16
+        },
+        "power_out": {
+          "buffer": "power_out",
+          "offset": 0,
+          "len": 16
+        },
+        "fft_complex": {
+          "buffer": "fft_complex",
+          "offset": 0,
+          "len": 32
+        },
+        "bins": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "mag_out": "0000a0400000000000005041f304353f",
+        "power_out": "0000c84100000000000029430000003f"
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+0000: 48 89 c8             ; mov rax,rcx
+0003: 48 85 c9             ; test rcx,rcx
+0006: 0f 84 93 00 00 00    ; je 0x9f
+000c: f3 0f 10 02          ; movss xmm0,DWORD PTR [rdx]        ; thresh_mult
+0010: f3 0f 10 4a 04       ; movss xmm1,DWORD PTR [rdx+0x4]    ; floor_gain
+0015: f3 0f 10 52 08       ; movss xmm2,DWORD PTR [rdx+0x8]    ; knee_scale
+001a: 0f 57 db             ; xorps xmm3,xmm3                   ; 0.0f
+001d: 41 b9 00 00 80 3f    ; mov r9d,0x3f800000                ; 1.0f
+0023: 66 41 0f 6e e1       ; movd xmm4,r9d
+0028: 45 31 c0             ; xor r8d,r8d
+002b: f3 42 0f 10 2c c7    ; movss xmm5,DWORD PTR [rdi+r8*8]   ; re
+0031: f3 42 0f 10 74 c7 04 ; movss xmm6,DWORD PTR [rdi+r8*8+0x4]; im
+0038: 0f 28 fd             ; movaps xmm7,xmm5
+003b: f3 0f 59 ff          ; mulss xmm7,xmm7                   ; re*re
+003f: 44 0f 28 c6          ; movaps xmm8,xmm6
+0043: f3 45 0f 59 c0       ; mulss xmm8,xmm8                   ; im*im
+0048: f3 41 0f 58 f8       ; addss xmm7,xmm8                   ; pwr
+004d: f3 46 0f 10 04 86    ; movss xmm8,DWORD PTR [rsi+r8*4]   ; nf
+0053: f3 44 0f 59 c0       ; mulss xmm8,xmm0                   ; th = nf*mult
+0058: 41 0f 2e f8          ; ucomiss xmm7,xmm8                 ; pwr vs th
+005c: 73 39                ; jae 0x97
+005e: 44 0f 2e c3          ; ucomiss xmm8,xmm3                 ; th vs 0
+0062: 44 0f 28 c9          ; movaps xmm9,xmm1                  ; g = floor
+0066: 76 18                ; jbe 0x80
+0068: 44 0f 28 cf          ; movaps xmm9,xmm7                  ; pwr
+006c: f3 45 0f 5e c8       ; divss xmm9,xmm8                   ; pwr / th
+0071: f3 44 0f 59 ca       ; mulss xmm9,xmm2                   ; * knee
+0076: f3 44 0f 5f c9       ; maxss xmm9,xmm1                   ; max(floor)
+007b: f3 44 0f 5d cc       ; minss xmm9,xmm4                   ; min(1.0)
+0080: f3 41 0f 59 e9       ; mulss xmm5,xmm9                   ; apply: re*g
+0085: f3 41 0f 59 f1       ; mulss xmm6,xmm9                   ; im*g
+008a: f3 42 0f 11 2c c7    ; movss DWORD PTR [rdi+r8*8],xmm5
+0090: f3 42 0f 11 74 c7 04 ; movss DWORD PTR [rdi+r8*8+0x4],xmm6
+0097: 49 ff c0             ; inc r8
+009a: 49 39 c8             ; cmp r8,rcx
+009d: 72 8c                ; jb 0x2b
+009f: c3                   ; ret

@@ -1,0 +1,70 @@
+0000: 4c 89 c0             ; mov rax,r8
+0003: 4d 85 c0             ; test r8,r8
+0006: 0f 84 32 01 00 00    ; je 0x13e
+000c: f3 0f 10 01          ; movss xmm0,DWORD PTR [rcx]        ; inv_two_pi
+0010: f3 0f 10 49 04       ; movss xmm1,DWORD PTR [rcx+0x4]    ; polish_k
+0015: 0f 57 d2             ; xorps xmm2,xmm2                   ; 0.0f
+0018: 41 ba 00 00 00 3f    ; mov r10d,0x3f000000               ; +0.5f
+001e: 66 41 0f 6e da       ; movd xmm3,r10d
+0023: 41 ba 00 00 00 bf    ; mov r10d,0xbf000000               ; -0.5f
+0029: 66 41 0f 6e e2       ; movd xmm4,r10d
+002e: 41 ba 00 00 80 3f    ; mov r10d,0x3f800000               ; 1.0f
+0034: 66 41 0f 6e ea       ; movd xmm5,r10d
+0039: 41 ba 00 00 00 40    ; mov r10d,0x40000000               ; 2.0f
+003f: 66 41 0f 6e f2       ; movd xmm6,r10d
+0044: 41 ba 00 00 80 40    ; mov r10d,0x40800000               ; 4.0f
+004a: 66 41 0f 6e fa       ; movd xmm7,r10d
+004f: 41 ba ff ff ff 7f    ; mov r10d,0x7fffffff               ; abs mask
+0055: 66 45 0f 6e c2       ; movd xmm8,r10d
+005a: 45 0f 57 d2          ; xorps xmm10,xmm10                 ; init for xplat
+005e: 45 31 c9             ; xor r9d,r9d                       ; k = 0
+; loop @ 0x61:
+0061: f3 46 0f 10 0c 8a    ; movss xmm9,DWORD PTR [rdx+r9*4]   ; phase
+0067: f3 44 0f 59 c8       ; mulss xmm9,xmm0                   ; u = phase*inv_two_pi
+006c: 44 0f 2e ca          ; ucomiss xmm9,xmm2                 ; u vs 0
+0070: 44 0f 28 d4          ; movaps xmm10,xmm4                 ; -0.5
+0074: 72 04                ; jb 0x7a
+0076: 44 0f 28 d3          ; movaps xmm10,xmm3                 ; +0.5
+007a: f3 45 0f 58 d1       ; addss xmm10,xmm9                  ; u +/- 0.5
+007f: f3 45 0f 2c d2       ; cvttss2si r10d,xmm10
+0084: f3 45 0f 2a d2       ; cvtsi2ss xmm10,r10d               ; n
+0089: f3 45 0f 5c ca       ; subss xmm9,xmm10                  ; u - n
+008e: f3 44 0f 59 ce       ; mulss xmm9,xmm6                   ; t = (u-n)*2 in [-1,1]
+0093: 45 0f 28 d1          ; movaps xmm10,xmm9                 ; sin: |t|
+0097: 45 0f 54 d0          ; andps xmm10,xmm8
+009b: 44 0f 28 dd          ; movaps xmm11,xmm5                 ; 1.0
+009f: f3 45 0f 5c da       ; subss xmm11,xmm10                 ; 1 - |t|
+00a4: 45 0f 28 d1          ; movaps xmm10,xmm9
+00a8: f3 44 0f 59 d7       ; mulss xmm10,xmm7                  ; 4*t
+00ad: f3 45 0f 59 d3       ; mulss xmm10,xmm11                 ; s = 4*t*(1-|t|)
+00b2: 45 0f 28 da          ; movaps xmm11,xmm10                ; |s|
+00b6: 45 0f 54 d8          ; andps xmm11,xmm8
+00ba: f3 45 0f 59 da       ; mulss xmm11,xmm10                 ; s*|s|
+00bf: f3 45 0f 5c da       ; subss xmm11,xmm10                 ; s*|s| - s
+00c4: f3 44 0f 59 d9       ; mulss xmm11,xmm1                  ; * k
+00c9: f3 45 0f 58 d3       ; addss xmm10,xmm11                 ; s_polished in xmm10
+00ce: f3 44 0f 58 cb       ; addss xmm9,xmm3                   ; tc = t + 0.5
+00d3: 44 0f 2e cd          ; ucomiss xmm9,xmm5                 ; tc vs 1.0
+00d7: 76 05                ; jbe 0xde
+00d9: f3 44 0f 5c ce       ; subss xmm9,xmm6                   ; tc -= 2.0
+00de: 45 0f 28 d9          ; movaps xmm11,xmm9                 ; |tc|
+00e2: 45 0f 54 d8          ; andps xmm11,xmm8
+00e6: 44 0f 28 e5          ; movaps xmm12,xmm5                 ; 1.0
+00ea: f3 45 0f 5c e3       ; subss xmm12,xmm11                 ; 1 - |tc|
+00ef: f3 44 0f 59 cf       ; mulss xmm9,xmm7                   ; 4*tc
+00f4: f3 45 0f 59 cc       ; mulss xmm9,xmm12                  ; c = 4*tc*(1-|tc|)
+00f9: 45 0f 28 d9          ; movaps xmm11,xmm9                 ; |c|
+00fd: 45 0f 54 d8          ; andps xmm11,xmm8
+0101: f3 45 0f 59 d9       ; mulss xmm11,xmm9                  ; c*|c|
+0106: f3 45 0f 5c d9       ; subss xmm11,xmm9                  ; c*|c| - c
+010b: f3 44 0f 59 d9       ; mulss xmm11,xmm1                  ; * k
+0110: f3 45 0f 58 cb       ; addss xmm9,xmm11                  ; c_polished in xmm9
+0115: f3 46 0f 10 1c 8e    ; movss xmm11,DWORD PTR [rsi+r9*4]  ; mag
+011b: f3 45 0f 59 cb       ; mulss xmm9,xmm11                  ; re = c*mag
+0120: f3 45 0f 59 d3       ; mulss xmm10,xmm11                 ; im = s*mag
+0125: f3 46 0f 11 0c cf    ; movss DWORD PTR [rdi+r9*8],xmm9
+012b: f3 46 0f 11 54 cf 04 ; movss DWORD PTR [rdi+r9*8+0x4],xmm10
+0132: 49 ff c1             ; inc r9
+0135: 4d 39 c1             ; cmp r9,r8
+0138: 0f 82 23 ff ff ff    ; jb 0x61
+013e: c3                   ; ret

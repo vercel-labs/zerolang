@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                               ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                    ; func 0: type 0
+0017: 05 04 01 01 01 01                                              ; mem: min=1 max=1
+001d: 07 22 02                                                       ; export section (34B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 15 63 6c 69 70 5f 64 65 74 65 63 74 5f 63 6f 75 6e 74 5f 66 33 32 00 00 ; export "clip_detect_count_f32" func 0
+0041: 0a da 01 01 d7 01                                              ; code section (218B), 1 body (215B)
+0047: 02 05 7f 03 7d                                                 ; locals: 4=i,5=sp,6=clip,7=run,8=mrun; 9=th,10=mabs,11=ax
+004c: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                         ; if out_stats >u 65524 return -1
+0059: 20 01 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65532 return -1
+0066: 20 03 45 04 40 20 02 41 00 36 02 00 20 02 41 00 36 02 04 20 02 43 00 00 00 00 38 02 08 41 00 0f 0b ; count==0: zero stats, return 0
+0087: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
+0093: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
+00a6: 20 01 2a 02 00 21 09                                           ; thresh
+00ad: 20 00 21 05                                                    ; sp = samples
+00b1: 03 40                                                          ; loop
+00b3: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if sp >u 65532 return -1
+00c0: 20 05 2a 02 00 8b 22 0b 20 0a 97 21 0a                         ; ax=|load(sp)|; mabs=max(ax, mabs)
+00cd: 20 0b 20 09 60 04 40                                           ; if ax >= thresh
+00d4: 20 06 41 01 6a 21 06                                           ; clip += 1
+00db: 20 07 41 01 6a 22 07 20 08 4b 04 40 20 07 21 08 0b             ; run += 1; if run >u mrun mrun = run
+00ec: 05 41 00 21 07 0b                                              ; else run = 0
+00f2: 20 05 41 04 6a 21 05                                           ; sp += 4
+00f9: 20 04 41 01 6a 22 04 20 03 49 0d 00                            ; i += 1; br_if loop
+0105: 0b                                                             ; end loop
+0106: 20 02 20 06 36 02 00 20 02 20 08 36 02 04 20 02 20 0a 38 02 08 ; store stats
+011b: 20 06 0b                                                       ; return clip; end

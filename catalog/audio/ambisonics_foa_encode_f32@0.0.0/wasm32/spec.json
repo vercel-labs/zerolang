@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "wasm-canonical",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "params": [
+    {
+      "name": "dst_foa",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "src_mono",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "params",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "count",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "processed",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "count"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "params"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65520
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "dst_foa"
+      },
+      "b": {
+        "op": "sub",
+        "a": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 65536
+        },
+        "b": {
+          "op": "shl",
+          "a": {
+            "op": "param",
+            "name": "count"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4
+          }
+        }
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "src_mono"
+      },
+      "b": {
+        "op": "sub",
+        "a": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 65536
+        },
+        "b": {
+          "op": "shl",
+          "a": {
+            "op": "param",
+            "name": "count"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 2
+          }
+        }
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "processed"
+      },
+      "b": {
+        "op": "param",
+        "name": "count"
+      }
+    }
+  ]
+}

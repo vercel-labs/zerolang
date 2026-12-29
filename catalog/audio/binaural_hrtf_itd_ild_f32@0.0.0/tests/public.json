@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "binaural_left_azimuth_itd_ild",
+      "buffers": {
+        "dst_stereo": "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src_mono": "0000803f0000003f000000bf0000803e000040bf",
+        "ring": "000000000000000000000000000000000000000000000000",
+        "state": "3333733f6666263f0000003f00001040cdcccc3d6666e63e000000000000000000000000"
+      },
+      "params": {
+        "dst_stereo": {
+          "buffer": "dst_stereo",
+          "offset": 0,
+          "len": 40
+        },
+        "src_mono": {
+          "buffer": "src_mono",
+          "offset": 0,
+          "len": 20
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 24
+        },
+        "ring_len": 6,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 36
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "dst_stereo": "47e1da3e000000009f1a2f3f000000004c158c3dae47893e26dfccbd0e2db03ea21f65bea913863d",
+        "ring": "0000803f0000003f000000bf0000803e000040bf00000000",
+        "state": "3333733f6666263f0000003f00001040cdcccc3d6666e63ec62e71bea245ce3d05000000"
+      }
+    }
+  ]
+}

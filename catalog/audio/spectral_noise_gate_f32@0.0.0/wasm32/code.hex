@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                               ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                    ; func 0: type 0
+0017: 05 04 01 01 01 01                                              ; mem: min=1 max=1
+001d: 07 24 02                                                       ; export section (36B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 17 73 70 65 63 74 72 61 6c 5f 6e 6f 69 73 65 5f 67 61 74 65 5f 66 33 32 00 00 ; export "spectral_noise_gate_f32" func 0
+0043: 0a 89 02 01 86 02                                              ; code section (265B), 1 body (262B)
+0049: 02 03 7f 08 7d                                                 ; locals: 4=i,5=fp,6=np; 7=tm,8=fg,9=ks,10=re,11=im,12=pwr,13=th,14=g
+004e: 20 03 45 04 40 41 00 0f 0b                                     ; if bins == 0 return 0
+0057: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                            ; if bins >u 4096 return -1
+0063: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65524 return -1
+0070: 20 00 41 80 80 04 20 03 41 03 74 6b 4b 04 40 41 7f 0f 0b       ; if fft >u 65536 - bins*8 return -1
+0083: 20 01 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if nf >u 65536 - bins*4 return -1
+0096: 20 02 2a 02 00 21 07 20 02 2a 02 04 21 08 20 02 2a 02 08 21 09 ; tm, fg, ks
+00ab: 20 00 21 05 20 01 21 06                                        ; fp, np
+00b3: 03 40                                                          ; loop
+00b5: 20 05 41 f8 ff 03 4b 04 40 41 7f 0f 0b                         ; if fp >u 65528 return -1
+00c2: 20 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if np >u 65532 return -1
+00cf: 20 05 2a 02 00 21 0a 20 05 2a 02 04 21 0b                      ; re, im
+00dd: 20 0a 20 0a 94 20 0b 20 0b 94 92 21 0c                         ; pwr
+00ea: 20 06 2a 02 00 20 07 94 21 0d                                  ; th = nf*tm
+00f4: 20 0c 20 0d 5d 04 40                                           ; if pwr < th
+00fb: 20 0d 43 00 00 00 00 5e 04 7d 20 0c 20 0d 95 20 09 94 20 08 97 43 00 00 80 3f 96 05 20 08 0b 21 0e ; g
+011c: 20 05 20 0a 20 0e 94 38 02 00 20 05 20 0b 20 0e 94 38 02 04    ; store re*g, im*g
+0130: 0b                                                             ; end if
+0131: 20 05 41 08 6a 21 05                                           ; fp += 8
+0138: 20 06 41 04 6a 21 06                                           ; np += 4
+013f: 20 04 41 01 6a 22 04 20 03 49 0d 00                            ; i += 1; br_if loop
+014b: 0b                                                             ; end loop
+014c: 20 03 0b                                                       ; return bins; end

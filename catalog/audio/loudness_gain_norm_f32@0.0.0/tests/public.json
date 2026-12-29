@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "normalize_2x_boost_with_ceiling",
+      "buffers": {
+        "samples": "cdcccc3e9a9919bf0000003f9a9999be",
+        "params": "0ad7233e0ad7233d0000803e000080400000003f3333733f",
+        "state": "0000803f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 24
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "9a99193f333373bf0000703fcdcc14bf",
+        "state": "0000f83f"
+      }
+    }
+  ]
+}

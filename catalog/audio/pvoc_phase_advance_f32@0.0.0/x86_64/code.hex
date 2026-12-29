@@ -1,0 +1,39 @@
+0000: 4c 89 c0             ; mov rax,r8
+0003: 4d 85 c0             ; test r8,r8
+0006: 0f 84 a1 00 00 00    ; je 0xad
+000c: f3 0f 10 01          ; movss xmm0,DWORD PTR [rcx]        ; omega_hop
+0010: f3 0f 10 49 04       ; movss xmm1,DWORD PTR [rcx+0x4]    ; stretch
+0015: f3 0f 10 51 08       ; movss xmm2,DWORD PTR [rcx+0x8]    ; two_pi
+001a: f3 0f 10 59 0c       ; movss xmm3,DWORD PTR [rcx+0xc]    ; inv_two_pi
+001f: 0f 57 e4             ; xorps xmm4,xmm4                   ; 0.0f
+0022: 41 ba 00 00 00 3f    ; mov r10d,0x3f000000               ; +0.5f
+0028: 66 41 0f 6e ea       ; movd xmm5,r10d
+002d: 41 ba 00 00 00 bf    ; mov r10d,0xbf000000               ; -0.5f
+0033: 66 41 0f 6e f2       ; movd xmm6,r10d
+0038: 45 31 c9             ; xor r9d,r9d                       ; k = 0
+003b: f3 41 0f 2a f9       ; cvtsi2ss xmm7,r9d                 ; (f32)k
+0040: f3 0f 59 f8          ; mulss xmm7,xmm0                   ; expected = k*omega_hop
+0044: f3 46 0f 10 04 8e    ; movss xmm8,DWORD PTR [rsi+r9*4]   ; cur
+004a: f3 46 0f 10 0c 8a    ; movss xmm9,DWORD PTR [rdx+r9*4]   ; prev
+0050: f3 46 0f 11 04 8a    ; movss DWORD PTR [rdx+r9*4],xmm8   ; prev = cur
+0056: f3 45 0f 5c c1       ; subss xmm8,xmm9                   ; cur - prev
+005b: f3 44 0f 5c c7       ; subss xmm8,xmm7                   ; dp
+0060: 45 0f 28 c8          ; movaps xmm9,xmm8
+0064: f3 44 0f 59 cb       ; mulss xmm9,xmm3                   ; q = dp * inv_two_pi
+0069: 44 0f 2e cc          ; ucomiss xmm9,xmm4                 ; q vs 0.0
+006d: 44 0f 28 d6          ; movaps xmm10,xmm6                 ; -0.5f
+0071: 72 04                ; jb 0x77
+0073: 44 0f 28 d5          ; movaps xmm10,xmm5                 ; +0.5f
+0077: f3 45 0f 58 ca       ; addss xmm9,xmm10                  ; q +/- 0.5
+007c: f3 45 0f 2c d1       ; cvttss2si r10d,xmm9               ; n = trunc(...)
+0081: f3 45 0f 2a ca       ; cvtsi2ss xmm9,r10d                ; (f32)n
+0086: f3 44 0f 59 ca       ; mulss xmm9,xmm2                   ; n * two_pi
+008b: f3 45 0f 5c c1       ; subss xmm8,xmm9                   ; dp_wrapped
+0090: f3 41 0f 58 f8       ; addss xmm7,xmm8                   ; true_inc
+0095: f3 0f 59 f9          ; mulss xmm7,xmm1                   ; * stretch
+0099: f3 42 0f 58 3c 8f    ; addss xmm7,DWORD PTR [rdi+r9*4]   ; + synth_phase[k]
+009f: f3 42 0f 11 3c 8f    ; movss DWORD PTR [rdi+r9*4],xmm7
+00a5: 49 ff c1             ; inc r9
+00a8: 4d 39 c1             ; cmp r9,r8
+00ab: 72 8e                ; jb 0x3b
+00ad: c3                   ; ret

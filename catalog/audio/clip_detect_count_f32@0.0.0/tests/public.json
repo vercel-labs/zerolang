@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000803f",
+        "params": "3333733f",
+        "out_stats": "090000000900000000001041"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 4
+        },
+        "out_stats": {
+          "buffer": "out_stats",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 0
+      },
+      "returns": {
+        "clipped_count": 0
+      },
+      "post": {
+        "out_stats": "000000000000000000000000"
+      }
+    },
+    {
+      "name": "detect_run_of_3",
+      "buffers": {
+        "samples": "0000003f0000803f9a9999bf8fc2753fcdcc4c3e333373bfcdcccc3d",
+        "params": "3333733f",
+        "out_stats": "000000000000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 28
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 4
+        },
+        "out_stats": {
+          "buffer": "out_stats",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 7
+      },
+      "returns": {
+        "clipped_count": 4
+      },
+      "post": {
+        "out_stats": "04000000030000009a99993f"
+      }
+    }
+  ]
+}

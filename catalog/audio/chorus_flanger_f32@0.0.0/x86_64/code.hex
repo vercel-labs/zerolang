@@ -1,0 +1,95 @@
+0000: 4d 85 c0             ; test r8,r8
+0003: 0f 84 81 01 00 00    ; je 0x18a
+0009: 48 83 fa 02          ; cmp rdx,0x2
+000d: 0f 82 77 01 00 00    ; jb 0x18a
+0013: f3 0f 10 01          ; movss xmm0,DWORD PTR [rcx]        ; base_delay
+0017: f3 0f 10 49 04       ; movss xmm1,DWORD PTR [rcx+0x4]    ; depth
+001c: f3 0f 10 51 08       ; movss xmm2,DWORD PTR [rcx+0x8]    ; feedback
+0021: f3 0f 10 59 0c       ; movss xmm3,DWORD PTR [rcx+0xc]    ; wet
+0026: f3 0f 10 61 10       ; movss xmm4,DWORD PTR [rcx+0x10]   ; dry
+002b: 4c 8d 52 ff          ; lea r10,[rdx-0x1]
+002f: f3 49 0f 2a ea       ; cvtsi2ss xmm5,r10                 ; max_d = f32(ring_len - 1)
+0034: 0f 57 f6             ; xorps xmm6,xmm6                   ; 0.0f
+0037: 41 ba 00 00 00 30    ; mov r10d,0x30000000               ; 2^-31
+003d: 66 41 0f 6e fa       ; movd xmm7,r10d
+0042: 41 ba ff ff ff 7f    ; mov r10d,0x7fffffff               ; abs mask
+0048: 66 45 0f 6e c2       ; movd xmm8,r10d
+004d: 41 ba 00 00 80 40    ; mov r10d,0x40800000               ; +4.0f
+0053: 66 45 0f 6e ca       ; movd xmm9,r10d
+0058: 41 ba 00 00 80 c0    ; mov r10d,0xc0800000               ; -4.0f
+005e: 66 45 0f 6e d2       ; movd xmm10,r10d
+0063: 44 8b 49 18          ; mov r9d,DWORD PTR [rcx+0x18]      ; w
+0067: 49 39 d1             ; cmp r9,rdx
+006a: 72 03                ; jb 0x6f
+006c: 45 31 c9             ; xor r9d,r9d
+006f: 44 8b 51 1c          ; mov r10d,DWORD PTR [rcx+0x1c]     ; lfo_ph
+0073: 66 45 0f 6e fa       ; movd xmm15,r10d
+0078: 45 0f 57 db          ; xorps xmm11,xmm11
+007c: 31 c0                ; xor eax,eax                       ; i = 0
+; loop @ 0x7e:
+007e: 66 45 0f 7e fa       ; movd r10d,xmm15                   ; lfo_ph
+007f: f3 45 0f 2a da       ; cvtsi2ss xmm11,r10d
+0084: f3 44 0f 59 df       ; mulss xmm11,xmm7                  ; u = lfo_ph * 2^-31
+0089: 45 0f 54 d8          ; andps xmm11,xmm8                  ; lfo = |u|
+008d: f3 44 0f 59 d9       ; mulss xmm11,xmm1                  ; depth * lfo
+0092: f3 44 0f 58 d8       ; addss xmm11,xmm0                  ; base + depth*lfo
+0097: f3 44 0f 5f de       ; maxss xmm11,xmm6                  ; max(d, 0)
+009c: f3 44 0f 5d dd       ; minss xmm11,xmm5                  ; min(d, max_d)
+00a1: f3 45 0f 2c d3       ; cvttss2si r10d,xmm11              ; d_int
+00a6: 45 89 d2             ; mov r10d,r10d
+00a9: 49 39 d2             ; cmp r10,rdx
+00ac: 0f 83 d4 00 00 00    ; jae 0x186
+00b2: f3 45 0f 2a e2       ; cvtsi2ss xmm12,r10d               ; (f32)d_int
+00b7: f3 45 0f 5c dc       ; subss xmm11,xmm12                 ; frac = d - d_int
+00bc: 4d 39 d1             ; cmp r9,r10                        ; w vs d_int
+00bf: 72 08                ; jb 0xc9
+00c1: 4d 89 cb             ; mov r11,r9
+00c4: 4d 29 d3             ; sub r11,r10                       ; r0 = w - d_int
+00c7: eb 09                ; jmp 0xd2
+00c9: 49 89 d3             ; mov r11,rdx
+00cc: 4d 29 d3             ; sub r11,r10
+00cf: 4d 01 cb             ; add r11,r9                        ; r0 = (ring_len - d_int) + w
+00d2: 45 89 db             ; mov r11d,r11d                     ; r0 -> tag:int
+00d5: 49 39 d3             ; cmp r11,rdx
+00d8: 0f 83 a8 00 00 00    ; jae 0x186
+00de: 4d 85 db             ; test r11,r11                      ; r0 == 0?
+00e1: 75 06                ; jne 0xe9
+00e3: 4c 8d 52 ff          ; lea r10,[rdx-0x1]                 ; r1 = ring_len - 1
+00e7: eb 04                ; jmp 0xed
+00e9: 4d 8d 53 ff          ; lea r10,[r11-0x1]                 ; r1 = r0 - 1
+00ed: 45 89 d2             ; mov r10d,r10d                     ; r1 -> tag:int
+00f0: 49 39 d2             ; cmp r10,rdx
+00f3: 0f 83 8d 00 00 00    ; jae 0x186
+00f9: 49 39 d1             ; cmp r9,rdx
+00fc: 0f 83 84 00 00 00    ; jae 0x186
+0102: f3 46 0f 10 24 9e    ; movss xmm12,DWORD PTR [rsi+r11*4] ; s0
+0108: f3 46 0f 10 2c 96    ; movss xmm13,DWORD PTR [rsi+r10*4] ; s1
+010e: f3 45 0f 5c ec       ; subss xmm13,xmm12                 ; s1 - s0
+0113: f3 45 0f 59 eb       ; mulss xmm13,xmm11                 ; * frac
+0118: f3 45 0f 58 e5       ; addss xmm12,xmm13                 ; delayed = s0 + (s1-s0)*frac
+011d: f3 44 0f 10 2c 87    ; movss xmm13,DWORD PTR [rdi+rax*4] ; x
+0123: 45 0f 28 f4          ; movaps xmm14,xmm12
+0127: f3 44 0f 59 f2       ; mulss xmm14,xmm2                  ; delayed*fb
+012c: f3 45 0f 58 f5       ; addss xmm14,xmm13                 ; x + delayed*fb
+0131: f3 45 0f 5f f2       ; maxss xmm14,xmm10                 ; max(-4)
+0136: f3 45 0f 5d f1       ; minss xmm14,xmm9                  ; min(+4)
+013b: f3 46 0f 11 34 8e    ; movss DWORD PTR [rsi+r9*4],xmm14  ; ring[w] = fb_in
+0141: f3 44 0f 59 ec       ; mulss xmm13,xmm4                  ; x*dry
+0146: f3 44 0f 59 e3       ; mulss xmm12,xmm3                  ; delayed*wet
+014b: f3 45 0f 58 ec       ; addss xmm13,xmm12                 ; out
+0150: f3 44 0f 11 2c 87    ; movss DWORD PTR [rdi+rax*4],xmm13
+0156: 49 ff c1             ; inc r9
+0159: 49 39 d1             ; cmp r9,rdx
+015c: 72 03                ; jb 0x161
+015e: 45 31 c9             ; xor r9d,r9d
+0161: 66 45 0f 7e fa       ; movd r10d,xmm15                   ; lfo_ph += lfo_inc
+0166: 44 03 51 14          ; add r10d,DWORD PTR [rcx+0x14]
+016a: 66 45 0f 6e fa       ; movd xmm15,r10d
+016f: 48 ff c0             ; inc rax
+0172: 4c 39 c0             ; cmp rax,r8
+0175: 0f 82 ff fe ff ff    ; jb 0x7a
+017b: 44 89 49 18          ; mov DWORD PTR [rcx+0x18],r9d
+017f: 66 44 0f 7e 79 1c    ; movd DWORD PTR [rcx+0x1c],xmm15
+0185: c3                   ; ret
+0186: 31 c0                ; xor eax,eax
+0188: c3                   ; ret

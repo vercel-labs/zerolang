@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "normalize_2x_boost_with_ceiling",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcccc3e9a9919bf0000003f9a9999be"
+        },
+        {
+          "offset": 64,
+          "hex": "0ad7233e0ad7233d0000803e000080400000003f3333733f"
+        },
+        {
+          "offset": 128,
+          "hex": "0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "9a99193f333373bf0000703fcdcc14bf"
+        },
+        {
+          "offset": 128,
+          "hex": "0000f83f"
+        }
+      ]
+    }
+  ]
+}

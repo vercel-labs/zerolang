@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000803f",
+        "coeffs1": "f97ec43fc0442cc0ef64993f8667d8bfdc833b3f",
+        "coeffs2": "0000803f000000c00000803fe0b9febf60757d3f",
+        "state": "000000000000000000000000000000000000003f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "coeffs1": {
+          "buffer": "coeffs1",
+          "offset": 0,
+          "len": 20
+        },
+        "coeffs2": {
+          "buffer": "coeffs2",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "state": "000000000000000000000000000000000000003f"
+      }
+    },
+    {
+      "name": "bs1770_48khz_kweight",
+      "buffers": {
+        "samples": "0000003f000000bf0000803e0000403f000080be0000003e",
+        "coeffs1": "f97ec43fc0442cc0ef64993f8667d8bfdc833b3f",
+        "coeffs2": "0000803f000000c00000803fe0b9febf60757d3f",
+        "state": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 24
+        },
+        "coeffs1": {
+          "buffer": "coeffs1",
+          "offset": 0,
+          "len": 20
+        },
+        "coeffs2": {
+          "buffer": "coeffs2",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "state": "082e7ebd3e15523d206734bc00f5333cd5753c40"
+      }
+    }
+  ]
+}
