@@ -111,36 +111,41 @@ test("resolveXplatCapabilityPolicy enforces Linux per-slot syscalls, operator gr
   assert.equal(badDup.ok, false);
   if (!badDup.ok) assert.equal(badDup.code, "host-slot-duplicate");
 
-  // Review regression (r5060028969): linux-aarch64 fails closed instead of reusing x86-64 syscalls.
+  // linux-aarch64 derives native AArch64 Linux syscalls (`mkdirat`, never legacy x86-64 `mkdir`).
   const arm64Linux = resolveXplatCapabilityPolicy({
     target: "linux-aarch64",
     allowedHostSlots: ["host_exit", "host_mkdir"],
   });
-  assert.equal(arm64Linux.ok, false);
-  if (!arm64Linux.ok) assert.equal(arm64Linux.code, "target-policy-unsupported");
+  assert.equal(arm64Linux.ok, true);
+  if (arm64Linux.ok) {
+    assert.ok(arm64Linux.linuxSyscalls?.includes("mkdirat"));
+    assert.equal(arm64Linux.linuxSyscalls?.includes("mkdir"), false);
+  }
 
-  // Review regression (r5060028974): EVERY ONE of all 33 HOST_ABI_SLOTS (including host_poll_*)
-  // passes Linux x86-64 grant enforcement when supplied with its advertised `requiredGrants`!
-  for (const slot of HOST_ABI_SLOTS) {
-    const slots = slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name];
-    const probe = resolveXplatCapabilityPolicy({
-      target: "linux-x86_64",
-      allowedHostSlots: slots,
-    });
-    assert.equal(probe.ok, true, `probe failed for slot ${slot.name}`);
-    if (!probe.ok) continue;
-    const enforced = resolveXplatCapabilityPolicy({
-      target: "linux-x86_64",
-      allowedHostSlots: slots,
-      grants: probe.capabilities.requiredGrants,
-      enforceGrants: true,
-    });
-    assert.equal(
-      enforced.ok,
-      true,
-      `slot ${slot.name} must pass Linux enforceGrants with advertised grants [${probe.capabilities.requiredGrants.join(",")}]` +
-        (enforced.ok ? "" : ` (got ${enforced.code}: ${enforced.message})`),
-    );
+  // EVERY ONE of all 33 HOST_ABI_SLOTS (including host_poll_*) passes Linux x86-64 AND
+  // Linux AArch64 grant enforcement when supplied with its advertised `requiredGrants`!
+  for (const linuxTarget of ["linux-x86_64", "linux-aarch64"] as const) {
+    for (const slot of HOST_ABI_SLOTS) {
+      const slots = slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name];
+      const probe = resolveXplatCapabilityPolicy({
+        target: linuxTarget,
+        allowedHostSlots: slots,
+      });
+      assert.equal(probe.ok, true, `probe failed for ${linuxTarget} slot ${slot.name}`);
+      if (!probe.ok) continue;
+      const enforced = resolveXplatCapabilityPolicy({
+        target: linuxTarget,
+        allowedHostSlots: slots,
+        grants: probe.capabilities.requiredGrants,
+        enforceGrants: true,
+      });
+      assert.equal(
+        enforced.ok,
+        true,
+        `${linuxTarget} slot ${slot.name} must pass Linux enforceGrants with advertised grants [${probe.capabilities.requiredGrants.join(",")}]` +
+          (enforced.ok ? "" : ` (got ${enforced.code}: ${enforced.message})`),
+      );
+    }
   }
   const pollWithIpc = resolveXplatCapabilityPolicy({
     target: "linux-x86_64",

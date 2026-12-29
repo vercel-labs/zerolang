@@ -80,6 +80,10 @@ import {
   verifyLinuxPortableElf,
 } from "./pack-linux.ts";
 import {
+  packLinuxArm64PortableElf,
+  verifyLinuxArm64PortableElf,
+} from "./pack-linux-arm64.ts";
+import {
   packWin32Arm64PortablePe,
   verifyWin32Arm64PeRederivation,
 } from "./pack-win32-arm64.ts";
@@ -657,6 +661,21 @@ function packForNativeTarget(
       rodataSha256: rodataSha,
     };
   }
+  if (target === "linux-aarch64") {
+    const res = packLinuxArm64PortableElf({
+      coreBytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: slots,
+    });
+    if (!res.ok) return { ok: false, code: res.code, message: res.message };
+    return {
+      ok: true,
+      image: res.image,
+      receipt: res.receipt,
+      coreSha256: coreSha,
+      rodataSha256: rodataSha,
+    };
+  }
   if (target === "darwin-aarch64") {
     const res = packDarwinArm64PortableMachO({
       coreBytes,
@@ -715,7 +734,7 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
     return helpOutcome(
       "Usage: zero xplat-pack --target <id> --file <core.hex> --out <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--receipt <path>] [--compact]",
       [
-        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
         "--out <path>              Output executable path (written atomically)",
         "--slots <csv>             Comma-separated allowed host slot names",
@@ -829,7 +848,7 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
     return helpOutcome(
       "Usage: zero xplat-verify-image --target <id> --file <core.hex> --image <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--compact]",
       [
-        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
         "--image <path>            Packed binary to verify by exact byte-for-byte re-derivation",
         "--slots <csv>             Comma-separated allowed host slot names",
@@ -899,6 +918,18 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
 
   if (targetRaw === "linux-x86_64") {
     const r = verifyLinuxPortableElf(imageBytes, {
+      coreBytes: coreParsed.bytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: slots,
+    });
+    ok = r.ok;
+    if (!r.ok) {
+      code = r.code;
+      message = r.message;
+      mismatchOffset = r.offset;
+    }
+  } else if (targetRaw === "linux-aarch64") {
+    const r = verifyLinuxArm64PortableElf(imageBytes, {
       coreBytes: coreParsed.bytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
@@ -1246,7 +1277,7 @@ function executePortableCoreOnce(opts: {
     };
   }
 
-  if (opts.target === "linux-x86_64") {
+  if (opts.target === "linux-x86_64" || opts.target === "linux-aarch64") {
     const helper = resolveLinuxGuestExecHelper();
     if (helper === null) {
       return {
@@ -1283,11 +1314,18 @@ function executePortableCoreOnce(opts: {
       };
     }
     const linuxAllowNames = policy.linuxSyscalls;
-    const packed = packLinuxPortableElf({
-      coreBytes: opts.coreBytes,
-      rodataBytes: rodataArr,
-      allowedHostSlots: opts.slots,
-    });
+    const packed =
+      opts.target === "linux-aarch64"
+        ? packLinuxArm64PortableElf({
+            coreBytes: opts.coreBytes,
+            rodataBytes: rodataArr,
+            allowedHostSlots: opts.slots,
+          })
+        : packLinuxPortableElf({
+            coreBytes: opts.coreBytes,
+            rodataBytes: rodataArr,
+            allowedHostSlots: opts.slots,
+          });
     if (!packed.ok) {
       return {
         ok: false,
@@ -1467,7 +1505,7 @@ export function runXplatRunCommand(args: readonly string[]): XplatCliOutcome {
     return helpOutcome(
       "Usage: zero xplat-run --target <id> --file <core.hex> [--mode auto|native|emu] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--stdin <str>|--stdin-hex <hex>] [--arg <val>...] [--timeout-ms <ms>]",
       [
-        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
         "--mode auto|native|emu    Execution mode (emu supports aarch64 virtual host)",
         "--slots <csv>             Comma-separated allowed host slot names",
@@ -1584,7 +1622,7 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
     return helpOutcome(
       "Usage: zero xplat-test --target <id> --file <core.hex> --cases <cases.json> [--mode auto|native|emu] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--timeout-ms <ms>]",
       [
-        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
         "--cases <cases.json>      JSON file with { \"cases\": [{ name, argv?, stdin?|stdin_hex?, stdout?, exit? }] }",
         "--mode auto|native|emu    Execution mode (emu supports aarch64 virtual host)",
