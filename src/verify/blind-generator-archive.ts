@@ -257,6 +257,20 @@ export function validateBlindGeneratorArchive(
       continue;
     }
 
+    // Enforce exact encoding-by-category so binary entries can NEVER be hashed as utf8 text
+    // and then decoded as hex bytes (`#discussion_r5088676537`).
+    const expectedEncoding: "hex" | "utf8" = e.category === "lrat" ? "utf8" : "hex";
+    if (e.artifact_encoding !== expectedEncoding) {
+      violations.push(
+        `${e.id}: category '${e.category}' requires artifact_encoding '${expectedEncoding}', got '${e.artifact_encoding}'`,
+      );
+      continue;
+    }
+    if (e.category === "lrat" && (e.companion_cnf === undefined || e.companion_cnf.trim().length === 0)) {
+      violations.push(`${e.id}: category 'lrat' requires non-empty companion_cnf`);
+      continue;
+    }
+
     let recomputed: string | null = null;
     if (e.artifact_encoding === "hex") {
       const bytes = hexToBytes(e.artifact_data);
@@ -345,6 +359,8 @@ export function parseBlindGeneratorArchiveJson(
       description === null ||
       origin !== "held_out_generator" ||
       (artifact_encoding !== "hex" && artifact_encoding !== "utf8") ||
+      (category === "lrat" && artifact_encoding !== "utf8") ||
+      (category !== "lrat" && artifact_encoding !== "hex") ||
       artifact_data === null ||
       artifact_sha256 === null ||
       (companionRaw !== null && companion_cnf === null)

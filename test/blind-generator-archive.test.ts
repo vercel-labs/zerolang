@@ -104,4 +104,22 @@ test("blind-generator-archive negative controls refuse tampered archive_sha256, 
       generator_seed: 1,
     }),
   );
+
+  // 6. Binary entry marked `utf8` (attempting to bypass regression byte-digest exclusion) MUST fail closed!
+  const spoofedHex = "0fae17c3";
+  const spoofedEntry = {
+    ...archive.entries[0]!,
+    category: "fp_env" as const,
+    artifact_encoding: "utf8" as const,
+    artifact_data: spoofedHex,
+    artifact_sha256: digestHeldOutArtifact(spoofedHex),
+  };
+  const spoofedVal = validateBlindGeneratorArchive({
+    ...archive,
+    entries: [spoofedEntry],
+  });
+  assert.equal(spoofedVal.ok, false);
+  if (!spoofedVal.ok) {
+    assert.ok(spoofedVal.violations.some((v) => v.includes("requires artifact_encoding 'hex'")));
+  }
 });
