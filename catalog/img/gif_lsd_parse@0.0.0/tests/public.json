@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_89a_gct",
+      "buffers": {
+        "buf": "4749463839614001f000f70000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "packed": 1584858661184
+      }
+    },
+    {
+      "name": "valid_87a_nogct",
+      "buffers": {
+        "buf": "47494638376110002000700000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "packed": 2097168
+      }
+    },
+    {
+      "name": "reject_88a",
+      "buffers": {
+        "buf": "47494638386110001000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "reject_zero_width",
+      "buffers": {
+        "buf": "47494638396100001000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "reject_short",
+      "buffers": {
+        "buf": "474946383961100010000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "packed": -1
+      }
+    }
+  ]
+}

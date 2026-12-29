@@ -1,0 +1,43 @@
+0000: ea ff 9f 52 ; movz w10, #65535
+0004: 0b 02 80 52 ; movz w11, #16
+0008: e2 04 00 b4 ; loop: cbz x2, ok
+000c: 24 0c 40 39 ; ldrb w4, [x1, #3]
+0010: a4 00 00 34 ; cbz w4, zero_px
+0014: 84 00 03 4b ; sub w4, w4, w3
+0018: 84 20 00 11 ; add w4, w4, #8
+001c: 9f 1c 00 31 ; cmn w4, #7
+0020: aa 00 00 54 ; b.ge nonzero
+0024: 1f 00 00 79 ; zero_px: strh wzr, [x0, #0]
+0028: 1f 04 00 79 ; strh wzr, [x0, #2]
+002c: 1f 08 00 79 ; strh wzr, [x0, #4]
+0030: 19 00 00 14 ; b next
+0034: 25 00 40 39 ; nonzero: ldrb w5, [x1, #0]
+0038: 26 04 40 39 ; ldrb w6, [x1, #1]
+003c: 27 08 40 39 ; ldrb w7, [x1, #2]
+0040: 9f 00 00 71 ; cmp w4, #0
+0044: ca 00 00 54 ; b.ge shl_pos
+0048: e4 03 04 4b ; neg w4, w4
+004c: a5 24 c4 1a ; lsr w5, w5, w4
+0050: c6 24 c4 1a ; lsr w6, w6, w4
+0054: e7 24 c4 1a ; lsr w7, w7, w4
+0058: 0c 00 00 14 ; b store
+005c: 9f 00 0b 6b ; shl_pos: cmp w4, w11
+0060: 64 c1 84 1a ; csel w4, w11, w4, gt
+0064: a5 20 c4 1a ; lsl w5, w5, w4
+0068: c6 20 c4 1a ; lsl w6, w6, w4
+006c: e7 20 c4 1a ; lsl w7, w7, w4
+0070: bf 00 0a 6b ; cmp w5, w10
+0074: 45 81 85 1a ; csel w5, w10, w5, hi
+0078: df 00 0a 6b ; cmp w6, w10
+007c: 46 81 86 1a ; csel w6, w10, w6, hi
+0080: ff 00 0a 6b ; cmp w7, w10
+0084: 47 81 87 1a ; csel w7, w10, w7, hi
+0088: 05 00 00 79 ; store: strh w5, [x0, #0]
+008c: 06 04 00 79 ; strh w6, [x0, #2]
+0090: 07 08 00 79 ; strh w7, [x0, #4]
+0094: 21 10 00 91 ; next: add x1, x1, #4
+0098: 00 18 00 91 ; add x0, x0, #6
+009c: 42 04 00 d1 ; sub x2, x2, #1
+00a0: da ff ff 17 ; b loop
+00a4: 00 00 80 d2 ; ok: movz x0, #0
+00a8: c0 03 5f d6 ; ret

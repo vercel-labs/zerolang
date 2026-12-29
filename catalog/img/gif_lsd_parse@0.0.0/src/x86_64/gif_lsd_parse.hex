@@ -1,0 +1,32 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 83 fe 0d           ; cmp rsi, 13
+000b: 72 5d                 ; jb fail
+000d: 81 3f 47 49 46 38     ; cmp dword [rdi], 0x38464947
+0013: 75 55                 ; jne fail
+0015: 80 7f 05 61           ; cmp byte [rdi+5], 0x61
+0019: 75 4f                 ; jne fail
+001b: 31 c9                 ; xor ecx, ecx
+001d: 80 7f 04 37           ; cmp byte [rdi+4], 0x37
+0021: 74 0b                 ; je chk_dims
+0023: 80 7f 04 39           ; cmp byte [rdi+4], 0x39
+0027: 75 41                 ; jne fail
+0029: b9 01 00 00 00        ; mov ecx, 1
+002e: 44 0f b7 47 06        ; chk_dims: movzx r8d, word [rdi+6]
+0033: 45 85 c0              ; test r8d, r8d
+0036: 74 32                 ; jz fail
+0038: 44 0f b7 4f 08        ; movzx r9d, word [rdi+8]
+003d: 45 85 c9              ; test r9d, r9d
+0040: 74 28                 ; jz fail
+0042: 0f b6 57 0a           ; movzx edx, byte [rdi+10]
+0046: 89 d0                 ; mov eax, edx
+0048: c1 e8 07              ; shr eax, 7
+004b: 83 e2 07              ; and edx, 7
+004e: 48 c1 e0 04           ; shl rax, 4
+0052: 48 09 d0              ; or rax, rdx
+0055: 48 c1 e0 04           ; shl rax, 4
+0059: 48 09 c8              ; or rax, rcx
+005c: 48 c1 e0 10           ; shl rax, 16
+0060: 4c 09 c8              ; or rax, r9
+0063: 48 c1 e0 10           ; shl rax, 16
+0067: 4c 09 c0              ; or rax, r8
+006a: c3                    ; fail: ret

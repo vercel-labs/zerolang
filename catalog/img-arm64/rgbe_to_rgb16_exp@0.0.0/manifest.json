@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img-arm64/rgbe_to_rgb16_exp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:768aa8f28a23e996edcc3fa7ddf2dc85e3415f7ef81f8d0c0a5ee5e765dc6842",
+    "aarch64/proof-card.md": "sha256:a075d7cc27fc5dadd8f0deb82af714b05ad512313a605e20cb7348c09d96e18a",
+    "contract.json": "sha256:a09f6cc8c6d3613ce36e89c1ec36234cc450de276273300bef137da0c7c86b2b",
+    "intent.md": "sha256:0208a295cb3a577c886512c3ee02d0595621854cf45cb32ec44bd5e88dd703f4",
+    "src/aarch64/rgbe_to_rgb16_exp.hex": "sha256:f5d4a1d62cee0ed5b53fbd7abe8234b5e3f13b9278f6ae1f6c218fd075caddef",
+    "tests/public.json": "sha256:e68164610b47862469c575329194d2d41e9e4b5cfcdf74cdf0017d0aa4727381"
+  },
+  "bundle_digest": "sha256:5e89fc50e59b23d3d0ad3ad81a4ce6b615882a6aa23fb2dbc43da399480a28d1",
+  "tests_digest": "sha256:a4cd881afa97b9ce3717d924d030800bb193b8863092b10d5fc517da7b0d2080"
+}
