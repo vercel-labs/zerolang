@@ -51,7 +51,6 @@ test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing b
   const work = mkdtempSync(join(tmpdir(), "zerolang-cat-pins-"));
   try {
     cpSync(join(CATALOG_DIR, "sys"), join(work, "sys"), { recursive: true });
-    cpSync(join(CATALOG_DIR, "sys-arm64"), join(work, "sys-arm64"), { recursive: true });
     assert.equal(verifyAuditedCatalogPins(work, pinned).ok, true);
 
     const evilDir = join(work, "sys/evil@0.0.0/x86_64");
@@ -76,7 +75,7 @@ test("verifyAuditedCatalogPins negative controls reject 1-byte tamper, missing b
     }
     writeFileSync(writeHexPath, origWrite, "utf8");
 
-    rmSync(join(work, "sys-arm64/write@0.0.0"), { recursive: true, force: true });
+    rmSync(join(work, "sys/write@0.0.0/arm64"), { recursive: true, force: true });
     const missing = verifyAuditedCatalogPins(work, pinned);
     assert.equal(missing.ok, false);
     if (!missing.ok) {

@@ -1,5 +1,7 @@
 # sys/futex_wait@0.0.0
 
+## x86_64
+
 ## Behavior
 
 Issues one Linux x86-64 `futex(2)` system call with `FUTEX_WAIT` (`__NR_futex = 202`, `op = 0`) on the 32-bit word at `uaddr`.
@@ -21,3 +23,7 @@ Issues one Linux x86-64 `futex(2)` system call with `FUTEX_WAIT` (`__NR_futex = 
 - The wait blocks, so the termination kind is `os_blocking`. A thread that waits on a word no other thread wakes never returns.
 - The address must be visible to the thread that wakes it. In one address space that is an `arena` or `stack` address, which is why the contract names only those regions.
 - The operands are one 32-bit word and one 32-bit expected value. The routine reads `rsi` before it clears the register, so `expected` survives only as the kernel's `val` argument.
+
+## arm64
+
+Wait on a 32-bit futex word at `uaddr` while `*uaddr == expected` via Linux AArch64 `futex(uaddr, FUTEX_WAIT, expected, NULL, NULL, 0)` (`SYS_futex = 98`).

@@ -1,15 +1,213 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "img/write_png_stored",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "img",
+  "name": "write_png_stored",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:857273c9f8105af0b2d7048a2865b813de21118c43162a9999079563c5b082e4",
-    "intent.md": "sha256:3978a6306ebfa7c4a8a399ef8bb765b96cdbdb093d2db62423e60b9fa7f263e1",
-    "tests/public.json": "sha256:6b52240f651ff315b984bff0b342da31a1cc175aaf94f7d3c4ef7d15180d5aea",
-    "x86_64/code.hex": "sha256:67781aabe94cdb002cb87ef205dcac9368c4d13d8dbafbd3610d4761c21627bb",
-    "x86_64/convention.md": "sha256:a32eb7039d81b721b65845b2f4688a4c32f5501b4bda03d6a3a85fe91bf213f5",
-    "x86_64/proof-card.md": "sha256:6eea1270baa7e1b83a634e72ff8771b7e99ed21d962a0a443c9074ecd044a4a4"
-  },
-  "bundle_digest": "sha256:487bbadf7e931d9b797a0e411314b713cda5cced6248cb3ca316321f4894329f",
-  "tests_digest": "sha256:1f4f64b39eb3c1ca8dcae7ec2585ca62b7300facd1c6cfd3160ca845774abfb7"
+  "arches": {
+    "x86_64": {
+      "id": "img/write_png_stored",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "img/write_png_stored",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5c700cb2d40dd93cb7825e4edcd5cac1d566007eb19af326529f9768cd337e8d",
+        "code_bytes": 542,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "rgb8",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rdx"
+                },
+                "b": {
+                  "op": "mul",
+                  "a": {
+                    "op": "const",
+                    "value": 3
+                  },
+                  "b": {
+                    "op": "param",
+                    "reg": "rsi"
+                  }
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "width",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 1,
+              "max": 16384
+            },
+            {
+              "reg": "rdx",
+              "name": "height",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 1,
+              "max": 16384
+            },
+            {
+              "reg": "rcx",
+              "name": "out_buf",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf"
+              ],
+              "span_bytes": {
+                "op": "add",
+                "a": {
+                  "op": "const",
+                  "value": 63
+                },
+                "b": {
+                  "op": "mul",
+                  "a": {
+                    "op": "param",
+                    "reg": "rdx"
+                  },
+                  "b": {
+                    "op": "add",
+                    "a": {
+                      "op": "const",
+                      "value": 6
+                    },
+                    "b": {
+                      "op": "mul",
+                      "a": {
+                        "op": "const",
+                        "value": 3
+                      },
+                      "b": {
+                        "op": "param",
+                        "reg": "rsi"
+                      }
+                    }
+                  }
+                }
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "png_bytes",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 72,
+              "max": "profile.max_tracked"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rdi",
+            "rsi",
+            "rdx",
+            "rcx"
+          ],
+          "stack_bytes": 48,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rcx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "add",
+            "a": {
+              "op": "const",
+              "value": 63
+            },
+            "b": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "reg": "rdx"
+              },
+              "b": {
+                "op": "add",
+                "a": {
+                  "op": "const",
+                  "value": 6
+                },
+                "b": {
+                  "op": "mul",
+                  "a": {
+                    "op": "const",
+                    "value": 3
+                  },
+                  "b": {
+                    "op": "param",
+                    "reg": "rsi"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3978a6306ebfa7c4a8a399ef8bb765b96cdbdb093d2db62423e60b9fa7f263e1",
+        "tests/public.json": "sha256:6b52240f651ff315b984bff0b342da31a1cc175aaf94f7d3c4ef7d15180d5aea",
+        "x86_64/code.hex": "sha256:67781aabe94cdb002cb87ef205dcac9368c4d13d8dbafbd3610d4761c21627bb"
+      },
+      "bundle_digest": "sha256:cc73bc85248ec896fde7d69ab2a3d5fd6a0e84d9bd2fff0f4484a6a69e953070",
+      "tests_digest": "sha256:1f4f64b39eb3c1ca8dcae7ec2585ca62b7300facd1c6cfd3160ca845774abfb7"
+    }
+  }
 }

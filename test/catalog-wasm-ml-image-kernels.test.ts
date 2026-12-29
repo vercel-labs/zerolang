@@ -12,7 +12,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = {
   exports: Record<string, unknown>;
@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const LN_DIR = join(ROOT, "catalog/wasm/layernorm_f32@0.0.0");
-const IM2COL_DIR = join(ROOT, "catalog/wasm/im2col_tile_f32@0.0.0");
-const GEMM_DIR = join(ROOT, "catalog/wasm/gemm_tile_f32@0.0.0");
+const LN_DIR = join(ROOT, "catalog/wasm/layernorm_f32@0.0.0/wasm32");
+const IM2COL_DIR = join(ROOT, "catalog/wasm/im2col_tile_f32@0.0.0/wasm32");
+const GEMM_DIR = join(ROOT, "catalog/wasm/gemm_tile_f32@0.0.0/wasm32");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -63,9 +63,9 @@ function resealTempBundle(dir: string): void {
 
 test("layernorm_f32, im2col_tile_f32, and gemm_tile_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: LN_DIR, hex: join(LN_DIR, "src/wasm32/layernorm_f32.hex"), bytes: 1012, loops: 6, cases: 3 },
-    { dir: IM2COL_DIR, hex: join(IM2COL_DIR, "src/wasm32/im2col_tile_f32.hex"), bytes: 525, loops: 4, cases: 3 },
-    { dir: GEMM_DIR, hex: join(GEMM_DIR, "src/wasm32/gemm_tile_f32.hex"), bytes: 551, loops: 4, cases: 3 },
+    { dir: LN_DIR, hex: join(LN_DIR, "code.hex"), bytes: 1012, loops: 6, cases: 3 },
+    { dir: IM2COL_DIR, hex: join(IM2COL_DIR, "code.hex"), bytes: 525, loops: 4, cases: 3 },
+    { dir: GEMM_DIR, hex: join(GEMM_DIR, "code.hex"), bytes: 551, loops: 4, cases: 3 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -90,7 +90,7 @@ test("layernorm_f32, im2col_tile_f32, and gemm_tile_f32 validate, verify, pass f
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ml-img-"));
   try {
     const copy = join(tmp, "gemm_tile_f32@0.0.0");
-    cpSync(GEMM_DIR, copy, { recursive: true });
+    copyCatalogBundle(GEMM_DIR, copy);
     const hPath = join(copy, "src/wasm32/gemm_tile_f32.hex");
     const mutated = readFileSync(hPath, "utf8").replace("fd e6 01", "fd e4 01");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));
@@ -113,7 +113,7 @@ test("layernorm_f32, im2col_tile_f32, and gemm_tile_f32 validate, verify, pass f
 });
 
 test("layernorm_f32 matches f64 oracle within 1e-5 across odd length, in-place alias, and guard canaries", () => {
-  const bytes = loadBytes(join(LN_DIR, "src/wasm32/layernorm_f32.hex"));
+  const bytes = loadBytes(join(LN_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -210,8 +210,8 @@ test("layernorm_f32 matches f64 oracle within 1e-5 across odd length, in-place a
 });
 
 test("tiled im2col_3x3_f32 + gemm_f32 matches direct f64 Conv2D across stride 1/2, pad 0/1, odd HxW, and tile seams", () => {
-  const imBytes = loadBytes(join(IM2COL_DIR, "src/wasm32/im2col_tile_f32.hex"));
-  const gmBytes = loadBytes(join(GEMM_DIR, "src/wasm32/gemm_tile_f32.hex"));
+  const imBytes = loadBytes(join(IM2COL_DIR, "code.hex"));
+  const gmBytes = loadBytes(join(GEMM_DIR, "code.hex"));
 
   const imV8 = new WASM_API.Instance(new WASM_API.Module(imBytes));
   const imMem = new Uint8Array((imV8.exports.memory as { buffer: ArrayBuffer }).buffer);
@@ -328,7 +328,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
 
   // layernorm_f32
   {
-    const bytes = loadBytes(join(LN_DIR, "src/wasm32/layernorm_f32.hex"));
+    const bytes = loadBytes(join(LN_DIR, "code.hex"));
     const inst = new WASM_API.Instance(new WASM_API.Module(bytes));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.layernorm_f32 as (s: number, g: number, b: number, d: number, n: number, eps: number) => number;
@@ -340,7 +340,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
   }
   // im2col_3x3_f32
   {
-    const bytes = loadBytes(join(IM2COL_DIR, "src/wasm32/im2col_tile_f32.hex"));
+    const bytes = loadBytes(join(IM2COL_DIR, "code.hex"));
     const inst = new WASM_API.Instance(new WASM_API.Module(bytes));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.im2col_3x3_f32 as (s: number, d: number, h: number, w: number, y0: number, oh: number, st: number, p: number) => number;
@@ -353,7 +353,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
   }
   // gemm_f32
   {
-    const bytes = loadBytes(join(GEMM_DIR, "src/wasm32/gemm_tile_f32.hex"));
+    const bytes = loadBytes(join(GEMM_DIR, "code.hex"));
     const inst = new WASM_API.Instance(new WASM_API.Module(bytes));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.gemm_f32 as (a: number, b: number, c: number, m: number, n: number, k: number) => number;

@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { normalizeReg } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, readHexFile, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { ROOT, readHexFile, runCli, withTempDecodedCatalog, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -54,7 +54,7 @@ type RoutineSpec = {
 const PR3_ROUTINES: readonly RoutineSpec[] = [
   {
     id: "core/crc32",
-    dir: "catalog/core/crc32@0.0.0",
+    dir: "catalog/core/crc32@0.0.0/x86_64",
     expectedBytes: 62,
     expectedLoops: 2,
     expectedStack: 0,
@@ -63,7 +63,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "core/adler32",
-    dir: "catalog/core/adler32@0.0.0",
+    dir: "catalog/core/adler32@0.0.0/x86_64",
     expectedBytes: 100,
     expectedLoops: 1,
     expectedStack: 0,
@@ -72,7 +72,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "img/fmt_ppm_header",
-    dir: "catalog/img/fmt_ppm_header@0.0.0",
+    dir: "catalog/img/fmt_ppm_header@0.0.0/x86_64",
     expectedBytes: 150,
     expectedLoops: 3,
     expectedStack: 0,
@@ -81,7 +81,7 @@ const PR3_ROUTINES: readonly RoutineSpec[] = [
   },
   {
     id: "img/write_png_stored",
-    dir: "catalog/img/write_png_stored@0.0.0",
+    dir: "catalog/img/write_png_stored@0.0.0/x86_64",
     expectedBytes: 542,
     expectedLoops: 5,
     expectedStack: 48,
@@ -95,7 +95,7 @@ function bundleAbs(rel: string): string {
 }
 
 function verifyCaller(callerHex: string, spec: RoutineSpec): { status: number; report: VerifyReport } {
-  const contractObj = JSON.parse(readFileSync(join(bundleAbs(spec.dir), "contract.json"), "utf8")) as Record<string, unknown>;
+  const contractObj = readCatalogContract<Record<string, unknown>>(bundleAbs(spec.dir));
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr3-calls-"));
   try {
     const tablePath = join(dir, "calls.json");
@@ -129,10 +129,10 @@ test("PR 3: all 4 bundles pass `catalog validate --dir` and `--contract`", () =>
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 6);
+    assert.equal(report.checkedFiles, 3);
     assert.deepEqual(report.errors, []);
 
-    const contractRes = runCli(["catalog", "validate", "--contract", join(dirPath, "contract.json"), "--json"]);
+    const contractRes = runCli(["catalog", "validate", "--contract", dirPath, "--json"]);
     assert.equal(contractRes.status, 0, `${spec.id} contract: ${contractRes.stdout}`);
     const cReport = JSON.parse(contractRes.stdout) as CatalogReport;
     assert.equal(cReport.ok, true, spec.id);
@@ -143,8 +143,8 @@ test("PR 3: tampering x86_64/code.bin fails closed with catalog-digest-mismatch"
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr3-tamper-"));
   try {
     const copy = join(dir, "write_png_stored@0.0.0");
-    cpSync(bundleAbs("catalog/img/write_png_stored@0.0.0"), copy, { recursive: true });
-    const hexPath = join(copy, "x86_64", "code.hex");
+    copyCatalogBundle(bundleAbs("catalog/img/write_png_stored@0.0.0/x86_64"), copy);
+    const hexPath = join(copy, "x86_64/code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const res = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(res.status, 1);
@@ -159,8 +159,8 @@ test("PR 3: tampering x86_64/code.bin fails closed with catalog-digest-mismatch"
 test("PR 3: all 4 routines match x86_64/code.hex, decode cleanly, pass CFG, dual-decoder crossCheck, and clobber audit", () => {
   for (const spec of PR3_ROUTINES) {
     const dirPath = bundleAbs(spec.dir);
-    const bin = readHexFile(join(dirPath, "x86_64", "code.hex"));
-    const hexText = readFileSync(join(dirPath, "x86_64", "code.hex"), "utf8");
+    const bin = readHexFile(join(dirPath, "code.hex"));
+    const hexText = readFileSync(join(dirPath, "code.hex"), "utf8");
     const parsed = parseHexInput(hexText);
     if (parsed.ok === false) {
       assert.fail(`${spec.id}: x86_64/code.hex parse failed: ${parsed.error.message}`);
@@ -173,7 +173,7 @@ test("PR 3: all 4 routines match x86_64/code.hex, decode cleanly, pass CFG, dual
       assert.fail(`${spec.id}: decodeLeaf failed: ${decoded.message}`);
     }
 
-    const contract = JSON.parse(readFileSync(join(dirPath, "contract.json"), "utf8")) as {
+    const contract = readCatalogContract(dirPath) as {
       abi: { clobbers: string[]; preserves: string[] };
     };
     const clobberSet = new Set(contract.abi.clobbers);
@@ -214,7 +214,7 @@ test("PR 3: all 4 routines match x86_64/code.hex, decode cleanly, pass CFG, dual
 test("PR 3: pure routines pass standalone verify-leaf and direct call contracts, and mem_write routines are capability-gated", () => {
   for (const spec of PR3_ROUTINES) {
     if (!spec.standaloneLeafVerifiable) continue;
-    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "x86_64", "code.hex"), "--json"]);
+    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "code.hex"), "--json"]);
     assert.equal(res.status, 0, `${spec.id}: ${res.stdout}${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyReport;
     assert.equal(report.ok, true, spec.id);

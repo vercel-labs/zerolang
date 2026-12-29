@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const MEM_LINE_IO_BUNDLES = [
   "mem/line_len@0.0.0",
@@ -25,7 +26,7 @@ const MEM_LINE_IO_BUNDLES = [
 
 test("all 10 mem line-io bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of MEM_LINE_IO_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 mem line-io bundles validate, verify with live cases, and pass xpla
 });
 
 test("calling mem/fill_u64 via FUNC_V2_PROFILE enforces writable 8-byte-aligned count*8 span (positive passes; short span, unaligned, or read-only dst fails closed)", () => {
-  const loaded = readBundle(join("catalog", "mem/fill_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "mem/fill_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 2; mov edx, 0x55aa55aa; call fill_u64@0x401100; ret`

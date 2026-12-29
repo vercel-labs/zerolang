@@ -79,7 +79,7 @@ test("computeStatementId is deterministic across fragment_exits ordering and sen
 test("CLI: verify-receipt emits statement_id and enforces --expected-statement-id fail-closed", () => {
   const work = mkdtempSync(join(tmpdir(), "zerolang-stmt-id-"));
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/ct_is_zero@0.0.0/x86_64";
     const prove = runCli([
       "--experimental=prove", "prove",
       "--dir", routine,

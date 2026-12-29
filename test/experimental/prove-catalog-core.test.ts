@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
+
 import {
   checkBvToAufliaTranslation,
   checkConcatExtractSimplification,
@@ -145,13 +147,13 @@ test(
     if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
 
     const bundles = [
-      "catalog/arena/reset@0.0.0",
-      "catalog/core/memchr@0.0.0",
-      "catalog/core/find_byte@0.0.0",
-      "catalog/core/strlen@0.0.0",
-      "catalog/core/memcpy@0.0.0",
-      "catalog/core/memcmp@0.0.0",
-      "catalog/core/memset@0.0.0",
+      "catalog/arena/reset@0.0.0/x86_64",
+      "catalog/core/memchr@0.0.0/x86_64",
+      "catalog/core/find_byte@0.0.0/x86_64",
+      "catalog/core/strlen@0.0.0/x86_64",
+      "catalog/core/memcpy@0.0.0/x86_64",
+      "catalog/core/memcmp@0.0.0/x86_64",
+      "catalog/core/memset@0.0.0/x86_64",
     ];
 
     for (const dir of bundles) {
@@ -189,9 +191,9 @@ test(
         "--hex",
         resetMutHex,
         "--spec",
-        join(ROOT, "catalog/arena/reset@0.0.0/spec.json"),
+        resolveBundleFileOnDisk(join(ROOT, "catalog/arena/reset@0.0.0/x86_64"), "spec.json")!.path,
         "--contract",
-        join(ROOT, "catalog/arena/reset@0.0.0/contract.json"),
+        join(ROOT, "catalog/arena/reset@0.0.0/x86_64"),
         "--solver",
         "z3",
         "--no-cache",
@@ -209,11 +211,11 @@ test(
         "--hex",
         findMutHex,
         "--spec",
-        join(ROOT, "catalog/core/find_byte@0.0.0/spec.json"),
+        resolveBundleFileOnDisk(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"), "spec.json")!.path,
         "--contract",
-        join(ROOT, "catalog/core/find_byte@0.0.0/contract.json"),
+        join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"),
         "--hints",
-        join(ROOT, "catalog/core/find_byte@0.0.0/proof/x86_64/proof.json"),
+        join(ROOT, "catalog/core/find_byte@0.0.0/x86_64/proof.json"),
         "--solver",
         "z3",
         "--no-cache",

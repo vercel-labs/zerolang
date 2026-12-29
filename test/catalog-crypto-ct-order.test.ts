@@ -10,6 +10,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const CRYPTO_CT_ORDER_BUNDLES = [
   "crypto/ct_select_u8@0.0.0",
@@ -28,7 +29,7 @@ const CRYPTO_CT_ORDER_BUNDLES = [
 
 test("all 12 constant-time order/select/rotl32 crypto bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of CRYPTO_CT_ORDER_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate: ${JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -44,7 +45,7 @@ test("all 12 constant-time order/select/rotl32 crypto bundles validate, verify, 
 });
 
 test("calling crypto/ct_lt_u64 propagates proven 0..1 return range and clobbers", () => {
-  const loaded = readBundle(join("catalog", "crypto/ct_lt_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "crypto/ct_lt_u64@0.0.0/x86_64"));
   assert.equal(loaded.ok, true);
   // 0x401000: mov edi, 10 (5B); mov esi, 20 (5B); call 0x402000 (rel32=0x0ff1, 5B); ret (1B)
   const parsed = parseHexInput("bf 0a 00 00 00 be 14 00 00 00 e8 f1 0f 00 00 c3");

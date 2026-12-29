@@ -16,7 +16,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { ROOT, copyCatalogBundle } from "./harness.ts";
 import {
   catalogDirCandidates,
   catalogModuleRoot,
@@ -229,11 +229,11 @@ test("packaged dist/zero binary discovers bundled ../catalog outside checkout, v
     }
     // Copy a minimal subset of real verified catalog bundles into $prefix/catalog.
     mkdirSync(join(pkgCat, "core"), { recursive: true });
-    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), join(pkgCat, "core", "find_byte@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"), join(pkgCat, "core", "find_byte@0.0.0"));
 
     // Place a poisoned decoy catalog inside cwd to verify cwd is never consulted.
-    mkdirSync(join(workDir, "catalog", "core", "find_byte@0.0.0"), { recursive: true });
-    writeFileSync(join(workDir, "catalog", "core", "find_byte@0.0.0", "manifest.json"), "{invalid json");
+    mkdirSync(join(workDir, "catalog", "core", "find_byte@0.0.0", "x86_64"), { recursive: true });
+    writeFileSync(join(workDir, "catalog", "core", "find_byte@0.0.0", "x86_64", "manifest.json"), "{invalid json");
 
     const cleanEnv: Record<string, string | undefined> = {
       HOME: emptyHome,

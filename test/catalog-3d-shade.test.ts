@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog, copyCatalogBundle } from "./harness.ts";
 
 type ShadeSpec = {
   id: string;
@@ -17,14 +17,14 @@ type ShadeSpec = {
 };
 
 const PR9_ROUTINES: readonly ShadeSpec[] = [
-  { id: "shade/brdf_lambert", dir: "catalog/shade/brdf_lambert@0.0.0", expectedBytes: 49, expectedStack: 0, hasRodata: false },
-  { id: "shade/fresnel_schlick", dir: "catalog/shade/fresnel_schlick@0.0.0", expectedBytes: 60, expectedStack: 0, hasRodata: false },
-  { id: "shade/mis_power", dir: "catalog/shade/mis_power@0.0.0", expectedBytes: 36, expectedStack: 0, hasRodata: false },
-  { id: "shade/bump_perturb", dir: "catalog/shade/bump_perturb@0.0.0", expectedBytes: 112, expectedStack: 0, hasRodata: false },
-  { id: "shade/noise_grad_3d", dir: "catalog/shade/noise_grad_3d@0.0.0", expectedBytes: 758, expectedStack: 80, hasRodata: false },
-  { id: "shade/sky_nishita", dir: "catalog/shade/sky_nishita@0.0.0", expectedBytes: 496, expectedStack: 0, hasRodata: true },
-  { id: "shade/brdf_ggx_eval", dir: "catalog/shade/brdf_ggx_eval@0.0.0", expectedBytes: 1299, expectedStack: 96, hasRodata: false },
-  { id: "shade/brdf_ggx_sample", dir: "catalog/shade/brdf_ggx_sample@0.0.0", expectedBytes: 1307, expectedStack: 112, hasRodata: false },
+  { id: "shade/brdf_lambert", dir: "catalog/shade/brdf_lambert@0.0.0/x86_64", expectedBytes: 49, expectedStack: 0, hasRodata: false },
+  { id: "shade/fresnel_schlick", dir: "catalog/shade/fresnel_schlick@0.0.0/x86_64", expectedBytes: 60, expectedStack: 0, hasRodata: false },
+  { id: "shade/mis_power", dir: "catalog/shade/mis_power@0.0.0/x86_64", expectedBytes: 36, expectedStack: 0, hasRodata: false },
+  { id: "shade/bump_perturb", dir: "catalog/shade/bump_perturb@0.0.0/x86_64", expectedBytes: 112, expectedStack: 0, hasRodata: false },
+  { id: "shade/noise_grad_3d", dir: "catalog/shade/noise_grad_3d@0.0.0/x86_64", expectedBytes: 758, expectedStack: 80, hasRodata: false },
+  { id: "shade/sky_nishita", dir: "catalog/shade/sky_nishita@0.0.0/x86_64", expectedBytes: 496, expectedStack: 0, hasRodata: true },
+  { id: "shade/brdf_ggx_eval", dir: "catalog/shade/brdf_ggx_eval@0.0.0/x86_64", expectedBytes: 1299, expectedStack: 96, hasRodata: false },
+  { id: "shade/brdf_ggx_sample", dir: "catalog/shade/brdf_ggx_sample@0.0.0/x86_64", expectedBytes: 1307, expectedStack: 112, hasRodata: false },
 ];
 
 test("PR 9: all 8 shade/ bundles pass catalog validate and catalog verify", () => {
@@ -35,7 +35,7 @@ test("PR 9: all 8 shade/ bundles pass catalog validate and catalog verify", () =
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 4 : 3, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -49,7 +49,7 @@ test("PR 9: tampered sky_nishita x86_64/rodata.bin fails closed with catalog-dig
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr9-neg-"));
   try {
     const copy = join(scratch, "sky_nishita");
-    cpSync(join(ROOT, "catalog/shade/sky_nishita@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/shade/sky_nishita@0.0.0/x86_64"), copy);
     const roPath = join(copy, "x86_64", "rodata.hex");
     writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
 

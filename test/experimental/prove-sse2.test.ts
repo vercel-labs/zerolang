@@ -10,6 +10,7 @@ import { cli, ROOT } from "../harness.ts";
 import { X86_64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch, lintRegisterNamesForArch } from "../../src/arch/dispatch.ts";
 import { parseJson } from "../../src/catalog/json.ts";
+import { discoverCatalogBundleDirs } from "../../src/catalog/layout.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
 import { lintSource } from "../../src/lint/lint.ts";
 import { parseHexInput } from "../../src/verify/parse-hex.ts";
@@ -275,7 +276,7 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
       hex: join(ROOT, "catalog/core/memchr_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-memchr_sse2.spec.json"),
       hints: join(FIXTURES, "core-memchr_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/memchr_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/memchr_sse2@0.0.0/x86_64"),
       profileFlag: null, // Must auto-default from contract.isa_profile ("zerolang-simd-v1")!
     },
     {
@@ -283,7 +284,7 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
       hex: join(ROOT, "catalog/core/memcmp_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-memcmp_sse2.spec.json"),
       hints: join(FIXTURES, "core-memcmp_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/memcmp_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/memcmp_sse2@0.0.0/x86_64"),
       profileFlag: null,
     },
     {
@@ -291,7 +292,7 @@ test("SSE2 kernels (memchr_sse2, memcmp_sse2, strnlen_sse2, pmovmskb_drain) emit
       hex: join(ROOT, "catalog/core/strnlen_sse2@0.0.0/x86_64/code.hex"),
       spec: join(FIXTURES, "core-strnlen_sse2.spec.json"),
       hints: join(FIXTURES, "core-strnlen_sse2.x86_64.proof.json"),
-      contract: join(ROOT, "catalog/core/strnlen_sse2@0.0.0/contract.json"),
+      contract: join(ROOT, "catalog/core/strnlen_sse2@0.0.0/x86_64"),
       profileFlag: null,
     },
     {
@@ -689,30 +690,26 @@ test("read-only lens recognizes jmp/js/jns, SSE2 integer mnemonics, and xmm regi
   // Sweep every x86_64 catalog code.hex file and verify 0 lint problems.
   const catRoot = join(ROOT, "catalog");
   let checked = 0;
-  for (const ns of readdirSync(catRoot, { withFileTypes: true })) {
-    if (!ns.isDirectory()) continue;
-    const nsDir = join(catRoot, ns.name);
-    for (const bundle of readdirSync(nsDir, { withFileTypes: true })) {
-      if (!bundle.isDirectory()) continue;
-      const hexPath = join(nsDir, bundle.name, "x86_64", "code.hex");
-      try {
-        const text = readFileSync(hexPath, "utf8");
-        const parsed = parseHexWithMap(text, hexPath);
-        assert.equal(parsed.ok, true, `${hexPath}: parseHexWithMap failed`);
-        if (!parsed.ok) continue;
-        const rep = lintSource(parsed.map, null, X86_64_ARCH);
-        assert.equal(rep.ok, true, `${hexPath}: lintSource failed`);
-        if (!rep.ok) continue;
-        const problems = rep.report.problems;
-        assert.equal(
-          problems.length,
-          0,
-          `${hexPath} had lint problems: ${JSON.stringify(problems)}`,
-        );
-        checked += 1;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
+  for (const item of discoverCatalogBundleDirs(catRoot)) {
+    if (item.archDir !== "x86_64") continue;
+    const hexPath = join(item.absDir, "code.hex");
+    try {
+      const text = readFileSync(hexPath, "utf8");
+      const parsed = parseHexWithMap(text, hexPath);
+      assert.equal(parsed.ok, true, `${hexPath}: parseHexWithMap failed`);
+      if (!parsed.ok) continue;
+      const rep = lintSource(parsed.map, null, X86_64_ARCH);
+      assert.equal(rep.ok, true, `${hexPath}: lintSource failed`);
+      if (!rep.ok) continue;
+      const problems = rep.report.problems;
+      assert.equal(
+        problems.length,
+        0,
+        `${hexPath} had lint problems: ${JSON.stringify(problems)}`,
+      );
+      checked += 1;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
   }
   assert.ok(checked >= 80, `expected >= 80 x86_64 catalog hex files checked, got ${String(checked)}`);

@@ -15,7 +15,7 @@
  *   and lists every difference for a decision.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
@@ -278,7 +278,9 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
   }
 
   if (contract.rodata !== null) {
-    const rodataFile = arch.codeHexFile.replace("code.hex", "rodata.hex");
+    const rodataFile = existsSync(join(dirPath, "rodata.hex"))
+      ? "rodata.hex"
+      : arch.codeHexFile.replace("code.hex", "rodata.hex");
     let rawRodata: string;
     try {
       rawRodata = readFileSync(join(dirPath, rodataFile), "utf8");

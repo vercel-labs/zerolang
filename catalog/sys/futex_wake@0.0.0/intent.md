@@ -1,5 +1,7 @@
 # sys/futex_wake@0.0.0
 
+## x86_64
+
 ## Behavior
 
 Wakes threads blocked in `sys/futex_wait@0.0.0` on the 32-bit word at `uaddr`.
@@ -22,3 +24,7 @@ Wakes threads blocked in `sys/futex_wait@0.0.0` on the 32-bit word at `uaddr`.
 - The zero-count branch is the one place the routine departs from a single pass-through call. It exists because `FUTEX_WAKE` with a count of zero wakes one waiter, which would break both the documented no-op and the return bound of at most `count`.
 - The termination kind is `os_blocking`, the same kind every audited syscall bundle declares. The wake itself does not block.
 - The address must be the one the waiters block on. The contract names the `arena`, `stack` and `scratch` regions because those are the regions a thread that shares the address space can see.
+
+## arm64
+
+Wake up to `count` waiters on the 32-bit futex word at `uaddr` via Linux AArch64 `futex(uaddr, FUTEX_WAKE, count, NULL, NULL, 0)` (`SYS_futex = 98`), returning `0` immediately when `count == 0`.

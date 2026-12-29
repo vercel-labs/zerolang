@@ -12,7 +12,7 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type WasmInstanceLike = {
   exports: Record<string, unknown>;
@@ -23,9 +23,9 @@ type WasmApi = {
 };
 const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
 
-const SILU_DIR = join(ROOT, "catalog/wasm/silu_f32@0.0.0");
-const RMS_DIR = join(ROOT, "catalog/wasm/rmsnorm_f32@0.0.0");
-const SOFTMAX_DIR = join(ROOT, "catalog/wasm/softmax_f32@0.0.0");
+const SILU_DIR = join(ROOT, "catalog/wasm/silu_f32@0.0.0/wasm32");
+const RMS_DIR = join(ROOT, "catalog/wasm/rmsnorm_f32@0.0.0/wasm32");
+const SOFTMAX_DIR = join(ROOT, "catalog/wasm/softmax_f32@0.0.0/wasm32");
 
 function loadBytes(hexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
@@ -63,9 +63,9 @@ function resealTempBundle(dir: string): void {
 
 test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: SILU_DIR, hex: join(SILU_DIR, "src/wasm32/silu_f32.hex"), bytes: 669, loops: 2, cases: 4 },
-    { dir: RMS_DIR, hex: join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"), bytes: 664, loops: 4, cases: 3 },
-    { dir: SOFTMAX_DIR, hex: join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"), bytes: 941, loops: 6, cases: 4 },
+    { dir: SILU_DIR, hex: join(SILU_DIR, "code.hex"), bytes: 669, loops: 2, cases: 4 },
+    { dir: RMS_DIR, hex: join(RMS_DIR, "code.hex"), bytes: 664, loops: 4, cases: 3 },
+    { dir: SOFTMAX_DIR, hex: join(SOFTMAX_DIR, "code.hex"), bytes: 941, loops: 6, cases: 4 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -90,7 +90,7 @@ test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, an
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ml-act-"));
   try {
     const copy = join(tmp, "softmax_f32@0.0.0");
-    cpSync(SOFTMAX_DIR, copy, { recursive: true });
+    copyCatalogBundle(SOFTMAX_DIR, copy);
     const hPath = join(copy, "src/wasm32/softmax_f32.hex");
     const mutated = readFileSync(hPath, "utf8").replace("43 00 00 00 00 38 02 00", "43 00 00 80 3f 38 02 00");
     assert.notEqual(mutated, readFileSync(hPath, "utf8"));
@@ -113,7 +113,7 @@ test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, an
 });
 
 test("silu_f32 matches f64 oracle within 1e-5 across odd lengths, extremes, in-place alias, and guard canaries", () => {
-  const bytes = loadBytes(join(SILU_DIR, "src/wasm32/silu_f32.hex"));
+  const bytes = loadBytes(join(SILU_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -189,7 +189,7 @@ test("silu_f32 matches f64 oracle within 1e-5 across odd lengths, extremes, in-p
 });
 
 test("rmsnorm_f32 matches f64 oracle within 1e-5 across odd lengths and in-place alias in V8 and interpreter", () => {
-  const bytes = loadBytes(join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"));
+  const bytes = loadBytes(join(RMS_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -246,7 +246,7 @@ test("rmsnorm_f32 matches f64 oracle within 1e-5 across odd lengths and in-place
 });
 
 test("softmax_f32 matches f64 oracle within 1e-5, handles mixed -Inf and all-masked -Inf rows with zero NaN", () => {
-  const bytes = loadBytes(join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"));
+  const bytes = loadBytes(join(SOFTMAX_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -353,19 +353,19 @@ test("security regression: oversized and wrapping n returns 1 with all 64 KiB me
   };
 
   checkKernel(
-    join(SILU_DIR, "src/wasm32/silu_f32.hex"),
+    join(SILU_DIR, "code.hex"),
     "silu_f32",
     (fn, n) => fn(0, 64, n),
     (n) => [i32Val(0), i32Val(64), i32Val(n)],
   );
   checkKernel(
-    join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"),
+    join(RMS_DIR, "code.hex"),
     "rmsnorm_f32",
     (fn, n) => fn(0, 64, 128, n, epsBits),
     (n) => [i32Val(0), i32Val(64), i32Val(128), i32Val(n), i32Val(epsBits)],
   );
   checkKernel(
-    join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"),
+    join(SOFTMAX_DIR, "code.hex"),
     "softmax_f32",
     (fn, n) => fn(0, 64, n),
     (n) => [i32Val(0), i32Val(64), i32Val(n)],

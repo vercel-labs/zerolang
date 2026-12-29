@@ -38,6 +38,13 @@ import {
   type CatalogDepEntry,
 } from "./deps.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
+import {
+  bundleSharedDir,
+  isAreaArchDirName,
+  resolveBundleFileOnDisk,
+  resolveCatalogBundleDir,
+  resolveV3BundleContext,
+} from "./layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 import { verifyContractBytes } from "./verify.ts";
 import { formatYankedRefusal, loadYankedRegistry } from "./yanked.ts";
@@ -130,9 +137,27 @@ export function isCatalogRootDir(dir: string): boolean {
     }
     for (let j = 0; j < entries.length; j++) {
       const name = entries[j] as string;
-      if (name.indexOf("@") > 0) {
+      if (name.indexOf("@") <= 0) continue;
+      const bPath = join(domPath, name);
+      try {
+        if (lstatSync(join(bPath, "manifest.json")).isFile()) {
+          return true;
+        }
+      } catch {
+        // check nested arch subdirs below
+      }
+      let subEntries: string[];
+      try {
+        if (!lstatSync(bPath).isDirectory()) continue;
+        subEntries = readdirSync(bPath);
+      } catch {
+        continue;
+      }
+      for (let k = 0; k < subEntries.length; k++) {
+        const sub = subEntries[k] as string;
+        if (!isAreaArchDirName(sub)) continue;
         try {
-          if (lstatSync(join(domPath, name, "manifest.json")).isFile()) {
+          if (lstatSync(join(bPath, sub, "manifest.json")).isFile()) {
             return true;
           }
         } catch {
@@ -230,6 +255,21 @@ export function checkTrustedPosixCatalogTree(
   const myUid = platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : -1;
   let visited = 0;
   const stack: { readonly dir: string; readonly depth: number }[] = [{ dir: absBundle, depth: 0 }];
+  const sharedDir = bundleSharedDir(absBundle);
+  if (sharedDir !== null) {
+    let sharedExists = false;
+    try {
+      lstatSync(sharedDir);
+      sharedExists = true;
+    } catch {
+      sharedExists = false;
+    }
+    if (sharedExists) {
+      const sharedRes = checkTrustedPosixEntry(sharedDir, "dir", platform);
+      if (sharedRes.ok === false) return sharedRes;
+      stack.push({ dir: sharedDir, depth: 0 });
+    }
+  }
   while (stack.length > 0) {
     const frame = stack.pop()!;
     if (frame.depth > MAX_POSIX_TREE_DEPTH) {
@@ -243,11 +283,18 @@ export function checkTrustedPosixCatalogTree(
       return { ok: false, path: frame.dir, reason: "cannot read directory: " + msg };
     }
     for (let i = 0; i < names.length; i++) {
+      const entryName = names[i] as string;
+      // When scanning the parent shared bundle directory (`catalog/<area>/<name>@<ver>/`),
+      // skip arch subdirectories (`x86_64`, `arm64`, `wasm32`, `wasm64`) so we only trust-check
+      // shared files/dirs; the active arch bundle dir is already scanned via its own stack frame.
+      if (sharedDir !== null && frame.dir === sharedDir && frame.depth === 0 && isAreaArchDirName(entryName)) {
+        continue;
+      }
       visited += 1;
       if (visited > MAX_POSIX_TREE_ENTRIES) {
         return { ok: false, path: frame.dir, reason: "exceeded maximum catalog bundle entry count" };
       }
-      const child = join(frame.dir, names[i] as string);
+      const child = join(frame.dir, entryName);
       let lst: ReturnType<typeof lstatSync>;
       try {
         lst = lstatSync(child);
@@ -968,6 +1015,47 @@ function collectBundleDirs(
     hasManifest = false;
   }
   if (hasManifest) {
+    // Check if this is a unified v3 bundle root (`manifest.json` with `arches`), in which case
+    // each arch subdirectory is a distinct catalog bundle target.
+    let v3Arches: string[] | null = null;
+    try {
+      const rReal = realpathSync(walkRoot);
+      const mLoaded = readContainedRegularFile(rReal, manifestPath);
+      if (mLoaded.ok) {
+        const mp = parseJson(mLoaded.data.toString("utf8"));
+        const mo = mp.ok ? asObj(mp.value) : null;
+        if (mo !== null && asString(objGet(mo, "schema")) === "zerolang-manifest-v3") {
+          const aObj = asObj(objGet(mo, "arches"));
+          if (aObj !== null) v3Arches = aObj.keys.slice().sort();
+        }
+      }
+    } catch {
+      v3Arches = null;
+    }
+    if (v3Arches !== null) {
+      for (let ai = 0; ai < v3Arches.length; ai++) {
+        const sub = v3Arches[ai] as string;
+        if (!isAreaArchDirName(sub)) continue;
+        const archDir = join(walkRoot, sub);
+        try {
+          const aSt = lstatSync(archDir);
+          if (aSt.isSymbolicLink() || !aSt.isDirectory()) continue;
+        } catch {
+          continue;
+        }
+        const treeTrust = checkTrustedPosixCatalogTree(archDir);
+        if (treeTrust.ok === false) {
+          const msg =
+            `warning: skipping untrusted catalog bundle "${archDir}" ` +
+            `(${treeTrust.path} ${treeTrust.reason})`;
+          if (onWarning !== undefined) onWarning(msg);
+          else process.stderr.write(msg + "\n");
+          continue;
+        }
+        out.push(archDir);
+      }
+      return;
+    }
     const treeTrust = checkTrustedPosixCatalogTree(walkRoot);
     if (treeTrust.ok === false) {
       const msg =
@@ -1030,7 +1118,8 @@ export function auditedSyscallPrimitives(
   }
   collectBundleDirs(rootOutcome.root, dirs);
   for (const dir of dirs) {
-    const contractPath = join(dir, "contract.json");
+    const v3Ctx = resolveV3BundleContext(dir);
+    const contractPath = v3Ctx !== null ? v3Ctx.manifestPath : join(dir, "contract.json");
     const contractTrust = checkTrustedPosixEntry(contractPath, "file");
     if (contractTrust.ok === false) {
       process.stderr.write(
@@ -1200,21 +1289,45 @@ function captureBundleCacheSnapshot(
   if (resolved.ok === false) {
     return null;
   }
+  const v3Ctx = resolveV3BundleContext(dir);
   const manifestStat = statRegularNoSymlink(join(resolved.rootReal, "manifest.json"));
   if (manifestStat === null) {
     return null;
   }
   const sealedStats: SealedFileStat[] = [manifestStat];
+  const absentPaths: string[] = [];
   const tracked = new Set<string>(["manifest.json"]);
+  if (v3Ctx !== null) {
+    const archPrefix = v3Ctx.archKey + "/";
+    for (const rel of resolved.sealedFiles) {
+      // Skip stripped short aliases (`code.hex`) when full v3 path (`x86_64/code.hex`) is also in the set.
+      if (!rel.startsWith(archPrefix) && resolved.sealedFiles.has(archPrefix + rel)) {
+        continue;
+      }
+      const entryStat = statRegularNoSymlink(join(resolved.rootReal, rel));
+      if (entryStat === null) {
+        return null;
+      }
+      sealedStats.push(entryStat);
+      tracked.add(rel);
+    }
+    return { sealedStats, absentPaths };
+  }
   for (const rel of resolved.sealedFiles) {
-    const entryStat = statRegularNoSymlink(join(resolved.rootReal, rel));
+    const resolvedFile = resolveBundleFileOnDisk(resolved.rootReal, rel);
+    if (resolvedFile === null) {
+      return null;
+    }
+    const entryStat = statRegularNoSymlink(resolvedFile.path);
     if (entryStat === null) {
       return null;
     }
     sealedStats.push(entryStat);
+    if (resolvedFile.shared) {
+      absentPaths.push(join(resolved.rootReal, rel));
+    }
     tracked.add(rel);
   }
-  const absentPaths: string[] = [];
   const legacyCandidates: readonly string[] = [arch.codeBinFile, arch.rodataBin, "contract.json"];
   for (let i = 0; i < legacyCandidates.length; i++) {
     const rel = legacyCandidates[i] as string;
@@ -1270,7 +1383,7 @@ export function resolveBundleAtDir(
   registry?: CatalogSnapshotRegistry,
 ): CatalogBundle | PlacementProblem {
   const manifestPath = join(dir, "manifest.json");
-  if (existsSync(manifestPath) === false) {
+  if (existsSync(manifestPath) === false && resolveV3BundleContext(dir) === null) {
     return {
       ok: false,
       code: "bundle-unknown",
@@ -1363,15 +1476,8 @@ export function resolveBundle(
   } catch {
     // Missing root falls through to bundle-unknown below.
   }
-  const dir = join(realRoot, record.id + "@" + record.version);
-  let dirExists = false;
-  try {
-    lstatSync(dir);
-    dirExists = true;
-  } catch {
-    dirExists = false;
-  }
-  if (!dirExists) {
+  const dir = resolveCatalogBundleDir(realRoot, record.id, record.version);
+  if (dir === null) {
     return {
       ok: false,
       code: "bundle-unknown",
@@ -1818,6 +1924,37 @@ export function readBundleDeps(
   selfVersion?: string,
 ): { ok: true; deps: readonly CatalogDepEntry[] } | PlacementProblem {
   const absDir = resolve(bundleDir);
+  const v3Ctx = resolveV3BundleContext(absDir);
+  if (v3Ctx !== null) {
+    let realRoot = v3Ctx.bundleRoot;
+    try {
+      realRoot = realpathSync(v3Ctx.bundleRoot);
+    } catch {
+      return { ok: false, code: "bundle-invalid", message: `cannot resolve bundle directory ${v3Ctx.bundleRoot}` };
+    }
+    const manifestLoaded = readContainedRegularFile(realRoot, v3Ctx.manifestPath);
+    if (manifestLoaded.ok === false) {
+      return { ok: false, code: "bundle-invalid", message: `manifest.json: ${manifestLoaded.message}` };
+    }
+    const manifestParsed = parseJson(manifestLoaded.data.toString("utf8"));
+    const mObj = manifestParsed.ok ? asObj(manifestParsed.value) : null;
+    const archesObj = mObj !== null ? asObj(objGet(mObj, "arches")) : null;
+    const archEntry = archesObj !== null ? asObj(objGet(archesObj, v3Ctx.archKey)) : null;
+    const depsVal = archEntry !== null ? objGet(archEntry, "deps") : null;
+    if (depsVal === null) {
+      return { ok: true, deps: [] };
+    }
+    const checked = validateDepsManifest(depsVal, selfId, selfVersion);
+    if (checked.ok === false) {
+      const first = checked.errors[0]!;
+      return {
+        ok: false,
+        code: "bundle-invalid",
+        message: `manifest.arches.${v3Ctx.archKey}.deps${first.path.length > 0 ? "." + first.path : ""}: ${first.message}`,
+      };
+    }
+    return { ok: true, deps: checked.value.deps };
+  }
   let realDir = absDir;
   try {
     realDir = realpathSync(absDir);

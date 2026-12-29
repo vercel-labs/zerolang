@@ -17,7 +17,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { asArr, asBool, asObj, asString, canonicalJsonValue, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
@@ -472,10 +473,61 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     if (opts.contractPath === null) {
       return fail("verify-receipt-missing-contract", "receipt binds contract_sha256; pass --contract <path> to verify it");
     }
-    const cRead = readBoundedRegularFile(opts.contractPath, "contract");
-    if (!cRead.ok) return fail(cRead.code, cRead.message);
-    if (cRead.sha256 !== contractSha) {
-      return fail("verify-receipt-contract-mismatch", `contract digest mismatch: expected ${contractSha}, got ${cRead.sha256}`);
+    const v3Ctx = resolveV3BundleContext(opts.contractPath);
+    let actualContractSha: string;
+    if (v3Ctx !== null) {
+      const mRead = readBoundedRegularFile(v3Ctx.manifestPath, "contract");
+      if (!mRead.ok) return fail(mRead.code, mRead.message);
+      const mp = parseJson(mRead.text);
+      const mObj = mp.ok ? asObj(mp.value) : null;
+      const arches = mObj !== null ? asObj(objGet(mObj, "arches")) : null;
+      const entry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+      const contractVal = entry !== null ? objGet(entry, "contract") : null;
+      if (contractVal === null) {
+        return fail("verify-receipt-io", `manifest '${v3Ctx.manifestPath}' missing arches.${v3Ctx.archKey}.contract`);
+      }
+      actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+    } else {
+      const cRead = readBoundedRegularFile(opts.contractPath, "contract");
+      if (!cRead.ok) return fail(cRead.code, cRead.message);
+      actualContractSha = cRead.sha256;
+      const cp = parseJson(cRead.text);
+      const cObj = cp.ok ? asObj(cp.value) : null;
+      if (cObj !== null && asString(objGet(cObj, "schema")) === "zerolang-manifest-v3") {
+        const arches = asObj(objGet(cObj, "arches"));
+        if (arches === null || arches.keys.length === 0) {
+          return fail("verify-receipt-io", `manifest '${opts.contractPath}' is missing arches`);
+        }
+        const archKey =
+          target === "linux-aarch64"
+            ? "arm64"
+            : target.startsWith("wasm64")
+              ? "wasm64"
+              : target.startsWith("wasm32")
+                ? "wasm32"
+                : "x86_64";
+        const chosenKey =
+          arches.keys.indexOf(archKey) >= 0
+            ? archKey
+            : arches.keys.length === 1
+              ? (arches.keys[0] as string)
+              : null;
+        if (chosenKey === null) {
+          return fail(
+            "verify-receipt-io",
+            `manifest '${opts.contractPath}' does not contain contract for target '${target}'`,
+          );
+        }
+        const entry = asObj(objGet(arches, chosenKey));
+        const contractVal = entry !== null ? objGet(entry, "contract") : null;
+        if (contractVal === null) {
+          return fail("verify-receipt-io", `manifest '${opts.contractPath}' missing arches.${chosenKey}.contract`);
+        }
+        actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+      }
+    }
+    if (actualContractSha !== contractSha) {
+      return fail("verify-receipt-contract-mismatch", `contract digest mismatch: expected ${contractSha}, got ${actualContractSha}`);
     }
   } else if (opts.contractPath !== null) {
     return fail("verify-receipt-contract-mismatch", "caller supplied --contract but receipt does not bind contract_sha256");

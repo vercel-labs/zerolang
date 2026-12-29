@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, readHexFile, runCli } from "./harness.ts";
+import { ROOT, readCatalogContract, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -518,7 +518,7 @@ test("CLI `catalog validate --dir` rejects tampered bundle_digest", () => {
 
 test("CLI `catalog validate --contract` validates a standalone contract file", () => {
   const dir = createTempBundle();
-  const result = runCli(["catalog", "validate", "--contract", join(dir, "contract.json"), "--json"]);
+  const result = runCli(["catalog", "validate", "--contract", dir, "--json"]);
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout) as CatalogReport;
   assert.equal(report.ok, true);
@@ -570,9 +570,9 @@ test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular 
 });
 
 test("CLI `catalog verify --contract --hex` verifies bytes against a contract and refuses bad bytes", () => {
-  const dir = join(ROOT, "catalog/core/memcpy@0.0.0");
-  const contractFile = join(dir, "contract.json");
-  const bin = readHexFile(join(dir, "x86_64", "code.hex"));
+  const dir = join(ROOT, "catalog/core/memcpy@0.0.0/x86_64");
+  const contractFile = dir;
+  const bin = readHexFile(join(dir, "code.hex"));
   const hex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const ok = runCli(["catalog", "verify", "--contract", contractFile, "--hex", hex, "--json"]);
   assert.equal(ok.status, 0, ok.stdout);
@@ -581,7 +581,7 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
   assert.equal(report.code, "verified");
 
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-bad-hex-contract-"));
-  const badContract = JSON.parse(readFileSync(contractFile, "utf8")) as Record<string, unknown>;
+  const badContract = readCatalogContract<Record<string, unknown>>(dir);
   badContract["code_bytes"] = 1;
   badContract["code_sha256"] = sha256Buffer(Buffer.from([0x0f]));
   const badContractPath = join(tmp, "contract.json");
@@ -593,9 +593,9 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
 });
 
 test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest disagrees with the contract", () => {
-  const dir = join(ROOT, "catalog/sys/close@0.0.0");
-  const contractFile = join(dir, "contract.json");
-  const bin = readHexFile(join(dir, "x86_64", "code.hex"));
+  const dir = join(ROOT, "catalog/sys/close@0.0.0/x86_64");
+  const contractFile = dir;
+  const bin = readHexFile(join(dir, "code.hex"));
   const exactHex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
 
   const exact = runCli(["catalog", "verify", "--contract", contractFile, "--hex", exactHex, "--json"]);
@@ -634,10 +634,10 @@ test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest
 });
 
 test("CLI `catalog verify` asks for --hex when it is given --contract", () => {
-  const contractFile = join(ROOT, "catalog/core/memcpy@0.0.0/contract.json");
+  const contractFile = join(ROOT, "catalog/core/memcpy@0.0.0/x86_64");
   const missing = runCli(["catalog", "verify", "--contract", contractFile]);
   assert.equal(missing.status, 2);
-  const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--hex", "c3"]);
+  const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0/x86_64"), "--hex", "c3"]);
   assert.equal(both.status, 2);
 });
 
@@ -902,7 +902,7 @@ test("legacy catalog bundles carrying x86_64/code.bin pass if byte-identical to 
 test("unmanifested on-disk x86_64/rodata.bin must match x86_64/rodata.hex or fail closed", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-rodata-bin-"));
   try {
-    cpSync(join(ROOT, "catalog/img/linear_to_srgb@0.0.0"), dir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/img/linear_to_srgb@0.0.0/x86_64"), dir);
     const decoded = readHexFile(join(dir, "x86_64", "rodata.hex"));
 
     // Matching unmanifested rodata.bin passes.

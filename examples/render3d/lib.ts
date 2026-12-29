@@ -66,13 +66,13 @@ export function buildRender3dElf(repoRoot: string): {
   if (!callerParsed.ok) throw new Error("caller.hex parse failed");
 
   const placements: readonly { dir: string; va: number; roVa?: number }[] = [
-    { dir: "catalog/rng/pcg32@0.0.0", va: 0x401380 },
-    { dir: "catalog/rng/sample_disk@0.0.0", va: 0x401400, roVa: 0x402000 },
-    { dir: "catalog/img/tonemap_aces@0.0.0", va: 0x401500, roVa: 0x402080 },
-    { dir: "catalog/img/linear_to_srgb@0.0.0", va: 0x401580, roVa: 0x402100 },
-    { dir: "catalog/img/write_png_stored@0.0.0", va: 0x401700 },
-    { dir: "catalog/sys/write_all@0.0.0", va: 0x401980 },
-    { dir: "catalog/sys/exit@0.0.0", va: 0x4019c0 },
+    { dir: "catalog/rng/pcg32@0.0.0/x86_64", va: 0x401380 },
+    { dir: "catalog/rng/sample_disk@0.0.0/x86_64", va: 0x401400, roVa: 0x402000 },
+    { dir: "catalog/img/tonemap_aces@0.0.0/x86_64", va: 0x401500, roVa: 0x402080 },
+    { dir: "catalog/img/linear_to_srgb@0.0.0/x86_64", va: 0x401580, roVa: 0x402100 },
+    { dir: "catalog/img/write_png_stored@0.0.0/x86_64", va: 0x401700 },
+    { dir: "catalog/sys/write_all@0.0.0/x86_64", va: 0x401980 },
+    { dir: "catalog/sys/exit@0.0.0/x86_64", va: 0x4019c0 },
   ];
 
   const elf = new Uint8Array(0x3000);
@@ -102,13 +102,13 @@ export function buildRender3dElf(repoRoot: string): {
     assert.equal(val.ok, true, `${p.dir}: ${val.code} ${val.message}`);
     const v = verifyCatalogBundle(abs);
     assert.equal(v.ok, true, `${p.dir}: ${v.code} ${v.message}`);
-    const codeParsed = parseHexInput(readFileSync(join(abs, "x86_64", "code.hex"), "utf8"));
+    const codeParsed = parseHexInput(readFileSync(join(abs, "code.hex"), "utf8"));
     assert.equal(codeParsed.ok, true, `${p.dir}: bad code.hex`);
     if (!codeParsed.ok) throw new Error(`${p.dir}: bad code.hex`);
     elf.set(codeParsed.bytes, 0x1000 + (p.va - 0x401000));
     catalogBytes += codeParsed.bytes.length;
     if (p.roVa !== undefined) {
-      const roParsed = parseHexInput(readFileSync(join(abs, "x86_64", "rodata.hex"), "utf8"));
+      const roParsed = parseHexInput(readFileSync(join(abs, "rodata.hex"), "utf8"));
       assert.equal(roParsed.ok, true, `${p.dir}: bad rodata.hex`);
       if (!roParsed.ok) throw new Error(`${p.dir}: bad rodata.hex`);
       elf.set(roParsed.bytes, 0x2000 + (p.roVa - 0x402000));

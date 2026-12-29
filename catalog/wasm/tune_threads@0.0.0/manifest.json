@@ -1,18 +1,64 @@
 {
-  "schema": "zerolang-manifest-v2",
+  "schema": "zerolang-manifest-v3",
   "kind": "routine",
-  "id": "wasm/tune_threads",
+  "area": "wasm",
+  "name": "tune_threads",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:32d90b7c21599951082a45a0148de0a5de749132416c460196eed8323ae38ba1",
-    "intent.md": "sha256:4bbb4869333ba912be9a0ef2652211fe5eb45f84cca6347e53b314f8ffbbf31e",
-    "proof/wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
-    "spec.json": "sha256:02081ddbe9b1fce078bc19862a159d32a4d43b61a98aef43afc0e9f119579371",
-    "src/wasm32/tune_threads.hex": "sha256:c59c691dce8005293034fe9b3ae66d365e10fd7a45320d6361b6e0ffaebb5c40",
-    "tests/public.json": "sha256:c2944913c9fcb7f536f392b280ac1676c2a3fabc91e444698c1944832f329514",
-    "wasm32/convention.md": "sha256:967ba9bf063d36469392dd2e114efdd1905d05f46ecf99a065fa5c1f9ea1426a",
-    "wasm32/proof-card.md": "sha256:f8bf1c49e3a654cdcfbc6df3f0b41b406c216d8138f8d97dbae7bddcf9d822ff"
-  },
-  "bundle_digest": "sha256:16b26d7378418b8e34dbb4e3eb2b6677ed1f9eaccde7bb2aafd131fa126ba17a",
-  "tests_digest": "sha256:3e1fe6964323d3b163c10c0a3648498570270587e538b2bdb5fc6531489b7ea4"
+  "arches": {
+    "wasm32": {
+      "id": "wasm/tune_threads",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/tune_threads",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:62c47a4c18ee043cad53cd5d546c0d94bb08111996d0505edc510e1aea770e04",
+        "code_bytes": 258,
+        "export": "tune_threads_step",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "state_ptr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "elapsed_ns",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "next_threads",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "stateful_arena"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:4bbb4869333ba912be9a0ef2652211fe5eb45f84cca6347e53b314f8ffbbf31e",
+        "spec.json": "sha256:02081ddbe9b1fce078bc19862a159d32a4d43b61a98aef43afc0e9f119579371",
+        "tests/public.json": "sha256:c2944913c9fcb7f536f392b280ac1676c2a3fabc91e444698c1944832f329514",
+        "wasm32/code.hex": "sha256:c59c691dce8005293034fe9b3ae66d365e10fd7a45320d6361b6e0ffaebb5c40",
+        "wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543"
+      },
+      "bundle_digest": "sha256:b99e8cca89cb874ec514bf0e87eb5bb03d697fe5d1596e9735fde03fbbc46cae",
+      "tests_digest": "sha256:3e1fe6964323d3b163c10c0a3648498570270587e538b2bdb5fc6531489b7ea4"
+    }
+  }
 }

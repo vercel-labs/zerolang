@@ -1,15 +1,105 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "math/vec3_cross",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "math",
+  "name": "vec3_cross",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:5bda5e5a144eed2addcf2162adf7b1a82f041036313ba15da0dc079cf56fa510",
-    "intent.md": "sha256:d9c779c5bb62f8e53baf088e21bf3dda8773f9e5d6ddf6038eac5f729e857bb0",
-    "tests/public.json": "sha256:51764b90f728a70ba2bfbc111f4e94b5d2f7b8bf27b065fd24656c718ff9dc73",
-    "x86_64/code.hex": "sha256:4cb91c021a0c5bb8fce6b294dea131b9dd4746d6200fbf2fecac649091109729",
-    "x86_64/convention.md": "sha256:fbb0aaa50c523a2982a8ba8f52a5c65b3c23aae4296eca72c01b8dcb96fe5518",
-    "x86_64/proof-card.md": "sha256:9601ae26cd97aee9631e4df80f94eb73df411c1d83ee5bc72098ca447d19f1f9"
-  },
-  "bundle_digest": "sha256:88e7ee0dd3fb97da706474a8474a5bc2ac8d3499237f28e770ed64aaa1f07f09",
-  "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146"
+  "arches": {
+    "x86_64": {
+      "id": "math/vec3_cross",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math/vec3_cross",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e69c506446c0abdf8816fd7e315735b06d10a6b8662301d61ab63bf9a9f4b79b",
+        "code_bytes": 28,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "xmm0",
+              "name": "a",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm1",
+              "name": "b",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "cross",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "xmm0",
+            "xmm2",
+            "xmm3"
+          ],
+          "preserves": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "flags",
+            "xmm1",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d9c779c5bb62f8e53baf088e21bf3dda8773f9e5d6ddf6038eac5f729e857bb0",
+        "tests/public.json": "sha256:51764b90f728a70ba2bfbc111f4e94b5d2f7b8bf27b065fd24656c718ff9dc73",
+        "x86_64/code.hex": "sha256:4cb91c021a0c5bb8fce6b294dea131b9dd4746d6200fbf2fecac649091109729"
+      },
+      "bundle_digest": "sha256:95f8b2ed7d1659d2b34346d8cc997209bf0383637f3ca9610af0e052a1a57bee",
+      "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146"
+    }
+  }
 }

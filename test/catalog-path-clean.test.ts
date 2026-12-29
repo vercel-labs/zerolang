@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const PATH_CLEAN_BUNDLES = [
   "path/is_abs@0.0.0",
@@ -25,7 +26,7 @@ const PATH_CLEAN_BUNDLES = [
 
 test("all 10 path-clean bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of PATH_CLEAN_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 path-clean bundles validate, verify with live cases, and pass xplat
 });
 
 test("calling path/is_clean enforces pointer span and non-null preconditions under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "path/is_clean@0.0.0"));
+  const loaded = readBundle(join("catalog", "path/is_clean@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `path/is_clean` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

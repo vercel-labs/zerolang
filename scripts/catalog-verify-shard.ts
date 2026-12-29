@@ -18,6 +18,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -25,8 +26,15 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
-import { validateBundleDir } from "../src/catalog/validate.ts";
+import { MAX_JSON_CHARS, asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import {
+  discoverCatalogBundleDirs,
+  findForbiddenCatalogAarch64Dirs,
+  findForbiddenCatalogAreaArchDirs,
+  findForbiddenCatalogTopDirs,
+  resolveV3BundleContext,
+} from "../src/catalog/layout.ts";
+import { readBundleContractJson, readContainedRegularFile, validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import {
   findEnclosingGitRoot,
@@ -94,6 +102,9 @@ export type CatalogVerifyReconcileReport = {
   readonly duplicateIds: readonly string[];
   readonly missingIds: readonly string[];
   readonly emptyShards: readonly number[];
+  readonly forbiddenTopDirs?: readonly string[];
+  readonly forbiddenAreaArchDirs?: readonly string[];
+  readonly forbiddenAarch64Dirs?: readonly string[];
 };
 
 function collectSourceFiles(dir: string, out: string[]): void {
@@ -144,36 +155,59 @@ export function computeVerifierTreeFingerprint(repoRoot: string = ROOT): string 
 export function discoverCatalogBundles(catalogDir: string): CatalogVerifyTarget[] {
   const absCat = resolve(catalogDir);
   if (!existsSync(absCat)) return [];
+  const discovered = discoverCatalogBundleDirs(absCat);
   const targets: CatalogVerifyTarget[] = [];
-  const domains = readdirSync(absCat).sort();
-  for (let di = 0; di < domains.length; di++) {
-    const dom = domains[di]!;
-    if (dom.startsWith(".")) continue;
-    const domPath = join(absCat, dom);
-    let domStat: ReturnType<typeof statSync>;
+  for (let i = 0; i < discovered.length; i++) {
+    const item = discovered[i]!;
+    const bdir = item.absDir;
+    const at = item.bundleName.indexOf("@");
+    if (at <= 0 || at === item.bundleName.length - 1) continue;
+    const fallbackName = item.bundleName.slice(0, at);
+    const fallbackVersion = item.bundleName.slice(at + 1);
+    let id = `${item.area}/${fallbackName}`;
+    let version = fallbackVersion;
     try {
-      domStat = statSync(domPath);
+      const v3Ctx = resolveV3BundleContext(bdir);
+      if (v3Ctx !== null) {
+        const rootReal = realpathSync(v3Ctx.bundleRoot);
+        const mLoaded = readContainedRegularFile(rootReal, v3Ctx.manifestPath, MAX_JSON_CHARS);
+        if (mLoaded.ok) {
+          const mParsed = parseJson(mLoaded.data.toString("utf8"));
+          if (mParsed.ok) {
+            const mObj = asObj(mParsed.value);
+            const mver = mObj !== null ? asString(objGet(mObj, "version")) : null;
+            const arches = mObj !== null ? asObj(objGet(mObj, "arches")) : null;
+            const archEntry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+            const mid = archEntry !== null ? asString(objGet(archEntry, "id")) : null;
+            if (mid !== null && mid.length > 0) id = mid;
+            if (mver !== null && mver.length > 0) version = mver;
+          }
+        }
+      } else {
+        const bdirReal = realpathSync(bdir);
+        const mLoaded = readContainedRegularFile(bdirReal, join(bdir, "manifest.json"), MAX_JSON_CHARS);
+        if (mLoaded.ok) {
+          const mParsed = parseJson(mLoaded.data.toString("utf8"));
+          if (mParsed.ok) {
+            const mObj = asObj(mParsed.value);
+            if (mObj !== null) {
+              const mid = asString(objGet(mObj, "id"));
+              const mver = asString(objGet(mObj, "version"));
+              if (mid !== null && mid.length > 0) id = mid;
+              if (mver !== null && mver.length > 0) version = mver;
+            }
+          }
+        }
+      }
     } catch {
-      continue;
+      // Keep fallback id/version so validateBundleDir surfaces the manifest error.
     }
-    if (!domStat.isDirectory()) continue;
-    const entries = readdirSync(domPath).sort();
-    for (let ei = 0; ei < entries.length; ei++) {
-      const entry = entries[ei]!;
-      const at = entry.indexOf("@");
-      if (at <= 0 || at === entry.length - 1) continue;
-      const bdir = join(domPath, entry);
-      if (!existsSync(join(bdir, "manifest.json"))) continue;
-      const name = entry.slice(0, at);
-      const version = entry.slice(at + 1);
-      const id = `${dom}/${name}`;
-      targets.push({
-        bundleId: `${id}@${version}`,
-        id,
-        version,
-        bundleDir: bdir,
-      });
-    }
+    targets.push({
+      bundleId: `${id}@${version}`,
+      id,
+      version,
+      bundleDir: bdir,
+    });
   }
   targets.sort((a, b) => (a.bundleId < b.bundleId ? -1 : a.bundleId > b.bundleId ? 1 : 0));
   return targets;
@@ -198,6 +232,9 @@ export function selectBundleShard(
 export function reconcileBundleShards(
   all: readonly CatalogVerifyTarget[],
   shards: number,
+  forbiddenTopDirs: readonly string[] = [],
+  forbiddenAreaArchDirs: readonly string[] = [],
+  forbiddenAarch64Dirs: readonly string[] = [],
 ): CatalogVerifyReconcileReport {
   const seen = new Set<string>();
   const duplicateIds: string[] = [];
@@ -222,7 +259,10 @@ export function reconcileBundleShards(
     all.length > 0 &&
     duplicateIds.length === 0 &&
     missingIds.length === 0 &&
-    emptyShards.length === 0;
+    emptyShards.length === 0 &&
+    forbiddenTopDirs.length === 0 &&
+    forbiddenAreaArchDirs.length === 0 &&
+    forbiddenAarch64Dirs.length === 0;
   return {
     schema: CATALOG_VERIFY_SHARD_SCHEMA,
     ok,
@@ -232,6 +272,9 @@ export function reconcileBundleShards(
     duplicateIds,
     missingIds,
     emptyShards,
+    forbiddenTopDirs,
+    forbiddenAreaArchDirs,
+    forbiddenAarch64Dirs,
   };
 }
 
@@ -439,10 +482,21 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
 
     const bundleDigest = sealed.bundleDigest;
     let testsDigest: string | null = null;
-    const rawMan = parseJson(readFileSync(join(item.bundleDir, "manifest.json"), "utf8"));
+    const v3Ctx = resolveV3BundleContext(item.bundleDir);
+    const rawMan = parseJson(
+      readFileSync(v3Ctx !== null ? v3Ctx.manifestPath : join(item.bundleDir, "manifest.json"), "utf8"),
+    );
     if (rawMan.ok) {
       const mObj = asObj(rawMan.value);
-      if (mObj !== null) testsDigest = asString(objGet(mObj, "tests_digest"));
+      if (mObj !== null) {
+        if (v3Ctx !== null) {
+          const arches = asObj(objGet(mObj, "arches"));
+          const archEntry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+          if (archEntry !== null) testsDigest = asString(objGet(archEntry, "tests_digest"));
+        } else {
+          testsDigest = asString(objGet(mObj, "tests_digest"));
+        }
+      }
     }
     if (bundleDigest === null) {
       failed += 1;
@@ -475,10 +529,9 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
     }
 
     let declaredWasmFeatures: WasmFeatureSet | undefined = undefined;
-    const contractPath = join(item.bundleDir, "contract.json");
-    if (existsSync(contractPath)) {
-      const rawContract = parseJson(readFileSync(contractPath, "utf8"));
-      const cObj = rawContract.ok ? asObj(rawContract.value) : null;
+    const rawContract = readBundleContractJson(item.bundleDir);
+    if (rawContract.ok) {
+      const cObj = asObj(rawContract.value);
       const wfArr = cObj !== null ? asArr(objGet(cObj, "wasm_features")) : null;
       if (wfArr !== null && wfArr.length > 0) {
         const names: string[] = [];
@@ -588,12 +641,19 @@ function runCli(argv: readonly string[]): number {
 
   if (has("--reconcile")) {
     const all = discoverCatalogBundles(catalogDir);
-    const rec = reconcileBundleShards(all, shards);
+    const forbiddenTopDirs = findForbiddenCatalogTopDirs(catalogDir);
+    const forbiddenAreaArchDirs = findForbiddenCatalogAreaArchDirs(catalogDir);
+    const forbiddenAarch64Dirs = findForbiddenCatalogAarch64Dirs(catalogDir);
+    const rec = reconcileBundleShards(all, shards, forbiddenTopDirs, forbiddenAreaArchDirs, forbiddenAarch64Dirs);
     if (jsonOut) {
       process.stdout.write(JSON.stringify(rec) + "\n");
     } else {
       process.stdout.write(
-        `catalog-verify-shard reconcile: ok=${String(rec.ok)} total=${String(rec.totalBundles)} shards=${String(rec.shards)} counts=[${rec.shardCounts.join(",")}]\n`,
+        `catalog-verify-shard reconcile: ok=${String(rec.ok)} total=${String(rec.totalBundles)} shards=${String(rec.shards)} counts=[${rec.shardCounts.join(",")}]` +
+          (forbiddenTopDirs.length > 0 ? ` forbiddenTopDirs=[${forbiddenTopDirs.join(",")}]` : "") +
+          (forbiddenAreaArchDirs.length > 0 ? ` forbiddenAreaArchDirs=[${forbiddenAreaArchDirs.join(",")}]` : "") +
+          (forbiddenAarch64Dirs.length > 0 ? ` forbiddenAarch64Dirs=[${forbiddenAarch64Dirs.join(",")}]` : "") +
+          "\n",
       );
     }
     return rec.ok ? 0 : 1;

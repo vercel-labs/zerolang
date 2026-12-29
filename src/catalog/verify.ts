@@ -76,7 +76,9 @@ import {
   type PolyIneq,
   type RatioBound,
 } from "./sym.ts";
+import { resolveBundleFileOnDisk } from "./layout.ts";
 import {
+  readBundleSealedFile,
   readContainedRegularFile,
   resolveSealedRoutinePaths,
   resolveSealedWasmRoutinePaths,
@@ -7242,35 +7244,19 @@ function publicCases(
       }],
     };
   }
-  const path = join(dirPath, "tests", "public.json");
   if (sealedFiles === null) {
-    try {
-      lstatSync(path);
-    } catch (error) {
-      if ((error as Error).message.indexOf("ENOENT") >= 0) {
-        return {
-          executed: 0,
-          skipped: 0,
-          failed: 0,
-          host: "",
-          cases: [{
-            name: "tests/public.json",
-            executed: false,
-            ok: true,
-            detail: "the bundle has no tests/public.json, so it has no public cases",
-          }],
-        };
-      }
+    const resolvedCase = resolveBundleFileOnDisk(dirPath, "tests/public.json");
+    if (resolvedCase === null) {
       return {
         executed: 0,
         skipped: 0,
-        failed: 1,
+        failed: 0,
         host: "",
         cases: [{
           name: "tests/public.json",
           executed: false,
-          ok: false,
-          detail: (error as Error).message,
+          ok: true,
+          detail: "the bundle has no tests/public.json, so it has no public cases",
         }],
       };
     }
@@ -7309,7 +7295,7 @@ function publicCases(
       };
     }
   }
-  const loaded = readContainedRegularFile(effectiveRoot, path);
+  const loaded = readBundleSealedFile(dirPath, effectiveRoot, "tests/public.json");
   if (loaded.ok === false) {
     return {
       executed: 0,

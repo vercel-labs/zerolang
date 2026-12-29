@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const B64_SLEB_GCD_BUNDLES = [
   "codec/sleb128_i64_len@0.0.0",
@@ -25,7 +26,7 @@ const B64_SLEB_GCD_BUNDLES = [
 
 test("all 10 sleb128, base64 block, and gcd_u64 bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of B64_SLEB_GCD_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 sleb128, base64 block, and gcd_u64 bundles validate, verify, and pa
 });
 
 test("calling codec/b64_encode_block3 enforces 4-byte writable disjoint dst and 3-byte readable src", () => {
-  const loaded = readBundle(join("catalog", "codec/b64_encode_block3@0.0.0"));
+  const loaded = readBundle(join("catalog", "codec/b64_encode_block3@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call codec/b64_encode_block3@0x401100; ret`

@@ -1,0 +1,66 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "core",
+  "name": "count_byte_simd128",
+  "version": "0.0.0",
+  "arches": {
+    "wasm32": {
+      "id": "core-wasm/count_byte_simd128",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "core-wasm/count_byte_simd128",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:90a81f94e380cb7f96b3107761c77f98c7f9684cf0587ee498fb27ffed6589c9",
+        "code_bytes": 228,
+        "export": "count_byte_simd128",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "needle",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "count",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:445bb5097d8484910063477ecd61b61a71372a92999c06552a094bc4af6fbefb",
+        "tests/public.json": "sha256:c7dc12ea72f434f685e2e52c6aeb155903c5329f1c8786cf57be00a2a927c2bd",
+        "wasm32/code.hex": "sha256:16ca860801ff7fe966a22ee34b4ceb78db04b7dc5b4bb0044b3285d16422478d"
+      },
+      "bundle_digest": "sha256:6fda65822f78d7f0a3461f86f3276c740d069932750dcf6f23d24ee872f7f9d2",
+      "tests_digest": "sha256:45fecad56dcebec73a08fbfe950c9b2279ffd65f74e07e0be8798f9916ff180e"
+    }
+  }
+}

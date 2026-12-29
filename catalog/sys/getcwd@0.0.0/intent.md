@@ -1,5 +1,7 @@
 # sys/getcwd@0.0.0
 
+## x86_64
+
 ## Behavior
 
 Issues a single Linux x86-64 `getcwd(2)` system call (`__NR_getcwd = 79`) with `(rdi=buf, rsi=size)`.
@@ -15,3 +17,14 @@ Issues a single Linux x86-64 `getcwd(2)` system call (`__NR_getcwd = 79`) with `
 
 - Immutable syscall primitive (`audited_syscall_primitive`).
 - Schema ruling: uses `syscall:read` because `SIDE_EFFECT_CLASSES` has no `syscall:getcwd` entry yet.
+
+## arm64
+
+## Behavior
+
+Writes the NUL-terminated current working directory into x0 (length x1) via Linux aarch64 getcwd(2) (__NR_getcwd = 17).
+
+## Limits and rulings
+
+- Issues Linux aarch64 `svc #0` with syscall number 17 in `w8`.
+- Immutable syscall primitive (`audited_syscall_primitive`).

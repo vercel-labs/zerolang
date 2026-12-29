@@ -4,11 +4,12 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseExceptionsJson } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { readHexFile, runCli } from "./harness.ts";
+import { readHexFile, resolveCatalogRef, runCli, readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(".");
 
@@ -31,13 +32,13 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
 const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
-  const dir = join(ROOT, "catalog", rel);
-  const raw = readFileSync(join(dir, "contract.json"), "utf8");
+  const dir = resolveCatalogRef(rel);
+  const raw = JSON.stringify(readCatalogContract(dir));
   const parsed = parseJson(raw);
   assert.equal(parsed.ok, true, `${rel}: contract JSON parse failed`);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true, `${rel}: contract validation failed`);
-  const bin = Array.from(readHexFile(join(dir, "x86_64", "code.hex")));
+  const bin = Array.from(readHexFile(join(dir, "code.hex")));
   return { contract: val.value, code: bin };
 }
 
@@ -57,15 +58,8 @@ function nopOut(code: readonly number[], offset: number, length: number): number
   return out;
 }
 
-function findAllBundles(dir: string, out: string[] = []): string[] {
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, ent.name);
-    if (ent.isDirectory()) {
-      if (existsSync(join(p, "manifest.json"))) out.push(p);
-      else findAllBundles(p, out);
-    }
-  }
-  return out;
+function findAllBundles(dir: string): string[] {
+  return discoverCatalogBundleDirs(dir).map((b) => b.absDir);
 }
 
 test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pinned audited exceptions", () => {
@@ -77,7 +71,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     const rel = abs.slice(join(ROOT, "catalog").length + 1);
     let wasmFeats: string[] | null = null;
     try {
-      const parsed = JSON.parse(readFileSync(join(abs, "contract.json"), "utf8")) as { wasm_features?: string[] };
+      const parsed = readCatalogContract(abs) as { wasm_features?: string[] };
       if (Array.isArray(parsed.wasm_features) && parsed.wasm_features.length > 0) {
         wasmFeats = parsed.wasm_features;
       }
@@ -110,7 +104,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
   assert.equal(refused, AUDITED_L2_EXCEPTIONS.size, `expected ${AUDITED_L2_EXCEPTIONS.size} refused catalog bundles, got ${refused}`);
 
   for (const rel of PREVIOUSLY_FAILING_NOW_VERIFIED) {
-    const abs = join(ROOT, "catalog", rel);
+    const abs = resolveCatalogRef(rel);
     const cli = runCli(["catalog", "verify", "--dir", abs, "--json"]);
     assert.equal(cli.status, 0, `${rel} CLI failed: ${cli.stdout}${cli.stderr}`);
     const parsed = JSON.parse(cli.stdout) as { ok: boolean; code: string };
@@ -857,8 +851,8 @@ test("negative: ucomiss comparison facts are invalidated when either XMM operand
 });
 
 test("negative: arena allocation proof binds certified span only to the exact checked cursor", () => {
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
-  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/x86_64");
+  const parsed = parseJson(JSON.stringify(readCatalogContract(arenaAllocPath)));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true);
@@ -1156,8 +1150,8 @@ test("negative: guardZeroOn requires a full 4-byte zero write at guardDisp befor
 });
 
 test("negative: arena descriptor writes, cursor paramReg aliasing, pointer join span widening, and spilled cursor IDs fail closed", () => {
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
-  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/x86_64");
+  const parsed = parseJson(JSON.stringify(readCatalogContract(arenaAllocPath)));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true);
@@ -1442,8 +1436,8 @@ test("negative: arena align mask pairing, low32 zero-extension, spilled rem10Of 
   };
 
   // (1) Arena alignment using mismatched addend (0 from align=1) and AND mask (~(rdx-1)) rounds below arena.cur/base!
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
-  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/x86_64");
+  const parsed = parseJson(JSON.stringify(readCatalogContract(arenaAllocPath)));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true);
@@ -1619,8 +1613,8 @@ test("negative: AL/AH stack-counter aliasing, stale mul10Of rem10Of rebuild, and
 
   // (3) 32-bit `not ecx` zero-extends upper 32 bits to 0, so `and rax, rcx` truncates high 32 bits of the
   // 64-bit arena pointer! `notPow2MaskOf` must require 64-bit `not`.
-  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
-  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/x86_64");
+  const parsed = parseJson(JSON.stringify(readCatalogContract(arenaAllocPath)));
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true);

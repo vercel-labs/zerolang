@@ -1,0 +1,440 @@
+/**
+ * Static `clone` / `spawn_worker` verified-entry & stack-bounds verifier (`P3.2` / `FB2-04`).
+ *
+ * Enforces fail-closed worker launch invariants on raw x86-64 and AArch64 machine code:
+ *   1. Identifies every direct `call`/`bl` or tail `jmp`/`b` targeting any `spawn_worker` VA.
+ *   2. Treats EVERY branch/call target inside the routine as a basic-block boundary so an
+ *      internal jump cannot bypass worker-pointer or stack-size setup and land on `call spawn_worker`.
+ *   3. Statically resolves the worker entry VA (`rdi` on x86-64 via RIP-relative `lea` or exact
+ *      constant/copy; `x0` on AArch64 via `adr` or `adrp`+`add` or exact constant/copy) and
+ *      `stack_bytes` (`rdx` on x86-64; `x2` on AArch64).
+ *   4. Refuses dynamic/unresolved worker pointers, data-section addresses, interior non-entry
+ *      instruction offsets, or out-of-range/unaligned `stack_bytes` (`[4096, 1048576]`, 16-byte aligned).
+ *   5. Composes with `evaluateSyscallSites` (`syscall-contracts.ts`) and preserves the honest
+ *      `native_threads_unmodeled` premise unless `concurrentMemoryModelVerified === true`.
+ *
+ * Plain erasable TypeScript for `scriptc --strict`.
+ */
+import { decodeArm64Leaf } from "./decode-arm64.ts";
+import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
+import { evaluateSyscallSites, type SyscallSiteCheck } from "./syscall-contracts.ts";
+
+export const SPAWN_WORKER_MIN_STACK_BYTES = 4096;
+export const SPAWN_WORKER_MAX_STACK_BYTES = 1_048_576;
+export const SPAWN_WORKER_STACK_ALIGN = 16;
+
+export type NativeThreadArch = "linux-x86_64" | "linux-aarch64";
+
+export type NativeCloneVerifyRequest = {
+  readonly arch: NativeThreadArch;
+  readonly bytes: readonly number[];
+  readonly codeBaseVa: number;
+  readonly spawnWorkerEntryVas: readonly number[];
+  readonly verifiedWorkerEntryVas: readonly number[];
+  readonly concurrentMemoryModelVerified?: boolean;
+};
+
+export type VerifiedWorkerCallSite = {
+  readonly callOffset: number;
+  readonly callVa: number;
+  readonly targetVa: number;
+  readonly workerEntryVa: number;
+  readonly stackBytes: number;
+};
+
+export type NativeCloneVerifyResult =
+  | {
+      readonly ok: true;
+      readonly callSites: readonly VerifiedWorkerCallSite[];
+      readonly premises: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "clone-invalid-input"
+        | "clone-decode-failed"
+        | "clone-unproved-worker-entry"
+        | "clone-unverified-worker-entry"
+        | "clone-invalid-stack-bytes"
+        | "clone-indirect-transfer-forbidden"
+        | "clone-syscall-contract-failed";
+      readonly offset: number;
+      readonly message: string;
+      readonly premises: readonly string[];
+    };
+
+function normX64Reg(reg: string | null): string | null {
+  if (reg === null) return null;
+  const r = reg.toLowerCase();
+  if (r === "eax" || r === "ax" || r === "al" || r === "ah") return "rax";
+  if (r === "ebx" || r === "bx" || r === "bl" || r === "bh") return "rbx";
+  if (r === "ecx" || r === "cx" || r === "cl" || r === "ch") return "rcx";
+  if (r === "edx" || r === "dx" || r === "dl" || r === "dh") return "rdx";
+  if (r === "esi" || r === "si" || r === "sil") return "rsi";
+  if (r === "edi" || r === "di" || r === "dil") return "rdi";
+  if (r === "ebp" || r === "bp" || r === "bpl") return "rbp";
+  if (r === "esp" || r === "sp" || r === "spl") return "rsp";
+  const m = /^r(8|9|10|11|12|13|14|15)[dwb]?$/.exec(r);
+  if (m !== null) return `r${m[1]!}`;
+  return r;
+}
+
+function normArm64Reg(reg: string | null): string | null {
+  if (reg === null) return null;
+  const r = reg.toLowerCase();
+  if (r === "wzr" || r === "xzr") return "xzr";
+  if (r === "wsp" || r === "sp") return "sp";
+  const m = /^[xw](\d+)$/.exec(r);
+  if (m !== null) return `x${m[1]!}`;
+  return r;
+}
+
+function parseArm64WordFromHex(bytesHex: string): number | null {
+  const compact = bytesHex.replace(/\s+/g, "");
+  if (compact.length !== 8 || !/^[0-9a-fA-F]{8}$/.test(compact)) return null;
+  const b0 = Number.parseInt(compact.slice(0, 2), 16);
+  const b1 = Number.parseInt(compact.slice(2, 4), 16);
+  const b2 = Number.parseInt(compact.slice(4, 6), 16);
+  const b3 = Number.parseInt(compact.slice(6, 8), 16);
+  return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+}
+
+function updateArm64WideMove(cur: bigint | undefined, word: number): bigint | null {
+  const sf = (word >>> 31) & 1;
+  const opc = (word >>> 29) & 3;
+  const hw = (word >>> 21) & 3;
+  if (sf === 0 && hw >= 2) return null;
+  const shift = BigInt(hw * 16);
+  const imm16 = BigInt((word >>> 5) & 0xffff);
+  const maskWidth = sf === 1 ? 0xffffffffffffffffn : 0xffffffffn;
+  if (opc === 2) return (imm16 << shift) & maskWidth;
+  if (opc === 0) return (~(imm16 << shift)) & maskWidth;
+  if (opc === 3) {
+    if (cur === undefined) return null;
+    const clearMask = ~(0xffffn << shift);
+    return ((cur & clearMask) | (imm16 << shift)) & maskWidth;
+  }
+  return null;
+}
+
+function bigintToSafeNonNeg(v: bigint | undefined): number | null {
+  if (v === undefined || v < 0n || v > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(v);
+}
+
+function collectBlockBoundaryOffsets(insns: readonly DecodedInsn[]): Set<number> {
+  const boundaries = new Set<number>([0]);
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (
+      (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") &&
+      insn.branchTarget !== null
+    ) {
+      boundaries.add(insn.branchTarget);
+    }
+    if (insn.branchKind === "jcc" || insn.branchKind === "jmp" || insn.opClass === "ret") {
+      boundaries.add(insn.offset + insn.length);
+    }
+  }
+  return boundaries;
+}
+
+function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bigint>): void {
+  const dst = normX64Reg(insn.dstReg);
+  const clearWritten = (): void => {
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const r = normX64Reg(insn.writesRegs[i]!);
+      if (r !== null) regs.delete(r);
+    }
+    if (dst !== null) regs.delete(dst);
+  };
+
+  if (insn.opClass === "lea" && dst !== null && insn.memAccess.length === 1) {
+    const ma = insn.memAccess[0]!;
+    if (ma.ripRelative && ma.base === null && ma.index === null) {
+      const targetVa = codeBaseVa + insn.offset + insn.length + ma.disp;
+      if (Number.isSafeInteger(targetVa) && targetVa >= 0) {
+        regs.set(dst, BigInt(targetVa));
+        return;
+      }
+    }
+    clearWritten();
+    return;
+  }
+
+  if (insn.opClass === "mov" && dst !== null && insn.memAccess.length === 0) {
+    if (insn.srcReg !== null) {
+      const src = normX64Reg(insn.srcReg);
+      const sv = src !== null ? regs.get(src) : undefined;
+      if (sv !== undefined && (insn.opWidth === 64 || insn.opWidth === 32)) {
+        regs.set(dst, insn.opWidth === 32 ? sv & 0xffffffffn : sv);
+        return;
+      }
+    } else if (insn.immediate !== null) {
+      if (insn.opWidth === 32 && insn.immediate >= 0) {
+        regs.set(dst, BigInt(insn.immediate >>> 0));
+        return;
+      }
+      if (insn.opWidth === 64 && insn.immediate >= 0) {
+        regs.set(dst, BigInt(insn.immediate));
+        return;
+      }
+    }
+  }
+
+  if (insn.opName === "xor" && dst !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+    const src = normX64Reg(insn.srcReg);
+    if (src === dst && (insn.opWidth === 32 || insn.opWidth === 64)) {
+      regs.set(dst, 0n);
+      return;
+    }
+  }
+
+  clearWritten();
+}
+
+function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bigint>): void {
+  const dst = normArm64Reg(insn.dstReg);
+  const clearWritten = (): void => {
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const r = normArm64Reg(insn.writesRegs[i]!);
+      if (r !== null) regs.delete(r);
+    }
+    if (dst !== null) regs.delete(dst);
+  };
+
+  if (dst === "xzr") return;
+
+  if (insn.opClass === "adr" && dst !== null && insn.immediate !== null) {
+    const pcVa = codeBaseVa + insn.offset;
+    const va =
+      insn.opName === "adrp"
+        ? Math.floor(pcVa / 4096) * 4096 + insn.immediate
+        : pcVa + insn.immediate;
+    if (Number.isSafeInteger(va) && va >= 0) {
+      regs.set(dst, BigInt(va));
+      return;
+    }
+    clearWritten();
+    return;
+  }
+
+  if (
+    insn.opClass === "mov" &&
+    (insn.opName === "movz" || insn.opName === "movn" || insn.opName === "movk") &&
+    dst !== null
+  ) {
+    const word = parseArm64WordFromHex(insn.bytesHex);
+    if (word !== null) {
+      const next = updateArm64WideMove(regs.get(dst), word);
+      if (next !== null) {
+        regs.set(dst, next);
+        return;
+      }
+    }
+    clearWritten();
+    return;
+  }
+
+  if (insn.opClass === "mov" && insn.opName === "mov" && dst !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+    const src = normArm64Reg(insn.srcReg);
+    if (src === "xzr") {
+      regs.set(dst, 0n);
+      return;
+    }
+    const sv = src !== null ? regs.get(src) : undefined;
+    if (sv !== undefined) {
+      regs.set(dst, insn.opWidth === 32 ? sv & 0xffffffffn : sv);
+      return;
+    }
+  }
+
+  if (
+    insn.opClass === "alu" &&
+    insn.opName === "add" &&
+    dst !== null &&
+    insn.srcReg !== null &&
+    insn.immediate !== null &&
+    insn.memAccess.length === 0 &&
+    insn.opWidth === 64
+  ) {
+    const src = normArm64Reg(insn.srcReg);
+    const sv = src !== null ? regs.get(src) : undefined;
+    if (sv !== undefined) {
+      regs.set(dst, (sv + BigInt(insn.immediate)) & 0xffffffffffffffffn);
+      return;
+    }
+  }
+
+  clearWritten();
+}
+
+/**
+ * Statically verifies every `spawn_worker` (`clone`) call/tail-jump site inside `req.bytes`
+ * so worker entry targets and stack sizes are proved before launch (`FB2-04`).
+ */
+export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): NativeCloneVerifyResult {
+  const defaultPremises = req.concurrentMemoryModelVerified === true ? [] : ["native_threads_unmodeled"];
+
+  if (req.bytes.length === 0 || !Number.isSafeInteger(req.codeBaseVa) || req.codeBaseVa < 0) {
+    return {
+      ok: false,
+      code: "clone-invalid-input",
+      offset: 0,
+      message: "bytes must be non-empty and codeBaseVa must be a non-negative safe integer",
+      premises: defaultPremises,
+    };
+  }
+  const spawnSet = new Set<number>();
+  for (let i = 0; i < req.spawnWorkerEntryVas.length; i++) {
+    const va = req.spawnWorkerEntryVas[i]!;
+    if (!Number.isSafeInteger(va) || va < 0) {
+      return {
+        ok: false,
+        code: "clone-invalid-input",
+        offset: 0,
+        message: `invalid spawnWorkerEntryVa ${String(va)}`,
+        premises: defaultPremises,
+      };
+    }
+    spawnSet.add(va);
+  }
+  const verifiedSet = new Set<number>();
+  for (let i = 0; i < req.verifiedWorkerEntryVas.length; i++) {
+    const va = req.verifiedWorkerEntryVas[i]!;
+    if (!Number.isSafeInteger(va) || va <= 0) {
+      return {
+        ok: false,
+        code: "clone-invalid-input",
+        offset: 0,
+        message: `invalid verifiedWorkerEntryVa ${String(va)}`,
+        premises: defaultPremises,
+      };
+    }
+    verifiedSet.add(va);
+  }
+
+  const decoded = req.arch === "linux-x86_64" ? decodeLeaf(req.bytes) : decodeArm64Leaf(req.bytes);
+  if (!decoded.ok) {
+    return {
+      ok: false,
+      code: "clone-decode-failed",
+      offset: decoded.offset,
+      message: `${decoded.code}: ${decoded.message}`,
+      premises: defaultPremises,
+    };
+  }
+
+  const insns = decoded.insns;
+  const boundaries = collectBlockBoundaryOffsets(insns);
+  const regs = new Map<string, bigint>();
+  const callSites: VerifiedWorkerCallSite[] = [];
+  const observations: SyscallSiteCheck[] = [];
+
+  const workerReg = req.arch === "linux-x86_64" ? "rdi" : "x0";
+  const stackReg = req.arch === "linux-x86_64" ? "rdx" : "x2";
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (boundaries.has(insn.offset)) {
+      regs.clear();
+    }
+
+    if (insn.opClass === "jmp_indirect" || (insn.opClass === "call" && insn.branchTarget === null)) {
+      return {
+        ok: false,
+        code: "clone-indirect-transfer-forbidden",
+        offset: insn.offset,
+        message: `indirect control transfer '${insn.opName}' at 0x${insn.offset.toString(16)} is forbidden in verified worker launcher`,
+        premises: defaultPremises,
+      };
+    }
+
+    if ((insn.branchKind === "call" || insn.branchKind === "jmp") && insn.branchTarget !== null) {
+      const targetVa = req.codeBaseVa + insn.branchTarget;
+      if (spawnSet.has(targetVa)) {
+        const workerVa = bigintToSafeNonNeg(regs.get(workerReg));
+        if (workerVa === null) {
+          return {
+            ok: false,
+            code: "clone-unproved-worker-entry",
+            offset: insn.offset,
+            message: `spawn_worker call at 0x${insn.offset.toString(16)} has statically unknown ${workerReg} worker entry target`,
+            premises: defaultPremises,
+          };
+        }
+        if (!verifiedSet.has(workerVa)) {
+          return {
+            ok: false,
+            code: "clone-unverified-worker-entry",
+            offset: insn.offset,
+            message: `spawn_worker call at 0x${insn.offset.toString(16)} passes unverified worker target 0x${workerVa.toString(16)} (must be a verified routine entry VA)`,
+            premises: defaultPremises,
+          };
+        }
+        const stackBytes = bigintToSafeNonNeg(regs.get(stackReg));
+        if (
+          stackBytes === null ||
+          stackBytes < SPAWN_WORKER_MIN_STACK_BYTES ||
+          stackBytes > SPAWN_WORKER_MAX_STACK_BYTES ||
+          stackBytes % SPAWN_WORKER_STACK_ALIGN !== 0
+        ) {
+          return {
+            ok: false,
+            code: "clone-invalid-stack-bytes",
+            offset: insn.offset,
+            message: `spawn_worker call at 0x${insn.offset.toString(16)} requires proved 16-byte-aligned ${stackReg} stack_bytes in [${String(SPAWN_WORKER_MIN_STACK_BYTES)}, ${String(SPAWN_WORKER_MAX_STACK_BYTES)}], got ${String(stackBytes)}`,
+            premises: defaultPremises,
+          };
+        }
+        const callVa = req.codeBaseVa + insn.offset;
+        callSites.push({
+          callOffset: insn.offset,
+          callVa,
+          targetVa,
+          workerEntryVa: workerVa,
+          stackBytes,
+        });
+        observations.push({
+          site_id: `clone@0x${callVa.toString(16)}`,
+          syscall: "clone",
+          worker_entry_va: workerVa,
+        });
+      }
+      if (insn.branchKind === "call") {
+        regs.clear();
+        continue;
+      }
+    }
+
+    if (req.arch === "linux-x86_64") {
+      stepX64Regs(insn, req.codeBaseVa, regs);
+    } else {
+      stepArm64Regs(insn, req.codeBaseVa, regs);
+    }
+  }
+
+  if (observations.length === 0) {
+    return { ok: true, callSites: [], premises: [] };
+  }
+
+  const contractReport = evaluateSyscallSites(observations, {
+    verified_entry_vas: Array.from(verifiedSet),
+    allow_unmodeled_native_threads: true,
+  });
+  if (!contractReport.ok) {
+    return {
+      ok: false,
+      code: "clone-syscall-contract-failed",
+      offset: callSites[0]!.callOffset,
+      message: contractReport.violations.join("; "),
+      premises: contractReport.premises,
+    };
+  }
+
+  return {
+    ok: true,
+    callSites,
+    premises: defaultPremises,
+  };
+}

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { ROOT, readCatalogContract } from "./harness.ts";
 import { discoverCatalogBundles } from "./catalog-discovery.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
@@ -369,13 +369,13 @@ test("cross-engine alignment parity holds across all zerolang-simd-v1 catalog bu
     assert.notEqual(catRep.code, "unaligned-memory-access", `${b.path} failed catalog alignment: ${catRep.message}`);
     assert.notEqual(catRep.code, "decoder-missing-align", `${b.path} missing align metadata`);
 
-    const parsed = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    const parsed = parseJson(JSON.stringify(readCatalogContract(dir)));
     assert.equal(parsed.ok, true);
     if (!parsed.ok) continue;
     const valid = validateContract(parsed.value);
     assert.equal(valid.ok, true);
     if (!valid.ok) continue;
-    const hex = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+    const hex = parseHexInput(readFileSync(join(dir, "code.hex"), "utf8"));
     assert.equal(hex.ok, true);
     if (!hex.ok) continue;
 

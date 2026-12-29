@@ -12,7 +12,7 @@ import { digestBytes } from "../src/receipt/receipt.ts";
 import { verifyElfAgainstProject } from "../src/verify/elf-project.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
-import { ROOT, readHexFile, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
 
 function fresh(prefix: string = "zerolang-p2-sec-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -571,7 +571,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   );
   assert.equal(
     runCli([
-      "catalog", "place", "--project", okDir, "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr",
+      "catalog", "place", "--project", okDir, "--bundle", "catalog/core/memchr@0.0.0/x86_64", "--range", "memchr",
     ]).status,
     0,
   );
@@ -591,7 +591,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   // match exact OOB code.hex bytes, so digest-matching passes while static re-verification MUST fail closed.
   const fakeCatalogRoot = fresh("zerolang-sec-fake-cat-");
   const badBundleDir = join(fakeCatalogRoot, "core", "fmt_u64_hex@0.0.0");
-  cpSync(join(ROOT, "catalog", "core", "fmt_u64_hex@0.0.0"), badBundleDir, { recursive: true });
+  copyCatalogBundle(join(ROOT, "catalog", "core", "fmt_u64_hex@0.0.0", "x86_64"), badBundleDir);
   const oobHex = "0000: c6 87 00 00 01 00 30 ; mov byte [rdi+0x10000], 0x30\n0007: b8 01 00 00 00 ; mov eax, 1\n000c: c3 ; ret\n";
   writeFileSync(join(badBundleDir, "x86_64", "code.hex"), oobHex, "utf8");
   const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));

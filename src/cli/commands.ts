@@ -167,6 +167,7 @@ import {
   type PlannedDepPlacement,
   type PlacementProblem,
 } from "../catalog/place.ts";
+import { isAreaArchDirName } from "../catalog/layout.ts";
 import { findCatalogDependents } from "../catalog/yanked.ts";
 import { showCatalogRoutine } from "../catalog/search.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -4693,16 +4694,35 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const slashIdx = bundle.id.indexOf("/");
   const expectedDomain = slashIdx > 0 ? bundle.id.slice(0, slashIdx) : "";
+  const expectedArea =
+    expectedDomain.endsWith("-arm64") && expectedDomain.length > 6
+      ? expectedDomain.slice(0, expectedDomain.length - 6)
+      : expectedDomain.endsWith("-wasm") && expectedDomain.length > 5
+        ? expectedDomain.slice(0, expectedDomain.length - 5)
+        : expectedDomain;
   const expectedLeafDir = slashIdx > 0 ? `${bundle.id.slice(slashIdx + 1)}@${bundle.version}` : "";
   const trustedAncestorCatalog = (bdir: string): string | null => {
     if (expectedDomain.length === 0 || expectedLeafDir.length === 0) return null;
     const absBdir = resolve(bdir);
-    if (basename(absBdir) !== expectedLeafDir) return null;
-    const domDir = dirname(absBdir);
-    if (basename(domDir) !== expectedDomain) return null;
-    const catDir = dirname(domDir);
-    if (catDir === domDir || catDir === dirname(catDir)) return null;
-    if (checkTrustedPosixEntry(domDir, "dir").ok === false) return null;
+    const leafName = basename(absBdir);
+    if (isAreaArchDirName(leafName)) {
+      const bundleDir = dirname(absBdir);
+      if (basename(bundleDir) !== expectedLeafDir) return null;
+      const areaDir = dirname(bundleDir);
+      if (basename(areaDir) !== expectedArea) return null;
+      const catDir = dirname(areaDir);
+      if (catDir === areaDir || catDir === dirname(catDir)) return null;
+      if (checkTrustedPosixEntry(bundleDir, "dir").ok === false) return null;
+      if (checkTrustedPosixEntry(areaDir, "dir").ok === false) return null;
+      if (checkTrustedPosixEntry(catDir, "dir").ok === false) return null;
+      return catDir;
+    }
+    if (leafName !== expectedLeafDir) return null;
+    const parentDir = dirname(absBdir);
+    if (basename(parentDir) !== expectedDomain) return null;
+    const catDir = dirname(parentDir);
+    if (catDir === parentDir || catDir === dirname(catDir)) return null;
+    if (checkTrustedPosixEntry(parentDir, "dir").ok === false) return null;
     if (checkTrustedPosixEntry(catDir, "dir").ok === false) return null;
     return catDir;
   };

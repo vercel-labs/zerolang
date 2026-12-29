@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { KEY_FILE, ROOT, readHexFile, runCli } from "./harness.ts";
+import { KEY_FILE, readCatalogManifestEntry, ROOT, readHexFile, runCli } from "./harness.ts";
 import {
   ARM64_PIE_ENVELOPE_BYTES,
   ARM64_PIE_ENVELOPE_SHA256,
@@ -95,16 +95,16 @@ const ENVELOPE: string =
 /** `xor eax, eax` ; `ret`. A hand-authored leaf. */
 const LEAF: string = "31c0c3";
 
-/** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
+/** The bytes of `catalog/sys/exit@0.0.0/x86_64`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
 const CATALOG_EXIT: string = "b8e70000000f05ebf7";
 
-/** The bytes of `catalog/sys/read@0.0.0`: `xor eax,eax` ; `syscall` ; `ret`, syscall at +2. */
+/** The bytes of `catalog/sys/read@0.0.0/x86_64`: `xor eax,eax` ; `syscall` ; `ret`, syscall at +2. */
 const CATALOG_READ: string = "31c00f05c3";
 
 /** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
-const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
-  readFileSync(new URL("../catalog/sys/exit@0.0.0/manifest.json", import.meta.url), "utf8"),
-) as { bundle_digest: string }).bundle_digest;
+const EXIT_BUNDLE_DIGEST: string = readCatalogManifestEntry(
+  join(ROOT, "catalog/sys/exit@0.0.0/x86_64"),
+).bundle_digest;
 
 const HEADER_BYTES: number = 0x120;
 const CODE_OFFSET: number = 0x1000;
@@ -357,7 +357,7 @@ const RANGES: AuthoredRange[] = [
 
 const CATALOG: CatalogRange[] = [
   {
-    range_id: "catalog/sys/exit@0.0.0",
+    range_id: "catalog/sys/exit@0.0.0/x86_64",
     file_offset: CATALOG_OFFSET,
     capacity: CATALOG_CAPACITY,
     used_length: CATALOG_USED,
@@ -413,7 +413,7 @@ test("the verifier accounts for every executable byte", () => {
   const regions = result.elf.regions;
   const envelope = regions.find((region) => region.kind === "envelope");
   const leaf = regions.find((region) => region.range_id === "leaf_main");
-  const catalog = regions.find((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  const catalog = regions.find((region) => region.range_id === "catalog/sys/exit@0.0.0/x86_64");
   assert.equal(envelope?.capacity, 141);
   assert.equal(leaf?.kind, "authored");
   assert.equal(catalog?.kind, "catalog");
@@ -649,7 +649,7 @@ test("a raw syscall inside an authored range is refused", () => {
 test("a raw syscall in a catalog range that is not audited is refused", () => {
   const notAudited: CatalogRange[] = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -667,7 +667,7 @@ test("a raw syscall in a catalog range that is not audited is refused", () => {
 test("an audited catalog range with a non-syscall side effect cannot issue one", () => {
   const wrongClass: CatalogRange[] = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -716,7 +716,7 @@ test("a placed range the range table and the catalog list both name verifies onc
   // The shape `zero catalog place` publishes: the receipt records the pin on the range, and
   // the catalog list carries the contract facts for the same slot.
   const placed = {
-    range_id: "catalog/sys/exit@0.0.0",
+    range_id: "catalog/sys/exit@0.0.0/x86_64",
     file_offset: CATALOG_OFFSET,
     capacity: CATALOG_CAPACITY,
     used_length: CATALOG_USED,
@@ -733,7 +733,7 @@ test("a placed range the range table and the catalog list both name verifies onc
 
 test("a placed range whose two records disagree is refused", () => {
   const placed = {
-    range_id: "catalog/sys/exit@0.0.0",
+    range_id: "catalog/sys/exit@0.0.0/x86_64",
     file_offset: CATALOG_OFFSET,
     capacity: CATALOG_CAPACITY,
     used_length: CATALOG_USED - 1,
@@ -799,7 +799,7 @@ function projectDir(): string {
   ];
   const catalog_ranges = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -944,7 +944,7 @@ function placedProjectDir(): string {
       allowed_edges: [],
     },
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -958,7 +958,7 @@ function placedProjectDir(): string {
   ];
   const catalog_ranges = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -988,7 +988,7 @@ test("verify-elf verifies a placed range that the range table and the catalog li
   const report = JSON.parse(result.stdout) as ElfVerifyResult;
   assert.equal(report.ok, true);
   assert.equal(report.code, "verified");
-  const placed = report.elf.regions.filter((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  const placed = report.elf.regions.filter((region) => region.range_id === "catalog/sys/exit@0.0.0/x86_64");
   assert.equal(placed.length, 1, "the placement is one region, verified once as a catalog range");
   assert.equal(placed[0]?.kind, "catalog");
   assert.equal(placed[0]?.audited, true);
@@ -1019,7 +1019,7 @@ test("verify-elf refuses a malformed catalog placement list", () => {
     target: "linux-x86_64",
     abi: "zerolang-leaf-v1",
     ranges: [],
-    catalog_ranges: [{ range_id: "catalog/sys/exit@0.0.0" }],
+    catalog_ranges: [{ range_id: "catalog/sys/exit@0.0.0/x86_64" }],
   };
   writeFileSync(join(dir, "project.json"), JSON.stringify(spec));
   const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
@@ -1121,7 +1121,7 @@ test("catalog syscall exceptions require verified catalog bundle digests", () =>
   /* Real sys/exit bytes claimed with a mismatched side_effect_class. */
   const wrongClass: CatalogRange[] = [
     {
-      range_id: "catalog/sys/exit@0.0.0",
+      range_id: "catalog/sys/exit@0.0.0/x86_64",
       file_offset: CATALOG_OFFSET,
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
@@ -1508,7 +1508,7 @@ test("verifyElf exposes a syscallPolicy hook that receives verified executable s
   assert.equal(refused.message, "custom policy refused image");
   assert.deepEqual(
     seen.map((s) => s.span_id),
-    ["envelope", "leaf_main", "catalog/sys/exit@0.0.0"],
+    ["envelope", "leaf_main", "catalog/sys/exit@0.0.0/x86_64"],
   );
 });
 
@@ -1865,7 +1865,7 @@ test("code outside a trusted span may enter it only at its entry", () => {
     side_effect_class: null,
   });
   const catalogExit = (vaddr: number) => ({
-    span_id: "catalog/sys/exit@0.0.0",
+    span_id: "catalog/sys/exit@0.0.0/x86_64",
     kind: "catalog" as const,
     file_offset: vaddr,
     vaddr,

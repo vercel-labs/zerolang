@@ -222,6 +222,7 @@ const POSITIVE_FIXTURES: readonly string[] = [
   "3f 23 03 d5 bf 23 03 d5 ff 0b 5f d6", // paciasp; autiasp; retaa
   "bf 3b 03 d5 9f 3b 03 d5 df 3f 03 d5", // dmb ish; dsb ish; isb
   "40 d0 3b d5", // mrs x0, tpidr_el0
+  "31 50 bf 04 ff 57 bf 04 00 54 bf 04 fe 53 bf 04", // rdvl x17, #1; rdvl xzr, #-1; rdvl x0, #-32; rdvl x30, #31
   "20 00 02 ba 20 00 02 fa", // adcs x0, x1, x2; sbcs x0, x1, x2
   "20 84 22 4e 20 28 20 4e 20 08 20 4e", // add v0.16b, v1.16b, v2.16b; saddlp; rev64
   "20 28 62 1e 20 08 62 1e 20 0c 63 1f", // fadd d0, d1, d2; fmul d0, d1, d2; fmadd d0, d1, d2, d3

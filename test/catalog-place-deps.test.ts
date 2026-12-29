@@ -13,6 +13,7 @@ import {
   resolveBundleDepGraph,
 } from "../src/catalog/place.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { copyCatalogBundle, resolveCatalogRef } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ZERO_BIN = process.env["ZERO_BIN"] ?? "";
@@ -45,7 +46,7 @@ function makeSealedBundle(
   mkdirSync(domDir, { recursive: true });
   chmodSync(domDir, 0o755);
   const dstDir = join(domDir, `${name!}@0.0.0`);
-  cpSync(join(ROOT, "catalog", srcRel), dstDir, { recursive: true });
+  copyCatalogBundle(resolveCatalogRef(srcRel), dstDir);
   chmodSync(dstDir, 0o755);
 
   // Update contract.json id to match newId.

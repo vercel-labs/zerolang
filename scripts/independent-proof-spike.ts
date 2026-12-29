@@ -10,6 +10,9 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { canonicalJsonValue } from "../src/catalog/json.ts";
+import { readBundleContractJson } from "../src/catalog/validate.ts";
+
 import {
   checkVcReduction,
   emitLeanBvDecideModule,
@@ -75,7 +78,7 @@ const FIXTURES: readonly FixtureSpec[] = [
     hexPath: "catalog/core/memchr@0.0.0/x86_64/code.hex",
     specPath: "test/experimental/fixtures/prove/core-memchr.spec.json",
     hintsPath: "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json",
-    contractPath: "catalog/core/memchr@0.0.0/contract.json",
+    contractPath: "catalog/core/memchr@0.0.0/x86_64",
   },
 ];
 
@@ -105,7 +108,12 @@ function main(): void {
   const rows: VcRow[] = [];
 
   for (const fx of FIXTURES) {
-    const contractRaw = fx.contractPath !== null ? readFileSync(join(ROOT, fx.contractPath), "utf8") : null;
+    let contractRaw: string | null = null;
+    if (fx.contractPath !== null) {
+      const cRes = readBundleContractJson(join(ROOT, fx.contractPath));
+      if (!cRes.ok) throw new Error(`${fx.name} contract read failed: ${cRes.message}`);
+      contractRaw = canonicalJsonValue(cRes.value);
+    }
     const sp = parseAndValidateSpec(readFileSync(join(ROOT, fx.specPath), "utf8"), contractRaw);
     if (sp.ok === false) throw new Error(`${fx.name}: ${sp.message}`);
     const hi = parseProofHints(readFileSync(join(ROOT, fx.hintsPath), "utf8"), sp.spec);
