@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/huff_kraft_validate",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:b2097824545b7f9bed879cf3f489dfc2e7d3a1b5abe452d03e629effc188f46c",
+    "aarch64/proof-card.md": "sha256:4d41a973d4f684b40e0cff359f4211e8c16abb04a43c0e5753a2705c18d18884",
+    "contract.json": "sha256:364d17e2fc605724ae4b0b371ac20e6d45dac4ef394953500aeeb1ef2a3b4a5c",
+    "intent.md": "sha256:d6b2adb197e9118d0441965a5edd09a3b9a6b668d04081334be63aaffe578833",
+    "src/aarch64/huff_kraft_validate.hex": "sha256:813a4007a7ebc4f72227825cb411c0ba1693bde8243b69f228e42cbf0a12189d",
+    "tests/public.json": "sha256:cfa7b097965cc471cb2b66dcdb5da2af7d14d7862b83f7f8a470e0356c3f3dc9"
+  },
+  "bundle_digest": "sha256:ab96dd7ed279535f8992f1a575d2e070b468a994d922452ebab67b633a1dcb3c",
+  "tests_digest": "sha256:b0f8ccdccdd23558ee12ec3caa1489df4fe7aa6fc93b7e163178a7f0dfcde4a7"
+}

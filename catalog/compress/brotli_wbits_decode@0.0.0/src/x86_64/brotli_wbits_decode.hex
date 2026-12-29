@@ -1,0 +1,23 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 40 f6 c7 01           ; test dil, 1
+000b: 75 07                 ; jnz chk4
+000d: b8 10 01 00 00        ; mov eax, 0x110
+0012: eb 32                 ; jmp done
+0014: 89 f9                 ; chk4: mov ecx, edi
+0016: c1 e9 01              ; shr ecx, 1
+0019: 83 e1 07              ; and ecx, 7
+001c: 85 c9                 ; test ecx, ecx
+001e: 74 08                 ; jz chk7
+0020: 8d 81 11 04 00 00     ; lea eax, [rcx+0x411]
+0026: eb 1e                 ; jmp done
+0028: 89 f9                 ; chk7: mov ecx, edi
+002a: c1 e9 04              ; shr ecx, 4
+002d: 83 e1 07              ; and ecx, 7
+0030: 85 c9                 ; test ecx, ecx
+0032: 75 07                 ; jnz chk_rsv
+0034: b8 11 07 00 00        ; mov eax, 0x711
+0039: eb 0b                 ; jmp done
+003b: 83 f9 01              ; chk_rsv: cmp ecx, 1
+003e: 74 06                 ; je done
+0040: 8d 81 08 07 00 00     ; lea eax, [rcx+0x708]
+0046: c3                    ; done: ret
