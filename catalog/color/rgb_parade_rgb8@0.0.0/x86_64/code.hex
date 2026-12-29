@@ -4,10 +4,10 @@
 0005: 4c 63 21                ; movsxd r12, dword [rcx] (width)
 0008: 4c 63 69 04             ; movsxd r13, dword [rcx+4] (col_scale_q16)
 000c: 4d 85 e4                ; test r12, r12
-000f: 0f 8e e9 00 00 00       ; jle err
+000f: 0f 8e e6 00 00 00       ; jle err
 0015: 45 31 db                ; xor r11d, r11d (col = 0)
 0018: 48 85 d2                ; loop: test rdx, rdx
-001b: 0f 84 d9 00 00 00       ; jz ok
+001b: 0f 84 d6 00 00 00       ; jz ok
 0021: 4c 89 d8                ; mov rax, r11 (col)
 0024: 49 0f af c5             ; imul rax, r13
 0028: 48 c1 e8 10             ; shr rax, 16
@@ -23,49 +23,49 @@
 004d: 48 83 e3 3f             ; and rbx, 63
 0051: 48 c1 e3 06             ; shl rbx, 6
 0055: 4c 09 c3                ; or rbx, r8
-0058: 48 81 e3 ff 0f 00 00    ; and rbx, 4095
-005f: 0f b6 04 1f             ; movzx eax, byte [rdi+rbx]
-0063: 3d ff 00 00 00          ; cmp eax, 255
-0068: 73 05                   ; jae r_done
-006a: ff c0                   ; inc eax
-006c: 88 04 1f                ; mov byte [rdi+rbx], al
-006f: 0f b6 46 01             ; r_done: movzx eax, byte [rsi+1] (g)
-0073: 48 c1 e8 02             ; shr rax, 2
-0077: bb 3f 00 00 00          ; mov ebx, 63
-007c: 48 29 c3                ; sub rbx, rax
-007f: 48 83 e3 3f             ; and rbx, 63
-0083: 48 c1 e3 06             ; shl rbx, 6
-0087: 4c 09 c3                ; or rbx, r8
-008a: 48 81 e3 ff 0f 00 00    ; and rbx, 4095
-0091: 0f b6 84 1f 00 10 00 00 ; movzx eax, byte [rdi+rbx+4096]
-0099: 3d ff 00 00 00          ; cmp eax, 255
-009e: 73 09                   ; jae g_done
-00a0: ff c0                   ; inc eax
-00a2: 88 84 1f 00 10 00 00    ; mov byte [rdi+rbx+4096], al
-00a9: 0f b6 46 02             ; g_done: movzx eax, byte [rsi+2] (b)
-00ad: 48 c1 e8 02             ; shr rax, 2
-00b1: bb 3f 00 00 00          ; mov ebx, 63
-00b6: 48 29 c3                ; sub rbx, rax
-00b9: 48 83 e3 3f             ; and rbx, 63
-00bd: 48 c1 e3 06             ; shl rbx, 6
-00c1: 4c 09 c3                ; or rbx, r8
-00c4: 48 81 e3 ff 0f 00 00    ; and rbx, 4095
-00cb: 0f b6 84 1f 00 20 00 00 ; movzx eax, byte [rdi+rbx+8192]
-00d3: 3d ff 00 00 00          ; cmp eax, 255
-00d8: 73 09                   ; jae b_done
-00da: ff c0                   ; inc eax
-00dc: 88 84 1f 00 20 00 00    ; mov byte [rdi+rbx+8192], al
-00e3: 49 ff c3                ; b_done: inc r11
-00e6: 4d 39 e3                ; cmp r11, r12
-00e9: 72 03                   ; jb col_ok
-00eb: 45 31 db                ; xor r11d, r11d
-00ee: 48 83 c6 03             ; col_ok: add rsi, 3
-00f2: 48 ff ca                ; dec rdx
-00f5: e9 1e ff ff ff          ; jmp loop
-00fa: 31 c0                   ; ok: xor eax, eax
-00fc: eb 07                   ; jmp done
-00fe: 48 c7 c0 ff ff ff ff    ; err: mov rax, -1
-0105: 41 5d                   ; done: pop r13
-0107: 41 5c                   ; pop r12
-0109: 5b                      ; pop rbx
-010a: c3                      ; ret
+0058: 81 e3 ff 0f 00 00       ; and ebx, 4095
+005e: 0f b6 04 1f             ; movzx eax, byte [rdi+rbx]
+0062: 3d ff 00 00 00          ; cmp eax, 255
+0067: 73 05                   ; jae r_done
+0069: ff c0                   ; inc eax
+006b: 88 04 1f                ; mov byte [rdi+rbx], al
+006e: 0f b6 46 01             ; r_done: movzx eax, byte [rsi+1] (g)
+0072: 48 c1 e8 02             ; shr rax, 2
+0076: bb 3f 00 00 00          ; mov ebx, 63
+007b: 48 29 c3                ; sub rbx, rax
+007e: 48 83 e3 3f             ; and rbx, 63
+0082: 48 c1 e3 06             ; shl rbx, 6
+0086: 4c 09 c3                ; or rbx, r8
+0089: 81 e3 ff 0f 00 00       ; and ebx, 4095
+008f: 0f b6 84 1f 00 10 00 00 ; movzx eax, byte [rdi+rbx+4096]
+0097: 3d ff 00 00 00          ; cmp eax, 255
+009c: 73 09                   ; jae g_done
+009e: ff c0                   ; inc eax
+00a0: 88 84 1f 00 10 00 00    ; mov byte [rdi+rbx+4096], al
+00a7: 0f b6 46 02             ; g_done: movzx eax, byte [rsi+2] (b)
+00ab: 48 c1 e8 02             ; shr rax, 2
+00af: bb 3f 00 00 00          ; mov ebx, 63
+00b4: 48 29 c3                ; sub rbx, rax
+00b7: 48 83 e3 3f             ; and rbx, 63
+00bb: 48 c1 e3 06             ; shl rbx, 6
+00bf: 4c 09 c3                ; or rbx, r8
+00c2: 81 e3 ff 0f 00 00       ; and ebx, 4095
+00c8: 0f b6 84 1f 00 20 00 00 ; movzx eax, byte [rdi+rbx+8192]
+00d0: 3d ff 00 00 00          ; cmp eax, 255
+00d5: 73 09                   ; jae b_done
+00d7: ff c0                   ; inc eax
+00d9: 88 84 1f 00 20 00 00    ; mov byte [rdi+rbx+8192], al
+00e0: 49 ff c3                ; b_done: inc r11
+00e3: 4d 39 e3                ; cmp r11, r12
+00e6: 72 03                   ; jb col_ok
+00e8: 45 31 db                ; xor r11d, r11d
+00eb: 48 83 c6 03             ; col_ok: add rsi, 3
+00ef: 48 ff ca                ; dec rdx
+00f2: e9 21 ff ff ff          ; jmp loop
+00f7: 31 c0                   ; ok: xor eax, eax
+00f9: eb 07                   ; jmp done
+00fb: 48 c7 c0 ff ff ff ff    ; err: mov rax, -1
+0102: 41 5d                   ; done: pop r13
+0104: 41 5c                   ; pop r12
+0106: 5b                      ; pop rbx
+0107: c3                      ; ret

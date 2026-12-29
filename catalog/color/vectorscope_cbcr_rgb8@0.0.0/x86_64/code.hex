@@ -1,6 +1,6 @@
 0000: 53                    ; push rbx
 0001: 48 85 d2              ; loop: test rdx, rdx
-0004: 0f 84 b9 00 00 00     ; jz ok
+0004: 0f 84 b8 00 00 00     ; jz ok
 000a: 44 0f b6 06           ; movzx r8d, byte [rsi] (r)
 000e: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1] (g)
 0013: 44 0f b6 56 02        ; movzx r10d, byte [rsi+2] (b)
@@ -41,15 +41,15 @@
 0095: 48 83 e3 3f           ; and rbx, 63
 0099: 48 c1 e3 06           ; shl rbx, 6
 009d: 4c 09 db              ; or rbx, r11 (idx)
-00a0: 48 81 e3 ff 0f 00 00  ; and rbx, 4095
-00a7: 0f b6 04 1f           ; movzx eax, byte [rdi+rbx]
-00ab: 3d ff 00 00 00        ; cmp eax, 255
-00b0: 73 05                 ; jae sat_skip
-00b2: ff c0                 ; inc eax
-00b4: 88 04 1f              ; mov byte [rdi+rbx], al
-00b7: 48 83 c6 03           ; sat_skip: add rsi, 3
-00bb: 48 ff ca              ; dec rdx
-00be: e9 3e ff ff ff        ; jmp loop
-00c3: 31 c0                 ; ok: xor eax, eax
-00c5: 5b                    ; pop rbx
-00c6: c3                    ; ret
+00a0: 81 e3 ff 0f 00 00     ; and ebx, 4095
+00a6: 0f b6 04 1f           ; movzx eax, byte [rdi+rbx]
+00aa: 3d ff 00 00 00        ; cmp eax, 255
+00af: 73 05                 ; jae sat_skip
+00b1: ff c0                 ; inc eax
+00b3: 88 04 1f              ; mov byte [rdi+rbx], al
+00b6: 48 83 c6 03           ; sat_skip: add rsi, 3
+00ba: 48 ff ca              ; dec rdx
+00bd: e9 3f ff ff ff        ; jmp loop
+00c2: 31 c0                 ; ok: xor eax, eax
+00c4: 5b                    ; pop rbx
+00c5: c3                    ; ret
