@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "collinear_uniform_zero",
+      "mem_writes": [{ "offset": 16, "hex": "000000000000000064000000c8000000c8000000900100002c01000058020000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i32:0" }]
+    },
+    {
+      "name": "arch_curve",
+      "mem_writes": [{ "offset": 16, "hex": "000000000000000000000000e8030000e8030000e8030000e803000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i32:1000" }]
+    },
+    {
+      "name": "s_curve_signed",
+      "mem_writes": [{ "offset": 16, "hex": "38fcffff0000000000000000d00700000000000030f8ffffc803000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i32:6000" }]
+    }
+  ]
+}

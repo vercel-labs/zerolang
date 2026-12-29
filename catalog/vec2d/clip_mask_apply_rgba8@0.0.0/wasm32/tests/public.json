@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mask_zero_half_full",
+      "mem_writes": [
+        { "offset": 16, "hex": "643214ff643214ff643214ff" },
+        { "offset": 48, "hex": "c86432ffc86432ffc86432ff" },
+        { "offset": 80, "hex": "0080ff" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:48", "i32:80", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "643214ff964b23ffc86432ff" }]
+    },
+    {
+      "name": "translucent_src_and_dst",
+      "mem_writes": [
+        { "offset": 16, "hex": "40201080" },
+        { "offset": 48, "hex": "80402080" },
+        { "offset": 80, "hex": "80" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:48", "i32:80", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "70381ca0" }]
+    }
+  ]
+}

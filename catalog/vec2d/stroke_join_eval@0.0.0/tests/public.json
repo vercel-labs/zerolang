@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "right_angle_miter",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "000000000000000064000000000000006400000064000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 10,
+        "join_style": 0,
+        "miter_limit_q8": 1024
+      },
+      "returns": { "nverts": 4 },
+      "post": {
+        "out": "640000000000000064000000f6ffffff6e000000f6ffffff6e00000000000000"
+      }
+    },
+    {
+      "name": "right_angle_miter_limit_fallback_bevel",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "000000000000000064000000000000006400000064000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 10,
+        "join_style": 0,
+        "miter_limit_q8": 256
+      },
+      "returns": { "nverts": 3 },
+      "post": {
+        "out": "640000000000000064000000f6ffffff6e000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "right_angle_bevel",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "000000000000000064000000000000006400000064000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 10,
+        "join_style": 1,
+        "miter_limit_q8": 1024
+      },
+      "returns": { "nverts": 3 },
+      "post": {
+        "out": "640000000000000064000000f6ffffff6e000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "right_angle_round",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "000000000000000064000000000000006400000064000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 10,
+        "join_style": 2,
+        "miter_limit_q8": 1024
+      },
+      "returns": { "nverts": 4 },
+      "post": {
+        "out": "640000000000000064000000f6ffffff6b000000f9ffffff6e00000000000000"
+      }
+    },
+    {
+      "name": "collinear_returns_zero",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "000000000000000032000000000000006400000000000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 10,
+        "join_style": 0,
+        "miter_limit_q8": 1024
+      },
+      "returns": { "nverts": 0 },
+      "post": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "long_segments_miter_over_65535",
+      "buffers": {
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pts": "0080ffff0080ffffff7f0000ff7f00000080ffffff7f0000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 32 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "half_w": 1000,
+        "join_style": 0,
+        "miter_limit_q8": 1024
+      },
+      "returns": { "nverts": 4 },
+      "post": {
+        "out": "ff7f0000ff7f0000c28200003c7d00006b890000e7830000ff7f0000e7830000"
+      }
+    }
+  ]
+}
