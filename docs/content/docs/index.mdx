@@ -50,10 +50,10 @@ input with a blank line and the output you expect. That decision belongs in the 
    `W^X` mappings, `PROT_NONE` guard pages, and `ptrace` with up to four hardware debug slots. Linux
    AArch64 images run on the built-in AArch64 emulator on every platform, and WebAssembly modules
    run on the built-in interpreter.
-4. **Opt-in experimental proving and coverage (`--experimental=prove`, `zero coverage`).**
-   `--experimental=prove` runs SMT functional, WebAssembly Threads `interference-havoc`, and
+4. **SMT proving and machine-code coverage (`zero prove`, `zero coverage`).**
+   `zero prove` runs SMT functional, WebAssembly Threads `interference-havoc`, and
    side-channel proofs across six targets. `zero coverage` collects out-of-band machine-code
-   coverage with LCOV and JSON export.
+   coverage with LCOV and JSON export and optional `--with-proofs` proof columns.
 
 ## Project structure on disk
 
@@ -86,9 +86,10 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 - **Targets:** `linux-x86_64` and `linux-aarch64` (static PIE ELF64), plus nine WebAssembly targets
   (`wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` with all 67 `0xfe` atomic
   opcodes).
-- **CLI and agent tools:** stable `zero` CLI commands including `index`, `search`, `slice`,
-  `--scope`, `--compact`, `zero mcp` (stdio MCP server), and `zero lsp`, plus experimental
-  `coverage` and `--experimental=prove`.
+- **CLI and agent tools:** `zero` CLI commands including `prove`, `prove-all`, `spec-*`, `scaffold`,
+  `verify-receipt`, `index`, `search`, `slice`, `--scope`, `--compact`, `zero mcp` (stdio MCP
+  server), and `zero lsp` (with opt-in `--with-proofs`), plus experimental `coverage` and
+  `--experimental=clobbers`.
 - **Prebuilt releases:** seven platforms (Linux x64 and arm64 glibc and musl, macOS arm64 and x64,
   Windows x64) with `CHECKSUMS.txt`.
 
@@ -99,7 +100,7 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
   `intent.md`. Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do
   not accept `wasm32` or `wasm64` targets yet (`target-not-implemented`). Prebuilt releases ship
   `guest-exec-linux-x64` only, so AArch64 execution uses the built-in emulator unless `guest-exec`
-  is built from source on Linux `aarch64`. `zero coverage` and `--experimental=prove` are
+  is built from source on Linux `aarch64`. `zero coverage` is
   experimental and subject to change. Side-channel checks assume the selected CPU timing model
   (`cpu_timing_mode_attested: false`). A zerolang binary run directly on a host outside
   `guest-exec` is not sandboxed.
@@ -112,7 +113,7 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 - [Write a program](/docs/writing-a-program): write a line-feed counter, test it, and review the diff.
 - [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
 - [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG, loop, and memory checks, and call contracts.
-- [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs behind `--experimental=prove`.
+- [Proving routines](/docs/prove): `zerolang-spec-v1` specs, concrete evaluation, scaffolding, SMT functional-correctness and side-channel proofs, DAG batch proving, and receipt verification.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
 - [WebAssembly](/docs/wasm): `wasm32` and `wasm64` (Memory64) targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.

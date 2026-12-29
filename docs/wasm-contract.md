@@ -202,7 +202,7 @@ This build implements:
   instructions (with exact-natural-alignment lint, non-minimal `0xfe` LEB128 advisories, and
   atomic read/write search classification) when targeting threads while refusing them under
   legacy targets (scoped `verify-wasm-leaf` stays refused for threads).
-- Experimental SMT functional-correctness and side-channel proving (`zero --experimental=prove prove --target wasm32|wasm64|wasm32-threads|wasm64-threads`),
+- SMT functional-correctness and side-channel proving (`zero prove --target wasm32|wasm64|wasm32-threads|wasm64-threads`),
   with 66-bit load/store/spec-load end checks, 65-bit `memory.fill` checks, 64-bit quantifier
   lowering, `wasm64-ct-v1` / `wasm64-ct-strict-v1` / `wasm32-threads-ct-v1` /
   `wasm64-threads-ct-v1` constant-time models, 64-bit `(lo, hi)` taint provenance, and
@@ -248,7 +248,7 @@ This build implements:
   all module and interpreter validators, the static leaf/module verifier (pure, non-trapping across
   all `wasm32-*` and `wasm64-*` profiles), the stepping interpreter, hex tools, index/search/slice,
   trace/profile/fuzz/coverage, catalog bundles declaring `"wasm_features": ["wide-arithmetic"]`,
-  and the SMT prover (`zero --experimental=prove prove`, including multi-value `ret0..retN` return
+  and the SMT prover (`zero prove`, including multi-value `ret0..retN` return
   bindings). Unassigned `0xfc` sub-opcodes (`18`, `23+`) remain refused unconditionally.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /

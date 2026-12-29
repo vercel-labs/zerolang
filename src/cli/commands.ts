@@ -310,6 +310,14 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "coverage",
   "symbols",
+  "prove",
+  "prove-all",
+  "spec-check",
+  "spec-fmt",
+  "spec-parse",
+  "spec-eval",
+  "scaffold",
+  "verify-receipt",
 ];
 
 const EXIT_OK = 0;
@@ -370,7 +378,8 @@ export const USAGE = [
   "                                          search a .hex file without loading the full file",
   "  zero slice --file <path> [--target <id>] (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]",
   "                                          extract one routine, label, line range, or byte range from a .hex file",
-  "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
+  "  zero lsp [--target <target>] [--with-proofs [--cache-dir <dir>] [--timeout-ms <ms>]]",
+  "                                          serve diagnostics, hover, and labels over stdio (default is buffer-only, --with-proofs enables read-only proof status)",
   "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
@@ -401,10 +410,26 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
-  "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
-  "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
+  "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>... [--with-proofs --proof <receipt> --spec <path>]",
+  "                                          report, annotate, export (lcov/json), or merge machine-code counters (and optional proof coverage)",
   "  zero symbols --elf <path> [--match <substring>] [--extract <name> [--symbol-va <va>] [--out <file>] [--raw]] [--json]",
   "                                          list or extract function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
+  "  zero prove (--hex <path> | --wasm <path> --func <name> | --elf <path> --symbol <name> | --dir <bundle>) --spec <path> [--hints <path>] [--solver auto|z3|bitwuzla|none]",
+  "                                          emit SMT-LIB2 VCs and discharge functional-correctness or side-channel proofs (--smt-only is deprecated)",
+  "  zero prove-all (--manifest <path> | --dir <path>) [--jobs <n>] [--format json|ndjson] [--solver auto|z3|bitwuzla|none]",
+  "                                          prove a call-graph DAG of routines bottom-up in one process",
+  "  zero spec-check --spec <path> [--contract <path>] [--target <id>]",
+  "                                          parse and typecheck a zerolang-spec-v1 spec.json",
+  "  zero spec-fmt --spec <path> [--contract <path>] [--target <id>] [--compact]",
+  "                                          render a zerolang-spec-v1 spec.json in infix form or --compact bijective JSON",
+  "  zero spec-parse (--expr <text> | --input <path>) [--spec <path>] [--contract <path>] [--target <id>]",
+  "                                          parse compact bijective expressions or a compact spec back into canonical zerolang-spec-v1 JSON",
+  "  zero spec-eval --spec <path> --cases <path> [--contract <path>] [--target <id>] [--max-iters <n>]",
+  "                                          concretely evaluate a zerolang-spec-v1 spec against known-answer cases",
+  "  zero scaffold (--hex <path> | --dir <bundle>) [--spec <path>] [--contract <path>] [--target <id>]",
+  "                                          emit a read-only zerolang-proof-hints-v1 template with ABI bindings and loop cutpoints",
+  "  zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bundle>) --spec <path> [--key <path>]",
+  "                                          verify a sealed zerolang-proof-receipt-v2 file against its HMAC key and bound artifacts",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -2769,6 +2794,9 @@ function disassembleCommand(args: Args): number {
 }
 
 function lspCommand(args: Args): number {
+  if (hasFlag(args, "cache-dir") || hasFlag(args, "timeout-ms")) {
+    return usageError("--cache-dir and --timeout-ms require --with-proofs");
+  }
   const target = flagValue(args, "target");
   let arch: ArchDescriptor = DEFAULT_ARCH;
   let wasmTarget: WasmTargetId | null = null;

@@ -1,6 +1,6 @@
 # Frozen `prove` Report Format (`zerolang-proof-receipt-v2`)
 
-This document is the normative reference for the JSON output emitted by `zero --experimental=prove prove`.
+This document is the normative reference for the JSON output emitted by `zero prove`.
 Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.schema.json`](../schemas/zerolang-prove-report-v2.schema.json).
 
 ## Compatibility and versioning
@@ -54,7 +54,7 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `vcs` | array | Per-VC reports (`name`, `kind`, `status`, `ms`, optional `steps`, `sha256`, `reduction_checked`, `reduction_status`, `solved_query_digests`, optional `detail`) |
 | `solved_queries` | array | Every dispatched solver query (`vc_name`, `role`, `part_index`, `query_sha256`, `solver`, `status`, `ms`, optional `steps`, `reduction_checked`, `callee_target`, optional `detail`) |
 | `side_channel` | object | Constant-time and secret-erasure attestation (`{ checked: false }` or full CT model/table hashes) |
-| `experimental` | `"prove"` | Experimental feature marker appended by the CLI registry |
+| `experimental` | `"prove"` (optional legacy) | Legacy marker from pre-graduation `--experimental=prove` receipts (omitted on current `zero prove` output) |
 | `concurrency_model` | `"single-thread-atomics"` \| `"interference-havoc"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings, forbidden on legacy lowerings |
 | `shared_memory` | boolean (`wasm*-threads-v1` only) | Must be `false` under `single-thread-atomics`. `true` or `false` under `interference-havoc` |
 | `atomics_count` | integer >= 0 (`wasm*-threads-v1` only) | Count of `0xfe` instructions in the proved function body |
@@ -84,7 +84,7 @@ When `verdict` is `"REFUTED"`, `zero prove` extracts a concrete counterexample s
 
 ## Non-receipt reports
 
-Before VC solving runs, `zero --experimental=prove prove` may return one of six structured non-receipt variants defined in `docs/schemas/zerolang-prove-report-v2.schema.json`:
+Before VC solving runs, `zero prove` may return one of six structured non-receipt variants defined in `docs/schemas/zerolang-prove-report-v2.schema.json`:
 
 - `side_channel_only_receipt`: `--mode side-channel` with zero Tier-2 SMT memory-erasure obligations (`verdict: "SIDE_CHANNEL_PROVED"`, `vc_set_sha256: null`).
 - `verify_failed_report`: static leaf verification or `--smt-only` decode/forbidden-op gate failure (`verdict: "VERIFY_FAILED"`, `verify_code`, `offset`).

@@ -1198,11 +1198,12 @@ export function renderProofHexView(
   return sections.join("\n\n") + (sections.length > 0 ? "\n" : "");
 }
 
-/** Returns true if `args` contains any proof-coverage flag handled by `--experimental=prove`. */
+/** Returns true if `args` contains any proof-coverage flag handled by `coverage-bridge`. */
 export function hasProofCoverageFlags(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
     if (
+      a === "--with-proofs" ||
       a === "--proof" ||
       a.startsWith("--proof=") ||
       a === "--spec" ||
@@ -1267,7 +1268,9 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
       idx += 1;
       return v;
     };
-    if (tok === "--project") {
+    if (tok === "--with-proofs") {
+      continue;
+    } else if (tok === "--project") {
       projectDir = takeNext();
     } else if (tok.startsWith("--project=")) {
       projectDir = tok.slice("--project=".length);
@@ -1553,7 +1556,6 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
       {
         ok: gateOk,
         code: gateCode,
-        experimental: "prove",
         target: map.target,
         image_sha256: map.image_sha256,
         tested: testedSummary.summary,
@@ -1613,7 +1615,6 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
           {
             ok: gateOk,
             code: gateCode,
-            experimental: "prove",
             format: effFormat,
             output: provedOut,
             proved_lcov: effFormat === "lcov" ? provedOut : null,

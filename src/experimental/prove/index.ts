@@ -97,7 +97,13 @@ export {
   type VerifyReceiptOptions,
   type VerifyReceiptResult,
 } from "./verify-receipt.ts";
-export { PROVE_FEATURE, checkProveCacheReadOnly, runProveReadOnly, type ProveCacheProbeResult } from "./cli.ts";
+export {
+  PROVE_FEATURE,
+  checkProveCacheReadOnly,
+  runPromotedProveCommand,
+  runProveReadOnly,
+  type ProveCacheProbeResult,
+} from "./cli.ts";
 export {
   createExperimentalLspProofHook,
   runExperimentalProveLsp,
