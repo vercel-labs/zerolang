@@ -4,7 +4,7 @@
 0004: 41 55                 ; push r13
 0006: 41 56                 ; push r14
 0008: 41 57                 ; push r15
-000a: 4c 63 0e              ; movsxd r9, dword [rsi]      ; dx = dx0
+000a: 4c 63 0e              ; movsxd r9, dword [rsi]      ; delta_x = dx0
 000d: 4c 63 56 04           ; movsxd r10, dword [rsi+4]   ; dy0
 0011: 4c 63 5e 08           ; movsxd r11, dword [rsi+8]   ; dstep_x
 0015: 44 8b 66 0c           ; mov r12d, dword [rsi+12]    ; angle0_q16
@@ -53,7 +53,7 @@
 00a2: 73 08                 ; jae q1_done
 00a4: b8 00 40 00 00        ; mov eax, 16384
 00a9: 48 29 c8              ; sub rax, rcx                ; ang = 16384 - oct
-00ac: 4d 85 c9              ; q1_done: test r9, r9        ; dx < 0?
+00ac: 4d 85 c9              ; q1_done: test r9, r9        ; delta_x < 0?
 00af: 79 0b                 ; jns dx_pos
 00b1: b9 00 80 00 00        ; mov ecx, 32768
 00b6: 48 29 c1              ; sub rcx, rax
@@ -66,7 +66,7 @@
 00cc: 44 29 e0              ; apply_off: sub eax, r12d    ; ang - angle0_q16
 00cf: 25 ff ff 00 00        ; and eax, 65535
 00d4: 42 89 04 87           ; mov dword [rdi+r8*4], eax
-00d8: 4d 01 d9              ; add r9, r11                 ; dx += dstep_x
+00d8: 4d 01 d9              ; add r9, r11                 ; delta_x += dstep_x
 00db: 49 ff c0              ; inc r8
 00de: e9 44 ff ff ff        ; jmp ploop                   ; 0x27 - 0xe3 = -0xbc = 0xffffff44
 00e3: 31 c0                 ; done: xor eax, eax

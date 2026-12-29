@@ -15,7 +15,7 @@
 0038: 02 03 00 54 ; b.hs done                 ; +24 insns -> 0x98
 003c: 8d 7c 03 9b ; mul x13, x4, x3           ; k * dt
 0040: bf 01 0b eb ; cmp x13, x11
-0044: ad 81 8d 9a ; csel x13, x11, x13, hi    ; t = min(16384, k*dt)
+0044: 6d 81 8d 9a ; csel x13, x11, x13, hi    ; t = min(16384, k*dt)
 0048: 6e 01 0d cb ; sub x14, x11, x13         ; u = 16384 - t
 004c: cf 7d 0e 9b ; mul x15, x14, x14         ; w0 = u*u
 0050: c1 7d 0d 9b ; mul x1, x14, x13          ; u*t

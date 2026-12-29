@@ -95,7 +95,7 @@
 014d: eb 46                 ; jmp set_lum
 014f: 41 89 c7              ; sat_scale: mov r15d, eax    ; span
 0152: 89 2c 24              ; mov dword [rsp], ebp        ; save cmin
-0155: bb 03 00 00 00        ; mov ebx, 3                  ; ch = 3
+0155: bb 03 00 00 00        ; mov ebx, 3                  ; chan = 3
 015a: 44 89 c8              ; sat_ch: mov eax, r9d
 015d: 2b 04 24              ; sub eax, dword [rsp]        ; c - cmin
 0160: 41 0f af c6           ; imul eax, r14d              ; (c - cmin) * s_tgt
@@ -111,7 +111,7 @@
 017f: d1 e9                 ; sdiv_skip: shr ecx, 1
 0181: ff cd                 ; dec ebp
 0183: 75 ed                 ; jnz sdiv
-0185: 44 89 c8              ; mov eax, r9d                ; rotate (r9, r10, r11)
+0185: 44 89 c8              ; mov eax, r9d                ; rotate rgb
 0188: 45 89 d1              ; mov r9d, r10d
 018b: 45 89 da              ; mov r10d, r11d
 018e: 41 89 c3              ; mov r11d, eax
@@ -178,7 +178,7 @@
 024a: 74 03                 ; jz clip_add_l
 024c: 41 f7 d9              ; neg r9d
 024f: 45 01 e9              ; clip_add_l: add r9d, r13d   ; c = l_tgt +/- q
-0252: 44 89 c8              ; mov eax, r9d                ; rotate (r9, r10, r11)
+0252: 44 89 c8              ; mov eax, r9d                ; rotate rgb
 0255: 45 89 d1              ; mov r9d, r10d
 0258: 45 89 da              ; mov r10d, r11d
 025b: 41 89 c3              ; mov r11d, eax

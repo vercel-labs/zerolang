@@ -12,7 +12,7 @@
         "id": "vec2d/stroke_cap_quad",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:9b8d032de017f27e518502a96dae2ddfbe6b651d68fb8c0f538b7af55af683ed",
         "code_bytes": 443,
@@ -135,9 +135,9 @@
       "files": {
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
         "tests/public.json": "sha256:9c836bf5a36faf1375997a486c82f7554c3e2f3fd9a277ae9f6ee1606956c851",
-        "x86_64/code.hex": "sha256:5b4263a7624b0d6718e2bea0a55369c5c749bdd12cd7dd60e17f486e92a688c0"
+        "x86_64/code.hex": "sha256:b75d287ef5204a628a0fc8c0ed061e2544be9f5952063ccb05098115004ee3e4"
       },
-      "bundle_digest": "sha256:2ec06676b0be667cb3681ed4390d746aaf4fa370ad97df54fe052963c6293d84",
+      "bundle_digest": "sha256:c26f09b5a6f25c7619c4be60f0da4bea86bf1e164bf7334d3d43af44b321a30f",
       "tests_digest": "sha256:a6d8f993f8219340f51875eeac78ae888ac4797a265114f9aeab24bc16e3bf2a"
     },
     "arm64": {
@@ -147,7 +147,7 @@
         "id": "vec2d-arm64/stroke_cap_quad",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:b6058ba2559c4d5bf8e32d191f8c621e9e388c534d826c2c79c2bc7f66dedb77",
         "code_bytes": 328,
@@ -288,7 +288,7 @@
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
         "tests/public.json": "sha256:9c836bf5a36faf1375997a486c82f7554c3e2f3fd9a277ae9f6ee1606956c851"
       },
-      "bundle_digest": "sha256:ba54a52ebc3b97e0cf7c6f3d7d93eb71fd292f3af802334eb848ed6c97a8f93a",
+      "bundle_digest": "sha256:8824d576f1d10a22ff11fdf3c2d2885c31be87257f2721f1b6b5e9d091f3780e",
       "tests_digest": "sha256:a6d8f993f8219340f51875eeac78ae888ac4797a265114f9aeab24bc16e3bf2a"
     },
     "wasm32": {

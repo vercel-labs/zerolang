@@ -12,7 +12,7 @@
         "id": "vec2d/blend_hsl_rgba8",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:d474afce261fa0f08c758da725a5c9c77aa2502c26daef9c2ac9a1c0059ccc4e",
         "code_bytes": 742,
@@ -149,9 +149,9 @@
       "files": {
         "intent.md": "sha256:07babf8fdd6816dbeb5147d0a6bfd9708fd9f484116f3eb6108a4ebbdb75f84d",
         "tests/public.json": "sha256:b298b27a5a77cfd1d2ad8319a8aa624209cd0ff58a46317be4af17d41da52f44",
-        "x86_64/code.hex": "sha256:85734518272d37766585849f32b900c640db71333265bae289e8b47884187fa5"
+        "x86_64/code.hex": "sha256:8754441feeb07c404e3307c1e99eda06b2aef7777fd7f62bdfa988b575888918"
       },
-      "bundle_digest": "sha256:a6ada35bdf9222afb7383c31e89a46ad7856ee3b08a13ed2b6377ec4ae82d9ae",
+      "bundle_digest": "sha256:58ae95cd32937abae327eda5c7da46a3c6cd17f580ebb5e0b79f307893162e6a",
       "tests_digest": "sha256:9f4eabba062bcfcc75a55ac860df17b26747b16b107e7254fc8f0c802e26e53b"
     },
     "arm64": {
@@ -161,7 +161,7 @@
         "id": "vec2d-arm64/blend_hsl_rgba8",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:c94bad3c4a063e01fd28ab370dd35dd562fc68b60f47467677cdc8a949030638",
         "code_bytes": 616,
@@ -316,7 +316,7 @@
         "intent.md": "sha256:07babf8fdd6816dbeb5147d0a6bfd9708fd9f484116f3eb6108a4ebbdb75f84d",
         "tests/public.json": "sha256:b298b27a5a77cfd1d2ad8319a8aa624209cd0ff58a46317be4af17d41da52f44"
       },
-      "bundle_digest": "sha256:c37fffbfde689ebd3fffbc7a69edd667e346c4193e8f4978da95774cdd183da7",
+      "bundle_digest": "sha256:76a62d8a18b0cbf178eea565def3aba5b6d98f2f3903d50ea71a023b55e07e0f",
       "tests_digest": "sha256:9f4eabba062bcfcc75a55ac860df17b26747b16b107e7254fc8f0c802e26e53b"
     },
     "wasm32": {

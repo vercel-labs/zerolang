@@ -25,7 +25,7 @@
 005b: 39 d8                 ; cmp eax, ebx
 005d: 0f 47 c3              ; cmova eax, ebx
 0060: 42 88 44 87 03        ; mov byte [rdi+r8*4+3], al
-0065: 42 0f b6 04 86        ; movzx eax, byte [rsi+r8*4+0] ; ch 0 (R)
+0065: 42 0f b6 04 86        ; movzx eax, byte [rsi+r8*4+0] ; chan 0 (R)
 006a: 41 0f af c1           ; imul eax, r9d
 006e: 83 c0 7f              ; add eax, 127
 0071: 89 c3                 ; mov ebx, eax
@@ -44,7 +44,7 @@
 00a1: 39 d8                 ; cmp eax, ebx
 00a3: 0f 47 c3              ; cmova eax, ebx
 00a6: 42 88 04 87           ; mov byte [rdi+r8*4+0], al
-00aa: 42 0f b6 44 86 01     ; movzx eax, byte [rsi+r8*4+1] ; ch 1 (G)
+00aa: 42 0f b6 44 86 01     ; movzx eax, byte [rsi+r8*4+1] ; chan 1 (G)
 00b0: 41 0f af c1           ; imul eax, r9d
 00b4: 83 c0 7f              ; add eax, 127
 00b7: 89 c3                 ; mov ebx, eax
@@ -63,7 +63,7 @@
 00e8: 39 d8                 ; cmp eax, ebx
 00ea: 0f 47 c3              ; cmova eax, ebx
 00ed: 42 88 44 87 01        ; mov byte [rdi+r8*4+1], al
-00f2: 42 0f b6 44 86 02     ; movzx eax, byte [rsi+r8*4+2] ; ch 2 (B)
+00f2: 42 0f b6 44 86 02     ; movzx eax, byte [rsi+r8*4+2] ; chan 2 (B)
 00f8: 41 0f af c1           ; imul eax, r9d
 00fc: 83 c0 7f              ; add eax, 127
 00ff: 89 c3                 ; mov ebx, eax

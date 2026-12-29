@@ -1,210 +1,210 @@
-0000: 53                    ; push rbx
-0001: 55                    ; push rbp
-0002: 41 54                 ; push r12
-0004: 41 55                 ; push r13
-0006: 41 56                 ; push r14
-0008: 41 57                 ; push r15
-000a: 48 83 ec 30           ; sub rsp, 48                 ; [0]=half_w,[8]=join,[16]=ml,[24]=turn,[32]=o1x,[40]=o1y
-000e: 89 d2                 ; mov edx, edx
-0010: 48 89 14 24           ; mov [rsp], rdx              ; half_w
-0014: 89 c9                 ; mov ecx, ecx
-0016: 48 89 4c 24 08        ; mov [rsp+8], rcx            ; join_style
-001b: 45 89 c0              ; mov r8d, r8d
-001e: 4c 89 44 24 10        ; mov [rsp+16], r8            ; miter_limit_q8
-0023: 4c 63 4e 08           ; movsxd r9, dword [rsi+8]    ; bx
-0027: 48 63 06              ; movsxd rax, dword [rsi]     ; ax
-002a: 49 29 c1              ; sub r9, rax                 ; d1x
-002d: 4c 63 56 0c           ; movsxd r10, dword [rsi+12]  ; by
-0031: 48 63 46 04           ; movsxd rax, dword [rsi+4]   ; ay
-0035: 49 29 c2              ; sub r10, rax                ; d1y
-0038: 4c 63 5e 10           ; movsxd r11, dword [rsi+16]  ; cx
-003c: 48 63 46 08           ; movsxd rax, dword [rsi+8]   ; bx
-0040: 49 29 c3              ; sub r11, rax                ; d2x
-0043: 4c 63 66 14           ; movsxd r12, dword [rsi+20]  ; cy
-0047: 48 63 46 0c           ; movsxd rax, dword [rsi+12]  ; by
-004b: 49 29 c4              ; sub r12, rax                ; d2y
-004e: 4c 89 c8              ; mov rax, r9
-0051: 49 0f af c4           ; imul rax, r12               ; d1x*d2y
-0055: 4c 89 d1              ; mov rcx, r10
-0058: 49 0f af cb           ; imul rcx, r11               ; d1y*d2x
-005c: 48 29 c8              ; sub rax, rcx                ; turn
-005f: 48 85 c0              ; test rax, rax
-0062: 0f 84 4a 02 00 00     ; jz ret_zero                 ; -> 0x2b2
-0068: 48 89 44 24 18        ; mov [rsp+24], rax           ; save turn
-006d: 45 31 ed              ; xor r13d, r13d              ; seg_i = 0
-0070: 4d 89 ce              ; seg_loop: mov r14, r9       ; dx
-0073: 4d 0f af f6           ; imul r14, r14
-0077: 4d 89 d7              ; mov r15, r10                ; dy
-007a: 4d 0f af ff           ; imul r15, r15
-007e: 4d 01 fe              ; add r14, r15                ; s
-0081: 4d 85 f6              ; test r14, r14
-0084: 0f 84 28 02 00 00     ; jz ret_zero                 ; -> 0x2b2
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 48 83 ec 30                   ; sub rsp, 48                 ; [0]=half_w,[8]=join,[16]=ml,[24]=turn,[32]=o1x,[40]=o1y
+000e: 89 d2                         ; mov edx, edx
+0010: 48 89 14 24                   ; mov [rsp], rdx              ; half_w
+0014: 89 c9                         ; mov ecx, ecx
+0016: 48 89 4c 24 08                ; mov [rsp+8], rcx            ; join_style
+001b: 45 89 c0                      ; mov r8d, r8d
+001e: 4c 89 44 24 10                ; mov [rsp+16], r8            ; miter_limit_q8
+0023: 4c 63 4e 08                   ; movsxd r9, dword [rsi+8]    ; pt_bx
+0027: 48 63 06                      ; movsxd rax, dword [rsi]     ; pt_ax
+002a: 49 29 c1                      ; sub r9, rax                 ; d1x
+002d: 4c 63 56 0c                   ; movsxd r10, dword [rsi+12]  ; pt_by
+0031: 48 63 46 04                   ; movsxd rax, dword [rsi+4]   ; pt_ay
+0035: 49 29 c2                      ; sub r10, rax                ; d1y
+0038: 4c 63 5e 10                   ; movsxd r11, dword [rsi+16]  ; pt_cx
+003c: 48 63 46 08                   ; movsxd rax, dword [rsi+8]   ; pt_bx
+0040: 49 29 c3                      ; sub r11, rax                ; d2x
+0043: 4c 63 66 14                   ; movsxd r12, dword [rsi+20]  ; cy
+0047: 48 63 46 0c                   ; movsxd rax, dword [rsi+12]  ; by
+004b: 49 29 c4                      ; sub r12, rax                ; d2y
+004e: 4c 89 c8                      ; mov rax, r9
+0051: 49 0f af c4                   ; imul rax, r12               ; d1x*d2y
+0055: 4c 89 d1                      ; mov rcx, r10
+0058: 49 0f af cb                   ; imul rcx, r11               ; d1y*d2x
+005c: 48 29 c8                      ; sub rax, rcx                ; turn
+005f: 48 85 c0                      ; test rax, rax
+0062: 0f 84 4a 02 00 00             ; jz ret_zero                 ; -> 0x2b2
+0068: 48 89 44 24 18                ; mov [rsp+24], rax           ; save turn
+006d: 45 31 ed                      ; xor r13d, r13d              ; seg_i = 0
+0070: 4d 89 ce                      ; seg_loop: mov r14, r9       ; delta_x
+0073: 4d 0f af f6                   ; imul r14, r14
+0077: 4d 89 d7                      ; mov r15, r10                ; dy
+007a: 4d 0f af ff                   ; imul r15, r15
+007e: 4d 01 fe                      ; add r14, r15                ; s
+0081: 4d 85 f6                      ; test r14, r14
+0084: 0f 84 28 02 00 00             ; jz ret_zero                 ; -> 0x2b2
 008a: 49 bf 00 00 00 00 00 00 00 40 ; mov r15, 0x4000000000000000 ; bit = 1<<62
-0094: 31 db                 ; xor ebx, ebx                ; len = 0
-0096: b9 20 00 00 00        ; mov ecx, 32                 ; k = 32
-0097: 4a 8d 2c 3b           ; sq1: lea rbp, [rbx+r15]
-009b: 48 d1 eb              ; shr rbx, 1
-009e: 49 39 ee              ; cmp r14, rbp
-00a1: 72 06                 ; jb sq1_skip
-00a3: 49 29 ee              ; sub r14, rbp
-00a6: 4c 01 fb              ; add rbx, r15
-00a9: 49 c1 ef 02           ; sq1_skip: shr r15, 2
-00ad: ff c9                 ; dec ecx
-00af: 75 e6                 ; jnz sq1                     ; -> 0x97
-00b1: 48 8b 14 24           ; mov rdx, [rsp]              ; half_w
-00b5: 4c 89 d0              ; mov rax, r10                ; -dy
-00b8: 48 f7 d8              ; neg rax
-00bb: 4d 89 ce              ; mov r14, r9                 ; +dx
-00be: 41 b8 02 00 00 00     ; mov r8d, 2                  ; 2 coords
-00c4: 45 31 ff              ; c2_loop: xor r15d, r15d     ; neg_flag = 0
-00c7: 48 85 c0              ; test rax, rax
-00ca: 79 09                 ; jns c2_pos
-00cc: 48 f7 d8              ; neg rax
-00cf: 41 bf 01 00 00 00     ; mov r15d, 1
-00d5: 48 0f af c2           ; c2_pos: imul rax, rdx       ; |v| * half_w
-00d9: 48 89 dd              ; mov rbp, rbx                ; len
-00dc: 48 c1 e5 0e           ; shl rbp, 14                 ; len << 14
-00e0: 31 c9                 ; xor ecx, ecx                ; q = 0
-00e2: 41 b9 0f 00 00 00     ; mov r9d, 15                 ; k = 15
-00e8: 48 01 c9              ; d15: add rcx, rcx
-00eb: 48 39 e8              ; cmp rax, rbp
-00ee: 72 07                 ; jb d15_skip
-00f0: 48 29 e8              ; sub rax, rbp
-00f3: 48 83 c9 01           ; or rcx, 1
-00f7: 48 d1 ed              ; d15_skip: shr rbp, 1
-00fa: 41 ff c9              ; dec r9d
-00fd: 75 e9                 ; jnz d15                     ; -> 0xe8
-00ff: 45 85 ff              ; test r15d, r15d
-0102: 74 03                 ; jz c2_qpos
-0104: 48 f7 d9              ; neg rcx
-0107: 4c 89 f0              ; c2_qpos: mov rax, r14       ; swap/advance: rax=r14, r14=rcx
-010a: 49 89 ce              ; mov r14, rcx
-010d: 41 ff c8              ; dec r8d
-0110: 75 b2                 ; jnz c2_loop                 ; 0xc4 - 0x112 = -0x4e = 0xb2
-0112: 48 83 7c 24 18 00     ; cmp qword [rsp+24], 0       ; turn > 0 -> negate normal
-0118: 7e 06                 ; jle o_ready
-011a: 48 f7 d8              ; neg rax
-011d: 49 f7 de              ; neg r14
-0120: 4d 85 ed              ; o_ready: test r13, r13      ; seg_i == 0?
-0123: 75 18                 ; jnz seg_done
-0125: 48 89 44 24 20        ; mov [rsp+32], rax           ; save o1x
-012a: 4c 89 74 24 28        ; mov [rsp+40], r14           ; save o1y
-012f: 4d 89 d9              ; mov r9, r11                 ; d2x
-0132: 4d 89 e2              ; mov r10, r12                ; d2y
-0135: 49 ff c5              ; inc r13
-013c: e9 2f ff ff ff        ; jmp seg_loop                ; 0x70 - 0x141 = -0xd1 = 0xffffff2f
-013d: 4c 8b 4c 24 20        ; seg_done: mov r9, [rsp+32]  ; o1x
-0142: 4c 8b 54 24 28        ; mov r10, [rsp+40]           ; o1y
-0147: 49 89 c3              ; mov r11, rax                ; o2x
-014a: 4d 89 f4              ; mov r12, r14                ; o2y
-014d: 48 63 46 08           ; movsxd rax, dword [rsi+8]   ; bx
-0151: 89 07                 ; mov dword [rdi], eax        ; V0.x = bx
-0153: 4c 01 c8              ; add rax, r9
-0156: 89 47 08              ; mov dword [rdi+8], eax      ; V1.x = bx + o1x
-0159: 48 63 46 0c           ; movsxd rax, dword [rsi+12]  ; by
-015d: 89 47 04              ; mov dword [rdi+4], eax      ; V0.y = by
-0160: 4c 01 d0              ; add rax, r10
-0163: 89 47 0c              ; mov dword [rdi+12], eax     ; V1.y = by + o1y
-0166: 48 8b 44 24 08        ; mov rax, [rsp+8]            ; join_style
-016b: 48 83 f8 01           ; cmp rax, 1                  ; bevel?
-0173: 0f 84 1e 01 00 00     ; je emit_bevel
-0179: 4d 89 ce              ; mov r14, r9                 ; bisx = o1x + o2x
-017c: 4d 01 de              ; add r14, r11
-017f: 4d 89 d7              ; mov r15, r10                ; bisy = o1y + o2y
-0182: 4d 01 e7              ; add r15, r12
-0185: 48 83 f8 02           ; cmp rax, 2                  ; round?
-0189: 74 44                 ; je do_round
-018b: 4c 8b 2c 24           ; miter: mov r13, [rsp]       ; half_w
-018f: 4d 0f af ed           ; imul r13, r13               ; w2
-0193: 4c 89 cb              ; mov rbx, r9                 ; o1x
-0196: 49 0f af db           ; imul rbx, r11               ; o1x*o2x
-019a: 4c 89 d0              ; mov rax, r10                ; o1y
-019d: 49 0f af c4           ; imul rax, r12               ; o1y*o2y
-01a1: 48 01 c3              ; add rbx, rax
-01a4: 4c 01 eb              ; add rbx, r13                ; denom = w2 + o1.o2
-01a7: 48 85 db              ; test rbx, rbx               ; denom <= 0?
-01aa: 0f 8e e7 00 00 00     ; jle emit_bevel
-01b0: 4c 89 e8              ; mov rax, r13                ; w2
-01b3: 48 c1 e0 11           ; shl rax, 17                 ; 2 * w2 * 65536
-01b7: 48 8b 4c 24 10        ; mov rcx, [rsp+16]           ; ml
-01bc: 48 0f af c9           ; imul rcx, rcx               ; ml^2
-01c0: 48 0f af cb           ; imul rcx, rbx               ; ml^2 * denom
-01c4: 48 39 c8              ; cmp rax, rcx                ; lhs > rhs -> bevel fallback!
-01c7: 0f 87 ca 00 00 00     ; ja emit_bevel
-01cd: eb 49                 ; jmp emit_mid                ; scale=r13(w2), div=rbx(denom)
-01cf: 4c 89 f0              ; do_round: mov rax, r14      ; bisx
-01d2: 48 0f af c0           ; imul rax, rax
-01d6: 4c 89 f9              ; mov rcx, r15                ; bisy
-01d9: 48 0f af c9           ; imul rcx, rcx
-01dd: 48 01 c8              ; add rax, rcx                ; s = bisx^2 + bisy^2
-01e0: 48 85 c0              ; test rax, rax
-01e3: 0f 84 ae 00 00 00     ; jz emit_bevel
+0094: 31 db                         ; xor ebx, ebx                ; len = 0
+0096: b9 20 00 00 00                ; mov ecx, 32                 ; k = 32
+009b: 4a 8d 2c 3b                   ; sq1: lea rbp, [rbx+r15]
+009f: 48 d1 eb                      ; shr rbx, 1
+00a2: 49 39 ee                      ; cmp r14, rbp
+00a5: 72 06                         ; jb sq1_skip
+00a7: 49 29 ee                      ; sub r14, rbp
+00aa: 4c 01 fb                      ; add rbx, r15
+00ad: 49 c1 ef 02                   ; sq1_skip: shr r15, 2
+00b1: ff c9                         ; dec ecx
+00b3: 75 e6                         ; jnz sq1                     ; -> 0x97
+00b5: 48 8b 14 24                   ; mov rdx, [rsp]              ; half_w
+00b9: 4c 89 d0                      ; mov rax, r10                ; -dy
+00bc: 48 f7 d8                      ; neg rax
+00bf: 4d 89 ce                      ; mov r14, r9                 ; +delta_x
+00c2: 41 b8 02 00 00 00             ; mov r8d, 2                  ; 2 coords
+00c8: 45 31 ff                      ; c2_loop: xor r15d, r15d     ; neg_flag = 0
+00cb: 48 85 c0                      ; test rax, rax
+00ce: 79 09                         ; jns c2_pos
+00d0: 48 f7 d8                      ; neg rax
+00d3: 41 bf 01 00 00 00             ; mov r15d, 1
+00d9: 48 0f af c2                   ; c2_pos: imul rax, rdx       ; |v| * half_w
+00dd: 48 89 dd                      ; mov rbp, rbx                ; len
+00e0: 48 c1 e5 0e                   ; shl rbp, 14                 ; len << 14
+00e4: 31 c9                         ; xor ecx, ecx                ; q = 0
+00e6: 41 b9 0f 00 00 00             ; mov r9d, 15                 ; k = 15
+00ec: 48 01 c9                      ; d15: add rcx, rcx
+00ef: 48 39 e8                      ; cmp rax, rbp
+00f2: 72 07                         ; jb d15_skip
+00f4: 48 29 e8                      ; sub rax, rbp
+00f7: 48 83 c9 01                   ; or rcx, 1
+00fb: 48 d1 ed                      ; d15_skip: shr rbp, 1
+00fe: 41 ff c9                      ; dec r9d
+0101: 75 e9                         ; jnz d15                     ; -> 0xe8
+0103: 45 85 ff                      ; test r15d, r15d
+0106: 74 03                         ; jz c2_qpos
+0108: 48 f7 d9                      ; neg rcx
+010b: 4c 89 f0                      ; c2_qpos: mov rax, r14       ; swap/advance: rax=r14, r14=rcx
+010e: 49 89 ce                      ; mov r14, rcx
+0111: 41 ff c8                      ; dec r8d
+0114: 75 b2                         ; jnz c2_loop                 ; 0xc4 - 0x112 = -0x4e = 0xb2
+0116: 48 83 7c 24 18 00             ; cmp qword [rsp+24], 0       ; turn > 0 -> negate normal
+011c: 7e 06                         ; jle o_ready
+011e: 48 f7 d8                      ; neg rax
+0121: 49 f7 de                      ; neg r14
+0124: 4d 85 ed                      ; o_ready: test r13, r13      ; seg_i == 0?
+0127: 75 18                         ; jnz seg_done
+0129: 48 89 44 24 20                ; mov [rsp+32], rax           ; save o1x
+012e: 4c 89 74 24 28                ; mov [rsp+40], r14           ; save o1y
+0133: 4d 89 d9                      ; mov r9, r11                 ; d2x
+0136: 4d 89 e2                      ; mov r10, r12                ; d2y
+0139: 49 ff c5                      ; inc r13
+013c: e9 2f ff ff ff                ; jmp seg_loop                ; 0x70 - 0x141 = -0xd1 = 0xffffff2f
+0141: 4c 8b 4c 24 20                ; seg_done: mov r9, [rsp+32]  ; o1x
+0146: 4c 8b 54 24 28                ; mov r10, [rsp+40]           ; o1y
+014b: 49 89 c3                      ; mov r11, rax                ; o2x
+014e: 4d 89 f4                      ; mov r12, r14                ; o2y
+0151: 48 63 46 08                   ; movsxd rax, dword [rsi+8]   ; pt_bx
+0155: 89 07                         ; mov dword [rdi], eax        ; V0.x = pt_bx
+0157: 4c 01 c8                      ; add rax, r9
+015a: 89 47 08                      ; mov dword [rdi+8], eax      ; V1.x = pt_bx + o1x
+015d: 48 63 46 0c                   ; movsxd rax, dword [rsi+12]  ; by
+0161: 89 47 04                      ; mov dword [rdi+4], eax      ; V0.y = by
+0164: 4c 01 d0                      ; add rax, r10
+0167: 89 47 0c                      ; mov dword [rdi+12], eax     ; V1.y = by + o1y
+016a: 48 8b 44 24 08                ; mov rax, [rsp+8]            ; join_style
+016f: 48 83 f8 01                   ; cmp rax, 1                  ; bevel?
+0173: 0f 84 1e 01 00 00             ; je emit_bevel
+0179: 4d 89 ce                      ; mov r14, r9                 ; bisx = o1x + o2x
+017c: 4d 01 de                      ; add r14, r11
+017f: 4d 89 d7                      ; mov r15, r10                ; bisy = o1y + o2y
+0182: 4d 01 e7                      ; add r15, r12
+0185: 48 83 f8 02                   ; cmp rax, 2                  ; round?
+0189: 74 44                         ; je do_round
+018b: 4c 8b 2c 24                   ; miter: mov r13, [rsp]       ; half_w
+018f: 4d 0f af ed                   ; imul r13, r13               ; w2
+0193: 4c 89 cb                      ; mov rbx, r9                 ; o1x
+0196: 49 0f af db                   ; imul rbx, r11               ; o1x*o2x
+019a: 4c 89 d0                      ; mov rax, r10                ; o1y
+019d: 49 0f af c4                   ; imul rax, r12               ; o1y*o2y
+01a1: 48 01 c3                      ; add rbx, rax
+01a4: 4c 01 eb                      ; add rbx, r13                ; denom = w2 + o1.o2
+01a7: 48 85 db                      ; test rbx, rbx               ; denom <= 0?
+01aa: 0f 8e e7 00 00 00             ; jle emit_bevel
+01b0: 4c 89 e8                      ; mov rax, r13                ; w2
+01b3: 48 c1 e0 11                   ; shl rax, 17                 ; 2 * w2 * 65536
+01b7: 48 8b 4c 24 10                ; mov rcx, [rsp+16]           ; ml
+01bc: 48 0f af c9                   ; imul rcx, rcx               ; ml^2
+01c0: 48 0f af cb                   ; imul rcx, rbx               ; ml^2 * denom
+01c4: 48 39 c8                      ; cmp rax, rcx                ; lhs > rhs -> bevel fallback!
+01c7: 0f 87 ca 00 00 00             ; ja emit_bevel
+01cd: eb 49                         ; jmp emit_mid                ; scale=half_w_sq, div=denom
+01cf: 4c 89 f0                      ; do_round: mov rax, r14      ; bisx
+01d2: 48 0f af c0                   ; imul rax, rax
+01d6: 4c 89 f9                      ; mov rcx, r15                ; bisy
+01d9: 48 0f af c9                   ; imul rcx, rcx
+01dd: 48 01 c8                      ; add rax, rcx                ; s = bisx^2 + bisy^2
+01e0: 48 85 c0                      ; test rax, rax
+01e3: 0f 84 ae 00 00 00             ; jz emit_bevel
 01e9: 49 ba 00 00 00 00 00 00 00 40 ; mov r10, 0x4000000000000000 ; bit = 1<<62
-01f3: 31 db                 ; xor ebx, ebx                ; blen = 0
-01f5: b9 20 00 00 00        ; mov ecx, 32                 ; k = 32
-01f2: 4a 8d 2c 13           ; sq2: lea rbp, [rbx+r10]     ; REX.W+X=4a, ModRM 2c, SIB 00 010(+X=r10) 011(rbx) = 13
-01f6: 48 d1 eb              ; shr rbx, 1
-01f9: 48 39 e8              ; cmp rax, rbp
-01fc: 72 06                 ; jb sq2_skip
-01fe: 48 29 e8              ; sub rax, rbp
-0201: 4c 01 d3              ; add rbx, r10
-0204: 49 c1 ea 02           ; sq2_skip: shr r10, 2
-0208: ff c9                 ; dec ecx
-020a: 75 e6                 ; jnz sq2                     ; -> 0x1f2
-020c: 4c 8b 2c 24           ; mov r13, [rsp]              ; scale = half_w, div = rbx (blen)
-0210: 4c 89 f0              ; emit_mid: mov rax, r14      ; bisx (at 0x210! fix jmp 01c9 -> 0x45!)
-0213: 41 b8 02 00 00 00     ; mov r8d, 2                  ; 2 coords: bisx(rax), bisy(r15)
-0219: 45 31 d2              ; m2_loop: xor r10d, r10d     ; neg_flag = 0
-021c: 48 85 c0              ; test rax, rax
-021f: 79 09                 ; jns m2_pos
-0221: 48 f7 d8              ; neg rax
-0224: 41 ba 01 00 00 00     ; mov r10d, 1
-022a: 49 0f af c5           ; m2_pos: imul rax, r13       ; |bis| * scale
-022e: 48 89 dd              ; mov rbp, rbx                ; div
-0231: 48 c1 e5 11           ; shl rbp, 17                 ; div << 17
-0235: 31 c9                 ; xor ecx, ecx                ; q = 0
-0237: 41 b9 12 00 00 00     ; mov r9d, 18                 ; k = 18
-023d: 48 01 c9              ; d18: add rcx, rcx
-0240: 48 39 e8              ; cmp rax, rbp
-0243: 72 07                 ; jb d18_skip
-0245: 48 29 e8              ; sub rax, rbp
-0248: 48 83 c9 01           ; or rcx, 1
-024c: 48 d1 ed              ; d18_skip: shr rbp, 1
-024f: 41 ff c9              ; dec r9d
-0252: 75 e9                 ; jnz d18                     ; -> 0x23d
-0254: 45 85 d2              ; test r10d, r10d
-0257: 74 03                 ; jz m2_qpos
-0259: 48 f7 d9              ; neg rcx
-025c: 4c 89 f8              ; m2_qpos: mov rax, r15       ; swap/advance: rax=r15, r15=rcx
-025f: 49 89 cf              ; mov r15, rcx
-0262: 41 ff c8              ; dec r8d
-0265: 75 b2                 ; jnz m2_loop                 ; 0x219 - 0x267 = -0x4e = 0xb2
-0267: 48 63 56 08           ; movsxd rdx, dword [rsi+8]   ; bx (now rax=mx, r15=my!)
-026b: 48 01 d0              ; add rax, rdx
-026e: 89 47 10              ; mov dword [rdi+16], eax     ; V2.x = bx + mx
-0271: 4c 01 da              ; add rdx, r11
-0274: 89 57 18              ; mov dword [rdi+24], edx     ; V3.x = bx + o2x
-0277: 48 63 56 0c           ; movsxd rdx, dword [rsi+12]  ; by
-027b: 49 01 d7              ; add r15, rdx
-027e: 44 89 7f 14           ; mov dword [rdi+20], r15d    ; V2.y = by + my
-0282: 4c 01 e2              ; add rdx, r12
-0285: 89 57 1c              ; mov dword [rdi+28], edx     ; V3.y = by + o2y
-0288: b8 04 00 00 00        ; mov eax, 4
-028d: eb 1d                 ; jmp epilogue
-028f: 48 63 56 08           ; emit_bevel: movsxd rdx, dword [rsi+8] ; bx
-0293: 4c 01 da              ; add rdx, r11
-0296: 89 57 10              ; mov dword [rdi+16], edx     ; V2.x = bx + o2x
-0299: 48 63 56 0c           ; movsxd rdx, dword [rsi+12]  ; by
-029d: 4c 01 e2              ; add rdx, r12
-02a0: 89 57 14              ; mov dword [rdi+20], edx     ; V2.y = by + o2y
-02a3: b8 03 00 00 00        ; mov eax, 3
-02a8: eb 02                 ; jmp epilogue
-02aa: 31 c0                 ; ret_zero: xor eax, eax
-02ac: 48 83 c4 30           ; epilogue: add rsp, 48
-02b0: 41 5f                 ; pop r15
-02b2: 41 5e                 ; pop r14
-02b4: 41 5d                 ; pop r13
-02b6: 41 5c                 ; pop r12
-02b8: 5d                    ; pop rbp
-02b9: 5b                    ; pop rbx
-02ba: c3                    ; ret
+01f3: 31 db                         ; xor ebx, ebx                ; blen = 0
+01f5: b9 20 00 00 00                ; mov ecx, 32                 ; k = 32
+01fa: 4a 8d 2c 13                   ; sq2: lea rbp, [rbx+r10]     ; REX.W+X=4a, ModRM 2c, SIB 00 010(+X=r10) 011(rbx) = 13
+01fe: 48 d1 eb                      ; shr rbx, 1
+0201: 48 39 e8                      ; cmp rax, rbp
+0204: 72 06                         ; jb sq2_skip
+0206: 48 29 e8                      ; sub rax, rbp
+0209: 4c 01 d3                      ; add rbx, r10
+020c: 49 c1 ea 02                   ; sq2_skip: shr r10, 2
+0210: ff c9                         ; dec ecx
+0212: 75 e6                         ; jnz sq2                     ; -> 0x1f2
+0214: 4c 8b 2c 24                   ; mov r13, [rsp]              ; scale = half_w, div = blen
+0218: 4c 89 f0                      ; emit_mid: mov rax, r14      ; bisx
+021b: 41 b8 02 00 00 00             ; mov r8d, 2                  ; 2 coords (bisx, bisy)
+0221: 45 31 d2                      ; m2_loop: xor r10d, r10d     ; neg_flag = 0
+0224: 48 85 c0                      ; test rax, rax
+0227: 79 09                         ; jns m2_pos
+0229: 48 f7 d8                      ; neg rax
+022c: 41 ba 01 00 00 00             ; mov r10d, 1
+0232: 49 0f af c5                   ; m2_pos: imul rax, r13       ; |bis| * scale
+0236: 48 89 dd                      ; mov rbp, rbx                ; div
+0239: 48 c1 e5 11                   ; shl rbp, 17                 ; div << 17
+023d: 31 c9                         ; xor ecx, ecx                ; q = 0
+023f: 41 b9 12 00 00 00             ; mov r9d, 18                 ; k = 18
+0245: 48 01 c9                      ; d18: add rcx, rcx
+0248: 48 39 e8                      ; cmp rax, rbp
+024b: 72 07                         ; jb d18_skip
+024d: 48 29 e8                      ; sub rax, rbp
+0250: 48 83 c9 01                   ; or rcx, 1
+0254: 48 d1 ed                      ; d18_skip: shr rbp, 1
+0257: 41 ff c9                      ; dec r9d
+025a: 75 e9                         ; jnz d18                     ; -> 0x23d
+025c: 45 85 d2                      ; test r10d, r10d
+025f: 74 03                         ; jz m2_qpos
+0261: 48 f7 d9                      ; neg rcx
+0264: 4c 89 f8                      ; m2_qpos: mov rax, r15       ; swap/advance: rax=r15, r15=rcx
+0267: 49 89 cf                      ; mov r15, rcx
+026a: 41 ff c8                      ; dec r8d
+026d: 75 b2                         ; jnz m2_loop                 ; 0x219 - 0x267 = -0x4e = 0xb2
+026f: 48 63 56 08                   ; movsxd rdx, dword [rsi+8]   ; pt_bx
+0273: 48 01 d0                      ; add rax, rdx
+0276: 89 47 10                      ; mov dword [rdi+16], eax     ; V2.x = pt_bx + mx
+0279: 4c 01 da                      ; add rdx, r11
+027c: 89 57 18                      ; mov dword [rdi+24], edx     ; V3.x = pt_bx + o2x
+027f: 48 63 56 0c                   ; movsxd rdx, dword [rsi+12]  ; by
+0283: 49 01 d7                      ; add r15, rdx
+0286: 44 89 7f 14                   ; mov dword [rdi+20], r15d    ; V2.y = by + my
+028a: 4c 01 e2                      ; add rdx, r12
+028d: 89 57 1c                      ; mov dword [rdi+28], edx     ; V3.y = by + o2y
+0290: b8 04 00 00 00                ; mov eax, 4
+0295: eb 1d                         ; jmp epilogue
+0297: 48 63 56 08                   ; emit_bevel: movsxd rdx, dword [rsi+8] ; pt_bx
+029b: 4c 01 da                      ; add rdx, r11
+029e: 89 57 10                      ; mov dword [rdi+16], edx     ; V2.x = pt_bx + o2x
+02a1: 48 63 56 0c                   ; movsxd rdx, dword [rsi+12]  ; by
+02a5: 4c 01 e2                      ; add rdx, r12
+02a8: 89 57 14                      ; mov dword [rdi+20], edx     ; V2.y = by + o2y
+02ab: b8 03 00 00 00                ; mov eax, 3
+02b0: eb 02                         ; jmp epilogue
+02b2: 31 c0                         ; ret_zero: xor eax, eax
+02b4: 48 83 c4 30                   ; epilogue: add rsp, 48
+02b8: 41 5f                         ; pop r15
+02ba: 41 5e                         ; pop r14
+02bc: 41 5d                         ; pop r13
+02be: 41 5c                         ; pop r12
+02c0: 5d                            ; pop rbp
+02c1: 5b                            ; pop rbx
+02c2: c3                            ; ret

@@ -12,7 +12,7 @@
         "id": "vec2d/cubic_bezier_split",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:1130017a5909d50252990c9debaa121f83a41f6fe0d436ccc78e8d9db096010b",
         "code_bytes": 251,
@@ -128,7 +128,7 @@
         "tests/public.json": "sha256:a6c1901cc89ae376762a1ff26c0813199b38ccd6f7bb2bfa3f741fd8aca5e5a7",
         "x86_64/code.hex": "sha256:62e31d89ecf3f1b4c7273795cd4a54bf61f433e0bb761f299576dbba1f2b292c"
       },
-      "bundle_digest": "sha256:a8769988bb2865bd8c8414bdca4849a6a43dbe986dc017b06cd5d6f1d69ab4ad",
+      "bundle_digest": "sha256:848fbf22aa96b981dd73cd67438369891ac6b0d9a5f5f711704e1f0a1ba95bed",
       "tests_digest": "sha256:5c7f4a961f7cef508b6b53d3b5f4aba28fdd1ff382dbe25e99df35c235fe06a3"
     },
     "arm64": {

@@ -12,7 +12,7 @@
         "id": "vec2d/svg_path_next_cmd",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:f3b3ddc065f117eb52ba18d36e7ab8babf93e543c104e307b18e072f66aa6ba2",
         "code_bytes": 216,
@@ -114,7 +114,7 @@
         "tests/public.json": "sha256:b75f71ca80e8bde8f30a2d2e2066b683efd21e59a4108d1af068955c5f014755",
         "x86_64/code.hex": "sha256:d5f4e22158eb5316ae6ec4c39f5182b7f4b0e342dc074c1ed575e748c417429c"
       },
-      "bundle_digest": "sha256:9fd80eae98e7995e70a2d6f13390346509022ba2aec6b819781063b2258b581f",
+      "bundle_digest": "sha256:81df82bb40609a2db723eb74ad76fd7e61ed8ef8c3f82bf05515b391c63ec373",
       "tests_digest": "sha256:f145193a7f8a0d2dd83fae9542707a724da37a597667f3743b05f2eacf3706e7"
     },
     "arm64": {
@@ -124,7 +124,7 @@
         "id": "vec2d-arm64/svg_path_next_cmd",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:25f0802fc13e8a82d3c8d22a87c4cfd8fd13397936cefc5fc99f80c0ddf4ed1a",
         "code_bytes": 328,
@@ -242,7 +242,7 @@
         "intent.md": "sha256:cb730bc29525cc5e49ca87813d9d750a3fb83e97c34ae3b59b6df0646d09d577",
         "tests/public.json": "sha256:b75f71ca80e8bde8f30a2d2e2066b683efd21e59a4108d1af068955c5f014755"
       },
-      "bundle_digest": "sha256:3480a4ba0a4ad6d8c244e3b06729e9e0bdf3741f8d65e9ac8d430799ae746d7e",
+      "bundle_digest": "sha256:f50fe56f3865c7c4dd61e2963dfe919a65fbad7a963a99725310dd69e3ba347b",
       "tests_digest": "sha256:f145193a7f8a0d2dd83fae9542707a724da37a597667f3743b05f2eacf3706e7"
     },
     "wasm32": {

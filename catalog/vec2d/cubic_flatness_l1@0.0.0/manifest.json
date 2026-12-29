@@ -12,7 +12,7 @@
         "id": "vec2d/cubic_flatness_l1",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:c1416f941fd74dce441cd5be0b4997609496f366cc21a3e878b1f7eafd6d14bd",
         "code_bytes": 157,
@@ -93,7 +93,7 @@
         "tests/public.json": "sha256:57f23c7531667bbfe97e18c24727497c45e9166d788d288dfb3052f28b091aba",
         "x86_64/code.hex": "sha256:1a4c1a8c9aba06d09fb24537bcb1552949e69ff7ea8515adac77129072c3db70"
       },
-      "bundle_digest": "sha256:b68f660fc483c8850a98df9d0171f1330ff7aff1b0fa18f60b0a311c03380546",
+      "bundle_digest": "sha256:830be0f102cf3e6092839bd43006984fe674dc94dc2f7afd53ecddb13022227f",
       "tests_digest": "sha256:7821bf9e6a16631ef43124bf9d2e517868ea59ce502df38956d297617742f200"
     },
     "arm64": {

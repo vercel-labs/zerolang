@@ -12,7 +12,7 @@
         "id": "vec2d/seg_intersect_2d",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:220fdf98c4cb342ed3e90c3abc3e0cf02d59ce26048607e3d30a7729db998b88",
         "code_bytes": 321,
@@ -116,7 +116,7 @@
         "tests/public.json": "sha256:2b8107f633d8312caaaf6cc6233af08ee5e75e887a86d11727920b5d2255b9e6",
         "x86_64/code.hex": "sha256:767da2bcccb5b15b104f18f08c5949d8cd7ce83fd12faa011520494845f6b968"
       },
-      "bundle_digest": "sha256:598659285a1a2fd04ed82f489a7ff04a7dcb355a6ce6a7b6f23d7f1718886725",
+      "bundle_digest": "sha256:e614afd42043c86303f62628ad8dd62fd1fe0aeb04e7a491b122d684acb1e3ba",
       "tests_digest": "sha256:2f5c1521585f04b51ae1674468cb9ddc37f84f8ef6c344b52badd90d03a9e018"
     },
     "arm64": {
@@ -126,7 +126,7 @@
         "id": "vec2d-arm64/seg_intersect_2d",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:312badfed0586890b892402489b146a0a7b13851920ac77354d81df24719c8ff",
         "code_bytes": 272,
@@ -246,7 +246,7 @@
         "intent.md": "sha256:604b00593150f865d2c39613a2dea5ced3c9f04bbc42042802d828044cefec30",
         "tests/public.json": "sha256:2b8107f633d8312caaaf6cc6233af08ee5e75e887a86d11727920b5d2255b9e6"
       },
-      "bundle_digest": "sha256:3763ab49f5b380b13e7d62b6c4ad4ea240b8208065edde7f48bc14247c1f9ee3",
+      "bundle_digest": "sha256:9b91bb655b300f0c03e870875c5ece8f94e7deb59406f90c5f736c2ae39a1afa",
       "tests_digest": "sha256:2f5c1521585f04b51ae1674468cb9ddc37f84f8ef6c344b52badd90d03a9e018"
     },
     "wasm32": {

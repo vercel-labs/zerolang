@@ -12,7 +12,7 @@
         "id": "vec2d/quad_bezier_flatten",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:3e00bb3df2dbda645aad6d37d467d4fd29dfeada80df74544afa102ee49a9da3",
         "code_bytes": 196,
@@ -151,7 +151,7 @@
         "tests/public.json": "sha256:ab117d1786c4284d332d1e4b211beff1764f8c8a5f80934cf11e6267e679fb2f",
         "x86_64/code.hex": "sha256:9f9d7912e08f8d2980dffb200989a455eadeeffa02294a752ff8c9a34a02bd66"
       },
-      "bundle_digest": "sha256:28500d30e7265c98d3dd15a17eb66b0288c5ff4a7193da942a61f92e9aee5c7e",
+      "bundle_digest": "sha256:843c9fbe1eeaf563e398c0c669c90519c18792dff1f6763fefa4a618a16707d0",
       "tests_digest": "sha256:09521c1b9204a13281a231847da174785a25de4b749302093012b9de540226d4"
     },
     "arm64": {
@@ -163,7 +163,7 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-leaf-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:14176aba422cfad08b5c341c848ebd0c2e8a82c732666753affa3c1995d3985b",
+        "code_sha256": "sha256:3cd2320bc805099f63e621cba11ce2129cdb0326eeff206f5fd54e2b3ed7a414",
         "code_bytes": 172,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -312,11 +312,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:e14b61a261ce1c3cbe0c91ab47f465f64411f2495809d8abed4b8f0ce1033d74",
+        "arm64/code.hex": "sha256:21238943386c080ca827be6fac827e1f222e90da3bb99ce43ffaff3b8a10b1d1",
         "intent.md": "sha256:95a88e0d5f186b7b9ab25ed069bae3f97fd9845c8e5dd576173a8ed03e97e874",
         "tests/public.json": "sha256:ab117d1786c4284d332d1e4b211beff1764f8c8a5f80934cf11e6267e679fb2f"
       },
-      "bundle_digest": "sha256:46568966b780430b5f61017ab881418937701290cdbe4f7cb9d2b5ca988e3547",
+      "bundle_digest": "sha256:4ea3b228cff5b5e0b0b464a492a949f5bfbb2fa25556adf41f6da70a49602786",
       "tests_digest": "sha256:09521c1b9204a13281a231847da174785a25de4b749302093012b9de540226d4"
     },
     "wasm32": {

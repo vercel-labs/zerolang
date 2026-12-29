@@ -12,7 +12,7 @@
         "id": "vec2d/grad_conic_t",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:2d764e66277ebcdd69415c406e0f8c5860446fbe971cf9806a8eaefc4bd71f3c",
         "code_bytes": 240,
@@ -133,9 +133,9 @@
       "files": {
         "intent.md": "sha256:09c6e67a0570ec77aaf0c307b1ea2ce8b35081dd761c7c400d955a256083e713",
         "tests/public.json": "sha256:3e967e53adab3a76e94ebec7f038132dec859a8bc22a3c88a476df05256e2a92",
-        "x86_64/code.hex": "sha256:79a521ca92026da62b45afb9f9590f94a2bcb3adf301dcb10a68b761d5c77023"
+        "x86_64/code.hex": "sha256:d41781755669d1fe4a477e4f3239dfa0e32446bd6aa1b594f68ba4db81f724f7"
       },
-      "bundle_digest": "sha256:acad3fa1f5e3beb9c38b1b4dd3b23892b150bc0b6c35e77588e13b0038c54e08",
+      "bundle_digest": "sha256:eba361f6f5750be704958a66a501b2561bebd4bd5b6f1fc18902ba1d1d468854",
       "tests_digest": "sha256:d3336ec96fb5c336d5fd88f435a633eb4f4272f32c63c07f31511deadf72d2c3"
     },
     "arm64": {
@@ -280,11 +280,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:e1d81d61a1a33a82941fa6703693d835aceb1fb018a3b25be44a29ee17518494",
+        "arm64/code.hex": "sha256:07bea1216ba255f969d9b9a04f191662c52a0aaab8ec45943634013234e55d20",
         "intent.md": "sha256:09c6e67a0570ec77aaf0c307b1ea2ce8b35081dd761c7c400d955a256083e713",
         "tests/public.json": "sha256:3e967e53adab3a76e94ebec7f038132dec859a8bc22a3c88a476df05256e2a92"
       },
-      "bundle_digest": "sha256:9048c41ed9a8d931ef577fbbc7bf92aa30cdbfc6edca595e45597f990f4ab89f",
+      "bundle_digest": "sha256:64ada1d439724a0d18a6851c1ecd11f6c2b2c27af0ef98919ec055de4b3cbc6f",
       "tests_digest": "sha256:d3336ec96fb5c336d5fd88f435a633eb4f4272f32c63c07f31511deadf72d2c3"
     },
     "wasm32": {

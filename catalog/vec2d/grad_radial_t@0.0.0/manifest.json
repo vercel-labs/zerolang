@@ -12,7 +12,7 @@
         "id": "vec2d/grad_radial_t",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:6124213660eac0bc717dd3d485491d25143dd4df4dd8020e7ea5a9a55e9fa38a",
         "code_bytes": 134,
@@ -133,9 +133,9 @@
       "files": {
         "intent.md": "sha256:d19361f2695b69351585bc0ab5a51f308a443742bb5aca311698682a01c02657",
         "tests/public.json": "sha256:173121c9ed69b9529cffc71e9235fc6a70279be2556eaf8eaab0524d0564c7ba",
-        "x86_64/code.hex": "sha256:f8698763febdfb6abd1c36d55b85f2403a62bd6933faa93c0e48b0397c9ddf80"
+        "x86_64/code.hex": "sha256:9b3f5ca5932f2d9ef5afec7c1c3982774a2308f63a621cc36fad6498d39cb88b"
       },
-      "bundle_digest": "sha256:6fb2a5b16e2775890322cbca00bb2a9ae3f25e912433cbfbc740c1d18cabc06a",
+      "bundle_digest": "sha256:50f4c871136ba3478deb3d4017e91a647f3c9c1e339c3f6da4ec199331dada17",
       "tests_digest": "sha256:e175b7820dd3c176985b219477197a80cc9d1e4cfc0d8bbad427921d2f78c9b5"
     },
     "arm64": {
