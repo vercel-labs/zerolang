@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/bmp_infohdr_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b24e66425a5ff715c26c3fac1c033d26571a98d7027991bdd260df0ccbc0a632",
+    "intent.md": "sha256:590e74a48297031bb9aa17e32b092e249b5cb0f0ec023109e513956ef7152922",
+    "src/x86_64/bmp_infohdr_parse.hex": "sha256:69b8bdc19f6ef2a3fad7dce968e57c00d642590f05f2791a4b6bd1bebcc4de4e",
+    "tests/public.json": "sha256:d7c174c268fa6f78bbc29f54509ea59eb626a3e78dcb3c2cdfdedd7122341e0c",
+    "x86_64/convention.md": "sha256:5822e42aa3449945e3f1811479c5e610f45c99afed550c63e50a89986caa3584",
+    "x86_64/proof-card.md": "sha256:c8bfe07add3e1e4e875dae9f411ec7fa952100e50a56be3de4ab59d95fe2c3a4"
+  },
+  "bundle_digest": "sha256:8c0d73fa03a9e9c3dda115acede92144cfa11469283223d9e727abddff2fc22a",
+  "tests_digest": "sha256:ca7f2f8d1b00eab7d9f3d2e7630838d13310bdeddbfdad545004b8f68c2b3d1b"
+}

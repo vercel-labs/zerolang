@@ -1,0 +1,40 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 83 fe 36           ; cmp rsi, 54
+000b: 72 72                 ; jb fail
+000d: 66 81 3f 42 4d        ; cmp word [rdi], 0x4d42
+0012: 75 6b                 ; jne fail
+0014: 83 7f 0a 36           ; cmp dword [rdi+10], 54
+0018: 72 65                 ; jb fail
+001a: 83 7f 0e 28           ; cmp dword [rdi+14], 40
+001e: 72 5f                 ; jb fail
+0020: 66 83 7f 1a 01        ; cmp word [rdi+26], 1
+0025: 75 58                 ; jne fail
+0027: 83 7f 1e 00           ; cmp dword [rdi+30], 0
+002b: 75 52                 ; jne fail
+002d: 0f b7 4f 1c           ; movzx ecx, word [rdi+28]
+0031: 83 f9 18              ; cmp ecx, 24
+0034: 74 05                 ; je ok_bpp
+0036: 83 f9 20              ; cmp ecx, 32
+0039: 75 44                 ; jne fail
+003b: 8b 57 12              ; ok_bpp: mov edx, dword [rdi+18]
+003e: 85 d2                 ; test edx, edx
+0040: 7e 3d                 ; jle fail
+0042: 81 fa ff ff 00 00     ; cmp edx, 65535
+0048: 77 35                 ; ja fail
+004a: 44 8b 47 16           ; mov r8d, dword [rdi+22]
+004e: 45 31 c9              ; xor r9d, r9d
+0051: 45 85 c0              ; test r8d, r8d
+0054: 74 29                 ; jz fail
+0056: 7f 06                 ; jg chk_h
+0058: 41 f7 d8              ; neg r8d
+005b: 41 ff c1              ; inc r9d
+005e: 41 81 f8 ff ff 00 00  ; chk_h: cmp r8d, 65535
+0065: 77 18                 ; ja fail
+0067: 4c 89 c8              ; mov rax, r9
+006a: 48 c1 e0 08           ; shl rax, 8
+006e: 48 09 c8              ; or rax, rcx
+0071: 48 c1 e0 10           ; shl rax, 16
+0075: 4c 09 c0              ; or rax, r8
+0078: 48 c1 e0 10           ; shl rax, 16
+007c: 48 09 d0              ; or rax, rdx
+007f: c3                    ; fail: ret
