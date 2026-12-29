@@ -1,0 +1,65 @@
+0000: 8b 07                            ; mov eax, [rdi+0x00]      ; hx bits
+0002: 44 8b 47 04                      ; mov r8d, [rdi+0x04]      ; hy bits
+0006: 44 8b 4f 08                      ; mov r9d, [rdi+0x08]      ; hz bits
+000a: 31 c9                            ; xor ecx, ecx             ; v = 0..7
+000c: 45 31 d2                         ; xor r10d, r10d           ; off = 0..84
+000f: 48 83 f9 07                      ; cmp rcx, 7               ; .vloop
+0013: 77 4a                            ; ja +74 (0x5f .indices)
+0015: 49 83 fa 54                      ; cmp r10, 84
+0019: 77 44                            ; ja +68 (0x5f)
+001b: 41 89 c3                         ; mov r11d, eax
+001e: f6 c1 01                         ; test cl, 1
+0021: 75 07                            ; jnz +7
+0023: 41 81 f3 00 00 00 80             ; xor r11d, 0x80000000
+002a: 46 89 1c 16                      ; mov [rsi+r10], r11d
+002e: 45 89 c3                         ; mov r11d, r8d
+0031: f6 c1 02                         ; test cl, 2
+0034: 75 07                            ; jnz +7
+0036: 41 81 f3 00 00 00 80             ; xor r11d, 0x80000000
+003d: 46 89 5c 16 04                   ; mov [rsi+r10+4], r11d
+0042: 45 89 cb                         ; mov r11d, r9d
+0045: f6 c1 04                         ; test cl, 4
+0048: 75 07                            ; jnz +7
+004a: 41 81 f3 00 00 00 80             ; xor r11d, 0x80000000
+0051: 46 89 5c 16 08                   ; mov [rsi+r10+8], r11d
+0056: 48 ff c1                         ; inc rcx
+0059: 49 83 c2 0c                      ; add r10, 12
+005d: eb b0                            ; jmp -80 (0x0f .vloop)
+005f: c7 02 00 00 00 00                ; mov dword [rdx+0x00], 0  ; .indices
+0065: c7 42 04 02 00 00 00             ; mov dword [rdx+0x04], 2
+006c: c7 42 08 03 00 00 00             ; mov dword [rdx+0x08], 3
+0073: c7 42 0c 00 00 00 00             ; mov dword [rdx+0x0c], 0
+007a: c7 42 10 03 00 00 00             ; mov dword [rdx+0x10], 3
+0081: c7 42 14 01 00 00 00             ; mov dword [rdx+0x14], 1
+0088: c7 42 18 04 00 00 00             ; mov dword [rdx+0x18], 4
+008f: c7 42 1c 05 00 00 00             ; mov dword [rdx+0x1c], 5
+0096: c7 42 20 07 00 00 00             ; mov dword [rdx+0x20], 7
+009d: c7 42 24 04 00 00 00             ; mov dword [rdx+0x24], 4
+00a4: c7 42 28 07 00 00 00             ; mov dword [rdx+0x28], 7
+00ab: c7 42 2c 06 00 00 00             ; mov dword [rdx+0x2c], 6
+00b2: c7 42 30 00 00 00 00             ; mov dword [rdx+0x30], 0
+00b9: c7 42 34 01 00 00 00             ; mov dword [rdx+0x34], 1
+00c0: c7 42 38 05 00 00 00             ; mov dword [rdx+0x38], 5
+00c7: c7 42 3c 00 00 00 00             ; mov dword [rdx+0x3c], 0
+00ce: c7 42 40 05 00 00 00             ; mov dword [rdx+0x40], 5
+00d5: c7 42 44 04 00 00 00             ; mov dword [rdx+0x44], 4
+00dc: c7 42 48 02 00 00 00             ; mov dword [rdx+0x48], 2
+00e3: c7 42 4c 06 00 00 00             ; mov dword [rdx+0x4c], 6
+00ea: c7 42 50 07 00 00 00             ; mov dword [rdx+0x50], 7
+00f1: c7 42 54 02 00 00 00             ; mov dword [rdx+0x54], 2
+00f8: c7 42 58 07 00 00 00             ; mov dword [rdx+0x58], 7
+00ff: c7 42 5c 03 00 00 00             ; mov dword [rdx+0x5c], 3
+0106: c7 42 60 00 00 00 00             ; mov dword [rdx+0x60], 0
+010d: c7 42 64 04 00 00 00             ; mov dword [rdx+0x64], 4
+0114: c7 42 68 06 00 00 00             ; mov dword [rdx+0x68], 6
+011b: c7 42 6c 00 00 00 00             ; mov dword [rdx+0x6c], 0
+0122: c7 42 70 06 00 00 00             ; mov dword [rdx+0x70], 6
+0129: c7 42 74 02 00 00 00             ; mov dword [rdx+0x74], 2
+0130: c7 42 78 01 00 00 00             ; mov dword [rdx+0x78], 1
+0137: c7 42 7c 03 00 00 00             ; mov dword [rdx+0x7c], 3
+013e: c7 82 80 00 00 00 07 00 00 00    ; mov dword [rdx+0x80], 7
+0148: c7 82 84 00 00 00 01 00 00 00    ; mov dword [rdx+0x84], 1
+0152: c7 82 88 00 00 00 07 00 00 00    ; mov dword [rdx+0x88], 7
+015c: c7 82 8c 00 00 00 05 00 00 00    ; mov dword [rdx+0x8c], 5
+0166: 31 c0                            ; xor eax, eax
+0168: c3                               ; ret

@@ -1,0 +1,463 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "env",
+  "name": "rock_displace_mesh",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "env/rock_displace_mesh",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env/rock_displace_mesh",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8bbd5b2cf115386cba73931cf27b11e92738f6184d4cb8d853df8106a3a9e011",
+        "code_bytes": 912,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "verts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "verts_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 80,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ],
+            [
+              "rsi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 16384
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 3D ridged value-noise procedural rock vertex displacer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:1c9278f1a52614e3f70701d71992118e791405ff995197746f911b750cea4d37",
+        "tests/public.json": "sha256:346b86e6e6a3558d90c82a67d054c16560b33b3093b3e1a3a7351a282756d4b9",
+        "x86_64/code.hex": "sha256:f1ce455f6152fbdc4682cf39c06ffd0f85119d7b82ac270437ef1675c17d19d1"
+      },
+      "bundle_digest": "sha256:6b1671700aaef961271eeb1faaa36a4a3fdf3ccf1167b60005b408bee1ea0a3c",
+      "tests_digest": "sha256:ee512e235bac79e0f6fbc10f5f96dfab33e7cf2d2aaa1f7a5b03d9516fc4e722"
+    },
+    "arm64": {
+      "id": "env-arm64/rock_displace_mesh",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env-arm64/rock_displace_mesh",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c49b32fa62f2b5b7dea3792305d46531d00cee3975fa67d3b5c57fed1bdce7c7",
+        "code_bytes": 692,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "verts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "verts_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ],
+            [
+              "x1",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 16384
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 3D ridged value-noise procedural rock vertex displacer (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:be7c4797eaf0c38c0dba6c0e9d82251cc3ee1c4a7eccf5b39e649d862672f559",
+        "intent.md": "sha256:1c9278f1a52614e3f70701d71992118e791405ff995197746f911b750cea4d37",
+        "tests/public.json": "sha256:346b86e6e6a3558d90c82a67d054c16560b33b3093b3e1a3a7351a282756d4b9"
+      },
+      "bundle_digest": "sha256:004907d0b834bfb8b5989058211ec0c90bc2e5ae161d73debf909a7ef25b9f2e",
+      "tests_digest": "sha256:ee512e235bac79e0f6fbc10f5f96dfab33e7cf2d2aaa1f7a5b03d9516fc4e722"
+    },
+    "wasm32": {
+      "id": "env-wasm/rock_displace_mesh",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "env-wasm/rock_displace_mesh",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:6dc77695e25492a3d95cc10b82f888199cc8eff995d1711e1330a1514285ceb4",
+        "code_bytes": 786,
+        "export": "rock_displace_mesh",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "verts_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "verts_out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_verts",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 16384
+        }
+      },
+      "proof_notes": "Verified wasm32 3D ridged value-noise procedural rock vertex displacer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:1c9278f1a52614e3f70701d71992118e791405ff995197746f911b750cea4d37",
+        "wasm32/code.hex": "sha256:ba25b5c275ef04e01d5a1d6ad9808f6899b6dccd9d8cc59d1d9dfb87e74cc5ae",
+        "wasm32/tests/public.json": "sha256:b69d0a896c54b1afc7a901231bef893e940eb92a1174ee55943a648da10ea176"
+      },
+      "bundle_digest": "sha256:b96b780a5717133e95284f4b92108fd050e9898d7925e4bf6f920d3564a833b7",
+      "tests_digest": "sha256:2a66a5b0ac507a18ced72fac14b4b20c620a3bd996e4875d9400d606f5928147"
+    }
+  }
+}

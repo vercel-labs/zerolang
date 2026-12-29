@@ -1,0 +1,64 @@
+0000: 89 d2                            ; mov edx, edx             ; n_verts
+0002: 81 fa 00 04 00 00                ; cmp edx, 1024
+0008: 0f 87 e7 00 00 00                ; ja +0xe7 (0xf5 .err)
+000e: 85 d2                            ; test edx, edx
+0010: 0f 84 dc 00 00 00                ; jz +0xdc (0xf2 .done)
+0016: 48 6b c2 08                      ; imul rax, rdx, 8         ; v_span
+001a: 48 83 e8 08                      ; sub rax, 8               ; v_max
+001e: 48 6b ca 04                      ; imul rcx, rdx, 4         ; s_span
+0022: 48 83 e9 04                      ; sub rcx, 4               ; s_max
+0026: 41 b8 00 00 80 bf                ; mov r8d, 0xbf800000      ; -1.0f -> xmm0
+002c: 66 41 0f 6e c0                   ; movd xmm0, r8d
+0031: 41 b8 00 00 40 3f                ; mov r8d, 0x3f400000      ; 0.75f -> xmm1
+0037: 66 41 0f 6e c8                   ; movd xmm1, r8d
+003c: 41 b8 00 00 80 3f                ; mov r8d, 0x3f800000      ; 1.0f -> xmm2
+0042: 66 41 0f 6e d0                   ; movd xmm2, r8d
+0047: 41 b8 00 00 e8 41                ; mov r8d, 0x41e80000      ; 29.0f -> xmm3
+004d: 66 41 0f 6e d8                   ; movd xmm3, r8d
+0052: 41 b8 00 00 00 40                ; mov r8d, 0x40000000      ; 2.0f -> xmm4
+0058: 66 41 0f 6e e0                   ; movd xmm4, r8d
+005d: 0f 57 ed                         ; xorps xmm5, xmm5         ; 0.0f -> xmm5
+0060: 45 31 c0                         ; xor r8d, r8d             ; i = 0
+0063: 45 31 c9                         ; xor r9d, r9d             ; vo = 0
+0066: 45 31 d2                         ; xor r10d, r10d           ; so = 0
+0069: 49 39 d0                         ; cmp r8, rdx              ; .loop (0x69)
+006c: 0f 83 80 00 00 00                ; jae +0x80 (0xf2 .done)
+0072: 49 39 c1                         ; cmp r9, rax
+0075: 77 7b                            ; ja +123 (0xf2 .done)
+0077: 49 39 ca                         ; cmp r10, rcx
+007a: 77 76                            ; ja +118 (0xf2 .done)
+007c: 46 8b 5c 0f 04                   ; mov r11d, [rdi+r9+4]     ; valence
+0081: 45 85 db                         ; test r11d, r11d
+0084: 75 08                            ; jnz +8 (0x8e .has_val)
+0086: f3 42 0f 11 04 16                ; movss [rsi+r10], xmm0    ; -1.0f
+008c: eb 54                            ; jmp +84 (0xe2 .next)
+008e: f3 41 0f 2a f3                   ; cvtsi2ss xmm6, r11d      ; .has_val (0x8e): float(val)
+0093: f3 0f 51 f6                      ; sqrtss xmm6, xmm6
+0097: 0f 28 fc                         ; movaps xmm7, xmm4        ; 2.0f
+009a: f3 0f 5e fe                      ; divss xmm7, xmm6         ; vsc in xmm7
+009e: 46 8b 1c 0f                      ; mov r11d, [rdi+r9+0]     ; pos
+00a2: 41 83 fb 20                      ; cmp r11d, 32
+00a6: 73 2d                            ; jae +45 (0xd5 .c_zero)
+00a8: 41 83 fb 03                      ; cmp r11d, 3
+00ac: 73 05                            ; jae +5 (0xb3 .c_decay)
+00ae: 0f 28 f1                         ; movaps xmm6, xmm1        ; 0.75f
+00b1: eb 25                            ; jmp +37 (0xd8 .add_c)
+00b3: 41 83 eb 03                      ; sub r11d, 3              ; .c_decay (0xb3)
+00b7: f3 41 0f 2a f3                   ; cvtsi2ss xmm6, r11d
+00bc: f3 0f 5e f3                      ; divss xmm6, xmm3         ; / 29.0
+00c0: 44 0f 28 c2                      ; movaps xmm8, xmm2        ; 1.0f
+00c4: f3 44 0f 5c c6                   ; subss xmm8, xmm6         ; s = 1 - (pos-3)/29
+00c9: f3 41 0f 51 f0                   ; sqrtss xmm6, xmm8
+00ce: f3 41 0f 59 f0                   ; mulss xmm6, xmm8         ; s * sqrt(s)
+00d3: eb 03                            ; jmp +3 (0xd8 .add_c)
+00d5: 0f 28 f5                         ; movaps xmm6, xmm5        ; .c_zero (0xd5)
+00d8: f3 0f 58 fe                      ; addss xmm7, xmm6         ; .add_c (0xd8)
+00dc: f3 42 0f 11 3c 16                ; movss [rsi+r10], xmm7
+00e2: 49 ff c0                         ; inc r8                   ; .next (0xe2)
+00e5: 49 83 c1 08                      ; add r9, 8
+00e9: 49 83 c2 04                      ; add r10, 4
+00ed: e9 77 ff ff ff                   ; jmp -137 (0x69 .loop)
+00f2: 31 c0                            ; xor eax, eax             ; .done (0xf2)
+00f4: c3                               ; ret
+00f5: b8 01 00 00 00                   ; mov eax, 1               ; .err (0xf5)
+00fa: c3                               ; ret

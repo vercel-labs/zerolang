@@ -1,0 +1,458 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "uv_pack_skyline",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/uv_pack_skyline",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/uv_pack_skyline",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b8b1784e5b099b49722be2f13495d77a767a4c4f0de4d71f43b867382dfbe9b0",
+        "code_bytes": 280,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "rects_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "pos_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "atlas_w",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "rcx",
+              "name": "atlas_h",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "r8",
+              "name": "n_rects",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 32,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 256
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 bit-exact 2D UV atlas shelf packer (Tier 1).",
+      "files": {
+        "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
+        "tests/public.json": "sha256:6b71b0f0fe0e11f511fb73dc0a95b1330b678081da38f7ead559fca796e21466",
+        "x86_64/code.hex": "sha256:440f20d0b5ac6eead95f359f82a9e0be3c5d2b2f9e8826f5efb38e523c4f415d"
+      },
+      "bundle_digest": "sha256:d8caed74da4e15aace97b821852cbc55af5c56810b6e38f27dd22d9518cdc302",
+      "tests_digest": "sha256:7b7a009069defbf784b472bfc06ec2449e81c2d816654122a4b4f10e2f27acce"
+    },
+    "arm64": {
+      "id": "geom-arm64/uv_pack_skyline",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/uv_pack_skyline",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c043f82290ba472594c626be6ed8c393a05d2e5555b5c5c53d0f96488bc38a52",
+        "code_bytes": 232,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "rects_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "pos_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "atlas_w",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "x3",
+              "name": "atlas_h",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "x4",
+              "name": "n_rects",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 256
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 bit-exact 2D UV atlas shelf packer (Tier 1).",
+      "files": {
+        "arm64/code.hex": "sha256:9c179c4d5aca3e48743c0a71a6a158d6e3e1935cab031c34392b847c609c8ab2",
+        "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
+        "tests/public.json": "sha256:6b71b0f0fe0e11f511fb73dc0a95b1330b678081da38f7ead559fca796e21466"
+      },
+      "bundle_digest": "sha256:1c4e1ca53d357911dc9e2e36665494fe4fb07ef9ca168966c0f5da1e249f7105",
+      "tests_digest": "sha256:7b7a009069defbf784b472bfc06ec2449e81c2d816654122a4b4f10e2f27acce"
+    },
+    "wasm32": {
+      "id": "geom-wasm/uv_pack_skyline",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/uv_pack_skyline",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:ed21e32dffb13cd314884b5e2cf53e205cefc5e19fa03565cc365b2bbe440953",
+        "code_bytes": 349,
+        "export": "uv_pack_skyline",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "rects_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "pos_out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "atlas_w",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "atlas_h",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "n_rects",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "proof_notes": "Verified wasm32 bit-exact 2D UV atlas shelf packer (Tier 1).",
+      "files": {
+        "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
+        "wasm32/code.hex": "sha256:0ee60fc9a471a8f62c251290778bb1f404da59257b14649491392aa22aa806ca",
+        "wasm32/tests/public.json": "sha256:f61c1cc04667982a77a67ea468e46d38f28806506316a5c9606c272383b468b3"
+      },
+      "bundle_digest": "sha256:ff2facd1a2c3b354d44eaab0c27ad5f7d83a410baddf25b3011733ef62dc1d94",
+      "tests_digest": "sha256:243486875c8129f58e7bed0b9e2d422222b6e0da5a4b5842f5d3af2f49c73438"
+    }
+  }
+}

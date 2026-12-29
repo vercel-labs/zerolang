@@ -1,0 +1,391 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "mesh_loft_rings",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/mesh_loft_rings",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/mesh_loft_rings",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:fc5daf665dd86dd1e66cfc7c26113e5e9bf371a270f74c1af46295efaa7a5a17",
+        "code_bytes": 157,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "indices_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_rings",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "rdx",
+              "name": "ring_len",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "rcx",
+              "name": "max_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 8192
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/mesh_loft_rings@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
+        "tests/public.json": "sha256:382cdb3b4241ab3bffd1815099828de42aa8ac25e68fc647a6df96e6577609c3",
+        "x86_64/code.hex": "sha256:87f74ce8eb107dc28a46d643f1139c6698e52a59d4f58ccf689b992f58789e8d"
+      },
+      "bundle_digest": "sha256:d2ccb6fa03076fd525ddc2695e3bc99f5ad0e5eed1830de1080304f3376dfe03",
+      "tests_digest": "sha256:94166fedf6a41c2009ce4f7f551574637faf9bce586869411ebcff5695d054f5"
+    },
+    "arm64": {
+      "id": "geom-arm64/mesh_loft_rings",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/mesh_loft_rings",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5f3a455937ff7f2d716998bfc3e5171c1ec90381955f382ae8727a7cec0fb3fc",
+        "code_bytes": 216,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "indices_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_rings",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x2",
+              "name": "ring_len",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x3",
+              "name": "max_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 8192
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "flags"
+          ],
+          "preserves": [
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/mesh_loft_rings@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:4f2d725cedfa69f8b26cd67a5cd8a3ae49f5017637a23613ea3127872e178412",
+        "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
+        "tests/public.json": "sha256:382cdb3b4241ab3bffd1815099828de42aa8ac25e68fc647a6df96e6577609c3"
+      },
+      "bundle_digest": "sha256:cebb76c2127024d24b92080c26940d7c685f2a0db4cf6a1f8d408e72875df386",
+      "tests_digest": "sha256:94166fedf6a41c2009ce4f7f551574637faf9bce586869411ebcff5695d054f5"
+    },
+    "wasm32": {
+      "id": "geom-wasm/mesh_loft_rings",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/mesh_loft_rings",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:c413ba869c80c5b941185d019964659961d8655e43f62695ca4cdda9431a287a",
+        "code_bytes": 313,
+        "export": "mesh_loft_rings",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "indices_out",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_rings",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "ring_len",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "max_tris",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/mesh_loft_rings@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
+        "wasm32/code.hex": "sha256:58e161caa27405aab8858deb4ff8e7c25f7e0226d820a9df1a19a79224e6a362",
+        "wasm32/tests/public.json": "sha256:4da653ea7215ba932e9786e6acbff7a222f921f25636ce3833053d2ea8338421"
+      },
+      "bundle_digest": "sha256:e0539837a5d3be614c2275b8b4090e94fa42e26ca0bf0be1d2aa0df907a31b4a",
+      "tests_digest": "sha256:0a441d53cbe701833d7274d6942490d35e9c724e203af55fa8a9b739839560fa"
+    }
+  }
+}

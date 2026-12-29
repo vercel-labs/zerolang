@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "flip_shared_diagonal_of_two_triangles",
+      "buffers": {
+        "he_buf": "000000000100000003000000000000000100000002000000ffffffff000000000200000000000000ffffffff00000000010000000400000000000000010000000000000005000000ffffffff010000000300000003000000ffffffff01000000"
+      },
+      "params": {
+        "he_buf": { "buffer": "he_buf", "offset": 0, "len": 96 },
+        "n_he": 6,
+        "edge_idx": 0
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "he_buf": "030000000200000003000000000000000100000003000000ffffffff010000000200000004000000ffffffff00000000020000000500000000000000010000000000000000000000ffffffff000000000300000001000000ffffffff01000000"
+      }
+    },
+    {
+      "name": "boundary_edge_refused_unmodified",
+      "buffers": {
+        "he_buf": "000000000100000003000000000000000100000002000000ffffffff000000000200000000000000ffffffff00000000010000000400000000000000010000000000000005000000ffffffff010000000300000003000000ffffffff01000000"
+      },
+      "params": {
+        "he_buf": { "buffer": "he_buf", "offset": 0, "len": 96 },
+        "n_he": 6,
+        "edge_idx": 1
+      },
+      "returns": { "status": 1 },
+      "post": {
+        "he_buf": "000000000100000003000000000000000100000002000000ffffffff000000000200000000000000ffffffff00000000010000000400000000000000010000000000000005000000ffffffff010000000300000003000000ffffffff01000000"
+      }
+    },
+    {
+      "name": "oob_edge_idx_refused",
+      "buffers": {
+        "he_buf": "000000000100000003000000000000000100000002000000ffffffff000000000200000000000000ffffffff00000000"
+      },
+      "params": {
+        "he_buf": { "buffer": "he_buf", "offset": 0, "len": 48 },
+        "n_he": 3,
+        "edge_idx": 5
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

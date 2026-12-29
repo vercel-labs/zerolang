@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "right_triangle_legs_2_and_2",
+      "mem_writes": [{ "offset": 0, "hex": "000000000000000000000000000000400000000000000000000000000000004000000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "0000803f000080bf000000000000803f000080bf0000000000000040" }]
+    },
+    {
+      "name": "tilted_3d_isosceles_triangle",
+      "mem_writes": [{ "offset": 0, "hex": "0000000000000000000000000000004000000000000000000000803f0000000000000040" }],
+      "steps": [{ "args": ["i32:0", "i32:256"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "0000003f000080bf0000003f0000803f000080bf0000000000000040" }]
+    },
+    {
+      "name": "collinear_degenerate_refused",
+      "mem_writes": [{ "offset": 0, "hex": "0000000000000000000000000000803f0000000000000000000000400000000000000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256"], "expected": "i32:1" }]
+    }
+  ]
+}

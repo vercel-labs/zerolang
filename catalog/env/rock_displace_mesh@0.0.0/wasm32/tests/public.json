@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_amp_y_scale_half_flattens_exact",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f000000400000000000000000000080c000004040" },
+        { "offset": 128, "hex": "0000803f000000000000003f0000803f0700000002000000" }
+      ],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:128", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "0000803f0000803f0000000000000000000000c000004040" }]
+    },
+    {
+      "name": "non_positive_freq_refused",
+      "mem_writes": [{ "offset": 128, "hex": "000000000000003f0000803f0000803f0700000002000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:128", "i32:1"], "expected": "i32:1" }]
+    }
+  ]
+}

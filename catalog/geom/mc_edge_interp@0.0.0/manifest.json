@@ -1,0 +1,361 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "mc_edge_interp",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/mc_edge_interp",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/mc_edge_interp",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:05acc20ea0bd7df43d43f6c87589ea82d4dddd405a3b3c1298b34eaa7e11b633",
+        "code_bytes": 516,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "cell_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 56
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "edges_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 144
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "mask",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 12
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 Marching Cubes 8-corner classifier and 12-edge crossing interpolator (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:6e4fa207c7e6af426edff95ffcb46587f5c2ee5b1e4ee280a38e3c8f2ae627eb",
+        "tests/public.json": "sha256:c65b302d4b2671487de7b2e1cc1164e7f32aaf20e7bae2a1b113a6b541e5bc4a",
+        "x86_64/code.hex": "sha256:061a30103907950c7fb926fdaa4f9da361ba9e57af23de9180c8beea534c52ec"
+      },
+      "bundle_digest": "sha256:4b224a740e46921f2a6b481cba7f4687d3c94fe06668f5b16e89371eb215844a",
+      "tests_digest": "sha256:1809736553943d4a6d26f872d1884c9ef91a0f5dd3f45e34c2072180156a78ea"
+    },
+    "arm64": {
+      "id": "geom-arm64/mc_edge_interp",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/mc_edge_interp",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:bebc055dfb004fa294c55625b5e199fed2efd2b6ab55ce244abb0158e8292f2c",
+        "code_bytes": 464,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "cell_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 56
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "edges_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 144
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "mask",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 12
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 Marching Cubes 8-corner classifier and 12-edge crossing interpolator (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:5949e3d1d7c2181a0c8aff3d77c261ae9317400f5193d44ca9e71903a155eabe",
+        "intent.md": "sha256:6e4fa207c7e6af426edff95ffcb46587f5c2ee5b1e4ee280a38e3c8f2ae627eb",
+        "tests/public.json": "sha256:c65b302d4b2671487de7b2e1cc1164e7f32aaf20e7bae2a1b113a6b541e5bc4a"
+      },
+      "bundle_digest": "sha256:a2a3351edc92c6755948c1847c94948cc368ff3985569355135e668458949c83",
+      "tests_digest": "sha256:1809736553943d4a6d26f872d1884c9ef91a0f5dd3f45e34c2072180156a78ea"
+    },
+    "wasm32": {
+      "id": "geom-wasm/mc_edge_interp",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/mc_edge_interp",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:6b2413f431290f871adbbfbd4a0e3cd156240a3d18b21357fcd67d81e53ec1ab",
+        "code_bytes": 600,
+        "export": "mc_edge_interp",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "cell_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "edges_out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "mask",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 12
+        }
+      },
+      "proof_notes": "Verified wasm32 Marching Cubes 8-corner classifier and 12-edge crossing interpolator (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:6e4fa207c7e6af426edff95ffcb46587f5c2ee5b1e4ee280a38e3c8f2ae627eb",
+        "wasm32/code.hex": "sha256:863472dac530a1d4c6860070b4057a4868cb19483fe5a175f3feafacdefebb90",
+        "wasm32/tests/public.json": "sha256:e8f590fe5f3c603e064564caf1c73203fbd18c0256e1f0c322c5a35084a8a81e"
+      },
+      "bundle_digest": "sha256:0fe3dc2894c83f0d4a7e6000777830f28cf8b82fdf7d666f918a8d5671aee0c7",
+      "tests_digest": "sha256:49ebc47d61d76a34dcef37e69813f796bd92ec686cfadd314560f20e3bcbacaf"
+    }
+  }
+}

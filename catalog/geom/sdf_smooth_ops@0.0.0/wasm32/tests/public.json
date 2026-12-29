@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "smin_equal_inputs",
+      "mem_writes": [{ "offset": 0, "hex": "00000040000000400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "0000e03f0000003f" }]
+    },
+    {
+      "name": "smax_equal_inputs",
+      "mem_writes": [{ "offset": 0, "hex": "00000040000000400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "000010400000003f" }]
+    },
+    {
+      "name": "ssub_zero_zero",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "0000803e0000003f" }]
+    },
+    {
+      "name": "hard_min_when_k_zero",
+      "mem_writes": [{ "offset": 0, "hex": "000040400000803f00000000" }],
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "0000803f00000000" }]
+    },
+    {
+      "name": "invalid_op_and_oob",
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:3"], "expected": "i32:1" },
+        { "args": ["i32:65530", "i32:64", "i32:0"], "expected": "i32:1" }
+      ]
+    }
+  ]
+}

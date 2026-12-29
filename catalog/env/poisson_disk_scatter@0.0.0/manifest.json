@@ -1,0 +1,421 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "env",
+  "name": "poisson_disk_scatter",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "env/poisson_disk_scatter",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env/poisson_disk_scatter",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:81659c043b64fb93e9119a3d0d1f31ad4ea5f146c40f45eec6d6fa481ddc1c12",
+        "code_bytes": 383,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "pts_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rdx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "max_pts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "rcx",
+              "name": "n_cands",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 512
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "n_placed",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 32,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 32768
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 deterministic 2D blue-noise Poisson-disk scatterer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:cb6a2483ac166f0a3baa4395075cd28eaf1fffd83328bc7fd0a9e14f76c833b0",
+        "tests/public.json": "sha256:998c210d51783e88194d9fec6d414fc75b0ada2ae472521002249dfbf93a4be4",
+        "x86_64/code.hex": "sha256:bf525536ad0e043e0e728016426f0d11203ddaff926f48908f4acc1b9237ffb0"
+      },
+      "bundle_digest": "sha256:e867f193117473d9310b9b4939a7798c8dc78c50c3958491c7ebf8ea05de26cb",
+      "tests_digest": "sha256:82bc66b1205bb68d681f84a2043d32b9e096dc7a3c58cea4ab73a66faf45e14e"
+    },
+    "arm64": {
+      "id": "env-arm64/poisson_disk_scatter",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env-arm64/poisson_disk_scatter",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3656f1a463657b0578331a70aac810d278df8dcafd587c41dc039f9d3481ca50",
+        "code_bytes": 324,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "pts_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x2"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "max_pts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x3",
+              "name": "n_cands",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 512
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "n_placed",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 32768
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 deterministic 2D blue-noise Poisson-disk scatterer (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:75e2d38109d3c230bd53d803ece897f757a349e344d213197c1ed7462fa9c5e4",
+        "intent.md": "sha256:cb6a2483ac166f0a3baa4395075cd28eaf1fffd83328bc7fd0a9e14f76c833b0",
+        "tests/public.json": "sha256:998c210d51783e88194d9fec6d414fc75b0ada2ae472521002249dfbf93a4be4"
+      },
+      "bundle_digest": "sha256:928d6216454e6e4d52d14613595882996f8cea7569b7c52315b52c4e48a9b38c",
+      "tests_digest": "sha256:82bc66b1205bb68d681f84a2043d32b9e096dc7a3c58cea4ab73a66faf45e14e"
+    },
+    "wasm32": {
+      "id": "env-wasm/poisson_disk_scatter",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "env-wasm/poisson_disk_scatter",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:d78dd40345d2c2ff28fa137fa6217586825d181fe56c343bacc4c4c987acd4e3",
+        "code_bytes": 479,
+        "export": "poisson_disk_scatter",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "pts_out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "max_pts",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_cands",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "n_placed",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 32768
+        }
+      },
+      "proof_notes": "Verified wasm32 deterministic 2D blue-noise Poisson-disk scatterer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:cb6a2483ac166f0a3baa4395075cd28eaf1fffd83328bc7fd0a9e14f76c833b0",
+        "wasm32/code.hex": "sha256:98d05866c427646474cf52040338af4ffaacf32d2871be8ed8b652ac5cb83205",
+        "wasm32/tests/public.json": "sha256:86af1c1216cb604dfcfa90bb65dd2276221bbbd709a01dbe19ee4fd2157b00b2"
+      },
+      "bundle_digest": "sha256:5dc17686cec6340db995b6c59ea38620a0aaa3e8bcc25f6958154ffaaea1e071",
+      "tests_digest": "sha256:fde2f8d46ea6423ab7ae629222ec2b8a847a540c994203f85384d92274628cc6"
+    }
+  }
+}

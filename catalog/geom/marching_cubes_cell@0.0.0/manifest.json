@@ -1,0 +1,391 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "marching_cubes_cell",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/marching_cubes_cell",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/marching_cubes_cell",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a2701d2919816d8f40f4284dd044ad75733cea2dd7d6a54426f699e537e64e30",
+        "code_bytes": 980,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "cell_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 56
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "tris_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 432
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "n_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 15
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 64,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 36
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom/mc_edge_interp",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:4b224a740e46921f2a6b481cba7f4687d3c94fe06668f5b16e89371eb215844a"
+          }
+        ]
+      },
+      "proof_notes": "Verified x86_64 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
+        "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830",
+        "x86_64/code.hex": "sha256:8a0d04aec910adfa26b103cc0a78bed3fa3aeae7c99b86e2d223c68edbc9e6eb"
+      },
+      "bundle_digest": "sha256:b200904643bd27839507033563a1379959e8ed33938237ed3aa3f2e007e1d213",
+      "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
+    },
+    "arm64": {
+      "id": "geom-arm64/marching_cubes_cell",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/marching_cubes_cell",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6d12d8b744fb670e3e0f42ced1f3cbaecf0d4d4ec026d9e79b791abde9bd14bb",
+        "code_bytes": 784,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "cell_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 56
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "tris_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 432
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "n_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 15
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 36
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-arm64/mc_edge_interp",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:a2a3351edc92c6755948c1847c94948cc368ff3985569355135e668458949c83"
+          }
+        ]
+      },
+      "proof_notes": "Verified arm64 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:d839ddabea8e2a156c1e1e80452a7323519050e1e3ceb70544d5ba33c4782177",
+        "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
+        "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830"
+      },
+      "bundle_digest": "sha256:e98822ebd80e2ee55b7010d930b6f6d3d88a47b60053689d5761a6fd165228f8",
+      "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
+    },
+    "wasm32": {
+      "id": "geom-wasm/marching_cubes_cell",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/marching_cubes_cell",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:a102d7926203565bb6e2aed9d29dfe3590929601116f941f469b04a08fcbe52b",
+        "code_bytes": 933,
+        "export": "marching_cubes_cell",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "cell_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "tris_out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "n_tris",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 36
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-wasm/mc_edge_interp",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:0fe3dc2894c83f0d4a7e6000777830f28cf8b82fdf7d666f918a8d5671aee0c7"
+          }
+        ]
+      },
+      "proof_notes": "Verified wasm32 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
+        "wasm32/code.hex": "sha256:c87b21d59c1a2cc3e3e341d4338aa8463243712d9865d17916a76a741f0ff877",
+        "wasm32/tests/public.json": "sha256:ee555a1d648bc014c79ec40f2240364f60f89982d2e43cfa627995ad6bc567af"
+      },
+      "bundle_digest": "sha256:62bc70ad1e045ddcbdd2af7699cc6724d83d0d4a9993848ca826751a1e3434ab",
+      "tests_digest": "sha256:a4350da7d9161f7463921e207c030ea75606d4353a8cd122b25a06c4a3fac5a6"
+    }
+  }
+}

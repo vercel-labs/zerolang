@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                 ; magic
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 06                                                       ; type section
+000a: 01 60 01 7f 01 7f                                           ; (pts_in: i32) -> sign: i32
+0010: 03 02                                                       ; func section
+0012: 01 00                                                       ; func 0
+0014: 05 04                                                       ; memory section
+0016: 01 01 01 01                                                 ; min=1 max=1
+001a: 07 1b                                                       ; export section
+001c: 02 06 6d 65 6d 6f 72 79 02 00                               ; "memory"
+0026: 0e 6f 72 69 65 6e 74 32 64 5f 65 78 61 63 74 00 00          ; "orient2d_exact"
+0037: 0a 72                                                       ; code section
+0039: 01 70                                                       ; 1 body
+003b: 01 03 7c                                                    ; 3 f64 locals: 1=cx, 2=cy, 3=det
+003e: 20 00 41 e8 ff 03 4b 04 40 41 03 0f 0b                      ; if pts_in >u 65512 return 3
+004b: 20 00 2a 02 10 bb 21 01                                     ; cx = f64([pts+16])
+0053: 20 00 2a 02 14 bb 21 02                                     ; cy = f64([pts+20])
+005b: 20 00 2a 02 00 bb 20 01 a1                                  ; ax - cx
+0064: 20 00 2a 02 0c bb 20 02 a1 a2                               ; * (by - cy)
+006e: 20 00 2a 02 04 bb 20 02 a1                                  ; ay - cy
+0077: 20 00 2a 02 08 bb 20 01 a1 a2                               ; * (bx - cx)
+0081: a1 21 03                                                    ; det = ... - ...
+0084: 20 03 44 00 00 00 00 00 00 00 00 64 04 40 41 01 0f 0b       ; if det > 0.0 return 1
+0096: 20 03 44 00 00 00 00 00 00 00 00 63 04 40 41 02 0f 0b       ; if det < 0.0 return 2
+00a8: 41 00 0b                                                    ; return 0

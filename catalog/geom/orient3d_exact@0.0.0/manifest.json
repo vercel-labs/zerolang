@@ -1,0 +1,304 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "orient3d_exact",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/orient3d_exact",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/orient3d_exact",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ab440634a55845ac91b2c67bfcc0741a8f937b4f2106674492b2deaf33590c0d",
+        "code_bytes": 233,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "sign",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
+        "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976",
+        "x86_64/code.hex": "sha256:564f78f36dace00ecba0e91c7685a0f92982a6d119cb895600606071179d9ef0"
+      },
+      "bundle_digest": "sha256:b438b5c1cd1afed97a2a39a03bb675b65a30b65d8e5dac0079a582874b14ab30",
+      "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
+    },
+    "arm64": {
+      "id": "geom-arm64/orient3d_exact",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/orient3d_exact",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f1a1cbf0af4c552db7e59733a13b517f7f2a48b62320242613684ccfb0fad12c",
+        "code_bytes": 224,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "sign",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:201d08543f54eb4da0af7d21b0dc7ff58654d6464e41691ee587bf060ec5aecd",
+        "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
+        "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976"
+      },
+      "bundle_digest": "sha256:c73d488eb86e58c403baa36032062e7bea7933779ef37a47ef5eb677463fb33d",
+      "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
+    },
+    "wasm32": {
+      "id": "geom-wasm/orient3d_exact",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/orient3d_exact",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:aa5d4add7d154cd09426067cbf0fd0875b8bf455a504344a7f104497af1d1670",
+        "code_bytes": 285,
+        "export": "orient3d_exact",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pts_in",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "sign",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
+        "wasm32/code.hex": "sha256:ff4fd69f688eed804f89082dd4bc26e26d6d731b349f0bd9570e038deb024ea0",
+        "wasm32/tests/public.json": "sha256:c8cbfe659561a91745afbaf41a3a5bcb0a7dbb4fe209922509104a6a99ea3b65"
+      },
+      "bundle_digest": "sha256:5d990e664181ab3e415a6f0d790010947b8f4c382180a60a5f6e77d559421e03",
+      "tests_digest": "sha256:d6f03f1c393538372ca9506c768e189bc30c7dc1d92fe028f9e036817ba84684"
+    }
+  }
+}

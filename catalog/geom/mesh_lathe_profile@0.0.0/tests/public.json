@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "cylinder_2pts_4segs_90deg",
+      "buffers": {
+        "profile_in": "0000803f000000000000803f00000040",
+        "step_in": "000000000000803f",
+        "verts_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "profile_in": { "buffer": "profile_in", "offset": 0, "len": 16 },
+        "step_in": { "buffer": "step_in", "offset": 0, "len": 8 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 96 },
+        "n_pts": 2,
+        "n_seg": 4,
+        "max_verts": 8
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "verts_out": "0000803f00000000000000000000000000000000000080bf000080bf000000000000000000000000000000000000803f0000803f00000040000000000000000000000040000080bf000080bf000000400000000000000000000000400000803f"
+      },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "capacity_overflow_refused",
+      "buffers": {
+        "profile_in": "0000803f000000000000803f00000040",
+        "step_in": "000000000000803f",
+        "verts_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "profile_in": { "buffer": "profile_in", "offset": 0, "len": 16 },
+        "step_in": { "buffer": "step_in", "offset": 0, "len": 8 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 48 },
+        "n_pts": 2,
+        "n_seg": 4,
+        "max_verts": 4
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

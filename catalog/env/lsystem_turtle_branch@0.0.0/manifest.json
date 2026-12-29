@@ -1,0 +1,537 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "env",
+  "name": "lsystem_turtle_branch",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "env/lsystem_turtle_branch",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env/lsystem_turtle_branch",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d4a6d707eb68a0c4f74add424210f0235cfbfc8a62391e86f2a6feaa19eed4de",
+        "code_bytes": 995,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "rules_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "r8"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 20
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "segs_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r9"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "stack_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "r8",
+              "name": "len",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "r9",
+              "name": "max_segs",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "n_segs",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 48,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ],
+            [
+              "rdx",
+              "rcx"
+            ],
+            [
+              "rcx",
+              "rdi"
+            ],
+            [
+              "rcx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 256
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 3D L-system tree branch turtle interpreter (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:db751239e13e2e70c3fecefec4ca1e174e4482524e643abc279fe1c7bce52e67",
+        "tests/public.json": "sha256:2ad3e192b366192dc8890fe6a1d10623e4ffcf04d0b8af33c8cbed60f153201d",
+        "x86_64/code.hex": "sha256:d5dd8217403040fc5cbdff603f184150abd24f3e9aa182cf3c3f49a6743d3ed3"
+      },
+      "bundle_digest": "sha256:c5114ffe116eb841e6046267bc29f9dbb376e953e668daa32e917c2a8c13ffcb",
+      "tests_digest": "sha256:203c17a0a53572292486f385cf24b8cda29762ab21a75ef5c30d18f720ddb2f3"
+    },
+    "arm64": {
+      "id": "env-arm64/lsystem_turtle_branch",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env-arm64/lsystem_turtle_branch",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1cef7a79a6618e09e9673ce62d144ad800e0aa0d0218cca6fe730a38efffccee",
+        "code_bytes": 712,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "rules_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x4"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 20
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "segs_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x5"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "stack_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "len",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x5",
+              "name": "max_segs",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "n_segs",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ],
+            [
+              "x2",
+              "x3"
+            ],
+            [
+              "x3",
+              "x0"
+            ],
+            [
+              "x3",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 256
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 3D L-system tree branch turtle interpreter (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:8d90a94ea76f10890ff0c6e40318c6b76d972aa653206242459491a389a398bb",
+        "intent.md": "sha256:db751239e13e2e70c3fecefec4ca1e174e4482524e643abc279fe1c7bce52e67",
+        "tests/public.json": "sha256:2ad3e192b366192dc8890fe6a1d10623e4ffcf04d0b8af33c8cbed60f153201d"
+      },
+      "bundle_digest": "sha256:f37849b6c5db3e24d90ca08766c743d9c2b73f671cbde2e8b70c1964f9c7a6bf",
+      "tests_digest": "sha256:203c17a0a53572292486f385cf24b8cda29762ab21a75ef5c30d18f720ddb2f3"
+    },
+    "wasm32": {
+      "id": "env-wasm/lsystem_turtle_branch",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "env-wasm/lsystem_turtle_branch",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:4887d39372d4fcb74530a0dc6482ba33ea95124e05e927a319ac6ee219235647",
+        "code_bytes": 955,
+        "export": "lsystem_turtle_branch",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "rules_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "segs_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "stack_buf",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "len",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "max_segs",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "n_segs",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "proof_notes": "Verified wasm32 3D L-system tree branch turtle interpreter (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:db751239e13e2e70c3fecefec4ca1e174e4482524e643abc279fe1c7bce52e67",
+        "wasm32/code.hex": "sha256:d0f3bcc11dc69168b97f51d2f9c8b9fe9ad7df7e775426421957fd1f3969bb8f",
+        "wasm32/tests/public.json": "sha256:a9b0e52b7cf1c3e7879e3ab4fa60db4d229a913645ffb468f9e977046870c4fb"
+      },
+      "bundle_digest": "sha256:bd4be5158f3b214150c1fdec49c262f1d7e38a81afe4ddedd03c6d6584160980",
+      "tests_digest": "sha256:0bd8b72c80a24910f0d4897d491a3310d1755c0a41d00794c9cca69ecd1d7ae6"
+    }
+  }
+}

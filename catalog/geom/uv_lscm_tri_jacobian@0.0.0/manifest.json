@@ -1,0 +1,352 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "uv_lscm_tri_jacobian",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/uv_lscm_tri_jacobian",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/uv_lscm_tri_jacobian",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6d759a3f572c00510ad3f231974866b1ffb0cd3b237549da2e1ae0a42a426ce3",
+        "code_bytes": 385,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "tri_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 36
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Verified x86_64 Lévy 2002 LSCM per-triangle conformal Jacobian row builder (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:e1c5fcf8f7c645485ac6a5494a6caa2d1d4cf6ec4e2dcbb923b8b61448c877b9",
+        "tests/public.json": "sha256:113d7bd6ccc5976a81d8bd8c590291377642867fd57792656f2b58e60be84072",
+        "x86_64/code.hex": "sha256:7d83c0a90dde556340b1e768792cef33ad2eebab6f186bcc918c70a8b5df0d3c"
+      },
+      "bundle_digest": "sha256:9ecaf8c2e2c03e70de6895cf4bd471916b16d7db091149d5b67dd858be37edc7",
+      "tests_digest": "sha256:9bdb86d83e6429b6711389bbd33d24ea2e7ed670bf1b919c8318203cfec2c3c7"
+    },
+    "arm64": {
+      "id": "geom-arm64/uv_lscm_tri_jacobian",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/uv_lscm_tri_jacobian",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8f9265be33c455ed8f9d485712c74372d06920e1d4c6363995ad83e1fbb4f8d8",
+        "code_bytes": 300,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tri_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 36
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Verified arm64 Lévy 2002 LSCM per-triangle conformal Jacobian row builder (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:c3823ed3be3b5348cca290f227bddf3fd0ce681c886c852b01c920ee1f194ac9",
+        "intent.md": "sha256:e1c5fcf8f7c645485ac6a5494a6caa2d1d4cf6ec4e2dcbb923b8b61448c877b9",
+        "tests/public.json": "sha256:113d7bd6ccc5976a81d8bd8c590291377642867fd57792656f2b58e60be84072"
+      },
+      "bundle_digest": "sha256:9634b000e9b4a17440d8e4aa4a1a323fc64891d936aa09b7e3823d0287d3478d",
+      "tests_digest": "sha256:9bdb86d83e6429b6711389bbd33d24ea2e7ed670bf1b919c8318203cfec2c3c7"
+    },
+    "wasm32": {
+      "id": "geom-wasm/uv_lscm_tri_jacobian",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/uv_lscm_tri_jacobian",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:f021b221348430db763c0f79e0b2b1795d6f59f823e8b476c7d634220b4077ed",
+        "code_bytes": 431,
+        "export": "uv_lscm_tri_jacobian",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "tri_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Verified wasm32 Lévy 2002 LSCM per-triangle conformal Jacobian row builder (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:e1c5fcf8f7c645485ac6a5494a6caa2d1d4cf6ec4e2dcbb923b8b61448c877b9",
+        "wasm32/code.hex": "sha256:ccdd2acaccd1d4e3193aac4cc9cb74ff36b5eb643fd30e9ac26dfbc47eb7b486",
+        "wasm32/tests/public.json": "sha256:7f3fda650b93f2cddf15995db268c32ee6f1e6319183b46952184ae78042b515"
+      },
+      "bundle_digest": "sha256:5c875d057b1a44b84e88b7a909013eef67776ec83638292edea130f6b5b2ed7d",
+      "tests_digest": "sha256:6962f531ca9cd8ea68b5a62bf9ce6a66ad2a0489f54d57f6ca3c3b3585decb5f"
+    }
+  }
+}
