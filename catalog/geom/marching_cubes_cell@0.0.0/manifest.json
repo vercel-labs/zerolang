@@ -316,11 +316,11 @@
       },
       "proof_notes": "Verified arm64 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:55083b85bdcbe53932c69fb6c4adb47d3123bc356d414203ee92dfae0973ad3a",
+        "arm64/code.hex": "sha256:4cf5652b156ebaa102819fa3aadffd0ff1ce457f40dca36c04af238fdc7b420c",
         "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
         "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830"
       },
-      "bundle_digest": "sha256:9738dccc8b4c93333f2493ce9cb319493c0bc1ec9e1687596ba2481c7bfb087d",
+      "bundle_digest": "sha256:eb62eaca1f5f17bc9027a5c2ae8f96e8bf714b65a7c0a55593149a1fd0882ba7",
       "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
     },
     "wasm32": {

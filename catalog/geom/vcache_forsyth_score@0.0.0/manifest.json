@@ -170,7 +170,7 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:214b0e474b436fc6df2331b6eecefd1e1354d413a7f6793d031da45e641e2a1f",
+        "code_sha256": "sha256:7ea41f3ed536aa3b2213786b5a702e3163f5a9ee4cb91b8471bda01db133de8f",
         "code_bytes": 248,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -342,11 +342,11 @@
       },
       "proof_notes": "Verified arm64 exact Tom Forsyth (2006) vertex cache score evaluator (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:6c08ab9d06ea758f2f4a5b4579ee2b0103d57deab44b3d03a7df0957302c8fbf",
+        "arm64/code.hex": "sha256:e3a8a3d86b0392b47ed0ebb58a3ea46702270317233d27571cfa80a845a73ec9",
         "intent.md": "sha256:317cdfb4c1481c818ed79004b4d9dfd0cf37d31a449dcd81f75438fa685478e1",
         "tests/public.json": "sha256:bf1b4029ccd721defabb423910b782ee5cbb93664fa2aa3790d68a81bc890e08"
       },
-      "bundle_digest": "sha256:761b53dce136421b87cb0e503dfd5b2ec765416ec3e1b82ee81c211fbfc27cc0",
+      "bundle_digest": "sha256:8dafaeb3af26a3f6cc76ed85b297bbd61423c884ed9f541102656e8e18596f88",
       "tests_digest": "sha256:b6d8ce3d4c49eeef2fa107170a49b0cfa48739d2e6ec3d0364f1410383e87dc7"
     },
     "wasm32": {

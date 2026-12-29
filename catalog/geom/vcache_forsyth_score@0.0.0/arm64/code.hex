@@ -14,7 +14,7 @@
 0034: a1 00 27 1e ; fmov s1, w5
 0038: 05 f0 a7 52 ; movz w5, #0x3f80, lsl #16
 003c: a2 00 27 1e ; fmov s2, w5
-0040: 05 d0 a8 52 ; movz w5, #0x41e8, lsl #16
+0040: 05 3d a8 52 ; movz w5, #0x41e8, lsl #16
 0044: a3 00 27 1e ; fmov s3, w5
 0048: 05 00 a8 52 ; movz w5, #0x4000, lsl #16
 004c: a4 00 27 1e ; fmov s4, w5

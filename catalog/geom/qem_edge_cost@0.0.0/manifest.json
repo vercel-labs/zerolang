@@ -203,7 +203,7 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:b9e2a18f7217429d2b5ee635e9fafb7d20bb9803dc5fd9ed832b674228615d26",
+        "code_sha256": "sha256:1ec9808ea598f3b437d581a12c5cdd8895947e333cd336c381b8d227f327dd54",
         "code_bytes": 644,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -408,11 +408,11 @@
       },
       "proof_notes": "Verified arm64 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:1d4c7aef72553b7a5d35313461a439f2421639a00fcc668d31d4a0d244ad057e",
+        "arm64/code.hex": "sha256:c84936584cc008edadcf3b0a1acc0371bc953f7a1a86f6a77225742398fe0e03",
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa"
       },
-      "bundle_digest": "sha256:5bd0d420537b0e83367806c32c3e912b599eed5fce2743a6eebe3bfed0e5754a",
+      "bundle_digest": "sha256:99c5d8ef64f45fd6fc1562c7cb710af6b6ec399014b2fcbe2b3d5d314d1354fb",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "wasm32": {
