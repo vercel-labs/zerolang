@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P4B_WASM32 = [
   { id: "json-wasm/classify_token", dir: "catalog/json/classify_token@0.0.0/wasm32", hex: "src/wasm32/classify_token.hex", minCases: 18 },
@@ -39,7 +40,7 @@ test("Parity Wave P4b: all 15 wasm32 json/http/time/net/compress bundles validat
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", contract.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", contract.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -49,7 +50,7 @@ test("Parity Wave P4b: all 15 wasm32 json/http/time/net/compress bundles validat
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|x0|x1|x2)\b/, `${b.id} intent.md has native reg`);
   }
 
@@ -57,7 +58,7 @@ test("Parity Wave P4b: all 15 wasm32 json/http/time/net/compress bundles validat
   try {
     const copy = join(tmp, "ipv4_parse_wasm");
     copyCatalogBundle(join(ROOT, "catalog/net/ipv4_parse@0.0.0/wasm32"), copy);
-    writeFileSync(join(copy, "code.hex"), readFileSync(join(copy, "code.hex"), "utf8") + "\n; tamper\n", "utf8");
+    writeFileSync(join(copy, "src/wasm32/ipv4_parse.hex"), readFileSync(join(copy, "src/wasm32/ipv4_parse.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
     assert.equal((JSON.parse(bad.stdout) as { code: string }).code, "catalog-digest-mismatch");

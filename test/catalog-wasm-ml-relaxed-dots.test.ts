@@ -67,8 +67,8 @@ function resealTempBundle(dir: string): void {
 
 test("dot_q4_0_q8_0_relaxed and dot_q4_k_q8_k_relaxed validate, refuse default verify without --wasm-features, verify with relaxed-simd, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: Q4_RELAXED_DIR, hex: join(Q4_RELAXED_DIR, "src/wasm32/dot_q4_0_q8_0_relaxed.hex"), bytes: 474, loops: 1, cases: 3 },
-    { dir: Q4K_RELAXED_DIR, hex: join(Q4K_RELAXED_DIR, "src/wasm32/dot_q4_k_q8_k_relaxed.hex"), bytes: 625, loops: 2, cases: 2 },
+    { dir: Q4_RELAXED_DIR, hex: join(Q4_RELAXED_DIR, "code.hex"), bytes: 474, loops: 1, cases: 3 },
+    { dir: Q4K_RELAXED_DIR, hex: join(Q4K_RELAXED_DIR, "code.hex"), bytes: 625, loops: 2, cases: 2 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -126,7 +126,7 @@ test("dot_q4_0_q8_0_relaxed and dot_q4_k_q8_k_relaxed validate, refuse default v
 });
 
 test("dot_q4_0_q8_0_relaxed is a drop-in 0-ULP match to Fixed SIMD128 wasm/dot_q4_0_q8_0 and V8 on identical 18B/34B buffers across all 8 W3C tuples", () => {
-  const relBytes = loadBytes(join(Q4_RELAXED_DIR, "src/wasm32/dot_q4_0_q8_0_relaxed.hex"));
+  const relBytes = loadBytes(join(Q4_RELAXED_DIR, "code.hex"));
   const fixBytes = loadBytes(Q4_FIXED_HEX);
   const v8Rel = new WASM_API.Instance(new WASM_API.Module(relBytes));
   const v8RelMem = new Uint8Array((v8Rel.exports.memory as { buffer: ArrayBuffer }).buffer);
@@ -224,7 +224,7 @@ test("dot_q4_0_q8_0_relaxed is a drop-in 0-ULP match to Fixed SIMD128 wasm/dot_q
 });
 
 test("dot_q4_k_q8_k_relaxed matches Fixed SIMD128 dot_q4_k_q8_k and V8 bit-for-bit (0 ULP) across all 8 W3C tuples and -30,965,760 extreme", () => {
-  const relBytes = loadBytes(join(Q4K_RELAXED_DIR, "src/wasm32/dot_q4_k_q8_k_relaxed.hex"));
+  const relBytes = loadBytes(join(Q4K_RELAXED_DIR, "code.hex"));
   const fixBytes = loadBytes(Q4K_FIXED_HEX);
   const v8Rel = new WASM_API.Instance(new WASM_API.Module(relBytes));
   const v8RelMem = new Uint8Array((v8Rel.exports.memory as { buffer: ArrayBuffer }).buffer);
@@ -316,7 +316,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
   for (let i = 0; i < 65536; i++) snapshot[i] = ((i * 59 + 0x3c) & 0xff);
 
   {
-    const inst = new WASM_API.Instance(new WASM_API.Module(loadBytes(join(Q4_RELAXED_DIR, "src/wasm32/dot_q4_0_q8_0_relaxed.hex"))));
+    const inst = new WASM_API.Instance(new WASM_API.Module(loadBytes(join(Q4_RELAXED_DIR, "code.hex"))));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.dot_row_q4_0_q8_0_relaxed as (w: number, x: number, o: number, n: number) => number;
     mem.set(snapshot);
@@ -326,7 +326,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
     }
   }
   {
-    const inst = new WASM_API.Instance(new WASM_API.Module(loadBytes(join(Q4K_RELAXED_DIR, "src/wasm32/dot_q4_k_q8_k_relaxed.hex"))));
+    const inst = new WASM_API.Instance(new WASM_API.Module(loadBytes(join(Q4K_RELAXED_DIR, "code.hex"))));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.dot_superblock_q4_k_q8_k_relaxed as (qs: number, q8: number, sc: number, o: number, n: number) => number;
     mem.set(snapshot);

@@ -33,7 +33,7 @@ test("Phase 2 W3: all 5 catalog/json bundles validate, verify statically, pass f
     assert.equal(ver.status, 0, `${b.id} verify: ${ver.stdout}${ver.stderr}`);
     assert.equal((JSON.parse(ver.stdout) as { ok: boolean }).ok, true);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     const fmt = runCli(["fmt", "--file", hexRel, "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt --check: ${fmt.stdout}${fmt.stderr}`);
 
@@ -50,7 +50,7 @@ test("Phase 2 W3: all 5 catalog/json bundles validate, verify statically, pass f
   try {
     const copyDir = join(tmp, "string_end@0.0.0");
     copyCatalogBundle(join(ROOT, "catalog/json/string_end@0.0.0/x86_64"), copyDir);
-    const hexPath = join(copyDir, "code.hex");
+    const hexPath = join(copyDir, "x86_64/code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -65,7 +65,7 @@ test("Phase 2 W3: all 5 catalog/json bundles execute their v2 public cases nativ
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
-    const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
+    const hRaw = parseHexInput(readFileSync(join(absDir, "code.hex"), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;
     const contract = validateContract(cRaw.value);
@@ -86,7 +86,7 @@ test("Phase 2 W3: all 5 catalog/json bundles prove functionally under Z3", { ski
       "--experimental=prove",
       "prove",
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--contract",
       b.dir,
       "--spec",
@@ -206,7 +206,7 @@ test("catalog place refuses symlinked intent.md and sealed summary reader reject
 
     const bundleCopy = join(tmp, "skip_ws@0.0.0");
     copyCatalogBundle(join(ROOT, "catalog/json/skip_ws@0.0.0/x86_64"), bundleCopy);
-    const sealedIntentBytes = readFileSync(join(bundleCopy, "intent.md"));
+    const sealedIntentBytes = readFileSync(resolveBundleFileOnDisk(bundleCopy, "intent.md")!.path);
     const expectedSha = sha256Buffer(sealedIntentBytes);
     const rootReal = realpathSync(bundleCopy);
 

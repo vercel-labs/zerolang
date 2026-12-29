@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P5A_NEON = [
   { id: "core-arm64/memchr_neon", dir: "catalog/core/memchr_neon@0.0.0/arm64", hex: "src/aarch64/memchr_neon.hex", minCases: 10 },
@@ -28,13 +29,13 @@ test("Parity Wave P5a: all 5 arm64 NEON SIMD bundles validate, verify, execute a
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|xmm0|ymm0)\b/, `${b.id} intent.md has x86 reg`);
   }
 

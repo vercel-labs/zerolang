@@ -33,7 +33,7 @@ test("Phase 2 W4: all 6 time/http/net bundles validate, verify statically, pass 
     assert.equal(ver.status, 0, `${b.id} verify: ${ver.stdout}${ver.stderr}`);
     assert.equal((JSON.parse(ver.stdout) as { ok: boolean }).ok, true);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     const fmt = runCli(["fmt", "--file", hexRel, "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt --check: ${fmt.stdout}${fmt.stderr}`);
 
@@ -50,7 +50,7 @@ test("Phase 2 W4: all 6 time/http/net bundles validate, verify statically, pass 
   try {
     const copyDir = join(tmp, "ipv4_parse@0.0.0");
     copyCatalogBundle(join(ROOT, "catalog/net/ipv4_parse@0.0.0/x86_64"), copyDir);
-    const hexPath = join(copyDir, "code.hex");
+    const hexPath = join(copyDir, "x86_64/code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
     assert.equal(bad.status, 1);
@@ -65,7 +65,7 @@ test("Phase 2 W4: all 6 time/http/net bundles execute their v2 public cases nati
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(JSON.stringify(readCatalogContract(absDir)));
     const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
-    const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
+    const hRaw = parseHexInput(readFileSync(join(absDir, "code.hex"), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;
     const contract = validateContract(cRaw.value);
@@ -86,7 +86,7 @@ test("Phase 2 W4: all 6 time/http/net bundles prove functionally under Z3", { sk
       "--experimental=prove",
       "prove",
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--contract",
       b.dir,
       "--spec",

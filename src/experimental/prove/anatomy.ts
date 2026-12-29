@@ -18,7 +18,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { type AnatomyArch } from "../../arch/targets.ts";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
-import { bundleSharedDir, resolveV3BundleContext } from "../../catalog/layout.ts";
+import { bundleSharedDir, resolveBundleFileOnDisk, resolveV3BundleContext } from "../../catalog/layout.ts";
 import { validateManifest, validateV3ArchManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
 export type { AnatomyArch };
@@ -232,8 +232,9 @@ function detectRootFromHex(hexPath: string): { rootReal: string; arch: AnatomyAr
   if (arch === null) return null;
 
   // Flat nested per-arch catalog bundle: <area>/<bundle>@<ver>/<arch>/code.hex
-  // Supports both per-arch manifest.json and unified v3 manifest.json at <bundle>@<ver>/manifest.json.
-  if (existsSync(join(parent, "manifest.json")) || resolveV3BundleContext(parent) !== null) {
+  // Strictly requires a unified v3 bundle container (`<name>@<ver>/manifest.json` with schema v3)
+  // so an arbitrary `src/x86_64/manifest.json` inside a project never matches.
+  if (resolveV3BundleContext(parent) !== null) {
     try {
       const rootReal = realpathSync(parent);
       if (isContainedRegularFile(rootReal, absHex)) {
@@ -276,6 +277,20 @@ function detectRootFromHex(hexPath: string): { rootReal: string; arch: AnatomyAr
 }
 
 function discoverHintsPath(rootReal: string, arch: AnatomyArch, routine: string | null): string | null {
+  const v3Ctx = resolveV3BundleContext(rootReal);
+  if (v3Ctx !== null) {
+    const resolved = resolveBundleFileOnDisk(rootReal, "proof.json");
+    if (resolved === null) return null;
+    try {
+      const containerReal = realpathSync(v3Ctx.bundleRoot);
+      if (isContainedRegularFile(containerReal, resolved.path)) {
+        return realpathSync(resolved.path);
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
   const candidates: string[] = [];
   if (routine !== null && isSafeRoutineName(routine)) {
     candidates.push(join("proof", arch, routine + ".proof.json"));
@@ -288,20 +303,35 @@ function discoverHintsPath(rootReal: string, arch: AnatomyArch, routine: string 
 }
 
 function discoverContractPath(rootReal: string, routine: string | null): string | null {
+  if (resolveV3BundleContext(rootReal) !== null) {
+    return rootReal;
+  }
   const candidates: string[] = [];
   if (routine !== null && isSafeRoutineName(routine)) {
     candidates.push(join("contracts", routine + ".json"));
   }
   candidates.push("contract.json");
-  const found = pickFirstContained(rootReal, candidates);
-  if (found !== null) return found;
-  if (resolveV3BundleContext(rootReal) !== null) {
-    return rootReal;
-  }
-  return null;
+  return pickFirstContained(rootReal, candidates);
 }
 
 function discoverSpecPath(rootReal: string, arch: AnatomyArch, routine: string | null): string | null {
+  const v3Ctx = resolveV3BundleContext(rootReal);
+  if (v3Ctx !== null) {
+    // Unified v3 bundles MUST resolve spec.json strictly through the manifest-bound
+    // `resolveBundleFileOnDisk` rule so an unsealed `<arch>/spec.json` can never shadow
+    // the sealed bundle-root `spec.json`.
+    const resolved = resolveBundleFileOnDisk(rootReal, "spec.json");
+    if (resolved === null) return null;
+    try {
+      const containerReal = realpathSync(v3Ctx.bundleRoot);
+      if (isContainedRegularFile(containerReal, resolved.path)) {
+        return realpathSync(resolved.path);
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
   const candidates: string[] = [];
   if (routine !== null && isSafeRoutineName(routine)) {
     candidates.push(join("specs", routine + ".spec.json"));

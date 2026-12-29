@@ -269,15 +269,67 @@ export function isShareableBundleRelPath(relPath: string): boolean {
   );
 }
 
+function readV3ManifestArchFileSetSafely(bundleRoot: string, archKey: string): Set<string> | null {
+  const obj = readManifestJsonObjectSafely(bundleRoot);
+  if (obj === null) return null;
+  if (asString(objGet(obj, "schema")) !== "zerolang-manifest-v3") return null;
+  const archesObj = asObj(objGet(obj, "arches"));
+  if (archesObj === null) return null;
+  const archEntry = asObj(objGet(archesObj, archKey));
+  if (archEntry === null) return null;
+  const filesObj = asObj(objGet(archEntry, "files"));
+  if (filesObj === null) return null;
+  const out = new Set<string>();
+  for (let i = 0; i < filesObj.keys.length; i++) {
+    out.add(filesObj.keys[i]!);
+  }
+  return out;
+}
+
 /**
- * Resolves the on-disk path of a bundle relative file, checking `bundleDir` first and
- * falling back to `bundleSharedDir(bundleDir)` only when `bundleDir/<relPath>` is ENOENT
- * and `relPath` is a shareable path.
+ * Resolves the on-disk path of a bundle relative file using one canonical rule shared by
+ * validators and readers:
+ * - For unified `zerolang-manifest-v3` bundles (`<area>/<name>@<ver>/<arch>`), a file
+ *   resolves ONLY if its exact path is listed in `arches.<arch>.files` (rejecting any
+ *   unsealed arch-local override or unsealed bundle-root file fail-closed).
+ * - For legacy v1/v2 bundles, checks `bundleDir/<relPath>` first and falls back to
+ *   `bundleSharedDir(bundleDir)` only when `bundleDir/<relPath>` is ENOENT and `relPath`
+ *   is shareable.
  */
 export function resolveBundleFileOnDisk(
   bundleDir: string,
   relPath: string,
 ): { readonly path: string; readonly shared: boolean } | null {
+  const v3Ctx = resolveV3BundleContext(bundleDir);
+  if (v3Ctx !== null) {
+    const sealed = readV3ManifestArchFileSetSafely(v3Ctx.bundleRoot, v3Ctx.archKey);
+    if (sealed === null) return null;
+    const archRel = `${v3Ctx.archKey}/${relPath}`;
+    const hasArch = sealed.has(archRel);
+    const hasRoot = isShareableBundleRelPath(relPath) && sealed.has(relPath);
+    // Fail closed if a malformed manifest lists both shared and arch-local paths.
+    if (hasArch && hasRoot) return null;
+    if (hasArch) {
+      const archPath = join(v3Ctx.bundleRoot, archRel);
+      try {
+        lstatSync(archPath);
+        return { path: archPath, shared: false };
+      } catch {
+        return null;
+      }
+    }
+    if (hasRoot) {
+      const rootPath = join(v3Ctx.bundleRoot, relPath);
+      try {
+        lstatSync(rootPath);
+        return { path: rootPath, shared: true };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   const localPath = join(bundleDir, relPath);
   try {
     lstatSync(localPath);

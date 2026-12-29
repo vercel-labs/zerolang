@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -201,6 +201,23 @@ export function resolveCatalogRef(ref: string, catalogRootDir: string = join(ROO
     if (resolved !== null) return resolved;
   }
   return direct;
+}
+
+/**
+ * Reads a catalog bundle's `intent.md`, slicing out the target `## <arch>` section when
+ * a multi-arch v3 bundle shares one root `intent.md` with per-arch subsections.
+ */
+export function readCatalogIntentForArch(bundleDir: string): string {
+  const resolved = resolveBundleFileOnDisk(bundleDir, "intent.md");
+  const full = readFileSync(resolved !== null ? resolved.path : join(bundleDir, "intent.md"), "utf8");
+  const arch = basename(bundleDir);
+  if (!isAreaArchDirName(arch)) return full;
+  const heading = `\n## ${arch}\n`;
+  const start = full.indexOf(heading);
+  if (start < 0) return full;
+  const bodyStart = start + heading.length;
+  const next = full.indexOf("\n## ", bodyStart);
+  return next >= 0 ? full.slice(bodyStart, next) : full.slice(bodyStart);
 }
 
 /** Decodes a committed instruction-framed `.hex` file into raw bytes. */

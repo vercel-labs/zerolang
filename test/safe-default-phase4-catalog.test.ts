@@ -174,7 +174,7 @@ test("negative: tampered bundle digest, 1-byte SSE2 overshoot, and self_verified
   try {
     const copy = join(scratch, "mmap_guarded");
     copyCatalogBundle(join(ROOT, "catalog/sys/mmap_guarded@0.0.0/x86_64"), copy);
-    const hexPath = join(copy, "code.hex");
+    const hexPath = join(copy, "x86_64", "code.hex");
     const text = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, text.replace("0000: ", "0000: 90 "), "utf8");
     const rep = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -207,7 +207,7 @@ test("negative: tampered bundle digest, 1-byte SSE2 overshoot, and self_verified
 
   // 3. Declaring self_verified on syscall:mprotect or syscall:seccomp fails schema validation!
   for (const se of ["syscall:mprotect", "syscall:seccomp"]) {
-    const base = JSON.parse(readFileSync(join(ROOT, "catalog/sys/mprotect_guarded@0.0.0/x86_64"), "utf8")) as Record<string, unknown>;
+    const base = readCatalogContract(join(ROOT, "catalog/sys/mprotect_guarded@0.0.0/x86_64")) as Record<string, unknown>;
     base["verification_mode"] = "self_verified";
     (base["memory"] as Record<string, unknown>)["side_effect_class"] = se;
     const parsed = parseJson(JSON.stringify(base));

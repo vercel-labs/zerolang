@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { resolveCatalogRef, ROOT, runCli } from "./harness.ts";
+import { readCatalogManifestEntry, resolveCatalogRef, ROOT, runCli } from "./harness.ts";
 import { catalogRoot, resolveBundle, type CatalogBundle } from "../src/catalog/place.ts";
 import {
   mergedCatalogPlacementsDigest,
@@ -301,12 +301,7 @@ function buildCatalogPlacementElfProject(
 
   for (let i = 0; i < PLACED_CATALOG_IDS.length; i++) {
     const id = PLACED_CATALOG_IDS[i]!;
-    const mpath = join(resolveCatalogRef(`${id}@0.0.0`), "manifest.json");
-    const manifest = JSON.parse(readFileSync(mpath, "utf8")) as {
-      id: string;
-      version: string;
-      bundle_digest: string;
-    };
+    const manifest = readCatalogManifestEntry(resolveCatalogRef(`${id}@0.0.0`));
     const resolved = resolveBundle({
       id: manifest.id,
       version: manifest.version,
@@ -360,9 +355,7 @@ function buildCatalogPlacementElfProject(
 
 test("parallel placed catalog resolution matches single-thread merged hash and falls back on SAB mutation", () => {
   const records = PLACED_CATALOG_IDS.map((id) => {
-    const manifest = JSON.parse(
-      readFileSync(join(resolveCatalogRef(`${id}@0.0.0`), "manifest.json"), "utf8"),
-    ) as { id: string; version: string; bundle_digest: string };
+    const manifest = readCatalogManifestEntry(resolveCatalogRef(`${id}@0.0.0`));
     return { id: manifest.id, version: manifest.version, bundleDigest: manifest.bundle_digest };
   });
 

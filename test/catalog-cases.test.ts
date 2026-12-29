@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { ROOT, readCatalogContract } from "./harness.ts";
 import { parseJson, type JsonValue } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { parseCases, CASES_SCHEMA_V2 } from "../src/catalog/cases.ts";
 
 function allocContract(): RoutineContract {
-  const raw = JSON.parse(readFileSync(join(ROOT, "catalog/arena/alloc@0.0.0/x86_64"), "utf8")) as unknown;
+  const raw = readCatalogContract(join(ROOT, "catalog/arena/alloc@0.0.0/x86_64")) as unknown;
   const parsed = parseJson(JSON.stringify(raw));
   assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
   if (!parsed.ok) throw new Error("contract JSON did not parse");

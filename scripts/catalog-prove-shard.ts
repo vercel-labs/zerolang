@@ -129,8 +129,6 @@ export function discoverCatalogProofObligations(
     const atIdx = entry.indexOf("@");
     if (atIdx <= 0) continue;
     const bdir = item.absDir;
-    const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
-    if (resolvedSpec === null) continue;
     const v3Ctx = resolveV3BundleContext(bdir);
     let mRootReal: string;
     const mPath = v3Ctx !== null ? v3Ctx.manifestPath : join(bdir, "manifest.json");
@@ -164,6 +162,8 @@ export function discoverCatalogProofObligations(
         if (filesObj !== null && filesObj.keys.indexOf("spec.json") < 0) continue;
       }
     }
+    const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
+    if (resolvedSpec === null) continue;
 
     const sealed = validateBundleDir(bdir);
     if (!sealed.ok) {

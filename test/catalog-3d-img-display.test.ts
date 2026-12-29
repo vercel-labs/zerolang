@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { buildRender3dElf, decodeAndVerifyPng } from "../examples/render3d/lib.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli, withTempDecodedCatalog, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog, copyCatalogBundle, readCatalogContract } from "./harness.ts";
 
 type ImgSpec = {
   id: string;
@@ -42,9 +42,7 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
 
-  const aaContract = JSON.parse(
-    readFileSync(join(ROOT, "catalog/img/aa_resolve@0.0.0/x86_64"), "utf8"),
-  ) as { abi: { params: Array<{ name: string; max?: number }> } };
+  const aaContract = readCatalogContract(join(ROOT, "catalog/img/aa_resolve@0.0.0/x86_64")) as { abi: { params: Array<{ name: string; max?: number }> } };
   const paramMax = new Map(aaContract.abi.params.map((p) => [p.name, p.max]));
   assert.equal(paramMax.get("w"), 4096);
   assert.equal(paramMax.get("h"), 4096);

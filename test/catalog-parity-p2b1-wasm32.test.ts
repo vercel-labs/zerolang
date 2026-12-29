@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
@@ -43,7 +44,7 @@ test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verif
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", b.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -53,7 +54,7 @@ test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verif
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|x0|x1|x2)\b/, `${b.id} intent.md has native reg`);
   }
 
@@ -75,7 +76,7 @@ test("Parity Wave P2b-1: Tier P2 mem-wasm/be64_load proves functionally under Z3
   try {
     for (const b of P2B1_WASM32) {
       if (!b.proved) continue;
-      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, b.hex), "utf8"));
+      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, "code.hex"), "utf8"));
       assert.equal(parsed.ok, true);
       if (!parsed.ok) continue;
       const wasmPath = join(tmp, `${b.func}.wasm`);

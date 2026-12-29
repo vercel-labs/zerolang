@@ -34,7 +34,7 @@ test("Phase 2 W5: all 6 wasm32-core and wasm64-core stdlib bundles validate, ver
     assert.ok(verRep.cases.executed >= 1, `${b.id} executed cases`);
     assert.equal(verRep.cases.failed, 0, `${b.id} failed cases`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     const fmt = runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt --check: ${fmt.stdout}${fmt.stderr}`);
 
@@ -66,7 +66,7 @@ test("Phase 2 W5: Tier P2 wasm32-core stdlib bundles prove functionally under Z3
   try {
     for (const b of P2_W5_WASM_BUNDLES) {
       if (!b.proved) continue;
-      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, b.hex), "utf8"));
+      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, "code.hex"), "utf8"));
       assert.equal(parsed.ok, true);
       if (!parsed.ok) continue;
       const wasmPath = join(tmp, `${b.func}.wasm`);

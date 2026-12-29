@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { KEY_FILE, ROOT, readHexFile, runCli } from "./harness.ts";
+import { KEY_FILE, readCatalogManifestEntry, ROOT, readHexFile, runCli } from "./harness.ts";
 import {
   ARM64_PIE_ENVELOPE_BYTES,
   ARM64_PIE_ENVELOPE_SHA256,
@@ -102,9 +102,9 @@ const CATALOG_EXIT: string = "b8e70000000f05ebf7";
 const CATALOG_READ: string = "31c00f05c3";
 
 /** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
-const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
-  readFileSync(new URL("../catalog/sys/exit@0.0.0/x86_64/manifest.json", import.meta.url), "utf8"),
-) as { bundle_digest: string }).bundle_digest;
+const EXIT_BUNDLE_DIGEST: string = readCatalogManifestEntry(
+  join(ROOT, "catalog/sys/exit@0.0.0/x86_64"),
+).bundle_digest;
 
 const HEADER_BYTES: number = 0x120;
 const CODE_OFFSET: number = 0x1000;

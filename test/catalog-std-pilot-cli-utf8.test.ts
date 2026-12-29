@@ -90,10 +90,10 @@ test("Phase 0 pilot: all 6 cli/ and utf8/ bundles validate, verify statically, p
     assert.equal(verRep.ok, true);
     assert.equal(verRep.code, "verified");
 
-    const fmt = runCli(["fmt", "--file", join(abs, b.hex), "--check"]);
+    const fmt = runCli(["fmt", "--file", join(abs, "code.hex"), "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt: ${fmt.stdout}`);
 
-    const lint = runCli(["lint", "--file", join(abs, b.hex)]);
+    const lint = runCli(["lint", "--file", join(abs, "code.hex")]);
     assert.equal(lint.status, 0, `${b.id} lint: ${lint.stdout}`);
     const lintRep = JSON.parse(lint.stdout) as { ok: boolean; problems: unknown[] };
     assert.equal(lintRep.ok, true);
@@ -105,7 +105,7 @@ test("Phase 0 pilot: all 6 cli/ and utf8/ bundles validate, verify statically, p
   const copy = join(tmp, "validate@0.0.0");
   try {
     copyCatalogBundle(join(ROOT, "catalog/utf8/validate@0.0.0/x86_64"), copy);
-    const hexPath = join(copy, "code.hex");
+    const hexPath = join(copy, "src/x86_64/validate.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "; tampered\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
@@ -123,7 +123,7 @@ test(
   () => {
     for (const b of PILOT_BUNDLES) {
       if (!b.leafDirect) continue;
-      const rawHex = codeHexRaw(b.dir, b.hex);
+      const rawHex = codeHexRaw(b.dir, "code.hex");
       const pub = JSON.parse(
         readFileSync(resolveBundleFileOnDisk(join(ROOT, b.dir), "tests/public.json")!.path, "utf8"),
       ) as {

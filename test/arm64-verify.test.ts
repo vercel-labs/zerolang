@@ -953,7 +953,7 @@ test("all linux-aarch64 audited syscall primitive catalog bundles validate, veri
   const scratch = makeScratch("zl-arm64-cat-tamper-");
   const copy = join(scratch, "exit@0.0.0");
   copyCatalogBundle(join(ROOT, "catalog/sys/exit@0.0.0/arm64"), copy);
-  const hexFilePath = join(copy, "code.hex");
+  const hexFilePath = join(copy, "src/aarch64/exit.hex");
   const raw = readFileSync(hexFilePath, "utf8");
   writeFileSync(hexFilePath, raw + "\n; tampered\n", "utf8");
   const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);

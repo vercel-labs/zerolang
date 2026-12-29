@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
@@ -44,13 +45,13 @@ test("Parity Wave P4a: all 18 arm64 json/http/time/net/codec/compress bundles va
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|sil)\b/, `${b.id} intent.md has x86 reg`);
   }
 
@@ -87,7 +88,7 @@ test("Parity Wave P4a: all 6 Tier P2 arm64 bundles prove functionally under Z3",
       "--target",
       "linux-aarch64",
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--spec",
       join(b.dir, "spec.json"),
       "--hints",

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -21,13 +22,16 @@ import {
   findForbiddenCatalogAarch64Dirs,
   findForbiddenCatalogAreaArchDirs,
   findForbiddenCatalogTopDirs,
+  resolveBundleFileOnDisk,
   resolveCatalogBundleDir,
   resolveV3BundleContext,
 } from "../src/catalog/layout.ts";
-import { MAX_JSON_CHARS } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../src/catalog/json.ts";
 import { checkTrustedPosixCatalogTree } from "../src/catalog/place.ts";
+import { validateV3ArchManifest } from "../src/catalog/schema.ts";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
 import { discoverCatalogProofObligations } from "../scripts/catalog-prove-shard.ts";
 import { discoverCatalogBundles, runCatalogVerifyShard } from "../scripts/catalog-verify-shard.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -364,6 +368,138 @@ test("catalog place --bundle enforces yanked.json from a second v3 catalog root 
     const g4Bundle = join(g4Dir, "catalog", "cli", "opt_split_eq@0.0.0", "x86_64");
     const g4Val = validateBundleDir(g4Bundle);
     assert.equal(g4Val.ok, true, `G4-B02 fixture bundle must validate: ${g4Val.message}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("security regression: unsealed arch-local spec/tests/intent/contract overrides fail closed and are never resolved", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-sec-unsealed-override-"));
+  try {
+    const fakeCatalog = join(tmp, "catalog");
+    const bundleRoot = join(fakeCatalog, "core", "find_byte@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), bundleRoot, { recursive: true });
+    const x64Dir = join(bundleRoot, "x86_64");
+    const wasmDir = join(bundleRoot, "wasm32");
+
+    // Baseline: untouched v3 bundle validates cleanly and resolves sealed shared/arch files.
+    assert.equal(validateBundleDir(x64Dir).ok, true);
+    assert.equal(validateBundleDir(wasmDir).ok, true);
+    const sealedRootSpec = realpathSync(join(bundleRoot, "spec.json"));
+    const sealedRootTests = realpathSync(join(bundleRoot, "tests", "public.json"));
+    const sealedWasmTests = realpathSync(join(wasmDir, "tests", "public.json"));
+    assert.equal(realpathSync(resolveBundleFileOnDisk(x64Dir, "spec.json")!.path), sealedRootSpec);
+    assert.equal(realpathSync(resolveBundleFileOnDisk(x64Dir, "tests/public.json")!.path), sealedRootTests);
+    assert.equal(realpathSync(resolveBundleFileOnDisk(wasmDir, "tests/public.json")!.path), sealedWasmTests);
+    assert.equal(resolveBundleFileOnDisk(wasmDir, "spec.json"), null, "wasm32 does not seal spec.json");
+
+    // 1. Plant an unsealed arch-local `x86_64/spec.json` trying to shadow root `spec.json`.
+    const plantedSpec = join(x64Dir, "spec.json");
+    writeFileSync(
+      plantedSpec,
+      JSON.stringify({ schema: "zerolang-spec-v1", params: [], returns: [], requires: [], ensures: [] }) + "\n",
+      "utf8",
+    );
+    const valSpec = validateBundleDir(x64Dir);
+    assert.equal(valSpec.ok, false, "unsealed x86_64/spec.json must fail validation closed");
+    assert.equal(
+      valSpec.errors.some((e) => e.message.includes("unsealed file")),
+      true,
+      `expected unsealed file diagnostic, got: ${JSON.stringify(valSpec.errors)}`,
+    );
+    assert.equal(
+      realpathSync(resolveBundleFileOnDisk(x64Dir, "spec.json")!.path),
+      sealedRootSpec,
+      "resolveBundleFileOnDisk must ignore unsealed x86_64/spec.json and return sealed root spec.json",
+    );
+    const discSpec = discoverAnatomyProofTarget({
+      dir: x64Dir,
+      arch: "x86_64",
+      routine: null,
+      hexPath: null,
+      specPath: null,
+      contractPath: null,
+      hintsPath: null,
+    });
+    assert.equal(discSpec.ok, true);
+    if (discSpec.ok) {
+      assert.equal(
+        realpathSync(discSpec.specPath),
+        sealedRootSpec,
+        "prove anatomy discovery must never pick unsealed x86_64/spec.json",
+      );
+    }
+    assert.throws(
+      () => discoverCatalogProofObligations(fakeCatalog, fakeCatalog),
+      /unsealed|validation/i,
+      "discoverCatalogProofObligations must fail closed on unsealed x86_64/spec.json",
+    );
+    unlinkSync(plantedSpec);
+
+    // 2. Plant an unsealed arch-local `x86_64/tests/public.json` trying to shadow root `tests/public.json`.
+    const plantedTestsDir = join(x64Dir, "tests");
+    mkdirSync(plantedTestsDir, { recursive: true });
+    writeFileSync(
+      join(plantedTestsDir, "public.json"),
+      JSON.stringify({ schema: "zerolang-cases-v2", cases: [] }) + "\n",
+      "utf8",
+    );
+    const valTests = validateBundleDir(x64Dir);
+    assert.equal(valTests.ok, false, "unsealed x86_64/tests/public.json must fail validation closed");
+    assert.equal(
+      realpathSync(resolveBundleFileOnDisk(x64Dir, "tests/public.json")!.path),
+      sealedRootTests,
+      "resolveBundleFileOnDisk must ignore unsealed x86_64/tests/public.json",
+    );
+    rmSync(plantedTestsDir, { recursive: true, force: true });
+
+    // 3. Plant an unsealed `wasm32/spec.json` on an arch that does NOT seal any spec.json.
+    const plantedWasmSpec = join(wasmDir, "spec.json");
+    writeFileSync(plantedWasmSpec, "{}\n", "utf8");
+    assert.equal(validateBundleDir(wasmDir).ok, false, "unsealed wasm32/spec.json must fail validation closed");
+    assert.equal(resolveBundleFileOnDisk(wasmDir, "spec.json"), null, "unsealed wasm32/spec.json must never resolve");
+    const discWasm = discoverAnatomyProofTarget({
+      dir: wasmDir,
+      arch: "wasm32",
+      routine: null,
+      hexPath: null,
+      specPath: null,
+      contractPath: null,
+      hintsPath: null,
+    });
+    assert.equal(discWasm.ok, false, "unsealed wasm32/spec.json must fail closed in anatomy discovery");
+    unlinkSync(plantedWasmSpec);
+
+    // 4. Plant an unsealed `x86_64/contract.json`.
+    const plantedContract = join(x64Dir, "contract.json");
+    writeFileSync(plantedContract, "{}\n", "utf8");
+    assert.equal(validateBundleDir(x64Dir).ok, false, "unsealed x86_64/contract.json must fail closed");
+    const discContract = discoverAnatomyProofTarget({
+      dir: x64Dir,
+      arch: "x86_64",
+      routine: null,
+      hexPath: null,
+      specPath: null,
+      contractPath: null,
+      hintsPath: null,
+    });
+    assert.equal(discContract.ok, true);
+    if (discContract.ok) {
+      assert.equal(discContract.contractPath, realpathSync(x64Dir));
+    }
+    unlinkSync(plantedContract);
+
+    // 5. Dual-sealed manifest listing both shared `spec.json` and `x86_64/spec.json` is rejected.
+    const rawManifest = JSON.parse(readFileSync(join(bundleRoot, "manifest.json"), "utf8")) as {
+      arches: { x86_64: { files: Record<string, string> } };
+    };
+    rawManifest.arches.x86_64.files["x86_64/spec.json"] = rawManifest.arches.x86_64.files["spec.json"]!;
+    const parsedDual = parseJson(JSON.stringify(rawManifest));
+    assert.equal(parsedDual.ok, true);
+    if (parsedDual.ok) {
+      const dualRes = validateV3ArchManifest(parsedDual.value, "x86_64");
+      assert.equal(dualRes.ok, false, "manifest listing both spec.json and x86_64/spec.json must fail closed");
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

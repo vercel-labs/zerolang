@@ -65,8 +65,8 @@ function xorshift32(state: { s: number }): number {
 
 test("wasm/dot_q4_0_q8_0 and wasm/dot_q8_0_q8_0 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const specs = [
-    { dir: Q4_DIR, hex: join(Q4_DIR, "src/wasm32/dot_q4_0_q8_0.hex"), bytes: 500, insns: 204 },
-    { dir: Q8_DIR, hex: join(Q8_DIR, "src/wasm32/dot_q8_0_q8_0.hex"), bytes: 463, insns: 186 },
+    { dir: Q4_DIR, hex: join(Q4_DIR, "code.hex"), bytes: 500, insns: 204 },
+    { dir: Q8_DIR, hex: join(Q8_DIR, "code.hex"), bytes: 463, insns: 186 },
   ];
   for (const s of specs) {
     const val = runCli(["catalog", "validate", "--dir", s.dir, "--json"]);
@@ -126,7 +126,7 @@ test("wasm/dot_q4_0_q8_0 and wasm/dot_q8_0_q8_0 validate, verify, pass fmt/lint,
 });
 
 test("dot_row_q4_0_q8_0 matches exact scalar integer oracle across multi-block rows in V8 and interpreter with guard canaries", () => {
-  const bytes = loadBytes(join(Q4_DIR, "src/wasm32/dot_q4_0_q8_0.hex"));
+  const bytes = loadBytes(join(Q4_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8Fn = v8Inst.exports.dot_row_q4_0_q8_0 as (w: number, x: number, o: number, nb: number) => number;
@@ -204,7 +204,7 @@ test("dot_row_q4_0_q8_0 matches exact scalar integer oracle across multi-block r
 });
 
 test("dot_row_q8_0_q8_0 matches exact scalar integer oracle including both -128 edge cases in V8 and interpreter", () => {
-  const bytes = loadBytes(join(Q8_DIR, "src/wasm32/dot_q8_0_q8_0.hex"));
+  const bytes = loadBytes(join(Q8_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8Fn = v8Inst.exports.dot_row_q8_0_q8_0 as (w: number, x: number, o: number, nb: number) => number;

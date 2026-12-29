@@ -1989,6 +1989,19 @@ export function validateV3ArchManifest(
       }
       entries.push({ path: relPath, sha256: digest });
     }
+    const archPrefix = `${archKey}/`;
+    for (let i = 0; i < paths.length; i++) {
+      const p = paths[i] as string;
+      if (p.startsWith(archPrefix)) {
+        const bare = p.slice(archPrefix.length);
+        if (paths.indexOf(bare) >= 0) {
+          errors.push({
+            path: `arches.${archKey}.files.${p}`,
+            message: `ambiguous manifest entry: cannot list both shared '${bare}' and arch-local '${p}'`,
+          });
+        }
+      }
+    }
     if (paths.indexOf(`${archKey}/code.hex`) < 0) {
       errors.push({
         path: `arches.${archKey}.files.${archKey}/code.hex`,

@@ -59,7 +59,7 @@ test("all 7 slice-2 catalog bundles qualify under xplat-qualify and reject 1-byt
   try {
     const copyDir = join(tmp, "biquad_filter_stereo@0.0.0");
     copyCatalogBundle(join(root, "catalog/audio/biquad_filter_stereo@0.0.0/arm64"), copyDir);
-    const hexPath = join(copyDir, "aarch64/code.hex");
+    const hexPath = join(copyDir, "src/aarch64/biquad_filter_stereo.hex");
     const orig = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, orig.replace("e0 03 03 aa", "e0 03 02 aa"));
     const tampered = validateBundleDir(copyDir);

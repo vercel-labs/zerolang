@@ -476,7 +476,7 @@ export async function runShowcase(options: ShowcaseOptions = {}): Promise<Showca
     if (!v.ok) {
       throw new Error(`catalog bundle wasm/${id}@0.0.0 failed validation: ${v.message}`);
     }
-    const hexBytes = loadHexBytes(join(dir, `src/wasm32/${id}.hex`));
+    const hexBytes = loadHexBytes(join(dir, "code.hex"));
     catalogTotalBytes += hexBytes.length;
     catalogInsts[id] = new WASM_API.Instance(new WASM_API.Module(hexBytes));
   }

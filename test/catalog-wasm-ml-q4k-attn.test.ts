@@ -71,8 +71,8 @@ function resealTempBundle(dir: string): void {
 
 test("dot_q4_k_q8_k and flash_attn_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: Q4K_DIR, hex: join(Q4K_DIR, "src/wasm32/dot_q4_k_q8_k.hex"), bytes: 693, loops: 2, cases: 2 },
-    { dir: ATTN_DIR, hex: join(ATTN_DIR, "src/wasm32/flash_attn_f32.hex"), bytes: 1494, loops: 8, cases: 4 },
+    { dir: Q4K_DIR, hex: join(Q4K_DIR, "code.hex"), bytes: 693, loops: 2, cases: 2 },
+    { dir: ATTN_DIR, hex: join(ATTN_DIR, "code.hex"), bytes: 1494, loops: 8, cases: 4 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -120,7 +120,7 @@ test("dot_q4_k_q8_k and flash_attn_f32 validate, verify, pass fmt/lint, and fail
 });
 
 test("dot_superblock_q4_k_q8_k matches exact 0-ULP scalar integer oracle across 16 super-blocks and max-magnitude extremes", () => {
-  const bytes = loadBytes(join(Q4K_DIR, "src/wasm32/dot_q4_k_q8_k.hex"));
+  const bytes = loadBytes(join(Q4K_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -197,7 +197,7 @@ test("dot_superblock_q4_k_q8_k matches exact 0-ULP scalar integer oracle across 
 });
 
 test("flash_attn_f32 matches f64 naive attention within 1e-4 across masked-prefix->valid transitions, odd head_dim, and all-masked rows", () => {
-  const bytes = loadBytes(join(ATTN_DIR, "src/wasm32/flash_attn_f32.hex"));
+  const bytes = loadBytes(join(ATTN_DIR, "code.hex"));
   const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
   const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8View = new DataView(v8Mem.buffer);
@@ -351,7 +351,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
   for (let i = 0; i < 65536; i++) snapshot[i] = ((i * 53 + 0xa5) & 0xff);
 
   {
-    const bytes = loadBytes(join(Q4K_DIR, "src/wasm32/dot_q4_k_q8_k.hex"));
+    const bytes = loadBytes(join(Q4K_DIR, "code.hex"));
     const inst = new WASM_API.Instance(new WASM_API.Module(bytes));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.dot_superblock_q4_k_q8_k as (qs: number, q8: number, sc: number, o: number, n: number) => number;
@@ -362,7 +362,7 @@ test("security regression: oversized and wrapping args leave all 64 KiB memory u
     }
   }
   {
-    const bytes = loadBytes(join(ATTN_DIR, "src/wasm32/flash_attn_f32.hex"));
+    const bytes = loadBytes(join(ATTN_DIR, "code.hex"));
     const inst = new WASM_API.Instance(new WASM_API.Module(bytes));
     const mem = new Uint8Array((inst.exports.memory as { buffer: ArrayBuffer }).buffer);
     const fn = inst.exports.flash_attn_f32 as (

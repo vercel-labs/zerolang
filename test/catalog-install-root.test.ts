@@ -370,7 +370,7 @@ test("install.sh installs and checksum-verifies catalog.tar.gz so the installed 
 
     const installedZero = join(installPrefix, "bin", "zero");
     assert.equal(existsSync(installedZero), true);
-    assert.equal(existsSync(join(installPrefix, "catalog", "core", "find_byte@0.0.0", "x86_64", "manifest.json")), true);
+    assert.equal(existsSync(join(installPrefix, "catalog", "core", "find_byte@0.0.0", "manifest.json")), true);
 
     const cleanEnv: Record<string, string | undefined> = {
       HOME: emptyHome,

@@ -1474,7 +1474,9 @@ function verifyCommand(args: readonly string[]): number {
     const resolved = contractOf(contractArg);
     if (typeof resolved === "number") return resolved;
     contract = resolved;
-    contractSha256 = sha256TextHex(readFileSync(contractArg, "utf8"));
+    const rawContract = readContractText(contractArg);
+    if (typeof rawContract === "number") return rawContract;
+    contractSha256 = sha256TextHex(rawContract);
   }
 
   let jumpTableCtx: JumpTableContext | null = null;

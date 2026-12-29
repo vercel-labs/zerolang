@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P2B2_WASM32 = [
   { id: "core-wasm/adler32", dir: "catalog/core/adler32@0.0.0/wasm32", hex: "src/wasm32/adler32.hex", target: "wasm32-core", minCases: 10 },
@@ -34,7 +35,7 @@ test("Parity Wave P2b-2: all 11 wasm32 core hash/parse/fmt/sort bundles validate
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", b.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -44,7 +45,7 @@ test("Parity Wave P2b-2: all 11 wasm32 core hash/parse/fmt/sort bundles validate
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|x0|x1|x2)\b/, `${b.id} intent.md has native reg`);
   }
 

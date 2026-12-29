@@ -420,7 +420,7 @@ test("whole-routine soundness (x86-64): assume + join + widen + contracts match 
 
   // 2. `widen` (bounded walking-pointer loop: catalog `core/strlen`!):
   const strlenBytes = mustParseHex(readFileSync(join(ROOT, "catalog/core/strlen@0.0.0/x86_64/code.hex"), "utf8"));
-  const strlenJson = parseJson(readFileSync(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), "utf8"));
+  const strlenJson = parseJson(JSON.stringify(readCatalogContract(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"))));
   assert.equal(strlenJson.ok, true);
   const strlenContract = validateContract(strlenJson.value);
   assert.equal(strlenContract.ok, true);

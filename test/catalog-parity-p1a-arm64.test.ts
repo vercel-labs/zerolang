@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
@@ -39,7 +40,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     const fmt = runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt --check: ${fmt.stdout}${fmt.stderr}`);
 
@@ -51,7 +52,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
     assert.equal(parsed.ok, true);
     if (parsed.ok) assert.equal(parsed.bytes.length, b.bytes);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(
       intentText,
       /\b(rdi|rsi|rdx|rcx|rax|edi|esi)\b/,
@@ -84,7 +85,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles prove functionally un
       "--profile",
       "zerolang-leaf-arm64-v1",
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--contract",
       b.dir,
       "--spec",

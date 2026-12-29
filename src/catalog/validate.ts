@@ -6,7 +6,7 @@
  * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -673,6 +673,91 @@ function validateV3ArchBundleDir(
 
   if (contract !== null && contract.rodata !== null && !hasRodataInManifest) {
     issues.push({ path: "files." + rodataRel, message: `contract declares rodata, but manifest does not list ${rodataRel}` });
+  }
+
+  // Fail closed on any unsealed file, symlink, or unexpected directory inside `<bundleRoot>/<archKey>/`
+  // so an unsealed arch-local override (e.g. `<arch>/spec.json` or `<arch>/tests/public.json`)
+  // can never exist alongside a valid v3 manifest.
+  const sealedPathSet = new Set<string>();
+  const sealedDirPrefixes = new Set<string>();
+  for (let i = 0; i < manifest.files.length; i++) {
+    const p = manifest.files[i]!.path;
+    sealedPathSet.add(p);
+    let slashIdx = p.indexOf("/");
+    while (slashIdx > 0) {
+      sealedDirPrefixes.add(p.slice(0, slashIdx));
+      slashIdx = p.indexOf("/", slashIdx + 1);
+    }
+  }
+  const archDirAbs = join(bundleRoot, archKey);
+  const archDirErr = checkTrustedIntermediateDir(archDirAbs);
+  if (archDirErr !== null) {
+    issues.push({ path: "files." + archKey, message: archDirErr });
+  } else {
+    const MAX_ARCH_SCAN_ENTRIES = 4096;
+    let scannedEntries = 0;
+    const stack: { abs: string; rel: string }[] = [{ abs: archDirAbs, rel: archKey }];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      let names: string[];
+      try {
+        names = readdirSync(cur.abs).sort();
+      } catch (err) {
+        issues.push({ path: "files." + cur.rel, message: (err as Error).message });
+        continue;
+      }
+      for (let ni = 0; ni < names.length; ni++) {
+        scannedEntries += 1;
+        if (scannedEntries > MAX_ARCH_SCAN_ENTRIES) {
+          issues.push({
+            path: "files." + cur.rel,
+            message: `arch directory exceeds maximum entry limit (${String(MAX_ARCH_SCAN_ENTRIES)})`,
+          });
+          stack.length = 0;
+          break;
+        }
+        const childName = names[ni]!;
+        const childAbs = join(cur.abs, childName);
+        const childRel = `${cur.rel}/${childName}`;
+        let cst: ReturnType<typeof lstatSync>;
+        try {
+          cst = lstatSync(childAbs);
+        } catch (err) {
+          issues.push({ path: "files." + childRel, message: (err as Error).message });
+          continue;
+        }
+        if (cst.isSymbolicLink()) {
+          issues.push({ path: "files." + childRel, message: "symlinks are not allowed inside a catalog bundle" });
+          continue;
+        }
+        if (cst.isDirectory()) {
+          if (!sealedDirPrefixes.has(childRel)) {
+            issues.push({
+              path: "files." + childRel,
+              message: `unsealed directory '${childRel}' inside catalog bundle arch directory is forbidden`,
+            });
+            continue;
+          }
+          const dirTrust = checkTrustedIntermediateDir(childAbs);
+          if (dirTrust !== null) {
+            issues.push({ path: "files." + childRel, message: dirTrust });
+            continue;
+          }
+          stack.push({ abs: childAbs, rel: childRel });
+          continue;
+        }
+        if (!cst.isFile()) {
+          issues.push({ path: "files." + childRel, message: "bundle entry must be a regular file" });
+          continue;
+        }
+        if (!sealedPathSet.has(childRel)) {
+          issues.push({
+            path: "files." + childRel,
+            message: `unsealed file '${childRel}' inside catalog bundle arch directory is forbidden`,
+          });
+        }
+      }
+    }
   }
 
   const expectedBundleDigest = computeV3BundleDigest(manifest.kind, contractRaw, depsRaw, manifest.files);

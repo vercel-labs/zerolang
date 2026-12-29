@@ -144,7 +144,7 @@ test("PR 3: tampering x86_64/code.bin fails closed with catalog-digest-mismatch"
   try {
     const copy = join(dir, "write_png_stored@0.0.0");
     copyCatalogBundle(bundleAbs("catalog/img/write_png_stored@0.0.0/x86_64"), copy);
-    const hexPath = join(copy, "code.hex");
+    const hexPath = join(copy, "x86_64/code.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const res = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(res.status, 1);

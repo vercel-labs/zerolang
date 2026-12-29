@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildProveDag, executeProveAllDag, type ProveAllTargetSpec } from "../../src/experimental/prove/prove-all.ts";
+import { resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
 import { ROOT, runCli } from "../harness.ts";
 
 test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with solver not_applicable verified by verify-receipt", () => {
@@ -45,13 +46,13 @@ test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with
 
     // Negative: mutating 1 byte of the hex file fails verify-receipt closed.
     const mutatedHex = join(tmpDir, "mutated.hex");
-    const origHex = readFileSync(join(ROOT, routine, "src", "x86_64", "ct_is_zero.hex"), "utf8");
+    const origHex = readFileSync(join(ROOT, routine, "code.hex"), "utf8");
     writeFileSync(mutatedHex, origHex + "\n90 ; extra nop\n", "utf8");
     const badVerify = runCli([
       "--experimental=prove", "verify-receipt",
       "--receipt", recPath,
       "--hex", mutatedHex,
-      "--spec", join(routine, "spec.json"),
+      "--spec", resolveBundleFileOnDisk(join(ROOT, routine), "spec.json")!.path,
       "--contract", routine,
       "--hints", join(routine, "proof.json"),
     ]);

@@ -30,6 +30,7 @@ import {
   runLeanBvDecideCheck,
 } from "../../src/experimental/prove/index.ts";
 import { parseHexInput } from "../../src/verify/parse-hex.ts";
+import { readCatalogContract } from "../harness.ts";
 
 const ROOT = resolve(".");
 const FIXTURES = join(ROOT, "test/experimental/fixtures/prove");
@@ -40,7 +41,7 @@ function loadFixtureVcs(
   hintsRel: string,
   contractRel: string | null,
 ) {
-  const contractRaw = contractRel !== null ? readFileSync(join(ROOT, contractRel), "utf8") : null;
+  const contractRaw = contractRel !== null ? JSON.stringify(readCatalogContract(join(ROOT, contractRel))) : null;
   const sp = parseAndValidateSpec(readFileSync(join(ROOT, specRel), "utf8"), contractRaw);
   if (sp.ok === false) assert.fail(sp.message);
   const hi = parseProofHints(readFileSync(join(ROOT, hintsRel), "utf8"), sp.spec);

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli, copyCatalogBundle, readCatalogContract } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P2A2_ARM64 = [
   { id: "core-arm64/adler32", dir: "catalog/core/adler32@0.0.0/arm64", hex: "src/aarch64/adler32.hex", minCases: 10 },
@@ -34,13 +35,13 @@ test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate,
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|edx|ecx|eax|sil|dil|dl)\b/, `${b.id} intent.md has x86-64 reg`);
     const sizeMatch = /Code size:\s*(\d+)\s*bytes/.exec(intentText);
     if (sizeMatch) {
@@ -53,7 +54,7 @@ test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate,
   try {
     const copy = join(tmp, "crc32_arm64");
     copyCatalogBundle(join(ROOT, "catalog/core/crc32@0.0.0/arm64"), copy);
-    writeFileSync(join(copy, "code.hex"), readFileSync(join(copy, "code.hex"), "utf8") + "\n; tamper\n", "utf8");
+    writeFileSync(join(copy, "src/aarch64/crc32.hex"), readFileSync(join(copy, "src/aarch64/crc32.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
     assert.equal((JSON.parse(bad.stdout) as { code: string }).code, "catalog-digest-mismatch");

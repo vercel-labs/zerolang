@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, readCatalogContract, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -470,7 +470,7 @@ test("CLI `catalog validate --dir` accepts a valid bundle with and without rodat
     assert.equal(report.code, "valid");
     assert.equal(report.id, "render/q16_mul");
     assert.equal(report.codeBytes, 15);
-    assert.equal(report.checkedFiles, withRodata ? 4 : 3);
+    assert.equal(report.checkedFiles, withRodata ? 7 : 6);
   }
 });
 
@@ -581,7 +581,7 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
   assert.equal(report.code, "verified");
 
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-bad-hex-contract-"));
-  const badContract = JSON.parse(readFileSync(contractFile, "utf8")) as Record<string, unknown>;
+  const badContract = readCatalogContract<Record<string, unknown>>(dir);
   badContract["code_bytes"] = 1;
   badContract["code_sha256"] = sha256Buffer(Buffer.from([0x0f]));
   const badContractPath = join(tmp, "contract.json");
@@ -860,7 +860,7 @@ test("catalog verifier does not prune fallthrough on zero-displacement condition
 
 test("legacy catalog bundles carrying x86_64/code.bin pass if byte-identical to code.hex and fail closed on mismatch", () => {
   const dir = createTempBundle();
-  const decoded = readHexFile(join(dir, "code.hex"));
+  const decoded = readHexFile(join(dir, "x86_64", "code.hex"));
 
   // 1. Legacy bundle with matching x86_64/code.bin on disk AND in manifest validates cleanly.
   writeFileSync(join(dir, "x86_64", "code.bin"), decoded);
@@ -903,7 +903,7 @@ test("unmanifested on-disk x86_64/rodata.bin must match x86_64/rodata.hex or fai
   const dir = mkdtempSync(join(tmpdir(), "zerolang-rodata-bin-"));
   try {
     copyCatalogBundle(join(ROOT, "catalog/img/linear_to_srgb@0.0.0/x86_64"), dir);
-    const decoded = readHexFile(join(dir, "rodata.hex"));
+    const decoded = readHexFile(join(dir, "x86_64", "rodata.hex"));
 
     // Matching unmanifested rodata.bin passes.
     writeFileSync(join(dir, "x86_64", "rodata.bin"), decoded);
