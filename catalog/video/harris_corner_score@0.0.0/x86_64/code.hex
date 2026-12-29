@@ -1,0 +1,66 @@
+0000: 45 31 c0              ; xor r8d, r8d (Sxx)
+0003: 45 31 c9              ; xor r9d, r9d (Syy)
+0006: 45 31 d2              ; xor r10d, r10d (Sxy)
+0009: 45 31 db              ; xor r11d, r11d (row = 0)
+000c: 49 83 fb 03           ; loop: cmp r11, 3
+0010: 0f 83 ab 00 00 00     ; jae done
+0016: 0f b6 47 07           ; movzx eax, byte [rdi+7]
+001a: 0f b6 4f 05           ; movzx ecx, byte [rdi+5]
+001e: 29 c8                 ; sub eax, ecx (Ix)
+0020: 48 63 c0              ; movsxd rax, eax
+0023: 0f b6 57 0b           ; movzx edx, byte [rdi+11]
+0027: 0f b6 4f 01           ; movzx ecx, byte [rdi+1]
+002b: 29 ca                 ; sub edx, ecx (Iy)
+002d: 48 63 d2              ; movsxd rdx, edx
+0030: 48 89 c1              ; mov rcx, rax
+0033: 48 0f af c8           ; imul rcx, rax
+0037: 49 01 c8              ; add r8, rcx
+003a: 48 89 d1              ; mov rcx, rdx
+003d: 48 0f af ca           ; imul rcx, rdx
+0041: 49 01 c9              ; add r9, rcx
+0044: 48 0f af c2           ; imul rax, rdx
+0048: 49 01 c2              ; add r10, rax
+004b: 0f b6 47 08           ; movzx eax, byte [rdi+8]
+004f: 0f b6 4f 06           ; movzx ecx, byte [rdi+6]
+0053: 29 c8                 ; sub eax, ecx
+0055: 48 63 c0              ; movsxd rax, eax
+0058: 0f b6 57 0c           ; movzx edx, byte [rdi+12]
+005c: 0f b6 4f 02           ; movzx ecx, byte [rdi+2]
+0060: 29 ca                 ; sub edx, ecx
+0062: 48 63 d2              ; movsxd rdx, edx
+0065: 48 89 c1              ; mov rcx, rax
+0068: 48 0f af c8           ; imul rcx, rax
+006c: 49 01 c8              ; add r8, rcx
+006f: 48 89 d1              ; mov rcx, rdx
+0072: 48 0f af ca           ; imul rcx, rdx
+0076: 49 01 c9              ; add r9, rcx
+0079: 48 0f af c2           ; imul rax, rdx
+007d: 49 01 c2              ; add r10, rax
+0080: 0f b6 47 09           ; movzx eax, byte [rdi+9]
+0084: 0f b6 4f 07           ; movzx ecx, byte [rdi+7]
+0088: 29 c8                 ; sub eax, ecx
+008a: 48 63 c0              ; movsxd rax, eax
+008d: 0f b6 57 0d           ; movzx edx, byte [rdi+13]
+0091: 0f b6 4f 03           ; movzx ecx, byte [rdi+3]
+0095: 29 ca                 ; sub edx, ecx
+0097: 48 63 d2              ; movsxd rdx, edx
+009a: 48 89 c1              ; mov rcx, rax
+009d: 48 0f af c8           ; imul rcx, rax
+00a1: 49 01 c8              ; add r8, rcx
+00a4: 48 89 d1              ; mov rcx, rdx
+00a7: 48 0f af ca           ; imul rcx, rdx
+00ab: 49 01 c9              ; add r9, rcx
+00ae: 48 0f af c2           ; imul rax, rdx
+00b2: 49 01 c2              ; add r10, rax
+00b5: 48 83 c7 05           ; add rdi, 5
+00b9: 49 ff c3              ; inc r11
+00bc: e9 4b ff ff ff        ; jmp loop
+00c1: 4c 89 c0              ; done: mov rax, r8
+00c4: 49 0f af c1           ; imul rax, r9
+00c8: 4d 0f af d2           ; imul r10, r10
+00cc: 4c 29 d0              ; sub rax, r10
+00cf: 48 6b c0 19           ; imul rax, rax, 25
+00d3: 4d 01 c8              ; add r8, r9
+00d6: 4d 0f af c0           ; imul r8, r8
+00da: 4c 29 c0              ; sub rax, r8
+00dd: c3                    ; ret

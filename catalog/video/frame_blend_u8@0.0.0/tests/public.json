@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "halfway_t128",
+      "buffers": { "dst": "00000000", "frame_a": "0064c8ff", "frame_b": "c8c86400" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "frame_a": { "buffer": "frame_a", "offset": 0, "len": 4 },
+        "frame_b": { "buffer": "frame_b", "offset": 0, "len": 4 },
+        "nbytes": 4, "weight_q8": 128
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "64969680" }
+    },
+    {
+      "name": "quarter_t64",
+      "buffers": { "dst": "00000000", "frame_a": "0064c8ff", "frame_b": "c8c86400" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "frame_a": { "buffer": "frame_a", "offset": 0, "len": 4 },
+        "frame_b": { "buffer": "frame_b", "offset": 0, "len": 4 },
+        "nbytes": 4, "weight_q8": 64
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "327dafbf" }
+    },
+    {
+      "name": "endpoints_t0_and_t256",
+      "buffers": { "dst": "00000000", "frame_a": "11223344", "frame_b": "aabbccdd" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "frame_a": { "buffer": "frame_a", "offset": 0, "len": 4 },
+        "frame_b": { "buffer": "frame_b", "offset": 0, "len": 4 },
+        "nbytes": 4, "weight_q8": 256
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "aabbccdd" }
+    },
+    {
+      "name": "invalid_weight_257",
+      "buffers": { "dst": "00", "frame_a": "10", "frame_b": "20" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 1 },
+        "frame_a": { "buffer": "frame_a", "offset": 0, "len": 1 },
+        "frame_b": { "buffer": "frame_b", "offset": 0, "len": 1 },
+        "nbytes": 1, "weight_q8": 257
+      },
+      "returns": { "rc": -1 }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bt601_six_pixels",
+      "mem_writes": [{ "offset": 64, "hex": "000000ffffffff000000ff000000ff808080" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:6", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "108080eb8080515af091362229f06e7e8080" }]
+    },
+    {
+      "name": "bt709_six_pixels",
+      "mem_writes": [{ "offset": 64, "hex": "000000ffffffff000000ff000000ff808080" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:6", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "108080eb80803f66f0ad2a1a20f0767e8080" }]
+    },
+    {
+      "name": "bt2020_six_pixels",
+      "mem_writes": [{ "offset": 64, "hex": "000000ffffffff000000ff000000ff808080" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:6", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "108080eb80804a61f0a42f191df0777e8080" }]
+    },
+    {
+      "name": "invalid_std_3",
+      "mem_writes": [{ "offset": 64, "hex": "000000" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:3"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:0", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}
