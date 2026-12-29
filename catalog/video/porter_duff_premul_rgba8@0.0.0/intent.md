@@ -1,0 +1,3 @@
+# porter_duff_premul_rgba8@0.0.0
+
+Composite `npixels` (`0..1024`) premultiplied RGBA8 pixels from `src[0..4*npixels)` into premultiplied RGBA8 `dst[0..4*npixels)` in place using exact integer Porter-Duff arithmetic: `out_c = clamp8(round((Fs * src_c + Fd * dst_c) / 255))` via exact `((x + 128) + ((x + 128) >> 8)) >> 8` after clamping `x <= 65025`. Parameter `op` selects the Porter-Duff mode: `0`=Clear, `1`=Src, `2`=Dst, `3`=SrcOver, `4`=DstOver, `5`=SrcIn, `6`=DstIn, `7`=SrcOut, `8`=DstOut, `9`=SrcAtop, `10`=DstAtop, `11`=Xor, `12`=Plus (returns `-1` if `op > 12`). Disjoint buffers. Returns `0` on success.

@@ -1,0 +1,3 @@
+# chroma_key_spill_rgba8@0.0.0
+
+Apply green-screen (`key_chan == 0`) or blue-screen (`key_chan == 1`) chroma keying and spill suppression in place on `npixels` (`0..1024`) packed RGBA8 pixels in `buf[0..4*npixels)`. Parameter `low_high = (high << 8) | low` packs thresholds in `[0, 255]` (`high > low`, else returns `-1`; returns `-1` if `key_chan > 1`). For each pixel computes `mx = max(other1, other2)` and `diff = key - mx`: maps `diff <= low` to `matte = 255`, `diff >= high` to `matte = 0`, and linearly interpolates `((high - diff) * 255 + ((high - low) >> 1)) / (high - low)` in between. Suppresses color spill by clamping `key <= mx`, and multiplies alpha by `matte / 255` (exact rounded `/255`). Returns `0`.

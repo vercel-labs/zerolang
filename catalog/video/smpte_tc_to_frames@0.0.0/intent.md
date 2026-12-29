@@ -1,0 +1,3 @@
+# smpte_tc_to_frames@0.0.0
+
+Convert a packed SMPTE ST 12-1 timecode `packed_tc = (hh << 24) | (mm << 16) | (ss << 8) | ff` with nominal frame rate `fps` in `{24, 25, 30, 48, 50, 60}` and `drop_frame` in `{0, 1}` into an absolute 64-bit frame number. Validates `hh < 24`, `mm < 60`, `ss < 60`, and `ff < fps`. When `drop_frame == 1`, requires `fps` in `{30, 60}` (`drop = 2` for 29.97/30 fps, `drop = 4` for 59.94/60 fps), rejects skipped drop-frame numbers (`ss == 0 && ff < drop && mm % 10 != 0`), and subtracts `drop * (total_minutes - total_minutes / 10)`. Returns frame count `>= 0` on success or `-1` on invalid input. Pure straight-line routine.

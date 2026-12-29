@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bright_corner_wrapping_arc",
+      "buffers": { "patch": "3232c8c8c8323232c8323232c832c83232323232c8c83232323232c8323232323232323232323232323232323232323232" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 49 }, "threshold": 30 },
+      "returns": { "kind": 1 }
+    },
+    {
+      "name": "dark_corner_arc",
+      "buffers": { "patch": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c828c8c8c8c8c8c82828c8c8c8c8c828c828c8c8c828c8c8c8282828c8c8" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 49 }, "threshold": 30 },
+      "returns": { "kind": 2 }
+    },
+    {
+      "name": "only_8_bright_not_corner",
+      "buffers": { "patch": "323232c8c832323232323232c832323232323232c8323232323232c8323232323232c83232323232c83232323232c83232" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 49 }, "threshold": 30 },
+      "returns": { "kind": 0 }
+    },
+    {
+      "name": "high_threshold_rejects",
+      "buffers": { "patch": "3232c8c8c8323232c8323232c832c83232323232c8c83232323232c8323232323232323232323232323232323232323232" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 49 }, "threshold": 200 },
+      "returns": { "kind": 0 }
+    }
+  ]
+}

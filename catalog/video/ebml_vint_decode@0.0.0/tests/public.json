@@ -1,0 +1,84 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "elem_id_ebml_4bytes",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "1a45dfa39f"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "strip_marker": 0
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out": "a3df451a000000000400000000000000"
+      }
+    },
+    {
+      "name": "data_size_1byte_31",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "9f"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 1 },
+        "len": 1,
+        "strip_marker": 1
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out": "1f000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "data_size_2bytes_500",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "41f4"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 2 },
+        "len": 2,
+        "strip_marker": 1
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out": "f4010000000000000200000000000000"
+      }
+    },
+    {
+      "name": "invalid_zero_lead",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "00112233"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "len": 4,
+        "strip_marker": 1
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "truncated_vint",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "1a45df"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 3 },
+        "len": 3,
+        "strip_marker": 0
+      },
+      "returns": { "rc": -1 }
+    }
+  ]
+}

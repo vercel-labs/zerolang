@@ -1,0 +1,70 @@
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 08                                                                                     ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                   ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                     ; function section
+0014: 01 00                                                                                     ; 1 func: type 0
+0016: 05 04                                                                                     ; memory section
+0018: 01 01 01 01                                                                               ; 1 mem: min=1 max=1
+001c: 07 1d                                                                                     ; export section
+001e: 02                                                                                        ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+0028: 10 79 34 6d 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00                                  ; export "y4m_header_parse" func 0
+003b: 0a bb 04                                                                                  ; code section
+003e: 01                                                                                        ; 1 body
+003f: b8 04                                                                                     ; body size
+0041: 01 09 7f                                                                                  ; locals: 3=pos, 4=st, 5=w, 6=h, 7=fnum, 8=fden, 9=chroma, 10=ch, 11=d
+0044: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                                                    ; if out >u 32768 return -1
+0051: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                                                    ; if src >u 32768 return -1
+005e: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                                       ; if len >u 4096 return -1
+006a: 20 02 41 0b 49 04 40 41 7f 0f 0b                                                          ; if len <u 11 return -1
+0075: 20 01 28 00 00 41 d9 aa d9 a2 03 47 04 40 41 7f 0f 0b                                     ; if src[0..4) != "YUV4" return -1
+0087: 20 01 28 00 04 41 cd a0 95 ba 04 47 04 40 41 7f 0f 0b                                     ; if src[4..8) != "MPEG" return -1
+0099: 20 01 2f 00 08 41 b2 c0 00 47 04 40 41 7f 0f 0b                                           ; if src[8..10) != "2 " return -1
+00a9: 41 0a 21 03 41 a4 03 21 09                                                                ; pos = 10; chroma = 420
+00b2: 02 40 03 40                                                                               ; block $done; loop $scan
+00b6: 20 03 20 02 4f 0d 01                                                                      ; if pos >=u len br $done
+00bd: 20 03 41 80 20 4f 0d 01                                                                   ; if pos >=u 4096 br $done
+00c5: 20 01 20 03 6a 2d 00 00 22 0a                                                             ; ch = src[pos]
+00cf: 41 0a 46 04 40                                                                            ; if ch == '\n'
+00d4: 20 04 41 03 46 04 40 41 7f 0f 0b                                                          ; if st == 3 return -1
+00df: 20 05 45 04 40 41 7f 0f 0b                                                                ; if w == 0 return -1
+00e8: 20 06 45 04 40 41 7f 0f 0b                                                                ; if h == 0 return -1
+00f1: 20 00 20 05 36 00 00                                                                      ; out[0] = w
+00f8: 20 00 20 06 36 00 04                                                                      ; out[4] = h
+00ff: 20 00 20 07 36 00 08                                                                      ; out[8] = fnum
+0106: 20 00 20 08 36 00 0c                                                                      ; out[12] = fden
+010d: 20 00 20 03 41 01 6a 36 00 10                                                             ; out[16] = pos + 1
+0117: 20 00 20 09 36 00 14                                                                      ; out[20] = chroma
+011e: 41 00 0f                                                                                  ; return 0
+0121: 0b                                                                                        ; end if
+0122: 20 0a 41 20 46 04 40                                                                      ; if ch == ' '
+0129: 20 04 41 03 46 04 40 41 7f 0f 0b                                                          ; if st == 3 return -1
+0134: 41 00 21 04                                                                               ; st = 0
+0138: 05                                                                                        ; else
+0139: 20 04 45 04 40                                                                            ; if st == 0
+013e: 20 0a 41 d7 00 46 04 40 41 00 21 05 41 01 21 04                                           ; if ch=='W' {w=0;st=1}
+014e: 05 20 0a 41 c8 00 46 04 40 41 00 21 06 41 02 21 04                                        ; else if ch=='H' {h=0;st=2}
+015f: 05 20 0a 41 c6 00 46 04 40 41 00 21 07 41 00 21 08 41 03 21 04                            ; else if ch=='F' {fnum=0;fden=0;st=3}
+0174: 05 20 0a 41 c3 00 46 04 40 41 00 21 09 41 05 21 04                                        ; else if ch=='C' {chroma=0;st=5}
+0185: 05 41 07 21 04 0b 0b 0b 0b                                                                ; else {st=7}
+018e: 05                                                                                        ; else (st != 0)
+018f: 20 04 41 07 47 04 40                                                                      ; if st != 7
+0196: 20 04 41 03 46 20 0a 41 3a 46 71 04 40                                                    ; if st == 3 && ch == ':'
+01a3: 41 04 21 04                                                                               ; st = 4
+01a7: 05                                                                                        ; else
+01a8: 20 0a 41 30 6b 22 0b 41 09 4d 04 40                                                       ; d = ch - '0'; if d <=u 9
+01b4: 20 04 41 01 46 04 40 20 05 41 0a 6c 20 0b 6a 22 05 41 ff ff 03 4b 04 40 41 7f 0f 0b       ; W
+01d0: 05 20 04 41 02 46 04 40 20 06 41 0a 6c 20 0b 6a 22 06 41 ff ff 03 4b 04 40 41 7f 0f 0b    ; H
+01ed: 05 20 04 41 03 46 04 40 20 07 41 0a 6c 20 0b 6a 22 07 41 80 ad e2 04 4b 04 40 41 7f 0f 0b ; F num
+020b: 05 20 04 41 04 46 04 40 20 08 41 0a 6c 20 0b 6a 22 08 41 80 ad e2 04 4b 04 40 41 7f 0f 0b ; F den
+0229: 05 20 09 41 0a 6c 20 0b 6a 22 09 41 ff ff 03 4b 04 40 41 7f 0f 0b 0b 0b 0b 0b             ; C
+0243: 05                                                                                        ; else (not digit)
+0244: 20 04 41 05 47 04 40 41 7f 0f 0b                                                          ; if st != 5 return -1
+024f: 20 09 45 20 0a 41 ed 00 46 71 04 40 41 90 03 21 09 0b                                     ; if chroma == 0 && ch == 'm' chroma = 400
+0261: 41 07 21 04                                                                               ; st = 7
+0265: 0b 0b 0b 0b 0b                                                                            ; end ifs
+026a: 20 03 41 01 6a 21 03                                                                      ; pos += 1
+0271: 0c 00 0b 0b                                                                               ; br 0; end loop; end block
+0275: 41 7f 0f                                                                                  ; return -1
+0278: 0b                                                                                        ; end

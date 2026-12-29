@@ -165,8 +165,8 @@ test(
 
     // Differential check: utf8/validate vs TextDecoder and utf8/decode_one vs refUtf8DecodeOne
     // across tricky RFC 3629 boundary vectors.
-    const valHex = codeHexRaw("catalog/utf8/validate@0.0.0/x86_64", "src/x86_64/validate.hex");
-    const decHex = codeHexRaw("catalog/utf8/decode_one@0.0.0/x86_64", "src/x86_64/decode_one.hex");
+    const valHex = codeHexRaw("catalog/utf8/validate@0.0.0/x86_64", "code.hex");
+    const decHex = codeHexRaw("catalog/utf8/decode_one@0.0.0/x86_64", "code.hex");
     const edgeVectors = [
       "00", "7f", "80", "bf", "c080", "c1bf", "c280", "dfbf",
       "e08080", "e09fbf", "e0a080", "ed9fbf", "eda080", "edbfbf", "ee8080", "efbfbf",
