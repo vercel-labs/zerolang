@@ -380,7 +380,7 @@ Passing both, or neither, exits 2. A bundle that fails a check exits 1 with `ok`
 then compare the result with checking the contract alone:
 
 ```sh
-$ zero catalog validate --dir catalog/core/find_byte@0.0.0
+$ zero catalog validate --dir catalog/core/find_byte@0.0.0/x86_64
 ```
 
 ```json
@@ -400,7 +400,7 @@ $ zero catalog validate --dir catalog/core/find_byte@0.0.0
 ```
 
 ```sh
-$ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
+$ zero catalog validate --contract catalog/core/find_byte@0.0.0/x86_64
 ```
 
 ```json
@@ -460,7 +460,7 @@ one of ten cases on a host with `guest-exec`. Without the helper, `cases.execute
 `cases.skipped` is ten, and `cases.host` is `guest-exec-missing`.
 
 ```sh
-$ zero catalog verify --dir catalog/core/strlen@0.0.0
+$ zero catalog verify --dir catalog/core/strlen@0.0.0/x86_64
 ```
 
 ```json
@@ -523,7 +523,7 @@ For a project named `app` with an empty 128-byte range named `memchr`, pin the r
 finds the first matching byte:
 
 ```sh
-zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memchr --no-compact
+zero catalog place --project app --bundle catalog/core/memchr@0.0.0/x86_64 --range memchr --no-compact
 ```
 
 ```json title="Selected fields"

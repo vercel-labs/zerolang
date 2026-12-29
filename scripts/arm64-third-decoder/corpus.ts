@@ -32,7 +32,11 @@ function walkHexFiles(dir: string, out: string[]): void {
     }
     if (st.isDirectory()) {
       walkHexFiles(full, out);
-    } else if (name.endsWith(".hex") && full.indexOf("/aarch64/") >= 0) {
+    } else if (
+      name.endsWith(".hex") &&
+      !name.endsWith("rodata.hex") &&
+      (full.indexOf("/arm64/") >= 0 || full.indexOf("/aarch64/") >= 0)
+    ) {
       out.push(full);
     }
   }

@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  ARM64_SCALAR_LEAF_V1_FRAGMENT,
+  ARM64_SCALAR_LEAF_V1_ID,
+  classifyArm64ScalarLeafFragment,
   classifyX64ScalarLeafFragment,
+  measureArm64CatalogFragmentCoverage,
   measureX64CatalogFragmentCoverage,
   X64_SCALAR_LEAF_V1_FRAGMENT,
   X64_SCALAR_LEAF_V1_ID,
@@ -74,4 +78,71 @@ test("measureX64CatalogFragmentCoverage reports exact executable-byte coverage o
   assert.ok(report.admittedExecBytes > 0 && report.admittedExecBytes <= report.totalExecBytes);
   assert.ok(report.admittedBytePct > 0 && report.admittedBytePct <= 100);
   assert.ok(report.admittedBundleIds.includes("codec/hex_nibble@0.0.0"));
+});
+
+test("classifyArm64ScalarLeafFragment admits pure-scalar AArch64 catalog routines and fails closed on memory, NEON/FP, syscall, x30/sp/x18 writes, non-x30 ret, and unclosed CFG", () => {
+  // Positive: `add x0, x0, x1; ret` (`00 00 01 8b c0 03 5f d6`)
+  const pos = classifyArm64ScalarLeafFragment([0x00, 0x00, 0x01, 0x8b, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(pos.admitted, true, pos.admitted ? "" : pos.reason);
+  if (pos.admitted) {
+    assert.equal(pos.fragmentId, ARM64_SCALAR_LEAF_V1_ID);
+    assert.equal(pos.theoryDigest, ARM64_SCALAR_LEAF_V1_FRAGMENT.theoryDigest);
+    assert.equal(pos.insnCount, 2);
+    assert.equal(pos.execBytes, 8);
+  }
+
+  // Negative 1: empty & unaligned streams
+  assert.equal(classifyArm64ScalarLeafFragment([]).admitted, false);
+  const unaligned = classifyArm64ScalarLeafFragment([0xc0, 0x03, 0x5f]);
+  assert.equal(unaligned.admitted, false);
+  if (!unaligned.admitted) assert.equal(unaligned.code, "fragment-unaligned-arm64");
+
+  // Negative 2: syscall (`svc #0; ret`)
+  const rSvc = classifyArm64ScalarLeafFragment([0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rSvc.admitted, false);
+  if (!rSvc.admitted) assert.equal(rSvc.code, "fragment-disallowed-opclass");
+
+  // Negative 3: NEON/FP (`fadd d0, d1, d2; ret`)
+  const rFp = classifyArm64ScalarLeafFragment([0x20, 0x28, 0x62, 0x1e, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rFp.admitted, false);
+  if (!rFp.admitted) assert.equal(rFp.code, "fragment-disallowed-opclass");
+
+  // Negative 4: memory load (`ldr x0, [x1]; ret`)
+  const rMem = classifyArm64ScalarLeafFragment([0x20, 0x00, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rMem.admitted, false);
+  if (!rMem.admitted) assert.equal(rMem.code, "fragment-memory-access-unsupported");
+
+  // Negative 5: call (`bl +4; ret`)
+  const rCall = classifyArm64ScalarLeafFragment([0x01, 0x00, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rCall.admitted, false);
+  if (!rCall.admitted) assert.equal(rCall.code, "fragment-disallowed-opclass");
+
+  // Negative 6: write to x30 (`mov x30, x0; ret`)
+  const rLr = classifyArm64ScalarLeafFragment([0xfe, 0x03, 0x00, 0xaa, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rLr.admitted, false);
+  if (!rLr.admitted) assert.equal(rLr.code, "fragment-forbidden-reg-write");
+
+  // Negative 7: non-x30 return (`ret x1`)
+  const rRetX1 = classifyArm64ScalarLeafFragment([0x20, 0x00, 0x5f, 0xd6]);
+  assert.equal(rRetX1.admitted, false);
+  if (!rRetX1.admitted) assert.equal(rRetX1.code, "fragment-disallowed-return");
+
+  // Negative 8: out-of-bounds branch (`b +64; ret`)
+  const rOob = classifyArm64ScalarLeafFragment([0x10, 0x00, 0x00, 0x14, 0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(rOob.admitted, false);
+  if (!rOob.admitted) assert.equal(rOob.code, "fragment-branch-out-of-bounds");
+
+  // Negative 9: unclosed CFG (fallthrough past end)
+  const rFall = classifyArm64ScalarLeafFragment([0x00, 0x00, 0x01, 0x8b]);
+  assert.equal(rFall.admitted, false);
+  if (!rFall.admitted) assert.equal(rFall.code, "fragment-unclosed-cfg");
+});
+
+test("measureArm64CatalogFragmentCoverage reports exact executable-byte coverage over AArch64 catalog/", () => {
+  const report = measureArm64CatalogFragmentCoverage(join(REPO_ROOT, "catalog"));
+  assert.equal(report.fragmentId, ARM64_SCALAR_LEAF_V1_ID);
+  assert.ok(report.totalBundles > 50, `expected > 50 AArch64 catalog bundles, got ${String(report.totalBundles)}`);
+  assert.ok(report.admittedBundles >= 1, "expected at least 1 pure-scalar AArch64 catalog bundle admitted");
+  assert.ok(report.admittedExecBytes > 0 && report.admittedExecBytes <= report.totalExecBytes);
+  assert.ok(report.admittedBytePct > 0 && report.admittedBytePct <= 100);
 });

@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { REG64, REG_XMM } from "../src/verify/isa-profile.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract } from "./harness.ts";
 
 type VerifyBundleReport = {
   ok: boolean;
@@ -215,38 +216,34 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
   let verified = 0;
   let refused = 0;
   let total = 0;
-  for (const dom of readdirSync(root).sort()) {
-    const dp = join(root, dom);
-    if (!statSync(dp).isDirectory()) continue;
-    for (const dir of readdirSync(dp).sort()) {
-      const key = `${dom}/${dir}`;
-      const full = join(dp, dir);
-      total += 1;
-      const contractJson = JSON.parse(readFileSync(join(full, "contract.json"), "utf8")) as {
-        wasm_features?: string[];
-      };
-      const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
-      if (expectedRefusal !== undefined) {
-        const report = verifyCatalogBundle(full);
-        assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
-        assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
-        refused += 1;
-      } else if (Array.isArray(contractJson.wasm_features) && contractJson.wasm_features.length > 0) {
-        const unauth = verifyCatalogBundle(full);
-        assert.equal(unauth.ok, false, `${key}: expected fail-closed wasm-feature-unauthorized without features`);
-        assert.equal(unauth.code, "wasm-feature-unauthorized", `${key}: ${unauth.code}: ${unauth.message}`);
-        const report = verifyCatalogBundle(full, true, {
-          tailCall: contractJson.wasm_features.includes("tail-call"),
-          relaxedSimd: contractJson.wasm_features.includes("relaxed-simd"),
-          wideArithmetic: contractJson.wasm_features.includes("wide-arithmetic"),
-        });
-        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
-        verified += 1;
-      } else {
-        const report = verifyCatalogBundle(full);
-        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
-        verified += 1;
-      }
+  for (const item of discoverCatalogBundleDirs(root)) {
+    const key = item.relDir;
+    const full = item.absDir;
+    total += 1;
+    const contractJson = readCatalogContract(full) as {
+      wasm_features?: string[];
+    };
+    const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
+    if (expectedRefusal !== undefined) {
+      const report = verifyCatalogBundle(full);
+      assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
+      assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
+      refused += 1;
+    } else if (Array.isArray(contractJson.wasm_features) && contractJson.wasm_features.length > 0) {
+      const unauth = verifyCatalogBundle(full);
+      assert.equal(unauth.ok, false, `${key}: expected fail-closed wasm-feature-unauthorized without features`);
+      assert.equal(unauth.code, "wasm-feature-unauthorized", `${key}: ${unauth.code}: ${unauth.message}`);
+      const report = verifyCatalogBundle(full, true, {
+        tailCall: contractJson.wasm_features.includes("tail-call"),
+        relaxedSimd: contractJson.wasm_features.includes("relaxed-simd"),
+        wideArithmetic: contractJson.wasm_features.includes("wide-arithmetic"),
+      });
+      assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+      verified += 1;
+    } else {
+      const report = verifyCatalogBundle(full);
+      assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+      verified += 1;
     }
   }
   // Every bundle in the corpus is accounted for: verified plus the audited refusals.
@@ -255,13 +252,13 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
   assert.ok(total > CATALOG_VERIFY_REFUSALS.size, `catalog corpus is only ${String(total)} bundles`);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
-  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);
+  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0/x86_64"), "--json"]);
   assert.equal(cliSelf.status, 0, cliSelf.stdout + cliSelf.stderr);
   const selfReport = JSON.parse(cliSelf.stdout) as VerifyBundleReport;
   assert.equal(selfReport.ok, true);
   assert.equal(selfReport.code, "verified");
 
-  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/write_all@0.0.0"), "--json"]);
+  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/write_all@0.0.0/x86_64"), "--json"]);
   assert.equal(cliSys.status, 0, cliSys.stdout + cliSys.stderr);
   const sysReport = JSON.parse(cliSys.stdout) as VerifyBundleReport;
   assert.equal(sysReport.ok, true);

@@ -1,15 +1,191 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "geom/bvh_build_sah",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "bvh_build_sah",
   "version": "0.0.1",
-  "files": {
-    "contract.json": "sha256:532651e6958acd625c4619a147aa356054d6584fc9568962dea53dec7614a8c1",
-    "intent.md": "sha256:3cbd75ef245c16df6b53243345ff24c571a947f3f5c2d30e5456312c608704ae",
-    "tests/public.json": "sha256:46449474939cba9e7b0827991e407dd0e0a1edbcbe2d029115856bd5296918eb",
-    "x86_64/code.hex": "sha256:c5a0362d1281538d0a31887680936e854df87df50f93e599fd9e52f4b1edc185",
-    "x86_64/convention.md": "sha256:a71bdb2b85105adc2a8594ec8fe632eda6323fdbc45c9965d69810d1abbfca47",
-    "x86_64/proof-card.md": "sha256:8c4e718500823c082c229146ebfd32738a02ddb7a538aa0aee59905c84def461"
-  },
-  "bundle_digest": "sha256:5020c7506180a36bcc371b37db93ac3ca4d79ac375640e0c0b77180f497e16b3",
-  "tests_digest": "sha256:522681be8179986fdd5bbe73aaeebb68dfbdbdc9657271396bffc25ca58612f3"
+  "arches": {
+    "x86_64": {
+      "id": "geom/bvh_build_sah",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/bvh_build_sah",
+        "version": "0.0.1",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d0fa2fc0802dce2e203b341de738b7878ee89cf1c137bfef068d86a19142c911",
+        "code_bytes": 1490,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "tris",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 48
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "rdx",
+              "name": "nodes_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "scratch",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 2048
+              },
+              "align": 16,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "n_nodes",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 131070
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rsi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rdi",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 144,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "stateful_arena",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rdi",
+              "rcx"
+            ],
+            [
+              "rdx",
+              "rcx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "rsi"
+            },
+            "b": {
+              "op": "const",
+              "value": 128
+            }
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3cbd75ef245c16df6b53243345ff24c571a947f3f5c2d30e5456312c608704ae",
+        "tests/public.json": "sha256:46449474939cba9e7b0827991e407dd0e0a1edbcbe2d029115856bd5296918eb",
+        "x86_64/code.hex": "sha256:c5a0362d1281538d0a31887680936e854df87df50f93e599fd9e52f4b1edc185"
+      },
+      "bundle_digest": "sha256:e81b4df8c85557e973c47b6fb4129653b1547c559c28cd3a9f07ddd069b38ce9",
+      "tests_digest": "sha256:522681be8179986fdd5bbe73aaeebb68dfbdbdc9657271396bffc25ca58612f3"
+    }
+  }
 }

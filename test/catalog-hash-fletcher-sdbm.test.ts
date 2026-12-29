@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const HASH_FLETCHER_SDBM_BUNDLES = [
   "hash/sdbm_64@0.0.0",
@@ -25,7 +26,7 @@ const HASH_FLETCHER_SDBM_BUNDLES = [
 
 test("all 10 Fletcher, SDBM, FNV-1 and Murmur3-32 hash bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of HASH_FLETCHER_SDBM_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 Fletcher, SDBM, FNV-1 and Murmur3-32 hash bundles validate, verify,
 });
 
 test("calling hash/fletcher16 enforces readable span and 0..65535 return range", () => {
-  const loaded = readBundle(join("catalog", "hash/fletcher16@0.0.0"));
+  const loaded = readBundle(join("catalog", "hash/fletcher16@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 5; call hash/fletcher16@0x401100; ret`

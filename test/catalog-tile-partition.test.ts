@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,10 +14,10 @@ import {
   i32Val,
   instantiateModule,
 } from "../src/wasm/interp/index.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
-const BUNDLE_DIR = join(ROOT, "catalog/wasm/tile_partition@0.0.0");
-const HEX_PATH = join(BUNDLE_DIR, "src/wasm32/tile_partition.hex");
+const BUNDLE_DIR = join(ROOT, "catalog/wasm/tile_partition@0.0.0/wasm32");
+const HEX_PATH = join(BUNDLE_DIR, "code.hex");
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function loadTilePartitionBytes(): Uint8Array {
@@ -81,7 +82,7 @@ test("wasm/tile_partition@0.0.0 validates, verifies statically, executes public 
     "--experimental=prove",
     "spec-check",
     "--spec",
-    join(BUNDLE_DIR, "spec.json"),
+    resolveBundleFileOnDisk(BUNDLE_DIR, "spec.json")!.path,
     "--json",
   ]);
   assert.equal(specCheck.status, 0, specCheck.stdout + specCheck.stderr);
@@ -90,7 +91,7 @@ test("wasm/tile_partition@0.0.0 validates, verifies statically, executes public 
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-tile-part-"));
   try {
     const copy = join(tmp, "tile_partition@0.0.0");
-    cpSync(BUNDLE_DIR, copy, { recursive: true });
+    copyCatalogBundle(BUNDLE_DIR, copy);
     const hPath = join(copy, "src/wasm32/tile_partition.hex");
     const mutated = readFileSync(hPath, "utf8").replace("41 00 0f 0b", "41 01 0f 0b");
     writeFileSync(hPath, mutated, "utf8");

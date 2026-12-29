@@ -4,8 +4,9 @@
  * static index edits while keeping full verification coverage across every
  * bundle in `catalog/`.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
+import { readCatalogContract } from "./harness.ts";
 
 export type DiscoveredCatalogBundle = {
   path: string;
@@ -17,37 +18,21 @@ export type DiscoveredCatalogBundle = {
   isWasm: boolean;
 };
 
-function walkCatalogDirs(absDir: string, relDir: string, out: string[]): void {
-  const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-  );
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const childAbs = join(absDir, entry.name);
-    const childRel = `${relDir}/${entry.name}`;
-    if (existsSync(join(childAbs, "manifest.json")) && existsSync(join(childAbs, "contract.json"))) {
-      out.push(childRel);
-    } else {
-      walkCatalogDirs(childAbs, childRel, out);
-    }
-  }
-}
-
 export function discoverCatalogBundles(root: string): {
   all: DiscoveredCatalogBundle[];
   native: DiscoveredCatalogBundle[];
   wasm: DiscoveredCatalogBundle[];
 } {
-  const relPaths: string[] = [];
-  walkCatalogDirs(join(root, "catalog"), "catalog", relPaths);
-  relPaths.sort();
+  const relPaths = discoverCatalogBundleDirs(join(root, "catalog"))
+    .map((b) => `catalog/${b.relDir}`)
+    .sort();
 
   const all: DiscoveredCatalogBundle[] = [];
   const native: DiscoveredCatalogBundle[] = [];
   const wasm: DiscoveredCatalogBundle[] = [];
 
   for (const rel of relPaths) {
-    const raw = JSON.parse(readFileSync(join(root, rel, "contract.json"), "utf8")) as {
+    const raw = readCatalogContract(join(root, rel)) as {
       schema?: string;
       id?: string;
       target?: string;

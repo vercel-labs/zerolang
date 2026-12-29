@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const RNG_MATH_BUNDLES = [
   "rng/splitmix64@0.0.0",
@@ -25,7 +26,7 @@ const RNG_MATH_BUNDLES = [
 
 test("all 10 rng/math bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of RNG_MATH_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 rng/math bundles validate, verify with live cases, and pass xplat-q
 });
 
 test("calling rng/splitmix64 enforces writable 8-byte aligned state (negative read-only or 4-byte state fails closed)", () => {
-  const loaded = readBundle(join("catalog", "rng/splitmix64@0.0.0"));
+  const loaded = readBundle(join("catalog", "rng/splitmix64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call rng/splitmix64@0x401100; ret` -> `e8 fb 00 00 00 c3`

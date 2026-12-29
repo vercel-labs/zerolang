@@ -1,0 +1,405 @@
+/**
+ * Per-architecture strong-specification executable-byte coverage census (`P4.1` / `A2-18`, `FB2-03`).
+ *
+ * Measures across all four target architectures (`x86_64`, `aarch64`, `wasm32`, `wasm64`):
+ *   - Total catalog bundles and executable bytes (`code.hex` / `src/<arch>/*.hex`).
+ *   - Bundles carrying a valid, non-vacuous `zerolang-spec-v1` specification (`ensures.length >= 1`,
+ *     rejecting empty or trivially constant-true `ensures`).
+ *   - Bundles carrying BOTH a non-vacuous `zerolang-spec-v1` specification AND an architecture-matching
+ *     `proof/<arch>/proof.json` (`zerolang-proof-hints-v1`).
+ *
+ * Honesty invariant (`FB2-03`):
+ *   `toPromotionArchCoverage` NEVER conflates `strong_spec_bytes` with `mechanized_certified_bytes`.
+ *   Unless explicit compiled HOL4/CakeML verified byte counts are passed in
+ *   `hol4VerifiedBytesByArch`, `mechanized_certified_bytes` is reported honestly as `0`.
+ *
+ * Plain erasable TypeScript for `scriptc --strict`.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../catalog/layout.ts";
+import type { ArchByteCoverage } from "./profile-promotion.ts";
+import { parseHexWithMap } from "./source-map.ts";
+
+export type CoverageArch = ArchByteCoverage["arch"];
+
+export const COVERAGE_ARCHES: readonly CoverageArch[] = ["x86_64", "aarch64", "wasm32", "wasm64"];
+
+export type StrongSpecArchSummary = {
+  readonly arch: CoverageArch;
+  readonly total_bundles: number;
+  readonly strong_spec_bundles: number;
+  readonly strong_spec_with_proof_bundles: number;
+  readonly vacuous_spec_bundles: number;
+  readonly total_exec_bytes: number;
+  readonly strong_spec_bytes: number;
+  readonly strong_spec_with_proof_bytes: number;
+  readonly strong_spec_byte_pct: number;
+  readonly strong_spec_with_proof_byte_pct: number;
+};
+
+export type StrongSpecCatalogReport = {
+  readonly schema: "zerolang-strong-spec-coverage-v1";
+  readonly per_arch: readonly StrongSpecArchSummary[];
+  readonly total_bundles: number;
+  readonly total_exec_bytes: number;
+  readonly strong_spec_bundles: number;
+  readonly strong_spec_bytes: number;
+  readonly strong_spec_with_proof_bundles: number;
+  readonly strong_spec_with_proof_bytes: number;
+  readonly report_sha256: string;
+};
+
+function canonicalExprKey(val: JsonValue | null): string {
+  if (val === null || val.kind === "null") return "null";
+  if (val.kind === "bool") return val.value ? "true" : "false";
+  if (val.kind === "num") return String(val.value);
+  if (val.kind === "str") return JSON.stringify(val.value);
+  if (val.kind === "arr") {
+    return "[" + val.items.map((item) => canonicalExprKey(item)).join(",") + "]";
+  }
+  const pairs: { readonly k: string; readonly v: JsonValue }[] = [];
+  for (let i = 0; i < val.keys.length; i++) {
+    pairs.push({ k: val.keys[i]!, v: val.values[i]! });
+  }
+  pairs.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+  return "{" + pairs.map((p) => `${JSON.stringify(p.k)}:${canonicalExprKey(p.v)}`).join(",") + "}";
+}
+
+function evalConstBool(val: JsonValue, depth: number = 0): boolean | null {
+  if (depth > 32) return null;
+  const obj = asObj(val);
+  if (obj === null) return null;
+  const op = asString(objGet(obj, "op"));
+  if (op === null) return null;
+  if (op === "lit") {
+    return asBool(objGet(obj, "v"));
+  }
+  if (op === "not") {
+    const inner = objGet(obj, "a") ?? objGet(obj, "x") ?? objGet(obj, "arg");
+    if (inner === null) return null;
+    const b = evalConstBool(inner, depth + 1);
+    return b === null ? null : !b;
+  }
+  if (op === "and") {
+    const args = asArr(objGet(obj, "args"));
+    if (args === null) {
+      const a = objGet(obj, "a");
+      const b = objGet(obj, "b");
+      if (a === null || b === null) return null;
+      const ba = evalConstBool(a, depth + 1);
+      const bb = evalConstBool(b, depth + 1);
+      if (ba === false || bb === false) return false;
+      if (ba === true && bb === true) return true;
+      return null;
+    }
+    let allTrue = true;
+    for (let i = 0; i < args.length; i++) {
+      const b = evalConstBool(args[i]!, depth + 1);
+      if (b === false) return false;
+      if (b !== true) allTrue = false;
+    }
+    return allTrue ? true : null;
+  }
+  if (op === "or") {
+    const args = asArr(objGet(obj, "args"));
+    if (args === null) {
+      const a = objGet(obj, "a");
+      const b = objGet(obj, "b");
+      if (a === null || b === null) return null;
+      const ba = evalConstBool(a, depth + 1);
+      const bb = evalConstBool(b, depth + 1);
+      if (ba === true || bb === true) return true;
+      if (ba === false && bb === false) return false;
+      return null;
+    }
+    let allFalse = true;
+    for (let i = 0; i < args.length; i++) {
+      const b = evalConstBool(args[i]!, depth + 1);
+      if (b === true) return true;
+      if (b !== false) allFalse = false;
+    }
+    return allFalse ? false : null;
+  }
+  if (op === "implies") {
+    const a = objGet(obj, "a") ?? objGet(obj, "cond");
+    const b = objGet(obj, "b") ?? objGet(obj, "then");
+    if (a === null || b === null) return null;
+    if (canonicalExprKey(a) === canonicalExprKey(b)) return true;
+    const ba = evalConstBool(a, depth + 1);
+    const bb = evalConstBool(b, depth + 1);
+    if (ba === false || bb === true) return true;
+    if (ba === true && bb === false) return false;
+    return null;
+  }
+  if (op === "ite") {
+    const c = objGet(obj, "cond");
+    const t = objGet(obj, "then");
+    const e = objGet(obj, "else");
+    if (c === null || t === null || e === null) return null;
+    const bc = evalConstBool(c, depth + 1);
+    const bt = evalConstBool(t, depth + 1);
+    const be = evalConstBool(e, depth + 1);
+    if (bc === true) return bt;
+    if (bc === false) return be;
+    if (bt !== null && bt === be) return bt;
+    return null;
+  }
+  if (op === "eq" || op === "le" || op === "ule" || op === "ge" || op === "uge") {
+    const a = objGet(obj, "a");
+    const b = objGet(obj, "b");
+    if (a !== null && b !== null && canonicalExprKey(a) === canonicalExprKey(b)) {
+      return true;
+    }
+  }
+  return null;
+}
+
+function isTriviallyTrueEnsure(val: JsonValue): boolean {
+  const obj = asObj(val);
+  if (obj === null) return true;
+  const op = asString(objGet(obj, "op"));
+  if (op === null || op.trim().length === 0) return true;
+  return evalConstBool(val, 0) === true;
+}
+
+export function isNonVacuousStrongSpec(specJsonText: string): boolean {
+  const jp = parseJson(specJsonText);
+  if (!jp.ok) return false;
+  const root = asObj(jp.value);
+  if (root === null) return false;
+  if (asString(objGet(root, "schema")) !== "zerolang-spec-v1") return false;
+  const ensures = asArr(objGet(root, "ensures"));
+  if (ensures === null || ensures.length === 0) return false;
+  for (let i = 0; i < ensures.length; i++) {
+    if (!isTriviallyTrueEnsure(ensures[i]!)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function proofTargetMatchesArch(target: string, arch: CoverageArch): boolean {
+  if (arch === "x86_64") return target === "linux-x86_64";
+  if (arch === "aarch64") return target === "linux-aarch64";
+  if (arch === "wasm32") return target === "wasm32" || target.startsWith("wasm32-");
+  return target === "wasm64" || target.startsWith("wasm64-");
+}
+
+function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
+  const jp = parseJson(proofJsonText);
+  if (!jp.ok) return false;
+  const root = asObj(jp.value);
+  if (root === null) return false;
+  if (asString(objGet(root, "schema")) !== "zerolang-proof-hints-v1") return false;
+  const target = asString(objGet(root, "target"));
+  return target !== null && proofTargetMatchesArch(target, arch);
+}
+
+function findCodeHexForArch(bundleDir: string, arch: CoverageArch): string | null {
+  const direct = join(bundleDir, arch, "code.hex");
+  if (existsSync(direct)) return direct;
+  const srcDir = join(bundleDir, "src", arch);
+  if (existsSync(srcDir)) {
+    const entries = readdirSync(srcDir).filter((f) => f.endsWith(".hex")).sort();
+    if (entries.length > 0) return join(srcDir, entries[0]!);
+  }
+  return null;
+}
+
+function pct(part: number, whole: number): number {
+  return whole > 0 ? Math.round((part / whole) * 10000) / 100 : 0;
+}
+
+export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpecCatalogReport {
+  if (!existsSync(catalogRoot) || !statSync(catalogRoot).isDirectory()) {
+    throw new Error(`catalog root does not exist or is not a directory: '${catalogRoot}'`);
+  }
+
+  type Acc = {
+    total_bundles: number;
+    strong_spec_bundles: number;
+    strong_spec_with_proof_bundles: number;
+    vacuous_spec_bundles: number;
+    total_exec_bytes: number;
+    strong_spec_bytes: number;
+    strong_spec_with_proof_bytes: number;
+  };
+  const accs = new Map<CoverageArch, Acc>();
+  for (let i = 0; i < COVERAGE_ARCHES.length; i++) {
+    accs.set(COVERAGE_ARCHES[i]!, {
+      total_bundles: 0,
+      strong_spec_bundles: 0,
+      strong_spec_with_proof_bundles: 0,
+      vacuous_spec_bundles: 0,
+      total_exec_bytes: 0,
+      strong_spec_bytes: 0,
+      strong_spec_with_proof_bytes: 0,
+    });
+  }
+
+  const walk = (dir: string): void => {
+    for (const ent of readdirSync(dir).sort()) {
+      const full = join(dir, ent);
+      const st = statSync(full);
+      if (!st.isDirectory()) continue;
+      const manifestPath = join(full, "manifest.json");
+      if (existsSync(manifestPath)) {
+        const mp = parseJson(readFileSync(manifestPath, "utf8"));
+        const mObj = mp.ok ? asObj(mp.value) : null;
+        if (mObj !== null && asString(objGet(mObj, "schema")) === "zerolang-manifest-v3") {
+          const archesObj = asObj(objGet(mObj, "arches"));
+          if (archesObj !== null) {
+            for (let ai = 0; ai < COVERAGE_ARCHES.length; ai++) {
+              const arch = COVERAGE_ARCHES[ai]!;
+              const archKey = arch === "aarch64" ? "arm64" : arch;
+              if (asObj(objGet(archesObj, archKey)) === null) continue;
+              const archDir = join(full, archKey);
+              const hexPath = join(archDir, "code.hex");
+              if (!existsSync(hexPath)) continue;
+              const parsed = parseHexWithMap(readFileSync(hexPath, "utf8"), hexPath);
+              if (!parsed.ok) {
+                throw new Error(`failed to parse catalog hex '${hexPath}': ${parsed.error.message}`);
+              }
+              const byteLen = parsed.map.bytes.length;
+              const a = accs.get(arch)!;
+              a.total_bundles += 1;
+              a.total_exec_bytes += byteLen;
+
+              const resolvedSpec = resolveBundleFileOnDisk(archDir, "spec.json");
+              const hasSpecFile = resolvedSpec !== null;
+              const strongSpecValid = hasSpecFile
+                ? isNonVacuousStrongSpec(readFileSync(resolvedSpec.path, "utf8"))
+                : false;
+              if (hasSpecFile && !strongSpecValid) {
+                a.vacuous_spec_bundles += 1;
+              }
+              if (strongSpecValid) {
+                a.strong_spec_bundles += 1;
+                a.strong_spec_bytes += byteLen;
+
+                const resolvedProof = resolveBundleFileOnDisk(archDir, "proof.json");
+                if (resolvedProof !== null && isValidProofHints(readFileSync(resolvedProof.path, "utf8"), arch)) {
+                  a.strong_spec_with_proof_bundles += 1;
+                  a.strong_spec_with_proof_bytes += byteLen;
+                }
+              }
+            }
+          }
+          continue;
+        }
+      }
+      const contractPath = join(full, "contract.json");
+      if (existsSync(contractPath)) {
+        const specPath = join(full, "spec.json");
+        const hasSpecFile = existsSync(specPath);
+        const strongSpecValid = hasSpecFile ? isNonVacuousStrongSpec(readFileSync(specPath, "utf8")) : false;
+
+        for (let ai = 0; ai < COVERAGE_ARCHES.length; ai++) {
+          const arch = COVERAGE_ARCHES[ai]!;
+          const hexPath = findCodeHexForArch(full, arch);
+          if (hexPath === null) continue;
+          const parsed = parseHexWithMap(readFileSync(hexPath, "utf8"), hexPath);
+          if (!parsed.ok) {
+            throw new Error(`failed to parse catalog hex '${hexPath}': ${parsed.error.message}`);
+          }
+          const byteLen = parsed.map.bytes.length;
+          const a = accs.get(arch)!;
+          a.total_bundles += 1;
+          a.total_exec_bytes += byteLen;
+
+          if (hasSpecFile && !strongSpecValid) {
+            a.vacuous_spec_bundles += 1;
+          }
+          if (strongSpecValid) {
+            a.strong_spec_bundles += 1;
+            a.strong_spec_bytes += byteLen;
+
+            const proofPath = join(full, "proof", arch, "proof.json");
+            if (existsSync(proofPath) && isValidProofHints(readFileSync(proofPath, "utf8"), arch)) {
+              a.strong_spec_with_proof_bundles += 1;
+              a.strong_spec_with_proof_bytes += byteLen;
+            }
+          }
+        }
+      } else {
+        walk(full);
+      }
+    }
+  };
+  walk(catalogRoot);
+
+  const per_arch: StrongSpecArchSummary[] = [];
+  let total_bundles = 0;
+  let total_exec_bytes = 0;
+  let strong_spec_bundles = 0;
+  let strong_spec_bytes = 0;
+  let strong_spec_with_proof_bundles = 0;
+  let strong_spec_with_proof_bytes = 0;
+
+  for (let i = 0; i < COVERAGE_ARCHES.length; i++) {
+    const arch = COVERAGE_ARCHES[i]!;
+    const a = accs.get(arch)!;
+    total_bundles += a.total_bundles;
+    total_exec_bytes += a.total_exec_bytes;
+    strong_spec_bundles += a.strong_spec_bundles;
+    strong_spec_bytes += a.strong_spec_bytes;
+    strong_spec_with_proof_bundles += a.strong_spec_with_proof_bundles;
+    strong_spec_with_proof_bytes += a.strong_spec_with_proof_bytes;
+    per_arch.push({
+      arch,
+      total_bundles: a.total_bundles,
+      strong_spec_bundles: a.strong_spec_bundles,
+      strong_spec_with_proof_bundles: a.strong_spec_with_proof_bundles,
+      vacuous_spec_bundles: a.vacuous_spec_bundles,
+      total_exec_bytes: a.total_exec_bytes,
+      strong_spec_bytes: a.strong_spec_bytes,
+      strong_spec_with_proof_bytes: a.strong_spec_with_proof_bytes,
+      strong_spec_byte_pct: pct(a.strong_spec_bytes, a.total_exec_bytes),
+      strong_spec_with_proof_byte_pct: pct(a.strong_spec_with_proof_bytes, a.total_exec_bytes),
+    });
+  }
+
+  const canonical = JSON.stringify({
+    schema: "zerolang-strong-spec-coverage-v1",
+    per_arch,
+    total_bundles,
+    total_exec_bytes,
+    strong_spec_bundles,
+    strong_spec_bytes,
+    strong_spec_with_proof_bundles,
+    strong_spec_with_proof_bytes,
+  });
+  const report_sha256 = "sha256:" + createHash("sha256").update(canonical, "utf8").digest("hex");
+
+  return {
+    schema: "zerolang-strong-spec-coverage-v1",
+    per_arch,
+    total_bundles,
+    total_exec_bytes,
+    strong_spec_bundles,
+    strong_spec_bytes,
+    strong_spec_with_proof_bundles,
+    strong_spec_with_proof_bytes,
+    report_sha256,
+  };
+}
+
+export function toPromotionArchCoverage(
+  report: StrongSpecCatalogReport,
+  hol4VerifiedBytesByArch: Readonly<Partial<Record<CoverageArch, number>>> = {},
+): ArchByteCoverage[] {
+  const out: ArchByteCoverage[] = [];
+  for (let i = 0; i < report.per_arch.length; i++) {
+    const row = report.per_arch[i]!;
+    out.push({
+      arch: row.arch,
+      total_exec_bytes: row.total_exec_bytes,
+      mechanized_certified_bytes: hol4VerifiedBytesByArch[row.arch] ?? 0,
+    });
+  }
+  return out;
+}

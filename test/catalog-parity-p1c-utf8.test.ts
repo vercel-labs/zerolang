@@ -6,24 +6,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P1C_ARM64_UTF8 = [
-  { id: "utf8-arm64/is_boundary", dir: "catalog/utf8-arm64/is_boundary@0.0.0", hex: "src/aarch64/is_boundary.hex", profile: "zerolang-leaf-arm64-v1", minCases: 9, proved: true },
-  { id: "utf8-arm64/count_codepoints", dir: "catalog/utf8-arm64/count_codepoints@0.0.0", hex: "src/aarch64/count_codepoints.hex", profile: "zerolang-leaf-arm64-v1", minCases: 8, proved: true },
-  { id: "utf8-arm64/encode_one", dir: "catalog/utf8-arm64/encode_one@0.0.0", hex: "src/aarch64/encode_one.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
-  { id: "utf8-arm64/decode_one", dir: "catalog/utf8-arm64/decode_one@0.0.0", hex: "src/aarch64/decode_one.hex", profile: "zerolang-neon-arm64-v1", minCases: 12, proved: false },
-  { id: "utf8-arm64/validate", dir: "catalog/utf8-arm64/validate@0.0.0", hex: "src/aarch64/validate.hex", profile: "zerolang-neon-arm64-v1", minCases: 14, proved: false },
+  { id: "utf8-arm64/is_boundary", dir: "catalog/utf8/is_boundary@0.0.0/arm64", hex: "src/aarch64/is_boundary.hex", profile: "zerolang-leaf-arm64-v1", minCases: 9, proved: true },
+  { id: "utf8-arm64/count_codepoints", dir: "catalog/utf8/count_codepoints@0.0.0/arm64", hex: "src/aarch64/count_codepoints.hex", profile: "zerolang-leaf-arm64-v1", minCases: 8, proved: true },
+  { id: "utf8-arm64/encode_one", dir: "catalog/utf8/encode_one@0.0.0/arm64", hex: "src/aarch64/encode_one.hex", profile: "zerolang-leaf-arm64-v1", minCases: 12, proved: true },
+  { id: "utf8-arm64/decode_one", dir: "catalog/utf8/decode_one@0.0.0/arm64", hex: "src/aarch64/decode_one.hex", profile: "zerolang-neon-arm64-v1", minCases: 12, proved: false },
+  { id: "utf8-arm64/validate", dir: "catalog/utf8/validate@0.0.0/arm64", hex: "src/aarch64/validate.hex", profile: "zerolang-neon-arm64-v1", minCases: 14, proved: false },
 ] as const;
 
 const P1C_WASM32_UTF8 = [
-  { id: "utf8-wasm/is_boundary", dir: "catalog/utf8-wasm/is_boundary@0.0.0", hex: "src/wasm32/is_boundary.hex", target: "wasm32-core", func: "is_boundary", minCases: 9, proved: true },
-  { id: "utf8-wasm/count_codepoints", dir: "catalog/utf8-wasm/count_codepoints@0.0.0", hex: "src/wasm32/count_codepoints.hex", target: "wasm32-core", func: "count_codepoints", minCases: 8, proved: false },
-  { id: "utf8-wasm/encode_one", dir: "catalog/utf8-wasm/encode_one@0.0.0", hex: "src/wasm32/encode_one.hex", target: "wasm32-browser", func: "encode_one", minCases: 12, proved: false },
-  { id: "utf8-wasm/decode_one", dir: "catalog/utf8-wasm/decode_one@0.0.0", hex: "src/wasm32/decode_one.hex", target: "wasm32-browser", func: "decode_one", minCases: 12, proved: false },
-  { id: "utf8-wasm/validate", dir: "catalog/utf8-wasm/validate@0.0.0", hex: "src/wasm32/validate.hex", target: "wasm32-browser", func: "validate", minCases: 14, proved: false },
+  { id: "utf8-wasm/is_boundary", dir: "catalog/utf8/is_boundary@0.0.0/wasm32", hex: "src/wasm32/is_boundary.hex", target: "wasm32-core", func: "is_boundary", minCases: 9, proved: true },
+  { id: "utf8-wasm/count_codepoints", dir: "catalog/utf8/count_codepoints@0.0.0/wasm32", hex: "src/wasm32/count_codepoints.hex", target: "wasm32-core", func: "count_codepoints", minCases: 8, proved: false },
+  { id: "utf8-wasm/encode_one", dir: "catalog/utf8/encode_one@0.0.0/wasm32", hex: "src/wasm32/encode_one.hex", target: "wasm32-browser", func: "encode_one", minCases: 12, proved: false },
+  { id: "utf8-wasm/decode_one", dir: "catalog/utf8/decode_one@0.0.0/wasm32", hex: "src/wasm32/decode_one.hex", target: "wasm32-browser", func: "decode_one", minCases: 12, proved: false },
+  { id: "utf8-wasm/validate", dir: "catalog/utf8/validate@0.0.0/wasm32", hex: "src/wasm32/validate.hex", target: "wasm32-browser", func: "validate", minCases: 14, proved: false },
 ] as const;
 
 test("Parity Wave P1c: all 5 utf8-arm64 and 5 utf8-wasm bundles validate, verify, execute all cases, and fail closed on tamper", () => {
@@ -40,13 +41,13 @@ test("Parity Wave P1c: all 5 utf8-arm64 and 5 utf8-wasm bundles validate, verify
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi)\b/, `${b.id} intent.md has x86-64 reg`);
   }
 
@@ -63,7 +64,7 @@ test("Parity Wave P1c: all 5 utf8-arm64 and 5 utf8-wasm bundles validate, verify
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", b.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -73,7 +74,7 @@ test("Parity Wave P1c: all 5 utf8-arm64 and 5 utf8-wasm bundles validate, verify
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|x0|x1|x2)\b/, `${b.id} intent.md has native reg`);
   }
 
@@ -81,14 +82,14 @@ test("Parity Wave P1c: all 5 utf8-arm64 and 5 utf8-wasm bundles validate, verify
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p1c-tamper-"));
   try {
     const aCopy = join(tmp, "encode_one_arm64");
-    cpSync(join(ROOT, "catalog/utf8-arm64/encode_one@0.0.0"), aCopy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/utf8/encode_one@0.0.0/arm64"), aCopy);
     writeFileSync(join(aCopy, "src/aarch64/encode_one.hex"), readFileSync(join(aCopy, "src/aarch64/encode_one.hex"), "utf8") + "\n; tamper\n", "utf8");
     const aBad = runCli(["catalog", "validate", "--dir", aCopy, "--json"]);
     assert.equal(aBad.status, 1);
     assert.equal((JSON.parse(aBad.stdout) as { code: string }).code, "catalog-digest-mismatch");
 
     const wCopy = join(tmp, "encode_one_wasm");
-    cpSync(join(ROOT, "catalog/utf8-wasm/encode_one@0.0.0"), wCopy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/utf8/encode_one@0.0.0/wasm32"), wCopy);
     writeFileSync(join(wCopy, "src/wasm32/encode_one.hex"), readFileSync(join(wCopy, "src/wasm32/encode_one.hex"), "utf8") + "\n; tamper\n", "utf8");
     const wBad = runCli(["catalog", "validate", "--dir", wCopy, "--json"]);
     assert.equal(wBad.status, 1);
@@ -109,9 +110,9 @@ test("Parity Wave P1c: Tier P2 utf8-arm64 and utf8-wasm bundles prove functional
       "--profile",
       b.profile,
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--contract",
-      join(b.dir, "contract.json"),
+      b.dir,
       "--spec",
       join(b.dir, "spec.json"),
       "--hints",
@@ -130,7 +131,7 @@ test("Parity Wave P1c: Tier P2 utf8-arm64 and utf8-wasm bundles prove functional
   try {
     for (const b of P1C_WASM32_UTF8) {
       if (!b.proved) continue;
-      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, b.hex), "utf8"));
+      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, "code.hex"), "utf8"));
       assert.equal(parsed.ok, true);
       if (!parsed.ok) continue;
       const wasmPath = join(tmp, `${b.func}.wasm`);

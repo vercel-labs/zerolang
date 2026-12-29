@@ -283,7 +283,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     overlay4x4[p * 4 + 3] = p % 3 === 0 ? 0 : p % 3 === 1 ? 128 : 255;
   }
 
-  // Step 0: Encode input 4x4 RGB8 image to a PNG using catalog/img/write_png_stored@0.0.0
+  // Step 0: Encode input 4x4 RGB8 image to a PNG using catalog/img/write_png_stored@0.0.0/x86_64
   const writePngCode = loadCatalogCode("catalog/img/write_png_stored@0.0.0/x86_64/code.hex");
   const expectedPng4Len = 63 + 4 * (6 + 3 * 4);
   const enc4 = callCatalog(
@@ -305,8 +305,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   const rawDeflate = idatZlib.slice(2, idatZlib.length - 4);
 
   const runArchPipeline = (arch: ArchKind): Uint8Array => {
-    const nsCmp = arch === "arm64" ? "compress-arm64" : "compress";
-    const nsImg = arch === "arm64" ? "img-arm64" : "img";
+    const archDir = arch === "arm64" ? "arm64" : "x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const r0 = arch === "arm64" ? "x0" : "rdi";
     const r1 = arch === "arm64" ? "x1" : "rsi";
@@ -315,7 +314,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
 
     // 1. Validate PNG signature + IHDR color/depth
     const pngHex = (name: string): string =>
-      arch === "arm64" ? `catalog/png-arm64/${name}@0.0.0/src/aarch64/${name}.hex` : `catalog/png/${name}@0.0.0/x86_64/code.hex`;
+      arch === "arm64" ? `catalog/png/${name}@0.0.0/arm64/code.hex` : `catalog/png/${name}@0.0.0/x86_64/code.hex`;
     const sigRes = callCatalog(
       arch,
       loadCatalogCode(pngHex("has_signature")),
@@ -335,7 +334,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     assert.equal(cdRes.result, 1n, `${arch} png/color_depth_valid`);
 
     // 2. Inflate stored DEFLATE blocks via compress/deflate_stored_decode@0.0.0
-    const deflateCode = loadCatalogCode(`catalog/${nsCmp}/deflate_stored_decode@0.0.0/${sub}/deflate_stored_decode.hex`);
+    const deflateCode = loadCatalogCode(`catalog/compress/deflate_stored_decode@0.0.0/${archDir}/code.hex`);
     const scanlines = new Uint8Array(4 * (1 + 12));
     let srcPos = 0;
     let dstPos = 0;
@@ -376,7 +375,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     // 4. Expand RGB8 -> RGBA8 (alpha = 255)
     const toRgbaRes = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/rgb8_to_rgba8@0.0.0/${sub}/rgb8_to_rgba8.hex`),
+      loadCatalogCode(`catalog/img/rgb8_to_rgba8@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(16 * 4), decodedRgb],
       ([dstOff, srcOff]) => ({
         [r0]: `input+0x${dstOff!.toString(16)}`,
@@ -392,7 +391,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     // 5. Composite translucent overlay via img/rgba8_alpha_over@0.0.0
     const overRes = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/rgba8_alpha_over@0.0.0/${sub}/rgba8_alpha_over.hex`),
+      loadCatalogCode(`catalog/img/rgba8_alpha_over@0.0.0/${archDir}/code.hex`),
       [rgbaBuf, overlay4x4],
       ([dstOff, srcOff]) => ({
         [r0]: `input+0x${dstOff!.toString(16)}`,
@@ -407,7 +406,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     // 6. Pack RGBA8 -> RGB8
     const toRgbRes = callCatalog(
       arch,
-      loadCatalogCode(`catalog/${nsImg}/rgba8_to_rgb8@0.0.0/${sub}/rgba8_to_rgb8.hex`),
+      loadCatalogCode(`catalog/img/rgba8_to_rgb8@0.0.0/${archDir}/code.hex`),
       [new Uint8Array(16 * 3), compRgba],
       ([dstOff, srcOff]) => ({
         [r0]: `input+0x${dstOff!.toString(16)}`,
@@ -420,7 +419,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
     const compRgb = toRgbRes.imageAfter.slice(toRgbRes.offsets[0]!, toRgbRes.offsets[0]! + 48);
 
     // 7. Downsample 4x4 -> 2x2 via img/box_downsample2x_rgb8@0.0.0 (2 output rows of 2 pixels)
-    const boxCode = loadCatalogCode(`catalog/${nsImg}/box_downsample2x_rgb8@0.0.0/${sub}/box_downsample2x_rgb8.hex`);
+    const boxCode = loadCatalogCode(`catalog/img/box_downsample2x_rgb8@0.0.0/${archDir}/code.hex`);
     const rgb2x2 = new Uint8Array(4 * 3);
     for (let oy = 0; oy < 2; oy++) {
       const row0 = compRgb.slice((oy * 2) * 12, (oy * 2 + 1) * 12);
@@ -471,7 +470,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   // 9. Visual QA via img/sse_u8@0.0.0 and img-arm64/sse_u8@0.0.0: exact SSE == 0 parity + non-zero on tamper
   const sseX64 = callCatalog(
     "x64",
-    loadCatalogCode("catalog/img/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/sse_u8@0.0.0/x86_64/code.hex"),
     [x64Out, expected2x2],
     ([aOff, bOff]) => ({ rdi: `input+0x${aOff!.toString(16)}`, rsi: `input+0x${bOff!.toString(16)}`, rdx: u64Hex(12) }),
     false,
@@ -480,7 +479,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
 
   const sseParity = callCatalog(
     "arm64",
-    loadCatalogCode("catalog/img-arm64/sse_u8@0.0.0/src/aarch64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/sse_u8@0.0.0/arm64/code.hex"),
     [arm64Out, x64Out],
     ([aOff, bOff]) => ({ x0: `input+0x${aOff!.toString(16)}`, x1: `input+0x${bOff!.toString(16)}`, x2: u64Hex(12) }),
     false,
@@ -491,7 +490,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   perturbed[0] = (perturbed[0]! + 5) & 0xff;
   const sseDiff = callCatalog(
     "x64",
-    loadCatalogCode("catalog/img/sse_u8@0.0.0/src/x86_64/sse_u8.hex"),
+    loadCatalogCode("catalog/img/sse_u8@0.0.0/x86_64/code.hex"),
     [perturbed, expected2x2],
     ([aOff, bOff]) => ({ rdi: `input+0x${aOff!.toString(16)}`, rsi: `input+0x${bOff!.toString(16)}`, rdx: u64Hex(12) }),
     false,
@@ -528,7 +527,7 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
   const x64Host = probeNativeX64Guest();
   const arches: readonly ArchKind[] = x64Host.available ? ["arm64", "x64"] : ["arm64"];
   for (const arch of arches) {
-    const ns = arch === "arm64" ? "compress-arm64" : "compress";
+    const archDir = arch === "arm64" ? "arm64" : "x86_64";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const r0 = arch === "arm64" ? "x0" : "rdi";
     const r1 = arch === "arm64" ? "x1" : "rsi";
@@ -537,9 +536,9 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
     const r4 = arch === "arm64" ? "x4" : "r8";
     const r5 = arch === "arm64" ? "x5" : "r9";
 
-    const readCode = loadCatalogCode(`catalog/${ns}/bit_read_lsb@0.0.0/${sub}/bit_read_lsb.hex`);
-    const huffCode = loadCatalogCode(`catalog/${ns}/fixed_huff_litlen@0.0.0/${sub}/fixed_huff_litlen.hex`);
-    const lzCode = loadCatalogCode(`catalog/${ns}/lz77_copy_backref@0.0.0/${sub}/lz77_copy_backref.hex`);
+    const readCode = loadCatalogCode(`catalog/compress/bit_read_lsb@0.0.0/${archDir}/code.hex`);
+    const huffCode = loadCatalogCode(`catalog/compress/fixed_huff_litlen@0.0.0/${archDir}/code.hex`);
+    const lzCode = loadCatalogCode(`catalog/compress/lz77_copy_backref@0.0.0/${archDir}/code.hex`);
 
     const readBits = (pos: number, n: number): number => {
       const res = callCatalog(
@@ -601,7 +600,7 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
         // 5-bit reverse of 0b00001 (MSB) = 0b10000 -> wait: code 1 in MSB has LSB value 0b10000 = 16 -> dist = 2
         const distRev = callCatalog(
           arch,
-          loadCatalogCode(`catalog/${ns}/bit_rev_u16@0.0.0/${sub}/bit_rev_u16.hex`),
+          loadCatalogCode(`catalog/compress/bit_rev_u16@0.0.0/${archDir}/code.hex`),
           [],
           () => ({ [r0]: u64Hex(distCodeMsb), [r1]: u64Hex(5) }),
           false,

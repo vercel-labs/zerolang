@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { buildCfg, dominates, dominators, type Cfg } from "../src/verify/cfg.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf } from "../src/verify/index.ts";
@@ -16,7 +17,7 @@ import {
   regName64,
 } from "../src/verify/isa-profile.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract } from "./harness.ts";
 
 /** The leaf programs these tests read their shapes from. */
 const PROGRAMS: { name: string; hex: string }[] = [
@@ -462,52 +463,44 @@ test("all self_verified catalog routines pass static verification or fail closed
   const catalogRoot = join(ROOT, "catalog");
   const selfVerified: string[] = [];
   let refused = 0;
-  for (const domain of readdirSync(catalogRoot).sort()) {
-    const domainDir = join(catalogRoot, domain);
-    let entries: string[] = [];
+  for (const item of discoverCatalogBundleDirs(catalogRoot)) {
+    const bundleDir = item.absDir;
+    const entry = item.bundleName;
+    let raw: { verification_mode?: string; id?: string; wasm_features?: string[] };
     try {
-      entries = readdirSync(domainDir).sort();
+      raw = readCatalogContract(bundleDir) as {
+        verification_mode?: string;
+        id?: string;
+        wasm_features?: string[];
+      };
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      const bundleDir = join(domainDir, entry);
-      let raw: { verification_mode?: string; id?: string; wasm_features?: string[] };
-      try {
-        raw = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
-          verification_mode?: string;
-          id?: string;
-          wasm_features?: string[];
-        };
-      } catch {
-        continue;
-      }
-      if (raw.verification_mode !== "self_verified") {
-        continue;
-      }
-      selfVerified.push(bundleDir);
-      const id = raw.id ?? entry;
-      const wasmFeats = Array.isArray(raw.wasm_features) && raw.wasm_features.length > 0 ? raw.wasm_features : null;
-      if (wasmFeats !== null) {
-        const unauth = verifyCatalogBundle(bundleDir);
-        assert.equal(unauth.ok, false, id + ": must fail closed without --wasm-features");
-        assert.equal(unauth.code, "wasm-feature-unauthorized", id + ": " + unauth.code);
-      }
-      const report = wasmFeats !== null
-        ? verifyCatalogBundle(bundleDir, true, {
-            tailCall: wasmFeats.includes("tail-call"),
-            relaxedSimd: wasmFeats.includes("relaxed-simd"),
-            wideArithmetic: wasmFeats.includes("wide-arithmetic"),
-          })
-        : verifyCatalogBundle(bundleDir);
-      const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);
-      if (expectedRefusal !== undefined) {
-        assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);
-        assert.equal(report.code, expectedRefusal, id + ": " + report.code + " " + report.message);
-        refused += 1;
-      } else {
-        assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
-      }
+    if (raw.verification_mode !== "self_verified") {
+      continue;
+    }
+    selfVerified.push(bundleDir);
+    const id = raw.id ?? entry;
+    const wasmFeats = Array.isArray(raw.wasm_features) && raw.wasm_features.length > 0 ? raw.wasm_features : null;
+    if (wasmFeats !== null) {
+      const unauth = verifyCatalogBundle(bundleDir);
+      assert.equal(unauth.ok, false, id + ": must fail closed without --wasm-features");
+      assert.equal(unauth.code, "wasm-feature-unauthorized", id + ": " + unauth.code);
+    }
+    const report = wasmFeats !== null
+      ? verifyCatalogBundle(bundleDir, true, {
+          tailCall: wasmFeats.includes("tail-call"),
+          relaxedSimd: wasmFeats.includes("relaxed-simd"),
+          wideArithmetic: wasmFeats.includes("wide-arithmetic"),
+        })
+      : verifyCatalogBundle(bundleDir);
+    const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);
+    if (expectedRefusal !== undefined) {
+      assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);
+      assert.equal(report.code, expectedRefusal, id + ": " + report.code + " " + report.message);
+      refused += 1;
+    } else {
+      assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
     }
   }
   assert.ok(selfVerified.length >= 61, "expected at least 61 self_verified bundles, found " + String(selfVerified.length));

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,23 +21,27 @@ import {
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
 
+import { resolveCatalogRef, readCatalogContract, readCatalogManifestEntry } from "./harness.ts";
+
 const ROOT = join(import.meta.dirname, "..");
 
 function loadCatalogFixture(relDir: string): { readonly contract: RoutineContract; readonly bytes: number[] } {
-  const dir = join(ROOT, "catalog", relDir);
-  const rawJson = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+  const dir = resolveCatalogRef(relDir);
+  const rawJson = parseJson(JSON.stringify(readCatalogContract(dir)));
   if (!rawJson.ok) assert.fail(rawJson.message);
   const validated = validateContract(rawJson.value);
   if (!validated.ok) assert.fail(JSON.stringify(validated.errors));
   const contract = validated.value;
-  const manifestRaw = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {
+  const manifestRaw = readCatalogManifestEntry(dir) as {
     files: Record<string, string> | Array<{ path: string }>;
   };
   const hexPath = Array.isArray(manifestRaw.files)
     ? manifestRaw.files.find((f) => f.path.endsWith(".hex"))?.path
     : Object.keys(manifestRaw.files).find((k) => k.endsWith(".hex"));
   assert.ok(hexPath !== undefined, `no .hex entry in ${relDir}/manifest.json`);
-  const parsed = parseHexInput(readFileSync(join(dir, hexPath), "utf8"));
+  const parsed = parseHexInput(
+    readFileSync(existsSync(join(dir, "code.hex")) ? join(dir, "code.hex") : join(dir, hexPath), "utf8"),
+  );
   if (!parsed.ok) assert.fail(parsed.error.message);
   return { contract, bytes: parsed.bytes };
 }

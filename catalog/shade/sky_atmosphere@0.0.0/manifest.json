@@ -1,15 +1,111 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "shade/sky_atmosphere",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "shade",
+  "name": "sky_atmosphere",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:039890a3e74831f9ea61e55408fa8f3642788819b76b0509e480b5b6e8c2fecb",
-    "intent.md": "sha256:13a8a83c46b4d448dcc011e178b5fe3b425ce575e112051a3ea68b466f9db991",
-    "tests/public.json": "sha256:15f13f521163af4dc6c12ec35de5b2655b9358b76ed60655ed997404eedf7250",
-    "x86_64/code.hex": "sha256:dc268874f38148b23ce83612312806ec75554fbab636e52217d4f9dcba36dd4a",
-    "x86_64/convention.md": "sha256:b251c0a4dffd48153481614cd51788e16bfeda81625b9f99f279d2dd475d86d5",
-    "x86_64/proof-card.md": "sha256:306262a6cd1d316052f9bd3625075c79c5baa763d34372224a191b6f70a9592b"
-  },
-  "bundle_digest": "sha256:1571cf94d277ad36322f0e2162806bbe83e5ecd8b588b3afde3d84a5dd139db7",
-  "tests_digest": "sha256:3603132baa8005d1f5766bbddc75a8341c1192503482c5a57955da14eea881c2"
+  "arches": {
+    "x86_64": {
+      "id": "shade/sky_atmosphere",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade/sky_atmosphere",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:695babc6f28af532a7e2a91ad8b053c698cf83f1b3757d382d8ad644c5227e3e",
+        "code_bytes": 1113,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "xmm0",
+              "name": "ray_dir",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm1",
+              "name": "sun_dir",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm2",
+              "name": "atm_params",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "radiance_and_transmittance",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "- Oracle verification: measured max error `4.99e-3` across 500 random infinite-sky and finite-distance aerial-perspective queries (`< 2e-4` relative on sun peak `27.24`). - Benchmark vs `clang -O3` (1M calls, Linux x86-64): `15.53 ns/call` vs `13.01 ns/call` (`1.19× slower`).",
+      "files": {
+        "intent.md": "sha256:13a8a83c46b4d448dcc011e178b5fe3b425ce575e112051a3ea68b466f9db991",
+        "tests/public.json": "sha256:15f13f521163af4dc6c12ec35de5b2655b9358b76ed60655ed997404eedf7250",
+        "x86_64/code.hex": "sha256:dc268874f38148b23ce83612312806ec75554fbab636e52217d4f9dcba36dd4a"
+      },
+      "bundle_digest": "sha256:97090e65a78d64bc0b76c80346e48dad188b06047aad73c3b0303f86e0471bcb",
+      "tests_digest": "sha256:3603132baa8005d1f5766bbddc75a8341c1192503482c5a57955da14eea881c2"
+    }
+  }
 }

@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P5A_NEON = [
-  { id: "core-arm64/memchr_neon", dir: "catalog/core-arm64/memchr_neon@0.0.0", hex: "src/aarch64/memchr_neon.hex", minCases: 10 },
-  { id: "core-arm64/memcmp_neon", dir: "catalog/core-arm64/memcmp_neon@0.0.0", hex: "src/aarch64/memcmp_neon.hex", minCases: 16 },
-  { id: "core-arm64/strnlen_neon", dir: "catalog/core-arm64/strnlen_neon@0.0.0", hex: "src/aarch64/strnlen_neon.hex", minCases: 10 },
-  { id: "core-arm64/memeq_neon", dir: "catalog/core-arm64/memeq_neon@0.0.0", hex: "src/aarch64/memeq_neon.hex", minCases: 10 },
-  { id: "core-arm64/count_byte_neon", dir: "catalog/core-arm64/count_byte_neon@0.0.0", hex: "src/aarch64/count_byte_neon.hex", minCases: 10 },
+  { id: "core-arm64/memchr_neon", dir: "catalog/core/memchr_neon@0.0.0/arm64", hex: "src/aarch64/memchr_neon.hex", minCases: 10 },
+  { id: "core-arm64/memcmp_neon", dir: "catalog/core/memcmp_neon@0.0.0/arm64", hex: "src/aarch64/memcmp_neon.hex", minCases: 16 },
+  { id: "core-arm64/strnlen_neon", dir: "catalog/core/strnlen_neon@0.0.0/arm64", hex: "src/aarch64/strnlen_neon.hex", minCases: 10 },
+  { id: "core-arm64/memeq_neon", dir: "catalog/core/memeq_neon@0.0.0/arm64", hex: "src/aarch64/memeq_neon.hex", minCases: 10 },
+  { id: "core-arm64/count_byte_neon", dir: "catalog/core/count_byte_neon@0.0.0/arm64", hex: "src/aarch64/count_byte_neon.hex", minCases: 10 },
 ] as const;
 
 test("Parity Wave P5a: all 5 arm64 NEON SIMD bundles validate, verify, execute all 52 cases, and fail closed on tamper or preserved SIMD clobber", () => {
@@ -28,13 +29,13 @@ test("Parity Wave P5a: all 5 arm64 NEON SIMD bundles validate, verify, execute a
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|xmm0|ymm0)\b/, `${b.id} intent.md has x86 reg`);
   }
 
@@ -42,7 +43,7 @@ test("Parity Wave P5a: all 5 arm64 NEON SIMD bundles validate, verify, execute a
   try {
     // Negative 1: digest tamper fails closed.
     const copy = join(tmp, "memchr_neon_tamper");
-    cpSync(join(ROOT, "catalog/core-arm64/memchr_neon@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/memchr_neon@0.0.0/arm64"), copy);
     writeFileSync(join(copy, "src/aarch64/memchr_neon.hex"), readFileSync(join(copy, "src/aarch64/memchr_neon.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
@@ -50,7 +51,7 @@ test("Parity Wave P5a: all 5 arm64 NEON SIMD bundles validate, verify, execute a
 
     // Negative 2: writing callee-saved v8 without saving fails closed under verify-leaf.
     const clobCopy = join(tmp, "memeq_neon_v8");
-    cpSync(join(ROOT, "catalog/core-arm64/memeq_neon@0.0.0"), clobCopy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/memeq_neon@0.0.0/arm64"), clobCopy);
     const clobHexPath = join(clobCopy, "src/aarch64/memeq_neon.hex");
     const clobHex = readFileSync(clobHexPath, "utf8").replace("00 68 e3 3c ; ldr q0, [x0, x3]", "08 68 e3 3c ; ldr q8, [x0, x3]");
     assert.notEqual(clobHex, readFileSync(clobHexPath, "utf8"));

@@ -1,18 +1,24 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
+import { readBundleContractJson } from "../src/catalog/validate.ts";
 import { parseCases } from "../src/catalog/cases.ts";
 import { planCase } from "../src/catalog/case-runner.ts";
 
-const root = process.argv[2] ?? "catalog/core";
+const rawRoot = process.argv[2] ?? "catalog/core";
 let parsedTotal = 0;
 let planned = 0;
 let failed = 0;
-for (const item of readdirSync(root).sort()) {
-  const dir = join(root, item);
-  if (!statSync(dir).isDirectory()) continue;
-  const contractRaw = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+for (const item of readdirSync(rawRoot).sort()) {
+  const container = join(rawRoot, item);
+  if (!statSync(container).isDirectory()) continue;
+  const dir = existsSync(join(container, "x86_64", "code.hex")) || existsSync(join(container, "x86_64", "manifest.json"))
+    ? join(container, "x86_64")
+    : container;
+  if (!existsSync(join(dir, "manifest.json")) && resolveV3BundleContext(dir) === null) continue;
+  const contractRaw = readBundleContractJson(dir);
   if (!contractRaw.ok) {
     console.log(`${item}: contract JSON failed`);
     failed += 1;
@@ -24,7 +30,10 @@ for (const item of readdirSync(root).sort()) {
     failed += 1;
     continue;
   }
-  const casesRaw = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+  const resolvedCases = resolveBundleFileOnDisk(dir, "tests/public.json");
+  const casesRaw = resolvedCases !== null
+    ? parseJson(readFileSync(resolvedCases.path, "utf8"))
+    : { ok: false as const, message: "missing tests/public.json", offset: 0 };
   if (!casesRaw.ok) {
     console.log(`${item}: cases JSON failed: ${casesRaw.message}`);
     failed += 1;

@@ -324,3 +324,31 @@ export function asObj(val: JsonValue | null): JsonObject | null {
 export function asArr(val: JsonValue | null): JsonValue[] | null {
   return val !== null && val.kind === "arr" ? val.items : null;
 }
+
+/** Deterministic RFC 8259 canonical JSON serialization with lexicographically sorted object keys. */
+export function canonicalJsonValue(val: JsonValue): string {
+  if (val.kind === "null") return "null";
+  if (val.kind === "bool") return val.value ? "true" : "false";
+  if (val.kind === "num") return String(val.value);
+  if (val.kind === "str") return JSON.stringify(val.value);
+  if (val.kind === "arr") {
+    const parts: string[] = [];
+    for (let i = 0; i < val.items.length; i++) {
+      parts.push(canonicalJsonValue(val.items[i] as JsonValue));
+    }
+    return "[" + parts.join(",") + "]";
+  }
+  const order: number[] = [];
+  for (let i = 0; i < val.keys.length; i++) order.push(i);
+  order.sort((a, b) => {
+    const ka = val.keys[a] as string;
+    const kb = val.keys[b] as string;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  const parts: string[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const idx = order[i] as number;
+    parts.push(JSON.stringify(val.keys[idx] as string) + ":" + canonicalJsonValue(val.values[idx] as JsonValue));
+  }
+  return "{" + parts.join(",") + "}";
+}

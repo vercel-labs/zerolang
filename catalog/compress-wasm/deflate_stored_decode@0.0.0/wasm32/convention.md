@@ -1,1 +1,0 @@
-WebAssembly32 ABI (`zerolang-wasm32-browser-v1`): export `deflate_stored_decode` with signature `(i32 dst, i32 src, i32 src_len) -> i32 out_len`. Parity counterpart of `compress/deflate_stored_decode@0.0.0`.

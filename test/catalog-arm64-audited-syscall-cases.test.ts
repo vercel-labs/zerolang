@@ -6,33 +6,24 @@ import { test } from "node:test";
 import { parseCases } from "../src/catalog/cases.ts";
 import { needsRootAndHasNone } from "../src/catalog/execute.ts";
 import { parseJson } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs, resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
-import { runCli } from "./harness.ts";
+import { runCli, readCatalogContract } from "./harness.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 
 function findAuditedSyscallBundles(): string[] {
   const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const ent of readdirSync(dir)) {
-      const full = join(dir, ent);
-      const st = statSync(full);
-      if (st.isDirectory()) {
-        const contractPath = join(full, "contract.json");
-        try {
-          const c = JSON.parse(readFileSync(contractPath, "utf8")) as {
-            verification_mode?: string;
-          };
-          if (c.verification_mode === "audited_syscall_primitive") {
-            out.push(full);
-          }
-        } catch {
-          walk(full);
-        }
+  for (const item of discoverCatalogBundleDirs(join(REPO_ROOT, "catalog"))) {
+    try {
+      const c = readCatalogContract<{ verification_mode?: string }>(item.absDir);
+      if (c.verification_mode === "audited_syscall_primitive") {
+        out.push(item.absDir);
       }
+    } catch {
+      continue;
     }
-  };
-  walk(join(REPO_ROOT, "catalog"));
+  }
   out.sort();
   return out;
 }
@@ -43,7 +34,9 @@ test("all 37 audited_syscall_primitive bundles across x86-64 and AArch64 have no
   const empty: string[] = [];
   for (let i = 0; i < bundles.length; i++) {
     const dir = bundles[i]!;
-    const pj = JSON.parse(readFileSync(join(dir, "tests/public.json"), "utf8")) as {
+    const pubRes = resolveBundleFileOnDisk(dir, "tests/public.json");
+    assert.ok(pubRes !== null, `missing tests/public.json for ${dir}`);
+    const pj = JSON.parse(readFileSync(pubRes.path, "utf8")) as {
       cases?: unknown[];
     };
     if (!Array.isArray(pj.cases) || pj.cases.length === 0) {
@@ -56,17 +49,19 @@ test("all 37 audited_syscall_primitive bundles across x86-64 and AArch64 have no
 test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v2 and all 13 newly migrated bundles live-execute cleanly", () => {
   const bundles = findAuditedSyscallBundles();
   const nonReturnLegacyAllowed = new Set([
-    "sys/exit@0.0.0",
-    "sys/spawn_worker@0.0.0",
-    "sys-arm64/exit@0.0.0",
-    "sys-arm64/spawn_worker@0.0.0",
+    "sys/exit@0.0.0/x86_64",
+    "sys/spawn_worker@0.0.0/x86_64",
+    "sys/exit@0.0.0/arm64",
+    "sys/spawn_worker@0.0.0/arm64",
   ]);
   const unexpectedLegacy: string[] = [];
   let v2Count = 0;
   for (let i = 0; i < bundles.length; i++) {
     const dir = bundles[i]!;
     const rel = dir.slice(join(REPO_ROOT, "catalog").length + 1);
-    const pj = JSON.parse(readFileSync(join(dir, "tests/public.json"), "utf8")) as {
+    const pubRes = resolveBundleFileOnDisk(dir, "tests/public.json");
+    assert.ok(pubRes !== null, `missing tests/public.json for ${dir}`);
+    const pj = JSON.parse(readFileSync(pubRes.path, "utf8")) as {
       schema?: string;
       cases?: unknown[];
     };
@@ -80,18 +75,18 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
   assert.deepEqual(unexpectedLegacy, [], `return-bearing audited syscall bundles still on legacy schema: ${unexpectedLegacy.join(", ")}`);
 
   const newlyMigratedArm64V2 = [
-    "catalog/sys-arm64/close@0.0.0",
-    "catalog/sys-arm64/read@0.0.0",
-    "catalog/sys-arm64/write@0.0.0",
-    "catalog/sys-arm64/fstat@0.0.0",
-    "catalog/sys-arm64/getcwd@0.0.0",
-    "catalog/sys-arm64/getdents64@0.0.0",
-    "catalog/sys-arm64/mmap@0.0.0",
-    "catalog/sys-arm64/munmap@0.0.0",
-    "catalog/sys-arm64/newfstatat@0.0.0",
-    "catalog/sys-arm64/openat@0.0.0",
-    "catalog/sys-arm64/futex_wait@0.0.0",
-    "catalog/sys-arm64/seccomp_install@0.0.0",
+    "catalog/sys/close@0.0.0/arm64",
+    "catalog/sys/read@0.0.0/arm64",
+    "catalog/sys/write@0.0.0/arm64",
+    "catalog/sys/fstat@0.0.0/arm64",
+    "catalog/sys/getcwd@0.0.0/arm64",
+    "catalog/sys/getdents64@0.0.0/arm64",
+    "catalog/sys/mmap@0.0.0/arm64",
+    "catalog/sys/munmap@0.0.0/arm64",
+    "catalog/sys/newfstatat@0.0.0/arm64",
+    "catalog/sys/openat@0.0.0/arm64",
+    "catalog/sys/futex_wait@0.0.0/arm64",
+    "catalog/sys/seccomp_install@0.0.0/arm64",
   ];
   for (let i = 0; i < newlyMigratedArm64V2.length; i++) {
     const rel = newlyMigratedArm64V2[i]!;
@@ -108,8 +103,8 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
   }
 
   // Native x86-64 sys/getcwd executes live on userns hosts (root=true) and skips cleanly on Landlock-only hosts.
-  const x64Getcwd = runCli(["catalog", "verify", "--dir", "catalog/sys/getcwd@0.0.0"]);
-  assert.equal(x64Getcwd.status, 0, `catalog/sys/getcwd@0.0.0 failed: ${x64Getcwd.stdout}${x64Getcwd.stderr}`);
+  const x64Getcwd = runCli(["catalog", "verify", "--dir", "catalog/sys/getcwd@0.0.0/x86_64"]);
+  assert.equal(x64Getcwd.status, 0, `catalog/sys/getcwd@0.0.0/x86_64 failed: ${x64Getcwd.stdout}${x64Getcwd.stderr}`);
   const x64GetcwdOut = JSON.parse(x64Getcwd.stdout) as {
     ok?: boolean;
     cases?: { executed?: number; failed?: number; skipped?: number };
@@ -132,26 +127,26 @@ test("all 33 return-bearing audited syscall bundles use zerolang-catalog-cases-v
 
 test("all 7 newly populated linux-aarch64 audited syscall bundles pass catalog verify and live-execute emulated v2 guard suites", () => {
   const liveV2Targets = [
-    "catalog/sys-arm64/futex_wake@0.0.0",
-    "catalog/sys-arm64/mmap_guarded@0.0.0",
-    "catalog/sys-arm64/mprotect_guarded@0.0.0",
-    "catalog/sys-arm64/write_all@0.0.0",
+    "catalog/sys/futex_wake@0.0.0/arm64",
+    "catalog/sys/mmap_guarded@0.0.0/arm64",
+    "catalog/sys/mprotect_guarded@0.0.0/arm64",
+    "catalog/sys/write_all@0.0.0/arm64",
   ];
   const kernelOnlyTargets = [
-    "catalog/sys-arm64/futex_wait@0.0.0",
-    "catalog/sys-arm64/seccomp_install@0.0.0",
-    "catalog/sys-arm64/spawn_worker@0.0.0",
+    "catalog/sys/futex_wait@0.0.0/arm64",
+    "catalog/sys/seccomp_install@0.0.0/arm64",
+    "catalog/sys/spawn_worker@0.0.0/arm64",
   ];
 
   for (let i = 0; i < liveV2Targets.length; i++) {
     const rel = liveV2Targets[i]!;
     const dir = join(REPO_ROOT, rel);
-    const cParsed = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
+    const cParsed = parseJson(JSON.stringify(readCatalogContract(dir)));
     assert.equal(cParsed.ok, true);
     if (!cParsed.ok) continue;
     const cVal = validateContract(cParsed.value);
     assert.equal(cVal.ok, true, `${rel}: contract invalid`);
-    const pParsed = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+    const pParsed = parseJson(readFileSync(resolveBundleFileOnDisk(dir, "tests/public.json")!.path, "utf8"));
     assert.equal(pParsed.ok, true);
     if (cVal.ok && pParsed.ok) {
       const cases = parseCases(pParsed.value, cVal.value);

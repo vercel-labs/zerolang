@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const ARENA_BUNDLES = [
   "arena/checkpoint@0.0.0",
@@ -23,7 +24,7 @@ const ARENA_BUNDLES = [
 
 test("all 8 arena checkpoint/rewind/remaining and arm64 parity bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of ARENA_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -41,7 +42,7 @@ test("all 8 arena checkpoint/rewind/remaining and arm64 parity bundles validate,
 });
 
 test("calling arena/rewind enforces 24-byte writable arena_v1 struct (short 16-byte or read-only struct fails closed)", () => {
-  const loaded = readBundle(join("catalog", "arena/rewind@0.0.0"));
+  const loaded = readBundle(join("catalog", "arena/rewind@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call arena/rewind@0x401100; ret`

@@ -6,19 +6,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const PILOT_BUNDLES = [
-  { id: "cli/opt_classify", dir: "catalog/cli/opt_classify@0.0.0", hex: "src/x86_64/opt_classify.hex", profile: "zerolang-leaf-v1", expectedBytes: 49, leafDirect: true },
-  { id: "cli/opt_split_eq", dir: "catalog/cli/opt_split_eq@0.0.0", hex: "src/x86_64/opt_split_eq.hex", profile: "zerolang-leaf-v1", expectedBytes: 32, leafDirect: true },
-  { id: "cli/opt_short_has", dir: "catalog/cli/opt_short_has@0.0.0", hex: "src/x86_64/opt_short_has.hex", profile: "zerolang-leaf-v1", expectedBytes: 55, leafDirect: false },
-  { id: "cli/exit_status_from_err", dir: "catalog/cli/exit_status_from_err@0.0.0", hex: "src/x86_64/exit_status_from_err.hex", profile: "zerolang-leaf-v1", expectedBytes: 59, leafDirect: false },
-  { id: "cli/env_split_eq", dir: "catalog/cli/env_split_eq@0.0.0", hex: "src/x86_64/env_split_eq.hex", profile: "zerolang-leaf-v1", expectedBytes: 85, leafDirect: true },
-  { id: "utf8/count_codepoints", dir: "catalog/utf8/count_codepoints@0.0.0", hex: "src/x86_64/count_codepoints.hex", profile: "zerolang-leaf-v1", expectedBytes: 39, leafDirect: true },
-  { id: "utf8/validate", dir: "catalog/utf8/validate@0.0.0", hex: "src/x86_64/validate.hex", profile: "zerolang-func-v2", expectedBytes: 201, leafDirect: true },
-  { id: "utf8/decode_one", dir: "catalog/utf8/decode_one@0.0.0", hex: "src/x86_64/decode_one.hex", profile: "zerolang-func-v2", expectedBytes: 321, leafDirect: true },
-  { id: "utf8/is_boundary", dir: "catalog/utf8/is_boundary@0.0.0", hex: "src/x86_64/is_boundary.hex", profile: "zerolang-leaf-v1", expectedBytes: 43, leafDirect: false },
-  { id: "utf8/encode_one", dir: "catalog/utf8/encode_one@0.0.0", hex: "src/x86_64/encode_one.hex", profile: "zerolang-func-v2", expectedBytes: 206, leafDirect: false },
+  { id: "cli/opt_classify", dir: "catalog/cli/opt_classify@0.0.0/x86_64", hex: "src/x86_64/opt_classify.hex", profile: "zerolang-leaf-v1", expectedBytes: 49, leafDirect: true },
+  { id: "cli/opt_split_eq", dir: "catalog/cli/opt_split_eq@0.0.0/x86_64", hex: "src/x86_64/opt_split_eq.hex", profile: "zerolang-leaf-v1", expectedBytes: 32, leafDirect: true },
+  { id: "cli/opt_short_has", dir: "catalog/cli/opt_short_has@0.0.0/x86_64", hex: "src/x86_64/opt_short_has.hex", profile: "zerolang-leaf-v1", expectedBytes: 55, leafDirect: false },
+  { id: "cli/exit_status_from_err", dir: "catalog/cli/exit_status_from_err@0.0.0/x86_64", hex: "src/x86_64/exit_status_from_err.hex", profile: "zerolang-leaf-v1", expectedBytes: 59, leafDirect: false },
+  { id: "cli/env_split_eq", dir: "catalog/cli/env_split_eq@0.0.0/x86_64", hex: "src/x86_64/env_split_eq.hex", profile: "zerolang-leaf-v1", expectedBytes: 85, leafDirect: true },
+  { id: "utf8/count_codepoints", dir: "catalog/utf8/count_codepoints@0.0.0/x86_64", hex: "src/x86_64/count_codepoints.hex", profile: "zerolang-leaf-v1", expectedBytes: 39, leafDirect: true },
+  { id: "utf8/validate", dir: "catalog/utf8/validate@0.0.0/x86_64", hex: "src/x86_64/validate.hex", profile: "zerolang-func-v2", expectedBytes: 201, leafDirect: true },
+  { id: "utf8/decode_one", dir: "catalog/utf8/decode_one@0.0.0/x86_64", hex: "src/x86_64/decode_one.hex", profile: "zerolang-func-v2", expectedBytes: 321, leafDirect: true },
+  { id: "utf8/is_boundary", dir: "catalog/utf8/is_boundary@0.0.0/x86_64", hex: "src/x86_64/is_boundary.hex", profile: "zerolang-leaf-v1", expectedBytes: 43, leafDirect: false },
+  { id: "utf8/encode_one", dir: "catalog/utf8/encode_one@0.0.0/x86_64", hex: "src/x86_64/encode_one.hex", profile: "zerolang-func-v2", expectedBytes: 206, leafDirect: false },
 ] as const;
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -89,10 +90,10 @@ test("Phase 0 pilot: all 6 cli/ and utf8/ bundles validate, verify statically, p
     assert.equal(verRep.ok, true);
     assert.equal(verRep.code, "verified");
 
-    const fmt = runCli(["fmt", "--file", join(abs, b.hex), "--check"]);
+    const fmt = runCli(["fmt", "--file", join(abs, "code.hex"), "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt: ${fmt.stdout}`);
 
-    const lint = runCli(["lint", "--file", join(abs, b.hex)]);
+    const lint = runCli(["lint", "--file", join(abs, "code.hex")]);
     assert.equal(lint.status, 0, `${b.id} lint: ${lint.stdout}`);
     const lintRep = JSON.parse(lint.stdout) as { ok: boolean; problems: unknown[] };
     assert.equal(lintRep.ok, true);
@@ -103,7 +104,7 @@ test("Phase 0 pilot: all 6 cli/ and utf8/ bundles validate, verify statically, p
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-pilot-tamper-"));
   const copy = join(tmp, "validate@0.0.0");
   try {
-    cpSync(join(ROOT, "catalog/utf8/validate@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/utf8/validate@0.0.0/x86_64"), copy);
     const hexPath = join(copy, "src/x86_64/validate.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "; tampered\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -122,9 +123,9 @@ test(
   () => {
     for (const b of PILOT_BUNDLES) {
       if (!b.leafDirect) continue;
-      const rawHex = codeHexRaw(b.dir, b.hex);
+      const rawHex = codeHexRaw(b.dir, "code.hex");
       const pub = JSON.parse(
-        readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8"),
+        readFileSync(resolveBundleFileOnDisk(join(ROOT, b.dir), "tests/public.json")!.path, "utf8"),
       ) as {
         schema?: string;
         cases: {
@@ -164,8 +165,8 @@ test(
 
     // Differential check: utf8/validate vs TextDecoder and utf8/decode_one vs refUtf8DecodeOne
     // across tricky RFC 3629 boundary vectors.
-    const valHex = codeHexRaw("catalog/utf8/validate@0.0.0", "src/x86_64/validate.hex");
-    const decHex = codeHexRaw("catalog/utf8/decode_one@0.0.0", "src/x86_64/decode_one.hex");
+    const valHex = codeHexRaw("catalog/utf8/validate@0.0.0/x86_64", "code.hex");
+    const decHex = codeHexRaw("catalog/utf8/decode_one@0.0.0/x86_64", "code.hex");
     const edgeVectors = [
       "00", "7f", "80", "bf", "c080", "c1bf", "c280", "dfbf",
       "e08080", "e09fbf", "e0a080", "ed9fbf", "eda080", "edbfbf", "ee8080", "efbfbf",
@@ -205,7 +206,7 @@ test(
         "--project",
         proj,
         "--bundle",
-        join(ROOT, "catalog/cli/opt_short_has@0.0.0"),
+        join(ROOT, "catalog/cli/opt_short_has@0.0.0/x86_64"),
         "--range",
         "opt_short_has",
       ]);

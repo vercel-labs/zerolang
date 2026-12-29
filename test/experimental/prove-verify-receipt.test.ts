@@ -318,7 +318,7 @@ test(
       const wasmBundleDir = join(tmpDir, "wasm-bundle");
       mkdirSync(join(wasmBundleDir, "src", "wasm32"), { recursive: true });
       copyFileSync(
-        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex"),
+        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/wasm32/code.hex"),
         join(wasmBundleDir, "src", "wasm32", "is_leap_year.hex"),
       );
       copyFileSync(

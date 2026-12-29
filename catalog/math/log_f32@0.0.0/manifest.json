@@ -1,15 +1,99 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "math/log_f32",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "math",
+  "name": "log_f32",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:ba55a29a240e6e608145e459f275c01971d804a61959b747999fd26875bee4ce",
-    "intent.md": "sha256:8cffdfc2b802d920e32bca894b203223f4526ed899cac06c47a3cf6dfc2c3478",
-    "tests/public.json": "sha256:892ea68d970e9ce6c5bd9d8d27696c7e7cebe37c7007269bdcb0e82cc687a4c1",
-    "x86_64/code.hex": "sha256:4c96763271ebfa93cd9f7a253a773e1cdb6854a864aa05c87ef309d22ef658dc",
-    "x86_64/convention.md": "sha256:37026cacfd0e16ccbc8b5106fc24f730f7cf1e1d19ac0fd7fa57307d6f97c904",
-    "x86_64/proof-card.md": "sha256:ccada48ec430958f1e3ce4705d6b9a8d13ea6f09add7c991c7794879477b2423"
-  },
-  "bundle_digest": "sha256:586aba3af2c2f8a2703d8f6f21f133f96c55b9030a2959fe0955bb11a62fc501",
-  "tests_digest": "sha256:a6af1f216adf5d7897bba76ea5a65fe2e455f1dadf04cc91310ddc733106ec02"
+  "arches": {
+    "x86_64": {
+      "id": "math/log_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math/log_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5243e4cd9388bc1f021cd04d6d4e22cc94a53ea2b238fbd7fcae12d97c7ae189",
+        "code_bytes": 220,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "xmm0",
+              "name": "x",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "result",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "- Oracle verification: measured max relative error `1.59e-7` (`<= 2 ULP`) across 5,012 positive inputs spanning `[2^-126, 3.4e38]`. - Benchmark vs `clang -O3` / `logf` (2M calls, Linux x86-64): `7.23 ns/call` vs `4.95 ns/call` (`1.46× slower`, zero-rodata polynomial).",
+      "files": {
+        "intent.md": "sha256:8cffdfc2b802d920e32bca894b203223f4526ed899cac06c47a3cf6dfc2c3478",
+        "tests/public.json": "sha256:892ea68d970e9ce6c5bd9d8d27696c7e7cebe37c7007269bdcb0e82cc687a4c1",
+        "x86_64/code.hex": "sha256:4c96763271ebfa93cd9f7a253a773e1cdb6854a864aa05c87ef309d22ef658dc"
+      },
+      "bundle_digest": "sha256:f87b683a60aabdd9420933889efa967d57dcf6d20b6dc79fd9c9577317aec8e6",
+      "tests_digest": "sha256:a6af1f216adf5d7897bba76ea5a65fe2e455f1dadf04cc91310ddc733106ec02"
+    }
+  }
 }

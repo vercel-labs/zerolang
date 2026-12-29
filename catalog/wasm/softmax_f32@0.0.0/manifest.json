@@ -1,16 +1,67 @@
 {
-  "schema": "zerolang-manifest-v2",
+  "schema": "zerolang-manifest-v3",
   "kind": "routine",
-  "id": "wasm/softmax_f32",
+  "area": "wasm",
+  "name": "softmax_f32",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:eb8d054da9357a2417931c24218592095a5b78a6da6876635223f4e8295896e6",
-    "intent.md": "sha256:bfc70aff1a14a604c897c87ee8fb7d1cc440d45f71d6368de2528cb91f1499f7",
-    "src/wasm32/softmax_f32.hex": "sha256:e72b9aeaf7c5aaa6e239288dbad324039fea99cea417a67e8818ebfd0a69fd82",
-    "tests/public.json": "sha256:3150283b321324af0dac08d3dfe29609712a3d5ebb786394910c11169f084d9a",
-    "wasm32/convention.md": "sha256:cd11b2a02895f21866b714dd80885d98c261d9fb82085b0c1a438bbc9c1bfc6a",
-    "wasm32/proof-card.md": "sha256:04695a359aa5a5424efbafc57f531a88fcfffc174eb101125187f125dd53a8da"
-  },
-  "bundle_digest": "sha256:201bc125dba924a41420ebce31aba5e030699f6781c565a8960347816fc73334",
-  "tests_digest": "sha256:bd8feadd84040c53dbfc63bef01888e2e46d416653d1e5601542a8aa5feb15c0"
+  "arches": {
+    "wasm32": {
+      "id": "wasm/softmax_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasm/softmax_f32",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:31ad36bdfa1b48d960ff1151bab971bcd14c45446ee551d8c9d5cf5805db2529",
+        "code_bytes": 941,
+        "export": "softmax_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "src",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "n",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 8192
+        }
+      },
+      "files": {
+        "intent.md": "sha256:bfc70aff1a14a604c897c87ee8fb7d1cc440d45f71d6368de2528cb91f1499f7",
+        "tests/public.json": "sha256:3150283b321324af0dac08d3dfe29609712a3d5ebb786394910c11169f084d9a",
+        "wasm32/code.hex": "sha256:e72b9aeaf7c5aaa6e239288dbad324039fea99cea417a67e8818ebfd0a69fd82"
+      },
+      "bundle_digest": "sha256:6790f1eefd6d6d1c38b869dcefc0d4a925980cd700ba68aedaf6501d81810887",
+      "tests_digest": "sha256:bd8feadd84040c53dbfc63bef01888e2e46d416653d1e5601542a8aa5feb15c0"
+    }
+  }
 }
